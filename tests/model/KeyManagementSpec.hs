@@ -103,7 +103,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "SHA-KDF derive refuses a destroyed base handle" caseDeriveKdfBadHandle
   , testCase "SHA-KDF derive refuses a non-generic-secret base" caseDeriveKdfWrongKeyType
   , testCase "Shared publication is all-or-nothing" casePublishAtomic
-  , testCase "Wrap padding mirrors the cipher construction" casePadMirror
+  , testCase "Wrap padding pins PKCS#7 vectors" casePadMirror
   , testCase "Multi-key derive delivers N handles" caseDeriveMulti
   , testCase "Invalid additional template publishes zero objects" caseDeriveInvalidExtra
   , testCase "Derive refuses destinations outside their key domain"
