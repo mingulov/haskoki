@@ -294,7 +294,7 @@ def join_suite(root, inventory_path, suite, list_path, result, out_path):
         # Defense in depth: anchored matching is sound only when
         # depth-two names are pinned tops. CI's static gates
         # already refused hostile trees on this checkout, but the
-        # join stands alone too — a capture for an unpinned Main
+        # join stands alone too - a capture for an unpinned Main
         # tree is unattributable, never JOIN-OK. (A missing Main
         # is the wiring gate's failure, not the join's.)
         try:

@@ -263,7 +263,7 @@ testV2RefusesWithoutWriting =
     assertUnchanged "version-2 database after a refused open" before path
 
 -- | The version-2 schema. Frozen history (v1 tables plus the
--- credentials table, @schema_version@ 2 — the credential-seeding
+-- credentials table, @schema_version@ 2 - the credential-seeding
 -- shape), not a live reference: it must never track the current
 -- schema.
 v2SchemaDdl :: [String]

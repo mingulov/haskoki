@@ -170,7 +170,7 @@ caseDescNames = mapM_ pin
       (isJust (generatedIdByName name))
 
 -- | Every converted static name resolves to its generated
--- @ckm_*@ constant — the conversion changed no id.
+-- @ckm_*@ constant - the conversion changed no id.
 -- This pin documents the retirement of the last production mustGeneratedId static table: caseDescNames covers descriptor-literal heads; caseMechConstants below covers the converted static names.
 caseMechConstants :: IO ()
 caseMechConstants = mapM_ pin
@@ -526,8 +526,8 @@ caseClasslessDeriveCheck = do
 caseClasslessUnwrapCheck :: IO ()
 caseClasslessUnwrapCheck = do
   -- Unwrap templates share the defaulting: the secret class is
-  -- implied by the unwrap context (the key type stays mandatory —
-  -- the blob carries no header — enforced by the planner before
+  -- implied by the unwrap context (the key type stays mandatory -
+  -- the blob carries no header - enforced by the planner before
   -- this check runs).
   let tmpl = [(AttrKeyType, ValULong ckkAes), (AttrToken, ValBool False)]
   case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of

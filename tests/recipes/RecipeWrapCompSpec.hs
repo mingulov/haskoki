@@ -2,7 +2,7 @@
 
 The ECDH half of the wrap-composition group: 3 header mechanisms
 sharing @wrapcomp-ecdh-params\/1@ (@kdf:u64be sharedLen:u64be
-shared aesBits:u64be@, no peer field — the transport keypair is
+shared aesBits:u64be@, no peer field - the transport keypair is
 ephemeral). Only @CKD_NULL@ (code 0) with @ulAESKeyBits@ in
 128\/192\/256 is served; shared data is accepted and ignored
 (the ECDH1 rule).
@@ -112,7 +112,7 @@ caseParams = do
     (wrapCompEcdhParamsValid plainR (encodeWrapCompEcdhParams 0 "shared" 192))
   assertBool "rows share validation"
     (wrapCompEcdhParamsValid cofR good && wrapCompEcdhParamsValid xR good)
-  -- Every nonzero KDF selector is refused — but stays
+  -- Every nonzero KDF selector is refused - but stays
   -- well-formed (open enum: unserved feature, refused as a
   -- parameter error downstream, not a malformed struct).
   mapM_ (\k ->

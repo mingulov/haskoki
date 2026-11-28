@@ -455,7 +455,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       ek' <- orReject (CKR_TEMPLATE_INCONSISTENT,
           "ML-KEM public value length does not match the parameter set")
         (checkExact ekW ek)
-      -- FIPS 203 §7.2 modulus check at import time: a
+      -- FIPS 203 section 7.2 modulus check at import time: a
       -- non-canonical ek is a malformed CKA_VALUE
       -- (CKR_ATTRIBUTE_VALUE_INVALID, the spec-correct code),
       -- never a key the backend would touch.
@@ -490,8 +490,8 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       coordLen <- curveCoordLen oid
       orderBytes <- curveOrderOfOid oid
       pure (oid, coordLen, orderBytes)
-    -- | Private scalars must satisfy 1 ≤ d < n (SEC1 §2.3.6,
-    -- PKCS#11 §6.3.4): measures the integer (spec big-integer
+    -- | Private scalars must satisfy 1 <= d < n (SEC1 section 2.3.6,
+    -- PKCS#11 section 6.3.4): measures the integer (spec big-integer
     -- has no minimal-encoding rule, so zero-padded values load),
     -- all-zero (d=0) refuses, over-wide refuses, and full-width
     -- values compare lexicographically against the order (equal

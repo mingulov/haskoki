@@ -5,7 +5,7 @@ Closing a session invalidates its reservations (through the runtime
 nothing (reservations are recorded narrowly).
 
 Key-mutation contract (H1 decision, pinned below): an effect runner
-observes key material as of effect START — the snapshot its resolver
+observes key material as of effect START - the snapshot its resolver
 closes over ('stdResolver') or the owned bytes the job already holds.
 A key destroyed or revoked mid-flight does not fail the in-flight
 effect; later calls (fresh plans) observe the destruction or
@@ -299,7 +299,7 @@ planSignShot env sid = do
 -- against the model and mirrored into the key store a resolver
 -- would read: destruction and revocation withdraw the key (a
 -- revoked key is modeled as unresolvable, so the test is
--- sensitive to acquisition timing — resolving after the
+-- sensitive to acquisition timing - resolving after the
 -- handshake would find nothing); label and other-key changes
 -- leave the first key's material alone.
 mutateViaB :: Env -> KeyMutation -> IORef (Map.Map ObjectId ByteString) -> IO ()
@@ -351,7 +351,7 @@ observeViaB env mut = do
 -- model and the store mid-flight through session B; the runner is
 -- released and the delivery must still carry the pre-mutation
 -- bytes (start-time validity), while a fresh call on B observes
--- the mutation. Handshakes only — no sleeps.
+-- the mutation. Handshakes only - no sleeps.
 caseKeyMutation :: KeyMutation -> IO ()
 caseKeyMutation mut = do
   env <- setupTwoSessions

@@ -235,8 +235,8 @@ caseContextGrant = do
 
 -- | Context-grant eligibility at the login-attempt level: exactly
 -- one always-authenticate operation awaiting its first data call
--- grants (the token login stays a user login); anything else —
--- idle, plain, or ambiguously paired — refuses with
+-- grants (the token login stays a user login); anything else -
+-- idle, plain, or ambiguously paired - refuses with
 -- OPERATION_NOT_INITIALIZED before PIN evaluation, consuming no
 -- attempt. The planner feeds this flag from the session's pending
 -- slots, so a plain digest or an idle session never qualifies.
@@ -264,7 +264,7 @@ caseContextEligible = do
 -- | Private-object creation admission per login: public objects
 -- admit everywhere, while private objects admit only under the
 -- normal user (plain or holding a context grant). The SO joins
--- public in denial (PKCS #11 3.2 §5.7.1-5.7.2); the denial is
+-- public in denial (PKCS #11 3.2 section 5.7.1-5.7.2); the denial is
 -- CKR_USER_NOT_LOGGED_IN.
 caseAdmitPrivateRoles :: IO ()
 caseAdmitPrivateRoles = do

@@ -7,7 +7,7 @@ owned values ('ByteString', numbers, enums, descriptors). Native
 contexts live behind opaque 'EngineResourceId' handles owned by the
 backend instance.
 
-Laws (see Backend-design.md §4):
+Laws (see Backend-design.md section 4):
 
 * Every execute path checks its capability predicate first; on a miss
   it returns 'BackendUnsupported' -- never substitutes another
@@ -20,7 +20,7 @@ Laws (see Backend-design.md §4):
 * Lifetime gate (backends with native state, implemented by
   OpenSSL4): every stateful\/native method runs under the backend's
   exclusive environment lifetime gate, and 'closeBackend' takes the
-  same gate — close waits for in-flight native borrowers, and every
+  same gate - close waits for in-flight native borrowers, and every
   post-close stateful execute path answers 'BackendInvalidState'
   without touching native state. Guards still answer first (even
   when closed); lock order is environment-then-registry; composite
@@ -174,7 +174,7 @@ data UnsaveableReason
 
 -- | Per-resource saveability declaration. 'ResourceSaveable' resources
 -- snapshot via 'snapshotResource'; 'ResourceUnsaveable' is never a
--- silent drop and never a crash — the reason names the cause.
+-- silent drop and never a crash - the reason names the cause.
 data ResourceSaveability
   = ResourceSaveable
   | ResourceUnsaveable !UnsaveableReason
@@ -380,7 +380,7 @@ eddsaSigCap _ = Nothing
 -- | Capability string required by one ML-DSA spec:
 -- @ML-DSA-44\/65\/87@, either hedge, contexts to 255 bytes (the
 -- FIPS 204 bound). 'Nothing' means the spec is never servable
--- (non-ML-DSA family — SLH-DSA levels included — external-mu
+-- (non-ML-DSA family - SLH-DSA levels included - external-mu
 -- mode, or an overlong context).
 mldsaSigCap :: SigSpec -> Maybe String
 mldsaSigCap (SigMLDSA alg mu ctx _)
@@ -406,7 +406,7 @@ slhdsaSets =
   ]
 
 -- | Capability string required by one SLH-DSA spec: the engine
--- set name (@SLH-DSA-SHA2-128s@, …), either hedge, contexts to
+-- set name (@SLH-DSA-SHA2-128s@, ...), either hedge, contexts to
 -- 255 bytes (the FIPS 205 bound). 'Nothing' means the spec is
 -- never servable (non-SLH-DSA family or an overlong context).
 slhdsaSigCap :: SigSpec -> Maybe String
@@ -608,7 +608,7 @@ cipherKeyLens spec = case spec of
 -- 0 for ECB, KW and KWP (wraps default to the fixed AIV; the
 -- caller-IV widths ride 'cipherIvLenOk'), 16 for ChaCha20 (the
 -- 4-byte little-endian initial block counter plus the 12-byte
--- nonce — exactly the IV layout @EVP_chacha20@ takes; the driver
+-- nonce - exactly the IV layout @EVP_chacha20@ takes; the driver
 -- splits the canonical image into this framing). Both
 -- engines enforce this; RecipeCipherSpec pins it
 -- against the recipe.
@@ -686,7 +686,7 @@ cipherIvLen spec = case spec of
 
 -- | Accepted IV widths per spec: 'cipherIvLen' everywhere except
 -- the wraps, where the caller may pass the alternate initial
--- value (KW: 0/8, KWP: 0/4 — spec geometry, provider-proven).
+-- value (KW: 0/8, KWP: 0/4 - spec geometry, provider-proven).
 -- Both engines gate on this; OpenSSLSpec pins the wrap widths.
 cipherIvLenOk :: CipherSpec -> Int -> Bool
 cipherIvLenOk spec n
@@ -761,7 +761,7 @@ data SigSpec
   | SigRSA_PSS { sigPss :: !PssParams }
   | SigRSA_X931 { sigX931Digest :: !(Maybe DigestAlg) }
     -- ^ X9.31 padding (ANSI X9.31): Nothing = raw (caller hashed;
-    -- the input length selects the hash id — 20/32/48/64 bytes map
+    -- the input length selects the hash id - 20/32/48/64 bytes map
     -- to SHA-1/SHA-256/SHA-384/SHA-512, anything else refuses);
     -- Just d = digest-then-sign with d.
   | SigECDSA { sigEc :: !EcSpec, sigEcDigest :: !(Maybe DigestAlg) }
@@ -1060,7 +1060,7 @@ class CryptoBackend b where
   kemDecapsulate :: BackendEnv b -> KemSpec -> KeyMaterial -> ByteString -> IO (EngineResult ByteString)
 
   -- ECDH agreement: the raw x-coordinate secret at the
-  -- curve's coordinate width (@CKD_NULL@ only — the recipe refuses
+  -- curve's coordinate width (@CKD_NULL@ only - the recipe refuses
   -- every KDF selector). The real backend returns 32/48/66 bytes
   -- per the base curve; synthetic always returns the 72-byte max
   -- width. The driver truncates to the planned length.
@@ -1069,7 +1069,7 @@ class CryptoBackend b where
 
   -- DH agreement: the raw shared secret at
   -- the prime byte width, left-padded (PKCS #3; the shim sets DH padding;
-  -- @CKD_NULL@ only — the recipe refuses every KDF selector). The
+  -- @CKD_NULL@ only - the recipe refuses every KDF selector). The
   -- peer rides as bare big-endian bytes ('KeyDer'); the real
   -- backend range-checks @1 < y < p - 1@ natively and refuses
   -- out-of-range peers as parameter faults. Synthetic answers the

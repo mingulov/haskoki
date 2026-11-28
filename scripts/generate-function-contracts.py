@@ -415,7 +415,7 @@ NOT_APPLICABLE = {
 MODEL_ONLY = frozenset({"C_GetInfo", "C_GetSlotList"})
 
 # T-06 refusal evidence: every UNSUPPORTED/NOT_APPLICABLE row points at
-# the suite+spec proving its current routing — behavior suites for
+# the suite+spec proving its current routing - behavior suites for
 # above-planner-served rows, refusal pins in tests/c/consumer_errors.c
 # for stub rows. Same linkage validation as PLANNED evidence.
 REFUSAL_EVIDENCE = {

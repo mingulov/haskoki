@@ -137,7 +137,7 @@ def main():
                 f"{entry.get('relative_path')}: upstream-licensed text inside a "
                 f"locked PD header")
 
-    # ---- INVENTORY-FRESH: staleness — fresh parse must equal committed inventory ----
+    # ---- INVENTORY-FRESH: staleness - fresh parse must equal committed inventory ----
     gen_spec = importlib.util.spec_from_file_location(
         "gen_abi", PKG / "scripts" / "generate-abi.py")
     gen = importlib.util.module_from_spec(gen_spec)

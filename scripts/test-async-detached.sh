@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/test-async-detached.sh — detach/rejoin C proof driver.
+# scripts/test-async-detached.sh - detach/rejoin C proof driver.
 #
 # Builds the shared module in-container (`cabal build all`, incremental
 # over the bind-mounted dist-newstyle), then compiles

@@ -2,11 +2,11 @@
 
 One header mechanism, @CKM_TLS_PRF@: @PRF(secret, label, seed) =
 P_MD5(first-half, label ++ seed) XOR P_SHA1(second-half, label ++
-seed)@ (RFC 2246 §5; the halves share the middle byte on odd
+seed)@ (RFC 2246 section 5; the halves share the middle byte on odd
 lengths). Parameters are the label + seed frame
 (@tls-prf-params\/1@: @labLen:u64be lab seedLen:u64be seed@); the
 output length arrives via the derived template's @CKA_VALUE_LEN@,
-capped by 'maxTlsPrfOutput' (a documented CPU ceiling —
+capped by 'maxTlsPrfOutput' (a documented CPU ceiling -
 unbounded expansion from a small input is a typed refusal, not a
 hang).
 
@@ -25,7 +25,7 @@ Consumers:
   this table;
 * the driver executes P_hash over the HMAC-MD5\/SHA-1 routes
   (real digests on the real backend, test constructions on
-  synthetic) — pinned by RoutingE2ESpec vectors and
+  synthetic) - pinned by RoutingE2ESpec vectors and
   SyntheticSpec constructions.
 -}
 {-# LANGUAGE OverloadedStrings #-}

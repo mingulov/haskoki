@@ -118,7 +118,7 @@ import Haskoki.Types
 
 -- | Close-one/keep-other through the private FFI surface: two
 -- hand-built store-bound contexts share one detach context; A
--- detaches, B joins with a live native handle, A closes — and
+-- detaches, B joins with a live native handle, A closes - and
 -- B's attachment, handle, reverse entry, and delivery all
 -- survive. Closing B afterwards drains exactly its own state.
 caseCloseOneKeepsOther :: IO ()
@@ -352,7 +352,7 @@ caseAdmittedCallsRun = do
 -- | Concurrent entry races a slot-close cleanly: four workers
 -- admit and release through the export while the owner closes
 -- underneath them. Admission runs before any dereference, so no
--- worker can observe a freed pointer — every call either admits
+-- worker can observe a freed pointer - every call either admits
 -- (typed handle refusal) or refuses at the retired gate, and the
 -- close still completes teardown exactly once. Before
 -- pre-dereference admission, a worker between its null check and
@@ -402,7 +402,7 @@ caseEnterCloseRace = do
 -- creation (the Standard surface assembles one view per session and
 -- retires it at session close, outside this module's ownership).
 -- Start admits and publishes, cancel retires, and closing through
--- the slot reclaims the slot while tearing nothing down — the view
+-- the slot reclaims the slot while tearing nothing down - the view
 -- stays registered and admittable. The value-level close claims and
 -- drains, and release retires the registration.
 caseBorrowedStart :: IO ()
@@ -441,7 +441,7 @@ caseBorrowedStart = do
   freeStablePtr sp
 
 -- | Owned-to-borrowed index reuse: the borrowed view registers over
--- the tombstone its freed index carries and admits — start pending,
+-- the tombstone its freed index carries and admits - start pending,
 -- cancel ok. The retired controls pin while their pointer stays
 -- allocated (its index reserved, unreusable by anyone): a retired
 -- owned value refuses, and releasing the borrowed view retires it
@@ -485,7 +485,7 @@ caseOwnedToBorrowedReuse = do
 -- | Deterministic pre-lookup barrier: a caller parks after its
 -- null check and before its registry lookup while the owner
 -- closes the context completely underneath it. On release the
--- caller meets the tombstone and refuses typed — it never
+-- caller meets the tombstone and refuses typed - it never
 -- dereferences the freed pointer. Before tombstones, a caller
 -- resuming after the close fell through to a dereference of the
 -- freed pointer. The hook is scoped to this pointer and reset
@@ -493,7 +493,7 @@ caseOwnedToBorrowedReuse = do
 -- runs over an acquisition that defers its pointer free into
 -- 'freedRef': the value stays allocated (hence unreusable by any
 -- other group) until the assertion completes, then frees whatever
--- the outcome — the pin-while-allocated shape of
+-- the outcome - the pin-while-allocated shape of
 -- 'caseOwnedToBorrowedReuse'.
 caseEnterBarrierCloseTombstones :: IO ()
 caseEnterBarrierCloseTombstones = do
@@ -535,7 +535,7 @@ caseEnterBarrierCloseTombstones = do
 
 -- | Retiring clears the entry hook in the same step as the
 -- tombstone: arm a hook, retire, then re-register the same
--- pointer live and drive a call through it — the stale hook must
+-- pointer live and drive a call through it - the stale hook must
 -- not fire (its signal would surface in the rendezvous cell
 -- below). Registration preserves a live hook by design, so only
 -- the retire-time clear stands between the predecessor's hook

@@ -34,7 +34,7 @@ import StoreFixtures
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore, openSQLiteStoreWith)
 import Store.Fixtures
 
--- | Ownership guards (one case, sequential phases — the masked-proc
+-- | Ownership guards (one case, sequential phases - the masked-proc
 -- phase mutates @HASKOKI_PROC_ROOT@ process-wide, so the phases must
 -- not run concurrently with each other): a stale-pid lock with no
 -- holder is still takeable and the taken-over store keeps its data
@@ -106,7 +106,7 @@ heldFlockRefuses mkScope =
 -- description, so the second open's takeover attempt meets the
 -- first open's held lock. All cases use the default (inert) opener,
 -- so the verdicts come from the real @\/proc@ and the kernel lock,
--- never the env seams — a concurrent fake-root arming in a
+-- never the env seams - a concurrent fake-root arming in a
 -- filtered run cannot reclassify them.
 testStaleLockTakeoverServing :: TestTree
 testStaleLockTakeoverServing = testGroup "stale locks take over when no holder keeps them; second open still refuses"
@@ -235,7 +235,7 @@ maskedProcRefuses mkScope =
 
 -- | Unlink guard: deleting a live owner's lock path must not let
 -- a second opener take over by creating and flocking a different
--- inode — exclusion is anchored to the database identity as well
+-- inode - exclusion is anchored to the database identity as well
 -- as the sidecar, so the replacement lock's sidecar flock
 -- succeeding still refuses at the database guard.
 testUnlinkRefuses :: IO EnvScope -> IO ()

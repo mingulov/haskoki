@@ -1,7 +1,7 @@
 {- | Poly1305 recipe: the standalone-Poly1305 shape-group recipe.
 
 One header mechanism (@CKM_POLY1305@) with the empty parameter
-shape — @no-params\/1@: the 16-byte authenticator over the
+shape - @no-params\/1@: the 16-byte authenticator over the
 message under a 32-byte @CKK_POLY1305@ key (keygen rides the
 already-served @CKM_POLY1305_KEY_GEN@). Any other key type or
 length refuses at init.

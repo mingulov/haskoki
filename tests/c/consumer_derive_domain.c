@@ -1,4 +1,4 @@
-/* tests/c/consumer_derive_domain.c — a derived object satisfies its
+/* tests/c/consumer_derive_domain.c - a derived object satisfies its
  * declared key domain (public C_DeriveKey).
  *
  * Two shared-validator paths are driven through the public surface:

@@ -1,4 +1,4 @@
-/* tests/c/consumer_derive_f10.c — F-10 (FINAL-15): per-row public-C
+/* tests/c/consumer_derive_f10.c - F-10 (FINAL-15): per-row public-C
  * parity for the five wired derive advertisements.
  *
  * Each of CKM_PKCS5_PBKD2, CKM_DES_ECB/CBC_ENCRYPT_DATA and
@@ -391,7 +391,7 @@ int main(int argc, char **argv) {
     p.pPassword = NULL_PTR;
     p.ulPasswordLen = 0;
     /* An unmapped PRF fails the normalizer; the raw image then
-     * fails the planner's PBKD2 recipe check (CKR_ARGUMENTS_BAD —
+     * fails the planner's PBKD2 recipe check (CKR_ARGUMENTS_BAD -
      * the planner's pre-existing code for this class; the
      * keygen/derive code asymmetry is FINAL-16 scope, deferred). */
     p.prf = CKP_PKCS5_PBKD2_HMAC_GOSTR3411;

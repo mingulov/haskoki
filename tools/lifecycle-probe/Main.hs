@@ -6,12 +6,12 @@
  - without proving anything (the race probe went 50\/50 clean). This probe
  - injects the losing interleaving DETERMINISTICALLY instead: open an
  - instance, close it (frees the @StablePtr@), open a FRESH interval
- - (likely reuses the freed table slot — the RTS says so itself in
+ - (likely reuses the freed table slot - the RTS says so itself in
  - 'DetachedEngineSpec'), then use the STALE handle.
  -
  - Without the liveness cell the stale use would be
  - @deRefStablePtr@-after-@freeStablePtr@ (undefined: a crash, or a
- - cross-generation success against the fresh instance — either is a
+ - cross-generation success against the fresh instance - either is a
  - failure). With the cell (single-shot, never freed) every stale
  - use reads a taken cell and answers @CKR_CRYPTOKI_NOT_INITIALIZED@
  - (0x190).

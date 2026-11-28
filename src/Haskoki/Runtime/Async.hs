@@ -11,7 +11,7 @@ completion step publishes the prepared commit and delivers the
 completion record exactly once.
 
 State machine per job (execution dimension; attachment stays
-attached — detach\/rejoin belongs to the detached-jobs layer):
+attached - detach\/rejoin belongs to the detached-jobs layer):
 
 @
 Pending ticks --poll--> Pending (ticks-1) | Running --drive--> Ready result
@@ -49,11 +49,11 @@ reconciled by the Publication\/Delivery section below):
   to failed on exception escape. Observable: never a permanently
   running job.
 * R5 publish\/deliver: sizing-check, then publish, then a MASKED
-  tail of drain-releases, delivery-write, and 'EvDeliver' commit —
+  tail of drain-releases, delivery-write, and 'EvDeliver' commit -
   the write precedes the commit, so a throwing sink leaves 'Ready'.
   Short reports sizing with everything untouched; a faulted publish
   fails terminal with the sink untouched. Every finish drains its
-  releases exactly once — on success, on rejection, AND on faulted
+  releases exactly once - on success, on rejection, AND on faulted
   publish (releases free resources that exist independent of
   the commit; skipping would orphan until backend close).
 * R6 delivery failure is RECOVERABLE: a sync sink throw propagates
@@ -67,7 +67,7 @@ reconciled by the Publication\/Delivery section below):
 * Detach composition: detach leases ('beginDetach' \/
   'withDetachLease') keep their masked take-to-handoff and
   commit\/abort pairing untouched; this contract adds no second
-  lease — drive\/deliver repair runs INSIDE the job lease the
+  lease - drive\/deliver repair runs INSIDE the job lease the
   detach protocol already coordinates with.
 * Scope flags: aux-output rebind and expiry\/GC
   are ruled below; until then single-bytes-or-fail and manual
@@ -77,16 +77,16 @@ Publication\/Delivery Contract (reconciles Standard
 'publishCommit' with the async paths; stream ordering kept):
 
 * Short-buffer retry: sizing-check first; short reports the need
-  with no publish, no drain, no state change — the held result
+  with no publish, no drain, no state change - the held result
   survives and the roomier retry drains exactly once on delivery.
 * Publication failure: terminal-failed with the sink untouched;
-  every finish drains its releases exactly once — on success, on
+  every finish drains its releases exactly once - on success, on
   rejection, AND on faulted publish (releases free resources that
   exist independent of the commit; frees are idempotent takes).
-* Delivery failure: recoverable (R6) — the job stays 'Ready' and
+* Delivery failure: recoverable (R6) - the job stays 'Ready' and
   the retry re-finishes; op-state retries re-land and deliver,
   keygen retries mint fresh handles (first-published set
-  orphaned — documented caveat).
+  orphaned - documented caveat).
 
 Covered public entry paths (66 FFI exports surveyed 2026-09-23;
 funnels: Standard\/Async\/Exports 'publishCommit' \/
@@ -97,22 +97,22 @@ funnels: Standard\/Async\/Exports 'publishCommit' \/
   (rejoin) and 'async_get_id' (detach) via the composed
   'joinJob'\/'detachJob' leases.
 * Sync commit funnels (drain-always-once + fault rules): every
-  plan+publish path — all 'haskoki_std_*' session\/object\/find\/
+  plan+publish path - all 'haskoki_std_*' session\/object\/find\/
   login\/crypto\/keygen\/wrap\/derive entries (via
   'runCryptoPlan\/Silent\/Buffered\/Query\/Update',
   'runKeyPlan', 'runWrapPlan', 'runKeyedInit', or direct funnel
   sites), 'haskoki_hs_async_open\/open_on\/digest_init\/start'
   (Async funnel: proof sessions, init plan, start leg), and
   'haskoki_hs_crypto_open\/digest_init\/digest' (Exports funnel).
-* OUT — read-only snapshots: 'std_get_slot_list\/get_session_info\/
+* OUT - read-only snapshots: 'std_get_slot_list\/get_session_info\/
   token_live\/token_label\/slot_present' (no mutation).
-* OUT — cursor-local: 'std_find\/find_final' (instance 'IORef' only).
-* OUT — backend-direct: 'std_generate_random\/seed_random'
+* OUT - cursor-local: 'std_find\/find_final' (instance 'IORef' only).
+* OUT - backend-direct: 'std_generate_random\/seed_random'
   (backend RNG, no model commit).
-* OUT — lifecycle alloc\/free: 'std_open\/close',
+* OUT - lifecycle alloc\/free: 'std_open\/close',
   'haskoki_hs_crypto_close' (instance + 'closeBackend', no commit).
-* OUT — storage: 'async_store_open\/close' (file IO; storage contract).
-* OUT — separate contracts: 'instance_open/close' (lifecycle driver),
+* OUT - storage: 'async_store_open\/close' (file IO; storage contract).
+* OUT - separate contracts: 'instance_open/close' (lifecycle driver),
   'haskoki_wait_for_slot_event'\/'haskoki_control' (control-events
   driver).
 * Legacy (not live): 'commitAndDeliver' keeps its old

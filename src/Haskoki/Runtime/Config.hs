@@ -124,7 +124,7 @@ data TraceCfg = TraceCfg
   , tcQueueLimit :: !Int
   } deriving (Eq, Show)
 
--- | @[control]@ section. The response budget is the fixed §5.1
+-- | @[control]@ section. The response budget is the fixed section 5.1
 -- protocol value (65536); any other configured value is invalid.
 -- 'ccTestEnabled' gates scenario\/mutation commands.
 data ControlCfg = ControlCfg
@@ -140,10 +140,10 @@ data FixturesCfg = FixturesCfg
   , fcApply :: !String
   } deriving (Eq, Show)
 
--- | @[limits]@ section (§3 project defaults, all configurable).
+-- | @[limits]@ section (section 3 project defaults, all configurable).
 -- Slots\/sessions\/objects drive instance admission ('rulesFromConfig').
 -- @buffer_bytes@ and @attribute_entries@ are RESERVED: they
--- parse, validate, and report, but drive no enforcement — template
+-- parse, validate, and report, but drive no enforcement - template
 -- bounds are the pinned constants (64 entries, 4194304 bytes),
 -- disclosed in the capabilities @template-bounds@ line.
 data Limits = Limits
@@ -177,7 +177,7 @@ data SimCfg = SimCfg
 -- | @[tokens]@ section: the declarative multi-token
 -- catalog. Parallel string arrays (@labels@, @so_pins@,
 -- @user_pins@, plus the optional @token_ids@ stable identities
--- held on 'cfgTokenIds' — the parser supports flat sections +
+-- held on 'cfgTokenIds' - the parser supports flat sections +
 -- string arrays only, no @[[tables]]@); slot = catalog index,
 -- slot 0 MUST be @haskoki-demo@ (the stability anchor for every
 -- existing single-slot pin). Catalog PINs are EXAMPLE-GRADE fixture
@@ -262,19 +262,19 @@ data ConfigError
 
 -- | The config schema version the loader defaults to and accepts.
 -- Single source of truth shared by defaulting and validation (and
--- read textually by the compatibility-matrix generator — keep the
+-- read textually by the compatibility-matrix generator - keep the
 -- @configSchemaVersion = N@ shape on one line).
 configSchemaVersion :: Int
 configSchemaVersion = 1
 
 -- | Interface versions this binary serves and accepts. Single source
 -- shared by the default config and the validation gate (and read
--- textually by the compatibility-matrix generator — keep the list
+-- textually by the compatibility-matrix generator - keep the list
 -- literal on one line).
 supportedInterfaces :: [String]
 supportedInterfaces = ["2.40", "3.0", "3.1", "3.2"]
 
--- | Defaults: demo-maximal over memory + synthetic, §3 limits, control
+-- | Defaults: demo-maximal over memory + synthetic, section 3 limits, control
 -- enabled but NOT test-enabled (mutations stay gated until a config
 -- opts in).
 defaultConfig :: Config
@@ -671,7 +671,7 @@ build kvs = do
   maxReq <- getInt kvs ("control", "max_request_bytes") 1048576
   respBudget <- getInt kvs ("control", "response_budget_bytes") 65536
   if respBudget /= 65536
-    then Left (CfgInvalid "control.response_budget_bytes is fixed at 65536 by the §5.1 protocol")
+    then Left (CfgInvalid "control.response_budget_bytes is fixed at 65536 by the section 5.1 protocol")
     else pure ()
   testOn <- getBool kvs ("control", "test_enabled") False
   fixSet <- getStr kvs ("fixtures", "set") (fcSet df)
@@ -774,7 +774,7 @@ parseScriptEntry entry = case words entry of
 -- section must be rectangular, non-empty, non-empty-labeled,
 -- uniquely labeled, at most 16 entries (the seating bound:
 -- 'Haskoki.Rules.rulesMaxTokens' via 'Haskoki.Session.admitToken'
--- — exceeding it refuses the open loudly, never truncates
+-- - exceeding it refuses the open loudly, never truncates
 -- silently), headed by @haskoki-demo@, with labels fitting the
 -- 32-byte @CK_TOKEN_INFO@ label field, and with EVERY configured
 -- PIN satisfying the effective PIN length policy
@@ -913,7 +913,7 @@ parseTokenIds kvs labels raw
 -- Reporting
 -- ---------------------------------------------------------------------------
 
--- | Report every §3 limit plus the control/trace bounds as
+-- | Report every section 3 limit plus the control/trace bounds as
 -- @(name, value)@ pairs. Names are the contract the CLI prints.
 reportLimits :: Config -> [(String, Int)]
 reportLimits cfg =

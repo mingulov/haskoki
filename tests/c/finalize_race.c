@@ -1,4 +1,4 @@
-/* tests/c/finalize_race.c — finalize-vs-entrant race probe.
+/* tests/c/finalize_race.c - finalize-vs-entrant race probe.
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and hammers it with N worker threads
@@ -51,7 +51,7 @@ static atomic_long g_calls = 0;
 
 /* Codes a cycling instance legitimately produces for the hammered
  * entries. Notably absent: CKR_GENERAL_ERROR (the guarded-Haskell
- * tell-tale) and anything else — garbage included. */
+ * tell-tale) and anything else - garbage included. */
 static int legal_rv(CK_RV rv) {
   switch (rv) {
   case CKR_OK:

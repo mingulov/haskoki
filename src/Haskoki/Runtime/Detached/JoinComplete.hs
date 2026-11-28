@@ -166,8 +166,8 @@ markResolved dc table jid st = do
 -- generation starts unflagged). Tables this context marked but
 -- never claimed through have their opaque marks dropped too, and
 -- nothing else: no attachment, claim, or retired-set change.
--- Tables this context never claimed through — including a
--- sibling context's tables on the same store — are otherwise
+-- Tables this context never claimed through - including a
+-- sibling context's tables on the same store - are otherwise
 -- untouched, so a refused (losing) context can never retire the
 -- winner. Returns one entry per retired
 -- attachment with its mark error, if any. This is whole-context
@@ -187,9 +187,9 @@ retireLiveTable dc = do
 -- store): only actives owned by the retiring table identity
 -- resolve canceled, durably and in memory; that table's
 -- in-progress claims roll back to what they replaced, and the
--- table records its retirement so their late commits — and any
--- later claim from it — are refused. Sibling tables'
--- attachments — active, idle, terminal, or mid-claim — are
+-- table records its retirement so their late commits - and any
+-- later claim from it - are refused. Sibling tables'
+-- attachments - active, idle, terminal, or mid-claim - are
 -- untouched. A table this context never claimed through is not
 -- this context's to retire in the shared authority (a losing
 -- context cannot retire the winner's table): the call returns
@@ -220,7 +220,7 @@ retireLiveTableFor dc tid = retireMatching dc (Just tid)
 -- which would let a loser defeat the winner's in-flight commit.
 -- Served tables, in one STM step on the shared authority: the
 -- retiring tables record their identity (so the claims' late
--- commits — and any later claim from those tables — are refused
+-- commits - and any later claim from those tables - are refused
 -- rather than publishing a live binding after the drain), their
 -- in-progress claims roll back to exactly what they replaced,
 -- their opaque marks drop, and their actives are collected; the

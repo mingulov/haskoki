@@ -1,4 +1,4 @@
-/* cbits/haskoki_control.h — HASKOKI_Control extension entry.
+/* cbits/haskoki_control.h - HASKOKI_Control extension entry.
  *
  * In-process control for the OWNED module handle: a harness that
  * already loaded libhaskoki.so calls this symbol on that same handle
@@ -8,7 +8,7 @@
  *
  * The request is bounded UTF-8 JSON (see Haskoki.Runtime.Control for
  * the envelope); the response is UTF-8 JSON without a trailing NUL.
- * Response budget rule (§5.1):
+ * Response budget rule (section 5.1):
  *
  *   - pResponse == NULL is a pure budget query: returns CKR_OK and
  *     stores 65536 through pulResponseLen; executes nothing.
@@ -24,10 +24,10 @@
 #ifndef HASKOKI_CONTROL_H
 #define HASKOKI_CONTROL_H
 
-/* Fixed §5.1 response budget in bytes. */
+/* Fixed section 5.1 response budget in bytes. */
 #define HASKOKI_CONTROL_BUDGET 65536UL
 
-/* Fixed §5.1 schema version carried by every envelope. */
+/* Fixed section 5.1 schema version carried by every envelope. */
 #define HASKOKI_CONTROL_SCHEMA_VERSION 1
 
 #ifndef HASKOKI_CONTROL_NO_PROTOTYPE

@@ -68,7 +68,7 @@ def main() -> int:
 
     # The reporting closure names every suite whose
     # artifacts appear in test_evidence (enumerated from
-    # spec/mechanisms.json, never from what's present) — the core
+    # spec/mechanisms.json, never from what's present) - the core
     # suite is reported by content, and a suite dropped from
     # evidence changes the published closure loudly.
     check("SUITE-CLOSURE",

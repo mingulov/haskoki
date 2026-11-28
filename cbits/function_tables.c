@@ -1,4 +1,4 @@
-/* cbits/function_tables.c — legacy 2.40 function table + original slice.
+/* cbits/function_tables.c - legacy 2.40 function table + original slice.
  *
  * Original scope: discovery (C_GetFunctionList, usable before C_Initialize
  * without entering Haskell), lifecycle (C_Initialize/C_Finalize via the
@@ -11,12 +11,12 @@
  *  - Transition calls (C_Initialize/C_Finalize) validate arguments
  *    first. In particular CKF_LIBRARY_CANT_CREATE_OS_THREADS is refused
  *    with CKR_NEED_TO_CREATE_THREADS BEFORE the RTS starts: the
- *    threaded RTS cannot honor a no-thread host (03 §7 limitation).
+ *    threaded RTS cannot honor a no-thread host (03 section 7 limitation).
  *  - Stateful calls check lifecycle/state first (fork-child and
  *    not-initialized dominate argument errors), then arguments.
  *  - Non-slice entries are real functions (never NULL) returning
  *    CKR_CRYPTOKI_NOT_INITIALIZED pre-init, CKR_FUNCTION_NOT_SUPPORTED
- *    once live — except legacy C_GetFunctionStatus/C_CancelFunction,
+ *    once live - except legacy C_GetFunctionStatus/C_CancelFunction,
  *    which report CKR_FUNCTION_NOT_PARALLEL, and C_WaitForSlotEvent,
  *    which is real (waitable slot events, no state lock
  *    held across the blocking call).
@@ -474,7 +474,7 @@ static atomic_int g_initialized = ATOMIC_VAR_INIT(0);
  * negotiated-mutex operations except the init handshake itself). */
 static pthread_mutex_t g_init_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* Negotiated application mutex callbacks for the live interval (03 §7:
+/* Negotiated application mutex callbacks for the live interval (03 section 7:
  * they govern the provider's exposed locking contract, not GHC-internal
  * synchronization). When absent, the internal mutex is used. */
 static CK_C_INITIALIZE_ARGS g_cb;
@@ -628,7 +628,7 @@ static CK_RV on_Finalize(CK_VOID_PTR pReserved) {
    * out); stale entrants that passed the liveness gate block, then
    * resolve a NULL instance under the lock and report
    * NOT_INITIALIZED. Either way no entrant observes dead Haskell
-   * state — provided no fresh entrant is concurrently blocked in
+   * state - provided no fresh entrant is concurrently blocked in
    * LockMutex: with app-provided mutex callbacks a racing fresh
    * entrant is out of contract (DestroyMutex below can race its
    * wake onto a destroyed mutex), so the join discipline is
@@ -686,9 +686,9 @@ static CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   /* Pure static metadata: callable before C_Initialize and after
    * C_Finalize, without entering Haskell. */
   /* Cryptoki-version ruling (spec-verified, kept at {2,40} on every table):
-   * PKCS #11 Base v3.0 §5.4.3/CK_INFO says "For libraries
+   * PKCS #11 Base v3.0 section 5.4.3/CK_INFO says "For libraries
    * written to this document, the value of cryptokiVersion should
-   * match the version of this specification" — SHOULD, not MUST —
+   * match the version of this specification" - SHOULD, not MUST -
    * while CK_FUNCTION_LIST_3_0.version "must be 3.0 at minimum"
    * (ours are exact 3.0/3.1/3.2, pinned). One shared C_GetInfo
    * serves the 2.40 table and the 3.x tables; reporting 3.x would
@@ -885,7 +885,7 @@ static CK_RV on_WaitForSlotEvent(CK_FLAGS f, CK_SLOT_ID_PTR p,
 
 /* Routed bodies (defined with the pinned-header spellings in
  * cbits/standard_surface.c; declared here in the mirror
- * spelling — ABI-identical: unsigned long + pointers on LP64). */
+ * spelling - ABI-identical: unsigned long + pointers on LP64). */
 extern CK_RV std_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo);
 extern CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo);
 extern CK_RV std_GetMechanismList(CK_SLOT_ID slotID,

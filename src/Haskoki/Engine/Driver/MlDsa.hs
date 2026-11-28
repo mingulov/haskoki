@@ -35,7 +35,7 @@ import Haskoki.Registry (MechanismId (..))
 -- level label is a dispatch hint from the DER key
 -- ('mldsaLevelOfKey'), defaulting to ML-DSA-44 when the key is
 -- unscannable (the backends execute against the key's actual
--- material and refuse bad keys themselves — the driver never
+-- material and refuse bad keys themselves - the driver never
 -- refuses a key). Deterministic hedge clears the hedged flag;
 -- external-mu mode never dispatches (out of scope). 'Nothing'
 -- means uncovered (non-ML-DSA mechanism) or refused parameters.

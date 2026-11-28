@@ -176,7 +176,7 @@ seedSchema1 path toks = do
 -- the child's spawn environment): after opening, the child
 -- reserves one job id, records it at @HASKOKI_HOLDER_PIDFILE@,
 -- signals ready, then parks in the reserve/insert window
--- without inserting, closing, or exiting — the parent kills it
+-- without inserting, closing, or exiting - the parent kills it
 -- there to observe true process death between the two commits.
 --
 -- Auth-probe mode (@HASKOKI_HOLDER_MODE=auth-probe@, likewise
@@ -205,7 +205,7 @@ holderMain path doneFile readyFile = do
 holderStoreMain :: FilePath -> FilePath -> FilePath -> Maybe String -> IO ()
 holderStoreMain path doneFile readyFile mode = do
   -- Inert opener: the holder is infrastructure, never the seam under
-  -- test, and it inherits the test process's environment — an armed
+  -- test, and it inherits the test process's environment - an armed
   -- fake root or pause handshake for another test's path must not be
   -- able to refuse or stall the holder open.
   e <- openSQLiteStore path
@@ -474,7 +474,7 @@ awaitLockOwner path holderPid = do
 -- | Spawn a holder child as a FRESH OS process (the test binary
 -- re-invoked with @--holder@), never 'forkProcess': a forked child
 -- would inherit the parent's open guard fds (the same open file
--- description — the parent's close then cannot release the kernel
+-- description - the parent's close then cannot release the kernel
 -- locks while the child lives, poisoning concurrent tests with
 -- spurious refusals) and forking a multithreaded RTS while another
 -- thread is inside SQLite can wedge the child forever. The spawned
@@ -506,12 +506,12 @@ restoreEnv :: String -> Maybe String -> IO ()
 restoreEnv var Nothing = unsetEnv var
 restoreEnv var (Just val) = PosixEnv.setEnv var val True
 
--- | Reap the calling test's workers, then run a restore action —
+-- | Reap the calling test's workers, then run a restore action -
 -- kill-safe: a kill landing in the reap's interruptible join must
 -- not skip the restore and leave armed state behind for the next
 -- test. The reap outcome (including async death) is captured, the
 -- restore runs shielded, then the kill is rethrown or the problems
--- reported unshielded — the invariant is "restore ran", not
+-- reported unshielded - the invariant is "restore ran", not
 -- "report delivered".
 reapThenRestore :: IO EnvScope -> IO () -> IO ()
 reapThenRestore mkScope restore = do
@@ -751,7 +751,7 @@ rawSchemaState path = bracket (S.open (T.pack path)) S.close $ \db -> do
 -- when name-filtered runs overlap tests on different pool threads.
 type WorkerReg = IORef [(ThreadId, ThreadId, MVar (), IO ())]
 
--- | Reap a registry's entries, or — with @Just me@ — only the
+-- | Reap a registry's entries, or - with @Just me@ - only the
 -- entries forked by one test thread, leaving concurrent tests'
 -- entries for their own release. Worker problems never throw:
 -- they accumulate as strings so the caller still restores the
@@ -772,7 +772,7 @@ reapSelected who reg = mask_ $ do
   -- The whole traversal runs masked (interruptible): async
   -- exceptions can only land at interruptible waits (the joins
   -- and drain takes below), where the abort sweep below covers
-  -- them — never between popping the batch and installing that
+  -- them - never between popping the batch and installing that
   -- sweep, which would lose the batch with no release to reap
   -- it. The waits themselves stay killable, so prompt
   -- cancellation is preserved.
@@ -790,7 +790,7 @@ reapSelected who reg = mask_ $ do
       -- Abort sweep: a kill during the traversal must not orphan
       -- the unreaped remainder as untracked live workers (their
       -- registry entries are already gone). Reap them boundedly
-      -- now — drains stay idempotent (a consumed resVar is a fast
+      -- now - drains stay idempotent (a consumed resVar is a fast
       -- no-op, never a double close). Every attempt is caught: we
       -- are already unwinding with the original kill, which must
       -- keep propagating (a second kill degrades to a skipped
@@ -800,7 +800,7 @@ reapSelected who reg = mask_ $ do
       -- inline retry lives in the unwound parent loop). Lock held
       -- means the next open fails loudly (never silent); only a
       -- choreographed failing closer under an external kill can
-      -- stage it — no in-suite trigger exists.
+      -- stage it - no in-suite trigger exists.
       rest <- readIORef remainingVar
       forM_ rest $ \w -> do
         _ <- (try (reapOne w) :: IO (Either SomeException [String]))
@@ -832,7 +832,7 @@ reapSelected who reg = mask_ $ do
           -- readMVar (not takeMVar): completion stays observable,
           -- so an abort sweep re-joining a finished worker returns
           -- instantly instead of stalling the full bound on the
-          -- consumed MVar. Single put, many peeks — same wakeup
+          -- consumed MVar. Single put, many peeks - same wakeup
           -- semantics, re-entrant.
           eJoin <- (try (timeout (10 * 1000000) (killThread tid >> readMVar doneVar)) :: IO (Either SomeException (Maybe ())))
           case eJoin of

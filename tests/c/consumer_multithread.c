@@ -1,4 +1,4 @@
-/* tests/c/consumer_multithread.c — distinct-session multithread digest proof.
+/* tests/c/consumer_multithread.c - distinct-session multithread digest proof.
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives N worker threads, released from
@@ -25,7 +25,7 @@
  *     openssl CLI) matches its ciphertext once, as the symmetric
  *     oracle beside the per-worker round-trips;
  *   * every worker's first digest differs from every other worker's
- *     (unique inputs must digest distinctly — cross-talk would
+ *     (unique inputs must digest distinctly - cross-talk would
  *     collide them);
  *   * every C_OpenSession is matched by a C_CloseSession (per-thread
  *     and global opens == closes) and a final quiet-module smoke

@@ -1,7 +1,7 @@
 {- | CBC-MAC recipe tests.
 
 The CBC-MAC group: 6 header mechanisms sharing the MAC parameter
-shape across three 16-byte-block ciphers (AES, ARIA, Camellia) —
+shape across three 16-byte-block ciphers (AES, ARIA, Camellia) -
 plain rows take empty parameters (@no-params\/1@) and emit the
 first 8 bytes of the final CBC-MAC block (the spec half-block
 rule), GENERAL rows take the 8-byte tag length (@mac-general\/1@,

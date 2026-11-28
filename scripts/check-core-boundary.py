@@ -161,7 +161,7 @@ def atomically_blocks(lines):
         else:
             base = len(line) - len(line.lstrip(" "))
             # The start line itself is scanned too: a same-line
-            # violation (e.g. atomically (… >> hookLock …)) must not
+            # violation (e.g. atomically (... >> hookLock ...)) must not
             # evade detection.
             block = [(i + 1, code)]
             j = i + 1

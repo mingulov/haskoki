@@ -2,7 +2,7 @@
 
 Exercises 'Haskoki.FFI.NativeParams.normalizeMechParams' against
 real native struct images built with 'Foreign.Storable' (host order,
-'Storable'-derived widths — the same layout a C caller produces):
+'Storable'-derived widths - the same layout a C caller produces):
 PSS structs translate to @pss-params/1@, OAEP structs chase the
 label pointer into @oaep-params/1@, and anything unmappable passes
 through byte-identical so the recipe refusal is unchanged. The
@@ -640,7 +640,7 @@ spec = testGroup "native mechanism params"
         _ -> fail "overlong image or dh recipe missing"
   , testCase "dh pkcs frame-shaped overlong cannot escape as peer 2" $ do
       let mid = MechanismId (mustGeneratedId "CKM_DH_PKCS_DERIVE")
-          -- BE64(0), BE64(4081), 4080 zeros, 02: parses as (0, peer≈2).
+          -- BE64(0), BE64(4081), 4080 zeros, 02: parses as (0, peer~=2).
           esc = BS.pack ([0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,241] ++ replicate 4080 0 ++ [2])
       assertEqual "escape width" 4097 (BS.length esc)
       case decodeDhParams esc of

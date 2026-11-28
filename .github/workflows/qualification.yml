@@ -15,8 +15,8 @@ name: Qualification (behavioral matrix)
 # locked recipe with the canonical hashes asserted before use (kept
 # for the build-only fallback manifest, which runs the parity leg;
 # the matrix cells themselves run direct, since the async proofs
-# provably cannot cross the proxy — parity DIRECT-ONLY issues
-# 24/25 — so the socket legs pin scheduling instead of proxying).
+# provably cannot cross the proxy - parity DIRECT-ONLY issues
+# 24/25 - so the socket legs pin scheduling instead of proxying).
 #
 # Jobs: static-gates (build-free wiring gates, strict C builds, an
 # executed canary, driver negative controls) runs first and gates
@@ -42,7 +42,7 @@ name: Qualification (behavioral matrix)
 # and uploads its evidence through an always-run step so partial
 # failure artifacts survive a failing run.
 #
-# Pin policy (F-4): same as the CI workflow — every third-party action
+# Pin policy (F-4): same as the CI workflow - every third-party action
 # is pinned to a full commit SHA with the human-readable tag kept as a
 # trailing comment on the same line; the pin gate covers this file from
 # the CI static step, and check-qualification-wiring.py owns the lane

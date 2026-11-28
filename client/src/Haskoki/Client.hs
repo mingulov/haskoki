@@ -112,7 +112,7 @@ getInfo funs = allocaBytes infoSize $ \p -> do
   check funs "C_GetInfo" (fGetInfo funs p)
   peekInfo p
 
--- | All slots (@tokenPresent@ FALSE: every slot with a token or not —
+-- | All slots (@tokenPresent@ FALSE: every slot with a token or not -
 -- the smoke CLI filters by token presence via 'getTokenInfo').
 getSlotList :: Functions -> Bool -> IO [Word64]
 getSlotList funs present = alloca $ \pn -> do

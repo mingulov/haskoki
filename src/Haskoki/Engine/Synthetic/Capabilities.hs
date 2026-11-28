@@ -223,7 +223,7 @@ synthEcdsaNotes =
 -- recipe reaches (AES CBC/ECB/CTR/CTS/CFB/OFB/WRAP/XTS at three
 -- widths, ARIA/CAMELLIA CBC+ECB+CTR at three widths, Triple-DES
 -- CBC+ECB, ChaCha20, single-DES/CAST-128/IDEA/SEED/Blowfish/RC4,
--- RC2 in canonical 0-bits form — membership normalizes).
+-- RC2 in canonical 0-bits form - membership normalizes).
 synthCipherSpecs :: [CipherSpec]
 synthCipherSpecs =
   [ C_AES128_CBC, C_AES192_CBC, C_AES256_CBC

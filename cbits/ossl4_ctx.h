@@ -169,7 +169,7 @@ long hsk_ossl4_cipher_cbc(OSSL_LIB_CTX *ctx, const char *ciphername,
  * two-step init (set_key_length before the key; provider refusal is
  * HSK_OSSL4_ERR_BADPARAM); (b) keybits > 0 runs the RC2
  * effective-bits control before the key (range 1..1024 enforced
- * here — the control itself validates nothing, probe record — so
+ * here - the control itself validates nothing, probe record - so
  * out-of-range bits are HSK_OSSL4_ERR_BADPARAM, never silent).
  * keybits == 0 skips the control. Stream modes (provider block
  * size 1: CFB/OFB/RC4) accept any input length through the same
@@ -211,7 +211,7 @@ long hsk_ossl4_cipher_cts(OSSL_LIB_CTX *ctx, const char *ecbname,
  * fetched cipher. Geometry (provider-proven):
  * KW input is a multiple of 8 bytes and >= 16 (shorter or
  * unaligned input returns HSK_OSSL4_ERR_BADPARAM); KWP input is
- * >= 1 byte (empty input is HSK_OSSL4_ERR_BADPARAM — the provider
+ * >= 1 byte (empty input is HSK_OSSL4_ERR_BADPARAM - the provider
  * answers empty input with a vacuous 0-byte success, which the
  * shim refuses rather than emitting a non-unwrappable blob).
  * Output expands: KW outlen is inlen + 8; KWP outlen is
@@ -328,7 +328,7 @@ long hsk_ossl4_rand_seed(OSSL_LIB_CTX *ctx, const unsigned char *seed,
  * fixed-size r||s. no_hash: 0 = hash-and-sign via EVP_DigestSign
  * (mdname fetched under libctx+propq), nonzero = raw operation over
  * the input (mdname ignored; overlong input truncates to the
- * leftmost group-order bits per SEC1 §4.1.3 / PKCS#11 §2.3.1). The
+ * leftmost group-order bits per SEC1 section 4.1.3 / PKCS#11 section 2.3.1). The
  * curve always follows the key (the DER<->raw conversion derives
  * the coordinate size from the key's point). Returns output length
  * with *out set, or a negative HSK_OSSL4_ERR_* code (bad DER key ->
@@ -342,9 +342,9 @@ long hsk_ossl4_ecdsa_sign(OSSL_LIB_CTX *ctx, const char *mdname,
 /* pub_der: SPKI DER. is_raw: 0 = DER signature, nonzero = raw r||s.
  * no_hash selects the same operation as sign (overlong input
  * truncates likewise). Malformed DER and odd-length raw
- * signatures answer 0 (mismatch — they can never be valid), as
+ * signatures answer 0 (mismatch - they can never be valid), as
  * does degenerate verification math landing on the point at
- * infinity (X9.62 §7.4.2 rejects; OpenSSL reports rc -1). Returns
+ * infinity (X9.62 section 7.4.2 rejects; OpenSSL reports rc -1). Returns
  * 1 (valid), 0 (bad signature), HSK_OSSL4_ERR_BADKEY (bad DER
  * key), or HSK_OSSL4_ERR_* on other failures. */
 int hsk_ossl4_ecdsa_verify(OSSL_LIB_CTX *ctx, const char *mdname,
@@ -356,10 +356,10 @@ int hsk_ossl4_ecdsa_verify(OSSL_LIB_CTX *ctx, const char *mdname,
 /* --- DSA sign/verify (FIPS 186) --------------------------------------- */
 /* Same contract as the ECDSA pair, with two DSA deltas: the raw
  * operation (no_hash) enforces the PKCS#11 20-byte digest floor
- * (shorter answers HSK_OSSL4_ERR_BADPARAM — the planner enforces
+ * (shorter answers HSK_OSSL4_ERR_BADPARAM - the planner enforces
  * CKR_DATA_LEN_RANGE first, this is defense in depth), and
  * overlong raw input truncates to the leftmost subprime (q) bits
- * (FIPS 186-4 §4.6). Raw signatures are r||s padded to the q
+ * (FIPS 186-4 section 4.6). Raw signatures are r||s padded to the q
  * length derived from the key's FFC parameters. */
 long hsk_ossl4_dsa_sign(OSSL_LIB_CTX *ctx, const char *mdname,
                         const char *propq, const unsigned char *priv_der,
@@ -403,7 +403,7 @@ long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
                           size_t msglen, unsigned char **out);
 /* pub_der: SPKI DER (same curve-match rule as sign). Off-width
  * signatures (anything but 64/114 for the curve) answer 0
- * (mismatch — they can never be valid). Returns 1 (valid), 0
+ * (mismatch - they can never be valid). Returns 1 (valid), 0
  * (bad signature), HSK_OSSL4_ERR_BADKEY (bad DER key), or
  * HSK_OSSL4_ERR_* on other failures. */
 int hsk_ossl4_eddsa_verify(OSSL_LIB_CTX *ctx, const char *curvename,
@@ -436,7 +436,7 @@ int hsk_ossl4_montgomery_gen(OSSL_LIB_CTX *ctx, const char *propq,
  * context string (NULL ctxstr means absent; over 255 bytes is
  * BADPARAM). deterministic: nonzero selects FIPS 204
  * deterministic signing (CKH_DETERMINISTIC_REQUIRED), zero is
- * the provider default (proven hedged — serves
+ * the provider default (proven hedged - serves
  * CKH_HEDGE_PREFERRED and CKH_HEDGE_REQUIRED). Answers the raw
  * signature length with *out set (2420/3309/4627 bytes), or a
  * negative HSK_OSSL4_ERR_* code. */
@@ -448,7 +448,7 @@ long hsk_ossl4_mldsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
                           unsigned char **out);
 /* pub_der: SPKI DER (same level-match rule as sign). Off-width
  * signatures (anything but 2420/3309/4627 for the level)
- * answer 0 (mismatch — they can never be valid). Returns 1
+ * answer 0 (mismatch - they can never be valid). Returns 1
  * (valid), 0 (bad signature), HSK_OSSL4_ERR_BADKEY (bad DER
  * key), or HSK_OSSL4_ERR_* on other failures. */
 int hsk_ossl4_mldsa_verify(OSSL_LIB_CTX *ctx, const char *algname,
@@ -469,13 +469,13 @@ int hsk_ossl4_mldsa_gen(OSSL_LIB_CTX *ctx, const char *propq,
 
 /* Signs with an SLH-DSA private key (PKCS#8 DER). The key's
  * actual keymgmt type name must match algname (provider SLH-DSA
- * keys report base_id 0, so NIDs cannot work — BADKEY
+ * keys report base_id 0, so NIDs cannot work - BADKEY
  * otherwise). Pure SLH-DSA is one-shot with a NULL digest;
  * ctxstr/ctxlen carry the optional context string (NULL ctxstr
  * means absent; over 255 bytes is BADPARAM). deterministic:
  * nonzero selects FIPS 205 deterministic signing
  * (CKH_DETERMINISTIC_REQUIRED), zero is the provider default
- * (proven hedged — serves CKH_HEDGE_PREFERRED and
+ * (proven hedged - serves CKH_HEDGE_PREFERRED and
  * CKH_HEDGE_REQUIRED). Answers the raw signature length with
  * *out set (7856/17088/16224/35664/29792/49856 bytes), or a
  * negative HSK_OSSL4_ERR_* code. */
@@ -486,7 +486,7 @@ long hsk_ossl4_slhdsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
                            size_t ctxlen, int deterministic,
                            unsigned char **out);
 /* pub_der: SPKI DER (same set-match rule as sign). Off-width
- * signatures answer 0 (mismatch — they can never be valid).
+ * signatures answer 0 (mismatch - they can never be valid).
  * Returns 1 (valid), 0 (bad signature),
  * HSK_OSSL4_ERR_BADKEY (bad DER key), or HSK_OSSL4_ERR_* on
  * other failures. */
@@ -540,8 +540,8 @@ int hsk_ossl4_mlkem_gen(OSSL_LIB_CTX *ctx, const char *propq,
  * the h=1 NIST prime curves, threaded through for mechanism honesty).
  * Returns the raw x-coordinate secret length with *out set, or a
  * negative HSK_OSSL4_ERR_* code (bad base DER ->
- * HSK_OSSL4_ERR_BADKEY; a rejected peer — bad encoding, off-curve,
- * or a base/peer curve mismatch — answers
+ * HSK_OSSL4_ERR_BADKEY; a rejected peer - bad encoding, off-curve,
+ * or a base/peer curve mismatch - answers
  * HSK_OSSL4_ERR_BADPEER: the peer rides in the mechanism
  * parameters, so it is a parameter fault, not a key fault). */
 long hsk_ossl4_ecdh_derive(OSSL_LIB_CTX *ctx, const char *propq,
@@ -558,8 +558,8 @@ long hsk_ossl4_ecdh_derive(OSSL_LIB_CTX *ctx, const char *propq,
  * (the provider refuses zero-output derives) answers
  * HSK_OSSL4_ERR_BADPEER as well: the peer rides in the mechanism
  * parameters, so it is a parameter fault, not a key fault. (The
- * final derive has no other failure mode on width-exact inputs —
- * the clamped scalar is always valid — so every derive failure
+ * final derive has no other failure mode on width-exact inputs -
+ * the clamped scalar is always valid - so every derive failure
  * attributes the peer.) Returns the raw shared secret length
  * (curve width) with *out set, or a negative HSK_OSSL4_ERR_*
  * code. */
@@ -595,8 +595,8 @@ long hsk_ossl4_dh_derive(OSSL_LIB_CTX *ctx, const char *propq,
                          const unsigned char *peer_val, size_t peer_len,
                          unsigned char **out);
 
-/* params_der: DER domain parameters — PKCS#3 SEQ{p, g} or X9.42
- * SEQ{p, g, q} — decoded under "DH" then "DHX". Answers the
+/* params_der: DER domain parameters - PKCS#3 SEQ{p, g} or X9.42
+ * SEQ{p, g, q} - decoded under "DH" then "DHX". Answers the
  * PKCS#8 private + SPKI public DER halves (HSK_OSSL4_OK);
  * undecodable params are HSK_OSSL4_ERR_BADKEY. */
 int hsk_ossl4_dh_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
@@ -783,7 +783,7 @@ int hsk_ossl4_rsa_x509_verify(OSSL_LIB_CTX *ctx, const char *propq,
  *
  * CHECKPOINT protocol (async-kill tests): a parked call is a
  * plain safe foreign call, so a parked waiter CANNOT be killed
- * out from under the gate mutex — a kill queued while parked is
+ * out from under the gate mutex - a kill queued while parked is
  * delivered at the Haskell level only after the release lets the
  * call return, which is exactly the cleanup-before-delivery
  * ordering the transfer guarantees. Gates are freed only after
@@ -821,13 +821,13 @@ int hsk_ossl4_test_gate_poll(hsk_ossl4_test_gate_t *g);
 int hsk_ossl4_test_gate_park(hsk_ossl4_test_gate_t *g);
 
 /* Nonzero while a checkpoint is parked in the gate (the test's
- * rendezvous: observe 1, then release — kill-mode tests queue
+ * rendezvous: observe 1, then release - kill-mode tests queue
  * the kill while parked and release after). */
 int hsk_ossl4_test_gate_parked(hsk_ossl4_test_gate_t *g);
 
 /* Release a parked checkpoint: verdict 0 proceeds, nonzero
- * faults. The release latches — a worker that polls after it
- * consumes the verdict in its park instead of waiting — so an
+ * faults. The release latches - a worker that polls after it
+ * consumes the verdict in its park instead of waiting - so an
  * early cleanup release is never lost. Broadcasts; harmless with
  * nobody parked. */
 void hsk_ossl4_test_gate_release(hsk_ossl4_test_gate_t *g, int verdict);

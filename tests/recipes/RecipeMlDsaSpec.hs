@@ -1,11 +1,11 @@
 {- | ML-DSA recipe tests.
 
 The ML-DSA group: one header mechanism, @CKM_ML_DSA@, with the
-optional @CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape —
+optional @CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape -
 @mldsa-params\/1@: a hedge word plus a context string (our
 engine convention). The struct is OPTIONAL (PKCS #11 v3.2
-§ML-DSA Signature: no parameter means hedge-preferred with an
-empty context — the opposite of EdDSA): missing parameters
+section ML-DSA Signature: no parameter means hedge-preferred with an
+empty context - the opposite of EdDSA): missing parameters
 decode to the default and validate. All three hedge variants
 serve (preferred/required ride the provider default, proven
 hedged; deterministic sets the provider @deterministic@ param),
@@ -25,7 +25,7 @@ recipe and its consumers:
 * the driver maps the covered (mechanism, params, key) triple
   to its backend 'SigSpec' ('mldsaSpecFor' agrees with the
   recipe table; the level label comes from the key's SPKI OID,
-  defaulting to ML-DSA-44 — key shape is the backend's call);
+  defaulting to ML-DSA-44 - key shape is the backend's call);
 * engines execute the pinned specs on all three levels
   (SyntheticSpec roundtrips, OpenSSLSpec interop vectors
   against the pinned libcrypto).

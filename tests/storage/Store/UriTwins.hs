@@ -125,8 +125,8 @@ caseUriUndecodable =
       Left other -> assertFailure ("non-UTF8 URI must refuse cleanly, got: " ++ show other)
       Right st -> storeClose st >> assertFailure "non-UTF8 URI opened"
 
--- | URIs with query strings refuse (their semantics —
--- mode=memory, shared cache — are invisible to the guards).
+-- | URIs with query strings refuse (their semantics -
+-- mode=memory, shared cache - are invisible to the guards).
 caseUriQuery :: IO ()
 caseUriQuery =
   bracket (makeTempDir "haskoki-storage-uri-query") removeDirectoryRecursive $ \dir -> do

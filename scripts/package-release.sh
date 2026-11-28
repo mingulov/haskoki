@@ -190,7 +190,7 @@ else
       # the ID separate rather than mislabeling it. (The local
       # builder tag is never pushed, so null is always correct
       # here; the publish path selects pushed digests by repo
-      # name instead — see the workflow's push step.)
+      # name instead - see the workflow's push step.)
       if [ "${IMAGE_DIGEST##*@}" = "$IMAGE_ID" ]; then
         IMAGE_DIGEST_JSON=null
       else
@@ -350,7 +350,7 @@ python3 -m json.tool "$MANIFEST" > /dev/null || fail "manifest is not valid JSON
 (cd "$OUT" && sha256sum -c "$(basename "$SUMS")") || fail "SHA256SUMS self-verify failed"
 
 # Release authentication (FINAL-4, OPTIONAL): the checksums above are
-# FINALIZED before this point — nothing below mutates the four
+# FINALIZED before this point - nothing below mutates the four
 # checksummed files. When HASKOKI_SIGNING_KEY names a usable key,
 # the detached signature is written only now, then verified
 # in-script before success is reported; a missing gpg, a signing

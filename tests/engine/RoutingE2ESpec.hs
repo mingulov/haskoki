@@ -1218,13 +1218,13 @@ caseDriverEcdsa = withBackend $ \env -> do
   vH <- runEffect env res (FxVerify sha256MechDig (Just pubOid) "DER" long sigH)
   assertEqual "digested verifies" (GotValid True) vH
   -- The raw row truncates overlong input to the leftmost order
-  -- bits (SEC1 §4.1.3): a 100-byte message signs and verifies.
+  -- bits (SEC1 section 4.1.3): a 100-byte message signs and verifies.
   sigLong <- runEffect env res (FxSign ecdsaMech (Just privOid) "DER" long)
     >>= expectBytes
   vLong <- runEffect env res (FxVerify ecdsaMech (Just pubOid) "DER" long sigLong)
   assertEqual "truncated verifies" (GotValid True) vLong
 
--- | ECDH through the driver — full-width agreement equals
+-- | ECDH through the driver - full-width agreement equals
 -- the direct backend call, truncation drops leading bytes
 -- (PKCS#11 v3.2), the reverse direction commutes, cofactor agrees
 -- (h=1), over-length/KDF/info faults refuse typed.
@@ -1347,7 +1347,7 @@ caseDriverDh = withBackend $ \env -> do
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
 
--- | CMAC through the driver over real ECB — RFC 4494
+-- | CMAC through the driver over real ECB - RFC 4494
 -- AES-128 vectors plus pinned-CLI AES-192\/256 and 3DES vectors,
 -- GENERAL truncation, verify verdicts, and typed refusals.
 caseDriverCmac :: IO ()
@@ -1429,7 +1429,7 @@ caseDriverCmac = withBackend $ \env -> do
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
 
--- | 3DES-MAC through the driver over real ECB — lane des3_mac
+-- | 3DES-MAC through the driver over real ECB - lane des3_mac
 -- vectors (one-block 192-bit, plain half block + GENERAL full
 -- block) plus pinned-CLI two-key and zero-padded multi-block
 -- vectors, GENERAL truncation, verify verdicts, and typed
@@ -1638,7 +1638,7 @@ caseDriverXcbc = withBackend $ \env -> do
 -- from Python cryptography AESGCM, the AEAD oracle root, plus
 -- the ACVP tc16 32-bit tag), verify verdicts, and typed refusals
 -- (GMAC takes gcm-params with an approved tag width and a caller
--- IV; PKCS #11 v3.2 §6.13.6 determines the length by @ulTagBits@).
+-- IV; PKCS #11 v3.2 section 6.13.6 determines the length by @ulTagBits@).
 caseDriverGmac :: IO ()
 caseDriverGmac = withBackend $ \env -> do
   let k128 = KeyBytes (hex "000102030405060708090a0b0c0d0e0f")
@@ -1691,7 +1691,7 @@ caseDriverGmac = withBackend $ \env -> do
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
 
--- | PBKDF2 through the driver over real HMAC — RFC 6070
+-- | PBKDF2 through the driver over real HMAC - RFC 6070
 -- SP 800-108 vectors (triple-verified: independent python,
 -- the oracle reference, the provider KBKDF CLI) plus typed
 -- refusals.
@@ -1747,7 +1747,7 @@ caseDriverSp800 = withBackend $ \env -> do
     other -> assertFailure ("expected Failed sp800 counter, got: " ++ show other)
 
 -- | TLS-KDF vectors (triple-verified: independent python, the
--- oracle reference, the provider TLS1-PRF CLI — DH legs are
+-- oracle reference, the provider TLS1-PRF CLI - DH legs are
 -- own vectors) plus typed refusals.
 caseDriverTlsKdf :: IO ()
 caseDriverTlsKdf = withBackend $ \env -> do
@@ -1949,7 +1949,7 @@ caseDriverByteOps = withBackend $ \env -> do
     GotCryptoError (CryptoBadKey _ _) -> pure ()
     other -> assertFailure ("expected BadKey byteop no-aux, got: " ++ show other)
   -- XOR over unequal lengths covers the shorter operand
-  -- (§6.43.6): base 32 / data 16 and base 32 / data 48.
+  -- (section 6.43.6): base 32 / data 16 and base 32 / data 48.
   xShort <- deriveAs Nothing xx fBD 16
   assertEqual "xor short data" (hex "010003020504070609080b0a0d0c0f0e") xShort
   xLong <- deriveAs Nothing xx (encodeByteOpsParams 0 0 (BS.replicate 48 0x0f)) 32
@@ -1966,7 +1966,7 @@ caseDriverByteOps = withBackend $ \env -> do
 
 -- TLS key-block vectors (master secret bytes 0..47, client
 -- random 0..31, server random 32..63; oracle-cross-checked
--- PRF outputs, RFC 2246 §6.3 layout) plus typed refusals.
+-- PRF outputs, RFC 2246 section 6.3 layout) plus typed refusals.
 caseDriverKeyMat :: IO ()
 caseDriverKeyMat = withBackend $ \env -> do
   let baseOid = ObjectId 86
@@ -2353,7 +2353,7 @@ caseDriverPoly1305 = withBackend $ \env -> do
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
 
--- | TLS-PRF through the driver over real HMAC-MD5\/SHA-1 —
+-- | TLS-PRF through the driver over real HMAC-MD5\/SHA-1 -
 -- 48-byte (even) and 47-byte (odd, shared middle byte) secrets,
 -- truncation, label\/seed separation, and typed refusals. The
 -- expected outputs come from the OpenSSL 4.0.2 CLI ('openssl
@@ -2404,7 +2404,7 @@ caseDriverTlsPrf = withBackend $ \env -> do
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
 
--- | HOTP through the driver over real HMAC-SHA1 — the
+-- | HOTP through the driver over real HMAC-SHA1 - the
 -- full RFC 4226 Appendix D vector set (counters 0-9, 6 digits) plus
 -- Python-hmac-oracle 7\/8-digit pins, verify verdicts, message
 -- variants, typed refusals, and the synthetic-only keygen pin.

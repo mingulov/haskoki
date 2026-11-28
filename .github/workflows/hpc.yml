@@ -11,14 +11,14 @@ name: hpc
 #
 # What it runs: forced `cabal build` first (Cabal-9341: a fresh
 # `cabal test` can probe haskoki-core-tests before the sibling main
-# library unit registers — run-gates.sh / ci.yml / prop-nightly
+# library unit registers - run-gates.sh / ci.yml / prop-nightly
 # precedent), then `cabal test --enable-coverage all`, then one
 # combined .tix (`hpc sum --union`), one text report PER LIBRARY
 # (`hpc report --include=<unitid>:`) plus per-library HTML
 # (`hpc markup`). Artifacts (hpc-coverage + hpc-test-log) stay
 # browseable from the run even when a suite fails (`if: always()` on
 # the report/upload steps): coverage from a near-passing run is still
-# the deliverable. The test step itself keeps its honest exit code —
+# the deliverable. The test step itself keeps its honest exit code -
 # no `|| true` anywhere.
 #
 # Documented excludes (T-5): the cabal autogen module `Paths_haskoki`.
@@ -30,7 +30,7 @@ name: hpc
 #
 # Hardened case, not a lane defect: the
 # worktree-new `AsyncSpec` case "committed eviction reclaims without
-# a later table read" (F-3 area) once failed under -fhpc only — a
+# a later table read" (F-3 area) once failed under -fhpc only - a
 # `Weak`-identity oracle for the newest payload (transient-root
 # survival differs under instrumentation) while the product behavior
 # held. Final triage replaced that sub-assert with a measured-byte
@@ -54,7 +54,7 @@ name: hpc
 # (entry tracking), which fails if any field is skipped. No
 # product change: durable bytes and the ABI are untouched.
 #
-# Pin policy (F-4): same as ci.yml — every third-party action is
+# Pin policy (F-4): same as ci.yml - every third-party action is
 # pinned to a full commit SHA with the human-readable tag as a
 # trailing comment on the same line.
 #
@@ -62,7 +62,7 @@ name: hpc
 # library modules (.mix basenames) are reconciled against the
 # reported modules and every inventoried suite must own a .tix;
 # the result lands in the bundle as hpc/module-reconciliation.json.
-# Gaps are explicit there and in the step log — never a silent
+# Gaps are explicit there and in the step log - never a silent
 # pass, and (this lane gates nothing) never a lane failure.
 
 on:

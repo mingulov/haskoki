@@ -1,11 +1,11 @@
-/* tests/c/release_smoke.c — release install smoke test.
+/* tests/c/release_smoke.c - release install smoke test.
  *
  * Standalone C program (non-Haskell executable): dlopen()s an
  * INSTALLED libhaskoki.so (resolving its GHC closure from the
  * artifact lib/ dir via the module's own $ORIGIN RUNPATH with
  * LD_LIBRARY_PATH unset, never from a toolchain)
  * and runs the install-acceptance slice over the FULL served
- * surface (demo-maximal per the product ruling — assert everything
+ * surface (demo-maximal per the product ruling - assert everything
  * actually served):
  * discovery, init, metadata, token presence, the EXACT served
  * mechanism catalog (count + CKM_SHA256 membership), two REAL

@@ -232,7 +232,7 @@ loginAttempt rules auth roExists hasEligible kind mName pin =
     -- State conflicts first: a doomed call consumes no attempts.
     -- A context grant needs exactly one always-authenticate
     -- operation still awaiting its first data call (binding by
-    -- uniqueness) — zero, a merely active plain operation, or two
+    -- uniqueness) - zero, a merely active plain operation, or two
     -- pending operations refuse before PIN evaluation.
     checkConflict :: TokenAuth -> Bool -> Bool -> LoginKind -> Maybe LoginDeny
     checkConflict a ro hasPending k = case k of
@@ -374,7 +374,7 @@ admitToken rules seatedCount
 -- target object's owner: the ONE pure writability decision.
 -- Read/write sessions admit everything; read-only sessions admit
 -- session objects and deny token objects with 'AdmitReadOnly'
--- (PKCS #11 Base v3.0 §5.7.1-5.7.3: "only session objects
+-- (PKCS #11 Base v3.0 section 5.7.1-5.7.3: "only session objects
 -- can be created/destroyed during a read-only session"). Every
 -- creation path (create, copy, generate, keypair, unwrap, derive,
 -- encapsulate, decapsulate) and every mutation of an existing
@@ -397,8 +397,8 @@ admitWritable readOnly isToken
 -- | Admit private-object creation against the session login: only
 -- the normal user (plain or holding a context grant) admits; public
 -- and SO sessions creating a private object deny with
--- 'AdmitLoginRequired' (PKCS #11 3.2 §5.7.1-5.7.2: private
--- objects are created under a user login — SO authentication is a
+-- 'AdmitLoginRequired' (PKCS #11 3.2 section 5.7.1-5.7.2: private
+-- objects are created under a user login - SO authentication is a
 -- distinct role that administers public objects only). Checked
 -- before 'admitWritable': authentication outranks the session mode.
 admitPrivate :: SessionLogin -> Bool -> Either AdmitDeny ()

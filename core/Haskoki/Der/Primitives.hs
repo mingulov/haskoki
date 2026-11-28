@@ -98,7 +98,7 @@ oidEcPublicKey = BS.pack [0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]
 oidDsa :: ByteString
 oidDsa = BS.pack [0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x38, 0x04, 0x01]
 
--- | DER OID 1.2.840.113549.1.3.1 (dhKeyAgreement, PKCS#3 keys —
+-- | DER OID 1.2.840.113549.1.3.1 (dhKeyAgreement, PKCS#3 keys -
 -- what OpenSSL emits for PKCS#3-param keygen).
 oidDhKeyAgreement :: ByteString
 oidDhKeyAgreement = BS.pack

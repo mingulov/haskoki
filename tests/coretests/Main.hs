@@ -2,7 +2,7 @@
 {- | Core-subset runner: the model specs that import pure-core
 modules only, compiled against @haskoki-core@ WITHOUT the runtime/FFI
 libraries. This suite's @build-depends@ names @haskoki:haskoki-core@
-and external data/test libraries only — any 'Haskoki.Runtime' or
+and external data/test libraries only - any 'Haskoki.Runtime' or
 'Haskoki.FFI' import here fails to compile, which structurally
 enforces the closure. Spec sources are shared with
 @haskoki-model-tests@ (each suite builds its own objects); the

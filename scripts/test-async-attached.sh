@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/test-async-attached.sh — attached-async C proof driver.
+# scripts/test-async-attached.sh - attached-async C proof driver.
 #
 # Builds the shared module in-container (`cabal build all`, incremental
 # over the bind-mounted dist-newstyle), then compiles

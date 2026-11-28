@@ -183,9 +183,9 @@ checkKeyTemplateAny wantClass defaultKey tmpl
 -- | Generation-time usage defaults: absent operation flags
 -- default TRUE on the strict key-template path (single/pair
 -- generation and KEM outputs), so minimal templates mint usable
--- keys — except @CKA_DERIVE@, which defaults FALSE per the
+-- keys - except @CKA_DERIVE@, which defaults FALSE per the
 -- PKCS#11 common key attributes table (derivation is opt-in);
--- explicit values — including FALSE — always win
+-- explicit values - including FALSE - always win
 -- (left-biased union). Defaults follow the object class: public
 -- keys default the public operations (encrypt\/verify\/wrap\/
 -- encapsulate), private and secret keys the full set (a private
@@ -260,16 +260,16 @@ data DerivedDomain
   deriving (Eq, Show)
 
 -- | The served secret-key destination types of a derivation and
--- their algorithm length domains (bytes). Variable-length types —
--- generic secrets, HKDF and the HMAC families — take any positive
+-- their algorithm length domains (bytes). Variable-length types -
+-- generic secrets, HKDF and the HMAC families - take any positive
 -- length the mechanism yields (their keygen rows cap at the 255-byte
 -- frame, which is a generation limit, not a key domain). AES is
 -- 16\/24\/32 and DES3 24 (the unwrap and PBKD2-generation tables),
 -- ChaCha20 32, HOTP the backend-enforced 16..64, RC4 1..256; every
 -- other served symmetric type takes its algorithm size from the keygen sweep
--- ('keygenSweepSpecs': fixed, discrete or ranged). Unlisted types —
+-- ('keygenSweepSpecs': fixed, discrete or ranged). Unlisted types -
 -- asymmetric (RSA, EC, DSA, DH, ML-KEM, ...), unserved legacy and
--- vendor numerics — have no secret-key domain ('Nothing') and refuse
+-- vendor numerics - have no secret-key domain ('Nothing') and refuse
 -- closed.
 secretKeyDomain :: Word64 -> Maybe DerivedDomain
 secretKeyDomain kt
@@ -350,8 +350,8 @@ checkDerivedTarget attrs n = do
 
 -- | Child key types a sealed byte-op input may mint: generic
 -- secrets, the HMAC families and vetted ciphers whose mechanisms
--- do not expose raw key bytes. Any other type — RC2, RC4,
--- Poly1305, DES2, DES3, DES, CAST, Salsa20 and the rest — refuses
+-- do not expose raw key bytes. Any other type - RC2, RC4,
+-- Poly1305, DES2, DES3, DES, CAST, Salsa20 and the rest - refuses
 -- closed with @CKR_TEMPLATE_INCONSISTENT@, since the child's own
 -- mechanism would hand the sealed bytes back (a Poly1305 tag with
 -- r = 0 is the sealed half; RC2 effective-bits stepping walks the
@@ -463,7 +463,7 @@ pendingFromAttrs st attrs = PendingObject
   }
 
 -- | Required byte-operation child protection (PKCS #11 3.2
--- §6.43.3–§6.43.7): sensitivity is required when any input key is
+-- section 6.43.3-section 6.43.7): sensitivity is required when any input key is
 -- sensitive; nonextractability is required when any input key is
 -- unextractable. Source values decide through the effective view
 -- (per-class defaults), matching the readback seal and the copy
@@ -496,7 +496,7 @@ byteOpsProtectionOf base mAux = ByteOpsProtection
 -- attributes inherit, matching values pass through) and the merged
 -- map carries into the pending object. When nothing is required
 -- the template stands unchanged here; the derive merge then fills
--- omitted rows from the sources (per §6.43). Scoped to the five
+-- omitted rows from the sources (per section 6.43). Scoped to the five
 -- byte-operation mechanisms only: no other derivation family
 -- consults this helper.
 --

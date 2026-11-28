@@ -166,7 +166,7 @@ denyCode StartBadCapacity = CKR_ARGUMENTS_BAD
 denyCode StartIncompatibleWork = CKR_ARGUMENTS_BAD
 
 -- | Rejoin a detached job: validate (id, function, token
--- identity\/generation, version, session, auth, capacity — in that
+-- identity\/generation, version, session, auth, capacity - in that
 -- order, before attaching anything), replay the recipe against the
 -- current model for a fresh reservation, start the live job (seeded
 -- when the record holds a prepared result), record the attachment,
@@ -204,7 +204,7 @@ joinRecord dc env table req rec = do
 -- the wrappers self-heal to the terminal state the table decided.
 -- An active owned by another table refuses WITHOUT resolving its
 -- local job id in this (wrong) table. 'Nothing' means the id is
--- free to attach. This gate is advisory — the atomic claim in
+-- free to attach. This gate is advisory - the atomic claim in
 -- 'joinRecipe' is the arbiter that decides genuinely simultaneous
 -- joins.
 attachmentGate
@@ -268,7 +268,7 @@ mustFunction rec = case nameJobFunction (S.jrFunction rec) of
 -- record: the record must name this context's home token (an
 -- id homed elsewhere is unknown to this join, even at an equal
 -- generation) at the current generation. Identity and generation
--- only — the stored record carries no login (durable state never
+-- only - the stored record carries no login (durable state never
 -- persists the active login), so authentication reads the live
 -- model in 'joinValidated' instead. Runs before session, body,
 -- capacity, claim, replan, and start.
@@ -288,7 +288,7 @@ checkToken dc rec = do
               (jrTokenGeneration rec) (trGeneration trec)))
         | otherwise -> pure (Right ())
 
--- | Session, auth, body, capacity, replan, and start — after the
+-- | Session, auth, body, capacity, replan, and start - after the
 -- attachment gate, function check, and token check all pass.
 joinValidated
   :: DetachCtx -> Env -> AsyncTable -> JoinRequest -> JobRecord
@@ -383,14 +383,14 @@ claimLost dc pid = do
 -- no kill can strand a claim between acquisition and
 -- protection. A replan or start refusal rolls back ONLY our
 -- claim attempt (the durable job is untouched and a retry may
--- claim again). The start runs masked inside a second mask —
+-- claim again). The start runs masked inside a second mask -
 -- its acquisition is one retry-free STM step plus a fresh
--- lock, so it never blocks — and cleanup owns the fresh id
+-- lock, so it never blocks - and cleanup owns the fresh id
 -- before anything runs restored again: from the STM commit
 -- through the attachment commit the transfer is either masked
 -- or covered by cleanup, so an interruption after the live
 -- start but before the commit retires the newly created
--- unregistered job and rolls the claim back — no live job
+-- unregistered job and rolls the claim back - no live job
 -- ever strands without an attachment decision and no claim
 -- ever sticks. The TEST-ONLY hook runs restored inside that
 -- transfer window (a no-op unless a test sets it); the commit
@@ -519,8 +519,8 @@ replanRecipe rules m st recFunc recipe = case recipe of
     callInput _ = Nothing
     -- | Re-plan one call submission; the planned effect must equal
     -- the detached one exactly, and the re-planned pair must check
-    -- as coherent call work (unreachable through the planner —
-    -- every produced execution checks — so a mismatch here is an
+    -- as coherent call work (unreachable through the planner -
+    -- every produced execution checks - so a mismatch here is an
     -- internal breach, refused loudly with no job submitted).
     replanCall :: FunctionId -> ByteString -> CryptoEffect -> Either String AsyncWork
     replanCall fid input fx =

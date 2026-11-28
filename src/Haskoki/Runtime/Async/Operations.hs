@@ -179,7 +179,7 @@ startJobChecked table req initial checkCoherence
 
 -- | Submit-time call-work admissibility: the carried triple must
 -- re-check under the submitting session (step presence, step/session
--- identity, the function/slot family, effect compatibility — first
+-- identity, the function/slot family, effect compatibility - first
 -- failure reports, before any id is consumed). Key pairs keep their
 -- existing contract: submit admits them and the drive refuses
 -- incoherent ones ('pairRefusal'), unchanged.
@@ -191,7 +191,7 @@ callWorkAdmissible sid (WorkCall w) =
 callWorkAdmissible _ (WorkKey _ _ _) = True
 
 -- | Submit-time outer-function coherence: the stored 'JobFunction'
--- must serve the inner work's family — sign work under 'JobSign',
+-- must serve the inner work's family - sign work under 'JobSign',
 -- digest work under 'JobDigest' (families from 'callWorkFamily'),
 -- single-key work under 'JobGenKey', pair work under 'JobGenKeyPair'.
 -- Key matching is PendingWork-shape based and effect-blind: inner
@@ -435,7 +435,7 @@ completeJob env table func jid del release =
 
 -- | The byte-payload length a completion would deliver: the raw
 -- bytes for 'CompBytes', zero for handle shapes (handles land in
--- the result struct's handle fields, never in a byte buffer — only
+-- the result struct's handle fields, never in a byte buffer - only
 -- @ulValue@ sizes, like @CK_ASYNC_DATA@).
 deliveryNeed :: Completion -> Word64
 deliveryNeed (CompBytes bs) = fromIntegral (BS.length bs)
@@ -444,7 +444,7 @@ deliveryNeed (CompTwoHandles _ _) = 0
 
 -- | Bytes-like held answers: bytes carry their payload, a
 -- unit answer delivers as empty bytes (the completion codec has no
--- unit shape — wire-identical to the pre-change held-empty-bytes
+-- unit shape - wire-identical to the pre-change held-empty-bytes
 -- behavior). 'Nothing' for verdict, resource, and error holdings.
 heldBytesLike :: CryptoResult -> Maybe ByteString
 heldBytesLike (GotBytes bs) = Just bs
@@ -476,7 +476,7 @@ commitAndTryDeliver env table jid job del delta releases release completion = do
       pr <- publish env delta
       case pr of
         -- A faulted publish still drains the commit's
-        -- releases exactly once — releases free engine resources
+        -- releases exactly once - releases free engine resources
         -- that exist independent of the model commit, so skipping
         -- the drain would orphan them until backend close (the
         -- stale-orphan precedent; frees are idempotent takes, so
@@ -512,7 +512,7 @@ commitAndTryDeliver env table jid job del delta releases release completion = do
                 -- (exactly-once write); a kill in a BLOCKED sink
                 -- still lands (blocking calls stay killable under
                 -- 'mask_') with the job 'Ready'. Sync throws
-                -- propagate at once — masking only delays
+                -- propagate at once - masking only delays
                 -- other-thread kills in non-blocking code.
                 dWrite del (encodeCompletion completion)
                 commitStep table jid s
@@ -525,12 +525,12 @@ commitAndTryDeliver env table jid job del delta releases release completion = do
 -- | Read a call completion out of a finisher's outputs.
 --
 -- Aux-output scope ruling (rebind hole, rule-with-criteria):
--- IN — zero outputs (legacy commits deliver the engine bytes) and
+-- IN - zero outputs (legacy commits deliver the engine bytes) and
 -- exactly one 'RegionBytes' output (delivers its bytes). OUT (loud
--- 'Nothing' — the caller fails the job, never silently drops or
+-- 'Nothing' - the caller fails the job, never silently drops or
 -- partially delivers): 2+ outputs of any regions (no per-function
--- join semantics exist — concatenate? first-wins? per-region
--- routing? — and no async-path finisher emits them);
+-- join semantics exist - concatenate? first-wins? per-region
+-- routing? - and no async-path finisher emits them);
 -- 'RegionHandle' on call paths (handles complete only via key
 -- paths: 'keyCompletion' admits 1 handle for 'JobGenKey', 2 for
 -- 'JobGenKeyPair'); 'RegionScalar'\/'RegionNested' anywhere (the
@@ -538,7 +538,7 @@ commitAndTryDeliver env table jid job del delta releases release completion = do
 -- one delivery carries exactly one payload shape; adding rebind
 -- would need a producer (none exists), per-family join semantics
 -- (specified nowhere), and a multi-shape completion plus FFI
--- delivery change (C ABI surface) — cost and risk without a
+-- delivery change (C ABI surface) - cost and risk without a
 -- producer, so OUT. Revisit if a finisher starts emitting
 -- multi-output: the loud failure points here.
 callCompletion :: ByteString -> [NativeOutput] -> Maybe Completion
@@ -657,20 +657,20 @@ cancelJob table jid = withJobLock table jid CancelUnknown $ \job ->
 -- | Whether a job state may be reaped.
 --
 -- Retention\/expiry ruling (rule-with-criteria): retention
--- bound — DUAL: at most 'maxRetainedTombstones' terminal
+-- bound - DUAL: at most 'maxRetainedTombstones' terminal
 -- tombstones per table AND at most 'maxRetainedBytes' retained
 -- bytes; every commit past either bound evicts the oldest
 -- (lowest-id) terminal tombstones first, so repeated jobs
--- cannot grow provider memory without bound — by count or by
+-- cannot grow provider memory without bound - by count or by
 -- bytes (tombstones retain full inputs plus completion
 -- payloads, so a count cap alone still admits tens of GiB).
 -- The live cap counts LIVE ONLY (tombstones never block
 -- submits; delivered tombstones retain their completion
--- payload until evicted or reaped). Who reaps when — the job
+-- payload until evicted or reaped). Who reaps when - the job
 -- OWNER via manual terminal-only 'reapJob' (synchronous, under
 -- the job lease) for eager release, plus automatic
 -- oldest-first eviction on commit; no background reaper
--- (discipline: no background threads). Cancel-after-detach —
+-- (discipline: no background threads). Cancel-after-detach -
 -- 'CancelUnknown' at the source (revoked from the table);
 -- cancel routes to the table that HOLDS the job, which
 -- post-revoke is the rejoin-side table ('joinJob' side), never
@@ -686,15 +686,15 @@ cancelJob table jid = withJobLock table jid CancelUnknown $ \job ->
 -- cap backstops the many-small case the suites pin.
 --
 -- Eviction invariant: eviction removes only terminal tombstones,
--- never the just-committed job and never a live job — so it can
+-- never the just-committed job and never a live job - so it can
 -- never resurrect a job, break a pending delivery, or change a
 -- live job's cancelability ('CancelOk' still wins on live; a
 -- concurrent loser still observes the winner). An EVICTED
 -- elder's later cancel observes 'CancelUnknown' rather than
--- 'CancelAlready' — exactly as if the owner had reaped it
+-- 'CancelAlready' - exactly as if the owner had reaped it
 -- (reaping and eviction agree on unknown). A poll\/complete that
 -- admitted its lease before the eviction and re-reads after it
--- likewise observes unknown — never a fabricated terminal.
+-- likewise observes unknown - never a fabricated terminal.
 data ReapEligibility = EligibleTerminal | BlockedLive
   deriving (Eq, Show)
 

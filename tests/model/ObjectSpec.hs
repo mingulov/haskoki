@@ -1,9 +1,9 @@
 {- | Object and attribute model tests.
 
-Part 1: mixed attribute read — one outcome carries readable values
+Part 1: mixed attribute read - one outcome carries readable values
 plus per-attribute failures under a failing overall code.
 Part 2: attribute codecs with bounds.
-Part 3: object lifecycle — create validation, destroy flows, copy,
+Part 3: object lifecycle - create validation, destroy flows, copy,
 find, and the generation-guarded external-handle map.
 Part 4: redaction across adversarial flag mixes and the partial
 get-attributes outcome (error plus effects, closing a parked item).
@@ -282,9 +282,9 @@ caseTemplateEntryBound = do
     Just tmpl -> assertEqual "64 entries admitted" 64 (length tmpl)
     Nothing -> assertFailure "64-entry template refused"
 
--- | A 65-entry create template — otherwise valid (class present,
+-- | A 65-entry create template - otherwise valid (class present,
 -- padding repeats one identical value, which is not contradictory)
--- — is refused loudly in-process (previously admitted).
+-- - is refused loudly in-process (previously admitted).
 caseCreateEntryBound :: IO ()
 caseCreateEntryBound = do
   (sid, m) <- openSession seeded
@@ -1940,7 +1940,7 @@ caseRedactionMixes = do
 -- | Parked item, closed with a production path: one 'planCall'
 -- yields an error code TOGETHER WITH the readable partial outputs
 -- (plus the per-attribute reasons and a publishable delta) in a
--- single outcome — nothing hand-constructed.
+-- single outcome - nothing hand-constructed.
 casePartialOutcome :: IO ()
 casePartialOutcome = do
   (sid, m1) <- openSession seeded
@@ -2124,7 +2124,7 @@ caseVisibilitySOIsolation = do
   foundU2 <- findHandles pcF3
   assertEqual "user re-find reveals both objects" 2 (length foundU2)
   -- Final-triage F-1(b): length-only is blind to wrong-member sets.
-  -- The key's old binding died at logout (fresh handle by design —
+  -- The key's old binding died at logout (fresh handle by design -
   -- asserting hk membership here is wrong); pin the documented shape:
   -- public handle stable, exactly one fresh non-hk handle, and the
   -- fresh handle resolves to a live object (not a phantom). The
@@ -2135,7 +2135,7 @@ caseVisibilitySOIsolation = do
   case filter (/= hu) foundU2 of
     [freshH] -> case resolveHandle m7 freshH of
       Nothing -> assertFailure "re-found key handle is dangling"
-      -- Codex-final minor: identity, not just liveness — a fresh
+      -- Codex-final minor: identity, not just liveness - a fresh
       -- alias to the public object must not pass this pin.
       Just ost -> assertEqual "re-found handle resolves to the key object"
         (osId ostK) (osId ost)
@@ -2211,8 +2211,8 @@ runSignFinish m sid name input cap = do
       Right m' -> pure (pc, m')
 
 -- | F-1 follow-up (cached-operation bypass): logout retires every
--- cached operation bound to a private key — on every same-slot
--- session, staged outputs included — so neither a public session
+-- cached operation bound to a private key - on every same-slot
+-- session, staged outputs included - so neither a public session
 -- nor a later SO login can drive init-before-logout key use. The
 -- unkeyed digest survives both transitions: retirement is
 -- selective, not a session wipe.
@@ -2452,8 +2452,8 @@ caseSlotIsolation = do
   assertEqual "cross-slot copy faults" CKR_OBJECT_HANDLE_INVALID codeC
 
 -- | Logout destroys private session objects (PKCS #11 3.2
--- §5.6.10): the delta carries the destruction, the old handle dies,
--- and re-login finds nothing — the object is gone, not hidden. The
+-- section 5.6.10): the delta carries the destruction, the old handle dies,
+-- and re-login finds nothing - the object is gone, not hidden. The
 -- public session object is untouched throughout.
 caseLogoutNoResurrection :: IO ()
 caseLogoutNoResurrection = do
@@ -2486,7 +2486,7 @@ caseLogoutNoResurrection = do
 -- session-owned ones: the handle dies at logout, stays dead across
 -- re-login, and only a fresh discovery handle reads again. The
 -- token object itself survives (logout destroys private session
--- objects only — the control for the destruction above).
+-- objects only - the control for the destruction above).
 caseLogoutTokenPrivate :: IO ()
 caseLogoutTokenPrivate = do
   (a, m0) <- openSession seeded
@@ -2510,8 +2510,8 @@ caseLogoutTokenPrivate = do
     _ -> assertFailure ("expected exactly the re-discovered handle, got: " ++ show found)
 
 -- | Logout destruction is scoped: every private session object on
--- the token dies — including ones created by a second same-slot
--- session — while public session objects, every token object, and
+-- the token dies - including ones created by a second same-slot
+-- session - while public session objects, every token object, and
 -- every other token survive untouched.
 caseLogoutDestructionMatrix :: IO ()
 caseLogoutDestructionMatrix = do
@@ -2570,9 +2570,9 @@ caseLogoutDestructionMatrix = do
   where
     resolvesIn h m = resolveHandle m h /= Nothing
 
--- | SO creation admission (PKCS #11 3.2 §5.7.1-5.7.2): the SO
+-- | SO creation admission (PKCS #11 3.2 section 5.7.1-5.7.2): the SO
 -- administers public objects (TRUSTED=true included) but cannot
--- mint private ones — create and copy both refuse with
+-- mint private ones - create and copy both refuse with
 -- CKR_USER_NOT_LOGGED_IN and allocate nothing. Template errors
 -- still precede admission, and admission still precedes the
 -- session mode.
@@ -2608,8 +2608,8 @@ caseSOCreationAdmission = do
   (codeTC, _) <- runReject m7 (createReq a [label "noclass", privateFlag])
   assertEqual "incompleteness precedes admission" CKR_TEMPLATE_INCOMPLETE codeTC
   -- Admission precedes the session mode: an SO login on a
-  -- read-only session (unreachable live — the SO/RO exclusion
-  -- forbids it — so flipped in-model purely to pin the planner
+  -- read-only session (unreachable live - the SO/RO exclusion
+  -- forbids it - so flipped in-model purely to pin the planner
   -- order) still reports the role, not the mode.
   let mRO = m7
         { mSessions = Map.adjust (\st -> st { ssReadOnly = True }) a (mSessions m7) }
@@ -2656,7 +2656,7 @@ caseContextGrantBinding = do
     _ -> assertFailure ("expected FxDigestInit, got: " ++ show effDI)
   (codeDigest, m8) <- runReject m7 (ctxLoginReq b)
   assertEqual "plain digest takes no grant" CKR_OPERATION_NOT_INITIALIZED codeDigest
-  -- The pending marked key grants — on its session only.
+  -- The pending marked key grants - on its session only.
   m9 <- snd <$> runCommit m8 (ctxLoginReq a)
   assertEqual "grant lands on A" LoginContextUser =<< loginOf m9 a
   assertEqual "B stays plain user" LoginUser =<< loginOf m9 b
@@ -2794,7 +2794,7 @@ caseContextCancelKeepsUnrelatedGrant = do
 
 -- | Context-PIN lockout performs the full logout transition: the
 -- token goes public on every session, private session objects die,
--- private handles stale, and private-key operations retire — while
+-- private handles stale, and private-key operations retire - while
 -- the user role stays locked and the SO role stays independent.
 caseContextLockoutLogsOut :: IO ()
 caseContextLockoutLogsOut = do
@@ -2831,7 +2831,7 @@ caseContextLockoutLogsOut = do
     Nothing -> assertFailure "session lost"
     Just st -> pure st
   assertEqual "B ops retired" [] (activeSlots (ssOps stB9))
-  -- The user role is locked (PIN_LOCKED, not ALREADY_LOGGED_IN —
+  -- The user role is locked (PIN_LOCKED, not ALREADY_LOGGED_IN -
   -- the token is public), while SO login still works.
   (codeU, m10) <- runReject m9 (loginReq a)
   assertEqual "locked user stays locked" CKR_PIN_LOCKED codeU
@@ -3303,7 +3303,7 @@ caseStorageDefaultsPrecedence = do
 -- ---------------------------------------------------------------------------
 --
 -- Expected codes (each table cell runs on a fresh model; the setup
--- session creates the target, then the test login — if any — is the
+-- session creates the target, then the test login - if any - is the
 -- only one, since token login is token-global):
 --
 --   create: public mints public only (private answers
@@ -3318,8 +3318,8 @@ caseStorageDefaultsPrecedence = do
 --     guide 2.6.3-2.6.4): no universal login check exists, and
 --     the positive control below pins create/copy/set/destroy
 --     all committing there.
---   copy/set/destroy: sampled — one cell per (role, mode,
---     visibility, lifetime) refusal class — since copy/set/destroy
+--   copy/set/destroy: sampled - one cell per (role, mode,
+--     visibility, lifetime) refusal class - since copy/set/destroy
 --     share the create admission gates plus visibility.
 --   trusted: only SO mints or marks TRUSTED=true; admission
 --     outranks the trusted check (public-RO set of TRUSTED=true
@@ -3332,7 +3332,7 @@ caseStorageDefaultsPrecedence = do
 --
 -- Read-only-token has no cell: the token-level write-protect flag
 -- is unoffered (it exists only in the vendored headers), so there
--- is no provider behavior to pin — recorded here, never as a pass.
+-- is no provider behavior to pin - recorded here, never as a pass.
 
 roleCells :: [Cell]
 roleCells =
@@ -3462,7 +3462,7 @@ caseTrustedSoOnly = do
 -- | Find visibility follows the login state: with one public and one
 -- private token object present, public and SO find-all return
 -- exactly the public handle; after logout the remembered private
--- handle refuses — logout kills private bindings, so stale and
+-- handle refuses - logout kills private bindings, so stale and
 -- invisible agree on CKR_OBJECT_HANDLE_INVALID.
 caseVisibilityFindCounts :: IO ()
 caseVisibilityFindCounts = do

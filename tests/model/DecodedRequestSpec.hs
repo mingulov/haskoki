@@ -5,11 +5,11 @@ values (templates, wanted lists, init arguments) from the FFI
 boundary to the planner, so the planner never re-parses
 'reqInput' on migrated paths. Equivalent requests through the C
 adapter, the Haskell API ('planDecoded'), and the simulated
-provider loop (plan → publish → re-read against a pure 'Model')
+provider loop (plan -> publish -> re-read against a pure 'Model')
 receive the same domain decision.
 
 Session writability is decided once in pure core
-('admitWritable', owner-aware per §5.7.1-5.7.3); the FFI owns
+('admitWritable', owner-aware per section 5.7.1-5.7.3); the FFI owns
 only the transport.
 
 The Transition create/copy seams dissolve with decode hoisting
@@ -768,7 +768,7 @@ caseKeySizeRangeMaps = do
     (mkDeny CKR_KEY_SIZE_RANGE "w")
 
 -- | Read-only sessions enforce the owner dimension through the C
--- adapter (§5.7.1-5.7.3): session-object create, copy,
+-- adapter (section 5.7.1-5.7.3): session-object create, copy,
 -- set-attributes, destroy, and generate admit; the token-object
 -- counterparts refuse with @CKR_SESSION_READ_ONLY@. Wrap creates
 -- no object and is ungated.
@@ -820,7 +820,7 @@ caseRoRefusals = do
     Nothing -> assertFailure "RO refusals wedged (60s timeout)"
     Just () -> pure ()
 
--- | The §5.7 owner dimension, pinned end to end on create:
+-- | The section 5.7 owner dimension, pinned end to end on create:
 -- read-only sessions admit session objects and refuse token
 -- objects; read/write sessions admit both.
 caseRoTokenDimension :: IO ()
@@ -917,7 +917,7 @@ caseContextLoginOpGate = do
 -- (token-only): user login on A, one private token object, live
 -- find cursors on A and B, a pending marked sign operation on A
 -- (context PINs evaluate only past the op gate), then three bad
--- context PINs lock the role and log the slot out — both
+-- context PINs lock the role and log the slot out - both
 -- cursors retire, so both sessions re-init cleanly instead of
 -- refusing OPERATION_ACTIVE.
 caseLockoutRetiresSlotCursors :: IO ()
@@ -1046,7 +1046,7 @@ targetKeyTmpl =
 
 -- | The codex construction hole, closed: a bytes job carrying a
 -- resource-producing effect ('FxDigestInit') is refused AT SUBMIT
--- with a loud typed denial — no id consumed, nothing to drive.
+-- with a loud typed denial - no id consumed, nothing to drive.
 caseSubmitRefusesInit :: IO ()
 caseSubmitRefusesInit = do
   table <- newAsyncTable 8
@@ -1119,7 +1119,7 @@ aesTmpl n =
 -- | Holdability battery: resource- and verdict-producing effects
 -- can never hold on a job (every completion gates on bytes-like
 -- holdings); everything else holds. Recovery effects hold by
--- their natural bytes shape — a driver that cannot run them
+-- their natural bytes shape - a driver that cannot run them
 -- refuses loudly at drive time (defense in depth, unchanged).
 caseHoldableBattery :: IO ()
 caseHoldableBattery = do
@@ -1152,7 +1152,7 @@ caseHoldableBattery = do
 
 -- | Pair-coherence battery: every planner-produced
 -- (pending-work, effect) shape coheres, and crossed shapes do
--- not — including the generation-args refinement (single vs pair
+-- not - including the generation-args refinement (single vs pair
 -- args) and undecodable args.
 casePairBattery :: IO ()
 casePairBattery = do
@@ -1277,7 +1277,7 @@ denyCodeOf (KeyDenied deny) = pure (kdCode deny)
 denyCodeOf other = assertFailure ("expected denial, got: " ++ show other)
 
 -- | A template that contradicts itself (same attribute, two
--- values — identical repeats collapse, so the values differ).
+-- values - identical repeats collapse, so the values differ).
 contradictoryTmpl :: [(AttributeType, AttributeValue)]
 contradictoryTmpl = [(AttrClass, ValULong 4), (AttrClass, ValULong 0)]
 
@@ -1294,7 +1294,7 @@ caseKeygenDoubleFault = do
 -- | Keypair generation at a full store refuses the validation
 -- code first: a contradictory public template refuses the
 -- template code, and an unknown mechanism refuses
--- MECHANISM_INVALID — never the bound code.
+-- MECHANISM_INVALID - never the bound code.
 caseKeypairDoubleFault :: IO ()
 caseKeypairDoubleFault = do
   (sid, m1) <- openSession rulesB seeded
@@ -1343,7 +1343,7 @@ createViaPlan rules model sid t = do
 
 -- | Unwrap at a full store refuses the validation code first: a
 -- short IV and a misaligned blob both refuse ARGUMENTS_BAD, and
--- an unknown wrapping handle refuses OBJECT_HANDLE_INVALID —
+-- an unknown wrapping handle refuses OBJECT_HANDLE_INVALID -
 -- never the bound code.
 caseUnwrapDoubleFault :: IO ()
 caseUnwrapDoubleFault = do
@@ -1364,7 +1364,7 @@ caseUnwrapDoubleFault = do
 
 -- | Authenticated unwrap at a full store refuses the validation
 -- code first: a short IV and a wrong-length blob both refuse
--- ARGUMENTS_BAD — never the bound code.
+-- ARGUMENTS_BAD - never the bound code.
 caseAuthUnwrapDoubleFault :: IO ()
 caseAuthUnwrapDoubleFault = do
   (mFull, st, hW) <- fillWithWrapper
@@ -1440,7 +1440,7 @@ openRoSession inst slot =
 
 -- | Pre-master keygen through the C adapter: a 2-byte
 -- CK_VERSION parameter admits (TLS 0x374), a null parameter
--- refuses PARAM_INVALID (0x71) — the funnel forwards params.
+-- refuses PARAM_INVALID (0x71) - the funnel forwards params.
 casePremasterViaC :: IO ()
 casePremasterViaC = do
   mTimed <- timeout 30000000 $ withManualInstance [slot0] $ \inst -> do

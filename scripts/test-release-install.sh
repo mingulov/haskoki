@@ -1,13 +1,13 @@
 #!/bin/sh
 # scripts/test-release-install.sh -- clean-container install test.
 #
-# Two legs, both on a BARE image (default ubuntu:26.04 — no GHC, no
+# Two legs, both on a BARE image (default ubuntu:26.04 - no GHC, no
 # toolchain, only documented system deps installed):
 #
 #   Leg A (prepared tree): mounts the make-release.sh output tree at
 #   /art and verifies:
 #     1. ldd over the artifact lib/ shows ZERO "not found" with a
-#        CLEAN environment (LD_LIBRARY_PATH unset — the module's
+#        CLEAN environment (LD_LIBRARY_PATH unset - the module's
 #        $ORIGIN RUNPATH resolves the bundled closure, and every
 #        libHS* must resolve INSIDE $ART/lib, never from the host)
 #     2. the shipped legacy provider (ossl-modules/legacy.so, plus
@@ -29,7 +29,7 @@
 #   starts). The leg also asserts the consumer environment carries
 #   no Haskell/Rust/Python toolchain.
 #
-# Usage (from haskoki/, on the HOST — this script drives docker):
+# Usage (from haskoki/, on the HOST - this script drives docker):
 #   scripts/test-release-install.sh [artifact-dir] [image] [bundle-tarball]
 #   defaults: dist-release/haskoki-<ver from cabal>  ubuntu:26.04
 #             dist-release/haskoki-<ver>-linux-x86_64.tar.gz
@@ -46,7 +46,7 @@
 # the packaged archive; run scripts/package-release.sh first).
 #
 # The inner docker runs honor the standing hard rules themselves
-# (timeout -s KILL + --network host — default-bridge DNS is dead in
+# (timeout -s KILL + --network host - default-bridge DNS is dead in
 # this environment, so the flag is what lets the in-container apt
 # reach the network), and an apt failure fails loudly with a clear
 # message instead of falling through to `cc: not found`.

@@ -74,7 +74,7 @@ RX_TOKEN_LINE = re.compile(r"ACCEPTS:\s*([A-Za-z0-9][A-Za-z0-9,\s]*)")
 RX_TOKEN_ID = re.compile(r"\bA[0-9]{2}\b")
 RX_CHAR_LIT = re.compile(r"'([^'\\\n]|\\\^.|\\.)'")
 # Haskell identifier constituents per GHC 9.10.3 (fix-3 path-3 sweep):
-# segment start Ll/Lo (+Lu/Lt: conid/module position — matched as a
+# segment start Ll/Lo (+Lu/Lt: conid/module position - matched as a
 # uniform superset since invalid shapes never compile, so skips there
 # are harmless); continue adds Nd/Nl/No/Mn/Lm + "'". Mc/Me/Cf, brackets
 # (Ps/Pe/Pi/Pf), symbols (S*/Po/Pd/non-ASCII Pc), digits/Mn/Lm at start
@@ -95,7 +95,7 @@ GAP_WS = " \t\n\r\v\f"
 # mis-scan. Generous: real code nests a handful deep (3 proved
 # lexically; GHC rejects un-spliced TH-in-TH outright, and even valid
 # spliced nesting past a few levels never occurs), and in-tree has
-# zero quasiquotes at all — the cap binds only adversarial shapes.
+# zero quasiquotes at all - the cap binds only adversarial shapes.
 QQ_NEST_CAP = 32
 
 
@@ -516,7 +516,7 @@ def _qq_span_end(text, start, level=1):
                 if e is None:
                     return None
             else:
-                # Raw inner: the raw-first |] ends it — bodies are
+                # Raw inner: the raw-first |] ends it - bodies are
                 # raw text, quotes/comments inside are data (fix 4).
                 e = text.find("|]", inner_start)
                 if e == -1:
@@ -721,9 +721,9 @@ def extract_comment_text(module_text):
             r = module_text.find("|]", open_end)
             if r == -1:
                 # No terminator: no-space comprehension when
-                # QuasiQuotes is off (scan as code — correct on
+                # QuasiQuotes is off (scan as code - correct on
                 # every compilable input); unterminated QQ/TH when
-                # on (GHC hard error — uncompilable). LOCKED (fix 2).
+                # on (GHC hard error - uncompilable). LOCKED (fix 2).
                 i += 1
                 continue
             if not is_bare_th:
@@ -735,17 +735,17 @@ def extract_comment_text(module_text):
                 if ctx == "code":
                     # R is code-level: a real QQ ends here, and pure
                     # code never holds |] (a `|` demands a following
-                    # qual/guard/operand; `]` provides none — parse
+                    # qual/guard/operand; `]` provides none - parse
                     # error). Skip either way.
                     i = r + 2
                     continue
                 if ctx == "line":
                     # R sits in a line comment: a real QQ still ends
-                    # at R, but the resume runs mid-comment to EOL —
+                    # at R, but the resume runs mid-comment to EOL -
                     # refuse if the gate could mint from that line (a
                     # comment opener) or desynchronize past it (a quote
                     # opens a phantom string in the fresh code-lexer
-                    # regardless of openers — fix 5, same mechanism as
+                    # regardless of openers - fix 5, same mechanism as
                     # the TH resumed-comment refusal).
                     resume_end = module_text.find("\n", r + 2)
                     resumed = module_text[r + 2:len(module_text)
@@ -796,7 +796,7 @@ def extract_comment_text(module_text):
                 # cannot bound, desynchronizing at comment quotes
                 # (simple shapes already trip the opaque guard below;
                 # the guard below misses comment-quote-paired resumes
-                # — fix 5). Refuse.
+                # - fix 5). Refuse.
                 raise _refusal_at(
                     module_text, i, "TH bracket span end inside a "
                     "resumed block comment (raw-reading resume): "
@@ -844,7 +844,7 @@ def extract_comment_text(module_text):
             i = q + 2  # skipped: span is data
         elif _is_symbol(module_text[i]):
             # Maximal-munch operator lexeme from its FIRST symbol
-            # char (`+--`, `:--`, `→--`, ...): `--` inside a run is
+            # char (`+--`, `:--`, `->--`, ...): `--` inside a run is
             # operator text, never a comment.
             j = i + 1
             while j < n and _is_symbol(module_text[j]):
@@ -985,7 +985,7 @@ def _selftest_root(tmp, mech_entries, modules, suites, extra_modules=None):
 # (full scratch-module bytes, cited case_id, resolves?): the EXACT bytes
 # compiled by GHC 9.10.3 during development (oracle sweep; verdicts in
 # task-912-fix2-report.md; the p3 QQ entries need the QqDef/A.B support
-# files in the sweep only — the gate never compiles). resolves?=False
+# files in the sweep only - the gate never compiles). resolves?=False
 # entries must mint nothing (dangling); resolves?=True entries must
 # token-resolve. Structural note: self-test and the oracle sweep
 # consume these same literals, so the GHC-validated bytes and the
@@ -1005,7 +1005,7 @@ FIX2_CORPUS = {
     "p1-caret-char": ("module FooSpec where\n"
                       "q = '\\^A'\n"
                       "-- ACCEPTS: A52\n", "A52", True),
-    # Path 2: `--` inside operator lexemes (failing: `+--`, `→--` mint).
+    # Path 2: `--` inside operator lexemes (failing: `+--`, `->--` mint).
     "p2-op-ascii": ("module FooSpec where\n"
                     "v = let (+--) a b = b in (1 :: Int) +-- \"ACCEPTS: A99\"\n",
                     "A99", False),
@@ -1764,7 +1764,7 @@ def self_test():
         decoy("quasiquote", "x = [qq|-- ACCEPTS: A99|]")
         # NOTE (fix2, GHC-forced): the original body `x = y ---ACCEPTS: A99`
         # is a genuine line comment per GHC (DUp2: clean compile), not an
-        # operator — `---x` takes the comment leg of the dash-run rule.
+        # operator - `---x` takes the comment leg of the dash-run rule.
         # Intent preserved with a GHC-true dash operator (`--A` would be
         # a comment too; `--->` is an operator per DOpNew/Dash3Gt).
         decoy("operator-dashes", "x = y --->ACCEPTS: A99")
@@ -1786,7 +1786,7 @@ def self_test():
                  'x = "ACCEPTS: A99"\n-- ACCEPTS: A06', "A06")
         resolves("char-quote-resync", "q = '\"'\n-- ACCEPTS: A07", "A07")
 
-        # Control 11 (Low 4 fix2): the GHC-validated corpus — gap,
+        # Control 11 (Low 4 fix2): the GHC-validated corpus - gap,
         # operator (ASCII + Unicode Sm/Sc/Sk/So + dash-run/haddock
         # boundaries), and quasiquote shapes. Negatives mint nothing;
         # positives resolve. Each text is the exact bytes GHC 9.10.3
@@ -1824,7 +1824,7 @@ def self_test():
                and sum("A42" in x for x in failures) == 2,
                "; ".join(failures))
 
-        # Control 13 (Low 4 fix3): the GHC-validated corpus — TH
+        # Control 13 (Low 4 fix3): the GHC-validated corpus - TH
         # brackets with buried |] (all four tags, typed, old-style,
         # nested, comment-buried), punctuation operators (prefix and
         # suffix per added class + boundary positives), and Unicode
@@ -1895,7 +1895,7 @@ def self_test():
                "; ".join(failures))
 
         # Control 15 (Low 4 fix3): the symbol table, one assertion per
-        # swept char — Sm/Sc/Sk/So/Po/Pd/Pc are symbols (minus ASCII
+        # swept char - Sm/Sc/Sk/So/Po/Pd/Pc are symbols (minus ASCII
         # `_`, which stays an identifier char); every other probed
         # category is not.
         symbol_cases = [
@@ -1918,7 +1918,7 @@ def self_test():
                       if _is_symbol(c) != want]
         expect("symbol-table-units", not symbol_bad, "; ".join(symbol_bad))
 
-        # Control 16 (Low 4 fix3): the quoter opener matcher — every
+        # Control 16 (Low 4 fix3): the quoter opener matcher - every
         # GHC-valid quoter shape matches (ASCII, Unicode Ll/Lo,
         # qualified, continue classes Nd/Nl/No/Mn/Lm/'/_); invalid
         # shapes (digit/quote/space starts, symbol/bracket/mark
@@ -1955,7 +1955,7 @@ def self_test():
                f"match={match_bad} nomatch={nomatch_bad} "
                f"th={th_flags_ok}")
 
-        # Control 17 (Low 4 fix4): the GHC-validated corpus — nested
+        # Control 17 (Low 4 fix4): the GHC-validated corpus - nested
         # raw spans with quote/comment bodies and gapped following
         # strings under TH and QuasiQuotes-only outers (both codex
         # failing variants), a valid 3-level spliced TH nest, and the
@@ -1980,7 +1980,7 @@ def self_test():
 
         # Control 17b (Low 4 fix4): GHC-valid refused shapes trip the
         # file LOUDLY ("refused to scan", never a silent dangle and
-        # never a token resolution) — the resumed-literal end, the
+        # never a token resolution) - the resumed-literal end, the
         # comment-buried end, and the depth-cap trip.
         for key in sorted(FIX4_CORPUS_REFUSED):
             mods = {"tests/alpha/FooSpec.hs": FIX4_CORPUS_REFUSED[key]}
@@ -2031,7 +2031,7 @@ def self_test():
                and sum("A42" in x for x in failures) == 2,
                "; ".join(failures))
 
-        # Control 19 (Low 4 fix5): the GHC-validated corpus — resume
+        # Control 19 (Low 4 fix5): the GHC-validated corpus - resume
         # locks proving the fix-5 refusals do not over-trip: an
         # operator run after a clean span end plus a real token, a raw
         # line-resume with a quoteless tail (permit preserved), and a
@@ -2056,7 +2056,7 @@ def self_test():
 
         # Control 19b (Low 4 fix5): GHC-valid refused shapes trip the
         # file LOUDLY ("refused to scan", never a silent dangle and
-        # never a token resolution) — the codex-exact line-buried end,
+        # never a token resolution) - the codex-exact line-buried end,
         # both block-buried ends, and the raw-path line+quote end.
         for key in sorted(FIX5_CORPUS_REFUSED):
             mods = {"tests/alpha/FooSpec.hs": FIX5_CORPUS_REFUSED[key]}
@@ -2095,9 +2095,9 @@ def self_test():
         # Control 21 (Low 4 fix5): resume-state audit unit pins. An
         # operator run covering a |] position counts as code (runs
         # hold no quotes or brackets, so the fresh lexer re-lexes them
-        # identically — maximal munch is deterministic); a strict char
+        # identically - maximal munch is deterministic); a strict char
         # literal can never span a |] position (no RX_CHAR_LIT shape
-        # covers `|` followed by `]` — pinned by near-miss shapes plus
+        # covers `|` followed by `]` - pinned by near-miss shapes plus
         # an exhaustive small-alphabet sweep).
         oprun_cases = ["v = x +|]", "v = x --|]", "v = x +---+|]"]
         oprun_bad = [t for t in oprun_cases

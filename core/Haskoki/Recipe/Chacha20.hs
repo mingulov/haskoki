@@ -4,8 +4,8 @@ Two rows, two codecs:
 
 * @CKM_CHACHA20_POLY1305@ takes the canonical
   @chacha20poly1305-params/1@ image: tag length (u64be, always
-  16 — the Poly1305 tag is fixed), nonce length (u64be, always
-  12 — the IETF 96-bit nonce), nonce, AAD (the remainder).
+  16 - the Poly1305 tag is fixed), nonce length (u64be, always
+  12 - the IETF 96-bit nonce), nonce, AAD (the remainder).
 * @CKM_CHACHA20@ takes the canonical @chacha20-params/1@
   image: initial block counter (u64be, the full 32-bit space),
   nonce length (u64be, always 12), nonce.
@@ -85,7 +85,7 @@ chachaNonceLen :: Int
 chachaNonceLen = 12
 
 -- | Maximum servable initial block counter (raw stream): the
--- full 32-bit space — the counter rides the IV natively, so no
+-- full 32-bit space - the counter rides the IV natively, so no
 -- framing bound applies.
 chachaMaxCounter :: Int
 chachaMaxCounter = 4294967295
@@ -151,7 +151,7 @@ decodeChachaStreamParams bs = do
 -- | Encode the backend ChaCha20 IV framing: the 4-byte
 -- little-endian initial block counter plus the 12-byte nonce
 -- (the 16 bytes 'cipherIvLen' pins for 'C_CHACHA20', exactly the
--- IV layout @EVP_chacha20@ takes — CLI-probed against
+-- IV layout @EVP_chacha20@ takes - CLI-probed against
 -- RFC 8439 section 2.4.2).
 encodeChachaIv :: Int -> ByteString -> ByteString
 encodeChachaIv counter nonce = encodeWord32LE counter <> nonce

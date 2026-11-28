@@ -41,7 +41,7 @@ static atomic_long g_cycles = 0;
 
 /* Codes the wait/close interplay legitimately produces. Notably
  * absent: CKR_GENERAL_ERROR (the guarded-Haskell tell-tale) and
- * anything else — garbage included. */
+ * anything else - garbage included. */
 static int legal_rv(CK_RV rv, int blocking) {
   return rv == CKR_CRYPTOKI_NOT_INITIALIZED || (!blocking && rv == CKR_NO_EVENT);
 }

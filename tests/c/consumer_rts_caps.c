@@ -1,4 +1,4 @@
-/* tests/c/consumer_rts_caps.c — capability-count consumer.
+/* tests/c/consumer_rts_caps.c - capability-count consumer.
  *
  * The provider pins one RTS capability and ignores GHCRTS: a second
  * capability lets two host threads first-evaluate the same constant

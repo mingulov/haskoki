@@ -1,4 +1,4 @@
-/* tests/c/consumer_x942_derive.c — X9.42 DH derive through public
+/* tests/c/consumer_x942_derive.c - X9.42 DH derive through public
  * C_DeriveKey with a derive-capable base.
  *
  * The external checker generates X9.42 DH key pairs without

@@ -1,6 +1,6 @@
 {- | RSA PKCS#1 v1.5 recipe: the fourth shape-group recipe.
 
-Twelve header mechanisms share one parameter shape — empty
+Twelve header mechanisms share one parameter shape - empty
 mechanism parameters, one-shot sign\/verify. Eleven rows bind a
 digest (@CKM_*_RSA_PKCS@: the backend hashes and signs in one
 step); @CKM_RSA_PKCS@ is the raw row (the input is signed directly

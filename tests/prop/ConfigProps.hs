@@ -91,7 +91,7 @@ pParseTotal = forAll genDoc $ \doc -> ioProperty $ do
 -- unordered traversal, global state). The second input is
 -- reverse-reversed (identical string, distinct thunk) so GHC's
 -- common-subexpression elimination cannot compute once and
--- compare against itself — an impure-counter mutant was verified
+-- compare against itself - an impure-counter mutant was verified
 -- to fail this property (see the TDD record).
 pParseDeterministic :: Property
 pParseDeterministic = forAll genDoc $ \doc ->

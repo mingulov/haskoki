@@ -64,15 +64,15 @@ import Haskoki.Runtime.Async.Table
 -- 'MVar' survives every record replacement for the job's life).
 -- The body always runs against the CURRENT record, reloaded under
 -- the held lease, so the state and epoch it decides on are read
--- together — never a fresh state paired with a stale epoch. A job
--- missing at reload — reaped or evicted while waiting for the
--- lease (eviction takes no lease) — takes the default without
+-- together - never a fresh state paired with a stale epoch. A job
+-- missing at reload - reaped or evicted while waiting for the
+-- lease (eviction takes no lease) - takes the default without
 -- running the body, exactly as if it were unknown at admission.
 --
 -- Ownership rule R1 backstop: an exception escaping a lease body with the job
 -- still claimed ('JobRunning') repairs the claim to failed (masked,
 -- best-effort), then rethrows. Stable states (pending\/ready\/
--- terminal) are untouched — in particular a delivery throw leaves
+-- terminal) are untouched - in particular a delivery throw leaves
 -- 'Ready' (R6 recoverable). Lock release and state repair composed.
 withJobLock
   :: AsyncTable -> JobId -> a -> (Job -> IO a) -> IO a
@@ -143,7 +143,7 @@ isTerminalState _ = False
 -- | The byte-budget quantity: the summed 'tombstoneBytes' of a
 -- table's terminal tombstones. Live jobs are excluded: they are
 -- transient and count-capped (8 per instance), and each pins
--- caller-live memory for its in-flight operation anyway — the
+-- caller-live memory for its in-flight operation anyway - the
 -- byte budget bounds the durable tombstone set, which is the
 -- FINAL-19 exhaustion path.
 --
@@ -175,7 +175,7 @@ retainedBytes table = do
 -- | Fixed per-tombstone structural allowance: 2048 bytes covering
 -- the scalar words every tombstone pins (job\/reservation\/step
 -- records, the map node, the lease lock, revision deps, ids,
--- return codes, handle\/completion\/'ByteString' records —
+-- return codes, handle\/completion\/'ByteString' records -
 -- worst-case census ~1.5 KiB, with margin). Payloads and
 -- trust-boundary texts are measured separately, never from this
 -- constant; see 'retainedBytes'.
@@ -203,7 +203,7 @@ workBytes (WorkKey res pw fx) =
 
 -- | Exact payload bytes of an effect: the summed length of every
 -- 'ByteString' field of every constructor. Arms marked [H] are
--- holdable — the only effects a table can hold (@startJobChecked@
+-- holdable - the only effects a table can hold (@startJobChecked@
 -- refuses the rest); arms marked [U] are unholdable and priced
 -- defensively for totality. Exhaustive (no wildcard): a new
 -- effect fails the build via @-Werror=incomplete-patterns@
@@ -250,14 +250,14 @@ effectBytes (FxKemDecaps _ _ params input) = -- [H] params + input
 -- plus any pinned planner step snapshot. Revision deps and the
 -- resource id are fixed scalar words, trust-boundary-
 -- constructed (planners emit exactly one dep; tests zero or
--- one) — covered by 'perTombstoneOverhead'.
+-- one) - covered by 'perTombstoneOverhead'.
 reservationBytes :: Reservation -> Int
 reservationBytes res =
   retainedStringBytes (resOperation res) + stepBytes (resStep res)
 
 -- | Retained bytes of a pinned planner step: the region name
 -- plus both session snapshots (post-plan ops and the session
--- state, which itself pins the post-plan ops — priced
+-- state, which itself pins the post-plan ops - priced
 -- separately because sharing between the two references is not
 -- guaranteed). Function, kind, and intent are scalars.
 stepBytes :: Maybe CryptoStep -> Int
@@ -289,7 +289,7 @@ pendingWorkBytes (PwDerivePub key _) = pendingObjectBytes key
 -- | Retained bytes of one pending template object: exact
 -- attribute payload bytes plus a 128-byte structural allowance
 -- per template entry covering its fixed scalar words (the map
--- node, the attribute key, and the value record — roughly 96
+-- node, the attribute key, and the value record - roughly 96
 -- bytes worst case, with margin). Entry counts are
 -- attacker-influenced (up to @maxTemplateEntries@ entries of up
 -- to @maxAttributeBytes@ each), so the allowance scales per

@@ -13,7 +13,7 @@ wrong base type \/ over-width templates), and the driver mapping
 slice 10e (Diffie-Hellman over EVP DH). Key fixtures are pinned
 CLI output (OpenSSL 4.0.2, ffdhe2048): @dhPrivA@ is a PKCS#8 DH
 private key, @dhPeerB@\/@dhPeerA@ the 256-byte peer public
-values, @dhSecretAB@ the agreement secret A↔B.
+values, @dhSecretAB@ the agreement secret A<->B.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module RecipeDhSpec (spec) where
@@ -103,7 +103,7 @@ ecSpki :: BS.ByteString
 ecSpki = hex "3059301306072a8648ce3d020106082a8648ce3d03010703420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"
 
 -- | A 1024-bit DSA SPKI (pinned CLI output): DH-shaped parameters
--- (SEQ of INTEGERs, p first) under a non-DH OID — the true OID
+-- (SEQ of INTEGERs, p first) under a non-DH OID - the true OID
 -- gate pin (an EC key fails on shape, never reaching the gate).
 dsaSpki :: BS.ByteString
 dsaSpki = hex "308201bf3082013306072a8648ce3804013082012602818100b867ca2b9d5492c483a19abf0f8d637359329324cf6ca8256bbf0903b419b6d585e59f2093ab802d3a9dcc5955311753605e17186cae28f827bfdd2bb5d34625036b68653daa54f3267ea7a0fad3e67ed37abc02b9ea44e2b2bdbadac614146422f973d952d13a4c4922e16e0016104bf5cfceb0cc941bbabbf1305847c0b47d021d00a1e94e2b4ead8d88a8bcd46d2412c907e30145784ad217f1ca30920f02818022fe3d64d3b4648e3c088ec7dcf6b15ba70e86cfc0a2037e13566053f7de17b41a8a8ce895863eb5d229a8d3e931f2ca476090d7f06868ab7cae1622d170998e9c12ec96df033bdc4a61e168c0421cb4023cfb81c90dd73d9ead1c46acdb4558e4df2091ed72d6181c871f8408a7354973d10a5adb389bc47b880c92bcaa00cf03818500028181008d5f4f60ed1c70502d625e3ec94605ea291a84846ea3540d8aaafe27a29e6907ebe3e0ad11d28e1e8ca9509ae597115099773a8bb490e4686e51ab23f5c73ad66c29323c9761ea07eec799bcdcb5b7d25344f7688bbf7b56b97cbd44813d059590990e5cb238ad557e864e49043329afa5e7423f0dc73b98283d87cb93eed456"

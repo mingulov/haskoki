@@ -3,7 +3,7 @@
 'planCreateObject' stores asymmetric keys the same way key generation
 does: @AttrValue@ carries PKCS#8 (private) or SubjectPublicKeyInfo
 (public) DER, while the PKCS#11 components stay stored verbatim for
-reads. The writers assemble that DER purely from components — the
+reads. The writers assemble that DER purely from components - the
 only runtime input the backend needs beyond the components is the
 curve OID, resolved by 'curveOidOfParams'. The readers run the
 other way at keygen finish time: the backend returns DER halves,

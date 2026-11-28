@@ -26,10 +26,10 @@ Context-specific authentication (the login machine) binds each
 grant by uniqueness to the single eligible active marked
 key/operation: admission requires exactly one
 always-authenticate slot still awaiting its first data call
-('hasSingleAuthPendingOp'), a second marked arrival — by init or by
-snapshot restore — refuses while a grant is outstanding, and the
+('hasSingleAuthPendingOp'), a second marked arrival - by init or by
+snapshot restore - refuses while a grant is outstanding, and the
 grant is consumed only at its
-defined point — the first data call of the bound slot
+defined point - the first data call of the bound slot
 ('gateDataCall'). A grant presented to a non-pending slot fails
 without being consumed (premature); a pending slot whose first
 data call arrives grantless terminates, so a later grant finds
@@ -305,7 +305,7 @@ isAesStreamMech m = case cipherRecipeFor m of
 
 -- | Length-preserving single-DES stream rows (@CKM_DES_CFB64@,
 -- @CKM_DES_CFB8@, @CKM_DES_OFB64@): same contract as the AES
--- stream rows — any input length round-trips length-preserved,
+-- stream rows - any input length round-trips length-preserved,
 -- ciphertext-tail chaining. (@CKM_DES_OFB64@ additionally joins
 -- 'isOfbMech' and never streams multipart updates.)
 isDesStreamMech :: MechanismId -> Bool
@@ -315,7 +315,7 @@ isDesStreamMech m = case cipherRecipeFor m of
 
 -- | OFB never streams multipart updates: its register evolves
 -- through the block cipher, so the planner cannot derive the next
--- register from the answer tail — only the final (which sees the
+-- register from the answer tail - only the final (which sees the
 -- whole buffer) runs the effect. CFB128/CFB8/CFB1 (and DES
 -- CFB64/CFB8) stream like CBC.
 isOfbMech :: MechanismId -> Bool
@@ -343,7 +343,7 @@ isKwpMech m = case cipherRecipeFor m of
   Nothing -> False
 
 -- | The KW-PKCS7 row (@CKM_AES_KEY_WRAP_PKCS7@): PKCS#7-pad to the
--- 8-byte wrap quantum (always padding) then RFC 3394 §6.2 over
+-- 8-byte wrap quantum (always padding) then RFC 3394 section 6.2 over
 -- the plain KW specs. Raw input needs >= 8 bytes (shorter pads
 -- below the 16-byte KW minimum); like the KW rows it never
 -- streams (one-shot integrity over the whole padded buffer).
@@ -388,12 +388,12 @@ isRc4Mech m = case cipherRecipeFor m of
 -- via 'dsaRecipeFor'; CMAC inits enforce the plain/GENERAL
 -- shape via 'cmacRecipeFor'; AEAD inits enforce the caller IV and
 -- approved tag width via 'gcmRecipeFor'; CCM inits refuse
--- out-of-range nonces and tag widths (§2.20.2 pins
+-- out-of-range nonces and tag widths (section 2.20.2 pins
 -- 'CKR_MECHANISM_PARAM_INVALID' for bad CCM parameters at init);
 -- later slices extend this to KDF recipes.
 -- Every refusal here judges only the mechanism parameter
 -- (@pMechanism->pParameter@: NULL, wrong length or malformed), so
--- each one is 'CKR_MECHANISM_PARAM_INVALID' — PKCS#11 v3.1 section
+-- each one is 'CKR_MECHANISM_PARAM_INVALID' - PKCS#11 v3.1 section
 -- 5.1.6: "Invalid parameters were supplied to the mechanism
 -- specified to the cryptographic operation". 'CKR_ARGUMENTS_BAD'
 -- (the generic function-argument code) stays with the faults that
@@ -520,7 +520,7 @@ checkRecover args incoming = case (recoverRoleOf (iaOp args), iaRecover args) of
 
 -- | Whether a fresh always-authenticate operation may join the session:
 -- a held context grant already binds by uniqueness to the pending
--- operation, so a second pending arrival refuses — whether it arrives
+-- operation, so a second pending arrival refuses - whether it arrives
 -- by init ('checkKeyBinding') or by snapshot restore, which routes
 -- through this same guard.
 grantAdmitsPending :: SessionState -> Bool
@@ -783,7 +783,7 @@ gateDataCall st sc = case commonAuth sc of
 -- | Stage final bytes through the output planner: success frees the
 -- slot (no staged output is retained), a short buffer retains the
 -- full bytes with their planner liveness for 'retryStaged'. A size
--- query ('IntentNull') always stages — even an empty output, which
+-- query ('IntentNull') always stages - even an empty output, which
 -- would otherwise "fit" and free the slot before the recall.
 stageBytes
   :: String -> ByteString -> OutputIntent

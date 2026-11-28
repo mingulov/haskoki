@@ -1,4 +1,4 @@
-/* tests/c/consumer_class_confusion.c — asymmetric key types refuse
+/* tests/c/consumer_class_confusion.c - asymmetric key types refuse
  * on secret-class objects.
  *
  * A CKO_SECRET_KEY object carrying an asymmetric CKA_KEY_TYPE is

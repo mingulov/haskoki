@@ -1,4 +1,4 @@
-/* tests/c/async_restart.c — two-process SQLite recovery proof.
+/* tests/c/async_restart.c - two-process SQLite recovery proof.
  *
  * Standalone C program (non-Haskell executable), run twice as TWO
  * SEPARATE OS processes against one SQLite store file:

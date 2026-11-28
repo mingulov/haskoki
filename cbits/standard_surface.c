@@ -1,4 +1,4 @@
-/* cbits/standard_surface.c — standard-surface integrator.
+/* cbits/standard_surface.c - standard-surface integrator.
  *
  * Owns the per-init-interval standard-surface instance handle (a
  * StablePtr from Haskoki.FFI.Standard): installed by C_Initialize,
@@ -438,7 +438,7 @@ static void put_u64le(uint8_t *dst, uint64_t v) {
 
 /* Resolve the live instance or report NOT_INITIALIZED (defensive:
  * live_interval gates first; both must agree). Call ONLY with
- * the state lock held — C_Finalize closes under that same lock, so
+ * the state lock held - C_Finalize closes under that same lock, so
  * a handle resolved here stays live through the Haskell entry. */
 static void *live_std(void) {
   if (!haskoki_live_interval()) {
@@ -559,7 +559,7 @@ CK_RV std_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo) {
  * counts and PIN-state flags from the model. Session maxima and
  * PIN bounds come from the ONE effective policy
  * (Haskoki.Session.effectivePolicy via haskoki_std_token_policy),
- * the same policy session admission reads — never a second
+ * the same policy session admission reads - never a second
  * hand-maintained table here. The serial is the slot's durable
  * token identity in canonical 16-char lowercase hex
  * (haskoki_std_token_serial): independent of slot and label, so it
@@ -2913,7 +2913,7 @@ static hkdf_class_t hkdf_params_class(const CK_HKDF_PARAMS *hp) {
  * rows + TLS-PRF + SP 800-108 rows + TLS-KDF
  * rows + the pub-from-priv row; mirrors the
  * Haskoki.Recipe.Ecdh/Dh/Kdf/TlsPrf/Sp800108/TlsKdf/Ssl3/PubPriv
- * tables — Haskell re-checks membership before planning). */
+ * tables - Haskell re-checks membership before planning). */
 static int derive_opaque_ok(CK_MECHANISM_TYPE mech) {
   switch (mech) {
   case CKM_TLS_PRF:
@@ -2986,7 +2986,7 @@ static int derive_opaque_ok(CK_MECHANISM_TYPE mech) {
 }
 
 /* The key-material quartet accepts a NULL phKey: its outputs live in
- * the mechanism params (v3.2 §6.39.6/§6.40.6: phKey "should be a
+ * the mechanism params (v3.2 section 6.39.6/section 6.40.6: phKey "should be a
  * NULL_PTR"). Every other row still demands the slot. */
 static int derive_null_phkey_ok(CK_MECHANISM_TYPE mech) {
   return mech == CKM_TLS_KEY_AND_MAC_DERIVE ||

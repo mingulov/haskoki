@@ -3,7 +3,7 @@
 
 The direct symbols (@haskoki_initialize@, @haskoki_finalize@,
 @haskoki_get_slot_list@) are implemented in C
-(@cbits\/standard_surface.c@) over C-owned atomic liveness state —
+(@cbits\/standard_surface.c@) over C-owned atomic liveness state -
 no Haskell global remains (see @tests\/model\/FfiHygieneSpec.hs@,
 which pins zero top-level mutable state tree-wide).
 Metadata ('C_GetInfo'), mechanism advertisement, and the one-shot
@@ -11,9 +11,9 @@ SHA-256 slice are served from the C facade's static data \/
 TEMPORARY adapter; the pure request\/outcome contracts
 route everything past discovery.
 
-Lifetimes (per @03-abi-and-runtime.md@ §5): the GHC RTS is
+Lifetimes (per @03-abi-and-runtime.md@ section 5): the GHC RTS is
 process-lifetime (started once by @cbits\/rts_bootstrap.c@, never shut
-down). Finalization MUST NOT stop the RTS — there is deliberately
+down). Finalization MUST NOT stop the RTS - there is deliberately
 no @hs_exit@ anywhere in this package's own sources (see
 @scripts\/test-loader.sh@ static checks).
 
@@ -140,7 +140,7 @@ toRV :: Word32 -> CULong
 toRV = CULong . fromIntegral
 
 -- | Run an export body with the mandatory top-level exception boundary
--- (§03.8): no Haskell exception may cross into C. Ordinary failure
+-- (section 03.8): no Haskell exception may cross into C. Ordinary failure
 -- surfaces as 'CKR_GENERAL_ERROR'.
 guarded :: IO CULong -> IO CULong
 guarded body = do
@@ -325,7 +325,7 @@ haskokiCryptoClose ctx = guardedUnit $
 -- | Publish a prepared commit, then drain its releases through the
 -- backend (every commit-application site routes here, so
 -- releases are impossible to forget). A faulted publish
--- still drains (drain-then-report) — releases free engine
+-- still drains (drain-then-report) - releases free engine
 -- resources that exist independent of the model commit.
 publishCommit :: Env -> BackendEnv OpenSSL4 -> PreparedCommit -> IO (Either ModelFault ())
 publishCommit env be pc = do

@@ -7,7 +7,7 @@
 # (forwarded-call) lines: parity = same CKR + same outputs direct vs
 # proxied. Topology-specific lines ("topology:", "invent:", "crypto:",
 # "routed:" prefixes) are asserted strictly per mode by the scenarios
-# themselves but excluded from the diff — see
+# themselves but excluded from the diff - see
 # the 2026-09-21 proxy-parity session notes for each exclusion's cited
 # mechanism (merged shim catalog, derive shape gate, shim-side
 # session validation, absent vendor trampolines).
@@ -16,7 +16,7 @@
 #   source: https://github.com/mingulov/pkcs11-proxy-ng
 #   commit: ed803d463eb886cc42dff47afe5c03b162b37286 (tag v0.3.1,
 #             "Record v0.3.1 quality receipt"; annotated-tag object
-#             5e83039; R10 re-pin — v0.2.2 superseded: v0.3.x fixes
+#             5e83039; R10 re-pin - v0.2.2 superseded: v0.3.x fixes
 #             upstream close-state completion (Q01 rounds),
 #             InitToken label bytes (Q03), and mechanism ABI
 #             discovery (Q04); no new haskoki-side divergences,
@@ -29,7 +29,7 @@
 #             backend (backend codes surface); derive garbage fails
 #             closed 0x71 before key-type/args checks (3 known
 #             divergences, branched in consumer_roundtrip).
-#             R9 pin was v0.2.2 (commit 1ed7cc15…: fixed upstream
+#             R9 pin was v0.2.2 (commit 1ed7cc15...: fixed upstream
 #             #35 logout DATA loss, #36 cert-find hole, #37 daemon
 #             death on message params, and #39 IV-shaped
 #             message-init 0x71); v0.2.1 was attempted and
@@ -67,7 +67,7 @@
 #   from a pristine v0.3.1 build; byte-identity is re-verified by
 #   the demo image proxy stage, which rebuilds from the same commit
 #   SHA + locked recipe and asserts commit, Cargo.lock, and this
-#   pair via PROXY_CANON_* — fail closed on ANY mismatch, FINAL-35).
+#   pair via PROXY_CANON_* - fail closed on ANY mismatch, FINAL-35).
 #
 # Historical /tmp builds (a past review concern): EIGHT
 # divergent pairs were found under /tmp (five hash-distinct).
@@ -80,7 +80,7 @@
 # by the v0.2.0 re-pin above): /tmp/pkcs11-proxy-ng/target/release/
 # held a build at a48b60b (clean checkout) whose artifacts were
 # byte-identical to the THEN-canonical a48b60b pair (daemon
-# 260cb245…, shim 8ea85073… — NOT the v0.2.0 pair above).
+# 260cb245..., shim 8ea85073... - NOT the v0.2.0 pair above).
 #
 # Sensitivity proof (a parity script that cannot fail is theater):
 #   HASKOKI_PARITY_SEED_MISMATCH=1 mutates one compared
@@ -233,35 +233,35 @@ fi
 # Per-version entries base:leg:version:upstream-issue-URL
 # skip only that leg+version's proxied run; version is one of
 # 2.40/3.0/3.1/3.2 (whole-leg and whole-basename entries keep working).
-# message_routed (R9: raw-IV init now forwards, #39 fixed — leg stays
+# message_routed (R9: raw-IV init now forwards, #39 fixed - leg stays
 # for the remaining #23 defects: EncryptMessageNext IV repair /
 # supply-at-end / replace-at-end plus the GCM KAT sweep, 5 fails).
 # async_routed: fixed GetID/Join refusals; Complete source cannot preserve
 # caller output bindings/capacity. Direct success is not transport parity.
 # notifications_routed (R9: a48b60b deadlocked Finalize behind a
 # parked native wait; v0.2.2 refuses blocking waits at daemon
-# admission instead — fail-fast FUNCTION_NOT_SUPPORTED, zero native
-# attempts, mutex dropped before the RPC — but a refusal is not
+# admission instead - fail-fast FUNCTION_NOT_SUPPORTED, zero native
+# attempts, mutex dropped before the RPC - but a refusal is not
 # transport: callback association and provider control are still
 # not transported, so the quarantine stays).
 # Valid empty polling remains parity-eligible in consumer_notifications_poll.
 # dual_routed/recover_routed: per-(version,leg) runs with transcript diff.
-# dual/recover :3.1 legs (R9: REMOVED on v0.2.2 — all hold: dual
+# dual/recover :3.1 legs (R9: REMOVED on v0.2.2 - all hold: dual
 # route/equiv/neg 64/148/13, recover route/pkcs/flags/neg
 # 48/40/21/83 forwarded lines identical; backend-published 3.1 is
 # functional, upstream #29 closed):
 # https://github.com/mingulov/pkcs11-proxy-ng/issues/29; T-M07 R1.
-# dual_routed route+neg × 3.2 (R5: REMOVED on v0.2.0 — both hold,
+# dual_routed route+neg × 3.2 (R5: REMOVED on v0.2.0 - both hold,
 # 191/140 forwarded lines identical; the a48b60b NULL out-length /
 # NULL-part causes are fixed by the v0.2.0 NULL-handling rework):
 # https://github.com/mingulov/pkcs11-proxy-ng/issues/30; T-M07 R2.
-# recover_routed neg × 2.40/3.0/3.2 (R5: REMOVED on v0.2.0 — holds,
+# recover_routed neg × 2.40/3.0/3.2 (R5: REMOVED on v0.2.0 - holds,
 # 83 forwarded lines identical per version; the :3.1 entry below now
 # does real work instead of duplicating this one):
 # https://github.com/mingulov/pkcs11-proxy-ng/issues/31; T-M07 R3.
 # Reproductions + 28-pair transcripts: task-m07/matrix receipt.
 # consumer_certificates:lifecycle+atomicity (R5: SHRUNK on v0.2.0 to
-# the :3.1 legs under issue 28 — 2.40/3.0/3.2 hold since v0.2.0
+# the :3.1 legs under issue 28 - 2.40/3.0/3.2 hold since v0.2.0
 # forwards GAV instead of zeroing the caller canary buffer):
 # https://github.com/mingulov/pkcs11-proxy-ng/issues/26; T-C09 R8.
 # consumer_certificates:visibility (R5: MOVED 26->27; fix round 1,
@@ -298,11 +298,11 @@ fi
 # upstream issue, and 27 is its nearest reference:
 # https://github.com/mingulov/pkcs11-proxy-ng/issues/27.
 # consumer_certificates:create+find+lifecycle+atomicity:3.1 (R9:
-# REMOVED on v0.2.2 — all hold, 112/174/215/87 forwarded lines
+# REMOVED on v0.2.2 - all hold, 112/174/215/87 forwarded lines
 # identical per version x storage; upstream #28 closed):
 # https://github.com/mingulov/pkcs11-proxy-ng/issues/28; T-C09 R10.
-# consumer_certificates:find (R5: NEW whole-leg on v0.2.0 — find
-# never returned CKO_CERTIFICATE; R9: REMOVED on v0.2.2 — upstream
+# consumer_certificates:find (R5: NEW whole-leg on v0.2.0 - find
+# never returned CKO_CERTIFICATE; R9: REMOVED on v0.2.2 - upstream
 # #36 fixed and closed, leg holds all versions x storages):
 # https://github.com/mingulov/pkcs11-proxy-ng/issues/36.
 DIRECT_ONLY="message_routed:https://github.com/mingulov/pkcs11-proxy-ng/issues/23
@@ -501,14 +501,14 @@ EOF
 # fail proxied while NULL-param legs pass. The override merges
 # per-mechanism over the embedded defaults (proxy
 # MechanismRegistry::merge_config: additive insert, existing
-# entries untouched), so these mappings are the whole delta —
+# entries untouched), so these mappings are the whole delta -
 # no proxy rebuild, no re-pin. Upstream should gain 0x002E in
 # mechanism_params_default.toml next to 0x001D, and 0x401D next
 # to the other *_HMAC_GENERAL rows; until then this file is the
 # recorded extension point (extend here, never fork
 # the pinned binaries).
 # v0.2.0 notes (R5): embedded absorbed all of the above plus the
-# RC2/DES-CFB8/SSL3-MAC/AES-GMAC/MAC_GENERAL/ECDH-wrap rows —
+# RC2/DES-CFB8/SSL3-MAC/AES-GMAC/MAC_GENERAL/ECDH-wrap rows -
 # only 0x1094/0x210C/0x403A still need this file. The absorbed
 # rows stay (harmless duplication, keeps one file for both
 # sides). v0.2.0 REQUIRES the two-sided wiring: the daemon
@@ -853,7 +853,7 @@ seed_mutate() {
   # rules, so the mutation flows through the real processing
   # path). PASS trailers are excluded (normalize reduces them,
   # which would erase the marker). Fails loud when no retained
-  # line exists — a scenario with nothing compared is vacuous.
+  # line exists - a scenario with nothing compared is vacuous.
   [ "${HASKOKI_PARITY_SEED_MISMATCH:-0}" = "1" ] || return 0
   if awk '!done && !/^(topology:|invent:|crypto:|routed:|PASS:)/ \
       { $0 = $0 " [SEED-MUTATED]"; done = 1 } { print }' \

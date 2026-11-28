@@ -74,7 +74,7 @@ isSp800Mech mech = case sp800RecipeFor mech of
 
 -- | SP 800-108 effects: the mode expansion over the HMAC
 -- route, truncated to the planned length (capped by
--- 'maxSp800Total' with the L-fit check — the planner caps
+-- 'maxSp800Total' with the L-fit check - the planner caps
 -- honestly, so off-range fires only for hand-built
 -- effects). A non-bytes key is 'CryptoBadKey'.
 runSp800 :: CryptoBackend b => BackendEnv b -> Sp800Exec -> KeyMaterial -> Int -> IO CryptoResult
@@ -94,7 +94,7 @@ runSp800 env ex key outLen = case key of
   _ -> pure (GotCryptoError (CryptoBadKey "driver"
     "key derivation needs raw secret bytes"))
 
--- | SP 800-108 expansion (NIST SP 800-108 §5.1\/5.2\/5.3)
+-- | SP 800-108 expansion (NIST SP 800-108 section 5.1\/5.2\/5.3)
 -- over the HMAC route: counter @K(i) = PRF(KI, [i]_r ||
 -- fixed || [L]_l)@, feedback @K(i) = PRF(KI, K(i-1) ||
 -- fixed || [L]_l)@ with @K(0) = IV@, double-pipeline @A(i)

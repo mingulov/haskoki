@@ -41,9 +41,9 @@ import Haskoki.Runtime.Storage.Records
 -- in-flight operation on its handle (commit, reset, load,
 -- inspect, reload), then marks the handle closed. After a close
 -- returns, every world-touching operation on that handle fails
--- closed instead of touching released state — loads, inspect,
+-- closed instead of touching released state - loads, inspect,
 -- reload, and meta loads report 'Left' 'storeClosed', commits
--- and resets report 'NotCommitted' 'storeClosed' — while
+-- and resets report 'NotCommitted' 'storeClosed' - while
 -- 'storeQuarantined' and 'storeStats'
 -- stay readable (live-handle properties that never touch the
 -- world). 'storeInspect' is fallible for the same reason: a
@@ -85,7 +85,7 @@ data Store = Store
   -- reservation reconciles before any id is returned: resolved
   -- present returns the durable id, resolved absent fails with
   -- nothing written, and an unresolvable verification failure
-  -- quarantines and fails — never a shared id. Reset and drop
+  -- quarantines and fails - never a shared id. Reset and drop
   -- keep the mark and fold deleted ids into it (a stale
   -- pre-reset id can never name new work, even on a legacy
   -- store whose mark never advanced); exhaustion refuses

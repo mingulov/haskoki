@@ -6,7 +6,7 @@
 # (smoke/full x direct/proxy, all under --network none; direct
 # byte-exact, proxy stable-core strict), compare diff
 # (under --network none; frozen parity subset: 61 exclusions,
-# strict — no flaky variance allowance) + the shipped
+# strict - no flaky variance allowance) + the shipped
 # compare-classify wrapper leg (in-image ok + drift controls),
 # help texts + usage-error matrix + examples (incl. proxy-example
 # 5/5) + JSON purity, arbitrary-UID rerun,
@@ -89,13 +89,13 @@ latest_run() {
 
 # Strict byte-exact set assertion (R5 section 4: the v0.2.2 freeze
 # classifies every id as stable-eligible, so ZERO flaky variants are
-# allowed — any variance fails loud and re-opens section 4 with
+# allowed - any variance fails loud and re-opens section 4 with
 # current-pin evidence; the R3d allowance it replaces is recorded in
 # task-R3-report.md section 9.8).
 # $1 = label, $2 = expected file, $3 = actual file. No $4.. accepted.
 # Passes iff actual == expected line-for-line, compared BYTE-exact
 # (line terminators included: CRLF or a missing final LF fails);
-# anything else — a missing line, an unexpected line — fails loudly
+# anything else - a missing line, an unexpected line - fails loudly
 # with a diff.
 check_stable_core() {
   label="$1"; exp="$2"; act="$3"; shift 3
@@ -323,15 +323,15 @@ if [ "$PHASE" = all ] || [ "$PHASE" = full ]; then
 # withdrawn; derive-default re-freeze: 21/21, see below; 0.3.0
 # re-freeze: 45/45; 0.3.1 + parity re-freeze: 24/24, see below).
 # Direct is byte-exact (deterministic across runs).
-# Proxy asserts a stable 24-line core exactly (strict, codex I4 —
+# Proxy asserts a stable 24-line core exactly (strict, codex I4 -
 # the failed pair's historical {pass, fail} bound is NOT suppressed);
 # any other line fails loudly. R9 delta vs R5: +2 GMAC message-init
 # lines (init params now forward; the backend's native 0x7 refusal
 # surfaces byte-identical in both lanes, verified in the run dirs).
 # F-9 delta vs R9: -5 AES_GCM message lines (F-9 withdrew
 # CKF_MESSAGE_* from the GCM row; the framework skips message ops
-# whose flags are not advertised — verified in framework source
-# test_mech_message.py — so the oracle no longer reports them).
+# whose flags are not advertised - verified in framework source
+# test_mech_message.py - so the oracle no longer reports them).
 # v0.5 delta vs F-9: -4 lines (AES_GMAC and HOTP sign/verify message-init).
 # GMAC withdrew CKF_MESSAGE_*, so its 10 message test ids are no longer
 # collected (full-lane total 10993 -> 10983; the 10993 baseline is inferred
@@ -343,7 +343,7 @@ if [ "$PHASE" = all ] || [ "$PHASE" = full ]; then
 # default CKA_DERIVE to false (PKCS#11 3.2 Table 26); the checker
 # generates X9.42 pairs without CKA_DERIVE=TRUE and then derives, so the
 # three derive tests fail with CKR_KEY_FUNCTION_NOT_PERMITTED in both
-# lanes (ECDH and PKCS#3 DH tests still pass — those set the flag).
+# lanes (ECDH and PKCS#3 DH tests still pass - those set the flag).
 # Five X9.42 negative tests now xfail instead of reaching parameter
 # validation; tests/c/consumer_x942_derive.c pins the same refusals
 # (all CKR_MECHANISM_PARAM_INVALID) with a derive-capable base.
@@ -354,7 +354,7 @@ if [ "$PHASE" = all ] || [ "$PHASE" = full ]; then
 # 3 parametrized ids, 48 digest-KD ids added: 95 pre-fix), then the
 # provider fix (FIPS 46-3 adjustment at derive finish) flips all 71
 # parity ids out of failed (49 pass; 22 DES2 xfail on the checker's
-# own marker — downstream ECB KAT init refuses, DES2 cipher rows
+# own marker - downstream ECB KAT init refuses, DES2 cipher rows
 # unserved). Full-direct findings equal the fast-lane failed set
 # exactly (same 24 ids, verified by re-run).
 run_check direct full 1
@@ -421,9 +421,9 @@ failed test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_componen
 EOF
 [ "$(wc -l < "$OUT/exp-full-proxy.txt")" -eq 24 ] || fail "driver: want 24 stable-core proxy findings"
 # R5 strict (codex I4): the failed pair's {pass, fail} bound is
-# historical (older pin) — v0.2.0 never demonstrated the flip, so
+# historical (older pin) - v0.2.0 never demonstrated the flip, so
 # no failure form is suppressed here; any variance fails loud and
-# re-opens §4 with current-pin evidence.
+# re-opens section 4 with current-pin evidence.
 check_stable_core "check proxy/full findings" "$OUT/exp-full-proxy.txt" \
   "$RUN_DIR/findings.txt"
 
@@ -435,7 +435,7 @@ if [ "$PHASE" = all ] || [ "$PHASE" = compare ]; then
 # R9 parity-subset re-freeze (proxy v0.2.2): the diff asserts the
 # 61-line exclusion core exactly (5 families: message-init 0x71
 # x34, blowfish catalog x20, tls12-derive x2, wtls-premaster x3,
-# boundary-order x2 — every delta vs R5 caused in
+# boundary-order x2 - every delta vs R5 caused in
 # task-R9-report.md section 4; GMAC moved to shared); the shared set
 # stays byte-exact (F-9 re-freeze: the 5 AES_GCM message lines left
 # with the withdrawn flags). v0.5 re-freeze: the 22 proxy-better
@@ -460,19 +460,19 @@ if [ "$PHASE" = all ] || [ "$PHASE" = compare ]; then
 # unchanged (no flips; max_contexts=8 harness adaptation for the
 # v0.3.x single-client default).
 # 0.3.1 + parity re-freeze: the exclusion core is byte-identical
-# (65/65, zero drift lines — the parity delta moved identically in
+# (65/65, zero drift lines - the parity delta moved identically in
 # both lanes); the shared set shrinks 45 -> 24 as the 21 0.3.0 parity
 # ids (20 byte-concat + 1 sha1) leave via the provider fix (the 51 wider-parity ids
 # never landed here: digest-KD and sha1-param fail identically in
-# both lanes at 0.3.1 pre-fix and would have grown shared to 95 —
-# verified by re-run — but the freeze is cut post-fix, so shared
+# both lanes at 0.3.1 pre-fix and would have grown shared to 95 -
+# verified by re-run - but the freeze is cut post-fix, so shared
 # holds only the 24 non-parity ids: 12 attribute-encoding, 8
 # sensitivity, 4 BLAKE2 message). The retired 0.3.0 rows are the 20
 # byte-concat ids plus the one unparametrized sha1 id.
 # Parity-eligible = every other collected id (default-eligible;
 # the freeze is this exclusion list, not an 11k allowlist). Flaky
 # ids assert their measured v0.2.2 verdicts with NO variance
-# allowance (strict, codex I4 — historical bounds in R5 §4 would
+# allowance (strict, codex I4 - historical bounds in R5 section 4 would
 # mask a pin regression if suppressed).
 # ---------------------------------------------------------------------------
 note "compare (expect exit 1 with exact diff)"
@@ -502,9 +502,9 @@ PY
 grep -v '^#' "$CC_DATA/frozen-subset.tsv" | cut -f2- > "$OUT/exp-diff.txt"
 grep -v '^#' "$CC_DATA/frozen-shared.txt" > "$OUT/exp-shared.txt"
 [ "$(wc -l < "$OUT/exp-diff.txt")" -eq 65 ] || fail "driver: want 65 stable-core diff lines"
-# R9 strict (codex I4): flaky bounds are historical (older pin) —
+# R9 strict (codex I4): flaky bounds are historical (older pin) -
 # v0.2.2 measured no flips, so the freeze asserts the measured
-# verdicts exactly; any variance fails loud and re-opens §4.
+# verdicts exactly; any variance fails loud and re-opens section 4.
 # Known-flaky allowance: lines byte-identical to frozen-flaky.txt
 # may be present or absent (proven measurement variance, see the
 # file); any line naming a flaky id in any other form fails loud.
@@ -573,7 +573,7 @@ assert c == {"known_difference": 65, "direct_only": 0, "flaky": 0,
 PY
 # Drift controls on run-dir copies (the raw run dir is untouched):
 # an injected line must surface as unexpected=1, a removed frozen
-# line as missing-known=1 — each exiting 1.
+# line as missing-known=1 - each exiting 1.
 rm -rf "$OUT/cc-inject" "$OUT/cc-remove"
 mkdir -p "$OUT/cc-inject" "$OUT/cc-remove"
 cp "$RUN_DIR/diff.txt" "$RUN_DIR/shared-findings.txt" "$OUT/cc-inject/"

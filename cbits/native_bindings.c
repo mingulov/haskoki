@@ -1,4 +1,4 @@
-/* cbits/native_bindings.c — native output-contract primitives.
+/* cbits/native_bindings.c - native output-contract primitives.
  *
  * Implements native_bindings.h. Every refusal path is total: it
  * returns nonzero having written nothing, so canary-guarded callers

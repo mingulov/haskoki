@@ -309,7 +309,7 @@ quarantineTokens qVar sVar tids why = do
 
 -- | Run the actions in order, stopping at the first 'Left': no
 -- action after a failure executes (its IO never starts), so a
--- failed statement can never be followed by a later write — in
+-- failed statement can never be followed by a later write - in
 -- particular not by one that SQLite would run in autocommit mode
 -- after rolling the transaction back on its own.
 firstFailure :: [IO (Either StoreError ())] -> IO (Either StoreError ())

@@ -1,14 +1,14 @@
-/* tests/c/consumer_login_reopen.c — the complete C login/write/reopen
+/* tests/c/consumer_login_reopen.c - the complete C login/write/reopen
  * journey at the C ABI surface (a known storage-testing leftover;
  * no such test existed).
  *
  * Phase A (shared, parity-compared): single-slot discovery, token-label
- * pin, R/W session open, then the honest error legs — a private token
+ * pin, R/W session open, then the honest error legs - a private token
  * write on a public session refuses with CKR_USER_NOT_LOGGED_IN
  * (admitPrivate: only the normal user creates private objects;
  * permitted public-RW mutation of public token objects is pinned
  * by the Phase B matrix below, per the retained standard baseline),
- * a wrong user PIN refuses with CKR_PIN_INCORRECT — followed by a
+ * a wrong user PIN refuses with CKR_PIN_INCORRECT - followed by a
  * clean user login/logout pair. Every Phase-A line is static text
  * over backend-independent values, so it compares byte-identical
  * direct-vs-proxied (the daemon serves the same home singleton, and
@@ -17,7 +17,7 @@
  * Phase B (DIRECT-ONLY, invent:-scoped): the store-level journey the
  * proxy cannot transport, so the V4b matrix semantics give it no
  * parity leg (precedent: consumer_certificates:restart is DIRECT-ONLY
- * — upstream mingulov/pkcs11-proxy-ng#27: client Finalize/Initialize
+ * - upstream mingulov/pkcs11-proxy-ng#27: client Finalize/Initialize
  * does not reach the daemon-owned store; the client HASKOKI_CONFIG
  * is ignored daemon-side; the Group-R daemon backend is shared
  * across scenarios). Behind the proxy these legs skip loud with an
@@ -26,7 +26,7 @@
  *   - memory: login -> create two private token CKO_DATA objects ->
  *     find/readback -> close -> Finalize -> Initialize -> login ->
  *     find yields ZERO (memory is interval-scoped: the honest reset;
- *     handles are never compared across the boundary — reopened
+ *     handles are never compared across the boundary - reopened
  *     stores re-mint handles from fresh counters, so numeric
  *     coincidence would prove nothing);
  *   - sqlite: the same journey against a hermetic temp database, but
@@ -86,7 +86,7 @@ static int g_failures = 0;
 
 /* Store-level checks: asserted strictly in direct topology but
  * excluded from the parity diff (the journey does not transport
- * across the proxy — see the header note). Failures still fail
+ * across the proxy - see the header note). Failures still fail
  * the run. */
 #define CHECKM(cond, ...)                                                  \
   do {                                                                     \
@@ -311,7 +311,7 @@ int main(int argc, char **argv) {
     CK_ATTRIBUTE match2[] = { { CKA_LABEL, "c2x-mem-second", 14 } };
     /* Zero-initialized (the so_isolation precedent): a failed find
      * leaves a typed zero handle for dependent reads, never an
-     * indeterminate value — the CHECK still records the failure. */
+     * indeterminate value - the CHECK still records the failure. */
     CK_OBJECT_HANDLE found[4] = { 0, 0, 0, 0 };
     CK_ULONG nfound = 4;
     CK_BYTE label[64];
@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
     rv = f->C_Finalize(NULL_PTR);
     CHECKM(rv == CKR_OK, "memory: store closed");
     /* Reopen the same memory identity: interval-scoped state is
-     * honestly gone — the fresh generation serves zero objects. */
+     * honestly gone - the fresh generation serves zero objects. */
     sess = 0;
     nslots = 8;
     rv = f->C_Initialize(NULL_PTR);
@@ -494,7 +494,7 @@ int main(int argc, char **argv) {
       rv = f->C_Finalize(NULL_PTR);
       CHECKM(rv == CKR_OK, "sqlite: store closed");
       /* Reopen the SAME database path: both objects reload with
-       * byte-equal labels and values — the durability pin. */
+       * byte-equal labels and values - the durability pin. */
       sess = 0;
       nslots = 8;
       rv = f->C_Initialize(NULL_PTR);

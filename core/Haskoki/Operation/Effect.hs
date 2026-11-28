@@ -174,7 +174,7 @@ data TypedError
 -- mapping from crypto failures to return codes. Denials keep their
 -- pinned code by identity ('TyDeny' projects 'sdCode'), including
 -- the closings that bypass textually ('rejectDeny', 'rejectOf',
--- 'rejCode'/'StepOutcome' literals — semantic identity by review);
+-- 'rejCode'/'StepOutcome' literals - semantic identity by review);
 -- crypto failures map here: unsupported stays
 -- mechanism-invalid (never a silent substitution); a bytes-shaped
 -- authentication failure (rejected KEM ciphertext or wrap tag) is
@@ -183,7 +183,7 @@ data TypedError
 -- resolve per function ('badKeyCode', 'badParamCode',
 -- 'resourceGoneCode'); unclassified driver, invalid-state and
 -- native failures keep the general collapse deliberately (see
--- docs/adr/ADR-20.md — the typed failure reaches the trace
+-- docs/adr/ADR-20.md - the typed failure reaches the trace
 -- sink). Verify-shaped calls report authentication as
 -- a verdict ('GotValid False'), never through an error. Backend
 -- failures normalize through the adapters first ('toCryptoError'
@@ -431,7 +431,7 @@ badParamCode fid = case fid of
   F_SetPIN -> CKR_GENERAL_ERROR
 
 -- | Resource-gone cell: the backend lost a referenced stream
--- or key — a 5.1.3 device-side state failure, listed in every
+-- or key - a 5.1.3 device-side state failure, listed in every
 -- execution set below (digest 5.12.3/5.12.5, sign 5.13-5.14,
 -- verify 5.15-5.16, cipher 5.8-5.11, key 5.18.3-5.18.9).
 -- Legs that resolve no backend resources keep the general
@@ -755,7 +755,7 @@ showFx name fields =
 -- verification verdict, an allocated backend resource, a unit feed
 -- acknowledgment, or a typed failure. A resource answer belongs
 -- only to allocation finishers; a unit answer belongs only to feed
--- steps — anywhere else they are driver-protocol violations. 'GotUnit'
+-- steps - anywhere else they are driver-protocol violations. 'GotUnit'
 -- keeps feed answers unit-typed through the driver
 -- helpers, distinct from empty bytes, until 'encodeResult'.
 data CryptoResult

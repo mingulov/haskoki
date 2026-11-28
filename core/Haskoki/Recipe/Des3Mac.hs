@@ -1,6 +1,6 @@
 {- | 3DES CBC-MAC recipe: the retail-MAC shape-group recipe.
 
-Two header mechanisms share the MAC parameter shape — the plain
+Two header mechanisms share the MAC parameter shape - the plain
 row takes empty parameters (@no-params\/1@) and emits the first
 4 bytes of the final CBC-MAC block (the spec half-block rule),
 the GENERAL row takes the 8-byte tag length
@@ -23,7 +23,7 @@ Consumers:
   truncation; RecipeDes3MacSpec pins the mapping against this table;
 * the driver executes CBC-MAC chaining over the backend ECB route
   (real 3DES on the real backend, test constructions on
-  synthetic) — pinned by RoutingE2ESpec KATs and SyntheticSpec
+  synthetic) - pinned by RoutingE2ESpec KATs and SyntheticSpec
   constructions.
 -}
 {-# LANGUAGE OverloadedStrings #-}

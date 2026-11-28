@@ -1,7 +1,7 @@
 {- | HMAC-shape recipe tests.
 
 The HMAC group: 26 header mechanisms sharing two parameter shapes
-over 13 digests — plain @CKM_*_HMAC@ (empty mechanism parameters,
+over 13 digests - plain @CKM_*_HMAC@ (empty mechanism parameters,
 full-width tag) and @CKM_*_HMAC_GENERAL@ (@CK_MAC_GENERAL_PARAMS@:
 desired tag length, truncated tag). 'Haskoki.Recipe.Hmac' owns the
 group's canonical codecs, parameter validation, output widths, and

@@ -23,7 +23,7 @@ import Haskoki.Operation.KeyManagement (encodeKeyPair)
 import Haskoki.Recipe.Pbe (pbeDesParity)
 
 
--- | PBE keygen effects: the §6.38 PKCS#12 construction over
+-- | PBE keygen effects: the section 6.38 PKCS#12 construction over
 -- SHA-1 (u = 20, v = 64): ID 1 derives the key
 -- (parity-adjusted for the DES rows only), ID 2 the IV.
 -- Digests run through the provider; the B-feedback

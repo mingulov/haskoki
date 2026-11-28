@@ -34,7 +34,7 @@ import Haskoki.Registry (MechanismId (..))
 -- against 'Haskoki.Recipe.Ecdh' by RecipeEcdhSpec). The cofactor
 -- flag comes from the mechanism row. 'Nothing' means uncovered
 -- (non-ECDH mechanism) or malformed parameters (a KDF selector
--- included — the recipe serves the null KDF only).
+-- included - the recipe serves the null KDF only).
 ecdhParamsFor :: MechanismId -> ByteString -> Maybe (EcdhSpec, ByteString)
 ecdhParamsFor mech params = do
   r <- ecdhRecipeFor mech

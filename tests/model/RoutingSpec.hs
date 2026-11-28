@@ -368,7 +368,7 @@ caseDigestFinalReleases = do
 
 -- | Guard: a regionless final refuses
 -- @CKR_ARGUMENTS_BAD@ upstream (planRetryable's region check),
--- without planning or executing anything — the behavior the
+-- without planning or executing anything - the behavior the
 -- packStep silent-step scope preserves. (The silent arm itself is
 -- reachable only for digest updates; the white-box scope pin needs
 -- the packStep export and arrives with it.)

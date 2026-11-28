@@ -49,7 +49,7 @@ table by @CKM_*@ name; no hand-typed numerics):
   points ('rsaOaepParamsFor'): the effect parameters carry the
   @oaep-params\/1@ encoding (hash, MGF1 hash, label).
 * ECDSA runs the recipe 'SigSpec' ('ecdsaSpecFor'): the mechanism
-  binds the digest (@CKM_ECDSA@ is the raw row — the input is signed
+  binds the digest (@CKM_ECDSA@ is the raw row - the input is signed
   directly, no hashing), the parameters select the signature
   encoding (@"RAW"@, @"DER"@, or empty for the RAW default), and the
   curve label is a dispatch hint from the DER key's curve OID
@@ -59,7 +59,7 @@ table by @CKM_*@ name; no hand-typed numerics):
   refusal, never 'CryptoUnsupported', and the driver never refuses
   a key.
 * DSA runs the recipe 'SigSpec' ('dsaSpecFor'): the mechanism
-  binds the digest (@CKM_DSA@ is the raw row — the input is a
+  binds the digest (@CKM_DSA@ is the raw row - the input is a
   caller-supplied digest, signed directly, no hashing) and the
   parameters select the signature encoding (@"RAW"@, @"DER"@, or
   empty for the RAW default). Unlike ECDSA there is no curve
@@ -68,7 +68,7 @@ table by @CKM_*@ name; no hand-typed numerics):
   parameters is a 'CryptoFailed' parameter refusal, never
   'CryptoUnsupported', and the driver never refuses a key.
 * EdDSA runs the recipe 'SigSpec' ('eddsaSpecFor'): pure EdDSA
-  only (phFlag clear, empty context — empty parameters default
+  only (phFlag clear, empty context - empty parameters default
   to pure), and the curve label is a dispatch hint from the DER
   key ('eddsaCurveOfKey'), defaulting to Ed25519 when the key is
   unscannable. Key shape is the backend's call, so a covered

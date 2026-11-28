@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/test-loader.sh — loader suite driver.
+# scripts/test-loader.sh - loader suite driver.
 #
 # Builds nothing: expects `cabal build` to have produced the shared module
 # (run inside the Docker toolchain image via bind mount; see below).
@@ -77,7 +77,7 @@ fi
 echo "STATIC: no hs_exit reference in provider cbits objects"
 
 # 5. Loader-pinning evidence: DF_1_NODELETE keeps Haskell code mapped
-#    across dlclose (process-pinned embedding per 03-abi-and-runtime §6).
+#    across dlclose (process-pinned embedding per 03-abi-and-runtime section 6).
 if command -v readelf >/dev/null 2>&1; then
   if readelf -d "$SO" | grep -i nodelete >/dev/null; then
     echo "STATIC: DF_1_NODELETE present (dlclose retention enforced)"

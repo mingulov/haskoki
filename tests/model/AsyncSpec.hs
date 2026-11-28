@@ -252,7 +252,7 @@ writesOf :: Capture -> IO [ByteString]
 writesOf = readIORef . capWrites
 
 -- | Barrier for a contender blocked on the delivery lease: accepts
--- ONLY 'BlockedOnMVar' — a contender that never started (or one
+-- ONLY 'BlockedOnMVar' - a contender that never started (or one
 -- blocked anywhere else) must never satisfy a queueing proof.
 -- Bounded polling, never timing-hope.
 awaitLeaseWait :: ThreadId -> IO ()
@@ -362,9 +362,9 @@ realDigestPlan = do
 repin :: (CryptoStep -> CryptoStep) -> Reservation -> Reservation
 repin f res = res { resStep = fmap f (resStep res) }
 
--- | A real signing reservation paired with a foreign effect — digest,
+-- | A real signing reservation paired with a foreign effect - digest,
 -- cipher, verify, message, feed, allocation, consume, or key
--- allocation — refuses at submit with no id consumed and the table
+-- allocation - refuses at submit with no id consumed and the table
 -- untouched (the verdict and allocation shapes trip the holdability
 -- gate first, with the identical verdict); so do a re-pinned wrong
 -- slot and a function with no finishing leg. The real pair itself
@@ -454,7 +454,7 @@ caseCallSessionRefused = do
 
 -- | Legacy unstepped fixtures still submit through the named
 -- fixture entrypoint (even a key-management effect on call work
--- admits here — holdability is the only content check, and it
+-- admits here - holdability is the only content check, and it
 -- passes).
 caseLegacyUnsteppedAdmitted :: IO ()
 caseLegacyUnsteppedAdmitted = do
@@ -2023,7 +2023,7 @@ caseByteRetentionBound = do
 -- | The byte budget clears suite-shaped fills: the small-digest
 -- fill is the heaviest suite shape (it prices above sim signs
 -- and canceled signs), so pinning it bounds them all. The count
--- cap — never the byte budget — must bound small fills, and the
+-- cap - never the byte budget - must bound small fills, and the
 -- budget must stay within 8x of the suite worst case (a
 -- meaningful bound, not a decoration).
 caseByteBudgetHeadroom :: IO ()
@@ -2075,7 +2075,7 @@ canceledBytes req = do
 -- | The byte ruler prices every retained field: exact deltas
 -- when exactly one field varies (shape fixed, so allowances and
 -- overhead cancel). One case per ByteString-bearing effect
--- field (input, params, AAD, signature — including the
+-- field (input, params, AAD, signature - including the
 -- input-less 'FxVerifyRecover' arm), plus template bytes,
 -- completion payloads, and pinned snapshot bytes.
 caseByteAccountingFields :: IO ()
@@ -2293,7 +2293,7 @@ caseByteEvictionSemantics = do
 -- for the comparison). A retained slice aliasing a large backing
 -- allocation keeps the whole allocation alive while the ruler
 -- prices only the slice length, so aliasing here is the retention
--- violation itself — observed at the heap layout, not via the
+-- violation itself - observed at the heap layout, not via the
 -- ruler asserting about itself.
 aliasingAt :: ByteString -> ByteString -> Int -> IO Bool
 aliasingAt big small offset =
@@ -2433,9 +2433,9 @@ submitCanceledBig table size fill = do
   pure w
 
 -- | Committed eviction reclaims without a later table read:
--- cancel two independently-oversized jobs, then idle — no poll,
+-- cancel two independently-oversized jobs, then idle - no poll,
 -- complete, stats, or byte census, since any table read would
--- force a lazy prune and conceal the violation — await the
+-- force a lazy prune and conceal the violation - await the
 -- evicted elder's collection, and prove its payload is gone
 -- while the single oversized-job exception keeps the newest.
 -- The oracle is object reachability (a 'Weak' awaited over
@@ -2447,20 +2447,20 @@ caseCommitReclaimsWithoutRead = do
   let size = 65 * 1024 * 1024
   wOld <- submitCanceledBig table size 0x41
   _ <- submitCanceledBig table size 0x42
-  -- Oracle first: NO atJobs read may precede it — any read
+  -- Oracle first: NO atJobs read may precede it - any read
   -- would force a lazy prune and conceal the violation. Await
   -- the clear with a BOUNDED wait (at most 'maxOracleRounds'
   -- major GCs, churning between rounds to recycle dead
   -- submit-phase frames): dead-root retention clears within a
-  -- round or two, while a table that retained the payload —
-  -- the violation — never clears, so the oracle observes only
+  -- round or two, while a table that retained the payload -
+  -- the violation - never clears, so the oracle observes only
   -- table reachability without masking a leak.
   churnDeadRoots
   mOld <- awaitCleared wOld maxOracleRounds
   -- Liveness pin (post-observation): the jobs map must be used
   -- after the GC, else the whole table is dead at the oracle
   -- and both payloads collect vacuously. IO ordering guarantees
-  -- this read — and any forcing it performs — happens strictly
+  -- this read - and any forcing it performs - happens strictly
   -- after the oracle above, so it cannot conceal anything.
   (live, term, _) <- tableStats table
   assertEqual "eviction left exactly the newest tombstone" (0, 1) (live, term)
@@ -2468,13 +2468,13 @@ caseCommitReclaimsWithoutRead = do
     Nothing mOld
   -- Newest-retention oracle (post-observation table read): the newest
   -- payload is proven retained by MEASURED BYTES, never by heap-object
-  -- identity — a 'Weak' observation of the newest input is
+  -- identity - a 'Weak' observation of the newest input is
   -- instrumentation-fragile (transient-root survival differs under
   -- -fhpc: the identity assert failed 3/3 instrumented runs while
   -- (live, term) == (0, 1) and the elder oracle held), while the exact
   -- byte ruler is layout-independent. The 65 MiB payload alone exceeds
   -- the 64 MiB budget; with exactly one tombstone left and the elder
-  -- proven reclaimed above, bytes over budget ⟹ the single
+  -- proven reclaimed above, bytes over budget ==> the single
   -- oversized-job exception retains the newest.
   bytes <- retainedBytes table
   assertBool ("single oversized-job exception retains the newest: "
@@ -2495,10 +2495,10 @@ churnDeadRoots = deep (0 :: Int) >> pure ()
           pure (m + BS.length bs)
 
 -- | Rounds of (major GC + read) the eviction oracle waits for
--- the evicted payload's weak pointer to clear. Transient roots —
+-- the evicted payload's weak pointer to clear. Transient roots -
 -- dead submit-phase stack slots the churn recycles, which can
 -- hold the key past a major GC (weak processing itself runs
--- synchronously inside the collection) — clear within a round
+-- synchronously inside the collection) - clear within a round
 -- or two; a table that retained the payload (the violation this
 -- case guards) never clears, so the bound keeps the oracle
 -- exact instead of masking a leak.
@@ -2544,7 +2544,7 @@ isWinnerOrUnknownComplete _ = False
 -- the victim across the eviction (their lease queue stretches
 -- every admission-to-reread window, so eviction lands mid-window
 -- with near certainty); every observation must be the winner or
--- unknown — never a fabricated terminal. Spinner threads never
+-- unknown - never a fabricated terminal. Spinner threads never
 -- assert: they record outcomes for the main thread to classify.
 raceEvictionObservation :: AsyncTable -> Env -> Delivery -> IO () -> IO () -> IO ()
 raceEvictionObservation table env del fill evict = do

@@ -1,9 +1,9 @@
-/* tests/c/control_events.c — native control/slot-event proof.
+/* tests/c/control_events.c - native control/slot-event proof.
  *
  * A native thread blocks in C_WaitForSlotEvent on the loaded module;
  * the SAME instance's HASKOKI_Control entry point inserts a token;
  * the waiter WAKES with the slot event. Then the control budget rule
- * (§5.1) is exercised: pure budget query, too-small executes nothing,
+ * (section 5.1) is exercised: pure budget query, too-small executes nothing,
  * unknown command without mutation, and DON'T_BLOCK no-event mode.
  *
  * HASKOKI_Control is resolved by dlsym as a global extension symbol

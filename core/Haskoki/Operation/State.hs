@@ -25,7 +25,7 @@ module Haskoki.Operation.State
   , OpAuth (..)
   , DigestStream (..)
   -- The three state representations are abstract outside
-  -- this module — no @(..)@. Clients build through the smart
+  -- this module - no @(..)@. Clients build through the smart
   -- constructors, observe through the projectors/readers, and
   -- transition through 'insertOp'/'insertChecked'/'setStaged' and
   -- the writers below; internal states are unforgeable.
@@ -265,7 +265,7 @@ data DigestStream = DigestStream
 -- final output. Live and staged are mutually exclusive by
 -- construction: the phase is one field, so a slot can never be
 -- both. The multipart buffer ('scBuffered') is retained across
--- staging — snapshot bytes carry it — and simply stays empty on
+-- staging - snapshot bytes carry it - and simply stays empty on
 -- slots that never accumulate.
 data SlotPhase
   = PhaseBuffered
@@ -290,7 +290,7 @@ data SlotCommon = SlotCommon
   -- means the peer slot's buffered bytes came from this slot's
   -- cipher output through combined updates (so the peer final
   -- reads its buffer, not a backend stream). The decrypt final
-  -- drops the link WITHOUT feeding the peer: §5.17.2/§5.17.4
+  -- drops the link WITHOUT feeding the peer: section 5.17.2/section 5.17.4
   -- leave the recovered tail to an explicit peer update. Set ONLY
   -- by the combined-update path; cleared on final, completion,
   -- init-change (fresh slots start unlinked), peer removal
@@ -434,8 +434,8 @@ hasAuthPendingOp = (> 0) . authPendingCount
 -- context-specific authentication. Context login requires one:
 -- the grant binds by uniqueness to the single eligible active
 -- marked key/operation, and the first data use spends it. Two
--- simultaneously pending operations take no grant — binding would
--- be ambiguous — until all but one end.
+-- simultaneously pending operations take no grant - binding would
+-- be ambiguous - until all but one end.
 hasSingleAuthPendingOp :: SessionOps -> Bool
 hasSingleAuthPendingOp = (== 1) . authPendingCount
 
@@ -464,7 +464,7 @@ bufferedLength ops kind =
 -- parameters\/AAD\/buffers, staged outputs) plus a 256-byte
 -- structural allowance per active slot side covering its fixed
 -- scalar words (the slot record, its operation wrapper, and its
--- map node — roughly 160 bytes worst case, with margin). Scalar
+-- map node - roughly 160 bytes worst case, with margin). Scalar
 -- fields (mechanism, key, auth, phases, specs, counters) carry no
 -- bytes and are covered by the allowance. Exhaustive over the
 -- operation shapes (no wildcard): a new shape fails the build via
@@ -543,7 +543,7 @@ slotCancelBits kind = case kind of
 
 -- | The slots a cancel mask selects. A zero mask selects every
 -- slot: with no class selected the whole session operation set is
--- cancelled (the recovery semantic — a caller passing no selection
+-- cancelled (the recovery semantic - a caller passing no selection
 -- wants a clean session, not a no-op). Unknown bits select
 -- nothing: teardown stays lenient so a future flag cannot strand a
 -- session behind an un-clearable operation.
@@ -612,7 +612,7 @@ data SlotMismatch = SlotMismatch
 
 -- | Install the active operation under its derived slot, replacing
 -- whatever that slot holds. Total: a mismatched kind/operation
--- pair is unbuildable — there is no kind parameter to mismatch.
+-- pair is unbuildable - there is no kind parameter to mismatch.
 insertOp :: ActiveOp -> SessionOps -> SessionOps
 insertOp active ops =
   ops { soSingles = Map.insert (slotOfActive active) active (soSingles ops) }
@@ -645,7 +645,7 @@ streamOf sc = case scPhase sc of
 -- 'Nothing' is the freed shape: staging arms never see it
 -- ('stageBytes' pairs it with @freed=True@), so it leaves the slot
 -- untouched. 'Just' moves the slot to 'PhaseStaged', structurally
--- clearing any live stream — the old explicit stream-clearing
+-- clearing any live stream - the old explicit stream-clearing
 -- assignment, now unrepresentable otherwise. Callers hold the
 -- stream's release separately.
 setStaged :: Maybe StagedOutput -> SlotCommon -> SlotCommon

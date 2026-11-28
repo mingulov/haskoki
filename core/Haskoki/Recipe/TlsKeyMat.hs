@@ -8,7 +8,7 @@ PRF and split them into keys (+ IVs):
 * @CKM_TLS12_KEY_AND_MAC_DERIVE@ (0x3e1): TLS 1.2 PRF
   (hash-selected), @CK_TLS12_KEY_MAT_PARAMS@;
 * @CKM_TLS12_KEY_SAFE_DERIVE@ (0x3e3): identical to 0x3e1
-  except IVs are never produced (v3.2 §6.40.7).
+  except IVs are never produced (v3.2 section 6.40.7).
 
 The canonical frame (@keymat-params\/1@) is the PRF code
 (0 = legacy, else the hash code), the MAC\/key\/IV byte sizes
@@ -57,7 +57,7 @@ data TlsKeyMatRecipe = TlsKeyMatRecipe
   , tkmKind :: !TlsKeyMatKind
   } deriving (Eq, Show)
 
--- | One key-block segment role, in RFC 2246 §6.3 order.
+-- | One key-block segment role, in RFC 2246 section 6.3 order.
 data TlsKeyMatRole
   = KeyMatMacClient
   | KeyMatMacServer
@@ -131,8 +131,8 @@ decodeTlsKeyMatParams bs = case BS.uncons bs of
         else if BS.length cr + BS.length sr > maxTlsKeyMatMaterial then Nothing
           else Just (prf, mac, key, iv, cr, sr)
 
--- | A TLS random is fixed 32 bytes (RFC 2246 §6.1, RFC 5246
--- §6.1: 4-byte time + 28-byte nonce).
+-- | A TLS random is fixed 32 bytes (RFC 2246 section 6.1, RFC 5246
+-- section 6.1: 4-byte time + 28-byte nonce).
 tlsKeyMatRandomLen :: Int
 tlsKeyMatRandomLen = 32
 
@@ -162,7 +162,7 @@ tlsKeyMatParamsValid r params = case decodeTlsKeyMatParams params of
 tlsKeyMatBaseKeyOk :: Word64 -> Bool
 tlsKeyMatBaseKeyOk kty = kty == mustKeyTypeId "CKK_GENERIC_SECRET"
 
--- | Split sizes into RFC-ordered segments (RFC 2246 §6.3: MAC
+-- | Split sizes into RFC-ordered segments (RFC 2246 section 6.3: MAC
 -- pair, key pair, IV pair); zero MAC\/IV sizes emit no
 -- segment.
 tlsKeyMatLayout :: Int -> Int -> Int -> [(TlsKeyMatRole, Int)]

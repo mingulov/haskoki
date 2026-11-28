@@ -1,4 +1,4 @@
-/* tests/c/sim_threaded.c — threaded native proof.
+/* tests/c/sim_threaded.c - threaded native proof.
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives N worker threads through mixed
@@ -81,8 +81,8 @@ static pthread_barrier_t g_wave;
 /* Codes a live module legitimately produces for the hammered
  * entries. Notably absent: CKR_GENERAL_ERROR (the guarded-Haskell
  * tell-tale), CKR_CRYPTOKI_NOT_INITIALIZED (no finalizer thread
- * here — the module stays initialized throughout), and anything
- * else — garbage included. */
+ * here - the module stays initialized throughout), and anything
+ * else - garbage included. */
 static int legal_rv(CK_RV rv) {
   switch (rv) {
   case CKR_OK:

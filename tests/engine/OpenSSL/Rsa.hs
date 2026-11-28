@@ -189,7 +189,7 @@ pkcs1Ct = hex $ concat
 -- 32-byte message left-pads to the 256-byte block; the ciphertext
 -- is `pkeyutl -encrypt -pkeyopt rsa_padding_mode:none` output and
 -- the signature is the private-op output (`pkeyutl -decrypt` with
--- rsa_padding_mode:none — the CLI sign path refuses padding none).
+-- rsa_padding_mode:none - the CLI sign path refuses padding none).
 -- Both were CLI roundtripped before embedding.
 x509Msg :: ByteString
 x509Msg = "x509-secret-32-bytes-payload!!!!"
@@ -357,7 +357,7 @@ caseRsaOaepVectors = withBackend $ \env -> do
   expectAuthFailed "oaep tampered rejected" =<<
     pkeyDecrypt env sha256 priv (tamperLast oaepCt256)
   -- Uniformity (Manger 2001): every modulus-wide invalid
-  -- ciphertext is the same AuthFailed verdict — no reason-code
+  -- ciphertext is the same AuthFailed verdict - no reason-code
   -- partition across padding-failure shapes.
   let badBlobs = [ BS.replicate 256 0x00
                  , BS.replicate 256 0xFF
@@ -403,11 +403,11 @@ caseRsaPkcs1Vectors = withBackend $ \env -> do
   assertEqual "pkcs1 interop" pkcs1Msg pt
   -- Header tampering is a verdict. (A last-byte flip is NOT
   -- tested: v1.5 carries no integrity check, so it still opens to
-  -- garbage — that is correct padding behavior, not a bypass.)
+  -- garbage - that is correct padding behavior, not a bypass.)
   expectAuthFailed "pkcs1 tampered rejected" =<<
     pkeyDecrypt env RsaPkcs1 priv ("\xFF\xFF" <> BS.drop 2 pkcs1Ct)
   -- Uniformity (Manger 2001): every modulus-wide invalid
-  -- ciphertext is the same AuthFailed verdict — no reason-code
+  -- ciphertext is the same AuthFailed verdict - no reason-code
   -- partition across padding-failure shapes.
   let badBlobs = [ BS.replicate 256 0x00
                  , BS.replicate 256 0xFF
@@ -475,7 +475,7 @@ caseRsaX509Vectors = withBackend $ \env -> do
     pkeyDecrypt env RsaX509 priv (BS.replicate 256 0xFF)
   expectBadParam "x509 wrong-length refused" =<<
     pkeyDecrypt env RsaX509 priv "short"
-  -- Roundtrips: raw RSA is deterministic — seals replay the CLI
+  -- Roundtrips: raw RSA is deterministic - seals replay the CLI
   -- vector byte for byte.
   c1 <- expectOk "x509 seal" =<< pkeyEncrypt env RsaX509 pub x509Msg
   assertEqual "x509 ct length" 256 (BS.length c1)
@@ -534,7 +534,7 @@ caseRsaX931Vectors = withBackend $ \env -> do
   -- Every other hash-id length roundtrips (20/48/64 bytes).
   mapM_ (rawRoundtrip env priv pub) [20, 48, 64]
   -- Off-rule lengths refuse typed (28-byte SHA-224 has no X9.31
-  -- hash id — the provider rejects it, proven by probe).
+  -- hash id - the provider rejects it, proven by probe).
   expectUnsupported "x931 28-byte refused" =<<
     sign env raw priv (BS.replicate 28 0xAA)
   expectUnsupported "x931 16-byte refused" =<<

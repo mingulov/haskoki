@@ -1,4 +1,4 @@
-/* tests/c/lifecycle.c — stale-handle lifecycle pins (DETERMINISTIC).
+/* tests/c/lifecycle.c - stale-handle lifecycle pins (DETERMINISTIC).
  *
  * Single-threaded close-then-resolve pins through the REAL entries:
  * C_WaitForSlotEvent and HASKOKI_Control must answer
@@ -8,7 +8,7 @@
  * must not wedge the interval cycle).
  *
  * This probe pins the fail-fast contract; it does NOT demonstrate the
- * race (the resolve-then-enter window is narrow — the finalize/wait
+ * race (the resolve-then-enter window is narrow - the finalize/wait
  * race probe went 50/50 clean). The defect demonstration is the
  * stale-handle injection probe (tools/lifecycle-probe), driven
  * by the same script.

@@ -115,8 +115,8 @@ withOpener mkOpener = bracket mkOpener openerClose
 -- | Open the current identity, closing the handle when the body
 -- exits on any path (handle hygiene: a failing assertion mid-case
 -- must not leak a live handle into fixture cleanup). Explicit
--- closes inside the body stay — they are the behavior under
--- test — and the bracket close is an idempotent no-op after
+-- closes inside the body stay - they are the behavior under
+-- test - and the bracket close is an idempotent no-op after
 -- them.
 withStore :: Opener -> (Store -> IO a) -> IO a
 withStore o = bracket (openCurrent o >>= either (assertFailure . show) pure) storeClose
@@ -337,7 +337,7 @@ expectInspect :: Store -> IO [StoredDoc]
 expectInspect s = storeInspect s >>= expectRight "inspect"
 
 -- | Acceptance 2 (ownership): a second concurrent open of the same
--- identity fails with an explicit second-writer diagnosis — never
+-- identity fails with an explicit second-writer diagnosis - never
 -- a stale-cache shadow. Closing releases ownership.
 testSecondWriter :: Opener -> IO ()
 testSecondWriter o = do
@@ -392,9 +392,9 @@ staleCloseDoesNotReleaseNewOwner o =
         storeClose sD
 
 -- | A kill racing a competing open never strands the identity. Each
--- round kills one opener twice — once on the refusal path while an
+-- round kills one opener twice - once on the refusal path while an
 -- owner holds the identity, once on the claim path with the identity
--- unowned — then the owner still closes under a bounded wait and the
+-- unowned - then the owner still closes under a bounded wait and the
 -- identity reopens and closes cleanly. A stranded owner cell would
 -- refuse the reopen (or hang the close past the guard) instead.
 testKilledOpener :: Opener -> IO ()
@@ -469,7 +469,7 @@ refusalSpin o spunVar = go (0 :: Int)
 
 -- | Race a kill against one opening claim with the identity unowned.
 -- The opener signals entry before opening, so the kill provably races
--- a started worker — but not provably a started open: a kill already
+-- a started worker - but not provably a started open: a kill already
 -- pending when the worker enters its restored open is delivered
 -- before the open begins, so no report can exist on that schedule.
 -- The drain therefore distinguishes the pre-begin kill (no report;
@@ -514,7 +514,7 @@ raceClaim o = do
           assertFailure "racing opener exited without reporting its open"
     -- Post-begin kill (or a kill that missed entirely): the open
     -- completed before the kill landed, so the self-report is
-    -- required — drain the completed claim, and fail on a completed
+    -- required - drain the completed claim, and fail on a completed
     -- refusal (impossible on the unowned identity).
     Just (Left err) ->
       assertFailure ("racing opener refused on unowned identity: " ++ show err)
@@ -522,7 +522,7 @@ raceClaim o = do
 
 -- | Signal entry, then run one open, restored (killable no matter
 -- the ambient mask), and self-report the attempt under the same
--- mask — acquisition through registration is atomic w.r.t. async
+-- mask - acquisition through registration is atomic w.r.t. async
 -- exceptions, so a completed claim always reaches the drain. The
 -- caller drains the report after joining the worker; a kill landing
 -- before the restored open begins leaves no report, which the caller
@@ -535,7 +535,7 @@ claimOnce o enteredVar reportVar = mask $ \restore -> do
 
 -- | Close a handle in a worker, observing the outcome under a
 -- bounded wait. A close hung past the guard fails the case instead
--- of hanging the suite; the stuck worker (if any) is contained —
+-- of hanging the suite; the stuck worker (if any) is contained -
 -- every case runs on a fresh identity.
 closeObserved :: Store -> String -> IO ()
 closeObserved s ctx = do
@@ -832,7 +832,7 @@ testEmptyLoadsEmpty o = do
   storeClose s
 
 -- | Acceptance 4 (atomic multi-object transaction): a delta with
--- one stale expected revision refuses ENTIRELY — the innocent
+-- one stale expected revision refuses ENTIRELY - the innocent
 -- put does not land either. The control (correct expectations)
 -- commits both.
 testRevisionAtomic :: Opener -> IO ()
@@ -932,7 +932,7 @@ assertJobDocKeys d =
 
 -- | Acceptance 5 (generation validation, record side): reset
 -- replaces the token, removes its objects AND jobs atomically,
--- and kills the old generation's ids — while the new generation
+-- and kills the old generation's ids - while the new generation
 -- stays writable.
 testResetKillsOldIds :: Opener -> IO ()
 testResetKillsOldIds o = do
@@ -1008,7 +1008,7 @@ testReserveIncreasing o = withStore o $ \s -> do
 -- | The detached-job claim authority is a live-handle property:
 -- a record-update wrapper of a handle (the fault-injection idiom)
 -- shares the handle's authority, while a close and reopen of the
--- same identity mints a fresh, empty one — the authority is never
+-- same identity mints a fresh, empty one - the authority is never
 -- world- or file-scoped and never durable. The authority is filled
 -- (through a detach context over the wrapper) before the close, so
 -- the reopened handle's emptiness is observed, not assumed.
@@ -1038,7 +1038,7 @@ testClaimAuthorityHandleScoped o = withStore o $ \s -> do
   storeClose s2
 
 -- | A store with hand-seated jobs reconciles the mark with the
--- stored maximum — without ever lowering a higher mark.
+-- stored maximum - without ever lowering a higher mark.
 testReserveReconciles :: Opener -> IO ()
 testReserveReconciles o = withStore o $ \s -> do
   (tok, _) <- seedStore s
@@ -1575,7 +1575,7 @@ mixedTokenAndObjectPutPreservesOtherChildren o = do
   storeClose s2
 
 -- | C2: dropping a token removes its owned children on both
--- backends, and recreating the token cannot resurrect them —
+-- backends, and recreating the token cannot resurrect them -
 -- across close/reopen.
 dropRecreateCannotResurrectChildren :: Opener -> IO ()
 dropRecreateCannotResurrectChildren o = do
@@ -2129,7 +2129,7 @@ testResetKeepsCredential o = withStore o $ \s -> do
 -- | C2x: an ordinary same-id token refresh preserves the stored
 -- credential, across close/reopen. The ownership rule covers
 -- objects, jobs, AND credentials; the C2 cases pin objects and
--- jobs, the cascade case pins the drop half — this pins the
+-- jobs, the cascade case pins the drop half - this pins the
 -- refresh half.
 testTokenRefreshPreservesCredential :: Opener -> IO ()
 testTokenRefreshPreservesCredential o =

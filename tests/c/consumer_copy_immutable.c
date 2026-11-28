@@ -1,4 +1,4 @@
-/* tests/c/consumer_copy_immutable.c — C_CopyObject refuses class/key-type rewrites.
+/* tests/c/consumer_copy_immutable.c - C_CopyObject refuses class/key-type rewrites.
  *
  * A sealed RSA private key (stored sensitive or stored
  * unextractable) and a sealed AES key (stored sensitive, stored

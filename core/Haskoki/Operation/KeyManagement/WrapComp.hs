@@ -137,7 +137,7 @@ planAesKwPkcs7UnwrapKey rules model st mech params wrapH blob tmpl =
 -- | Plan one ECDH-composition wrap: parameters validate against
 -- the composition recipe (malformed frames refuse argument-bad;
 -- well-formed frames with an unserved KDF refuse parameter-invalid
--- — the KDF enum is open), the wrapping key is the recipient
+-- - the KDF enum is open), the wrapping key is the recipient
 -- PUBLIC EC\/Montgomery key admitted by the row, the target must
 -- be extractable, the agreement secret must cover the KEK (short
 -- curves refuse the wide strengths), and the answered length is

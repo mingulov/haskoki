@@ -1,7 +1,7 @@
 {- | Wrap-composition recipes: ECDH+KDF+AES-KW compositions.
 
 Three header mechanisms share the agreement-then-wrap parameter
-shape — @wrapcomp-ecdh-params\/1@: @kdf:u64be sharedLen:u64be
+shape - @wrapcomp-ecdh-params\/1@: @kdf:u64be sharedLen:u64be
 shared aesBits:u64be@. There is no peer field: the transport
 keypair is generated ephemerally at wrap time on the wrapping
 key's domain, and the transport public half rides as the blob
@@ -42,7 +42,7 @@ Transport framing (blob = transport-pub \|\| kwp-blob):
   so this arm fires for synthetic doubles only.
 
 The KEK is the FIRST @ulAESKeyBits@ bits (leading bytes) of the
-raw agreement secret — NOT the derive truncation, which drops
+raw agreement secret - NOT the derive truncation, which drops
 leading bytes. KDF scope stays null-only: no KDF math runs.
 
 This module owns the ECDH half of the group (canonical codec,
@@ -184,7 +184,7 @@ wrapCompEcdhParamsValid _ params =
 -- | Structural well-formedness: decodable with a served AES
 -- strength (any KDF selector). Malformed frames refuse as
 -- argument errors; well-formed frames with an unserved KDF
--- refuse as parameter errors (the KDF enum is open — a nonzero
+-- refuse as parameter errors (the KDF enum is open - a nonzero
 -- selector is an unserved feature, not a malformed struct).
 wrapCompEcdhParamsWellFormed :: ByteString -> Bool
 wrapCompEcdhParamsWellFormed params = case decodeWrapCompEcdhParams params of

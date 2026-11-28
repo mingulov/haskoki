@@ -6,7 +6,7 @@ name: prop-nightly
 # once per start, so any failure reruns bit-identically via
 # PROP_SEED=<logged> PROP_CASES=<logged>.
 #
-# Pin policy (F-4): same as ci.yml — every third-party action is
+# Pin policy (F-4): same as ci.yml - every third-party action is
 # pinned to a full commit SHA with the human-readable tag as a
 # trailing comment on the same line.
 

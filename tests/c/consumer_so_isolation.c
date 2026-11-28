@@ -1,12 +1,12 @@
-/* tests/c/consumer_so_isolation.c — F-1 (FINAL-20): SO/user private-object
+/* tests/c/consumer_so_isolation.c - F-1 (FINAL-20): SO/user private-object
  * isolation at the C ABI surface.
  *
  * An SO session must not see or use user CKA_PRIVATE=true objects:
  *   - SO C_FindObjects over a slot holding a user private key yields zero
- *     handles (base: yields the key — the demonstrated vulnerability);
+ *     handles (base: yields the key - the demonstrated vulnerability);
  *   - SO read (C_GetAttributeValue) and use (C_SignInit) are asserted
- *     unconditionally — against the discovered handle when find leaks
- *     one (base), else against the retained user handle — and must
+ *     unconditionally - against the discovered handle when find leaks
+ *     one (base), else against the retained user handle - and must
  *     refuse: the read with CKR_OBJECT_HANDLE_INVALID, the init with
  *     CKR_KEY_HANDLE_INVALID (PKCS#11 v3.1 section 5.1.6; C_SignInit
  *     5.13.1 lists the key-handle code, not the object-handle one);

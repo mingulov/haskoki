@@ -1,7 +1,7 @@
 {- | RSA-OAEP recipe: the sixth shape-group recipe.
 
 One header mechanism (@CKM_RSA_PKCS_OAEP@) with the labeled
-parameter shape — @oaep-params\/1@: the hash code, the MGF1 hash
+parameter shape - @oaep-params\/1@: the hash code, the MGF1 hash
 code (two 8-byte big-endian words, same width and byte order
 convention as the PSS codec), and the trailing label bytes
 (possibly empty). The digest codes are the same codebase wire

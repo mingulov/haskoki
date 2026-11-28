@@ -1,4 +1,4 @@
-/* cbits/standard_surface.h — standard-surface integrator API.
+/* cbits/standard_surface.h - standard-surface integrator API.
  *
  * The per-init-interval standard-surface instance (a StablePtr from
  * Haskoki.FFI.Standard): installed by C_Initialize, uninstalled by

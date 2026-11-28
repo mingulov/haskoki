@@ -1578,7 +1578,7 @@ caseDhPkcsParamSizesPlanner = do
   assertEqual "explicit (2048, 256)" (Right (Just (GenDsaParams 2048 256)))
     (argsOf (dhPkcsParamsTmpl 2048 256))
   -- A missing subprime defaults from L (the oracle sends
-  -- CKA_PRIME_BITS only and expects CKR_OK — unlike X9.42,
+  -- CKA_PRIME_BITS only and expects CKR_OK - unlike X9.42,
   -- which requires the subprime).
   assertEqual "missing subprime defaults" (Right (Just (GenDsaParams 2048 256)))
     (argsOf (filter ((/= AttrSubprimeBits) . fst) (dhPkcsParamsTmpl 2048 256)))
@@ -2194,7 +2194,7 @@ caseKeygenUsageDefaults = do
   -- Minimal templates (the oracle's DSA leg shape: p/q/g only, empty
   -- private side) mint keys whose absent usage flags read TRUE,
   -- scoped by class: public keys default the public operations,
-  -- private keys the full set, domain parameters none — except
+  -- private keys the full set, domain parameters none - except
   -- CKA_DERIVE, which defaults FALSE per the PKCS#11 common key
   -- attributes table (derivation is opt-in).
   let minimal =
@@ -3135,7 +3135,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
     other -> assertFailure ("fit KEK refused, got: " ++ show other)
 
 -- | Unwrap commits measure the answered material against the
--- template key type (Tookan §3.2 key-type confusion: a 16-byte
+-- template key type (Tookan section 3.2 key-type confusion: a 16-byte
 -- AES blob unwrapped as CKK_DES3 must refuse, never mint a
 -- confused key). AES takes 16/24/32 bytes, DES3 takes 24, XTS
 -- takes 32/64, and generic secret takes any length.

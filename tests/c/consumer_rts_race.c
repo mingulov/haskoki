@@ -1,4 +1,4 @@
-/* tests/c/consumer_rts_race.c — concurrent first-call RTS-start race.
+/* tests/c/consumer_rts_race.c - concurrent first-call RTS-start race.
  *
  * The unlocked native exports (haskoki_async_*, haskoki_crypto_* in
  * cbits/exports.c) reach haskoki_rts_ensure without any lock. When N

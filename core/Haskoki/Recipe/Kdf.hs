@@ -1,16 +1,16 @@
 {- | KDF recipe: the tenth shape-group recipe.
 
-Nineteen header mechanisms share the derive shape — twelve
+Nineteen header mechanisms share the derive shape - twelve
 @CKM_SHA*_KEY_DERIVATION@ rows (MD5 included), four
 @CKM_BLAKE2B_*_KEY_DERIVE@ rows, and two @CKM_SHAKE_*_KEY_DERIVATION@
-XOF rows (hash the base value, truncate to the digest width —
+XOF rows (hash the base value, truncate to the digest width -
 or to the template length for XOF rows; empty parameters,
 @no-params\/1@) plus
 @CKM_PKCS5_PBKD2@ (@pbkd2-params\/2@: @prf:u64be
 iters:u64be saltLen:u64be salt pwdLen:u64be pwd@). The PBKD2 PRF
 is any servable HMAC (engine-local codes 1..13 over the
 fixed-width digests); iterations cap at 'maxPbkd2Iters' (a
-documented CPU ceiling — unbounded work from a small input is
+documented CPU ceiling - unbounded work from a small input is
 a typed refusal, not a hang). The derive route pins the
 password segment empty (the password rides the base key); the
 keygen route carries it inline per @CK_PKCS5_PBKD2_PARAMS2@.
@@ -30,7 +30,7 @@ Consumers:
   'Haskoki.Engine.Driver.pbkd2ParamsFor' maps PBKD2 params;
   RecipeKdfSpec pins both against this table;
 * the driver executes over the digest\/MAC routes (real digests on
-  the real backend, test constructions on synthetic) — pinned by
+  the real backend, test constructions on synthetic) - pinned by
   RoutingE2ESpec vectors and SyntheticSpec constructions.
 
 Deferred family members (not recipes, named gaps): the WTLS
@@ -186,7 +186,7 @@ decodePbkd2Params bs = do
 -- parameters only; PBKD2 takes a known PRF with
 -- @1..'maxPbkd2Iters'@ iterations, any salt (empty included),
 -- and an empty password segment (the password rides the base
--- key — the keygen route carries it inline instead).
+-- key - the keygen route carries it inline instead).
 kdfParamsValid :: KdfRecipe -> ByteString -> Bool
 kdfParamsValid r params
   | rkPbkd2 r = case decodePbkd2Params params of

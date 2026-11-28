@@ -883,9 +883,9 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
           OutcomeOk () -> do
             -- The store open runs under the outer mask, NOT restored:
             -- a kill pending at the inner open's unmask point would
-            -- otherwise land in the return suffix — after the seed
+            -- otherwise land in the return suffix - after the seed
             -- commit, before this caller installs its release
-            -- handler below — stranding the guard while reporting
+            -- handler below - stranding the guard while reporting
             -- NULL. Under the mask the handoff (return, match,
             -- handler install) is atomic; the open's own
             -- interruptible waits stay cancellable, and a kill
@@ -895,7 +895,7 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
               -- A refused store open still returns NULL (the C ABI is
               -- unchanged: C_Initialize reports CKR_GENERAL_ERROR),
               -- but first it best-effort emits one JSONL cause row
-              -- through the acquisition tracer — the same tracer the
+              -- through the acquisition tracer - the same tracer the
               -- rollback close drains once. Best effort like every
               -- emission: disabled tracing, an aliased destination,
               -- queue overflow, or sink failure loses the row, and
@@ -1035,7 +1035,7 @@ newServingView mStore cfg = do
             , Nothing <- [rowOf slot] ]
 
 -- | Seat every catalog slot in index order. The first refusal
--- (past the seating bound) fails the whole open loudly — catalogs
+-- (past the seating bound) fails the whole open loudly - catalogs
 -- are never truncated silently.
 seatAll :: Env -> [SlotId] -> IO (Either AdmitDeny ())
 seatAll _ [] = pure (Right ())
@@ -1094,8 +1094,8 @@ data StdStoreError
 -- | Operator tag and trace-safe remedy for a refused standard-surface
 -- open. Tags reuse the CLI vocabulary where it applies (the SQLite
 -- arm takes its tag straight from 'renderStoreRefusal', pinned
--- equal per constructor), so one doc table —
--- @docs/operations-notes.md@, init-refusal tags — covers both
+-- equal per constructor), so one doc table -
+-- @docs/operations-notes.md@, init-refusal tags - covers both
 -- surfaces. Remedies are FIXED text: no store payload bytes (paths,
 -- SQLite detail, reconciler prose) ever reach the trace row. Run
 -- @store check@ for the detail it can see: it never runs the serving
@@ -1109,7 +1109,7 @@ data StdStoreError
 -- 'StdStoreMigrationRequired' and the serving-reachable SQLite
 -- constructors below fire there, including through native init.
 -- 'StdStoreSeating' and 'StdStoreNoPath' fire only through the
--- Haskell API — a hand-built config, an injected opener, or, for
+-- Haskell API - a hand-built config, an injected opener, or, for
 -- seating, a direct 'openStdStore' caller whose 'Env' seating bound
 -- undercuts a valid config's catalog: native init cannot produce
 -- them (construction refuses an over-limit catalog before any seat,
@@ -1130,7 +1130,7 @@ data StdStoreError
 -- as 'StoreIO', and seed-commit failures arrive as the untyped
 -- 'StdStoreCommit'. An ordinarily missing
 -- file never surfaces either (the SQLite opener initializes a fresh
--- store) — @store-missing@ stays a CLI-preflight-only tag — while
+-- store) - @store-missing@ stays a CLI-preflight-only tag - while
 -- a dangling final symlink refuses as 'StoreIO' ('store-unreadable').
 renderInitRefusal :: StdStoreError -> (String, String)
 renderInitRefusal e = case e of
@@ -1232,7 +1232,7 @@ openStdStore env cfg =
 -- seed ('NotCommitted') writes no seed rows, but an unknown outcome
 -- ('CommitUnknown') can leave durable seed rows. And creating a
 -- fresh store writes its schema
--- rows — while a refusal before the schema statements, or a failed
+-- rows - while a refusal before the schema statements, or a failed
 -- @BEGIN IMMEDIATE@, leaves the created empty file behind (only
 -- failed schema statements and @COMMIT@ attempt partial-file
 -- removal, best effort). Configuring the connection additionally
@@ -1339,7 +1339,7 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
     -- deadline across both attempts: a supervisor thread owns one
     -- 10s timeout over up-to-two sequential closes (a slow failure
     -- no longer buys a fresh budget the way per-attempt timeouts
-    -- did — worst case is 10s total, never ~20s). The supervisor
+    -- did - worst case is 10s total, never ~20s). The supervisor
     -- publishes completion in 'finally' and the parent waits
     -- uninterruptibly, so a concurrent async kill cannot supersede
     -- the original exception mid-join: the kill stays pending until
@@ -1352,8 +1352,8 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
     -- Residual: the bound covers every Haskell-level wait. A kernel
     -- stall inside an UNSAFE foreign call in the close path (this
     -- module's own 'removeLink', external sqlite bindings) under
-    -- a single capability — which the shipped provider pins (see
-    -- cbits/rts_bootstrap.c) — occupies the sole capability, so
+    -- a single capability - which the shipped provider pins (see
+    -- cbits/rts_bootstrap.c) - occupies the sole capability, so
     -- even the supervisor's timer cannot fire. That is a platform
     -- limit (Haskell timeouts cannot preempt unsafe FFI), not a
     -- closable gap: no Haskell-level restructuring survives it.
@@ -1742,8 +1742,8 @@ policyScalars rules =
 -- PIN comparison (pure)
 -- ---------------------------------------------------------------------------
 
--- | PIN equality. Lengths must agree — checked first, so a
--- length mismatch short-circuits — and every byte must agree
+-- | PIN equality. Lengths must agree - checked first, so a
+-- length mismatch short-circuits - and every byte must agree
 -- (the fold touches all paired bytes regardless of where a
 -- content mismatch sits, so mismatch POSITION never leaks).
 -- PIN-compare ruling (accepted, not full constant-time): the length
@@ -2118,14 +2118,14 @@ nullProjection p = projPuts p == 0 && projDrops p == 0 && projMeta p == 0
 -- authentication half (@loaded@ = current stored token rows,
 -- @m@ = pre model, @m'@ = projected model): every seated slot
 -- whose durable half moved ('authDurableChanged' between @m@
--- and @m'@) becomes a token put — the stored row with its auth
+-- and @m'@) becomes a token put - the stored row with its auth
 -- replaced by the cleared 'clearTransientAuth' post-state.
 -- Transient-only moves (grants on settled counters, logouts,
 -- last-session-close logouts, no-op denials) project to
 -- nothing: no write, no commit.
 --
 -- The comparison is over the pre\/post model maps directly, not
--- over delta-op shapes, so no delta arm — present or future —
+-- over delta-op shapes, so no delta arm - present or future -
 -- can move durable auth past the projection silently. The puts
 -- are scrubbed before issuing, so ambiguous-commit
 -- reconciliation compares scrubbed against scrubbed.
@@ -2194,7 +2194,7 @@ reconcileUnderGate store proj = do
 -- commit reloads authoritatively inline (clearing the backend
 -- quarantine) and publishes the reconciled model; even a failed
 -- reload still publishes, because the reload just proved durable
--- holds this delta, so @m'@ is the authority-matching state —
+-- holds this delta, so @m'@ is the authority-matching state -
 -- while a surviving quarantine fails the NEXT write closed
 -- rather than this one. An unlanded commit keeps the model and
 -- stays quarantined until close/reopen.
@@ -2219,7 +2219,7 @@ data CredentialUpdate = CredentialUpdate
 -- the committed store half. 'Nothing' is exactly 'publishStd'
 -- (same projections, same bypass rule, same ledger); 'Just'
 -- loads the current credential row under the gate, applies the
--- modification, and commits the row with the model step — so a
+-- modification, and commits the row with the model step - so a
 -- granted InitPIN\/SetPIN persists its new PIN atomically with
 -- its auth half, and a refused one persists nothing. The
 -- issued event stays object-focused (a credential-only write
@@ -2313,7 +2313,7 @@ authPutsOf store ids m m'
 -- | Publish a prepared commit, then drain its releases through the
 -- instance backend (every commit-application site routes
 -- here, so releases are impossible to forget). A faulted
--- publish still drains (drain-then-report) — releases free engine
+-- publish still drains (drain-then-report) - releases free engine
 -- resources that exist independent of the model commit.
 publishCommit :: StdInstance -> PreparedCommit -> IO (Either ModelFault ())
 publishCommit inst pc = publishCommitWithCred inst Nothing pc
@@ -2324,7 +2324,7 @@ publishCommitWithCred :: StdInstance -> Maybe CredentialUpdate -> PreparedCommit
 publishCommitWithCred inst mCred pc = do
   pr <- publishStdWithCred inst mCred (pcDelta pc)
   case pr of
-    -- Drain-then-report — a faulted publish still drains
+    -- Drain-then-report - a faulted publish still drains
     -- (same orphan analysis as 'commitAndTryDeliver''s fault arm:
     -- releases free resources that exist independent of the
     -- commit; frees are idempotent takes).
@@ -2371,8 +2371,8 @@ data InitTokenOutcome
 -- reinitialization: concurrent open-vs-init linearizes here,
 -- and concurrent login-vs-PIN-change linearizes on the same
 -- gate behind the C state lock. Memory instances take the same
--- gate-held path with no store half. Only 'Committed' — or an
--- unknown commit that reconciles landed — publishes @m'@.
+-- gate-held path with no store half. Only 'Committed' - or an
+-- unknown commit that reconciles landed - publishes @m'@.
 publishStdInitToken
   :: StdInstance -> SlotId -> TokenId -> String -> ByteString
   -> StateDelta -> IO InitTokenOutcome
@@ -2469,7 +2469,7 @@ clearSlotCursors inst m slot =
 -- | A login rejection carrying the full logout transition: a
 -- context-PIN lockout while the user is logged in returns every
 -- session on the slot to public (the only login denial that
--- relabels sessions — ordinary denials only move counters), so
+-- relabels sessions - ordinary denials only move counters), so
 -- its cursors retire like a logout even when no private session
 -- object existed to destroy.
 rejectionLoggedOut :: Rejection -> Bool
@@ -3161,7 +3161,7 @@ haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
                 Right entries -> do
                   m0 <- snapshotModel (siEnv inst)
                   -- The decoded frame goes straight to the
-                  -- planner — no re-encode into 'reqInput', no
+                  -- planner - no re-encode into 'reqInput', no
                   -- re-parse on the plan path.
                   let dreq = DRCreateObject (SessionId (fromIntegral h)) entries
                   case planDecoded (envRules (siEnv inst)) m0 dreq of
@@ -3450,7 +3450,7 @@ maxPinBytes :: Word64
 maxPinBytes = 65536
 
 -- | Log in: the caller @CKU_*@ word selects the role (0 SO, 1
--- user, 2 context-specific acting for the user — anything else
+-- user, 2 context-specific acting for the user - anything else
 -- is @USER_TYPE_INVALID@), the caller PIN is compared with a
 -- position-constant xor fold with length short-circuit against
 -- the session slot's serving PIN (catalog-seeded, durable-
@@ -3709,7 +3709,7 @@ setPinRole m sid = do
 -- with @CKR_PIN_INCORRECT@ before anything is planned or
 -- published (objects, jobs, credentials, counters, and locks
 -- stay as they were; the SO PIN becomes the caller bytes,
--- which equal the existing SO PIN on this path — rotate the
+-- which equal the existing SO PIN on this path - rotate the
 -- SO PIN itself with 'C_SetPIN' from a read/write SO
 -- session). The label pointer must offer 32 readable bytes
 -- (NULL refuses); the PIN pointer must be non-null and offer
@@ -3720,7 +3720,7 @@ setPinRole m sid = do
 -- stability anchor (a duplicate label would strand the next
 -- open: the catalog cannot express two tokens under one
 -- label; slot 0 keeps 'homeTokenLabel' because the catalog
--- cannot express any other slot-0 label — both relabels
+-- cannot express any other slot-0 label - both relabels
 -- refuse instead), then the sessions-empty precondition
 -- (@CKR_SESSION_EXISTS@, re-checked under the gate), and
 -- last the existing-PIN check (a state conflict refuses
@@ -3881,7 +3881,7 @@ haskokiStdInitPin ctx (CULong h) pPin (CULong pinLen) =
 -- | Change the session role's own PIN: a read/write SO
 -- session changes the SO PIN, while a read/write public,
 -- user, or context-acting-for-user session changes the user
--- PIN (the old PIN authenticates, so no login is required —
+-- PIN (the old PIN authenticates, so no login is required -
 -- the reference session-state rule). Both PIN pointers must
 -- be non-null. Check order: the new-PIN length
 -- (@CKR_PIN_LEN_RANGE@) first, then the session
@@ -4387,8 +4387,8 @@ runCryptoSilentDecoded inst dreq = do
       case slotKindOfFunc (initFunctionId ifunc) of
         Just kind -> do
           -- A successful init supersedes the slot: drop any
-          -- retention (normally empty — inits are refused on staged
-          -- slots — so this only ever clears stale entries).
+          -- retention (normally empty - inits are refused on staged
+          -- slots - so this only ever clears stale entries).
           when (rv0 == ckrOk) $ usdtDropRetained inst sid kind
           usdtNonTerminalRV inst m0 sid kind (initFunctionId ifunc)
             (Just mech) rv0
@@ -4663,7 +4663,7 @@ withStdSession inst (CULong h) k = do
 
 -- | The delta that terminates one session op slot: the slot leaves
 -- the session ops, and a context grant left with no pending
--- operation to spend on drops back to a plain user login — the same
+-- operation to spend on drops back to a plain user login - the same
 -- invalidation the step path applies ('invalidateStaleGrant'), so a
 -- grant for one operation never authorizes the next. Early FFI
 -- refusals publish this without reaching the planner, which is why
@@ -5260,7 +5260,7 @@ runKeyedInit
   -> ByteString -> Word64 -> IO CULong
 runKeyedInit inst sid ifunc mid params key =
   -- Decoded init arguments straight to the planner (the
-  -- permit derives from the same init tag — never supplied twice).
+  -- permit derives from the same init tag - never supplied twice).
   let dreq = DRInit sid ifunc (Just (ExternalHandle (fromIntegral key)))
         mid [initOperation ifunc] False params
   in runCryptoSilentDecoded inst dreq
@@ -5441,7 +5441,7 @@ recoverRouteServed reg mid op = case lookupBehavior reg mid of
 -- exactly as the planner would; a served route over a key
 -- without RSA material is a key-type refusal (the reviewed key
 -- matrix carries no recover rows, so the planner cannot name
--- it — the FFI names it here instead, reading the same
+-- it - the FFI names it here instead, reading the same
 -- registry). Anything else plans, and the planner owns every
 -- remaining verdict (mechanism, params, usage, auth).
 runRecoverInit
@@ -6038,7 +6038,7 @@ runDualPeer inst sid func input = do
 
 -- | Whether a decrypt-dual update may link its cipher slot to
 -- its peer slot: the link continues (a previous combined update
--- linked THIS pair — the kind must match, so a decrypt-verify
+-- linked THIS pair - the kind must match, so a decrypt-verify
 -- flow never continues onto a digest peer), or both slots are
 -- byte-fresh (a new combined flow). Checked BEFORE the cipher
 -- plan runs (the plan drops the link); the set lands after cipher
@@ -6046,7 +6046,7 @@ runDualPeer inst sid func input = do
 -- activity cleared it while the peer holds combined bytes) never
 -- re-forms, so the peer's stream-vs-buffer accumulation choice
 -- can never flip mid-flow (the decrypt final itself feeds
--- nothing per §5.17.2/§5.17.4).
+-- nothing per section 5.17.2/section 5.17.4).
 dualLinkAuth :: SessionOps -> SlotKind -> SlotKind -> Bool
 dualLinkAuth ops cKind dKind =
   case (lookupSingle ops cKind, lookupSingle ops dKind) of

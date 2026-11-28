@@ -2,7 +2,7 @@
 
 Three header mechanisms, @CKM_SP800_108_COUNTER_KDF@,
 @CKM_SP800_108_FEEDBACK_KDF@, @CKM_SP800_108_DOUBLE_PIPELINE_KDF@
-(NIST SP 800-108 §5.1\/5.2\/5.3 over an HMAC PRF). Parameters
+(NIST SP 800-108 section 5.1\/5.2\/5.3 over an HMAC PRF). Parameters
 are the canonical frame (@sp800-params\/1@: @prf:u8 rWidth:u8
 lWidth:u8 ivLen:u64be iv fixedLen:u64be fixed@); the mode rides
 the mechanism. The output length arrives via the derived

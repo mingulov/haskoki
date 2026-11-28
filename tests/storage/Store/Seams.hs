@@ -116,7 +116,7 @@ spawnHolderEnv mkScope extra path doneFile readyFile = do
 -- every tracked worker (kill, bounded join, drain of an unconsumed
 -- successful open through @closer@) before restoring the env, so a
 -- timed-out test never leaves an orphaned opener behind to read the
--- next test's armed variables — and never leaks an unconsumed open.
+-- next test's armed variables - and never leaks an unconsumed open.
 forkOpener :: IO EnvScope -> (e -> IO ()) -> IO e -> IO (MVar e)
 forkOpener mkScope closer open = do
   (_, reg, _) <- mkScope
@@ -170,7 +170,7 @@ reapOwnWorkers mkScope = do
 -- Inherited values are saved and restored like above; mutual
 -- exclusion comes from 'withEnvGate' at registration. Both
 -- variables are acquired up front so the release reaps workers
--- before restoring EITHER variable — no worker is ever resumed
+-- before restoring EITHER variable - no worker is ever resumed
 -- between the two restores.
 withOpenPause :: IO EnvScope -> FilePath -> FilePath -> IO a -> IO a
 withOpenPause mkScope dir want action =
@@ -188,7 +188,7 @@ withOpenPause mkScope dir want action =
     (\_ -> action)
 
 -- | Probe-error guard: a @\/proc@ root the opener cannot read
--- (@EACCES@) defers to the kernel lock — a held lock fails closed
+-- (@EACCES@) defers to the kernel lock - a held lock fails closed
 -- with a clean 'StoreSecondWriter' (never an uncaught
 -- 'IOException'), while a free lock is taken over (no holder to
 -- fork with, even though death cannot be proven).
@@ -229,7 +229,7 @@ testProcUnreadableRefuses mkScope =
 -- | Partial-mask guard: a @\/proc@ view that shows @self@ but
 -- hides our own pid, or whose owner entry ERRORS on stat (a
 -- self-loop symlink: ELOOP for every runner, root included),
--- cannot prove death — so a second open against a live owner is
+-- cannot prove death - so a second open against a live owner is
 -- refused as unknowable, never misread as dead.
 testProcPartialMaskRefuses :: IO EnvScope -> IO ()
 testProcPartialMaskRefuses mkScope =
@@ -288,7 +288,7 @@ testProcPartialMaskRefuses mkScope =
 -- any SQLite work on the fresh-create path. A is forked and pauses
 -- after creating+guarding the database (via @HASKOKI_OPEN_PAUSE@);
 -- its sidecar is deleted (the finding's interleaving); B's open
--- must refuse at the database guard — never take over — and A's
+-- must refuse at the database guard - never take over - and A's
 -- resume must complete harmlessly. Then A owns alone and the store
 -- reopens cleanly. In-process threads contend on @flock@ exactly
 -- like processes (separate opens), so no spawn is needed.
@@ -337,7 +337,7 @@ testFreshGuardBeforeInit mkScope =
 
 -- | Swap-abort test (finding 1): if the database path no longer
 -- names the guarded inode when SQLite opens it, the open aborts
--- with "replaced" instead of initializing another file — and the
+-- with "replaced" instead of initializing another file - and the
 -- planted file is left byte-identical. (The planted store is
 -- created outside the pause env: it must not pause itself.)
 testSwappedDbAborts :: IO EnvScope -> IO ()
@@ -386,7 +386,7 @@ testSwappedDbAborts mkScope =
 
 -- | Async-cleanup test (finding 2): killing a thread blocked in the
 -- database-guard retry (flock-retry delays are interruptible even
--- under mask) must release the already-owned sidecar — never
+-- under mask) must release the already-owned sidecar - never
 -- strand a live-pid lock that wedges later opens. The parent holds
 -- the database flock, so the opener retries over ~45ms; a kill is
 -- attempted ~10ms after observing ownership. The observer also
@@ -461,7 +461,7 @@ testKillDuringDbRetry mkScope =
 
 -- | Selective-hiding test (finding 3): a @\/proc@ view showing
 -- @self@ and our own pid but hiding the live owner's entry with
--- @ENOENT@ cannot prove death — the parent witness (always a live
+-- @ENOENT@ cannot prove death - the parent witness (always a live
 -- process) is absent, so the open refuses as unknowable. A
 -- surgical filter hiding ONLY the owner is
 -- @\/proc@-indistinguishable from a dead owner and falls through
@@ -495,7 +495,7 @@ testSelectiveHideRefuses mkScope =
                 ("unknowable" `isInfixOf` msg)
             Left other ->
               assertFailure ("selhide: wrong error for hidden owner: " ++ show other)
-        -- Phase B: the surgical residual — parent witness present,
+        -- Phase B: the surgical residual - parent witness present,
         -- only the live owner hidden -> takeover attempted, kernel
         -- lock backstop refuses.
         writeFile (fakeProc </> show ppid) ""
@@ -519,7 +519,7 @@ testSelectiveHideRefuses mkScope =
 -- | Pause-isolation test (finding 3): with the pause seam armed
 -- for one intended database path, a fresh-create open of a
 -- DIFFERENT path must not pause. (Before path binding, any parallel
--- SQLite creator — contract/commit tests, inherited-env holders —
+-- SQLite creator - contract/commit tests, inherited-env holders -
 -- paused on the same handshake file and could satisfy the
 -- controller's handshake before the intended opener paused.)
 testPauseBindsToIntendedOpener :: IO EnvScope -> IO ()
@@ -547,8 +547,8 @@ testPauseBindsToIntendedOpener mkScope =
         awaitPaused (50 :: Int)
         -- Blocked proof: the opener must still be waiting at 0.5s,
         -- 1.5s and 2.5s with no go file present. (A seam that wrote
-        -- `paused` and returned on any shorter idle — including a
-        -- three-second unconditional delay in place of the go loop —
+        -- `paused` and returned on any shorter idle - including a
+        -- three-second unconditional delay in place of the go loop -
         -- would have published by the fourth sample.) The go handshake
         -- must then release it within 5s: the production seam polls
         -- every 10ms, so an ignored or missing go file reads as a
@@ -575,7 +575,7 @@ testPauseBindsToIntendedOpener mkScope =
           Right _ -> pure ()
 
 -- | Go-handshake unit test: 'waitForPoll' against a scripted probe
--- (no clock, no filesystem, no process-wide env — parallel-safe
+-- (no clock, no filesystem, no process-wide env - parallel-safe
 -- outside the chain). A probe firing on its third poll returns True
 -- after exactly 3 probes, proving the loop keeps polling past its
 -- first check: a check-once-then-sleep seam returns False here,
@@ -672,7 +672,7 @@ testGoHandshakeFilePolls mkScope =
 -- (the seam fires) but complete promptly (within 3s) instead of
 -- waiting out the poll cap. A seam that ignores the handshake and
 -- idles unconditionally fails here for any idle longer than the
--- bound — the complement of the still-waiting tests, which catch
+-- bound - the complement of the still-waiting tests, which catch
 -- short idles. Together they leave an unconditional-delay seam no
 -- delay that passes both.
 testPauseGoPresentProceeds :: IO EnvScope -> IO ()
@@ -698,7 +698,7 @@ testPauseGoPresentProceeds mkScope =
 -- polling loop. A @go@ file landing 0.1s in releases it promptly
 -- (within 1s): a seam that checked once and then slept a fixed
 -- delay fails here for any sleep longer than the bound, while the
--- still-waiting tests catch shorter sleeps — together they leave a
+-- still-waiting tests catch shorter sleeps - together they leave a
 -- fixed-sleep seam no delay that passes both. No opener thread is
 -- involved; the forked writer exits on its own in 0.1s.
 testPauseDirectWaitsOnLoop :: IO EnvScope -> IO ()
@@ -719,14 +719,14 @@ testPauseDirectWaitsOnLoop mkScope =
 -- @HASKOKI_PROC_ROOT@ must not change liveness verdicts). A live
 -- holder's lock refuses with the live-owner verdict, never the
 -- unknowable one: the real @/proc@ (which reports the holder live)
--- decides, not the env var. (Outside the same-process shortcut —
+-- decides, not the env var. (Outside the same-process shortcut -
 -- which skips the liveness probe and lets the flock decide: a lock
 -- our own open holds refuses as already-open-in-this-process, a free
 -- lock naming our pid is taken over (both halves pinned by the
--- stale-lock takeover cases) — liveness is still probed for other
+-- stale-lock takeover cases) - liveness is still probed for other
 -- named pids; a free, writable lock is taken over (an unwritable
 -- sidecar refuses as untakeoverable instead) and the verdict
--- survives only in the refusal message — the flock arbitrates.)
+-- survives only in the refusal message - the flock arbitrates.)
 testProcRootInertWithoutOptIn :: IO EnvScope -> IO ()
 testProcRootInertWithoutOptIn mkScope =
   bracket (makeTempDir "haskoki-storage-seamoff") removeDirectoryRecursive $ \dir -> do
@@ -750,7 +750,7 @@ testProcRootInertWithoutOptIn mkScope =
       withProcRoot mkScope "/nonexistent-proc-haskoki-test" $ do
         -- The production default surface (the no-Bool wrapper), then
         -- the explicit opt-out: both must refuse with the live-owner
-        -- verdict. Going through the wrapper pins the default itself —
+        -- verdict. Going through the wrapper pins the default itself -
         -- flipping the wrapper's default would refuse as unknowable
         -- here and fail this test.
         e1 <- openSQLiteStore path
@@ -929,11 +929,11 @@ testServingOpenInertByDefault mkScope =
 -- deep into the budget: a call site that stopped polling early
 -- (to sleep, then proceed) publishes early or ignores the late
 -- go and fails here. Together with the early-go run the pair
--- admits no fixed-sleep seam (disjoint survivor sets — see the
+-- admits no fixed-sleep seam (disjoint survivor sets - see the
 -- companion), and together with the no-go cap run it pins
 -- late-budget activity as well as the total budget. Residual:
 -- give-up cutoffs past ~22s need a go written even later to
--- catch; each such probe moves the band without closing it —
+-- catch; each such probe moves the band without closing it -
 -- full exactness would need the poll count exposed at the
 -- serving level (offered, not built).
 testServingOpenWaitsForGo :: IO EnvScope -> IO ()
@@ -956,7 +956,7 @@ testServingOpenWaitsForGo mkScope =
         awaitPaused (100 :: Int)
         -- No go file until ~22s: the uniform 1s samples prove the
         -- seam is still blocked (hence still polling) deep into
-        -- the budget — a call site that stopped polling early
+        -- the budget - a call site that stopped polling early
         -- publishes early here, and one that went quiet ignores
         -- the late go below and fails the resume. Peek, never
         -- consume: the reap drain still owns the single close at
@@ -1005,10 +1005,10 @@ testServingOpenWaitsForGo mkScope =
 -- | Serving open resumes promptly on an early go (finding 4,
 -- companion to the waits-for-go run): with the opt-in armed, the
 -- go file lands at 0.5s and the open must complete by 2.5s. The
--- two runs' survivor sets are disjoint — a fixed sleep short
+-- two runs' survivor sets are disjoint - a fixed sleep short
 -- enough to pass here (<= ~2.4s) fails the late run's 21.5s
 -- still-blocked samples, and one long enough to pass there
--- (> ~21.4s) fails here — so together they admit no fixed-sleep
+-- (> ~21.4s) fails here - so together they admit no fixed-sleep
 -- seam at all, only implementations that resume promptly on go.
 testServingOpenResumesPromptly :: IO EnvScope -> IO ()
 testServingOpenResumesPromptly mkScope =
@@ -1083,7 +1083,7 @@ testCancelledOpenRetriesClose _mkScope =
       putMVar resVar eOpen)
     -- The commit block is post-acquire by construction (the fault
     -- fires inside the seed commit on a live handle); killing
-    -- before entry is impossible — entry precedes the kill.
+    -- before entry is impossible - entry precedes the kill.
     mEntered <- timeout (15 * 1000000) (takeMVar entered)
     case mEntered of
       Nothing -> assertFailure "cancelretry: open never reached the commit block"
@@ -1113,7 +1113,7 @@ testCancelledOpenRetriesClose _mkScope =
 -- release reap's interruptible join must still restore the armed
 -- variables (via 'reapThenRestore') and must still propagate. The
 -- controller kills the test thread the moment the gated closer
--- signals entry — at that point the test thread is parked in the
+-- signals entry - at that point the test thread is parked in the
 -- drain join (or a microstep before it; both paths run the
 -- shielded restore and rethrow identically, so the test is
 -- race-free by construction, with no timing assertions). The gate
@@ -1154,15 +1154,15 @@ testKillDuringReleaseRestoresEnv mkScope =
       Just () -> pure ()
 
 -- | Serving open proceeds when go never arrives (finding 4): the
--- documented no-go fallback is "10ms poll, 3000 polls — about 30s
--- wall-clock — then proceed regardless". With the opt-in armed and
+-- documented no-go fallback is "10ms poll, 3000 polls - about 30s
+-- wall-clock - then proceed regardless". With the opt-in armed and
 -- no go file ever written, the open must stay blocked at 5s (no
--- instant skip, no short sleep), then complete on its own — within
+-- instant skip, no short sleep), then complete on its own - within
 -- 35s of fork (a 3000 -> 30000 typo at the call site would need
 -- ~300s and trips the guard), having waited out the budget (over
 -- 25s of it: threadDelay never fires early, so the floor proves
 -- polling happened. The 3000 lives at the 'pauseForFreshCreate' call
--- site, not in the count-tested helper — this is the only test
+-- site, not in the count-tested helper - this is the only test
 -- that pins the call-site value behaviorally. Clock and guard both
 -- start at fork (a guard started after the peek would grant ~5s
 -- extra and admit a 4000 cap), so the bracket is the full ~30s
@@ -1231,7 +1231,7 @@ testServingOpenNoGoCompletesAtCap mkScope =
 -- reopen sees a second writer. The gate fill runs in 'finally'
 -- and the abandoned closer's exit is observed, so no path
 -- strands the waiter. B's closer first peeks A's result, so the
--- kill provably lands after A completed — a slow A delays the
+-- kill provably lands after A completed - a slow A delays the
 -- whole choreography instead of passing vacuously (reopen would
 -- succeed merely because A never opened).
 testKillDuringReleaseKeepsWorkers :: IO EnvScope -> IO ()
@@ -1291,7 +1291,7 @@ testKillDuringReleaseKeepsWorkers mkScope =
 
 -- | Kill-during-join test (finding 3): a kill landing in the
 -- release's interruptible join must propagate, not degrade into
--- a retried round — a retry that later succeeds would swallow
+-- a retried round - a retry that later succeeds would swallow
 -- the kill and return normally. The worker's cancellation
 -- finalizer signals entry and parks on a gate; killing the
 -- release on entry must surface ThreadKilled (not a normal
@@ -1330,7 +1330,7 @@ testKillDuringJoinPropagates mkScope =
 
 -- | Wedged-closer test (finding 3): a closer that blocks on a gate
 -- the controller never fills must not stall the release past the
--- 10s drain bound — and the abandonment must be reported loudly,
+-- 10s drain bound - and the abandonment must be reported loudly,
 -- not swallowed. The closer waits UNINTERRUPTIBLY: an inline
 -- @timeout@-around-@drain@ reimplementation cannot cancel it and
 -- hangs into the 60s guard, so this test distinguishes the
@@ -1344,13 +1344,13 @@ testKillDuringJoinPropagates mkScope =
 -- proves the full bound was waited, not skipped; the 5s elapsed
 -- floor pins the constant against a regress to a zero bound, and
 -- the 20s ceiling pins it from above (a 30s-timeout regress would
--- return at ~30s and fail here — the 60s guard alone cannot catch
+-- return at ~30s and fail here - the 60s guard alone cannot catch
 -- it). The gate fill wraps the reap itself in 'finally': a kill
 -- landing after the closer parks but before the drain returns
 -- still releases the waiter instead of stranding it (a kill before
--- the reap starts strand nothing — the closer was never invoked).
+-- the reap starts strand nothing - the closer was never invoked).
 -- The closer's exit is then observed, proving the abandoned waiter
--- reaped — and a post-abandon throw would have to come from
+-- reaped - and a post-abandon throw would have to come from
 -- nowhere (the waiter's thread id is discarded, unreachable by
 -- 'throwTo'; the gate fill returns normally, so no put-back
 -- fires).
@@ -1433,7 +1433,7 @@ testReconciledHonorsOptIn mkScope =
           Right Nothing -> assertFailure "reconpause: reconciled open returned no store"
           Right _ -> pure ()
 
--- | Pid-0 test: a lock naming pid 0 takes no @\/proc\/0@ probe — pid 0
+-- | Pid-0 test: a lock naming pid 0 takes no @\/proc\/0@ probe - pid 0
 -- is never a userspace owner (owners write @getProcessID@), so the
 -- entry is dead by rule while the kernel backstop still confirms.
 -- A free, writable lock would take over regardless of the pid
@@ -1544,7 +1544,7 @@ testReserveDeathGap mkScope =
 -- | Liveness-mapping unit test (finding 2): the pure verdict
 -- table over synthetic probe results, pinning the namespace-local
 -- ppid-0 rule (parent witness inapplicable, stale recovery works)
--- without forking into a PID namespace — plus the fail-closed rows
+-- without forking into a PID namespace - plus the fail-closed rows
 -- the @\/proc@-fixture tests rely on.
 testLivenessMapping :: IO ()
 testLivenessMapping = do

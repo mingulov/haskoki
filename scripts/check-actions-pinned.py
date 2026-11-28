@@ -157,10 +157,10 @@ DEFAULT = REPO / ".github" / "workflows" / "ci.yml"
 DEPENDABOT = REPO / ".github" / "dependabot.yml"
 
 USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)\s*(#.*)?$")
-# Fail-closed tripwire: any mention of a `uses` key — bare,
+# Fail-closed tripwire: any mention of a `uses` key - bare,
 # single/double-quoted, or explicit (`? uses`, whose value sits
-# on a following `:` line) — in block or flow context, any
-# pre-colon spacing, value present or not — on the
+# on a following `:` line) - in block or flow context, any
+# pre-colon spacing, value present or not - on the
 # comment-stripped line. Consulted only when USES_RE does not
 # match, so strict same-line declarations never trip it.
 USES_KEY_RE = re.compile(
@@ -208,7 +208,7 @@ def strip_comment(line: str) -> str:
 # A block-scalar header: `key: |` / `key: >` (optional BARE
 # chomping indicator `+`/`-`, optional trailing comment already
 # stripped) or a bare sequence-item scalar (`- |`). Explicit indent
-# indicators (`|2`, `>-2`, `|+2`, `|2-`, ... — any `|`/`>` followed
+# indicators (`|2`, `>-2`, `|+2`, `|2-`, ... - any `|`/`>` followed
 # by a digit) are NOT headers: the restricted subset rejects them
 # outright (INDENT_IND_RE via grammar_violation), removing the
 # indicator-arithmetic attack surface. Anything else ending in
@@ -397,7 +397,7 @@ def _dash_boundary(code: str, j: int) -> bool:
     if c == "-":
         # Nested sequence dash (`- - foo`) iff the preceding dash is
         # itself a sequence dash: it must be followed by space/tab
-        # (a gap — adjacent `--` glues it into the scalar) and pass
+        # (a gap - adjacent `--` glues it into the scalar) and pass
         # this same rule (recursion on strictly smaller positions).
         return k + 1 < j and _dash_boundary(code, k)
     return c in ",[{"
@@ -502,7 +502,7 @@ def _quoted_mapping_key(code: str):
         ch = code[i]
         if ch in "'\"":
             # A quoted KEY must open at a node start; anything else
-            # is a plain-scalar-embedded literal (ignored — the
+            # is a plain-scalar-embedded literal (ignored - the
             # desync/glued-quote rules own those lines).
             if _node_start(code, i) and not any(s <= i < e for s, e in spans):
                 q = ch
@@ -616,7 +616,7 @@ def check_text(src: str) -> int:
         if "@" not in value or "/" not in value.split("@")[0]:
             # Unrecognized value shape (block scalar `>`/`|`,
             # quoted string, bare word, ...): this is a uses key
-            # the strict parser cannot classify — fail closed,
+            # the strict parser cannot classify - fail closed,
             # never count as local.
             unsupported.append((i, line.strip()))
             continue
@@ -676,8 +676,8 @@ def check_text(src: str) -> int:
 
 # ---------------------------------------------------------------------------
 # Self-test: durable F-4..F-8 fix-round regression. Each case is (name,
-# workflow text — None for the real ci.yml, "E2E" for the real
-# ci.yml plus the publish-step bypass — expected gate rc). The
+# workflow text - None for the real ci.yml, "E2E" for the real
+# ci.yml plus the publish-step bypass - expected gate rc). The
 # negative controls are the exact evasive forms from the fix-round
 # briefs; they must FAIL the gate (rc 1). Quiet per-case: only the
 # verdict line prints unless a case mismatches.
@@ -1285,7 +1285,7 @@ def _apply_format_value(value: str, target: set, other: set) -> None:
 # (Linux executables are). Checked on POST-shlex tokens, so `p"i"p`
 # / `p\ip` rejoin to `pip` before the test; `uv pip ...` trips (a
 # standalone `pip` word) while bare `uv`/`conda` stay out of model
-# (no pip word — same as any other network-fetching non-pip tool).
+# (no pip word - same as any other network-fetching non-pip tool).
 _PIP_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.-])pip\d*x?(?![A-Za-z0-9_])")
 
 # A token carries a CPython module-selector cluster for pip when it
@@ -1293,10 +1293,10 @@ _PIP_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.-])pip\d*x?(?![A-Za-z0-9_])")
 # `-Bumpip`, `-mpip3`, `-umpipx`, ...): the attached `-m` value has
 # NO pip-word boundary (`m`/`p` glued to word chars), so the mention
 # regex above cannot see it. Case-sensitive (CPython options are:
-# `-M` is an unknown option, rc 2 — nothing runs). Deliberately
+# `-M` is an unknown option, rc 2 - nothing runs). Deliberately
 # broad: it also matches shapes CPython would NOT run as pip
-# (`-mpip3` — no such module, rc 1; `-Wmpip` — `-W` eats `mpip` as
-# its warning value and parsing continues, oracle-verified) —
+# (`-mpip3` - no such module, rc 1; `-Wmpip` - `-W` eats `mpip` as
+# its warning value and parsing continues, oracle-verified) -
 # outright trip is fail-closed, and the real checker stage carries
 # zero such tokens (fix-11 zero-hit control), so the over-trip
 # cannot bite it.
@@ -1540,24 +1540,24 @@ def _strip_command_prefixes(tokens):
 # FIRST non-option token is the subcommand). Value-taking vs bare
 # verified per option (`takes_value()`); exit order verified by
 # oracle probes against pip's real parser: `--proxy install`
-# consumes `install` as the VALUE (an unknown-command error follows —
+# consumes `install` as the VALUE (an unknown-command error follows -
 # no install runs); `--no-cache-dir` takes no value (callback,
 # `=v` rejected); `--help`/`-h` exit 0 AT parse position (later
 # tokens never parsed); `--version`/`-V` exit after the full parse
-# (later garbage errors — still nothing installed).
+# (later garbage errors - still nothing installed).
 # Index/format options (`--index-url`, `--no-binary`,
 # `--require-hashes`, ...) are per-COMMAND, not general: pip rejects
 # them before the subcommand ("no such option"), so NONE of them can
-# legally appear here — and no general option affects install
+# legally appear here - and no general option affects install
 # format control (verified: `format_control` is built only from the
 # install group's `--no/only-binary` callbacks plus env/config).
 # Skipping globals is therefore sound for the wheel-only
 # evaluation; the evaluated argv is exactly the tokens after the
 # located subcommand. `--isolated` ignores env/config for that
 # invocation, which only shrinks the documented PIP_* residual.
-# Anything else pre-subcommand — unknown `--xxx`, bad short
+# Anything else pre-subcommand - unknown `--xxx`, bad short
 # clusters, unambiguous-prefix abbreviations pip would accept (e.g.
-# `--iso`), dangling values — is REFUSED fail-closed.
+# `--iso`), dangling values - is REFUSED fail-closed.
 _PIP_GENERAL_NOVALUE = frozenset({
     "--help", "--debug", "--isolated", "--require-virtualenv",
     "--require-venv", "--verbose", "--version", "--quiet", "--no-input",
@@ -1636,7 +1636,7 @@ def _split_pip_globals(args):
 # CPython's command-line option grammar, grounded in CPython 3.14.7
 # (`python3 --help` usage line plus exhaustive behavioral probes:
 # every `-<ch>V` for a-z A-Z 0-9 classified by exit code/output).
-# Bare shorts (cluster freely, take no value — `-R` and `-t` are
+# Bare shorts (cluster freely, take no value - `-R` and `-t` are
 # accepted though absent from `--help`; every other letter/digit
 # errors "Unknown option", rc 2): b d h i q s t u v x B E I O P R
 # S V ?. Remainder-consumers (`-c`, `-m`, `-W`, `-X`): the rest of
@@ -1653,7 +1653,7 @@ def _split_pip_globals(args):
 # bare. No prefix abbreviations (`--check` errors). `--` ends
 # options; the first non-option token (or lone `-`) is the script.
 # `-h`/`-V` and the help longs print and exit WITHOUT running
-# `-m`/script — the gate deliberately does NOT skip on them
+# `-m`/script - the gate deliberately does NOT skip on them
 # (conservative: it evaluates or refuses instead, never missing an
 # install; the real stage carries no such line).
 _PY_BARE_SHORTS = frozenset("bdhiqstuvxBEIOPRSV?")
@@ -1711,7 +1711,7 @@ def _resolve_python_module(t):
                 if i >= n:
                     return ("refuse", [])  # dangling value
                 i += 1  # value opaque (past here any -m is past
-                # index 1, hence refused — its validity is moot)
+                # index 1, hence refused - its validity is moot)
                 continue
             return ("refuse", [])  # unknown long (no abbreviations)
         if len(tok) > 1 and tok.startswith("-"):
@@ -1755,26 +1755,26 @@ def _resolve_python_module(t):
 # + Package Index + General groups; per-option `takes_value()` dumped,
 # not remembered) plus optparse oracle probes. The install parser
 # accepts the General options too (`--no-input`, `-q`, `--isolated`,
-# ... — the real stage's `--no-input` is one), so EVERY spelling
+# ... - the real stage's `--no-input` is one), so EVERY spelling
 # below is legal at install position. Walk rule (optparse verbatim):
 # a value-taking option consumes the next token (or `=...` attached
-# — even empty, even `--`, even another flag spelling) as DATA,
+# - even empty, even `--`, even another flag spelling) as DATA,
 # never a flag; a bare option consumes nothing; `--` ends options
-# (the rest are requirements — pip would try to install a package
+# (the rest are requirements - pip would try to install a package
 # literally named e.g. `--only-binary=:all:`); short clusters walk
 # char by char (bare continues, a value short takes the token rest
-# or the next token). Anything else — unknown longs,
+# or the next token). Anything else - unknown longs,
 # unambiguous-prefix abbreviations pip WOULD accept (`--targ`,
 # `--iso`), ambiguous ones (`--ver`), unknown shorts, `=value` on
-# bare flags, dangling values — is REFUSED fail-closed (pip itself
+# bare flags, dangling values - is REFUSED fail-closed (pip itself
 # exits 2 there, except unambiguous abbrevs which are refused
 # deliberately, same policy as round 9). Grammar pinned to pip
 # 26.2.1: a newer pip's new options fail closed here as
 # unrecognized. `-h`/`--help` (the optparse help action) exits 0 AT
-# parse position — later tokens never parsed, nothing installs — so
+# parse position - later tokens never parsed, nothing installs - so
 # it SKIPS (neither trips nor counts); `-V`/`--version` is an
 # ordinary bare flag at install position (probed: the install
-# proceeds to its requirements error — unlike the main parser).
+# proceeds to its requirements error - unlike the main parser).
 _PIP_INSTALL_VALUE_LONGS = frozenset({
     "--abi", "--all-releases", "--build-constraint", "--cache-dir",
     "--cert", "--client-cert", "--config-settings", "--constraint",
@@ -1804,7 +1804,7 @@ _PIP_INSTALL_BARE_LONGS = frozenset({
     "--require-venv", "--require-virtualenv", "--upgrade",
     "--use-pep517", "--user", "--verbose", "--version",
 })
-# Value shorts (`-C -c -e -f -i -r -t`; none is format control — the
+# Value shorts (`-C -c -e -f -i -r -t`; none is format control - the
 # `--only/--no-binary` pair is long-only, so short values are data)
 # and bare shorts (`-I -U -V -h -q -v`, clusterable).
 _PIP_INSTALL_VALUE_SHORTS = frozenset("Ccefirt")
@@ -1951,36 +1951,36 @@ HEREDOC_RE = re.compile(r"<<-?\s*[\"']?[A-Za-z0-9_]")
 
 # Supported exec-form shell wrappers: `[sh|bash|dash, -c, script,
 # ...]` ONLY (basename match, optional path prefix, exactly `-c`
-# — no combined flags like `-ec`, no `sudo`/`env` unwrapping, no
+# - no combined flags like `-ec`, no `sudo`/`env` unwrapping, no
 # other interpreters). Minimal and explicit: `python -c`,
 # `powershell -c`, `busybox sh -c`, `sh` without `-c`, empty argv,
 # and every other non-pip executable are REFUSED fail-closed, not
-# skipped — a static scan cannot enumerate what an unknown
+# skipped - a static scan cannot enumerate what an unknown
 # executable does with a script argument. The real checker stage
 # uses no exec-form RUN at all, so the refusal set cannot bite it.
 WRAP_SHELLS = frozenset({"sh", "bash", "dash"})
 # Wrapper nesting cap: each level consumes a strictly smaller
 # script, but a pathological 1000-deep nest would hit Python's
-# recursion limit — past this depth the scan trips fail-closed
+# recursion limit - past this depth the scan trips fail-closed
 # instead of crashing.
 _WRAP_MAX_DEPTH = 10
 
 
-# Go `unicode.IsSpace` (the Unicode White_Space property —
+# Go `unicode.IsSpace` (the Unicode White_Space property -
 # `'\t', '\n', '\v', '\f', '\r', ' ', U+0085, U+00A0` below
 # Latin-1 plus the White_Space table above it; go1.24.0 and
 # go1.25.0 byte-identical, so STABLE across toolchains): the exact
 # set BuildKit's Dockerfile parser skips as leading whitespace
 # (`trimLeadingWhitespace` in `isComment` /
-# `isEmptyContinuationLine`, v0.33.0), MINUS `\n` — Go ScanLines
+# `isEmptyContinuationLine`, v0.33.0), MINUS `\n` - Go ScanLines
 # splits lines before either test, exactly as the gate splits on
 # `\n` first, so `\n` never appears inside a line here. Grounded
-# member-by-member in REAL `docker build` probes R1–R5/R20 (every
-# class skips a `#` comment mid-continuation) and R9–R11/R21
+# member-by-member in REAL `docker build` probes R1-R5/R20 (every
+# class skips a `#` comment mid-continuation) and R9-R11/R21
 # (ws-only lines are blank), with R6/R13 proving the boundary
-# (U+001C–U+001F are NOT members — content, the builder makes a
+# (U+001C-U+001F are NOT members - content, the builder makes a
 # stage boundary). `\r` stays IN the set (BuildKit skips it too);
-# a lone `\r` anywhere still refuses the whole file first (P31) —
+# a lone `\r` anywhere still refuses the whole file first (P31) -
 # the refusal below runs before any mapping, so the `\r`
 # membership is unobservable and exactly conservative.
 _GO_WS_LEAD = ("\t\x0b\x0c\r "  # U+0009, U+000B-U+000D, U+0020
@@ -2053,8 +2053,8 @@ _DOCKER_DIRECTIVE_RE = re.compile(r"^\s*#\s*(escape|syntax)\s*=",
 # BuildKit's alternate `//` directive comment form: the detector's
 # second attempt (`parseDirective(anyFormat=true)`, directives.go
 # L155-160) re-runs the SAME line grammar with comment marker `//`
-# — no leading whitespace, same `name = value` regex, same
-# case-insensitive `syntax|escape|check` names — for the `syntax`
+# - no leading whitespace, same `name = value` regex, same
+# case-insensitive `syntax|escape|check` names - for the `syntax`
 # key only (`DetectSyntax`, the frontend-forwarding path,
 # build.go L62). The gate refuses `// syntax=` and `// escape=`
 # with the same anywhere-superset policy as `#` (round 12):
@@ -2063,12 +2063,12 @@ _DOCKER_DIRECTIVE_RE = re.compile(r"^\s*#\s*(escape|syntax)\s*=",
 # an unknown instruction instead, probe P6a) but a plausible
 # future builder could honor it symmetrically, and refusing agrees
 # with v0.33.0's outcome (both fail) anyway. `/// name=` never
-# matches (the `/` after `//` is not `\s*`-skippable — the builder
+# matches (the `/` after `//` is not `\s*`-skippable - the builder
 # rejects it the same way, CutPrefix leaves `/ syntax=` which
 # fails the name regex). `// check=` is NOT refused: `check` is
 # consumed only via `ParseDirective("check")` (anyFormat=false,
 # `#`-only, convert.go L197) and is warnings-only by construction
-# (linter.go `ParseLintOptions`: skip/experimental/error — it can
+# (linter.go `ParseLintOptions`: skip/experimental/error - it can
 # only add warnings or fail the build on them, never change what
 # executes); a standalone `//` line is unbuildable regardless
 # (UnknownInstructionError, instructions/parse.go L161-168,
@@ -2372,16 +2372,16 @@ def _scan_shell_text(text: str, depth: int):
                 continue
             if any(_CMD_SUBST_RE.search(x) or "`" in x for x in tokens):
                 # Expansion-before-skip: an executable substitution
-                # (`$(...)` — not `$((...))` arithmetic — or a
+                # (`$(...)` - not `$((...))` arithmetic - or a
                 # backquote) runs while the shell builds this
                 # command's argv, BEFORE any skip/consume decision
                 # below could take effect (`command -v`, prefix
-                # option values, non-pip heads all expand first —
+                # option values, non-pip heads all expand first -
                 # dash-verified). Refused outright, wherever it
                 # sits: the real checker stage is enumerated
                 # substitution-free (fix-9 control), so the refusal
                 # cannot bite it. `${...}`/bare `$x` alone never
-                # execute — only data — and are not refused here
+                # execute - only data - and are not refused here
                 # (a pip argv carrying any `$` is still refused at
                 # evaluation as unknowable).
                 return (True, found)
@@ -2654,7 +2654,7 @@ def _step_run_payloads(raw_lines, struct, s: int, e: int):
                     body.append(raw_lines[j])
                     j += 1
                 payloads.append("\n".join(body))
-            # else: empty scalar — no payload
+            # else: empty scalar - no payload
         elif m.group(1).strip() == "":
             # Bare `run:`: YAML folds deeper-indented following lines
             # into the value; capture them as the payload.
@@ -2870,7 +2870,7 @@ def probe_mutations(ci: str, docker: str):
         1)
     # Reverse direction: the real timed step keeps its shell, but a
     # second c-drivers step gains the driver loop (uniqueness
-    # broken — the selector must not silently pick one).
+    # broken - the selector must not silently pick one).
     cdrv_at = ci.index("  c-drivers:\n")
     dup_anchor = (ci[:cdrv_at] + ci[cdrv_at:].replace(
         "        run: tar xzf ossl-cache/openssl-4.1.0.tar.gz -C /\n",
@@ -2901,7 +2901,7 @@ def probe_mutations(ci: str, docker: str):
     # substitutions): the real step loses `shell: bash`, the loop
     # gains a second space after `for d in` (sub 1) or is split
     # across `\`-continued lines (sub 2). The normalized run-only
-    # match still selects the real step — shell-less, so it trips.
+    # match still selects the real step - shell-less, so it trips.
     decoy_dspace = _with_env_decoy(without_shell.replace(
         "          for d in test-loader.sh",
         "          for d in  test-loader.sh", 1))
@@ -2910,7 +2910,7 @@ def probe_mutations(ci: str, docker: str):
         "          for d in test-loader.sh \\\n"
         "              test-c-abi.sh test-c-output.sh \\\n", 1))
     # Decoy-only: the real loop is gone, the anchor survives only
-    # as env prose — zero anchor-bearing run payloads, trips.
+    # as env prose - zero anchor-bearing run payloads, trips.
     decoy_only = _with_env_decoy(ci.replace(
         "          for d in test-loader.sh test-c-abi.sh test-c-output.sh \\\n"
         "              test-c-mutexes.sh test-consumers.sh test-client.sh \\\n"
@@ -2997,7 +2997,7 @@ def self_test_structural() -> int:
                      code_text(ci))
     cdrv_body = cdrv.group(1) if cdrv else ""
     # Job-level keys sit at exactly 4 spaces; step-level `if:` (8
-    # spaces) must not trip this — anchor at line start.
+    # spaces) must not trip this - anchor at line start.
     check_struct("f7-c-drivers-unconditional",
                  bool(cdrv) and not re.search(r"(?m)^    if:", cdrv_body)
                  and not re.search(r"(?m)^    needs:(?! release-request$)", cdrv_body)
@@ -3013,7 +3013,7 @@ def self_test_structural() -> int:
                  "timed driver step selects shell: bash")
 
     # Liveness probes: each substitute must trip exactly its own
-    # assert. `applied` guards against anchor drift — a mutation
+    # assert. `applied` guards against anchor drift - a mutation
     # that no longer applies is a vacuous probe, not a pass.
     for name, pci, pdocker, victim in probe_mutations(ci, docker):
         applied = pci != ci or pdocker != docker
@@ -3030,7 +3030,7 @@ def self_test_structural() -> int:
 
     # Anchor positives (both polarities controlled): an env decoy
     # plus a REFORMATTED real loop with its shell kept still
-    # selects exactly the real step — normalization finds it, the
+    # selects exactly the real step - normalization finds it, the
     # decoy is ignored.
     dspace_shell = _with_env_decoy(ci.replace(
         "          for d in test-loader.sh",
@@ -3195,7 +3195,7 @@ def self_test_fix7() -> int:
 
     # (1) Quoted-key GRAMMAR negatives: one per structural locator
     # (run/needs/shell/steps/jobs/job-id) plus flow, `''`-escape,
-    # and both quote styles — each otherwise gate-clean, so
+    # and both quote styles - each otherwise gate-clean, so
     # GRAMMAR is the attributed catcher (spelling cited).
     qcases = [
         ("fix7-quoted-run",
@@ -3272,7 +3272,7 @@ def self_test_fix7() -> int:
                "needs before any job block unattributed")
 
     # (4) Shell-wrapper evaluation: comment cut, expansion refusal,
-    # continuation join — each both polarities, on synthetic
+    # continuation join - each both polarities, on synthetic
     # checker stages (anchor-free) plus nesting depth.
     syn = "FROM ubuntu:26.04 AS checker\n"
 
@@ -3685,7 +3685,7 @@ def self_test_fix9() -> int:
     cases += [
         # A value option eats the next token even when it reads
         # `install` (pip's real parser does the same, then fails to
-        # find its subcommand — nothing runs): skipped, never
+        # find its subcommand - nothing runs): skipped, never
         # tripped, never counted.
         ("fix9-global-value-eats-install",
          run2(GOOD, "pip --proxy install"), True),
@@ -3699,7 +3699,7 @@ def self_test_fix9() -> int:
         # Unrecognized global shapes: refused even with a flagged
         # install tail (False proves refusal, not evaluation).
         # Per-command options in global position (pip rejects every
-        # one of these before the subcommand — oracle-verified),
+        # one of these before the subcommand - oracle-verified),
         # unknown flags, an abbreviation pip WOULD accept (`--iso`
         # -> `--isolated`: refused fail-closed), bad short
         # clusters, and `=value` on bare flags.
@@ -4059,7 +4059,7 @@ def self_test_fix10() -> int:
          run(f"python3 -m pip3 install {GOODTAIL}"), True, "-m pip3"),
         ("fix10-cluster-spaced-pip3-unflagged",
          run2(GOOD, f"python3 -m pip3 install {BADTAIL}"), False, "-m pip3"),
-        # Unknown shorts refuse — pip-concealing tails and clean.
+        # Unknown shorts refuse - pip-concealing tails and clean.
         ("fix10-py-refuse-z",
          run2(GOOD, f"python3 -z -m pip install {GOODTAIL}"), False, "-z"),
         ("fix10-py-refuse-J",
@@ -4121,7 +4121,7 @@ def self_test_fix10() -> int:
         ("fix10-py-X-past-m-refuse",
          run2(GOOD, f"python3 -X dev -m pip install {GOODTAIL}"),
          False, "-X dev"),
-        # -c consistency: a COMMAND, never the pip CLI — the shell
+        # -c consistency: a COMMAND, never the pip CLI - the shell
         # backstop trips on a pip mention, silence skips.
         ("fix10-py-c-cluster-pip",
          run2(GOOD, 'python3 -uc "import pip"'), False, '-uc "import pip"'),
@@ -4262,11 +4262,11 @@ def self_test_fix10() -> int:
 
     cases += [
         # `-r` interplay audit: at install position `-r` takes the
-        # requirements FILE (the evaluator never reads its value —
+        # requirements FILE (the evaluator never reads its value -
         # flags-only model); `-r --only-binary=:all:` eats the flag
         # as the filename AND leaves no effective restriction, so
         # the gate trips on the missing `:all:` (pip itself would
-        # then fail opening that file — fail-closed in reality too).
+        # then fail opening that file - fail-closed in reality too).
         ("fix10-r-eats-flag",
          run2(GOOD, "pip install -r --only-binary=:all:"
               " --require-hashes pkg"), False, "-r --only-binary"),
@@ -4284,7 +4284,7 @@ def self_test_fix10() -> int:
         ("fix10-dd-as-value",
          run2(GOOD, "pip install --target -- pkg"), False, "--target -- "),
         # Abbreviations refuse (pip would accept the unambiguous
-        # ones — same fail-closed policy as round 9).
+        # ones - same fail-closed policy as round 9).
         ("fix10-abbrev-targ",
          run2(GOOD, "pip install --targ /tmp/x " + GOODTAIL),
          False, "--targ "),
@@ -4337,7 +4337,7 @@ def self_test_fix10() -> int:
         ("fix10-help-late-skip",
          run2(GOOD, "pip install pkg --help"), True, "pkg --help"),
         # `-V`/`--version` EVALUATE at install position (the
-        # install proceeds — unlike the main parser).
+        # install proceeds - unlike the main parser).
         ("fix10-version-eval",
          run("pip install --version " + GOODTAIL), True, "--version "),
         ("fix10-version-eval-unflagged",
@@ -4404,7 +4404,7 @@ def self_test_fix10() -> int:
 
     # Real-stage enumeration: the checker stage's python-bearing
     # payloads are exactly the known two lines (venv build +
-    # `--version` stamp), so the new refusals cannot bite them —
+    # `--version` stamp), so the new refusals cannot bite them -
     # and the stage itself stays passing.
     docker = (REPO / "docker" / "Dockerfile.demo").read_text()
     stage, phys = None, []
@@ -4488,7 +4488,7 @@ def self_test_fix11() -> int:
         return syn + "RUN " + line1 + "\nRUN " + line2 + "\n"
 
     # Compound forms wrapping an unsafe cluster install: each must
-    # trip (False proves the backstop trip — a skip would pass).
+    # trip (False proves the backstop trip - a skip would pass).
     # Every form below was dash-probe-verified to dispatch its body.
     forms = [
         ("if-then", "if true; then %s; fi"),
@@ -4512,7 +4512,7 @@ def self_test_fix11() -> int:
                           run2(GOOD, tmpl % (
                               f"python3 {cl} install {BADTAIL}")),
                           False, cl))
-    # One more bare-short variant (representative, not exhaustive —
+    # One more bare-short variant (representative, not exhaustive -
     # fix-10 pins the full short set at head position).
     cases.append(("fix11-if-then-qmpip",
                   run2(GOOD, "if true; then python3 -qmpip install "
@@ -4550,13 +4550,13 @@ def self_test_fix11() -> int:
         ("fix11-rejoin-negation",
          run2(GOOD, '! p"i"p install ' + BADTAIL), False, 'p"i"p'),
         # Re-joined + flagged behind `then` still trips (mention
-        # backstop refuses outright — polarity lock).
+        # backstop refuses outright - polarity lock).
         ("fix11-rejoin-flagged-then",
          run2(GOOD, 'if true; then p"i"p install ' + GOODTAIL + "; fi"),
          False, 'p"i"p'),
         # Spaced `-m pip` / `-um pip` behind compound heads: the
         # spaced `pip` word trips via the mention regex (no cluster
-        # needed) — flagged tails refuse likewise.
+        # needed) - flagged tails refuse likewise.
         ("fix11-spaced-m-pip-then",
          run2(GOOD, "if true; then python3 -m pip install "
               + BADTAIL + "; fi"), False, "-m pip"),
@@ -4567,7 +4567,7 @@ def self_test_fix11() -> int:
          run2(GOOD, "for i in 1; do python3 -um pip install "
               + BADTAIL + "; done"), False, "-um pip"),
         # `&&`/`||` split first, so a cluster in the second branch
-        # keeps its python head and EVALUATES (both polarities —
+        # keeps its python head and EVALUATES (both polarities -
         # unflagged trips, flagged-alone passes proving `found`).
         ("fix11-or-branch-unflagged",
          run2(GOOD, "false || python3 -umpip install " + BADTAIL),
@@ -4607,7 +4607,7 @@ def self_test_fix11() -> int:
          False, '-S"python3 -umpip'),
         # Documented over-trips (CPython oracle: `-mpip3`/`-umpipx`
         # die with "No module named", `-Wmpip` eats `mpip` as its
-        # warning value and runs no pip — the gate trips anyway,
+        # warning value and runs no pip - the gate trips anyway,
         # fail closed; flagged tails prove refusal, not evaluation).
         ("fix11-over-mpip3",
          run2(GOOD, "if true; then python3 -mpip3 install "
@@ -4644,8 +4644,8 @@ def self_test_fix11() -> int:
 
     # Real-stage proof: zero cluster-pattern hits over every
     # post-shlex token of every checker-stage shell payload, no
-    # function definitions, no traps — so outright refusal and
-    # trip-on-definition cannot bite the real stage — and the
+    # function definitions, no traps - so outright refusal and
+    # trip-on-definition cannot bite the real stage - and the
     # stage itself stays passing.
     docker = (REPO / "docker" / "Dockerfile.demo").read_text()
     stage, phys = None, []
@@ -4761,7 +4761,7 @@ def self_test_fix12() -> int:
          syn + "RUN /opt/p11c/bin/p\\\nip install --require-hashes"
          " --only-binary=:all: pkg\n", True, "bin/p\\\nip"),
         # Indented continuation after a mid-word split keeps its gap
-        # (P02): broken path, gate skips — and the builder fails the
+        # (P02): broken path, gate skips - and the builder fails the
         # build on the same bytes (no such executable). Locked pass
         # on unbuildable (safe direction, documented).
         ("fix12-head-split-indented-passes-unbuildable",
@@ -4795,7 +4795,7 @@ def self_test_fix12() -> int:
          run2(GOOD, "pip install --require-hashes --only-binary=:all:"
               " --no-binary=cf\\\nfi pkg"), False, "=cf\\\nfi"),
         # Trailing spaces/tabs AFTER the backslash are stripped
-        # first — the splice still happens (P03/P13).
+        # first - the splice still happens (P03/P13).
         ("fix12-trailspace-splice-trip",
          syn + GOODRUN + "RUN /opt/p11c/bin/p\\   \nip install "
          + BADTAIL + "\n", False, "bin/p\\   \nip"),
@@ -4826,7 +4826,7 @@ def self_test_fix12() -> int:
          syn + GOODRUN + "RUN echo ab\\\\\\\\\nRUN pip install "
          + BADTAIL + "\n", False, "ab\\\\\\\\\nRUN"),
         # Odd-3 run after a head prefix: no splice, so the gate sees
-        # a broken head plus a headless fragment and passes — while
+        # a broken head plus a headless fragment and passes - while
         # the builder fails the build on the same bytes (argv[0]
         # ending in `\` never exists). Locked pass on unbuildable
         # (safe direction, documented).
@@ -4851,7 +4851,7 @@ def self_test_fix12() -> int:
          syn + "RUN pip install --require-hashes --only-binary=:all:"
          " pkg \\\n", True, "pkg \\\n"),
         # Comment lines (bare or indented) do NOT break a
-        # continuation (P06/P25) — the flags after one still join.
+        # continuation (P06/P25) - the flags after one still join.
         ("fix12-comment-split-head",
          syn + GOODRUN + "RUN /opt/p11c/bin/p\\\n# sneaky\nip install "
          + BADTAIL + "\n", False, "# sneaky\nip"),
@@ -4879,7 +4879,7 @@ def self_test_fix12() -> int:
          + BADTAIL + "\n", False, "\\\n   \nip"),
         # Parser-directive refusals: every honored spelling (P10a/
         # P21/P23/P24), the late position the builder ignores (P22
-        # — refused anyway, documented superset), `syntax`, and a
+        # - refused anyway, documented superset), `syntax`, and a
         # backtick-continuation shape (P10a).
         ("fix12-directive-escape",
          "# escape=`\n" + syn + GOODRUN, False, "# escape=`"),
@@ -4935,7 +4935,7 @@ def self_test_fix12() -> int:
          "# c\n \"--require-hashes"),
         # A continued FROM is one logical (P28): the gate scans it
         # as shell text and the pip mention trips (the builder
-        # rejects its arity — agree-trip).
+        # rejects its arity - agree-trip).
         ("fix12-continued-from",
          syn + GOODRUN + "FROM ubuntu:26.04 AS other \\\n"
          "RUN pip install " + BADTAIL + "\n", False,
@@ -4948,9 +4948,9 @@ def self_test_fix12() -> int:
                     f"physical join -> {got} (want {expect})")
 
     # Differential sweep: EXACT joined text per probe oracle (the
-    # harness mirrors the pipeline — comment strip, then join).
+    # harness mirrors the pipeline - comment strip, then join).
     # Builder-error shapes (P07/P08/P19/P28) join exactly too; only
-    # instruction validation differs (the builder rejects — nothing
+    # instruction validation differs (the builder rejects - nothing
     # executes, so no dangerous direction). N = 27.
     def joined(phys):
         return _join_logicals([strip_comment(l) for l in phys])
@@ -5032,13 +5032,13 @@ def self_test_fix12() -> int:
          ["RUN printf 'P30:[%s]\\n' ab\\\x0bcd"],
          ["RUN printf 'P30:[%s]\\n' ab\\\x0bcd"]),
         # P32: the join passes NUL through; BOTH builders fail at
-        # exec (`invalid argument`) — nothing executes (documented).
+        # exec (`invalid argument`) - nothing executes (documented).
         ("sweep-p32",
          ["RUN echo P32a\x00b"],
          ["RUN echo P32a\x00b"]),
         # P33: the harness pre-cuts the trailing comment (old
         # pipeline behavior, kept); the builder rejects FROM arity
-        # — gate-pass on unbuildable, safe direction (documented).
+        # - gate-pass on unbuildable, safe direction (documented).
         ("sweep-p33",
          ["FROM ubuntu:26.04 # hello"],
          ["FROM ubuntu:26.04"]),
@@ -5130,7 +5130,7 @@ def self_test_fix12() -> int:
                  == ["proxy", "checker", "runtime"],
                  f"physical/logical FROMs agree: {log_froms}")
     # Checker physical span (valid: FROMs are single physical lines
-    # per the control above — no continuation touches one).
+    # per the control above - no continuation touches one).
     from_idx = [i for i, l in enumerate(stripped)
                 if FROM_RE.match(l)]
     check_fix12("fix12-real-stage-three-stages",
@@ -5264,7 +5264,7 @@ def self_test_fix13() -> int:
          + "RUN /opt/p11c/bin/pip install " + BADTAIL + "\n",
          False, "echo ok # \\\nFROM"),
         # Full-file in-memory fixture variant (codex): header
-        # comments, three more stages — still trips.
+        # comments, three more stages - still trips.
         ("fix13-codex-fullfile", fullfile, False,
          "echo ok # \\\nFROM ubuntu:26.04 AS other"),
         # Intervening blank + bare + indented comment chain (Q3).
@@ -5279,13 +5279,13 @@ def self_test_fix13() -> int:
          "FROM ubuntu:26.04 AS checker\nRUN " + GOOD + "\n", False,
          "ok # \\\nFROM ubuntu:26.04 AS checker"),
         # Flagged-alone behind the splice PASSES: the install stays
-        # in checker and evaluates (found) — polarity proof.
+        # in checker and evaluates (found) - polarity proof.
         ("fix13-flagged-alone-stays",
          syn + "RUN echo ok # \\\n" + OTHER + "RUN " + GOOD + "\n",
          True, "echo ok # \\\nFROM"),
         # Inline comment WITHOUT backslash is a genuine boundary
         # (Q2): the unsafe install is really in `other`, out of
-        # scope — pass.
+        # scope - pass.
         ("fix13-plain-comment-is-boundary",
          syn + GOODRUN + "RUN echo ok # plain\n" + OTHER
          + "RUN pip install " + BADTAIL + "\n", True,
@@ -5399,7 +5399,7 @@ def self_test_fix13() -> int:
     # identity (identical join inputs => identical pipeline => zero
     # behavior change), and the checker-span `#` enumeration (every
     # `#` full-line; no trailing backslash after an inline
-    # comment — the real file has no inline comments at all).
+    # comment - the real file has no inline comments at all).
     docker = (REPO / "docker" / "Dockerfile.demo").read_text()
     check_fix13("fix13-real-stage-passing",
                  f6_only_binary_ok(docker),
@@ -5487,7 +5487,7 @@ def self_test_fix14() -> int:
         return syn + GOODRUN + "RUN echo ok # \\\n" + mid + OTHER + UNSAFE
 
     cases = [
-        # The codex shape, one per char class (R1–R5): the comment
+        # The codex shape, one per char class (R1-R5): the comment
         # is skipped, FROM consumed, unsafe install trips.
         ("fix14-codex-vt-comment-trip",
          contrip(VT + "# sneaky\n"), False, VT + "# sneaky\nFROM"),
@@ -5507,18 +5507,18 @@ def self_test_fix14() -> int:
          contrip(" \t" + VT + "# mixed\n"), False,
          "\t" + VT + "# mixed\nFROM"),
         # Flagged-alone behind the VT comment PASSES: the install
-        # stays in checker and evaluates (found) — polarity proof.
+        # stays in checker and evaluates (found) - polarity proof.
         ("fix14-flagged-alone-vt-stays",
          syn + "RUN echo ok # \\\n" + VT + "# sneaky\n" + OTHER
          + "RUN " + GOOD + "\n", True, VT + "# sneaky\nFROM"),
         # U+001C-prefixed `#` is CONTENT (R6): spliced into the RUN
-        # logical, continuation ends, FROM is a genuine boundary —
-        # the unsafe install is really in `other` — pass.
+        # logical, continuation ends, FROM is a genuine boundary -
+        # the unsafe install is really in `other` - pass.
         ("fix14-fs-prefixed-is-content",
          contrip("\x1c# sneaky\n"), True, "\x1c# sneaky\nFROM"),
         # Ws-only exotic lines are REFUSED whole-file (round-12
         # exotic-trailing refusal): the gate trips where the builder
-        # skips (R9–R11) or bounds (R13) — conservative, locked.
+        # skips (R9-R11) or bounds (R13) - conservative, locked.
         ("fix14-vt-only-line-refused",
          contrip(VT + "\n"), False, "\\\n" + VT + "\nFROM"),
         ("fix14-nbsp-only-line-refused",
@@ -5528,8 +5528,8 @@ def self_test_fix14() -> int:
         ("fix14-fs-only-line-refused",
          contrip("\x1c\n"), False, "\\\n\x1c\nFROM"),
         # Trailing exotics after the backslash refuse (R14/R15/
-        # R18/R19: the builder does NOT strip them — no splice,
-        # genuine boundary — the gate trips fail-closed).
+        # R18/R19: the builder does NOT strip them - no splice,
+        # genuine boundary - the gate trips fail-closed).
         ("fix14-trailing-vt-refused",
          syn + GOODRUN + "RUN echo ok \\" + VT + "\n" + OTHER
          + UNSAFE, False, "ok \\" + VT + "\nFROM"),
@@ -5543,12 +5543,12 @@ def self_test_fix14() -> int:
          syn + GOODRUN + "RUN echo ok \\" + NEL + "\n" + OTHER
          + UNSAFE, False, "ok \\" + NEL + "\nFROM"),
         # NUL passes through the gate as data (no refusal, no
-        # crash); the BUILDER fails the step (R17, P32) — nothing
+        # crash); the BUILDER fails the step (R17, P32) - nothing
         # executes, so the pass is safe (locked).
         ("fix14-nul-passes-builder-fails",
          syn + GOODRUN + "RUN echo a\x00b\n", True, "a\x00b"),
         # A `\r` in the comment prefix still refuses whole-file
-        # (lone CR, P31 — kept, not softened).
+        # (lone CR, P31 - kept, not softened).
         ("fix14-lone-cr-prefix-still-refused",
          contrip("\r# c\n"), False, "\\\n\r# c\nFROM"),
     ]
@@ -5582,7 +5582,7 @@ def self_test_fix14() -> int:
         check_fix14(name, why is not None and want in why,
                     f"refusal -> {why!r} (want {want!r})")
     # Narrowness: space/tab after the backslash still splice
-    # (P03/P13 — no refusal), and the VT-shape files above refuse
+    # (P03/P13 - no refusal), and the VT-shape files above refuse
     # ONLY via trailing ws (the comment line itself is clean).
     check_fix14("fix14-refuse-narrow-space-tab",
                  _docker_physical_refused(
@@ -5598,7 +5598,7 @@ def self_test_fix14() -> int:
                  "U+001C content shape passes via boundary, not refusal")
 
     # Set identity: the exact 24 code points (Go IsSpace minus
-    # `\n`) — typo guard on the literal.
+    # `\n`) - typo guard on the literal.
     want_pts = ([0x09, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680]
                 + list(range(0x2000, 0x200b))
                 + [0x2028, 0x2029, 0x202f, 0x205f, 0x3000])
@@ -5757,7 +5757,7 @@ def self_test_fix15() -> int:
         ("fix15-bom-escape",
          BOM + "# escape=`\n" + syn + GOODRUN, False, BOM + "# escape="),
         # Multi-BOM refuses fail-closed (probe 2: v0.33.0 strips one,
-        # the directive dies AND dispatch fails on the survivor —
+        # the directive dies AND dispatch fails on the survivor -
         # refusal agrees with that outcome and stays safe if a
         # future builder strips more).
         ("fix15-2bom-directive",
@@ -5773,7 +5773,7 @@ def self_test_fix15() -> int:
         # Mid-file BOM is data, never a comment/directive (P10):
         # the BOM blocks the `#` match, the line rides through as
         # a skipped non-RUN logical. The builder fails such a file
-        # later at dispatch (unknown instruction, probe-2 analog) — so
+        # later at dispatch (unknown instruction, probe-2 analog) - so
         # the gate passing is the safe direction, locked here.
         ("fix15-midfile-bom-standalone",
          syn + GOODRUN + BOM + "# sneaky\n", True, BOM + "# sneaky"),
@@ -5797,8 +5797,8 @@ def self_test_fix15() -> int:
          "  // syntax=x\n" + syn + GOODRUN, False, "  // syntax="),
         # `//` narrowness: `///` is dead in the builder too
         # (CutPrefix leaves `/ syntax=`, the name regex fails) and
-        # `# //` is a plain comment to both — full agreement.
-        # Standalone `//` lines die at dispatch (P5b) — the gate
+        # `# //` is a plain comment to both - full agreement.
+        # Standalone `//` lines die at dispatch (P5b) - the gate
         # passing them is the safe direction, locked here.
         ("fix15-triple-slash",
          "/// syntax=x\n" + syn + GOODRUN, True, "/// syntax="),
@@ -5808,14 +5808,14 @@ def self_test_fix15() -> int:
          "// just a comment\n" + syn + GOODRUN, True, "// just a"),
         # `// check=` is never parsed (check is `#`-only,
         # convert.go L197) and warnings-only by construction; the
-        # standalone line is unbuildable anyway (P12) — safe pass.
+        # standalone line is unbuildable anyway (P12) - safe pass.
         ("fix15-slash-check",
          "// check=skip=all\n" + syn + GOODRUN, True, "// check="),
         ("fix15-slash-check-error",
          "// check=error=true\n" + syn + GOODRUN, True, "error=true"),
         # `# check=` warnings-only pass (P11): lint config can only
-        # add warnings or fail the build on them — never change
-        # what executes — so the gate is unaffected, late or not.
+        # add warnings or fail the build on them - never change
+        # what executes - so the gate is unaffected, late or not.
         ("fix15-check-skip",
          "# check=skip=all\n" + syn + GOODRUN, True, "# check=skip"),
         ("fix15-check-error",
@@ -5840,7 +5840,7 @@ def self_test_fix15() -> int:
         ("fix15-shebang-escape-looking",
          "#! escape=`\n" + syn + GOODRUN, True, "#! escape="),
         # Shebang + a REAL directive on the next line still
-        # forwards (probe 9/P14) — the anywhere-superset covers it.
+        # forwards (probe 9/P14) - the anywhere-superset covers it.
         ("fix15-shebang-then-syntax",
          "#!/bin/sh\n# syntax=x\n" + syn + GOODRUN,
          False, "#!/bin/sh"),
@@ -5859,7 +5859,7 @@ def self_test_fix15() -> int:
         # LOAD-BEARING join normalization: without the strip, the
         # BOM-prefixed FROM does not attribute, so the unflagged
         # install below it is gate-invisible while a LATER clean
-        # checker stage still yields found=True — the old behavior
+        # checker stage still yields found=True - the old behavior
         # returns True (miss) where the builder (which strips, probe 7)
         # executes the unflagged install. The strip catches it.
         ("fix15-bom-run-evaluated",
@@ -5867,7 +5867,7 @@ def self_test_fix15() -> int:
         # Whole-file JSON `{"syntax": ...}` forwards (probe 4) but can
         # never smuggle a checker install past the gate: JSON
         # strings cannot span lines, so no FROM/RUN line-start can
-        # appear in detector-recognized input → found=False.
+        # appear in detector-recognized input -> found=False.
         ("fix15-json-syntax",
          '{"syntax": "docker/dockerfile:1"}\n', False, '"syntax"'),
         ("fix15-bom-only-file",
@@ -5882,7 +5882,7 @@ def self_test_fix15() -> int:
     # Exact-logical agreement units: `//` and BOM-prefixed `#`
     # lines mid-continuation splice as CONTENT (probe 5/P10), ending the
     # splice exactly like the builder's (contrast: a plain `#`
-    # comment is skipped and the FROM is consumed — fix13/14).
+    # comment is skipped and the FROM is consumed - fix13/14).
     OTHER = "FROM ubuntu:26.04 AS other\n"
     check_fix15("fix15-unit-slash-content",
                  _docker_stage_logicals(
@@ -5942,11 +5942,11 @@ def self_test_fix15() -> int:
                  "triple-slash/hash-slash/mid-BOM/check stay clean")
 
     # Real-file immunity: strict UTF-8 decode (the BOM would decode
-    # cleanly to U+FEFF — normalization is post-decode), zero BOM /
+    # cleanly to U+FEFF - normalization is post-decode), zero BOM /
     # line-start-`//` / directive forms in BOTH Dockerfiles, the
-    # strip is identity, refusal-free, stage passing — and the join
+    # strip is identity, refusal-free, stage passing - and the join
     # inputs are provably identical to the pre-fix path (same
-    # refusal outcome + identity strip ⟹ identical downstream).
+    # refusal outcome + identity strip ==> identical downstream).
     for fname in ("docker/Dockerfile.demo", "Dockerfile"):
         raw_bytes = (REPO / fname).read_bytes()
         docker = raw_bytes.decode("utf-8")

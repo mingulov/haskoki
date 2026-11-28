@@ -1,7 +1,7 @@
 {- | C_Initialize diagnostic contract (R-09c): a standard-surface
 open refused with a typed store error best-effort emits one JSONL
 cause row through the acquisition tracer before returning NULL, so
-the C caller — who only sees CKR_GENERAL_ERROR — can read the typed
+the C caller - who only sees CKR_GENERAL_ERROR - can read the typed
 refusal from the drained trace when tracing is enabled and the row
 survives the queue and the sink. Only the store step reports: the
 initialization and backend failure arms return NULL with no row.
@@ -9,7 +9,7 @@ initialization and backend failure arms return NULL with no row.
 Row shape: function @C_Initialize@, disposition @rejected@, ckr 5,
 mode @sync@, reason @\<tag\>: \<remedy\>@ with trace-safe fixed
 remedy text (no store payload bytes; @store check@ reports the
-detail it can see — never the serving open's counter validation or
+detail it can see - never the serving open's counter validation or
 seed write). Tags reuse the CLI vocabulary where it applies, so one
 doc table covers both surfaces.
 
@@ -168,11 +168,11 @@ spec = testGroup "C_Initialize diagnostics"
   , testCase "spawn-flake retry spans five attempts" caseRetryDepth
   -- FIFO/fd-count assertions race fork+exec children: tasty runs
   -- tests in parallel by default, and a child forked mid-test
-  -- inherits every open descriptor — a pre-exec child still holds
+  -- inherits every open descriptor - a pre-exec child still holds
   -- each with cloexec pending, so it counts as a live reader and
   -- breaks ENXIO/EOF expectations in a concurrently running case.
   -- These nine never overlap each other; every descriptor they open
-  -- is close-on-exec, so nothing unintended survives past exec —
+  -- is close-on-exec, so nothing unintended survives past exec -
   -- the sync-pin test asserts the single deliberate survivor (the
   -- exec'd child's stdout dup).
   , inOrderTestGroup "FIFO and fork-sensitive"
@@ -208,7 +208,7 @@ refusedRows refusal = do
 
 -- | The row carries the exact field values (comma-terminated, so
 -- @\"ckr\":5,@ cannot match a hypothetical @\"ckr\":50@) and the
--- exact full reason — never a tag prefix with arbitrary text after
+-- exact full reason - never a tag prefix with arbitrary text after
 -- it. Reasons are pinned literally here (the wiring level); the
 -- renderer pins below hold the same literals (the mapping level).
 assertCauseRow :: String -> String -> [String] -> IO ()
@@ -341,7 +341,7 @@ withAliasScratch act = bracket acquire release (\(dir, store, trace) -> act dir 
       pure ()
 
 -- | A file tracer aimed at the store file itself: the refusal row
--- is skipped (fail closed) — after the drain the store path still
+-- is skipped (fail closed) - after the drain the store path still
 -- does not exist and the drop is counted. Without the guard the
 -- drain would create it with the row.
 caseAliasSkipped :: IO ()
@@ -391,7 +391,7 @@ caseDistinctWrites =
     assertEqual "no drops" 0 drops
 
 -- | A file tracer symlinked to the store file: the sink would
--- follow the link, so the guard must catch the resolved target —
+-- follow the link, so the guard must catch the resolved target -
 -- after the drain the target bytes are unchanged and the drop is
 -- counted.
 caseSymlinkSkipped :: IO ()
@@ -421,7 +421,7 @@ caseSymlinkSkipped =
     assertEqual "the skipped row is counted" 1 drops
 
 -- | A file tracer hardlinked to the store file: same inode under a
--- different name must still match — bytes unchanged, drop counted.
+-- different name must still match - bytes unchanged, drop counted.
 caseHardlinkSkipped :: IO ()
 caseHardlinkSkipped =
   withAliasScratch $ \_dir store trace -> do
@@ -450,7 +450,7 @@ caseHardlinkSkipped =
 
 -- | A store path with a missing interior component resolves the way
 -- the opener resolves it ("missing/.." drops): a trace destination
--- at the normalized location must match — bytes unchanged, drop
+-- at the normalized location must match - bytes unchanged, drop
 -- counted. (Characterization: both spellings skip; the URI twin
 -- below pins that the second resolution does the work.)
 caseDotDotSkipped :: IO ()
@@ -529,7 +529,7 @@ caseMissingParentEmits =
 
 -- | Bind-mounted alias: two names for one directory, journal absent
 -- under both spellings. String resolution cannot see the shared
--- directory object, but the parent-identity leg matches — no
+-- directory object, but the parent-identity leg matches - no
 -- journal appears and the drop is counted. Needs
 -- HASKOKI_ALIAS_BIND_SRC (an existing store file) and
 -- HASKOKI_ALIAS_BIND_DST (the missing journal path through the
@@ -563,7 +563,7 @@ caseBindMountSkipped = do
 
 -- | A trace path dangling through a symlink at a shadow: the sink
 -- would follow the link and create the store's journal, so the
--- guard resolves the link first — nothing appears and the drop
+-- guard resolves the link first - nothing appears and the drop
 -- is counted.
 caseDanglingSkipped :: IO ()
 caseDanglingSkipped =
@@ -592,7 +592,7 @@ caseDanglingSkipped =
 
 -- | A trace leaf differing only by case: casefolded filesystems
 -- would alias it, so the guard matches case-insensitively (and
--- over-blocks on sensitive filesystems by design) — nothing
+-- over-blocks on sensitive filesystems by design) - nothing
 -- appears and the drop is counted.
 caseVariantSkipped :: IO ()
 caseVariantSkipped =
@@ -760,8 +760,8 @@ caseShortWriteRetries = do
         assertEqual "zero return calls the prim exactly once" 1 calls
 
 -- | Percent-escapes decode as UTF-8 bytes (what SQLite opens), not
--- per byte into Latin-1: `%C3%A9` must match a literal é in the
--- trace path — nothing appears and the drop is counted.
+-- per byte into Latin-1: `%C3%A9` must match a literal U+00E9 in the
+-- trace path - nothing appears and the drop is counted.
 caseUriPercentDecoded :: IO ()
 caseUriPercentDecoded =
   withAliasScratch $ \dir _store _trace -> do
@@ -788,7 +788,7 @@ caseUriPercentDecoded =
 -- | A decoded escape introducing dot-dot components normalizes the
 -- way the opener normalizes: the guard compares the normalized
 -- spelling, not the raw decoded text. Uses %2E%2E (not plain
--- ..) so decoding introduces the component — plain .. would
+-- ..) so decoding introduces the component - plain .. would
 -- already normalize in the first resolution.
 caseUriDotDotSkipped :: IO ()
 caseUriDotDotSkipped =
@@ -814,7 +814,7 @@ caseUriDotDotSkipped =
 
 -- | A NUL escape in a URI store drops: SQLite truncates at NUL
 -- while pure string processing would keep the suffix, so no
--- decoded spelling is trustworthy — the existing target (what
+-- decoded spelling is trustworthy - the existing target (what
 -- SQLite opens) keeps its bytes and the drop is counted.
 caseUriNulSkipped :: IO ()
 caseUriNulSkipped =
@@ -869,7 +869,7 @@ caseUriUndecodableSkipped =
 
 -- | A @./file:@ spelling has no URI prefix until resolution drops
 -- the dot: the guard tests the RESOLVED spelling (what SQLite
--- receives), so the decoded location matches — nothing appears
+-- receives), so the decoded location matches - nothing appears
 -- and the drop is counted. (Unique names in the runner's
 -- directory, removed afterwards either way.)
 caseUriDotSlashSkipped :: IO ()
@@ -951,7 +951,7 @@ caseMagicLinkSkipped = do
         Right dest -> want `isPrefixOf` dest
         Left _ -> False
 
--- | Casefold twins (ß vs SS) match on the leaf leg: nothing
+-- | Casefold twins (U+00DF vs SS) match on the leaf leg: nothing
 -- appears and the drop is counted. (On a case-sensitive
 -- filesystem this over-blocks by design.)
 caseCasefoldSkipped :: IO ()
@@ -982,7 +982,7 @@ caseCasefoldSkipped =
 -- case variant; the bind-mount shape is the env-gated twin
 -- below): the full-identity legs cannot see the alias, so the
 -- guard resolves sidecar links and the parent-identity leg
--- matches the target — nothing appears and the drop is counted.
+-- matches the target - nothing appears and the drop is counted.
 -- (On a case-sensitive filesystem this over-blocks by design,
 -- like 'caseVariantSkipped': the variant would be a distinct
 -- file, but on a folding filesystem it IS the target.)
@@ -1049,7 +1049,7 @@ caseBindMountDanglingSkipped = do
 -- surrogate escapes (as argv/readdir produce): POSIX lookups
 -- round-trip them to the true bytes while the SQLite opener's
 -- Text round-trip replaces them, so the guard cannot compare
--- what SQLite opens — the row drops, the true bytes stay put,
+-- what SQLite opens - the row drops, the true bytes stay put,
 -- and nothing appears at the mangled spelling.
 caseSurrogatePathSkipped :: IO ()
 caseSurrogatePathSkipped =
@@ -1151,7 +1151,7 @@ caseSpellingDrops = do
 
 -- | A surrogate spelling resolving through a symlink to clean
 -- ASCII: the guard would only see the resolved spelling, so the
--- caller checks the raw spelling first — the row drops and
+-- caller checks the raw spelling first - the row drops and
 -- nothing is created.
 caseRawSurrogateLinkSkipped :: IO ()
 caseRawSurrogateLinkSkipped =
@@ -1181,13 +1181,13 @@ caseRawSurrogateLinkSkipped =
 
 -- | Readers flapping while rows sink through a FIFO: a held
 -- reader writes all rows, no reader fails all rows fast at open,
--- and flapping resolves every row — none lost to termination —
+-- and flapping resolves every row - none lost to termination -
 -- even with SIG_DFL installed (as a host may restore after RTS
 -- startup), because the sink holds its own reader across each
 -- open and its writes. The host disposition is never touched,
 -- so foreign C handlers survive. (Pre-fix termination with
 -- signal 13 was reproduced at the syscall level during review;
--- masking alone cannot fix it — a blocked SIGPIPE stays pending
+-- masking alone cannot fix it - a blocked SIGPIPE stays pending
 -- and delivers on unmask.)
 caseFifoEpipeMasked :: IO ()
 caseFifoEpipeMasked =
@@ -1246,9 +1246,9 @@ caseFifoHolderCloexec =
     -- reader/child finally installs immediately after createPipe
     -- (a setFdOption throw must not strand the fresh pipe), and a
     -- nested finally around setup+fork closes the writer exactly
-    -- once — on success (same point as an explicit close, O2
+    -- once - on success (same point as an explicit close, O2
     -- preserved) and on any setup failure (fork EAGAIN,
-    -- holder-close EIO) — before restore runs the reads and
+    -- holder-close EIO) - before restore runs the reads and
     -- assertions. The shared release runs its cleanup
     -- uninterruptibly (bounded: microseconds naturally, 200
     -- attempts with 5 ms delays worst-case fault-only) with the
@@ -1340,9 +1340,9 @@ retryOnSpawnFlakeWith logLine act = go (5 :: Int)
 -- first attempt. Regression test for a 3-exhaustion observed live
 -- (three consecutive "failed to create OS thread" children under
 -- full-suite load). Deterministic: EOF comes from /dev/null, which
--- has no writers by construction — no pipe, no fork interaction, no
+-- has no writers by construction - no pipe, no fork interaction, no
 -- create-then-flag window for a concurrent foreign fork to exploit.
--- The retry diagnostics go to a collecting logger (zero stdout —
+-- The retry diagnostics go to a collecting logger (zero stdout -
 -- the test must not stall on a full pipe). The null fd is opened
 -- O_CLOEXEC-atomically under plain bracket (masked acquire,
 -- guaranteed close, cancel-safe body).
@@ -1388,17 +1388,17 @@ data SyncReadOutcome
 
 -- | One sync-pipe read with a deadline (microseconds): a child
 -- that is stopped (or otherwise stuck) while holding the sync
--- writer would hang an unbounded 'fdRead' forever — no data, no
--- EOF — so the deadline fails the read instead. The deadline
+-- writer would hang an unbounded 'fdRead' forever - no data, no
+-- EOF - so the deadline fails the read instead. The deadline
 -- bounds a readability wait, NOT the read itself: unix issues
 -- 'read' via @safe@ (not @interruptible@) FFI, so 'timeout'
 -- cannot abort a blocked 'fdRead' (proven live: a STOPPED holder
 -- wedged the suite 15min). 'threadWaitRead' parks on STM (which
 -- the timeout can abort); the follow-up 'fdRead' then returns
--- at once — this test is the sole reader, and EOF also signals
+-- at once - this test is the sole reader, and EOF also signals
 -- readability, so the read never blocks. On EOF (usually the
 -- spawn-flake signature: the child died pre-signal) the child is
--- SIGKILLed first — a no-op if already dead — because EOF means
+-- SIGKILLed first - a no-op if already dead - because EOF means
 -- only "no writers": a live child that closed its writers and
 -- stopped itself would hang the blocking reap below. SIGKILL is
 -- unblockable even when stopped, so the reap after it is
@@ -1430,7 +1430,7 @@ tryReadSyncFirst deadlineUs pid fd n = do
 -- which is the same rare class the pin tests retry on via EOF.
 -- Matches ONLY that message (3 attempts, logged, delayed); every
 -- other failure propagates on first attempt. NOTE: message-coupled
--- to waitForComm's death branch — renaming that message silently
+-- to waitForComm's death branch - renaming that message silently
 -- disables this retry (the flake would return visibly). A retried
 -- attempt leaks nothing: the zombie is reaped by the wait itself
 -- and the reader by each test's finally.
@@ -1453,7 +1453,7 @@ retryOnDeadSpawn act = go (3 :: Int)
 -- else propagates past it). Timeout best-effort cleans the stuck
 -- child up before failing loud (a refused kill leaves it live
 -- for the harness); like the EOF path it never closes (the
--- caller's finally release owns the reader — one close exists).
+-- caller's finally release owns the reader - one close exists).
 readSyncFirst :: CPid -> Fd -> Int -> IO BC8.ByteString
 readSyncFirst pid fd n = do
   o <- tryReadSyncFirst 2000000 pid fd n
@@ -1491,7 +1491,7 @@ waitForComm pid want = go (200 :: Int)
 
 -- | Wait until a forked child is STOPPED (state T): T proves alive
 -- (zombies show Z), so reaching it proves the child ran far enough
--- to stop itself — the shape the EOF-with-live-child pin needs.
+-- to stop itself - the shape the EOF-with-live-child pin needs.
 -- A dead child fails loud (message matches 'retryOnDeadSpawn'):
 -- with no shell in PATH the pin fails instead of passing on an
 -- EOF from a child that never lived. Deadline instead of hanging.
@@ -1517,27 +1517,27 @@ waitForStop pid = go (200 :: Int)
 -- | Best-effort stuck-child cleanup for finally releases. Ownership
 -- is checked FIRST (non-blocking wait): already-reaped
 -- (ECHILD) or zombie (reaped by this very call) means hands off
--- — signals only go to a live unwaited-for child, which must be
+-- - signals only go to a live unwaited-for child, which must be
 -- ours: pid reuse needs a competing waiter (a dead child stays a
 -- reserved zombie until its own reap), and every test here reaps
 -- only its own children, so no competing waiter exists and the
--- window is empty — POSIX offers no atomic check-and-signal.
+-- window is empty - POSIX offers no atomic check-and-signal.
 -- The reap after the kill is POLLED, never blocking-forever: if
 -- the kill itself failed the loop gives up after 200 attempts
 -- with 5 ms delays, leaving a live child for the harness (by
--- necessity — retrying a refused kill is pointless, throwing
+-- necessity - retrying a refused kill is pointless, throwing
 -- would mask the original failure). The give-up is SILENT: no
 -- stdout diagnostic exists anywhere on this path, because even a
 -- buffered write would wedge GHC's exit-time flush on a full
 -- pipe. A surviving child still surfaces loudly in every body
--- that reaches its reaping check — each test asserts ECHILD
+-- that reaches its reaping check - each test asserts ECHILD
 -- after the cleanup that must have reaped (the pins after their
 -- reads, the rest explicitly in-body). A body cancelled first
 -- reports its cancellation instead (the release backstop stays
 -- silent by design).
 -- Never throws synchronously: every step is tried, so cleanup
 -- adds no failure of its own. Under cancel, an in-body call can
--- still be interrupted mid-reap — only release-path calls run
+-- still be interrupted mid-reap - only release-path calls run
 -- uninterruptibly, and the release backstop then takes over instead.
 cleanupChild :: CPid -> IO ()
 cleanupChild pid = do
@@ -1573,7 +1573,7 @@ releaseForkTest pidRef rSync =
         Just p -> cleanupChild p
 
 -- | Assert a child is reaped (no unwaited-for status remains for
--- our pid): ECHILD either way — reaped by us, or its number since
+-- our pid): ECHILD either way - reaped by us, or its number since
 -- recycled past us (waitpid only sees our own children, so both
 -- mean no unwaited child of ours). Fails loudly naming the
 -- survivor status otherwise. Called explicitly in-body by the
@@ -1601,9 +1601,9 @@ caseSyncPipeCloexec
       -- reader/child finally installs immediately after createPipe
       -- (a setFdOption throw must not strand the fresh pipe), and a
       -- nested finally around setup+fork closes the writer exactly
-      -- once — on success (same point as an explicit close, O2
+      -- once - on success (same point as an explicit close, O2
       -- preserved) and on any setup failure (fork EAGAIN, injected
-      -- EIO) — before restore runs the reads and assertions. The
+      -- EIO) - before restore runs the reads and assertions. The
       -- shared release runs its cleanup uninterruptibly (bounded:
       -- microseconds naturally, 200 attempts with 5 ms delays
       -- worst-case fault-only) with the reader close in its own
@@ -1627,7 +1627,7 @@ caseSyncPipeCloexec
               -- every survivor, so a missing flag on EITHER end shows as
               -- count >= 2 (writer and reader both present pre-exec;
               -- cloexec must close both at exec). Only the parent closes
-              -- its writer (EOF-on-death, O2 — a dead child closes all
+              -- its writer (EOF-on-death, O2 - a dead child closes all
               -- of its own descriptors anyway).
               executeFile "sh" True ["-c", "echo READY; exec sleep 30"] Nothing
             writeIORef pidRef (Just q)
@@ -1673,9 +1673,9 @@ caseSyncReadTimeouts = retryOnDeadSpawn $
   -- reader/child finally installs immediately after createPipe
   -- (a setFdOption throw must not strand the fresh pipe), and a
   -- nested finally around setup+fork closes the writer exactly
-  -- once — on success (same point as an explicit close, O2
+  -- once - on success (same point as an explicit close, O2
   -- preserved) and on any setup failure (fork EAGAIN, injected
-  -- EIO) — before restore runs the reads and assertions. The
+  -- EIO) - before restore runs the reads and assertions. The
   -- shared release runs its cleanup uninterruptibly (bounded:
   -- microseconds naturally, 200 attempts with 5 ms delays
   -- worst-case fault-only) with the reader close in its own
@@ -1712,12 +1712,12 @@ caseSyncReadTimeouts = retryOnDeadSpawn $
 -- and a blocking reap of that stopped child would hang. The read
 -- kills first (unblockable even when stopped), so the reap after
 -- it is instant. Liveness is established up front (STOPPED state
--- proves the child ran and stopped itself — a dead child fails
+-- proves the child ran and stopped itself - a dead child fails
 -- here instead of passing vacuously on death-EOF). The outer 5s
 -- bound turns a hang regression into a loud failure instead of
 -- wedging the suite. The outer finally release owns the child
 -- cleanup and the reader, and a nested setup finally owns the
--- writer (exactly one close per fd exists — nothing else closes
+-- writer (exactly one close per fd exists - nothing else closes
 -- them).
 caseSyncEofReapsLive :: IO ()
 caseSyncEofReapsLive = retryOnDeadSpawn $
@@ -1725,9 +1725,9 @@ caseSyncEofReapsLive = retryOnDeadSpawn $
   -- reader/child finally installs immediately after createPipe
   -- (a setFdOption throw must not strand the fresh pipe), and a
   -- nested finally around setup+fork closes the writer exactly
-  -- once — on success (same point as an explicit close, O2
+  -- once - on success (same point as an explicit close, O2
   -- preserved) and on any setup failure (fork EAGAIN, injected
-  -- EIO) — before restore runs the reads and assertions. The
+  -- EIO) - before restore runs the reads and assertions. The
   -- shared release runs its cleanup uninterruptibly (bounded:
   -- microseconds naturally, 200 attempts with 5 ms delays
   -- worst-case fault-only) with the reader close in its own
@@ -1771,8 +1771,8 @@ caseSyncEofReapsLive = retryOnDeadSpawn $
 -- below observes an already reaped child); the nested setup
 -- finally already closed our writer before the reads, and the
 -- outer finally closes our reader after (exactly one close per
--- fd exists — nothing else closes them). Reaping
--- is proven (the pid is unwaitable — ECHILD either way,
+-- fd exists - nothing else closes them). Reaping
+-- is proven (the pid is unwaitable - ECHILD either way,
 -- race-free); the close is code-reviewed, NOT re-probed:
 -- re-closing the number to observe EBADF would race fd-number
 -- reuse (another thread's open landing on the recycled number
@@ -1785,9 +1785,9 @@ caseSyncTimeoutCleansUp = retryOnDeadSpawn $
   -- reader/child finally installs immediately after createPipe
   -- (a setFdOption throw must not strand the fresh pipe), and a
   -- nested finally around setup+fork closes the writer exactly
-  -- once — on success (same point as an explicit close, O2
+  -- once - on success (same point as an explicit close, O2
   -- preserved) and on any setup failure (fork EAGAIN, injected
-  -- EIO) — before restore runs the reads and assertions. The
+  -- EIO) - before restore runs the reads and assertions. The
   -- shared release runs its cleanup uninterruptibly (bounded:
   -- microseconds naturally, 200 attempts with 5 ms delays
   -- worst-case fault-only) with the reader close in its own
@@ -1828,7 +1828,7 @@ caseSyncTimeoutCleansUp = retryOnDeadSpawn $
 -- termination: the holder needs read permission. A reader is
 -- connected (opened before the chmod), so the failure is the
 -- holder's EACCES, not a missing reader. (At the C layer the
--- loss is silent — the rollback discards the drain report.)
+-- loss is silent - the rollback discards the drain report.)
 caseFifoWriteOnlyFails :: IO ()
 caseFifoWriteOnlyFails = do
   euid <- getEffectiveUserID
@@ -1885,7 +1885,7 @@ caseFortyLinksResolve =
 
 -- | Forty-one links exceed every supported kernel: the guard
 -- drops without opening, the target keeps its bytes, and the
--- drop is counted — on every platform.
+-- drop is counted - on every platform.
 caseFortyOneLinksDrop :: IO ()
 caseFortyOneLinksDrop =
   withAliasScratch $ \dir0 _store0 _trace -> do
@@ -2087,12 +2087,12 @@ caseReasonShape = do
 -- ---------------------------------------------------------------------------
 -- Doc pin: every row of the init-refusal table in
 -- docs/operations-notes.md is parsed strictly and every one of its
--- cells is compared against its tag's expected content — tag set,
+-- cells is compared against its tag's expected content - tag set,
 -- surfaces, reachability, and the full remedy cell. The remedy cell
 -- is compared whole (wordings drawn from the renderer, multi-wording
 -- labels literal prose): a substring check would pass appended
 -- contradictory text, and a lenient parser would skip an unquoted
--- extra row — both fail here.
+-- extra row - both fail here.
 -- ---------------------------------------------------------------------------
 
 -- | One parsed table row: tag, surfaces, remedy, reachability.

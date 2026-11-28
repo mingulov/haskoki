@@ -236,7 +236,7 @@ renderJson = BC8.pack . go
 -- Commands
 -- ---------------------------------------------------------------------------
 
--- | The five initial commands (§5.1).
+-- | The five initial commands (section 5.1).
 data ControlCommand
   = CmdStatus
   | CmdTokenInsert
@@ -245,7 +245,7 @@ data ControlCommand
   | CmdScenarioLoad
   deriving (Eq, Show)
 
--- | The fixed §5.1 response budget.
+-- | The fixed section 5.1 response budget.
 responseBudget :: Word64
 responseBudget = 65536
 
@@ -663,7 +663,7 @@ statusPage st offset limit = do
           [("fixture_pin", JStr "1234"), ("fixture_so_pin", JStr "5678")]
       | otherwise = []
 
--- | Emit the §7 line for a successful dispatch (best effort; the
+-- | Emit the section 7 line for a successful dispatch (best effort; the
 -- code is already decided and never changes here).
 traceDispatch :: ControlState -> ControlCommand -> Word64 -> IO ()
 traceDispatch st cmd code = do

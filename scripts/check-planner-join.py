@@ -155,7 +155,7 @@ def self_test():
     expect("duplicate-route", validate({"functions": [r1, r2]}))
     expect("empty-register", validate({"functions": []}))
     # Idempotency: the generator run twice to isolated tmp outs yields
-    # identical bytes. Tmp outs only — the battery never touches the
+    # identical bytes. Tmp outs only - the battery never touches the
     # tree, so no restore (and no SIGKILL-mid-restore hazard) exists.
     outs, err = [], ""
     for _ in range(2):

@@ -160,7 +160,7 @@ instance Show Request where
         | otherwise = show bs
 
 -- | A decoded request: one constructor per migrated call
--- shape, each carrying exactly its domain payload — already
+-- shape, each carrying exactly its domain payload - already
 -- validated at the representation boundary (FFI frame, wire codec).
 -- A function/payload mismatch is unrepresentable: there is no
 -- @(FunctionId, ByteString)@ pair to misalign, so the planner
@@ -211,7 +211,7 @@ data DecodedRequest
   | -- | Initialize a recovery operation from decoded init
       -- arguments plus the caller-fixed recover shape (the
       -- modulus-width capacity, read off the key by the
-      -- producer — no init frame to re-parse). Positional:
+      -- producer - no init frame to re-parse). Positional:
       -- the fields mirror 'DRInit' with the recover shape
       -- appended.
     DRInitRecover

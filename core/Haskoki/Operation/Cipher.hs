@@ -10,8 +10,8 @@ the running IV. A short update buffer refuses
 in the pure layer with real PKCS#7 framing: an encrypt final pads
 before the effect input is fixed, a decrypt final strips after
 the driver answers. Every plan-time deny (ragged one-shot/final,
-one-shot over buffered or streamed input) terminates the slot —
-spec: every error other than BUFFER_TOO_SMALL terminates — as do
+one-shot over buffered or streamed input) terminates the slot -
+spec: every error other than BUFFER_TOO_SMALL terminates - as do
 a corrupt pad and a ragged driver answer at finish time.
 -}
 module Haskoki.Operation.Cipher
@@ -420,8 +420,8 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
           )
 
 -- | Drop a decrypt final's link to its combined peer (digest or
--- verify) WITHOUT feeding the peer. PKCS #11 v3.0 §5.17.2
--- (§5.17.4 for verify) links the operations only through the
+-- verify) WITHOUT feeding the peer. PKCS #11 v3.0 section 5.17.2
+-- (section 5.17.4 for verify) links the operations only through the
 -- combined update call: the decrypt final feeds nothing, and the
 -- caller passes the recovered tail through an explicit peer
 -- update before the peer final. An auto-feed here would feed a
@@ -439,7 +439,7 @@ feedDualTail ops dir sc _tail
 -- | Finish a planned cipher final or one-shot. Encrypt stages the
 -- driver bytes; decrypt strips padding (padded) or checks alignment
 -- (unpadded). A linked decrypt final drops its combined peer link
--- without feeding the peer ('feedDualTail'): §5.17.2/§5.17.4
+-- without feeding the peer ('feedDualTail'): section 5.17.2/section 5.17.4
 -- leave the recovered tail to an explicit peer update. Corrupt
 -- pads, ragged answers, verdict-shaped results, and crypto
 -- failures all terminate the slot.
@@ -529,9 +529,9 @@ finishCipher fid ops kind name result intent = case withCipherSlot ops kind of
 -- the answer (CBC: the ciphertext tail; CTR: the counter image
 -- advanced by whole answer blocks; decrypt chaining and the ECB
 -- marker advance at plan time, when their inputs are known). The
--- slot stays open with the retained suffix. Anything unexpected —
+-- slot stays open with the retained suffix. Anything unexpected -
 -- a verdict, a resource, a short answer, an over-cap answer, a
--- null intent (queries never execute) — terminates the slot
+-- null intent (queries never execute) - terminates the slot
 -- instead of releasing bytes.
 finishCipherUpdate
   :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent

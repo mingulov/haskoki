@@ -15,7 +15,7 @@ Covered structs (caller-native layout, offsets derived from
 'Foreign.Storable' so LP64 and ILP32 both work; words read with
 'Foreign.Storable.peekByteOff' so the host endianness is honored):
 
-* PSS (@CK_RSA_PKCS_PSS_PARAMS@: hashAlg, mgf, sLen — three
+* PSS (@CK_RSA_PKCS_PSS_PARAMS@: hashAlg, mgf, sLen - three
   @CK_ULONG@, no pointers): the @CKM_*@ hash id maps onto a digest
   stem through the generated vocabulary, the @CKG_MGF1_*@ id onto an
   MGF stem through header-cited constants (@spec/vendor/pkcs11.h@,
@@ -28,25 +28,25 @@ Covered structs (caller-native layout, offsets derived from
   (null-with-zero is the empty label, null-with-length rejects).
 * ECDH (@CK_ECDH1_DERIVE_PARAMS@: kdf, shared length, shared
   pointer, public length, public pointer): @kdf@ must be @CKD_NULL@
-  (0x01, the only served selector — every other KDF is a deferred
+  (0x01, the only served selector - every other KDF is a deferred
   recipe dimension); both byte strings chase under 'maxInputBytes'
   with the same null conventions, and the triple re-encodes with
   'encodeEcdhParams' (canonical null-KDF code 0).
 * DH PKCS#3: the parameter image is the bare big-endian peer value
-  (the PKCS#11 parameter form — no struct); 1..4096 bytes always wrap
+  (the PKCS#11 parameter form - no struct); 1..4096 bytes always wrap
   whole with 'encodeDhParams' (canonical null-KDF code 0). No content
   sniffing: a bare peer that happens to parse as the canonical
-  @(kdf, len, peer)@ frame keeps every byte — the old pass-through
+  @(kdf, len, peer)@ frame keeps every byte - the old pass-through
   mistook such a peer for an internal frame and silently dropped its
   leading bytes (G01). Already-canonical internal images never cross
   this boundary (the only caller is the native derive intake); the
   internal codec round-trips on its own ('encodeDhParams' /
   'decodeDhParams'). Overlong images map to the recipe-refused
-  empty image — never a raw passthrough, which a frame-shaped
+  empty image - never a raw passthrough, which a frame-shaped
   overlong image would escape through as a short peer.
 * DH X9.42 (@CK_X9_42_DH1_DERIVE_PARAMS@, the ECDH struct layout):
   @kdf@ must be @CKD_NULL@ and the shared data must be empty (the
-  recipe has no shared slot — non-empty shared refuses rather than
+  recipe has no shared slot - non-empty shared refuses rather than
   dropping caller bytes); the peer chases under 'maxInputBytes'
   and re-encodes with 'encodeDhParams'.
 * EdDSA (@CK_EDDSA_PARAMS@: phFlag, context length, context
@@ -63,9 +63,9 @@ Covered structs (caller-native layout, offsets derived from
 * ChaCha20 (@CK_CHACHA20_PARAMS@: counter pointer, counter bits,
   nonce pointer, nonce bits): the counter chases
   counter-bits/8 bytes (whole bytes only) and decodes
-  little-endian — the spec text pins no byte order, so the
+  little-endian - the spec text pins no byte order, so the
   IETF/RFC 8439 state-word order is the documented
-  interpretation — and the nonce chases nonce-bits/8 bytes;
+  interpretation - and the nonce chases nonce-bits/8 bytes;
   the pair re-encodes with 'encodeChachaStreamParams'
   (non-IETF widths translate and refuse downstream at the
   recipe, never a malformed struct).
@@ -86,31 +86,31 @@ Covered structs (caller-native layout, offsets derived from
   'encodePbkd2Params'.
 * TLS 1.0 master (@CK_SSL3_MASTER_KEY_DERIVE_PARAMS@: the
   inline @CK_SSL3_RANDOM_DATA@ plus @pVersion@): both randoms
-  chase under 'maxInputBytes' (exact 32 bytes each — the
+  chase under 'maxInputBytes' (exact 32 bytes each - the
   canonical profile) and re-encode at the legacy PRF with the
   fixed @"master secret"@ label; @pVersion@ is NULL-or-live
-  (never written back — the oracle never asserts it), so the
+  (never written back - the oracle never asserts it), so the
   pointer is not even read.
 * TLS 1.2 master (@CK_TLS12_MASTER_KEY_DERIVE_PARAMS@: the
   randoms, @pVersion@, the PRF hash id): as above, with the
   PRF id mapping through 'tlsKdfPrfCodeFor' onto a hash code
-  (the legacy code refuses — TLS 1.2 rows are hash-only).
+  (the legacy code refuses - TLS 1.2 rows are hash-only).
 * TLS 1.2 extended master
   (@CK_TLS12_EXTENDED_MASTER_KEY_DERIVE_PARAMS@: the PRF hash
   id, the session hash pointer\/length, @pVersion@): the hash
   code maps as above and the session hash chases under
-  'maxInputBytes' (16..64 bytes — a real hash output), with
+  'maxInputBytes' (16..64 bytes - a real hash output), with
   the fixed @"extended master secret"@ label.
 * TLS KDF (@CK_TLS_KDF_PARAMS@: the PRF id, the label
   pointer\/length, the randoms, the context pointer\/length):
   the PRF id maps through 'tlsKdfPrfCodeFor' (legacy or hash),
   the label must be non-empty, the randoms are exact 32 bytes
   each, and the context chases under 'maxInputBytes' (empty
-  unless a hash PRF — the legacy construction has no context
+  unless a hash PRF - the legacy construction has no context
   input).
 
-Anything unmappable — wrong length, unknown ids, a bad source tag,
-a null-with-length or over-bound chase — passes the input bytes
+Anything unmappable - wrong length, unknown ids, a bad source tag,
+a null-with-length or over-bound chase - passes the input bytes
 through untouched, so the recipe refusal (and its @CKR@) is
 exactly today's: the normalizer only ever turns a would-be refusal
 into an acceptance when the native struct is fully understood. In
@@ -327,14 +327,14 @@ dhX942NativeSize = 3 * wordSize + 2 * ptrSize
 
 -- | Native @CK_TLS_PRF_PARAMS@ image size: (pointer, length) for
 -- the seed, (pointer, length) for the label, then the output
--- pointer pair (ignored on the derive path — the output lands in
+-- pointer pair (ignored on the derive path - the output lands in
 -- the derived object).
 tlsPrfNativeSize :: Int
 tlsPrfNativeSize = 2 * wordSize + 4 * ptrSize
 
 -- | Native @CK_SSL3_RANDOM_DATA@ image size: (pointer, length)
 -- for the client random, (pointer, length) for the server
--- random — inline in the three master-derive structs and the
+-- random - inline in the three master-derive structs and the
 -- TLS-KDF struct alike (@spec\/vendor\/pkcs11.h:2024-2029@).
 ssl3RandomSize :: Int
 ssl3RandomSize = 2 * wordSize + 2 * ptrSize
@@ -456,7 +456,7 @@ ike1ExtNativeSize = 4 * wordSize + ptrSize
 -- words, (pointer, length) for the PRF data, (pointer, length)
 -- for the password. Nine words, no padding. The v1 struct
 -- (@CK_PKCS5_PBKD2_PARAMS@) is layout-identical but reads its
--- password length through a pointer — a v1 image misparsed here
+-- password length through a pointer - a v1 image misparsed here
 -- carries a wild length and fails the chase bounds, never
 -- silently mistranslating.
 pbkd2Params2NativeSize :: Int
@@ -514,7 +514,7 @@ eddsaNativeSize :: Int
 eddsaNativeSize = eddsaLenOff + wordSize + ptrSize
 
 -- | Native @CK_SIGN_ADDITIONAL_CONTEXT@ image size: the hedge
--- word, one pointer, one length word — all-word, 24 bytes on
+-- word, one pointer, one length word - all-word, 24 bytes on
 -- LP64 (no padding traps; the header order is hedge, pointer,
 -- length).
 mldsaNativeSize :: Int
@@ -606,7 +606,7 @@ ckpCodeByPrf = Map.fromList
 -- the chased seed bytes onto the canonical @ike-params\/1@
 -- image. The PRF id maps through 'ikePrfCodeFor'; an
 -- unmapped selector marks the reserved code 0 (structurally
--- valid — the planner denies it with the spec code). The
+-- valid - the planner denies it with the spec code). The
 -- seed-key leg refuses upstream (the IO normalizer sees the
 -- flag\/handle before this runs).
 ikePrfPlusStructToCanonical :: Word64 -> ByteString -> Maybe ByteString
@@ -615,7 +615,7 @@ ikePrfPlusStructToCanonical prf seed =
 
 -- | Pure IKE-PRF translation: flags, nonces, and the rekey
 -- handle onto the canonical image. Rekey (flag or handle)
--- refuses ('Nothing' — the struct image passes through raw
+-- refuses ('Nothing' - the struct image passes through raw
 -- so the recipe refusal is exactly the planner's); the
 -- data-as-key flag rides bit 0.
 ikePrfStructToCanonical :: Word64 -> Bool -> Bool -> ByteString -> ByteString -> Word64 -> Maybe ByteString
@@ -681,7 +681,7 @@ ecdhStructToCanonical kdf shared peer
 -- refuses ('Nothing', malformed). Every other selector
 -- translates VERBATIM and is refused downstream by the recipe
 -- (an unserved KDF is invalid parameters, never a malformed
--- struct — the KDF enum is open).
+-- struct - the KDF enum is open).
 wrapCompEcdhStructToCanonical :: Word64 -> ByteString -> Word64 -> Maybe ByteString
 wrapCompEcdhStructToCanonical kdf shared aesBits
   | kdf == ckdNull = Just (encodeWrapCompEcdhParams 0 shared (fromIntegral aesBits))
@@ -695,12 +695,12 @@ wrapCompEcdhStructToCanonical kdf shared aesBits
 -- @dhPkcsStructToCanonical p >>= decodeDhParams@ is @Just (0, p)@
 -- exactly. No canonical pass-through: the input means native peer
 -- bytes only, never an internal frame (a frame-shaped peer keeps
--- all its bytes). Overlong images map to the empty image —
--- refused downstream by the recipe — rather than 'Nothing': a
+-- all its bytes). Overlong images map to the empty image -
+-- refused downstream by the recipe - rather than 'Nothing': a
 -- 'Nothing' passes the bytes through raw at the caller, and a
 -- frame-shaped overlong image would then decode as a short peer
 -- and derive (the same G01 escape past the bound). Empty images
--- refuse ('Nothing' — the empty passthrough cannot parse, so
+-- refuse ('Nothing' - the empty passthrough cannot parse, so
 -- the recipe refusal is exactly today's).
 dhPkcsStructToCanonical :: ByteString -> Maybe ByteString
 dhPkcsStructToCanonical raw
@@ -710,7 +710,7 @@ dhPkcsStructToCanonical raw
 
 -- | Pure X9.42 DH translation: the chased shared/peer pair onto
 -- the canonical @dh-params/1@ image. Non-null KDF selectors and
--- non-empty shared data refuse ('Nothing' — the recipe has no
+-- non-empty shared data refuse ('Nothing' - the recipe has no
 -- shared slot, so caller bytes are never dropped silently).
 dhX942StructToCanonical :: Word64 -> ByteString -> ByteString -> Maybe ByteString
 dhX942StructToCanonical kdf shared peer
@@ -729,7 +729,7 @@ tlsPrfStructToCanonical lab seed = Just (encodeTlsPrfParams lab seed)
 -- randoms onto the canonical @tls-kdf-params\/1@ image at the
 -- legacy PRF (code 0) with the fixed @"master secret"@ label.
 -- Both randoms must be exactly 32 bytes (the canonical
--- profile); anything else refuses ('Nothing' — the struct
+-- profile); anything else refuses ('Nothing' - the struct
 -- image passes through raw so the recipe refusal is exactly
 -- the planner's).
 tlsKdfMasterStructToCanonical :: ByteString -> ByteString -> Maybe ByteString
@@ -741,7 +741,7 @@ tlsKdfMasterStructToCanonical cli srv = do
 -- plus the chased randoms onto the canonical image with the
 -- fixed @"master secret"@ label. The PRF id maps through
 -- 'tlsKdfPrfCodeFor' onto a hash code (the legacy code refuses
--- — TLS 1.2 rows are hash-only); the randoms are exact 32
+-- - TLS 1.2 rows are hash-only); the randoms are exact 32
 -- bytes each.
 tlsKdfTls12MasterStructToCanonical :: Word64 -> ByteString -> ByteString -> Maybe ByteString
 tlsKdfTls12MasterStructToCanonical prf cli srv = do
@@ -754,7 +754,7 @@ tlsKdfTls12MasterStructToCanonical prf cli srv = do
 -- hash id plus the chased session hash onto the canonical
 -- image with the fixed @"extended master secret"@ label. The
 -- PRF code maps hash-only as above; the session hash is 16..64
--- bytes (a real hash output — the recipe rule, enforced here
+-- bytes (a real hash output - the recipe rule, enforced here
 -- so off-profile images pass through raw).
 tlsKdfExtStructToCanonical :: Word64 -> ByteString -> Maybe ByteString
 tlsKdfExtStructToCanonical prf sess = do
@@ -809,7 +809,7 @@ ccmStructToCanonical nonce aad dataLen nonceLen macLen = do
 -- the native bit widths onto the canonical @chacha20-params/1@
 -- image. Both widths must agree with the chased bytes; the
 -- counter decodes little-endian (the documented spec-gap
--- interpretation — RFC 8439 state-word order) and must fit an
+-- interpretation - RFC 8439 state-word order) and must fit an
 -- 'Int'. Any width translates (even non-IETF ones: the recipe
 -- refuses downstream with the parameter CKR, never a malformed
 -- struct); only disagreement or an unrepresentable counter
@@ -922,7 +922,7 @@ mldsaStructToCanonical hedge ctx
 
 -- | SLH-DSA translation: the native @CK_HEDGE_TYPE@ word plus the
 -- chased context onto the canonical @slhdsa-params/1@ image
--- (same struct shape as ML-DSA — @CK_SIGN_ADDITIONAL_CONTEXT@
+-- (same struct shape as ML-DSA - @CK_SIGN_ADDITIONAL_CONTEXT@
 -- is shared). Only words 0/1/2 translate; anything else passes
 -- through.
 slhdsaStructToCanonical :: Word64 -> ByteString -> Maybe ByteString
@@ -935,7 +935,7 @@ slhdsaStructToCanonical hedge ctx
 -- | One chased SP 800-108 data parameter: the iteration
 -- variable (little-endian flag, width in bits), its absence
 -- (the NULL\/0 placeholder feedback and double-pipeline callers
--- send — those modes have no counter), a byte-array
+-- send - those modes have no counter), a byte-array
 -- fixed-input segment, or the DKM-length trailer (method,
 -- little-endian flag, width in bits). The IO normalizer parses
 -- the native @CK_PRF_DATA_PARAM@ array into these; the pure
@@ -952,7 +952,7 @@ data Sp800DataParam
 -- the additional-keys count onto the canonical
 -- @sp800-params\/1@ image. Only the canonical profile
 -- translates: an HMAC PRF with a frame code, the iteration
--- variable first (big-endian, width 8\/16\/24\/32 — or the
+-- variable first (big-endian, width 8\/16\/24\/32 - or the
 -- NULL\/0 placeholder outside counter mode, which records
 -- width 32), byte arrays in the middle (flattened in order),
 -- the DKM length last (@SUM_OF_KEYS@, big-endian, width
@@ -1000,7 +1000,7 @@ sp800ProfileSegments mode (lead : rest) = do
 sp800ProfileSegments _ _ = Nothing
 
 -- | Split a non-empty list into its init and its last element
--- ('Nothing' on empty — the profile needs at least the
+-- ('Nothing' on empty - the profile needs at least the
 -- iteration\/DKM-length pair).
 splitSp800Last :: [a] -> Maybe ([a], a)
 splitSp800Last [] = Nothing
@@ -1098,7 +1098,7 @@ normalizeWrapCompRsaParams pParams paramsLen
 -- | Normalize one PKCS#3 DH parameter image: the bare peer value
 -- onto the canonical @dh-params/1@ image ('Just'), or 'Nothing'
 -- for an empty image (which passes through raw so the recipe
--- refusal — and its @CKR@ — is exactly today's). Pure: no
+-- refusal - and its @CKR@ - is exactly today's). Pure: no
 -- pointers chase (the image is already in hand).
 normalizeDhPkcsParams :: ByteString -> Maybe ByteString
 normalizeDhPkcsParams = dhPkcsStructToCanonical
@@ -1219,7 +1219,7 @@ normalizeTlsKdfFreeParams pParams paramsLen
     ctxPtrOff = randOff + ssl3RandomSize
 
 -- | One native @CK_BBOOL@ byte onto 'Bool'; only 0\/1
--- translate (any other byte refuses — the EdDSA flag
+-- translate (any other byte refuses - the EdDSA flag
 -- convention, shared by the four IKE flag fields).
 asBool :: Word8 -> Maybe Bool
 asBool 0 = Just False
@@ -1375,7 +1375,7 @@ tls12KeyMatNativeSize :: Int
 tls12KeyMatNativeSize = tlsKeyMatNativeSize + wordSize
 
 -- | Write-back slots for one key-material call: the ordered
--- handle slots (two, or four when MACs are sized — plan
+-- handle slots (two, or four when MACs are sized - plan
 -- order) plus the IV buffers with their byte lengths (a zero
 -- length ignores its pointer).
 data KeyMatSlots = KeyMatSlots
@@ -1525,7 +1525,7 @@ normalizeTls12KeyMatParams pParams paramsLen
 
 -- | Normalize one TLS 1.2 key-safe struct: like
 -- 'normalizeTls12KeyMatParams', except the IV size is ignored
--- and treated as 0 (v3.2 §6.40.7) — null IV pointers accept
+-- and treated as 0 (v3.2 section 6.40.7) - null IV pointers accept
 -- and the slots carry zero IV lengths, matching the planner's
 -- suppression.
 normalizeTls12KeySafeParams :: Ptr Word8 -> Word64 -> IO (Maybe (ByteString, KeyMatSlots))
@@ -1840,7 +1840,7 @@ chaseSp800DataParams pData n
 -- DKM length dereference their native format structs
 -- (@CK_SP800_108_COUNTER_FORMAT@, 16 bytes: flag plus width;
 -- @CK_SP800_108_DKM_LENGTH_FORMAT@, 24 bytes: method plus
--- flag plus width — @spec\/vendor\/pkcs11.h:1881-1890@), byte
+-- flag plus width - @spec\/vendor\/pkcs11.h:1881-1890@), byte
 -- arrays chase as bytes. A NULL\/0 iteration variable chases
 -- as the counterless placeholder (the translator admits it
 -- outside counter mode only); half-absent shapes (null with

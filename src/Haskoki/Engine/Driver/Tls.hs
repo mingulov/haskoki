@@ -61,7 +61,7 @@ import Haskoki.Recipe.TlsPrf
 import Haskoki.Registry (MechanismId (..))
 
 
--- | TLS-PRF inputs: the label plus the seed (RFC 2246 §5).
+-- | TLS-PRF inputs: the label plus the seed (RFC 2246 section 5).
 data TlsPrfParams = TlsPrfParams
   { tpLabel :: !ByteString
   , tpSeed :: !ByteString
@@ -148,7 +148,7 @@ isTlsPrfMech mech = case tlsPrfRecipeFor mech of
   Just _ -> True
   Nothing -> False
 
--- | TLS-PRF secret split (RFC 2246 §5): the first
+-- | TLS-PRF secret split (RFC 2246 section 5): the first
 -- @ceiling(len\/2)@ bytes and the last @ceiling(len\/2)@ bytes; the
 -- middle byte is shared on odd lengths.
 splitTlsSecret :: ByteString -> (ByteString, ByteString)
@@ -197,8 +197,8 @@ runTlsKdf env ex key outLen = case key of
     "key derivation needs raw secret bytes"))
 
 -- | Key-material effects: the TLS PRF ("key expansion"
--- over server ++ client randoms, RFC 2246 §6.3) expanded to
--- the planned block length — legacy for TLS 1.0, P_hash
+-- over server ++ client randoms, RFC 2246 section 6.3) expanded to
+-- the planned block length - legacy for TLS 1.0, P_hash
 -- over the selected digest for TLS 1.2. The planner sizes
 -- the block (KEY_SAFE excludes IVs); the finisher splits it
 -- into keys + IVs. Off-range lengths are 'CryptoFailed'; a
@@ -223,7 +223,7 @@ runKeyMat env ex key outLen = case key of
     "key derivation needs raw secret bytes"))
 
 -- | TLS 1.0\/1.1 PRF: P_MD5 over the first secret half XOR
--- P_SHA-1 over the second (RFC 2246 §5; the halves share the
+-- P_SHA-1 over the second (RFC 2246 section 5; the halves share the
 -- middle byte on odd lengths).
 tlsPrfExpand :: CryptoBackend b => BackendEnv b -> ByteString -> ByteString -> Int -> IO (EngineResult ByteString)
 tlsPrfExpand env secret seedBytes outLen = do

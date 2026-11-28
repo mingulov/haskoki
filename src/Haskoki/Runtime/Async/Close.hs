@@ -51,8 +51,8 @@ exitTableUse table = atomically $ do
 -- | Claim a table for close: the first claim on an open table wins
 -- ('True') and moves the gate to closing with teardown pending, so
 -- no later use is admitted; a retrying claim on a teardown-started
--- table without a closer resumes it ('True'); any other claim —
--- a racing second closer, or a claim on a closed table — reports
+-- table without a closer resumes it ('True'); any other claim -
+-- a racing second closer, or a claim on a closed table - reports
 -- 'False' and must tear nothing down. The winner still waits out
 -- live borrowers with 'awaitTableQuiescent' before draining, so
 -- teardown never overlaps an admitted call.
@@ -85,12 +85,12 @@ beginTableTeardown table = atomically $ do
 
 -- | Release a close claim: before teardown starts the gate reopens
 -- for a later claim, while past teardown begin the table stays
--- closing without a closer — never back to open. The borrower
+-- closing without a closer - never back to open. The borrower
 -- count stands untouched. The close worker runs this (masked) when
 -- an interruption aborts its quiescence wait or its drain, so
 -- teardown ownership transfers back instead of stranding
 -- closing-but-ownerless: a retrying close re-claims and completes.
--- Idempotent — releasing an open or closed gate is a quiet no-op —
+-- Idempotent - releasing an open or closed gate is a quiet no-op -
 -- and a single STM step, so it never blocks.
 releaseTableClose :: AsyncTable -> IO ()
 releaseTableClose table = atomically $ do

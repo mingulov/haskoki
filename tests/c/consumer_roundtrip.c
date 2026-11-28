@@ -1,4 +1,4 @@
-/* tests/c/consumer_roundtrip.c — direct-load consumer, fully wired:
+/* tests/c/consumer_roundtrip.c - direct-load consumer, fully wired:
  * real session/object/sign/encrypt round-trips plus pinned refusals
  * for the genuinely unrouted calls.
  *
@@ -25,7 +25,7 @@
  *
  * Topology: HASKOKI_CONSUMER_TOPOLOGY=proxy selects proxy-mode
  * expectations for handle-carrying calls (CKR_SESSION_HANDLE_INVALID
- * from shim-side session validation — the backend never sees these
+ * from shim-side session validation - the backend never sees these
  * calls) and skips the routed-trampoline section. Lines prefixed
  * "crypto:"/"routed:" carry topology-specific assertions; all other
  * check lines carry topology-independent assertions over forwarded
@@ -767,7 +767,7 @@ int main(int argc, char **argv) {
   /* ---- sessions are real; the rest stays pinned ----
    * Direct: sessions open/close against the routed engine; the calls
    * below still return CKR_FUNCTION_NOT_SUPPORTED from the remaining
-   * stubs — no sessions meant no objects/login/keygen/sign/encrypt,
+   * stubs - no sessions meant no objects/login/keygen/sign/encrypt,
    * and now the survivors are exactly the genuinely unrouted calls.
    * Proxy: handle-free calls forward the same refusal; handle-
    * carrying calls are rejected pre-forward with
@@ -1016,7 +1016,7 @@ int main(int argc, char **argv) {
            "context re-auth needs an active op");
     {
       /* Context grants bind by uniqueness: a merely active plain
-       * digest no longer qualifies — the scratch session must
+       * digest no longer qualifies - the scratch session must
        * hold exactly one pending always-authenticate operation.
        * The op and the re-auth live on the scratch session so
        * the main session stays clean; closing the scratch
@@ -1713,7 +1713,7 @@ int main(int argc, char **argv) {
          * invocations for mechanisms absent from its shape
          * registry (0x291 unmapped in
          * mechanism_params_default.toml) with PARAM_INVALID
-         * before forwarding — the ECDSA-DER precedent. */
+         * before forwarding - the ECDSA-DER precedent. */
         rv = f->C_SignInit(ssess, &hotpm, hmkey);
         CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
                "proxied HOTP params are PARAM_INVALID");
@@ -2741,7 +2741,7 @@ int main(int argc, char **argv) {
     /* ML-DSA: keypair (the set rides the public template; the
      * mechanism takes no parameter) -> sign/verify. The struct
      * is OPTIONAL (PKCS #11 v3.2: absent means hedge-preferred,
-     * empty context): NULL params serve — same as EdDSA.
+     * empty context): NULL params serve - same as EdDSA.
      * Hedge 0/1/2 serve; anything else refuses
      * ARGUMENTS_BAD. */
     {
@@ -6573,7 +6573,7 @@ int main(int argc, char **argv) {
              * (context_manager.rs object_handles HandleMap)
              * and translates top-level handles, but the
              * param-embedded hKeygxy passes through
-             * untranslated — the first proxied session
+             * untranslated - the first proxied session
              * coincides (virtual == backend, rv OK) and every
              * later session fails KEY_HANDLE_INVALID
              * (nondeterministic by daemon state, so no stable
@@ -7044,7 +7044,7 @@ int main(int argc, char **argv) {
             f->C_DestroyObject(sess, outs.hServerKey);
           }
           /* KEY_SAFE with a nonzero IV size: the size is
-           * ignored (v3.2 §6.40.7) — the derive succeeds and
+           * ignored (v3.2 section 6.40.7) - the derive succeeds and
            * the IV buffers keep their sentinels. */
           {
             CK_BYTE ksivc[16], ksivs[16];

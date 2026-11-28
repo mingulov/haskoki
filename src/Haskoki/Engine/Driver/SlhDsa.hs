@@ -35,7 +35,7 @@ import Haskoki.Registry (MechanismId (..))
 -- set label is a dispatch hint from the DER key
 -- ('slhdsaLevelOfKey'), defaulting to SLH-DSA-SHA2-128s when the
 -- key is unscannable (the backends execute against the key's
--- actual material and refuse bad keys themselves — the driver
+-- actual material and refuse bad keys themselves - the driver
 -- never refuses a key). Deterministic hedge clears the hedged
 -- flag. 'Nothing' means uncovered (non-SLH-DSA mechanism) or
 -- refused parameters.

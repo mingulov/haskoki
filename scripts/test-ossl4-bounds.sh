@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/test-ossl4-bounds.sh — ossl4 FFI regression proof (audit findings 1-3).
+# scripts/test-ossl4-bounds.sh - ossl4 FFI regression proof (audit findings 1-3).
 #
 # Compiles tests/c/ossl4_bounds.c as an independent non-Haskell
 # executable and runs it against the built shared module. The driver

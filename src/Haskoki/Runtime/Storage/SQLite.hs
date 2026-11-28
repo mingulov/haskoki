@@ -2,13 +2,13 @@
 
 On 'openSQLiteStore' the backend takes single-writer ownership via
 an O_EXCL sidecar lock file (@\<db\>.lock@) carrying the owner's
-pid: the kernel flock is the authority — a stale lock with no
+pid: the kernel flock is the authority - a stale lock with no
 holder (the same pid, a live pid, an unknowable pid, an
 unparsable pid, an empty file, or a dead pid from a crashed run)
 is taken over without touching any data, and a held lock refuses
 explicitly with 'StoreSecondWriter'. SQLite-level locking alone
-would not keep two provider caches coherent, so the file lock —
-not the database — is the ownership arbiter.
+would not keep two provider caches coherent, so the file lock -
+not the database - is the ownership arbiter.
 
 Ownership is fail-closed and kernel-backed: a truly unreadable
 lock, and an unknowable @\/proc@ verdict with the kernel lock

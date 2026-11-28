@@ -1,8 +1,8 @@
-/* tests/c/loader.c — independent loader harness.
+/* tests/c/loader.c - independent loader harness.
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module, resolves C_GetFunctionList via dlsym(), and
- * exercises acceptance cases A01–A06 plus the digest slice (real
+ * exercises acceptance cases A01-A06 plus the digest slice (real
  * sessions, provisioned token, 118-row catalog, SHA-1).
  *
  * Usage: loader <path-to-libhaskoki.so>

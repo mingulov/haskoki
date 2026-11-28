@@ -178,7 +178,7 @@ caseRealMontgomeryKeygen = withBackend $ \env -> do
 
 -- ECDH wrap compositions through the driver bridge: ephemeral
 -- transport keygen on the wrapping key's domain, first-bytes KEK,
--- KWP seal. Transport is ephemeral, so blobs are unpinned —
+-- KWP seal. Transport is ephemeral, so blobs are unpinned -
 -- framing geometry, roundtrips, strength separation, and
 -- fail-closed tamper legs pin the behavior instead.
 caseEcdhCompWrap :: IO ()
@@ -366,7 +366,7 @@ caseDhAgree = withBackend $ \env -> do
     dhDerive env DhPlain pA (KeyDer (BS.replicate 257 0xff))
   expectMechParamInvalid "empty peer refused" =<< dhDerive env DhPlain pA (KeyDer BS.empty)
   -- A tampered peer still derives (in range) but to a
-  -- different secret — no silent KAT match.
+  -- different secret - no silent KAT match.
   sTam <- expectOk "derive tampered peer" =<<
     dhDerive env DhPlain pA (KeyDer (BS.singleton 0x00 <> BS.drop 1 dhPeerB))
   assertBool "tamper diverges" (sTam /= dhSecretAB)

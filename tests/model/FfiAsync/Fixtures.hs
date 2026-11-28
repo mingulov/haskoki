@@ -350,7 +350,7 @@ initFfiDigestSession env sid = do
 
 -- | A worker-level store-bound async context: initialized env with
 -- a seated token and one digest-initialized proof session, a live
--- backend, a fresh async-enabled table, and an empty live set —
+-- backend, a fresh async-enabled table, and an empty live set -
 -- bound to the shared detach context. Reads no environment
 -- (unlike 'haskokiAsyncOpenOn'), so the case stays race-free
 -- under the suite's parallel runner.

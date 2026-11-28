@@ -1,4 +1,4 @@
-/* tests/c/consumer_copy_policy.c — C_CopyObject enforces the set path's policy.
+/* tests/c/consumer_copy_policy.c - C_CopyObject enforces the set path's policy.
  *
  * A copy template is validated attribute by attribute through the same
  * per-attribute policy C_SetAttributeValue applies to the source: key

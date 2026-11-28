@@ -1,7 +1,7 @@
 {- | ECDH recipe tests.
 
 The ECDH group: 2 header mechanisms sharing the agreement
-parameter shape — @ecdh-params\/1@: @kdf:u64be sharedLen:u64be
+parameter shape - @ecdh-params\/1@: @kdf:u64be sharedLen:u64be
 shared pubLen:u64be pub@. Only the @CKD_NULL@ selector (code 0,
 raw x-coordinate secret) is served; every other KDF selector is a
 typed refusal naming a deferred dimension, never silent fallback.

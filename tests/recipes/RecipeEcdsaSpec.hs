@@ -1,11 +1,11 @@
 {- | ECDSA recipe tests.
 
 The ECDSA group: 10 header mechanisms sharing the encoding
-parameter shape — @sig-encoding\/1@: @"RAW"@, @"DER"@, or empty
+parameter shape - @sig-encoding\/1@: @"RAW"@, @"DER"@, or empty
 (our engine convention selecting the signature encoding; empty
 defaults to RAW per PKCS#11). Nine rows bind a digest (hash-and-sign);
 @CKM_ECDSA@ is the raw row (the input is signed directly, no
-hashing — the old driver hashed under this id, which this
+hashing - the old driver hashed under this id, which this
 recipe corrects).
 'Haskoki.Recipe.Ecdsa' owns the group's canonical codec, parameter
 validation, digest bindings, and mechanism table; these tests pin
@@ -16,7 +16,7 @@ the recipe and its three consumers:
 * the driver maps every covered (mechanism, params, key) triple to
   its backend 'SigSpec' ('ecdsaSpecFor' agrees with the recipe
   table; the curve label hints from the DER key's curve OID
-  ('ecCurveOfKey'), defaulting to P-256 — the driver checks
+  ('ecCurveOfKey'), defaulting to P-256 - the driver checks
   (mechanism, params), key shape is the backend's call);
 * engines execute the pinned specs across P-256\/P-384\/P-521
   (SyntheticSpec roundtrips, OpenSSLSpec interop vectors against

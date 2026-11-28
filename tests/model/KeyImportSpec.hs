@@ -657,7 +657,7 @@ caseEcPublic = do
   assertEqual "SPKI golden" ecSpkiGold der
   assertEqual "point kept" (Just (ValBytes ecPointWrapped)) (Map.lookup AttrEcPoint attrs)
 
--- | EC private scalars are order-width quantities (SEC1 §2.3.6):
+-- | EC private scalars are order-width quantities (SEC1 section 2.3.6):
 -- a 161-bit order on a 160-bit field admits 21-byte scalars, and
 -- a 51-byte order on a 52-byte field refuses 52-byte scalars.
 -- (Order widths measured against the pinned libcrypto through
@@ -686,7 +686,7 @@ caseEcScalarOrderWidths = do
 -- | The scalar bound measures the integer, not the byte string
 -- (spec big-integer has no minimal-encoding rule): zero-padded
 -- values load, all-zero (d=0) refuses, and over-wide integers
--- refuse. Range above that (d < n) is NOT validated here —
+-- refuse. Range above that (d < n) is NOT validated here -
 -- see the range-validation follow-up; d=n currently loads, pinned
 -- below so the follow-up flips it deliberately.
 caseEcScalarValueBound :: IO ()
@@ -715,7 +715,7 @@ caseEcScalarValueBound = do
   -- All-zero scalar (d=0): refuses (no positive integer value).
   expectReject CKR_TEMPLATE_INCONSISTENT
     (planCreateObject m0 st (tmpl oid160r1 (BS.replicate 20 0)))
-  -- d=n refuses (1 ≤ d < n enforced); d=n-1 and the 2^160
+  -- d=n refuses (1 <= d < n enforced); d=n-1 and the 2^160
   -- boundary load.
   expectReject CKR_TEMPLATE_INCONSISTENT
     (planCreateObject m0 st (tmpl oid160r1 order160r1))

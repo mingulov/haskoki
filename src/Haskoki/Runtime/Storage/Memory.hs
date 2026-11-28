@@ -188,7 +188,7 @@ mkStore world limits inj qVar sVar cVar tok closedVar claims = Store
 -- refuses exactly like a closed one). Holding the lock across
 -- the check and the read serializes the read with the close
 -- (which takes the same lock before marking the state), so a
--- read either serves fully before the close or reports closed —
+-- read either serves fully before the close or reports closed -
 -- never a torn view. Internal commit-path loads bypass this
 -- (they already hold the lock); only the exported 'Store' fields
 -- use it.
@@ -271,7 +271,7 @@ loadTokens world = withMVar (mwState world) $ \st ->
 -- (swap, ambiguous verification, post-commit quarantine). One
 -- commit runs at a time per handle; the state check runs under
 -- the commit lock, so a commit either enters fully before the
--- close or reports the non-open handle — the close (which takes
+-- close or reports the non-open handle - the close (which takes
 -- the same lock first) can never strand it mid-flight.
 protocolDelta
   :: MemoryWorld
@@ -414,8 +414,8 @@ reserveLocked world inj qVar sVar = do
 -- | Reconcile an ambiguous mark-advance against a fresh
 -- reload: the reloaded mark is either the advanced value
 -- (durable: return the id) or the pre-call value (nothing
--- written: fail clean). A failed reload — or any third
--- value, unreachable under the single-writer guard —
+-- written: fail clean). A failed reload - or any third
+-- value, unreachable under the single-writer guard -
 -- quarantines every token and fails: never a shared id.
 resolveAmbiguousReserve
   :: MemoryWorld
@@ -513,8 +513,8 @@ protocolLocked world limits inj qVar sVar delta0 = do
                   pure result
   where
     -- The observed outcome is discarded; a reload decides. Present
-    -- verifies committed (every table). Anything else — a failed
-    -- reload, or a reload that does not hold the whole delta —
+    -- verifies committed (every table). Anything else - a failed
+    -- reload, or a reload that does not hold the whole delta -
     -- quarantines with 'CommitUnknown': a mismatch is not proof
     -- of absence (the SQLite backend's contract; here the delta
     -- applies atomically and no other writer exists, so the
@@ -678,7 +678,7 @@ effectiveDelta applied delta =
 -- first-evaluation candidate for GHC #27272). Depth, per map:
 -- every map spine fully (the folds match each node); every
 -- record to WHNF, which evaluates each strict field to WHNF; and
--- the lazy string spines below the records fully — the token
+-- the lazy string spines below the records fully - the token
 -- label, the auth principal, the material encoding, the job
 -- function name, the pending
 -- recipe name, and every meta key and value. The remaining cells
@@ -690,7 +690,7 @@ effectiveDelta applied delta =
 -- 'ActiveLogin' cases) and the strict scalar fields are complete
 -- at WHNF, and 'ByteString' has no lazy spine below WHNF, so a
 -- below-WHNF thunk can remain only inside those three 'Just'
--- payloads. Cost: O(state) per commit or reservation — the
+-- payloads. Cost: O(state) per commit or reservation - the
 -- walk re-folds the strings of records earlier writes already
 -- forced.
 forceWorldState :: WorldState -> ()

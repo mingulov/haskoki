@@ -4,7 +4,7 @@ A derive call frames its context string plus one or more key
 templates ('encodeDeriveParams'); 'planDerive' decodes the frame,
 validates EVERY template before planning, and emits one 'FxDerive'
 effect whose concatenated answer 'finishWork' splits across the
-pending objects. Any invalid template — or a malformed frame —
+pending objects. Any invalid template - or a malformed frame -
 denies with zero objects published.
 
 Key derivation offers HKDF with HMAC-SHA-256 (RFC 5869):
@@ -173,7 +173,7 @@ import Haskoki.Types (ExternalHandle (..), ReturnCode (..))
 -- a derive mechanism (HKDF, ECDH, or KDF), the base handle must
 -- resolve to a visible key carrying the derive mark and stored
 -- material, and EVERY template must describe a secret key with a
--- positive length — except ECDH templates, where a missing
+-- positive length - except ECDH templates, where a missing
 -- CKA_VALUE_LEN defaults to the full agreement secret (PKCS#11
 -- v3.2: truncation applies "if it has one" a length), and
 -- HKDF-DATA templates, which describe data objects (CKO_DATA
@@ -254,7 +254,7 @@ planDerive rules model st mech baseH blob
         Right (ost, mat)
           | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPrivateKey) ->
               -- Unified with the agreement arms (ECDH/DH refuse a
-              -- non-private base the same way): §5.18.5.
+              -- non-private base the same way): section 5.18.5.
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "pub-from-priv base is not a private key")
           | otherwise -> case Map.lookup AttrKeyType (osAttrs ost) of
@@ -380,7 +380,7 @@ planDerive rules model st mech baseH blob
                 (SpecLenDefault w False)
                 CKR_KEY_SIZE_RANGE
                 Nothing
-              -- SHAKE XOF rows: no fixed width — the output
+              -- SHAKE XOF rows: no fixed width - the output
               -- length rides the template lengths, capped by
               -- 'maxXofTotal'; a missing length stays
               -- INCOMPLETE (no natural width to default to).
@@ -642,13 +642,13 @@ planDerive rules model st mech baseH blob
         (maybe NoLenDefault GenericLenDefault defLen) ceilingCode Nothing
     -- | 'finish' with a per-template merge over the validated
     -- attributes: source inheritance plus history for every
-    -- family (the byte operations additionally refuse §6.43
+    -- family (the byte operations additionally refuse section 6.43
     -- downgrades in their merge). The merge runs before ceiling,
     -- admission and effect construction, so the merged flags
     -- retain through finish/publication. The optional seal floor
     -- is the family's natural width on sealed inputs: any
-    -- resolved child length below it — explicit or filled from
-    -- the template key type — refuses inconsistent, as does a
+    -- resolved child length below it - explicit or filled from
+    -- the template key type - refuses inconsistent, as does a
     -- child key type outside the allow-list.
     finishMerged merge tmpls ceilingN ceilingMsg fx defLen ceilingCode mSealFloor =
       case checkAllMerged defLen merge tmpls of
@@ -722,8 +722,8 @@ planDerive rules model st mech baseH blob
     -- a shorter child: EXTRACT refuses
     -- @CKR_KEY_FUNCTION_NOT_PERMITTED@, short-data XOR refuses
     -- the same way, and a resolved child length below the
-    -- natural width — an explicit @CKA_VALUE_LEN@ or a length
-    -- the template key type fills in — refuses
+    -- natural width - an explicit @CKA_VALUE_LEN@ or a length
+    -- the template key type fills in - refuses
     -- @CKR_TEMPLATE_INCONSISTENT@ on the concatenate and XOR
     -- rows, as does a child key type outside the allow-list at
     -- any width. Full-width allow-listed sealed derives still
@@ -753,7 +753,7 @@ planDerive rules model st mech baseH blob
           (BS.length mat + BS.length payBlob)
         ConcatDataAndBase -> natural Nothing baseSealed
           (BS.length payBlob + BS.length mat)
-        -- PKCS#11 §6.43.6: the result covers the shorter of the
+        -- PKCS#11 section 6.43.6: the result covers the shorter of the
         -- base and the data (an empty side leaves nothing and
         -- refuses as an empty natural output).
         XorBaseAndData
@@ -782,7 +782,7 @@ planDerive rules model st mech baseH blob
                 Nothing
       where
         fx = FxDerive dMech (Just (osId ost)) mAux boBlob BS.empty
-        -- | The §6.43 merge for one validated caller template:
+        -- | The section 6.43 merge for one validated caller template:
         -- base protection plus the aux key's where the row takes
         -- one (concat-key only; the data/offset rows pass
         -- 'Nothing'), then the source-derived stamp (inherited
@@ -805,7 +805,7 @@ planDerive rules model st mech baseH blob
           | sealed && any (shorterThan n) tmpls =
               KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
                 "sealed byte-op template length is below the natural width")
-          -- Concat\/XOR length rules (PKCS#11 v3.2 §6.43): no
+          -- Concat\/XOR length rules (PKCS#11 v3.2 section 6.43): no
           -- type and no length gives a generic secret of the
           -- natural width; a typed target without a length takes
           -- its type's single defined length or refuses INCOMPLETE.
@@ -818,15 +818,15 @@ planDerive rules model st mech baseH blob
           Just (ValULong want) -> want >= 1 && toInteger want < toInteger n
           _ -> False
     -- | Key-material admission after the frame validates: the
-    -- single template applies to every output (v3.2 §6.39.6\/
-    -- §6.40.6). Per-output lengths come from params, so a
+    -- single template applies to every output (v3.2 section 6.39.6\/
+    -- section 6.40.6). Per-output lengths come from params, so a
     -- template @CKA_VALUE_LEN@ refuses @CKR_TEMPLATE_INCONSISTENT@
     -- (like the @CKA_VALUE@ rule); protection attributes present
     -- in the template must match the base key's
-    -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict — the oracle's
+    -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict - the oracle's
     -- template-conflict leg). MAC outputs force
     -- @CKK_GENERIC_SECRET@; cipher keys keep the template type.
-    -- KEY_SAFE suppresses IVs (v3.2 §6.40.7: the size is
+    -- KEY_SAFE suppresses IVs (v3.2 section 6.40.7: the size is
     -- treated as 0).
     keyMatFinish r ost tmpls dMech kmBlob mac key iv = case tmpls of
       [tmpl] -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
@@ -878,11 +878,11 @@ planDerive rules model st mech baseH blob
         isKeyRole _ = True
     -- | SSL3 key-material admission after the frame validates:
     -- the single template applies to every output (v3.2
-    -- §6.36.3). Per-output lengths come from params, so a
+    -- section 6.36.3). Per-output lengths come from params, so a
     -- template @CKA_VALUE_LEN@ refuses @CKR_TEMPLATE_INCONSISTENT@
     -- (like the @CKA_VALUE@ rule); protection attributes present
     -- in the template must match the base key's
-    -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict — the oracle's
+    -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict - the oracle's
     -- template-conflict leg). MAC outputs force
     -- @CKK_GENERIC_SECRET@; cipher keys keep the template type.
     ssl3KeyMatFinish ost tmpls dMech kmBlob mac key iv = case tmpls of
@@ -1026,7 +1026,7 @@ planDerive rules model st mech baseH blob
               typeAbsent = lookup AttrKeyType tmpl == Nothing
     -- | 'finish' for data-output derivations: every template must
     -- describe a data object with a positive length (no
-    -- length default — data objects have no natural width).
+    -- length default - data objects have no natural width).
     finishData tmpls ceilingN ceilingMsg fx ceilingCode =
       case mapM checkDataOne tmpls of
         Left deny -> KeyDenied deny

@@ -221,8 +221,8 @@ checkAad fam aad
 -- per-message image must be canonical @gcm-params\/1@ (tag length,
 -- IV length, IV; the AAD travels on the effect, never embedded).
 -- Native @CK_GCM_MESSAGE_PARAMS@ images and truncated shapes fail
--- this check and refuse 'CKR_ARGUMENTS_BAD' — the documented
--- F-GCM-SHAPE refusal — instead of leaking through to a
+-- this check and refuse 'CKR_ARGUMENTS_BAD' - the documented
+-- F-GCM-SHAPE refusal - instead of leaking through to a
 -- 'CKR_GENERAL_ERROR' effect failure. Non-GCM mechanisms pass
 -- untouched (their rows keep today's behavior and codes).
 checkMsgCipherParams :: MechanismId -> ByteString -> Either StepDeny ()

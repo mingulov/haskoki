@@ -211,7 +211,7 @@ jobIdCounterKey = "next_persistent_job_id"
 -- plus the counter value to persist. The mark reconciles with
 -- the stored maximum ('maxJob + 1') without ever lowering, a
 -- corrupt counter fails closed, and exhaustion refuses before
--- the 'Word64' domain can wrap — so every increment below is
+-- the 'Word64' domain can wrap - so every increment below is
 -- guarded and no arithmetic here can overflow.
 nextJobReservation :: Maybe String -> [Word64] -> Either StoreError (Word64, String)
 nextJobReservation mStored pids = do
@@ -243,8 +243,8 @@ nextJobReservation mStored pids = do
 -- doomed set inside the deleting commit, so a legacy store
 -- whose mark never advanced still cannot re-mint a deleted id
 -- after the evidence is gone. An empty doomed set leaves the
--- mark untouched. A corrupt mark stays corrupt — and
--- reservations keep failing closed — until an explicit,
+-- mark untouched. A corrupt mark stays corrupt - and
+-- reservations keep failing closed - until an explicit,
 -- authoritative repair re-establishes it: deleted rows alone
 -- cannot reconstruct the full issued history, so deriving a
 -- small counter from them could re-mint an id whose row is

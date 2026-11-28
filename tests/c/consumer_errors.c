@@ -1,4 +1,4 @@
-/* tests/c/consumer_errors.c — error-code proof: ReturnCodes on
+/* tests/c/consumer_errors.c - error-code proof: ReturnCodes on
  * error probes are UNCHANGED by the error unification, across the
  * legacy 2.40 + 3.x tables:
  *   - bogus mechanism init is CKR_MECHANISM_INVALID
@@ -33,7 +33,7 @@
  *     surfaces it either).
  *   - routed provisioning precedence (NULL/garbage args to
  *     InitToken/SetPIN yield argument errors, bad slots refuse
- *     first — direct-only: the proxy shim interposes its own
+ *     first - direct-only: the proxy shim interposes its own
  *     forwarding behavior, so these pins assert our module's
  *     contract and stay out of the parity transcript (crypto: /
  *     invent: scoped, isProxy-gated); the remaining stubs keep
@@ -43,7 +43,7 @@
  *   - C_OpenSession accepts a non-NULL Notify (no
  *     callback-refusal code exists in the spec return list);
  *     the session is usable and the callback never fires
- *     (the module generates no notification events) —
+ *     (the module generates no notification events) -
  *     direct-only (a function pointer cannot cross the
  *     proxy).
  *

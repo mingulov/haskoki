@@ -1,7 +1,7 @@
 {- | RSA-OAEP recipe tests.
 
 The OAEP group: one header mechanism (@CKM_RSA_PKCS_OAEP@) with the
-labeled parameter shape — @oaep-params\/1@: the hash code, the MGF1
+labeled parameter shape - @oaep-params\/1@: the hash code, the MGF1
 hash code (two 8-byte big-endian words), and the trailing label
 bytes (possibly empty). 'Haskoki.Recipe.RsaOaep' owns the group's
 canonical codec, parameter validation, and mechanism table; these

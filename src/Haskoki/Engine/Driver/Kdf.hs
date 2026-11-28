@@ -148,7 +148,7 @@ isPbkd2Mech mech = case kdfRecipeFor mech of
   Nothing -> False
 
 -- | SHA key-derivation effects: digest the base value,
--- truncate to the planned length (capped by the digest width —
+-- truncate to the planned length (capped by the digest width -
 -- the planner caps honestly, so over-width fires only for
 -- hand-built effects).
 runShaKd :: CryptoBackend b => BackendEnv b -> DigestAlg -> KeyMaterial -> Int -> IO CryptoResult
@@ -166,7 +166,7 @@ runShaKd env alg key outLen = case key of
     "key derivation needs raw secret bytes"))
 
 -- | SHAKE XOF key-derivation effects: XOF output at the planned
--- length (capped by 'maxXofTotal' — the planner caps honestly,
+-- length (capped by 'maxXofTotal' - the planner caps honestly,
 -- so over-ceiling fires only for hand-built effects).
 runXofKd :: CryptoBackend b => BackendEnv b -> DigestAlg -> KeyMaterial -> Int -> IO CryptoResult
 runXofKd env alg key outLen = case key of
@@ -251,7 +251,7 @@ pbkdf2 env prf iters salt pwd outLen = case digestOutLen prf of
 -- backend digest, its hash length, the stage mode, and the salt.
 -- The PRF code resolves through 'kdfCodeDigest' and the stem
 -- through 'rsaDigest' (unservable HMACs refuse); the mode must
--- select expand (extract-only never reaches the driver — the
+-- select expand (extract-only never reaches the driver - the
 -- planner refuses it first).
 hkdfParamsFor :: ByteString -> Maybe (DigestAlg, Int, Word8, ByteString)
 hkdfParamsFor params = do

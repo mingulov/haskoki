@@ -22,8 +22,8 @@
  * borrower-safe reclamation. A lookup that hands one out holds a
  * borrow on its entry; the caller dereferences and then releases
  * (dereference strictly before release, both adjacent to the
- * lookup, under a mask). Every displaced root — from retire,
- * replacement registration, or hook replacement — queues on its
+ * lookup, under a mask). Every displaced root - from retire,
+ * replacement registration, or hook replacement - queues on its
  * entry, however many displacements stack while borrows stand; no
  * overwrite ever strands an older root. The caller drains taken
  * roots through 'haskoki_ctx_take_reclaimable' (which hands out

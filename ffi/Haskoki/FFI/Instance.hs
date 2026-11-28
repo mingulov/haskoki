@@ -7,7 +7,7 @@ interval: opened from @C_Initialize@ (config resolved once from
 Standard teardown. Closing discards pending flags and makes every undecided
 wait runnable; an already committed decision still owns its output. The handle
 points at a single-shot liveness cell, never at the
-instance directly, and is never freed — so every export can
+instance directly, and is never freed - so every export can
 re-validate it with a plain read, and use-after-close answers
 @CKR_CRYPTOKI_NOT_INITIALIZED@ instead of touching freed memory.
 No top-level mutable Haskell state: the instance handle crosses as
@@ -105,7 +105,7 @@ data Instance = Instance
   }
 
 -- | @CKF_DONT_BLOCK@ for @C_WaitForSlotEvent@: 1, pinned by
--- @spec\/vendor\/pkcs11.h@ (NOT 0x2 — that is
+-- @spec\/vendor\/pkcs11.h@ (NOT 0x2 - that is
 -- @CKF_OS_LOCKING_OK@; the C proof caught the mixup).
 ckfDontBlock :: CULong
 ckfDontBlock = 0x00000001
@@ -151,12 +151,12 @@ readLiveInstance ptr
 -- sound under preemption, and splitting queue-finalize from the
 -- release would need a new dynamic symbol (C ABI freeze). Hence the
 -- per-handle cell instead of a global gate (of which this module
--- keeps none — see the 'FfiHygieneSpec' pin):
+-- keeps none - see the 'FfiHygieneSpec' pin):
 --
 -- * the export handle points at the CELL, never at the instance;
 -- * the slot is NEVER freed (this module imports no @freeStablePtr@
 --   at all), so every slot value is unique forever and every
---   @deRefStablePtr@ is memory-safe by construction — a
+--   @deRefStablePtr@ is memory-safe by construction - a
 --   value-identity gate over freed slots could not promise that
 --   (the RTS reuses freed slots);
 -- * close atomically takes the cell to @Nothing@, so exactly one
@@ -175,7 +175,7 @@ nullCell :: StablePtr InstanceCell
 nullCell = castPtrToStablePtr nullPtr
 
 -- | Open an owned instance: resolve the config once, size the queue
--- and tables from the §3 limits, wire control to the registry.
+-- and tables from the section 3 limits, wire control to the registry.
 foreign export ccall "haskoki_instance_open" haskokiInstanceOpen
   :: IO (StablePtr InstanceCell)
 foreign export ccall "haskoki_instance_close" haskokiInstanceClose
@@ -187,7 +187,7 @@ foreign export ccall "haskoki_control" haskokiControl
   -> IO CULong
 
 -- | Open; NULL on any failure. A bad @HASKOKI_CONFIG@ fails the
--- open (the C layer then fails init loudly) — misspellings never
+-- open (the C layer then fails init loudly) - misspellings never
 -- silently fall back to defaults.
 haskokiInstanceOpen :: IO (StablePtr InstanceCell)
 haskokiInstanceOpen = do
@@ -207,7 +207,7 @@ haskokiInstanceOpen = do
 
 -- | Build an owned instance from an already-resolved config (the
 -- environment-free half of 'haskokiInstanceOpen', extracted so
--- the config→wiring mapping is directly testable without
+-- the config->wiring mapping is directly testable without
 -- process-wide environment mutation).
 buildInstance :: Config -> IO Instance
 buildInstance cfg = mask_ $ do
@@ -237,7 +237,7 @@ buildInstance cfg = mask_ $ do
 -- never joins already-decided application threads. Private queue/tracer cleanup
 -- follows service close; Standard cancellation/native teardown follows return.
 -- Idempotent on NULL AND on already-closed handles (a stale close
--- takes @Nothing@ and does nothing — never a touch of freed
+-- takes @Nothing@ and does nothing - never a touch of freed
 -- memory), silent on failure (finalize has no error channel left).
 -- The emptied cell and its slot stay rooted (words per interval);
 -- the taken instance graph is unrooted for collection.
@@ -266,8 +266,8 @@ haskokiInstanceClose ptr = do
 -- | Run against a live instance or report @CKR_GENERAL_ERROR@ on a
 -- null one (unchanged). The @deRef@ is memory-safe by construction
 -- (slots are never freed, hence never reused); a taken cell
--- (stale generation) answers @CKR_CRYPTOKI_NOT_INITIALIZED@ — the
--- same fail-fast the C layer gives unpublished handles — and a live
+-- (stale generation) answers @CKR_CRYPTOKI_NOT_INITIALIZED@ - the
+-- same fail-fast the C layer gives unpublished handles - and a live
 -- cell serves its held value.
 withInstance :: StablePtr InstanceCell -> (Instance -> IO CULong) -> IO CULong
 withInstance ptr k = guarded $ do

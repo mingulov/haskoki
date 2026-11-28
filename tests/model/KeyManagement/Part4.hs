@@ -234,7 +234,7 @@ caseWrapKeyTypeGate = withSynth $ \answer -> do
   st <- getSession m0
   -- An EC private key carrying the wrap/unwrap marks: the marks
   -- pass, but the key type must refuse (AES-CBC wrap takes an AES
-  -- secret key only — never foreign key material).
+  -- secret key only - never foreign key material).
   let ecWrapTmpl = ecPrivTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True)]
   (m1, privH) <- case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl ecWrapTmpl of
     KeyEffect pw fx -> do

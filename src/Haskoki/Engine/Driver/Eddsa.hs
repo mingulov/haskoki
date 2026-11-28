@@ -33,7 +33,7 @@ import Haskoki.Registry (MechanismId (..))
 -- curve label is a dispatch hint from the DER key
 -- ('eddsaCurveOfKey'), defaulting to Ed25519 when the key is
 -- unscannable (the backends execute against the key's actual
--- material and refuse bad keys themselves — the driver never
+-- material and refuse bad keys themselves - the driver never
 -- refuses a key). 'Nothing' means uncovered (non-EdDSA mechanism)
 -- or non-pure parameters (missing parameters decode to pure).
 eddsaSpecFor :: MechanismId -> ByteString -> KeyMaterial -> Maybe SigSpec

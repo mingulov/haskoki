@@ -1,4 +1,4 @@
-/* tests/journeys/native/token_fixture.c — holder and same-instance busy fixture.
+/* tests/journeys/native/token_fixture.c - holder and same-instance busy fixture.
  *
  * Journeys helper (not a consumer scenario): drives exactly the two
  * busy-case shapes the installed runs need, against the module at

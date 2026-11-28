@@ -112,7 +112,7 @@ newEventQueue bound policy = EventQueue bound policy
 
 -- | Post an event: enqueue within the bound (else apply the overflow
 -- policy and count the drop) and wake waiters. Posts after finalize
--- are dropped and counted — finalized state never regrows a queue.
+-- are dropped and counted - finalized state never regrows a queue.
 postSlotEvent :: EventQueue -> SlotEvent -> IO ()
 postSlotEvent eq ev = atomically $ do
   finalized <- readTVar (eqFinalized eq)
@@ -374,7 +374,7 @@ data ReentryDeny
 
 -- | Any gated call attempted through the callback context is
 -- rejected: callbacks carry no gate handle, so the rejection is
--- total (no deadlock possible — nothing ever waits). The callback
+-- total (no deadlock possible - nothing ever waits). The callback
 -- that needs provider state uses 'reentrantSlotSnapshot'.
 requestGatedCall :: CallbackCtx -> IO (Either ReentryDeny ())
 requestGatedCall _ =

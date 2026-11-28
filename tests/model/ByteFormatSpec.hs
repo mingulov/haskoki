@@ -1,12 +1,12 @@
 {- | Byte-format goldens.
 
-Exact-bytes pins proving @docs/byte-formats.md@ §1–§3 match the
+Exact-bytes pins proving @docs/byte-formats.md@ section 1-section 3 match the
 code: every golden below is hand-derived from the documented
 layout (not copied from encoder output), so a passing run proves
 doc and code agree. Round-trip and malformed-input coverage
 already lives in @RoutingSpec@; snapshot goldens in
 @SnapshotSpec@; storage schema + JSON docs in @StoreSpec@ and
-@BytesSpec@ — this spec pins the remaining frame layouts.
+@BytesSpec@ - this spec pins the remaining frame layouts.
 
 Shared with @haskoki-core-tests@ (pure-core imports only).
 -}
@@ -111,7 +111,7 @@ u8 = BS.singleton
 
 caseInit :: IO ()
 caseInit = guarded "init" $ do
-  -- mech:u64 permits:u16 flags:u8 params:bytes — sign bit 0,
+  -- mech:u64 permits:u16 flags:u8 params:bytes - sign bit 0,
   -- decrypt bit 3, always-authenticate set.
   let blob = encodeInitInput (MechanismId 0x250) [OpSign, OpDecrypt] True "params"
       golden = w64 0x250 <> BS.pack [0, 9] <> u8 1 <> "params"

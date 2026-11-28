@@ -1,5 +1,5 @@
-/* tests/c/consumer_derive_protection.c — byte-derivation
- * preserves source protection (PKCS #11 3.2 §6.43.3–§6.43.7).
+/* tests/c/consumer_derive_protection.c - byte-derivation
+ * preserves source protection (PKCS #11 3.2 section 6.43.3-section 6.43.7).
  *
  * A protected derivable generic-secret fixture (sensitive, unextractable,
  * unreadable positive control) must not produce a readable child through
@@ -702,7 +702,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* Scoping control: HKDF carries no §6.43 rule, so a readable
+  /* Scoping control: HKDF carries no section 6.43 rule, so a readable
    * template over the protected base still derives readable bytes. */
   {
     CK_HKDF_PARAMS hkdf;

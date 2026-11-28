@@ -100,7 +100,7 @@ isSsl3MacMech mech = case ssl3RecipeFor mech of
 
 -- | SSL3 derive effects: the RFC 6101 constructions over
 -- provider MD5\/SHA-1. Master rows emit the fixed 48-byte
--- §6.1 secret; the keymat row emits the §6.2.2 block
+-- section 6.1 secret; the keymat row emits the section 6.2.2 block
 -- (pad bytes @A@..@0xFF@: past round 191 the
 -- construction is undefined, so over-bound blocks fail
 -- typed even when called past the planner).
@@ -128,7 +128,7 @@ runSsl3 env ex key outLen = case key of
   _ -> pure (GotCryptoError (CryptoBadKey "driver"
     "key derivation needs raw secret bytes"))
 
--- | RFC 6101 §6.1: @MD5(secret + SHA1(pad + secret + CR
+-- | RFC 6101 section 6.1: @MD5(secret + SHA1(pad + secret + CR
 -- + SR))@ over pads @A@, @BB@, @CCC@.
 ssl3Master :: CryptoBackend b => BackendEnv b -> ByteString -> ByteString -> ByteString -> IO (EngineResult ByteString)
 ssl3Master env secret cr sr = go pads []
@@ -145,7 +145,7 @@ ssl3Master env secret cr sr = go pads []
             EngineFail err -> pure (EngineFail err)
             EngineOk d -> go rest (d : acc)
 
--- | RFC 6101 §6.2.2: @MD5(secret + SHA1(pad + secret + SR
+-- | RFC 6101 section 6.2.2: @MD5(secret + SHA1(pad + secret + SR
 -- + CR))@ iterated, pad @i@ is byte @(0x41 + i - 1)@
 -- repeated @i@ times (note server random first).
 ssl3Block :: CryptoBackend b => BackendEnv b -> ByteString -> ByteString -> ByteString -> Int -> IO (EngineResult ByteString)

@@ -294,7 +294,7 @@ casePlan = do
     (planDerive defaultRules m testSession concatDataMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 49]))
   -- XOR over unequal lengths uses the shorter one (PKCS#11
-  -- §6.43.6: the natural length is min(base, data)). Base 32 /
+  -- section 6.43.6: the natural length is min(base, data)). Base 32 /
   -- data 16 gives 16 bytes, by template or by default; base 32 /
   -- data 48 gives 32; a template length past the minimum refuses
   -- typed like every byte-op over-natural request.

@@ -1,4 +1,4 @@
-/* tests/c/rts_midfork_probe.c — deterministic mid-init fork probe.
+/* tests/c/rts_midfork_probe.c - deterministic mid-init fork probe.
  *
  * The unlocked native exports reach haskoki_rts_ensure without any
  * lock. The thread that wins the boot-PID swap starts the RTS with

@@ -2,9 +2,9 @@
 
 Save a multipart operation ('saveOperation'), restore it into a
 compatible session ('restoreOperation'). The bytes carry logical
-state only — mechanism, operation, parameters, buffered input,
+state only - mechanism, operation, parameters, buffered input,
 staged output, shape specs, auth marks, and canonical key
-identities — never resource ids, pointers, or native handles, so a
+identities - never resource ids, pointers, or native handles, so a
 fixture scan can pin their absence.
 
 Byte format (all integers big-endian; @len32@ is a u32 length plus
@@ -58,7 +58,7 @@ cipher\/recovery geometries (revalidated against the shared init
 bounds, with message cipher-spec presence matching the family),
 and quota violations all reject. Restore checks run in documented
 order: decode, quotas, profile, token, slot occupancy, key binding,
-then grant binding — and any failure returns the target session
+then grant binding - and any failure returns the target session
 untouched.
 -}
 {-# LANGUAGE OverloadedStrings #-}
@@ -212,7 +212,7 @@ fingerprintKey = BS.foldl' step 14695981039346656037
 
 -- | Read the canonical identity off a key object: 'Nothing' when the
 -- class is missing or malformed, the key type is malformed, or no
--- material is stored — such a key cannot anchor a portable snapshot.
+-- material is stored - such a key cannot anchor a portable snapshot.
 keyIdentityOf :: ObjectState -> Maybe KeyIdentity
 keyIdentityOf ost = do
   cls <- case lookupAttr AttrClass of
@@ -447,8 +447,8 @@ checkDualFree ops dir
 
 -- | Refuse restored auth-pending work when the target's context grant
 -- already binds to another operation: the same guard ordinary init
--- applies ('grantAdmitsPending'). The grant's owner keeps it, and —
--- like every restore failure — the target is untouched. Only the
+-- applies ('grantAdmitsPending'). The grant's owner keeps it, and -
+-- like every restore failure - the target is untouched. Only the
 -- dual's cipher side counts: the digest side is unkeyed and never
 -- gated, matching the live pending-operation count. The refusal
 -- reuses the operation-active typed errors, the same code init
@@ -1018,7 +1018,7 @@ checkRecoverSpec spec
   | otherwise = getFail ("recover spec out of range: " ++ show spec)
 
 -- | Revalidate one decoded message cipher shape: cipher families
--- carry a well-formed spec, sign\/verify families carry none —
+-- carry a well-formed spec, sign\/verify families carry none -
 -- exactly what message init installs.
 checkMsgSpec :: MsgFamily -> Maybe CipherSpec -> Get ()
 checkMsgSpec fam mspec = case (fam, mspec) of

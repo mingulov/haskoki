@@ -52,14 +52,14 @@ openSQLiteStore path = openSQLiteStoreWith False path defaultLimits noFaults
 -- resource has cleanup registered across the entire remaining
 -- acquisition (nested 'onException'), so a cancellation releases
 -- the sidecar, the database guard, and the SQLite handle exactly
--- once each — normal 'Left' paths release explicitly instead, so
+-- once each - normal 'Left' paths release explicitly instead, so
 -- no handler ever double-closes. The database guard is always
 -- held before any SQLite work (fresh files are created and
 -- guarded first), so a lost sidecar can never fork init. The
 -- initialized handle travels from 'openAndInit' to 'SQLiteConn'
 -- construction masked, with no restored section and no
 -- interruptible operation on the path, and handle cleanup is
--- retained across the construction itself — so the handoff has
+-- retained across the construction itself - so the handoff has
 -- no async-delivery window at all.
 -- | Whether the open honours the environment seams (@HASKOKI_PROC_ROOT@
 -- for owner liveness, @HASKOKI_OPEN_PAUSE*@ for the fresh-init pause).
@@ -77,7 +77,7 @@ openSQLiteStoreWith allowEnv path limits inj =
 -- spelling normalizes first (bare @file:@ URIs decode once;
 -- query/fragment, undecodable, nested, and empty spellings
 -- refuse), then the path is resolved once up front: every
--- sidecar and every open below derives from the real file —
+-- sidecar and every open below derives from the real file -
 -- under a UTF-8 filesystem encoding (other locales may
 -- double-encode non-ASCII names). Spellings that do not
 -- round-trip through UTF-8 are out of scope (POSIX uses the

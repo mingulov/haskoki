@@ -27,7 +27,7 @@
 #     falls back to dist-release/*.tar.gz on its own;
 #   * scripts/test-demo-image.sh runs ON THE HOST in four phases
 #     (build once, then contracts/full/compare against the frozen
-#     image id — the CI sharding, serialized): it rebuilds the demo
+#     image id - the CI sharding, serialized): it rebuilds the demo
 #     image and drives the entrypoint lanes itself (measured serial
 #     wall 84-113 min on v0.5.0.0, so one shared 90 min guard fired
 #     after every leg passed). Each phase runs under its own

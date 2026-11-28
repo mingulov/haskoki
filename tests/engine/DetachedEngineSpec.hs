@@ -646,8 +646,8 @@ caseSynthGenKeyPair = withSynth $ \be -> do
   storeClose storeB
 
 -- Real-adapter opaque context (OpenSSL4-backed): detach reports the
--- PERMITTED typed unsaveable outcome — never a crash, never a
--- serialized address — and the live job still completes with exact
+-- PERMITTED typed unsaveable outcome - never a crash, never a
+-- serialized address - and the live job still completes with exact
 -- KAT bytes through the native backend.
 caseNativeUnsaveable :: IO ()
 caseNativeUnsaveable = withNative $ \be -> do
@@ -893,7 +893,7 @@ ffiStartDigest ctx sess input cap ticks = alloca $ \hSlot -> do
 
 -- Full detach generation turnover through the exports: store open,
 -- open_on, init, start, get_id, close (finalize), open_on again
--- (reinitialize), join, poll, complete — KAT bytes, fresh handle.
+-- (reinitialize), join, poll, complete - KAT bytes, fresh handle.
 caseFfiDetachRejoin :: MVar () -> IO ()
 caseFfiDetachRejoin envLock = do
   box <- haskokiAsyncStoreOpen nullPtr

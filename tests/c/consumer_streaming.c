@@ -1,4 +1,4 @@
-/* tests/c/consumer_streaming.c — streaming multipart proof:
+/* tests/c/consumer_streaming.c - streaming multipart proof:
  * digest Init/Update/Final over the legacy 2.40 + 3.x tables:
  *   - small multipart ("hello, world") matches its KAT
  *   - 8 MiB in 64 KiB parts matches its KAT (under the 16 MiB

@@ -73,9 +73,9 @@ shQuote s = "'" ++ concatMap esc s ++ "'"
 -- one physical line inside quotes, so it gets a @printf@
 -- assignment ahead of the command (@printf '%b'@ over an
 -- octal-escaped spelling: newline, backslash, and quote
--- escaped — the octal escapes carry three digits after the
+-- escaped - the octal escapes carry three digits after the
 -- leading zero, so a following octal digit cannot join the
--- escape — a @_@ sentinel appended) and the argument
+-- escape - a @_@ sentinel appended) and the argument
 -- references @"${var%_}"@. The sentinel must survive command
 -- substitution inside a variable (which strips only
 -- newlines, so a trailing @_@ protects trailing newlines of
@@ -211,7 +211,7 @@ checkSelected resolved raw cfgPath asyncHome cfg = do
   where
     -- A cold journal whose plan is otherwise openable is not a
     -- refusal: preflight reports the store openable, subject to
-    -- checks only the serving open performs — a shared database
+    -- checks only the serving open performs - a shared database
     -- flock, a sidecar-only flock, a read-only database or lock,
     -- or a missing lock in an unwritable directory can pass the
     -- probe yet fail serving's read-write acquisition (the probe
@@ -307,7 +307,7 @@ renderCheckUnexpectedFailure ex =
 -- the flush can leave neither file nor record); every reported
 -- outcome after the flag is set also carries the line at the
 -- end (in the receipt when one is written), so operator logs
--- usually show it twice — a SIGINT between the unlink and the
+-- usually show it twice - a SIGINT between the unlink and the
 -- flag is reported without the line, and one between the flag
 -- and the print leaves the outcome's copy as the only one.
 -- The verified backup's path and

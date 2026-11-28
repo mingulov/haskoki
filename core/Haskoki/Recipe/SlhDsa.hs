@@ -1,14 +1,14 @@
 {- | SLH-DSA recipe: the eleventh shape-group recipe.
 
 One header mechanism, @CKM_SLH_DSA@, with the optional
-@CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape —
+@CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape -
 @slhdsa-params\/1@: a hedge word plus a context string. The
-struct is OPTIONAL (PKCS #11 v3.2 §SLH-DSA Signature: no
+struct is OPTIONAL (PKCS #11 v3.2 section SLH-DSA Signature: no
 parameter means an empty context; haskoki's decoder supplies
 @CKH_HEDGE_PREFERRED@ -- the ML-DSA mirror): missing parameters
 decode to the default
 and validate. All three hedge variants serve (preferred and
-required ride the provider default, proven hedged by probe —
+required ride the provider default, proven hedged by probe -
 the provider exposes no force-hedge param; deterministic sets
 the provider @deterministic@ int param), and contexts of
 0..255 bytes serve (the FIPS 205 bound); hedge words past 2
@@ -18,9 +18,9 @@ and longer contexts refuse at the recipe
 The parameter set is NOT in the mechanism parameters: it
 rides the key (@CKA_PARAMETER_SET@ on the object, the
 algorithm OID in the DER), and keygen
-(@CKM_SLH_DSA_KEY_PAIR_GEN@) takes no parameter — the set
+(@CKM_SLH_DSA_KEY_PAIR_GEN@) takes no parameter - the set
 comes from the public-key template (PKCS #11 v3.2
-§SLH-DSA key pair generation).
+section SLH-DSA key pair generation).
 
 This module owns the group's canonical codec, parameter
 validation, and mechanism table. Pure core only.
@@ -36,7 +36,7 @@ Consumers:
 * 'Haskoki.Engine.Driver.slhdsaSpecFor' maps the covered
   (mechanism, params, key) triple to its backend
   'Haskoki.Engine.Backend.SigSpec' (the set label comes
-  from 'slhdsaLevelOfDer', defaulting to SLH-DSA-SHA2-128s —
+  from 'slhdsaLevelOfDer', defaulting to SLH-DSA-SHA2-128s -
   key shape is the backend's call); RecipeSlhDsaSpec pins the
   mapping against this table;
 * the synthetic backend's per-set constructions and the
@@ -85,7 +85,7 @@ data SlhdsaHedge
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | One SLH-DSA recipe: the mechanism name (pure SLH-DSA binds no
--- digest — the set implies the parameters).
+-- digest - the set implies the parameters).
 data SlhdsaRecipe = SlhdsaRecipe
   { rslName :: !MechanismName
   } deriving (Eq, Show)
@@ -134,7 +134,7 @@ encodeSlhdsaParams hedge ctx =
     <> encodeWord64 (BS.length ctx) <> ctx
 
 -- | Decode SLH-DSA parameters: empty decodes to the default
--- (preferred, empty context — the struct is optional, so
+-- (preferred, empty context - the struct is optional, so
 -- missing parameters mean pure, never refusal); truncation,
 -- overrun lengths, non-0/1/2 hedge words, and trailing bytes
 -- all fail (never a crash, never a partial read).
