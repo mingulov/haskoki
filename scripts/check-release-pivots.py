@@ -164,7 +164,7 @@ def main() -> int:
     # the ruling marker (every ruled site cites the PIN-compare
     # ruling next to the wording). Scope is docs/ + ffi/ only:
     # the identical-shape tag-compare "Constant-time" labels
-    # under src/ (OpenSSL4.hs, Synthetic.hs, Driver.hs,
+    # under src/ (OpenSSL4.hs, Synthetic/PureOps.hs, Driver/*,
     # Backend.hs) are out of scope per the review triage note
     # and are not scanned.
     stale = []
