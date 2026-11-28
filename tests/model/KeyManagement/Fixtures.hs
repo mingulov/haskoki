@@ -76,6 +76,7 @@ import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   )
+import Haskoki.Bytes (foldBE)
 import Haskoki.Engine.Backend
   ( CryptoBackend (..)
   , EngineResult (..)
@@ -279,7 +280,7 @@ secretTmpl =
 
 handleOf :: NativeOutput -> IO ExternalHandle
 handleOf (NativeOutput (RegionHandle _) bs) = case BS.length bs of
-  8 -> pure (ExternalHandle (fromIntegral (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 bs :: Int)))
+  8 -> pure (ExternalHandle (fromInteger (foldBE bs)))
   _ -> assertFailure "handle output is not 8 bytes" >> undefined
 handleOf _ = assertFailure "expected a handle output" >> undefined
 

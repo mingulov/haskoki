@@ -50,7 +50,7 @@ import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
-import Haskoki.Bytes (u16be)
+import Haskoki.Bytes (takeU16be, u16be)
 import Haskoki.Recipe.Hmac (decodeMacGeneral, hmacGeneralCodec)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -126,12 +126,6 @@ ssl3RecipeFor mid =
     (r : _) -> Just r
     [] -> Nothing
 
-decodeU16 :: ByteString -> Maybe (Int, ByteString)
-decodeU16 bs
-  | BS.length bs < 2 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 2 bs
-      in Just (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 w, rest)
 
 -- | Encode the master frame: @crLen:u16be cr srLen:u16be
 -- sr@.
@@ -144,10 +138,10 @@ encodeSsl3MasterParams cr sr =
 -- trailing bytes).
 decodeSsl3MasterParams :: ByteString -> Maybe (ByteString, ByteString)
 decodeSsl3MasterParams bs = do
-  (crLen, r0) <- decodeU16 bs
+  (crLen, r0) <- takeU16be bs
   let (cr, r1) = BS.splitAt crLen r0
   if BS.length cr /= crLen then Nothing else do
-    (srLen, r2) <- decodeU16 r1
+    (srLen, r2) <- takeU16be r1
     let (sr, rest) = BS.splitAt srLen r2
     if BS.length sr /= srLen || not (BS.null rest) then Nothing
       else Just (cr, sr)
@@ -164,13 +158,13 @@ encodeSsl3KeyMatParams mac key iv cr sr =
 -- truncation or trailing bytes).
 decodeSsl3KeyMatParams :: ByteString -> Maybe (Int, Int, Int, ByteString, ByteString)
 decodeSsl3KeyMatParams bs = do
-  (mac, r0) <- decodeU16 bs
-  (key, r1) <- decodeU16 r0
-  (iv, r2) <- decodeU16 r1
-  (crLen, r3) <- decodeU16 r2
+  (mac, r0) <- takeU16be bs
+  (key, r1) <- takeU16be r0
+  (iv, r2) <- takeU16be r1
+  (crLen, r3) <- takeU16be r2
   let (cr, r4) = BS.splitAt crLen r3
   if BS.length cr /= crLen then Nothing else do
-    (srLen, r5) <- decodeU16 r4
+    (srLen, r5) <- takeU16be r4
     let (sr, rest) = BS.splitAt srLen r5
     if BS.length sr /= srLen || not (BS.null rest) then Nothing
       else Just (mac, key, iv, cr, sr)
