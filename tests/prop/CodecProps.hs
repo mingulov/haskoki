@@ -493,6 +493,8 @@ caseFrameEdges = do
       (oracleU16NoMod n) (u16be n)
     assertEqual ("takeU16be roundtrip " ++ show n)
       (Just (n `mod` 65536, BS.empty)) (takeU16be (u16be n))
+    assertEqual ("takeU16be trailing " ++ show n)
+      (Just (n `mod` 65536, "x")) (takeU16be (u16be n <> "x"))
     assertEqual ("u32be edge " ++ show n)
       (oracleU32 (fromIntegral n)) (u32be n)
     assertEqual ("u32nomod edge " ++ show n)
@@ -512,6 +514,8 @@ caseFrameEdges = do
       (oracleWord64be w) (u64be (fromIntegral w))
     assertEqual ("encodeU64 edge " ++ show w)
       (oracleEncodeU64 w) (u64be (fromIntegral w))
+  assertEqual "takeU16be truncates" Nothing (takeU16be (BS.singleton 1))
+  assertEqual "takeU16be empty" Nothing (takeU16be BS.empty)
   let blobs = [BS.empty, BS.singleton 0, BS.singleton 0xFF,
                BS.replicate 8 0xFF, BS.replicate 12 0xFF,
                BS.pack [1..12], BS.pack [0x80, 0x00, 0x80, 0x00]]

@@ -119,7 +119,6 @@ import Haskoki.Model
   , SessionState
   )
 import Haskoki.Object (planFindObjects, planGetAttributes, resolveHandle)
-import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Operation
   ( CipherSpec (..)
   , InitArgs (..)
@@ -3722,10 +3721,21 @@ casePublishAtomic = do
 
 casePadMirror :: IO ()
 casePadMirror = do
-  let samples = ["", "a", "0123456789abcde", "0123456789abcdef", "0123456789abcdefg"]
-  mapM_ checkPad samples
+  mapM_ checkPad
+    [ ("", Just "\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10")
+    , ("a", Just "a\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f")
+    , ("0123456789abcde", Just "0123456789abcde\x01")
+    , ("0123456789abcdef",
+       Just "0123456789abcdef\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10")
+    , ("0123456789abcdefg",
+       Just "0123456789abcdefg\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f")
+    ]
   mapM_ checkUnpad
-    ["0123456789abcdef\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10", "short", ""]
+    [ ("0123456789abcdef\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10\x10",
+       Just "0123456789abcdef")
+    , ("short", Nothing)
+    , ("", Nothing)
+    ]
   where
-    checkPad s = assertEqual ("pad " ++ show s) (pkcs7Pad 16 s) (padPkcs7 16 s)
-    checkUnpad s = assertEqual ("unpad " ++ show s) (pkcs7Unpad 16 s) (unpadPkcs7 16 s)
+    checkPad (s, want) = assertEqual ("pad " ++ show s) want (padPkcs7 16 s)
+    checkUnpad (s, want) = assertEqual ("unpad " ++ show s) want (unpadPkcs7 16 s)

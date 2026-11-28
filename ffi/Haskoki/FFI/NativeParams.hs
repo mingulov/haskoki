@@ -853,7 +853,7 @@ pbkd2Params2StructToCanonical saltSource salt iters prf prfData password = do
 
 -- | Decode a little-endian byte string (at most 8 bytes) onto an
 -- 'Int'; 'Nothing' on over-width or overflow (mirrors the
--- recipe's LE IV framing, 'decodeChachaIv', generalized past 4
+-- recipe's LE IV framing ('Haskoki.Recipe.Chacha20.encodeChachaIv'), generalized past 4
 -- bytes for the 64-bit counter width).
 leWordToInt :: ByteString -> Maybe Int
 leWordToInt bs

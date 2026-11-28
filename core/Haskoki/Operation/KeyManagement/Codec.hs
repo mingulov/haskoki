@@ -195,8 +195,8 @@ decodeKeyPair bs
 -- Integer framing lives in Haskoki.Bytes (u16be/u32be/u64be/foldBE).
 
 -- | Pad one wrap payload with PKCS#7 (alias of 'Haskoki.Bytes.pkcs7Pad';
--- the name stays for the KeyManagement facade). 'KeyManagementSpec'
--- cross-checks the alias against Cipher's re-export on every sample.
+-- the name stays for the KeyManagement facade). Premaster pins fixed
+-- vectors through this alias.
 padPkcs7 :: Int -> ByteString -> Maybe ByteString
 padPkcs7 = pkcs7Pad
 
