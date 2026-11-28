@@ -632,8 +632,6 @@ MODSIZE_ALLOW = {
         (2393, "owner-call skip: FFI-adjacent, weak seams"),
     "core/Haskoki/Transition.hs":
         (1814, "owner-call skip: weak seams"),
-    "core/Haskoki/Registry.hs":
-        (1766, "owner-call skip: weak seams"),
 }
 
 # Split-family import confinement (0.6.4 guardrail): a split child's
@@ -677,6 +675,12 @@ FAMILY_CHILDREN = {
         ("tests/storage/StoreSpec.hs", "tests/storage/Store/"),
     "AcquisitionCounters":
         ("tests/support/AcquisitionCounters.hs", "tests/"),
+    "Haskoki.Registry.Tables":
+        ("core/Haskoki/Registry.hs", "core/Haskoki/Registry/"),
+    "Haskoki.Registry.ExplicitTables":
+        ("core/Haskoki/Registry.hs", "core/Haskoki/Registry/"),
+    "Haskoki.Registry.TableBuilders":
+        ("core/Haskoki/Registry.hs", "core/Haskoki/Registry/"),
 }
 FAMILY_IMPORT_RE = re.compile(r"^import\s+(?:qualified\s+)?"
                               r"(?:\"[^\"]+\"\s+)?([\w.]+)")
