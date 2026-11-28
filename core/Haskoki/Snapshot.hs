@@ -93,6 +93,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Word (Word8, Word64)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Bytes (foldBE)
 import Haskoki.Model (Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Operation (grantAdmitsPending, maxBuffered)
@@ -802,7 +803,7 @@ getU32 = Get $ \bs ->
   let (h, rest) = BS.splitAt 4 bs
   in if BS.length h /= 4
     then Left "truncated snapshot"
-    else Right (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 h, rest)
+    else Right (fromInteger (foldBE h), rest)
 
 -- | Big-endian u64.
 getU64 :: Get Word64
@@ -810,7 +811,7 @@ getU64 = Get $ \bs ->
   let (h, rest) = BS.splitAt 8 bs
   in if BS.length h /= 8
     then Left "truncated snapshot"
-    else Right (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 h, rest)
+    else Right (fromInteger (foldBE h), rest)
 
 -- | Exactly @n@ bytes, or truncation.
 getBytes :: Int -> Get ByteString

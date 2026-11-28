@@ -21,6 +21,8 @@ module Haskoki.Bytes
   , pkcs7Unpad
   , bitsOf
   , takeU16be
+  , takeU32be
+  , takeU64be
   ) where
 
 import Control.Monad (guard)
@@ -99,4 +101,20 @@ takeU16be bs
   | BS.length bs < 2 = Nothing
   | otherwise =
       let (w, rest) = BS.splitAt 2 bs
+      in Just (fromInteger (foldBE w), rest)
+
+-- | Take a 4-byte big-endian frame, 'Nothing' on truncation.
+takeU32be :: ByteString -> Maybe (Int, ByteString)
+takeU32be bs
+  | BS.length bs < 4 = Nothing
+  | otherwise =
+      let (w, rest) = BS.splitAt 4 bs
+      in Just (fromInteger (foldBE w), rest)
+
+-- | Take an 8-byte big-endian frame, 'Nothing' on truncation.
+takeU64be :: ByteString -> Maybe (Int, ByteString)
+takeU64be bs
+  | BS.length bs < 8 = Nothing
+  | otherwise =
+      let (w, rest) = BS.splitAt 8 bs
       in Just (fromInteger (foldBE w), rest)

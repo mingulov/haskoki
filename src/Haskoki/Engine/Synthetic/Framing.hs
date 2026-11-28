@@ -40,7 +40,7 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8, Word64)
 
-import Haskoki.Bytes (u32be)
+import Haskoki.Bytes (foldBE, u32be, u64be)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   )
@@ -126,8 +126,7 @@ mix64 z0 =
   in z2 `xor` (z2 `shiftR` 31)
 
 word64BE :: Word64 -> ByteString
-word64BE w = BS.pack [byte s | s <- [56, 48 .. 0]]
-  where byte s = fromIntegral (w `shiftR` s)
+word64BE w = u64be (fromIntegral w)
 
 word64LE :: Word64 -> ByteString
 word64LE w = BS.pack [byte s | s <- [0, 8 .. 56]]
@@ -137,7 +136,7 @@ word32BE :: Int -> ByteString
 word32BE = u32be
 
 getWord32BE :: ByteString -> Int
-getWord32BE = BS.foldl' (\a b -> a * 256 + fromIntegral b) 0
+getWord32BE = fromInteger . foldBE
 
 -- | Length-prefixed framing so concatenated domains stay unambiguous.
 frame :: [ByteString] -> ByteString

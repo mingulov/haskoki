@@ -27,7 +27,7 @@ import Test.Tasty.QuickCheck
   )
 
 import Gen (lcgBytes, lcgNext, permitOps, propWith, qcBytes)
-import Haskoki.Bytes (foldBE, takeU16be, u16be, u32be, u64be)
+import Haskoki.Bytes (foldBE, takeU16be, takeU32be, takeU64be, u16be, u32be, u64be)
 import Haskoki.FFI.Decode (maxInputBytes)
 import Haskoki.Operation.Codec
   ( decodeInitInput
@@ -501,6 +501,14 @@ caseFrameEdges = do
       (oracleU32NoMod n) (u32be n)
     assertEqual ("u32intshift edge " ++ show n)
       (oracleU32IntShift n) (u32be n)
+    assertEqual ("takeU32be roundtrip " ++ show n)
+      (Just (n `mod` 4294967296, BS.empty)) (takeU32be (u32be n))
+    assertEqual ("takeU32be trailing " ++ show n)
+      (Just (n `mod` 4294967296, "x")) (takeU32be (u32be n <> "x"))
+    assertEqual ("takeU64be roundtrip " ++ show n)
+      (Just (n, BS.empty)) (takeU64be (u64be n))
+    assertEqual ("takeU64be trailing " ++ show n)
+      (Just (n, "x")) (takeU64be (u64be n <> "x"))
     assertEqual ("u64be edge " ++ show n)
       (oracleU64 (fromIntegral n)) (u64be n)
     assertEqual ("u64listcomp edge " ++ show n)
@@ -516,6 +524,10 @@ caseFrameEdges = do
       (oracleEncodeU64 w) (u64be (fromIntegral w))
   assertEqual "takeU16be truncates" Nothing (takeU16be (BS.singleton 1))
   assertEqual "takeU16be empty" Nothing (takeU16be BS.empty)
+  assertEqual "takeU32be truncates" Nothing (takeU32be (BS.pack [1, 2, 3]))
+  assertEqual "takeU32be empty" Nothing (takeU32be BS.empty)
+  assertEqual "takeU64be truncates" Nothing (takeU64be (BS.pack [1, 2, 3, 4, 5, 6, 7]))
+  assertEqual "takeU64be empty" Nothing (takeU64be BS.empty)
   let blobs = [BS.empty, BS.singleton 0, BS.singleton 0xFF,
                BS.replicate 8 0xFF, BS.replicate 12 0xFF,
                BS.pack [1..12], BS.pack [0x80, 0x00, 0x80, 0x00]]

@@ -45,6 +45,7 @@ module Haskoki.Recipe.TlsPrf
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
+import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -67,15 +68,10 @@ maxTlsPrfSeed :: Int
 maxTlsPrfSeed = 65536
 
 encodeWord64 :: Int -> ByteString
-encodeWord64 n =
-  BS.pack [ fromIntegral ((n `div` 2 ^ (8 * i)) `mod` 256) | i <- ([7, 6 .. 0] :: [Int]) ]
+encodeWord64 = u64be
 
 decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 bs
-  | BS.length bs < 8 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 8 bs
-      in Just (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 w, rest)
+decodeWord64 = takeU64be
 
 -- | Encode the label + seed frame.
 encodeTlsPrfParams :: ByteString -> ByteString -> ByteString

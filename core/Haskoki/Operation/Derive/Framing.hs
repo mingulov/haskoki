@@ -23,7 +23,7 @@ import Data.ByteString (ByteString)
 import Data.Word (Word8)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Bytes (u16be, u32be)
+import Haskoki.Bytes (takeU16be, takeU32be, u16be, u32be)
 import Haskoki.Object (encodeTemplate, parseTemplate)
 import Haskoki.Recipe.Kdf
   ( kdfCodeDigest
@@ -80,13 +80,13 @@ encodeDeriveParams info tmpls =
 -- templates, oversized templates and trailing bytes all fail.
 decodeDeriveParams :: ByteString -> Maybe (ByteString, [[(AttributeType, AttributeValue)]])
 decodeDeriveParams bs = do
-  (infoLen, r0) <- takeU32 bs
+  (infoLen, r0) <- takeU32be bs
   let infoN = fromIntegral infoLen
   if infoN > maxDeriveInfo
     then Nothing
     else do
       (info, r1) <- takeN infoN r0
-      (count, r2) <- takeU16 r1
+      (count, r2) <- takeU16be r1
       let n = fromIntegral count
       if n > maxDeriveKeys
         then Nothing
@@ -98,18 +98,10 @@ decodeDeriveParams bs = do
     takeN n b
       | BS.length b < n = Nothing
       | otherwise = Just (BS.splitAt n b)
-    takeU32 :: ByteString -> Maybe (Int, ByteString)
-    takeU32 b = do
-      (h, r) <- takeN 4 b
-      pure (BS.foldl' (\acc x -> acc * 256 + fromIntegral x) 0 h, r)
-    takeU16 :: ByteString -> Maybe (Int, ByteString)
-    takeU16 b = do
-      (h, r) <- takeN 2 b
-      pure (BS.foldl' (\acc x -> acc * 256 + fromIntegral x) 0 h, r)
     takeTmpls :: Int -> ByteString -> Maybe ([[(AttributeType, AttributeValue)]], ByteString)
     takeTmpls 0 b = Just ([], b)
     takeTmpls k b = do
-      (tLen, r0) <- takeU32 b
+      (tLen, r0) <- takeU32be b
       (tBs, r1) <- takeN tLen r0
       tmpl <- parseTemplate tBs
       (rest, r2) <- takeTmpls (k - 1) r1

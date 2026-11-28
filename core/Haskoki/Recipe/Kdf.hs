@@ -59,12 +59,11 @@ module Haskoki.Recipe.Kdf
   , maxPbkd2Iters
   ) where
 
-import Data.Bits ((.&.), shiftL, shiftR)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
-import Data.Word (Word8)
 
+import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -142,16 +141,13 @@ kdfCodeDigest code
 
 -- | Encode one 8-byte big-endian word.
 encodeWord64 :: Int -> ByteString
-encodeWord64 n = BS.pack [byte s | s <- [56, 48 .. 0]]
-  where
-    byte :: Int -> Word8
-    byte s = fromIntegral ((n `shiftR` s) .&. 0xff)
+encodeWord64 = u64be
 
 -- | Decode one 8-byte big-endian word.
 decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs
-  | BS.length bs /= 8 = Nothing
-  | otherwise = Just (BS.foldl' (\a b -> a `shiftL` 8 + fromIntegral b) 0 bs)
+decodeWord64 bs = case takeU64be bs of
+  Just (n, rest) | BS.null rest -> Just n
+  _ -> Nothing
 
 -- | Encode PBKD2 parameters (total; validation is strict):
 -- @prf:u64be iters:u64be saltLen:u64be salt pwdLen:u64be pwd@.

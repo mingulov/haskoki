@@ -21,7 +21,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Word (Word8)
 
-import Haskoki.Bytes (foldBE, pkcs7Pad, pkcs7Unpad, u16be, u32be, u64be)
+import Haskoki.Bytes (foldBE, pkcs7Pad, pkcs7Unpad, takeU32be, u16be, u32be, u64be)
 
 
 -- | Key-generation arguments framed for the driver: AES length in
@@ -113,14 +113,9 @@ decodeGenArgs bs = case BS.uncons bs of
       (fromIntegral lhi * 256 + fromIntegral llo)
       (fromIntegral nhi * 256 + fromIntegral nlo))
     _ -> Nothing
-  Just (6, rest)
-    | BS.length rest >= 4 ->
-        let (bLen, der) = BS.splitAt 4 rest
-            n = fromInteger (foldBE bLen)
-        in if BS.length der == n && n > 0
-          then Just (GenDsaKeypair der)
-          else Nothing
-    | otherwise -> Nothing
+  Just (6, rest) -> case takeU32be rest of
+    Just (n, der) | BS.length der == n && n > 0 -> Just (GenDsaKeypair der)
+    _ -> Nothing
   Just (7, curve)
     | not (BS.null curve) -> Just (GenEdwardsKeypair curve)
     | otherwise -> Nothing
@@ -130,14 +125,9 @@ decodeGenArgs bs = case BS.uncons bs of
   Just (9, rest) -> case BS.unpack rest of
     [hi, lo] -> Just (GenSlhDsa (fromIntegral hi * 256 + fromIntegral lo))
     _ -> Nothing
-  Just (10, rest)
-    | BS.length rest >= 4 ->
-        let (bLen, der) = BS.splitAt 4 rest
-            n = fromInteger (foldBE bLen)
-        in if BS.length der == n && n > 0
-          then Just (GenDhKeypair der)
-          else Nothing
-    | otherwise -> Nothing
+  Just (10, rest) -> case takeU32be rest of
+    Just (n, der) | BS.length der == n && n > 0 -> Just (GenDhKeypair der)
+    _ -> Nothing
   Just (11, rest) -> case BS.unpack rest of
     [n] -> Just (GenParityBytes (fromIntegral n))
     _ -> Nothing
@@ -165,14 +155,9 @@ encodeWrapParams iv aad = u32be (BS.length iv) <> iv <> aad
 -- | Parse framed authenticated-wrap parameters. A short prefix or
 -- an overrun length fails.
 decodeWrapParams :: ByteString -> Maybe (ByteString, ByteString)
-decodeWrapParams bs
-  | BS.length bs < 4 = Nothing
-  | otherwise =
-      let (bLen, rest) = BS.splitAt 4 bs
-          n = fromInteger (foldBE bLen)
-      in if BS.length rest < n
-        then Nothing
-        else Just (BS.splitAt n rest)
+decodeWrapParams bs = case takeU32be bs of
+  Just (n, rest) | BS.length rest >= n -> Just (BS.splitAt n rest)
+  _ -> Nothing
 
 -- | Frame a keygen answer: @privLen:u32be priv pub?@. A single key
 -- carries no public half; a pair always carries both.
@@ -182,15 +167,11 @@ encodeKeyPair priv mPub = u32be (BS.length priv) <> priv <> maybe BS.empty id mP
 -- | Parse a framed keygen answer. A short length prefix, a length
 -- overrun, or a length that lies all fail.
 decodeKeyPair :: ByteString -> Maybe (ByteString, Maybe ByteString)
-decodeKeyPair bs
-  | BS.length bs < 4 = Nothing
-  | otherwise =
-      let (bLen, rest) = BS.splitAt 4 bs
-          n = fromInteger (foldBE bLen)
-      in if BS.length rest < n
-        then Nothing
-        else let (priv, pub) = BS.splitAt n rest
-             in Just (priv, if BS.null pub then Nothing else Just pub)
+decodeKeyPair bs = case takeU32be bs of
+  Just (n, rest) | BS.length rest >= n ->
+    let (priv, pub) = BS.splitAt n rest
+    in Just (priv, if BS.null pub then Nothing else Just pub)
+  _ -> Nothing
 
 -- Integer framing lives in Haskoki.Bytes (u16be/u32be/u64be/foldBE).
 
