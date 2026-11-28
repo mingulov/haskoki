@@ -64,7 +64,7 @@ import System.Directory
   , removeFile
   )
 import System.Environment (lookupEnv)
-import System.IO (IOMode (..), hClose, hFileSize, openFile, withFile)
+import System.IO (IOMode (..), hFileSize, withFile)
 import System.IO.Error (isEOFError)
 import System.Posix.Files (FileStatus, createLink, createNamedPipe, createSymbolicLink, deviceID, fileID, getFileStatus, readSymbolicLink, setFileMode)
 import qualified System.Posix.Directory.ByteString as BDir

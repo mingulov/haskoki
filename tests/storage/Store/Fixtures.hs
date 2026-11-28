@@ -39,7 +39,7 @@ module Store.Fixtures
 import Control.Concurrent (ThreadId, forkIO, killThread, myThreadId, threadDelay, withMVar)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar)
 import Control.Exception (AsyncException (ThreadKilled, UserInterrupt), SomeException, bracket, fromException, mask_, onException, throwIO, try)
-import Control.Monad (forM, forM_, unless, when)
+import Control.Monad (forM, forM_, unless)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
