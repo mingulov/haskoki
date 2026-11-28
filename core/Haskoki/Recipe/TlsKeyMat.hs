@@ -40,7 +40,7 @@ import qualified Data.ByteString as BS
 import Data.Word (Word64, Word8)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
-import Haskoki.Bytes (u16be)
+import Haskoki.Bytes (takeU16be, u16be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -103,12 +103,6 @@ tlsKeyMatRecipeFor mid =
     (r : _) -> Just r
     [] -> Nothing
 
-decodeU16 :: ByteString -> Maybe (Int, ByteString)
-decodeU16 bs
-  | BS.length bs < 2 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 2 bs
-      in Just (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 w, rest)
 
 -- | Encode the canonical frame: @prf:u8 mac:u16be key:u16be
 -- iv:u16be crLen:u16be cr srLen:u16be sr@.
@@ -125,13 +119,13 @@ decodeTlsKeyMatParams :: ByteString -> Maybe (Word8, Int, Int, Int, ByteString, 
 decodeTlsKeyMatParams bs = case BS.uncons bs of
   Nothing -> Nothing
   Just (prf, r0) -> do
-    (mac, r1) <- decodeU16 r0
-    (key, r2) <- decodeU16 r1
-    (iv, r3) <- decodeU16 r2
-    (crLen, r4) <- decodeU16 r3
+    (mac, r1) <- takeU16be r0
+    (key, r2) <- takeU16be r1
+    (iv, r3) <- takeU16be r2
+    (crLen, r4) <- takeU16be r3
     let (cr, r5) = BS.splitAt crLen r4
     if BS.length cr /= crLen then Nothing else do
-      (srLen, r6) <- decodeU16 r5
+      (srLen, r6) <- takeU16be r5
       let (sr, rest) = BS.splitAt srLen r6
       if BS.length sr /= srLen || not (BS.null rest) then Nothing
         else if BS.length cr + BS.length sr > maxTlsKeyMatMaterial then Nothing

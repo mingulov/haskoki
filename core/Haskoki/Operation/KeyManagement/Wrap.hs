@@ -17,6 +17,7 @@ module Haskoki.Operation.KeyManagement.Wrap
   , planRsaUnwrapKey
   , planAesKwWrapKey
   , kwBlobLen
+  , answerWrapLength
   , planAesUnwrapKey
   , planAesKwUnwrapKey
   , kwBlobFramed
@@ -276,29 +277,7 @@ planRsaWrapKey model st mech params wrapH targetH intent =
             | BS.length mat > k - over -> KeyDenied (KeyDeny CKR_DATA_LEN_RANGE
                 "wrap payload escapes the RSA input bound")
             | otherwise ->
-                let blobLen = k
-                    lenOut = NativeOutput (RegionBytes "wrapped" intent)
-                      (encodeValue (ValULong (fromIntegral blobLen)))
-                in case intent of
-                  IntentNull -> KeyImmediate (Immediate PreparedCommit
-                    { pcCode = CKR_OK
-                    , pcDelta = StateDelta []
-                    , pcPersist = []
-                    , pcOutputs = [lenOut]
-                    , pcReleases = []
-                    , pcReasons = ["wrap length query"]
-                    })
-                  IntentBuffer cap
-                    | cap < fromIntegral blobLen -> KeyImmediate (Reject Rejection
-                        { rejCode = CKR_BUFFER_TOO_SMALL
-                        , rejOutputs = [lenOut]
-                        , rejDelta = StateDelta []
-                        , rejReleases = []
-                        , rejReasons = ["short buffer"]
-                        , rejCause = Nothing
-                        })
-                    | otherwise -> KeyEffect (PwBlobOut "wrapped")
-                        (FxWrap mech (Just wrapOid) params mat)
+                answerWrapLength k intent (FxWrap mech (Just wrapOid) params mat)
 
 -- | Plan one AES-CBC wrap: the wrapping key needs the wrap mark,
 -- the target must be extractable. Length queries and short
@@ -320,29 +299,7 @@ planAesWrapKey model st mech iv wrapH targetH intent
           Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
             "wrap payload escapes the PKCS#7 range")
           Just padded ->
-            let blobLen = BS.length padded
-                lenOut = NativeOutput (RegionBytes "wrapped" intent)
-                  (encodeValue (ValULong (fromIntegral blobLen)))
-            in case intent of
-              IntentNull -> KeyImmediate (Immediate PreparedCommit
-                { pcCode = CKR_OK
-                , pcDelta = StateDelta []
-                , pcPersist = []
-                , pcOutputs = [lenOut]
-                , pcReleases = []
-                , pcReasons = ["wrap length query"]
-                })
-              IntentBuffer cap
-                | cap < fromIntegral blobLen -> KeyImmediate (Reject Rejection
-                    { rejCode = CKR_BUFFER_TOO_SMALL
-                    , rejOutputs = [lenOut]
-                    , rejDelta = StateDelta []
-                    , rejReleases = []
-                    , rejReasons = ["short buffer"]
-                    , rejCause = Nothing
-                    })
-                | otherwise -> KeyEffect (PwBlobOut "wrapped")
-                    (FxWrap mech (Just wrapOid) iv padded)
+            answerWrapLength (BS.length padded) intent (FxWrap mech (Just wrapOid) iv padded)
 
 -- | Plan one RSA unwrap: the private wrapping key needs the
 -- unwrap mark, the blob must be exactly modulus-wide, and the
@@ -420,28 +377,34 @@ planAesKwWrapKey model st mech params wrapH targetH intent
           Nothing -> KeyDenied (KeyDeny CKR_DATA_LEN_RANGE
             "wrap payload escapes the key-wrap length rules")
           Just blobLen ->
-            let lenOut = NativeOutput (RegionBytes "wrapped" intent)
-                  (encodeValue (ValULong (fromIntegral blobLen)))
-            in case intent of
-              IntentNull -> KeyImmediate (Immediate PreparedCommit
-                { pcCode = CKR_OK
-                , pcDelta = StateDelta []
-                , pcPersist = []
-                , pcOutputs = [lenOut]
-                , pcReleases = []
-                , pcReasons = ["wrap length query"]
-                })
-              IntentBuffer cap
-                | cap < fromIntegral blobLen -> KeyImmediate (Reject Rejection
-                    { rejCode = CKR_BUFFER_TOO_SMALL
-                    , rejOutputs = [lenOut]
-                    , rejDelta = StateDelta []
-                    , rejReleases = []
-                    , rejReasons = ["short buffer"]
-                    , rejCause = Nothing
-                    })
-                | otherwise -> KeyEffect (PwBlobOut "wrapped")
-                    (FxWrap mech (Just wrapOid) params mat)
+            answerWrapLength blobLen intent (FxWrap mech (Just wrapOid) params mat)
+
+-- | Answer a wrap length query: size-null reports the blob length,
+-- a short buffer reports it with 'CKR_BUFFER_TOO_SMALL', otherwise
+-- the wrap effect runs.
+answerWrapLength :: Int -> OutputIntent -> CryptoEffect -> KeyPlan
+answerWrapLength blobLen intent fx =
+  let lenOut = NativeOutput (RegionBytes "wrapped" intent)
+        (encodeValue (ValULong (fromIntegral blobLen)))
+  in case intent of
+    IntentNull -> KeyImmediate (Immediate PreparedCommit
+      { pcCode = CKR_OK
+      , pcDelta = StateDelta []
+      , pcPersist = []
+      , pcOutputs = [lenOut]
+      , pcReleases = []
+      , pcReasons = ["wrap length query"]
+      })
+    IntentBuffer cap
+      | cap < fromIntegral blobLen -> KeyImmediate (Reject Rejection
+          { rejCode = CKR_BUFFER_TOO_SMALL
+          , rejOutputs = [lenOut]
+          , rejDelta = StateDelta []
+          , rejReleases = []
+          , rejReasons = ["short buffer"]
+          , rejCause = Nothing
+          })
+      | otherwise -> KeyEffect (PwBlobOut "wrapped") fx
 
 -- | Wrapped-blob length for a payload length, or 'Nothing' when
 -- the payload violates the row's floor (KW: multiple-of-8 >= 16;

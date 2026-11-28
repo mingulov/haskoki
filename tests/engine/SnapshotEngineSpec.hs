@@ -9,10 +9,10 @@ carry no resource-id encoding.
 module SnapshotEngineSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Bits (shiftR)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import Haskoki.Bytes (u32be, u64be)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , CryptoBackend (..)
@@ -61,25 +61,7 @@ expectOk label r = case r of
   EngineOk a -> pure a
   EngineFail err -> assertFailure (label ++ ": expected EngineOk, got " ++ show err)
 
-word32BE :: Int -> BS.ByteString
-word32BE n = BS.pack
-  [ fromIntegral (n `shiftR` 24)
-  , fromIntegral (n `shiftR` 16)
-  , fromIntegral (n `shiftR` 8)
-  , fromIntegral n
-  ]
 
-word64BE :: Int -> BS.ByteString
-word64BE n = BS.pack
-  [ fromIntegral (n `shiftR` 56)
-  , fromIntegral (n `shiftR` 48)
-  , fromIntegral (n `shiftR` 40)
-  , fromIntegral (n `shiftR` 32)
-  , fromIntegral (n `shiftR` 24)
-  , fromIntegral (n `shiftR` 16)
-  , fromIntegral (n `shiftR` 8)
-  , fromIntegral n
-  ]
 
 caseSynthSaveable :: IO ()
 caseSynthSaveable = withSynth "21" $ \env -> do
@@ -119,9 +101,9 @@ caseNoRidBytes = withSynth "21" $ \env -> do
   -- Structural proof: the context is exactly version + alg + length +
   -- accumulation — no field where an id could hide.
   assertEqual "digest context layout"
-    (BS.singleton 0x02 <> BS.singleton 0x01 <> word32BE 8 <> "abcdefgh") ctx
-  assertBool "no BE32 resource id" (not (word32BE n `BS.isInfixOf` ctx))
-  assertBool "no BE64 resource id" (not (word64BE n `BS.isInfixOf` ctx))
+    (BS.singleton 0x02 <> BS.singleton 0x01 <> u32be 8 <> "abcdefgh") ctx
+  assertBool "no BE32 resource id" (not (u32be n `BS.isInfixOf` ctx))
+  assertBool "no BE64 resource id" (not (u64be n `BS.isInfixOf` ctx))
   -- Key contexts likewise: version + kind + length + material, exactly.
   let mat = "keymaterial-32-bytes-long!!!!!!"
   pref <- expectOk "import key" =<< importKey env (KeyBytes mat)
@@ -130,11 +112,11 @@ caseNoRidBytes = withSynth "21" $ \env -> do
     Left err -> assertFailure ("key snapshot failed: " ++ err) >> undefined
     Right b -> pure b
   assertEqual "key context layout"
-    (BS.singleton 0x01 <> BS.singleton 0x01 <> word32BE (BS.length mat)
+    (BS.singleton 0x01 <> BS.singleton 0x01 <> u32be (BS.length mat)
       <> mat) kctx
   let kn = fromIntegral (unEngineResourceId (keyRefId pref)) :: Int
-  assertBool "no BE32 key id" (not (word32BE kn `BS.isInfixOf` kctx))
-  assertBool "no BE64 key id" (not (word64BE kn `BS.isInfixOf` kctx))
+  assertBool "no BE32 key id" (not (u32be kn `BS.isInfixOf` kctx))
+  assertBool "no BE64 key id" (not (u64be kn `BS.isInfixOf` kctx))
 
 caseSynthKeySaveable :: IO ()
 caseSynthKeySaveable = withSynth "21" $ \env -> do

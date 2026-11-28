@@ -23,7 +23,6 @@ module Haskoki.Engine.Driver.Kdf
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
-import Data.Bits ((.&.), shiftR)
 import Data.Maybe (isJust, isNothing)
 import qualified Data.Text as T
 import Data.Word (Word8)
@@ -39,6 +38,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
+import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
 import Haskoki.Engine.Driver.Common (rsaDigest, xorB)
 import Haskoki.Engine.Driver.Result (toCryptoError)
@@ -235,7 +235,7 @@ pbkdf2 env prf iters salt pwd outLen = case digestOutLen prf of
         EngineFail err -> pure (EngineFail err)
         EngineOk t -> go (k - 1) (i + 1) (t : acc)
     fBlock i = do
-      u1 <- prfOf (salt <> word32BE i)
+      u1 <- prfOf (salt <> u32be i)
       case u1 of
         EngineFail err -> pure (EngineFail err)
         EngineOk u -> mix (iters - 1) u u
@@ -298,11 +298,3 @@ hkdfExtractExpand env spec hashLen ikm salt info outLen = do
     EngineFail err -> pure (EngineFail err)
     EngineOk prk -> hkdfExpand env spec (KeyBytes prk) info outLen
 
--- | Four-byte big-endian word (PBKDF2 block index).
-word32BE :: Int -> ByteString
-word32BE n = BS.pack
-  [ fromIntegral ((n `shiftR` 24) .&. 0xff)
-  , fromIntegral ((n `shiftR` 16) .&. 0xff)
-  , fromIntegral ((n `shiftR` 8) .&. 0xff)
-  , fromIntegral (n .&. 0xff)
-  ]

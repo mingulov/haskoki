@@ -27,7 +27,7 @@ import Test.Tasty.QuickCheck
   )
 
 import Gen (lcgBytes, lcgNext, permitOps, propWith, qcBytes)
-import Haskoki.Bytes (foldBE, u16be, u32be, u64be)
+import Haskoki.Bytes (foldBE, takeU16be, u16be, u32be, u64be)
 import Haskoki.FFI.Decode (maxInputBytes)
 import Haskoki.Operation.Codec
   ( decodeInitInput
@@ -408,6 +408,15 @@ oracleU64ListComp :: Int -> ByteString
 oracleU64ListComp n =
   BS.pack [fromIntegral (n `shiftR` s) .&. 0xff | s <- [56, 48 .. 0]]
 
+-- | Deleted Int shift/mask u32 form (Driver/Kdf word32BE).
+oracleU32IntShift :: Int -> ByteString
+oracleU32IntShift n = BS.pack
+  [ fromIntegral ((n `shiftR` 24) .&. 0xff)
+  , fromIntegral ((n `shiftR` 16) .&. 0xff)
+  , fromIntegral ((n `shiftR` 8) .&. 0xff)
+  , fromIntegral (n .&. 0xff)
+  ]
+
 -- | Deleted Otp shiftL Integer fold.
 oracleFoldShift :: ByteString -> Integer
 oracleFoldShift = BS.foldl' (\a b -> a `shiftL` 8 + fromIntegral b) 0
@@ -482,10 +491,14 @@ caseFrameEdges = do
       (oracleU16 (fromIntegral n)) (u16be n)
     assertEqual ("u16nomod edge " ++ show n)
       (oracleU16NoMod n) (u16be n)
+    assertEqual ("takeU16be roundtrip " ++ show n)
+      (Just (n `mod` 65536, BS.empty)) (takeU16be (u16be n))
     assertEqual ("u32be edge " ++ show n)
       (oracleU32 (fromIntegral n)) (u32be n)
     assertEqual ("u32nomod edge " ++ show n)
       (oracleU32NoMod n) (u32be n)
+    assertEqual ("u32intshift edge " ++ show n)
+      (oracleU32IntShift n) (u32be n)
     assertEqual ("u64be edge " ++ show n)
       (oracleU64 (fromIntegral n)) (u64be n)
     assertEqual ("u64listcomp edge " ++ show n)

@@ -40,6 +40,7 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8, Word64)
 
+import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   )
@@ -133,12 +134,7 @@ word64LE w = BS.pack [byte s | s <- [0, 8 .. 56]]
   where byte s = fromIntegral (w `shiftR` s)
 
 word32BE :: Int -> ByteString
-word32BE n = BS.pack
-  [ fromIntegral (n `shiftR` 24)
-  , fromIntegral (n `shiftR` 16)
-  , fromIntegral (n `shiftR` 8)
-  , fromIntegral n
-  ]
+word32BE = u32be
 
 getWord32BE :: ByteString -> Int
 getWord32BE = BS.foldl' (\a b -> a * 256 + fromIntegral b) 0

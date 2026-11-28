@@ -534,18 +534,15 @@ caseInitAllowedMechanisms = withSynth $ \answer -> do
   assertEqual "unlisted key inits" CKR_OK (ioCode okFree)
   where
     unMech (MechanismId w) = w
-    le64 :: Word64 -> ByteString
-    le64 w = BS.pack
-      [ fromIntegral ((w `shiftR` s) .&. 0xFF) | s <- [0, 8 .. 56] ]
+
+le64 :: Word64 -> ByteString
+le64 w = BS.pack
+  [ fromIntegral ((w `shiftR` s) .&. 0xFF) | s <- [0, 8 .. 56] ]
 
 -- | The stored form of a @CKA_ALLOWED_MECHANISMS@ list: packed
 -- little-endian mechanism ids.
 allowedList :: [MechanismId] -> AttributeValue
 allowedList mechs = ValBytes (BS.concat (map (le64 . unMechanismId) mechs))
-  where
-    le64 :: Word64 -> ByteString
-    le64 w = BS.pack
-      [ fromIntegral ((w `shiftR` s) .&. 0xFF) | s <- [0, 8 .. 56] ]
 
 -- | The derive base and the concat-key aux refuse a mechanism
 -- outside their allowed list; a listed mechanism still derives.

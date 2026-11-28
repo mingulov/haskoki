@@ -65,7 +65,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
-import Haskoki.Bytes (u16be, u64be)
+import Haskoki.Bytes (takeU16be, u16be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -171,12 +171,6 @@ maxPbeIters = 10000000
 maxPbeMaterial :: Int
 maxPbeMaterial = 65536
 
-decodeU16 :: ByteString -> Maybe (Int, ByteString)
-decodeU16 bs
-  | BS.length bs < 2 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 2 bs
-      in Just (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 w, rest)
 
 decodeU64 :: ByteString -> Maybe (Word64, ByteString)
 decodeU64 bs
@@ -198,10 +192,10 @@ encodePbeParams iters pw salt =
 decodePbeParams :: ByteString -> Maybe (Word64, ByteString, ByteString)
 decodePbeParams bs = do
   (iters, r0) <- decodeU64 bs
-  (pwLen, r1) <- decodeU16 r0
+  (pwLen, r1) <- takeU16be r0
   let (pw, r2) = BS.splitAt pwLen r1
   if BS.length pw /= pwLen then Nothing else do
-    (saltLen, r3) <- decodeU16 r2
+    (saltLen, r3) <- takeU16be r2
     let (salt, rest) = BS.splitAt saltLen r3
     if BS.length salt /= saltLen || not (BS.null rest) then Nothing
       else Just (iters, pw, salt)
