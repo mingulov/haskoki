@@ -14,9 +14,9 @@ Shipped 2026-11-28.
   together), FfiAsyncSpec 4063 → 151 (6 case/fixture children; both
   inOrderTestGroups and the warmup stay in the shell).
 - DRY: one `Haskoki.Bytes` home for u16be/u32be/u64be + foldBE
-  (23 copies merged, every deleted form pinned by QuickCheck
-  equivalence properties plus edge vectors); toKeyPair reuses
-  keyBytesOf with explicit arms.
+  (every per-module copy merged, each deleted form pinned by
+  QuickCheck equivalence properties plus edge vectors); toKeyPair
+  reuses keyBytesOf with explicit arms.
 - Deferred OpenSSL const colocation: 276 single-user fixture
   consts move from OpenSSL/Fixtures into Cipher/Agreement/Ecdsa;
   AcqCounts counting moves to shared tests/support.

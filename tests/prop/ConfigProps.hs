@@ -96,6 +96,7 @@ pParseTotal = forAll genDoc $ \doc -> ioProperty $ do
 pParseDeterministic :: Property
 pParseDeterministic = forAll genDoc $ \doc ->
   parseConfig doc == parseConfig (reverse (reverse doc))
+{-# ANN pParseDeterministic "HLint: ignore Redundant reverse" #-}
 
 -- | Any well-formed assignment outside the catalog refuses with
 -- CfgUnknownKey (the documented unknown-key contract).

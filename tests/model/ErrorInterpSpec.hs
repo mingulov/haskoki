@@ -9,6 +9,7 @@ are denial-leg identity by review).
 -}
 module ErrorInterpSpec (spec) where
 
+import Control.Exception (evaluate)
 import Data.List (isInfixOf)
 import System.Directory (doesFileExist, getCurrentDirectory)
 import System.Environment (getExecutablePath)
@@ -322,8 +323,13 @@ caseFunnel = do
         , "src/Haskoki/Runtime/Async/Sim.hs"
         , "src/Haskoki/Runtime/Async/Table.hs"
         ]
-  routedBodies <- mapM (readFile . (root </>)) routed
-  unroutedBodies <- mapM (readFile . (root </>)) unrouted
+  -- Strict reads (see SlotInsertSpec): never hold the whole slurp open.
+  let readStrict fp = do
+        body <- readFile fp
+        _ <- evaluate (length body)
+        pure body
+  routedBodies <- mapM (readStrict . (root </>)) routed
+  unroutedBodies <- mapM (readStrict . (root </>)) unrouted
   mapM_ (\(path, body) ->
     if "cryptoCode" `isInfixOf` body
       then assertFailure ("bypass of interpretError in " ++ path)

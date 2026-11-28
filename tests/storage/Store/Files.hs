@@ -87,7 +87,9 @@ testHeldFdsCloexec = do
             tgt <- readSymbolicLink ("/proc/self/fd" </> n) `catchIOError` \_ -> pure ""
             pure [(n, tgt) | tgt == path || tgt == path ++ ".lock"]) fds
           flagsOf <- mapM (\(n, tgt) -> do
-            info <- readFile ("/proc/self/fdinfo" </> n)
+            -- Strict read (see SlotInsertSpec): never hold the slurp open.
+            info0 <- readFile ("/proc/self/fdinfo" </> n)
+            info <- evaluate (length info0) >> pure info0
             let fl = [w | l <- lines info, ("flags:" : w : _) <- [words l]]
             case fl of
               [w] -> pure (n, tgt, read ("0o" ++ w) :: Int)
@@ -123,9 +125,14 @@ testOpenFdSourceGate = do
       preflight = root </> "src/Haskoki/Runtime/Storage/Preflight.hs"
   modFiles <- sourceFilesUnder [backendDir]
   let fdFiles = (root </> "src/Haskoki/Runtime/Storage/SQLite.hs") : modFiles
-  bodies <- mapM readFile fdFiles
-  pbody <- readFile preflight
-  obody <- readFile (backendDir </> "Ownership.hs")
+  -- Strict reads (see SlotInsertSpec): never hold the whole slurp open.
+  let readStrict fp = do
+        body <- readFile fp
+        _ <- evaluate (length body)
+        pure body
+  bodies <- mapM readStrict fdFiles
+  pbody <- readStrict preflight
+  obody <- readStrict (backendDir </> "Ownership.hs")
   files <- sourceFilesUnder [root </> "src", root </> "ffi"]
   let stripComment l = go l
         where go ('-' : '-' : _) = ""
