@@ -70,6 +70,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 
+import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -102,15 +103,10 @@ maxTlsKdfMaterial :: Int
 maxTlsKdfMaterial = 65536
 
 encodeWord64 :: Int -> ByteString
-encodeWord64 n =
-  BS.pack [ fromIntegral ((n `div` 2 ^ (8 * i)) `mod` 256) | i <- ([7, 6 .. 0] :: [Int]) ]
+encodeWord64 = u64be
 
 decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 bs
-  | BS.length bs < 8 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 8 bs
-      in Just (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 w, rest)
+decodeWord64 = takeU64be
 
 decodeSized :: ByteString -> Maybe (ByteString, ByteString)
 decodeSized bs = do

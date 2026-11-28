@@ -46,13 +46,12 @@ module Haskoki.Recipe.Ike
   , maxIkeMaterial
   ) where
 
-import Data.Bits (shiftL)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64, Word8)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
-import Haskoki.Bytes (u64be)
+import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -90,10 +89,7 @@ maxIkeMaterial :: Int
 maxIkeMaterial = 65536
 
 decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 bs = do
-  (h, r) <- Just (BS.splitAt 8 bs)
-  if BS.length h /= 8 then Nothing
-    else Just (BS.foldl' (\a b -> a `shiftL` 8 + fromIntegral b) 0 h, r)
+decodeWord64 = takeU64be
 
 decodeSized :: ByteString -> Maybe (ByteString, ByteString)
 decodeSized bs = do
