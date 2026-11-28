@@ -136,7 +136,7 @@ caseAliases = do
   let d2 = (mkTestDesc (MechanismId 0x251) "CKM_OTHER" (Just testCodec) [testRoute OpDigest])
         { descAliases = ["CKM_SHA256_ALIAS"] }
   case registerDescriptor reg d2 of
-    Left (AliasConflict _ _ _) -> pure ()
+    Left (AliasConflict {}) -> pure ()
     other -> assertFailure ("alias conflict must reject, got: " ++ show other)
   -- Catalog membership requires inventory presence.
   case setCatalog reg [MechanismId 0x999] of
@@ -582,7 +582,7 @@ casePromoteReject = do
     other -> assertFailure ("behavior promote must reject, got: " ++ show other)
   -- Canonical rename.
   case promoteInventory reg (d { descCanonical = "CKM_RENAMED" }) of
-    Left (PromoteMismatch _ _ _) -> pure ()
+    Left (PromoteMismatch {}) -> pure ()
     other -> assertFailure ("renamed promote must reject, got: " ++ show other)
   -- Missing codec / policy still rejected on the promote path.
   case promoteInventory reg (d { descCodec = Nothing }) of

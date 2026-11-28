@@ -299,7 +299,7 @@ unwrapEcPoint :: Int -> ByteString -> Maybe ByteString
 unwrapEcPoint coordLen bs = case BS.uncons bs of
   Just (0x04, rest) -> do
     (n, body) <- splitLen rest
-    point <- pure (BS.take n body)
+    let point = (BS.take n body)
     if BS.length body == n
        && BS.length point == 2 * coordLen + 1
        && BS.index point 0 == 0x04

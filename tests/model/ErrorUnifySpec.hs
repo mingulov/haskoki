@@ -95,7 +95,7 @@ cryptoTag err = case err of
   CryptoAuthFailed _ -> "CryptoAuthFailed"
   CryptoSigLenRange _ -> "CryptoSigLenRange"
   CryptoInvalidState _ _ -> "CryptoInvalidState"
-  CryptoNative _ _ _ -> "CryptoNative"
+  CryptoNative {} -> "CryptoNative"
   CryptoResourceGone _ _ -> "CryptoResourceGone"
 
 caseCoreMap :: IO ()

@@ -58,7 +58,7 @@ attView :: Attachment -> AttachmentView
 attView (AttActive _ jid) = AvActive jid
 attView AttIdle = AvIdle
 attView (AttTerminal st) = AvTerminal st
-attView (AttClaim _ _ _ _) = AvIdle
+attView (AttClaim {}) = AvIdle
 
 -- | Inspect a persistent job's attachment on the store handle's
 -- shared authority ('Nothing' = never detached or touched through

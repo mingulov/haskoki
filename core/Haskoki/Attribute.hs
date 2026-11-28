@@ -178,8 +178,8 @@ getAttributes attrs wanted =
         | otherwise -> ResOk v
     overallCode :: [AttributeResult] -> ReturnCode
     overallCode rs
-      | any (== ResSensitive) rs = CKR_ATTRIBUTE_SENSITIVE
-      | any (== ResUnavailable) rs = CKR_ATTRIBUTE_TYPE_INVALID
+      | ResSensitive `elem` rs = CKR_ATTRIBUTE_SENSITIVE
+      | ResUnavailable `elem` rs = CKR_ATTRIBUTE_TYPE_INVALID
       | otherwise = CKR_OK
 
 -- | Attributes sealed by the payload rule (sensitive or

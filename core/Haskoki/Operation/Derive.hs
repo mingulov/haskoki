@@ -667,7 +667,7 @@ planDerive rules model st mech baseH blob
           -- inconsistent even at full width, before the ceiling
           -- comparison (a missing or malformed type refuses
           -- closed; the template check above leaves it present).
-          | Just _ <- mSealFloor, any (not . childTypeOk . fst) keyed ->
+          | Just _ <- mSealFloor, (not . all (childTypeOk . fst)) keyed ->
               KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
                 "sealed byte-op child key type is outside the allow-list")
           -- Ceiling before domain (recorded v0.4 ruling, the AC-16

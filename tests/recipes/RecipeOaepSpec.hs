@@ -90,9 +90,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (rsaOaepRecipeFor (MechanismId 0x4712))
   assertEqual "v1.5 has no OAEP recipe" Nothing
-    (rsaOaepRecipeFor (MechanismId (ckm_RSA_PKCS)))
+    (rsaOaepRecipeFor (MechanismId ckm_RSA_PKCS))
   assertEqual "PSS has no OAEP recipe" Nothing
-    (rsaOaepRecipeFor (MechanismId (ckm_RSA_PKCS_PSS)))
+    (rsaOaepRecipeFor (MechanismId ckm_RSA_PKCS_PSS))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -184,5 +184,5 @@ caseDriverMap = do
   assertEqual "driver rejects short" Nothing
     (rsaOaepParamsFor oaepMech (BS.replicate 15 0))
   assertEqual "non-oaep uncovered" Nothing
-    (rsaOaepParamsFor (MechanismId (ckm_RSA_PKCS))
+    (rsaOaepParamsFor (MechanismId ckm_RSA_PKCS)
       (encodeOaepParams "SHA256" "SHA256" ""))

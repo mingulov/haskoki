@@ -188,7 +188,7 @@ callWorkAdmissible sid (WorkCall w) =
   case checkedCallWork sid (callWorkReservation w) (callWorkEffect w) of
     Right _ -> True
     Left _ -> False
-callWorkAdmissible _ (WorkKey _ _ _) = True
+callWorkAdmissible _ (WorkKey {}) = True
 
 -- | Submit-time outer-function coherence: the stored 'JobFunction'
 -- must serve the inner work's family - sign work under 'JobSign',
@@ -212,30 +212,30 @@ jobFunctionCoherent JobGenKey (WorkKey _ pw _) = case pw of
   PwGenerateKey _ -> True
   PwGenerateKeyIv _ _ -> True
   PwGeneratePair _ _ -> False
-  PwEncaps _ _ _ -> False
+  PwEncaps {} -> False
   PwDecaps _ -> False
   PwBlobOut _ -> False
   PwUnwrap _ -> False
   PwUnwrapRaw _ -> False
   PwUnwrapPad8 _ -> False
-  PwUnwrapTail _ _ _ -> False
+  PwUnwrapTail {} -> False
   PwDerive _ _ -> False
-  PwDeriveIv _ _ _ -> False
+  PwDeriveIv {} -> False
   PwDerivePub _ _ -> False
 jobFunctionCoherent JobGenKeyPair (WorkCall _) = False
 jobFunctionCoherent JobGenKeyPair (WorkKey _ pw _) = case pw of
   PwGenerateKey _ -> False
   PwGenerateKeyIv _ _ -> False
   PwGeneratePair _ _ -> True
-  PwEncaps _ _ _ -> False
+  PwEncaps {} -> False
   PwDecaps _ -> False
   PwBlobOut _ -> False
   PwUnwrap _ -> False
   PwUnwrapRaw _ -> False
   PwUnwrapPad8 _ -> False
-  PwUnwrapTail _ _ _ -> False
+  PwUnwrapTail {} -> False
   PwDerive _ _ -> False
-  PwDeriveIv _ _ _ -> False
+  PwDeriveIv {} -> False
   PwDerivePub _ _ -> False
 
 -- | Poll a job. A wrong-function poll is refused with the job

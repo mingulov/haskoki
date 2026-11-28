@@ -172,7 +172,7 @@ caseCauseCoherent = mapM_ check
           want = case err of
             CryptoFailed _ -> kept code
             CryptoInvalidState _ _ -> kept code
-            CryptoNative _ _ _ -> kept code
+            CryptoNative {} -> kept code
             _ -> Nothing
           kept c
             | c == CKR_GENERAL_ERROR = Just (CryptoCause fid err)

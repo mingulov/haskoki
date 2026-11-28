@@ -127,7 +127,7 @@ caseVersionsMatch = do
 caseCellsResolve :: IO ()
 caseCellsResolve = do
   doc <- readDoc
-  rows <- pure (tableRows doc)
+  let rows = (tableRows doc)
   assertBool "matrix table is non-empty" (not (null rows))
   mapM_ check rows
   where
@@ -139,7 +139,7 @@ caseMatrixTotal :: IO ()
 caseMatrixTotal = do
   doc <- readDoc
   binary <- cabalVersion
-  rows <- pure (tableRows doc)
+  let rows = (tableRows doc)
   let ifaces = cfgInterfaces defaultConfig
       want =
         [ [binary, s, c, i]

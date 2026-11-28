@@ -138,13 +138,13 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (ecdhRecipeFor (MechanismId 0x4712))
   assertEqual "ECDSA has no ECDH recipe" Nothing
-    (ecdhRecipeFor (MechanismId (ckm_ECDSA_SHA256)))
+    (ecdhRecipeFor (MechanismId ckm_ECDSA_SHA256))
   assertEqual "ECMQV has no ECDH recipe" Nothing
-    (ecdhRecipeFor (MechanismId (ckm_ECMQV_DERIVE)))
+    (ecdhRecipeFor (MechanismId ckm_ECMQV_DERIVE))
   assertEqual "ECDH+AES-KW has no ECDH recipe" Nothing
-    (ecdhRecipeFor (MechanismId (ckm_ECDH_AES_KEY_WRAP)))
+    (ecdhRecipeFor (MechanismId ckm_ECDH_AES_KEY_WRAP))
   assertEqual "HKDF has no ECDH recipe" Nothing
-    (ecdhRecipeFor (MechanismId (ckm_HKDF_DERIVE)))
+    (ecdhRecipeFor (MechanismId ckm_HKDF_DERIVE))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -314,8 +314,8 @@ derivedTmplNoLen =
   ]
 
 ecdhMech, ecdhCofMech :: MechanismId
-ecdhMech = MechanismId (ckm_ECDH1_DERIVE)
-ecdhCofMech = MechanismId (ckm_ECDH1_COFACTOR_DERIVE)
+ecdhMech = MechanismId ckm_ECDH1_DERIVE
+ecdhCofMech = MechanismId ckm_ECDH1_COFACTOR_DERIVE
 
 expectDeny :: String -> ReturnCode -> KeyPlan -> IO ()
 expectDeny label code plan = case plan of
@@ -374,7 +374,7 @@ casePlan = do
   expectDeny "unknown handle" CKR_KEY_HANDLE_INVALID
     (planDerive defaultRules m testSession ecdhMech (ExternalHandle 999) (blob p256Pub [derivedTmpl 32]))
   -- HKDF still plans (ECDH extension changes nothing there).
-  case planDerive defaultRules m testSession (MechanismId (ckm_HKDF_DERIVE))
+  case planDerive defaultRules m testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [derivedTmpl 32]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("hkdf must still plan, got " ++ show other)
@@ -401,7 +401,7 @@ casePlan = do
   -- length, so they keep INCOMPLETE without one. HKDF instead
   -- defaults to the hash length: the mechanism doc says VALUE_LEN
   -- "should be set" (non-mandatory), and callers omit it.
-  case planDerive defaultRules m testSession (MechanismId (ckm_HKDF_DERIVE))
+  case planDerive defaultRules m testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "hkdf default total" 32 total
@@ -410,7 +410,7 @@ casePlan = do
         (Map.lookup AttrValueLen (poAttrs po))
     other -> assertFailure ("hkdf must default the length, got " ++ show other)
   -- The default follows the PRF hash length, not SHA-256.
-  case planDerive defaultRules m testSession (MechanismId (ckm_HKDF_DERIVE))
+  case planDerive defaultRules m testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 6 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "hkdf512 default total" 64 total
@@ -420,7 +420,7 @@ casePlan = do
     other -> assertFailure ("hkdf512 must default the length, got " ++ show other)
   let gm = mkBaseModel ckkGenericSecret (BS.replicate 32 0x11) True
   expectDeny "sha-kdf generic needs length" CKR_TEMPLATE_INCOMPLETE
-    (planDerive defaultRules gm testSession (MechanismId (ckm_SHA256_KEY_DERIVATION))
+    (planDerive defaultRules gm testSession (MechanismId ckm_SHA256_KEY_DERIVATION)
       baseHandle (encodeDeriveParams BS.empty [derivedTmplNoLen]))
 
 caseWidthMontgomery :: IO ()
@@ -506,4 +506,4 @@ caseDriverMap = do
   assertEqual "truncated refused" Nothing
     (ecdhParamsFor ecdhMech (BS.take 20 good))
   assertEqual "non-ECDH uncovered" Nothing
-    (ecdhParamsFor (MechanismId (ckm_HKDF_DERIVE)) good)
+    (ecdhParamsFor (MechanismId ckm_HKDF_DERIVE) good)

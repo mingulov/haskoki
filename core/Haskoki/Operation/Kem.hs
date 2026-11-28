@@ -102,11 +102,11 @@ kemAlgFromName bs = case BC8.unpack bs of
 
 -- | @CKM_ML_KEM@ (generated id, resolved by name).
 mlKemMech :: MechanismId
-mlKemMech = MechanismId (ckm_ML_KEM)
+mlKemMech = MechanismId ckm_ML_KEM
 
 -- | @CKM_ML_KEM_KEY_PAIR_GEN@ (generated id, resolved by name).
 mlKemKeyPairGenMech :: MechanismId
-mlKemKeyPairGenMech = MechanismId (ckm_ML_KEM_KEY_PAIR_GEN)
+mlKemKeyPairGenMech = MechanismId ckm_ML_KEM_KEY_PAIR_GEN
 
 -- | The KEM set for a key handle: the object's parameter tag
 -- (512\/768\/1024). Unknown handles and untagged keys default

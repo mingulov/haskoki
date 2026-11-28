@@ -1519,7 +1519,7 @@ normalizeTls12KeyMatParams :: Ptr Word8 -> Word64 -> IO (Maybe (ByteString, KeyM
 normalizeTls12KeyMatParams pParams paramsLen
   | paramsLen /= fromIntegral tls12KeyMatNativeSize = pure Nothing
   | otherwise = do
-      CULong prf <- peekByteOff pParams (tlsKeyMatNativeSize)
+      CULong prf <- peekByteOff pParams tlsKeyMatNativeSize
       normalizeKeyMatCommon pParams
         (\m k i e cr sr -> tls12KeyMatStructToCanonical m k i e prf cr sr) False
 
@@ -1532,7 +1532,7 @@ normalizeTls12KeySafeParams :: Ptr Word8 -> Word64 -> IO (Maybe (ByteString, Key
 normalizeTls12KeySafeParams pParams paramsLen
   | paramsLen /= fromIntegral tls12KeyMatNativeSize = pure Nothing
   | otherwise = do
-      CULong prf <- peekByteOff pParams (tlsKeyMatNativeSize)
+      CULong prf <- peekByteOff pParams tlsKeyMatNativeSize
       normalizeKeyMatCommon pParams
         (\m k i e cr sr -> tls12KeyMatStructToCanonical m k i e prf cr sr) True
 

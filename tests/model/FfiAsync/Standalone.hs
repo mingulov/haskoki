@@ -208,7 +208,7 @@ caseSqliteBoxKilledAfterTokenSetup = withPrivateDir $ \dir -> do
   (counting, readCounts) <- countingAcquisition
   (acq, opened) <- trackOpened counting
   (do withCString path $ \cPath ->
-        killVictimAt (parkAt AfterTokenSetup) acq (\a -> openStoreBoxWith a cPath)
+        killVictimAt (parkAt AfterTokenSetup) acq (`openStoreBoxWith` cPath)
       c <- readCounts
       r <- openSQLiteStore path
       (refused, why) <- case r of

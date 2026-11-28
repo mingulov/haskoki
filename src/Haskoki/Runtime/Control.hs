@@ -988,11 +988,11 @@ base64DecodedLength s
   where
     (core, pad) = span (/= '=') s
     isB64 c = ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
-      || ('0' <= c && c <= '9') || c == '+' || c == '/'
+      || (isDigit c) || c == '+' || c == '/'
     sextet c
       | 'A' <= c && c <= 'Z' = fromEnum c - fromEnum 'A'
       | 'a' <= c && c <= 'z' = fromEnum c - fromEnum 'a' + 26
-      | '0' <= c && c <= '9' = fromEnum c - fromEnum '0' + 52
+      | isDigit c = fromEnum c - fromEnum '0' + 52
       | c == '+' = 62
       | otherwise = 63
     -- One pad: the last sextet carries 4 data bits, so its low 2

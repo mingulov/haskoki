@@ -203,11 +203,11 @@ import Haskoki.Types
 
 spec :: MVar () -> TestTree
 spec envLock = testGroup "Async engine"
-  [ testCase "planned digest completes shaped with KAT bytes" (counted "m3-async-engine" "planned-digest-completes-shaped-with-kat-bytes" (caseDigestShaped))
-  , testCase "driven kept failure emits one cause row" (counted "m3-async-engine" "driven-kept-failure-emits-one-cause-row" (caseDriveEmitsKeptCauseOnce))
-  , testCase "hmac sign completes with RFC 4231 bytes" (counted "m3-async-engine" "hmac-sign-completes-with-rfc-4231-bytes" (caseHmacSign))
-  , testCase "call mismatch refused before the engine runner" (counted "m3-async-engine" "call-mismatch-refused-before-the-engine-runner" (caseCallMismatchEngine))
-  , testCase "new return codes pin to header values" (counted "m3-async-engine" "new-return-codes-pin-to-header-values" (caseRvPins))
+  [ testCase "planned digest completes shaped with KAT bytes" (counted "m3-async-engine" "planned-digest-completes-shaped-with-kat-bytes" caseDigestShaped)
+  , testCase "driven kept failure emits one cause row" (counted "m3-async-engine" "driven-kept-failure-emits-one-cause-row" caseDriveEmitsKeptCauseOnce)
+  , testCase "hmac sign completes with RFC 4231 bytes" (counted "m3-async-engine" "hmac-sign-completes-with-rfc-4231-bytes" caseHmacSign)
+  , testCase "call mismatch refused before the engine runner" (counted "m3-async-engine" "call-mismatch-refused-before-the-engine-runner" caseCallMismatchEngine)
+  , testCase "new return codes pin to header values" (counted "m3-async-engine" "new-return-codes-pin-to-header-values" caseRvPins)
   , testCase "FFI digest: pending canaries, exact delivery" (counted "m3-async-engine" "ffi-digest-pending-canaries-exact-delivery" (caseFfiDigestFlow envLock))
   , testCase "FFI wrong function refused; job intact" (counted "m3-async-engine" "ffi-wrong-function-refused-job-intact" (caseFfiWrongFunction envLock))
   , testCase "FFI cancel frees; late use is stale" (counted "m3-async-engine" "ffi-cancel-frees-late-use-is-stale" (caseFfiCancel envLock))
@@ -221,7 +221,7 @@ spec envLock = testGroup "Async engine"
   , testCase "FFI concurrent complete: single delivery" (counted "m3-async-engine" "ffi-concurrent-complete-single-delivery" (caseFfiCompleteRace envLock))
   , testCase "FFI cross-context handle use is stale" (counted "m3-async-engine" "ffi-cross-context-handle-use-is-stale" (caseFfiCrossContext envLock))
   , testCase "FFI bogus handle refused, nothing touched" (counted "m3-async-engine" "ffi-bogus-handle-refused-nothing-touched" (caseFfiBogusHandle envLock))
-  , testCase "struct sink writes all three shapes exactly" (counted "m3-async-engine" "struct-sink-writes-all-three-shapes-exactly" (caseSinkShapes))
+  , testCase "struct sink writes all three shapes exactly" (counted "m3-async-engine" "struct-sink-writes-all-three-shapes-exactly" caseSinkShapes)
   , testCase "caseAsyncBorrowedOwnership" (counted "m3-async-engine" "caseasyncborrowedownership" (caseAsyncBorrowedOwnership envLock))
   , testCase "caseAsyncAdmissionWidths" (counted "m3-async-engine" "caseasyncadmissionwidths" (caseAsyncAdmissionWidths envLock))
   , testCase "caseAsyncPublicCompletion" (counted "m3-async-engine" "caseasyncpubliccompletion" (caseAsyncPublicCompletion envLock))
@@ -636,7 +636,7 @@ withStruct cap action =
       action (pS, pV)
 
 readField :: Ptr AsyncData -> Int -> IO CULong
-readField pS off = peekByteOff (castPtr pS) off
+readField pS off = peekByteOff pS off
 
 readBytes :: Ptr Word8 -> Int -> IO ByteString
 readBytes pV n = BS.packCStringLen (castPtr pV, n)
@@ -932,7 +932,7 @@ caseFfiRefusals envLock = withACtx envLock $ \ctx -> do
   -- Fill the table (8 live): the 9th refuses with host-memory.
   jobs <- mapM (\_ -> startFfi ctx h fnDigest "abc" 32 5) [1 .. 8 :: Int]
   assertEqual "8 starts pending" (replicate 8 rvPending) (map fst jobs)
-  assertBool "8 live handles" (all (not . isNullJob . snd) jobs)
+  assertBool "8 live handles" ((not . any (isNullJob . snd)) jobs)
   (rvFull, hFull) <- startFfi ctx h fnDigest "abc" 32 1
   assertEqual "9th start host-memory" rvHostMem rvFull
   assertBool "null handle" (isNullJob hFull)
@@ -1519,7 +1519,7 @@ caseAsyncAdmissionWidths envLock = do
         stdDigestCall ctx h pOut pLen >>= assertEqual "first eight starts" rvPending
       tableStats (siAsyncTable inst) >>= assertEqual "shared table capacity eight" (8, 0, 8)
       assertEqual "eight exact bindings" 8 . Map.size =<< readIORef (siAsyncBindings inst)
-      live <- forM sessions $ \h -> snd <$> stdAsyncView inst h >>= asyncLiveHandles
+      live <- forM sessions $ \h -> stdAsyncView inst h >>= asyncLiveHandles . snd
       assertEqual "separate live-handle sets" (replicate 8 1 ++ [0]) live
       poke pLen 32
       stdDigestCall ctx ninth pOut pLen >>= assertEqual "ninth start refused" rvHostMem

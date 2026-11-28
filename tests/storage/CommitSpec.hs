@@ -1912,7 +1912,7 @@ testInterruptedMoveRefuses open = do
       ("interrupted state must refuse the old catalog: " ++ show other)
   cfgTarget <- parseUpgrade swapThreeDoc
   case reconcileIdentities (desiredUpgrade cfgTarget) storedMid of
-    Left (RefuseSlotChanged _ _ _ _) -> pure ()
+    Left (RefuseSlotChanged {}) -> pure ()
     other -> assertFailure
       ("interrupted state must refuse the target catalog: " ++ show other)
   bytesRefused <- bytesOf s2

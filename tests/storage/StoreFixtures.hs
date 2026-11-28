@@ -79,7 +79,7 @@ withScratch prefix = bracket (makeTempDir prefix) removeDirectoryRecursive
 roTexts :: FilePath -> T.Text -> IO [String]
 roTexts path sql =
   bracket (S.open2 (T.pack path) [S.SQLOpenReadOnly] S.SQLVFSDefault) S.close
-    (\db -> rawTexts db sql)
+    (`rawTexts` sql)
 
 fixtureLabels, fixtureSo, fixtureUser, fixturePins :: [String]
 fixtureLabels = ["haskoki-demo", "haskoki-ops"]

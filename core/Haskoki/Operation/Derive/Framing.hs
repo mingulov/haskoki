@@ -37,19 +37,19 @@ import Haskoki.Registry.Generated (ckm_HKDF_DATA, ckm_HKDF_DERIVE, ckm_PUB_KEY_F
 
 -- | @CKM_HKDF_DERIVE@ (generated id, resolved by name).
 hkdfDeriveMech :: MechanismId
-hkdfDeriveMech = MechanismId (ckm_HKDF_DERIVE)
+hkdfDeriveMech = MechanismId ckm_HKDF_DERIVE
 
 -- | @CKM_PUB_KEY_FROM_PRIV_KEY@ (generated id, resolved by
 -- name): the single derive row that ignores CKA_DERIVE and
 -- yields a public key object.
 pubPrivMech :: MechanismId
-pubPrivMech = MechanismId (ckm_PUB_KEY_FROM_PRIV_KEY)
+pubPrivMech = MechanismId ckm_PUB_KEY_FROM_PRIV_KEY
 
 -- | @CKM_HKDF_DATA@ (generated id, resolved by name): the same KDF
 -- as 'hkdfDeriveMech' with raw-byte output into @CKO_DATA@
 -- objects (any derive-marked base; key-class templates deny).
 hkdfDataMech :: MechanismId
-hkdfDataMech = MechanismId (ckm_HKDF_DATA)
+hkdfDataMech = MechanismId ckm_HKDF_DATA
 
 -- | SHAKE XOF output ceiling in bytes: 64 KiB bounds the largest
 -- sane derived object while template lengths below it pass through.

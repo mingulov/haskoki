@@ -731,7 +731,7 @@ cipherRun be op spec key iv input =
                 ++ " outside 1..1024 (R2 fail-closed)")))
         | isXtsSpec spec && BS.length input < 16 ->
             pure (B.EngineFail (BackendBadParam op
-              ("XTS input must be at least 16 bytes (IEEE 1619 data unit)")))
+              "XTS input must be at least 16 bytes (IEEE 1619 data unit)"))
         | otherwise -> pure (B.EngineOk (classCipherFor spec kb iv input))
 
 -- | Synthetic wrap path: same guards as 'cipherRun' plus the wrap
@@ -758,18 +758,18 @@ wrapRun be op enc spec key iv input =
                 ++ " not accepted by " ++ show spec)))
         | isKwSpec spec && (BS.length input < 16 || BS.length input `mod` 8 /= 0) ->
             pure (B.EngineFail (BackendBadParam op
-              ("KW input must be a multiple of 8, at least 16 bytes")))
+              "KW input must be a multiple of 8, at least 16 bytes"))
         | isKwpSpec spec && BS.null input ->
             pure (B.EngineFail (BackendBadParam op
-              ("KWP input must be non-empty")))
+              "KWP input must be non-empty"))
         | not enc && isKwSpec spec
           && (BS.length input < 24 || BS.length input `mod` 8 /= 0) ->
             pure (B.EngineFail (BackendBadParam op
-              ("KW ciphertext must be a multiple of 8, at least 24 bytes")))
+              "KW ciphertext must be a multiple of 8, at least 24 bytes"))
         | not enc && isKwpSpec spec
           && (BS.length input < 16 || BS.length input `mod` 8 /= 0) ->
             pure (B.EngineFail (BackendBadParam op
-              ("KWP ciphertext must be a multiple of 8, at least 16 bytes")))
+              "KWP ciphertext must be a multiple of 8, at least 16 bytes"))
         | enc -> pure (B.EngineOk (synthWrapSeal spec kb iv input))
         | otherwise -> case synthWrapOpen spec kb iv input of
             Just pt -> pure (B.EngineOk pt)

@@ -904,11 +904,11 @@ offObject = 24
 offObject2 = 32
 
 peekValuePtr :: Ptr AsyncData -> IO (Ptr Word8)
-peekValuePtr pS = peekByteOff (castPtr pS) offValue
+peekValuePtr pS = peekByteOff pS offValue
 
 peekValueCap :: Ptr AsyncData -> IO Word64
 peekValueCap pS = do
-  CULong n <- peekByteOff (castPtr pS) offValueLen
+  CULong n <- peekByteOff pS offValueLen
   pure n
 
 -- | Poke a sizing answer: the length field only.
@@ -1151,7 +1151,7 @@ data AsyncAcquisition = AsyncAcquisition
 -- | Production acquisition steps.
 asyncAcquisition :: AsyncAcquisition
 asyncAcquisition = AsyncAcquisition
-  { aaInit = \env -> initialize env defaultInitArgs
+  { aaInit = (`initialize` defaultInitArgs)
   , aaOpenBackend = openBackend "provider=default"
   , aaCloseBackend = closeBackend
   , aaOpenStore = openStoreByPath

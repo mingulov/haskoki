@@ -128,13 +128,13 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (dsaRecipeFor (MechanismId 0x4712))
   assertEqual "ECDSA has no DSA recipe" Nothing
-    (dsaRecipeFor (MechanismId (ckm_ECDSA)))
+    (dsaRecipeFor (MechanismId ckm_ECDSA))
   assertEqual "ML-DSA has no DSA recipe" Nothing
-    (dsaRecipeFor (MechanismId (ckm_ML_DSA)))
+    (dsaRecipeFor (MechanismId ckm_ML_DSA))
   assertEqual "raw row resolves" (Just "CKM_DSA")
-    (rdName <$> dsaRecipeFor (MechanismId (ckm_DSA)))
+    (rdName <$> dsaRecipeFor (MechanismId ckm_DSA))
   assertEqual "sha256 row resolves" (Just "CKM_DSA_SHA256")
-    (rdName <$> dsaRecipeFor (MechanismId (ckm_DSA_SHA256)))
+    (rdName <$> dsaRecipeFor (MechanismId ckm_DSA_SHA256))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -197,8 +197,8 @@ caseParams = do
     ) groupShape
 
 dsaMech, rawMech :: MechanismId
-dsaMech = MechanismId (ckm_DSA_SHA256)
-rawMech = MechanismId (ckm_DSA)
+dsaMech = MechanismId ckm_DSA_SHA256
+rawMech = MechanismId ckm_DSA
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -232,7 +232,7 @@ caseInitParams = do
 
 caseDriverMap :: IO ()
 caseDriverMap = do
-  let sha256 = MechanismId (ckm_DSA_SHA256)
+  let sha256 = MechanismId ckm_DSA_SHA256
   assertEqual "sha256 DER"
     (Just (SigDSA "DER" (Just D_SHA256)))
     (dsaSpecFor sha256 "DER")
@@ -248,9 +248,9 @@ caseDriverMap = do
   assertEqual "PEM refused" Nothing
     (dsaSpecFor sha256 "PEM")
   assertEqual "non-DSA uncovered" Nothing
-    (dsaSpecFor (MechanismId (ckm_SHA256_RSA_PKCS)) "DER")
+    (dsaSpecFor (MechanismId ckm_SHA256_RSA_PKCS) "DER")
   assertEqual "ECDSA uncovered" Nothing
-    (dsaSpecFor (MechanismId (ckm_ECDSA)) "DER")
+    (dsaSpecFor (MechanismId ckm_ECDSA) "DER")
   -- Whole-table agreement: every (recipe, encoding) pair maps.
   mapM_ (\(suffix, _stem, alg) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))
@@ -270,7 +270,7 @@ caseRawFloor :: IO ()
 caseRawFloor = do
   assertEqual "floor is 20 bytes" 20 dsaRawDigestFloor
   assertEqual "raw row carries the floor" (Just 20)
-    (dsaRawFloorFor (MechanismId (ckm_DSA)))
+    (dsaRawFloorFor (MechanismId ckm_DSA))
   -- Every hash-and-sign row accepts arbitrary message lengths.
   mapM_ (\(suffix, stem, _alg) -> case stem of
     Nothing -> pure ()
@@ -280,4 +280,4 @@ caseRawFloor = do
   assertEqual "unknown id has no floor" Nothing
     (dsaRawFloorFor (MechanismId 0x4712))
   assertEqual "ECDSA has no DSA floor" Nothing
-    (dsaRawFloorFor (MechanismId (ckm_ECDSA)))
+    (dsaRawFloorFor (MechanismId ckm_ECDSA))

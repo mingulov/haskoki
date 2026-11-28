@@ -221,7 +221,7 @@ counted note = stdAcquisition
 removeDB :: FilePath -> IO ()
 removeDB path = forM_ [path, path ++ "-wal", path ++ "-shm"] $ \p -> do
   exists <- doesFileExist p
-  if exists then removeFile p else pure ()
+  when exists $ removeFile p
 
 -- Catches missed/double unwind, binding retained after failed publication,
 -- open services after refusal, and failure state poisoning the next open.
@@ -1161,7 +1161,7 @@ caseNativeNotifyRetirement = runInBoundThread $ allocaBytes 1 $ \cookie -> do
       (if closeAll then haskokiStdCloseAllSessions faultPtr 0 else haskokiStdCloseSession faultPtr a)
         >>= assertEqual "postcommit cleanup fault fenced" 5
       pairs <- readIORef (siNotify inst)
-      assertEqual "failed close retires each committed association" (if closeAll then [] else [sidOf b]) (Map.keys pairs)
+      assertEqual "failed close retires each committed association" ([sidOf b | not closeAll]) (Map.keys pairs)
       views <- readIORef (siAsyncViews inst)
       assertEqual "failed close frees each committed borrowed view" (Map.keys pairs) (Map.keys views)
       when (not closeAll) (haskokiStdCloseSession ptr b >>= assertEqual "other session remains usable" 0)

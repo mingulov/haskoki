@@ -141,25 +141,25 @@ effectHoldable :: CryptoEffect -> Bool
 -- holdability verdict here; the holdability battery pins every
 -- verdict against silent flips.
 effectHoldable (FxDigestInit _) = False
-effectHoldable (FxVerify _ _ _ _ _) = False
-effectHoldable (FxMessageVerify _ _ _ _ _) = False
+effectHoldable (FxVerify {}) = False
+effectHoldable (FxMessageVerify {}) = False
 effectHoldable (FxDigest _ _) = True
 effectHoldable (FxDigestFeed _ _) = True
 effectHoldable (FxDigestConsume _) = True
-effectHoldable (FxCipher _ _ _ _ _) = True
-effectHoldable (FxSign _ _ _ _) = True
-effectHoldable (FxSignRecover _ _ _ _ _) = True
-effectHoldable (FxVerifyRecover _ _ _ _ _) = True
-effectHoldable (FxMessageCipher _ _ _ _ _ _) = True
-effectHoldable (FxMessageSign _ _ _ _) = True
-effectHoldable (FxGenerateKey _ _ _) = True
-effectHoldable (FxWrap _ _ _ _) = True
-effectHoldable (FxUnwrap _ _ _ _) = True
-effectHoldable (FxAuthWrap _ _ _ _) = True
-effectHoldable (FxAuthUnwrap _ _ _ _) = True
-effectHoldable (FxDerive _ _ _ _ _ _) = True
-effectHoldable (FxKemEncaps _ _ _ _) = True
-effectHoldable (FxKemDecaps _ _ _ _) = True
+effectHoldable (FxCipher {}) = True
+effectHoldable (FxSign {}) = True
+effectHoldable (FxSignRecover {}) = True
+effectHoldable (FxVerifyRecover {}) = True
+effectHoldable (FxMessageCipher {}) = True
+effectHoldable (FxMessageSign {}) = True
+effectHoldable (FxGenerateKey {}) = True
+effectHoldable (FxWrap {}) = True
+effectHoldable (FxUnwrap {}) = True
+effectHoldable (FxAuthWrap {}) = True
+effectHoldable (FxAuthUnwrap {}) = True
+effectHoldable (FxDerive {}) = True
+effectHoldable (FxKemEncaps {}) = True
+effectHoldable (FxKemDecaps {}) = True
 
 -- | Live execution state. Terminal jobs stay in the map as
 -- tombstones so late polls\/completions observe the winner.

@@ -189,17 +189,17 @@ caseLookup = do
       Nothing -> assertFailure ("unresolved " ++ T.unpack name)
       Just r -> assertEqual ("lookup " ++ T.unpack name) name (rkName r)
     ) xofShape
-  case kdfRecipeFor (MechanismId (ckm_PKCS5_PBKD2)) of
+  case kdfRecipeFor (MechanismId ckm_PKCS5_PBKD2) of
     Nothing -> assertFailure "unresolved CKM_PKCS5_PBKD2"
     Just r -> assertEqual "lookup pbkd2" "CKM_PKCS5_PBKD2" (rkName r)
   assertEqual "unknown id has no recipe" Nothing
     (kdfRecipeFor (MechanismId 0x4712))
   assertEqual "HKDF has no KDF recipe" Nothing
-    (kdfRecipeFor (MechanismId (ckm_HKDF_DERIVE)))
+    (kdfRecipeFor (MechanismId ckm_HKDF_DERIVE))
   assertEqual "ECDH has no KDF recipe" Nothing
-    (kdfRecipeFor (MechanismId (ckm_ECDH1_DERIVE)))
+    (kdfRecipeFor (MechanismId ckm_ECDH1_DERIVE))
   assertEqual "TLS-KDF has no KDF recipe" Nothing
-    (kdfRecipeFor (MechanismId (ckm_TLS12_KDF)))
+    (kdfRecipeFor (MechanismId ckm_TLS12_KDF))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -217,7 +217,7 @@ caseCodec = do
       Just r -> assertEqual ("codec " ++ T.unpack suffix) kdfPlainCodec
         (kdfCodecFor r)
     ) xofShape
-  case kdfRecipeFor (MechanismId (ckm_PKCS5_PBKD2)) of
+  case kdfRecipeFor (MechanismId ckm_PKCS5_PBKD2) of
     Nothing -> assertFailure "unresolved pbkd2"
     Just r -> assertEqual "pbkd2 codec" kdfPbkd2Codec (kdfCodecFor r)
 
@@ -387,9 +387,9 @@ derivedTmpl n =
   ]
 
 sha256Mech, sha1Mech, pbkd2Mech :: MechanismId
-sha256Mech = MechanismId (ckm_SHA256_KEY_DERIVATION)
-sha1Mech = MechanismId (ckm_SHA1_KEY_DERIVATION)
-pbkd2Mech = MechanismId (ckm_PKCS5_PBKD2)
+sha256Mech = MechanismId ckm_SHA256_KEY_DERIVATION
+sha1Mech = MechanismId ckm_SHA1_KEY_DERIVATION
+pbkd2Mech = MechanismId ckm_PKCS5_PBKD2
 
 blake2b160Mech, blake2b256Mech, blake2b384Mech, blake2b512Mech :: MechanismId
 blake2b160Mech = MechanismId (mustGeneratedId "CKM_BLAKE2B_160_KEY_DERIVE")
@@ -553,25 +553,25 @@ caseDriverMap = do
       Nothing -> assertFailure ("unmapped " ++ T.unpack suffix)
     ) shaShape
   assertEqual "md5 maps" (Just D_MD5)
-    (kdfShaFor (MechanismId (ckm_MD5_KEY_DERIVATION)))
+    (kdfShaFor (MechanismId ckm_MD5_KEY_DERIVATION))
   assertEqual "shake128 xof maps" (Just D_SHAKE128)
-    (kdfXofFor (MechanismId (ckm_SHAKE_128_KEY_DERIVATION)))
+    (kdfXofFor (MechanismId ckm_SHAKE_128_KEY_DERIVATION))
   assertEqual "shake256 xof maps" (Just D_SHAKE256)
-    (kdfXofFor (MechanismId (ckm_SHAKE_256_KEY_DERIVATION)))
+    (kdfXofFor (MechanismId ckm_SHAKE_256_KEY_DERIVATION))
   assertEqual "sha256 is not xof" Nothing (kdfXofFor sha256Mech)
   assertEqual "md5 is not xof" Nothing
-    (kdfXofFor (MechanismId (ckm_MD5_KEY_DERIVATION)))
+    (kdfXofFor (MechanismId ckm_MD5_KEY_DERIVATION))
   assertEqual "shake128 is not sha" Nothing
-    (kdfShaFor (MechanismId (ckm_SHAKE_128_KEY_DERIVATION)))
+    (kdfShaFor (MechanismId ckm_SHAKE_128_KEY_DERIVATION))
   assertEqual "shake256 is not sha" Nothing
-    (kdfShaFor (MechanismId (ckm_SHAKE_256_KEY_DERIVATION)))
+    (kdfShaFor (MechanismId ckm_SHAKE_256_KEY_DERIVATION))
   assertEqual "sha256 maps" (Just D_SHA256) (kdfShaFor sha256Mech)
   assertEqual "sha1 maps" (Just D_SHA1) (kdfShaFor sha1Mech)
   assertEqual "sha512_224 maps" (Just D_SHA512_224)
-    (kdfShaFor (MechanismId (ckm_SHA512_224_KEY_DERIVATION)))
+    (kdfShaFor (MechanismId ckm_SHA512_224_KEY_DERIVATION))
   assertEqual "pbkd2 is not a sha row" Nothing (kdfShaFor pbkd2Mech)
   assertEqual "hkdf uncovered" Nothing
-    (kdfShaFor (MechanismId (ckm_HKDF_DERIVE)))
+    (kdfShaFor (MechanismId ckm_HKDF_DERIVE))
   let good = encodePbkd2Params prfSha256 4096 "salt" BS.empty
   case pbkd2ParamsFor pbkd2Mech good of
     Just pp -> do
@@ -588,4 +588,4 @@ caseDriverMap = do
   assertEqual "sha row takes no pbkd2" Nothing
     (pbkd2ParamsFor sha256Mech good)
   assertEqual "non-KDF uncovered" Nothing
-    (pbkd2ParamsFor (MechanismId (ckm_HKDF_DERIVE)) good)
+    (pbkd2ParamsFor (MechanismId ckm_HKDF_DERIVE) good)

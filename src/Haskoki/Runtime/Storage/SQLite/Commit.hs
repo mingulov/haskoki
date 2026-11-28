@@ -72,7 +72,7 @@ mkStore :: SQLiteConn -> Store
 mkStore conn = Store
   { storeLoadTokens = withLive conn Left loadTokens
   , storeLoadJobs = withLive conn Left loadJobs
-  , storeLoadCredentials = withLive conn Left (loadCredentials)
+  , storeLoadCredentials = withLive conn Left loadCredentials
   , storeCommit = protocolDelta conn
   , storeResetToken = resetTokenConn conn
   , storeReserveJobId = reserveJobIdConn conn

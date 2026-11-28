@@ -306,9 +306,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (cipherRecipeFor (MechanismId 0x4712))
   assertEqual "digest mech has no cipher recipe" Nothing
-    (cipherRecipeFor (MechanismId (ckm_SHA256)))
+    (cipherRecipeFor (MechanismId ckm_SHA256))
   assertEqual "HMAC has no cipher recipe" Nothing
-    (cipherRecipeFor (MechanismId (ckm_SHA256_HMAC)))
+    (cipherRecipeFor (MechanismId ckm_SHA256_HMAC))
   where
     hrName' = crName
 
@@ -545,25 +545,25 @@ caseKeyLens = do
     ) groupShape
 
 cbcMech, ecbMech, d3Mech, ctrMech, ctsMech, cfb128Mech, cfb8Mech, cfb1Mech, ofbMech, kwMech, kwPadMech, kwpMech, xtsMech, ariaPadMech, camPadMech, d3PadMech, camCtrMech :: MechanismId
-cbcMech = MechanismId (ckm_AES_CBC)
-ecbMech = MechanismId (ckm_AES_ECB)
-d3Mech = MechanismId (ckm_DES3_CBC)
-ariaPadMech = MechanismId (ckm_ARIA_CBC_PAD)
-camPadMech = MechanismId (ckm_CAMELLIA_CBC_PAD)
-d3PadMech = MechanismId (ckm_DES3_CBC_PAD)
-camCtrMech = MechanismId (ckm_CAMELLIA_CTR)
-ctrMech = MechanismId (ckm_AES_CTR)
-ctsMech = MechanismId (ckm_AES_CTS)
-cfb128Mech = MechanismId (ckm_AES_CFB128)
-cfb8Mech = MechanismId (ckm_AES_CFB8)
-cfb1Mech = MechanismId (ckm_AES_CFB1)
-ofbMech = MechanismId (ckm_AES_OFB)
-kwMech = MechanismId (ckm_AES_KEY_WRAP)
-kwPadMech = MechanismId (ckm_AES_KEY_WRAP_PAD)
-kwpMech = MechanismId (ckm_AES_KEY_WRAP_KWP)
+cbcMech = MechanismId ckm_AES_CBC
+ecbMech = MechanismId ckm_AES_ECB
+d3Mech = MechanismId ckm_DES3_CBC
+ariaPadMech = MechanismId ckm_ARIA_CBC_PAD
+camPadMech = MechanismId ckm_CAMELLIA_CBC_PAD
+d3PadMech = MechanismId ckm_DES3_CBC_PAD
+camCtrMech = MechanismId ckm_CAMELLIA_CTR
+ctrMech = MechanismId ckm_AES_CTR
+ctsMech = MechanismId ckm_AES_CTS
+cfb128Mech = MechanismId ckm_AES_CFB128
+cfb8Mech = MechanismId ckm_AES_CFB8
+cfb1Mech = MechanismId ckm_AES_CFB1
+ofbMech = MechanismId ckm_AES_OFB
+kwMech = MechanismId ckm_AES_KEY_WRAP
+kwPadMech = MechanismId ckm_AES_KEY_WRAP_PAD
+kwpMech = MechanismId ckm_AES_KEY_WRAP_KWP
 kwp7Mech :: MechanismId
-kwp7Mech = MechanismId (ckm_AES_KEY_WRAP_PKCS7)
-xtsMech = MechanismId (ckm_AES_XTS)
+kwp7Mech = MechanismId ckm_AES_KEY_WRAP_PKCS7
+xtsMech = MechanismId ckm_AES_XTS
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -845,7 +845,7 @@ caseDriverMap = do
   assertEqual "camellia-ctr rejects raw iv" Nothing
     (cipherSpecFor camCtrMech 16 iv16)
   assertEqual "non-cipher uncovered" Nothing
-    (cipherSpecFor (MechanismId (ckm_SHA256)) 32 iv16)
+    (cipherSpecFor (MechanismId ckm_SHA256) 32 iv16)
   -- Legacy rows: exact specs, PAD sharing the CBC ctor.
   let legacy mech = MechanismId (mustGeneratedId mech)
   assertEqual "des-ecb" (Just C_DES_ECB)

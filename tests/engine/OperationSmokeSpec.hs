@@ -680,7 +680,7 @@ caseHmacSlot = withBackend $ \env -> do
       (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession sArgs
       (ops1, _, o1) = planSignOneShot ops0 smokeSession "tag" hmacMsg1
   tag <- case soEffects o1 of
-    [fx@(FxSign _ _ _ _)] -> do
+    [fx@(FxSign {})] -> do
       out <- expectBytes env fx
       let (_, fin) = finishSign F_Sign ops1 SlotSign "tag"
             (GotBytes out) (IntentBuffer 64)
@@ -978,7 +978,7 @@ caseEcdsaSlot = withBackend $ \env -> do
       (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession sArgs
       (ops1, _, o1) = planSignOneShot ops0 smokeSession "sig" ecMsg
   sig <- case soEffects o1 of
-    [fx@(FxSign _ _ _ _)] -> do
+    [fx@(FxSign {})] -> do
       out <- expectBytes env fx
       let (_, fin) = finishSign F_Sign ops1 SlotSign "sig"
             (GotBytes out) (IntentBuffer 128)
@@ -1077,7 +1077,7 @@ caseMessageAesKat = withBackend $ \env -> do
   let (ops1, _, o1) = planMessageOneShot ops0 smokeSession MsgEncrypt "ct"
         (MsgOneShotCipher aes256Iv BS.empty aes256Pt)
   ops2 <- case soEffects o1 of
-    [fx@(FxMessageCipher _ _ _ _ _ _)] -> do
+    [fx@(FxMessageCipher {})] -> do
       out <- expectBytes env fx
       let (o, fin) = finishMessage F_EncryptMessage MsgEncrypt ops1 SlotEncrypt "ct"
             (GotBytes out) (IntentBuffer 64)
@@ -1143,7 +1143,7 @@ caseMessageHmac = withBackend $ \env -> do
       (ops3, _, nEnd) = planMessageNext ops2 st2 MsgSign
         (MsgNextSign BS.empty "There" True)
   tag <- case soEffects nEnd of
-    [fx@(FxMessageSign _ _ _ _)] -> do
+    [fx@(FxMessageSign {})] -> do
       out <- expectBytes env fx
       let (o, fin) = finishMessage F_SignMessageNext MsgSign ops3 SlotSign "tag"
             (GotBytes out) (IntentBuffer 64)
@@ -1196,7 +1196,7 @@ caseMessageGcmAad = withBackend $ \env -> do
   let (ops1, _, o1) = planMessageOneShot ops0 smokeSession MsgEncrypt "sealed"
         (MsgOneShotCipher gcmOne gcmAad gcmPt)
   ops2 <- case soEffects o1 of
-    [fx@(FxMessageCipher _ _ _ _ _ _)] -> do
+    [fx@(FxMessageCipher {})] -> do
       out <- expectBytes env fx
       let (o, fin) = finishMessage F_EncryptMessage MsgEncrypt ops1 SlotEncrypt "sealed"
             (GotBytes out) (IntentBuffer 64)
@@ -1249,7 +1249,7 @@ caseMessageEcdsa = withBackend $ \env -> do
   let (ops1, _, o1) = planMessageOneShot ops0 smokeSession MsgSign "sig"
         (MsgOneShotSign BS.empty ecMsg)
   (opsS, sig) <- case soEffects o1 of
-    [fx@(FxMessageSign _ _ _ _)] -> do
+    [fx@(FxMessageSign {})] -> do
       out <- expectBytes env fx
       let (o, fin) = finishMessage F_SignMessage MsgSign ops1 SlotSign "sig"
             (GotBytes out) (IntentBuffer 128)

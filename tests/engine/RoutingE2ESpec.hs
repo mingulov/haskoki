@@ -2541,7 +2541,7 @@ caseEncodeResult = do
     O.EngineFail (O.BackendBadKey _ _) -> pure ()
     other -> assertFailure ("expected fail: " ++ show other)
   case encodeResult (GotCryptoError (CryptoFailed "f")) of
-    O.EngineFail (O.BackendNative _ _ _) -> pure ()
+    O.EngineFail (O.BackendNative {}) -> pure ()
     other -> assertFailure ("expected fail: " ++ show other)
 
 caseSignE2E :: IO ()

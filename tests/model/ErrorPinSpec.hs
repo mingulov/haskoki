@@ -95,7 +95,7 @@ cryptoTag err = case err of
   CryptoAuthFailed _ -> "CryptoAuthFailed"
   CryptoSigLenRange _ -> "CryptoSigLenRange"
   CryptoInvalidState _ _ -> "CryptoInvalidState"
-  CryptoNative _ _ _ -> "CryptoNative"
+  CryptoNative {} -> "CryptoNative"
   CryptoResourceGone _ _ -> "CryptoResourceGone"
 
 failureTag :: O.BackendFailure -> String
@@ -107,7 +107,7 @@ failureTag f = case f of
   O.BackendAuthFailed _ -> "BackendAuthFailed"
   O.BackendSigLenRange _ -> "BackendSigLenRange"
   O.BackendInvalidState _ _ -> "BackendInvalidState"
-  O.BackendNative _ _ _ -> "BackendNative"
+  O.BackendNative {} -> "BackendNative"
   O.BackendResourceGone _ _ -> "BackendResourceGone"
 
 encodeTag :: CryptoError -> String

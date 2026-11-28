@@ -124,9 +124,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (cmacRecipeFor (MechanismId 0x4712))
   assertEqual "HMAC has no CMAC recipe" Nothing
-    (cmacRecipeFor (MechanismId (ckm_SHA256_HMAC)))
+    (cmacRecipeFor (MechanismId ckm_SHA256_HMAC))
   assertEqual "AES-CBC has no CMAC recipe" Nothing
-    (cmacRecipeFor (MechanismId (ckm_AES_CBC)))
+    (cmacRecipeFor (MechanismId ckm_AES_CBC))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -187,8 +187,8 @@ caseKeyLens = do
 -- ---------------------------------------------------------------------------
 
 cmacMech, cmacGenMech :: MechanismId
-cmacMech = MechanismId (ckm_AES_CMAC)
-cmacGenMech = MechanismId (ckm_AES_CMAC_GENERAL)
+cmacMech = MechanismId ckm_AES_CMAC
+cmacGenMech = MechanismId ckm_AES_CMAC_GENERAL
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -224,10 +224,10 @@ caseInitParams = do
 
 caseDriverMap :: IO ()
 caseDriverMap = do
-  let aes = MechanismId (ckm_AES_CMAC)
-      aesG = MechanismId (ckm_AES_CMAC_GENERAL)
-      d3 = MechanismId (ckm_DES3_CMAC)
-      d3G = MechanismId (ckm_DES3_CMAC_GENERAL)
+  let aes = MechanismId ckm_AES_CMAC
+      aesG = MechanismId ckm_AES_CMAC_GENERAL
+      d3 = MechanismId ckm_DES3_CMAC
+      d3G = MechanismId ckm_DES3_CMAC_GENERAL
   assertEqual "aes-128" (Just (C_AES128_ECB, Nothing)) (cmacSpecFor aes BS.empty 16)
   assertEqual "aes-192" (Just (C_AES192_ECB, Nothing)) (cmacSpecFor aes BS.empty 24)
   assertEqual "aes-256" (Just (C_AES256_ECB, Nothing)) (cmacSpecFor aes BS.empty 32)
@@ -246,11 +246,11 @@ caseDriverMap = do
     (Just (C_DES3_ECB, Just 8)) (cmacSpecFor d3G (encodeMacGeneral 8) 24)
   assertEqual "des3 general over block" Nothing (cmacSpecFor d3G (encodeMacGeneral 9) 24)
   assertEqual "non-CMAC uncovered" Nothing
-    (cmacSpecFor (MechanismId (ckm_SHA256_HMAC)) BS.empty 32)
+    (cmacSpecFor (MechanismId ckm_SHA256_HMAC) BS.empty 32)
   -- Whole-table agreement: every (recipe, key length) pair maps.
   mapM_ (\(suffix, gen, _) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))
-        keys = if gen then [16, 24, 32] else [16, 24, 32]
+        keys = [16, 24, 32]
     mapM_ (\k -> do
       let params = if gen then encodeMacGeneral 8 else BS.empty
       case cmacSpecFor mech params k of

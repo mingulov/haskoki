@@ -638,7 +638,7 @@ isFsEncodingUtf8 = isUtf8EncodingName . textEncodingName <$> getFileSystemEncodi
 -- encoding name locale bytes to POSIX while SQLite opens UTF-8.
 shouldDropForEncoding :: Bool -> FilePath -> FilePath -> Bool
 shouldDropForEncoding isUtf8 a b =
-  not isUtf8 && (any (not . isAscii) a || any (not . isAscii) b)
+  not isUtf8 && ((not . all isAscii) a || (not . all isAscii) b)
 
 -- | Whether one spelling drops before it is resolved: surrogates
 -- or a non-UTF-8 filesystem with non-ASCII bytes. Callers check

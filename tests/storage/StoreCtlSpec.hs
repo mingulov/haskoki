@@ -1357,7 +1357,7 @@ caseMigrateUnexpectedRedacted = do
   assertBool "no raw message" (not ("boom" `isInfixOf` detail))
   assertBool "no PIN" (not ("58213946" `isInfixOf` detail))
   assertBool "names the next step" ("run store check before anything else" `isInfixOf` detail)
-  assertBool "single line" (not ('\n' `elem` detail))
+  assertBool "single line" ('\n' `notElem` detail)
   assertNoPins "unexpected failure" (tag ++ ": " ++ detail)
   let (_, alpha) = renderUnexpectedFailure (toException (userError "auth ab12CD34"))
   assertBool "no alphanumeric message" (not ("ab12CD34" `isInfixOf` alpha))
@@ -1377,7 +1377,7 @@ caseCheckUnexpectedTagged = do
   assertBool "names the exception type" ("IOException" `isInfixOf` detail)
   assertBool "no raw message" (not ("boom" `isInfixOf` detail))
   assertBool "no PIN" (not ("58213946" `isInfixOf` detail))
-  assertBool "single line" (not ('\n' `elem` detail))
+  assertBool "single line" ('\n' `notElem` detail)
   assertNoPins "unexpected check failure" (tag ++ ": " ++ detail)
   let (_, alpha) = renderCheckUnexpectedFailure (toException (userError "auth ab12CD34"))
   assertBool "no alphanumeric message" (not ("ab12CD34" `isInfixOf` alpha))
@@ -1426,7 +1426,7 @@ caseMigrateCommitUnknownTag = withScratch "ctl-migrate" $ \dir -> do
   let backups = dir </> "backups"
   createDirectory backups
   let commitEarly = noMigrateHooks
-        { mhSQLite = noMigrationHooks { mgBeforeCommit = \db -> S.exec db "COMMIT" } }
+        { mhSQLite = noMigrationHooks { mgBeforeCommit = (`S.exec` "COMMIT") } }
   (code, _, err) <- storeMigrateCommandWith commitEarly
     ["--path", store, "--config", cfgPath, "--backup-dir", backups]
   assertEqual "exit 1" 1 code
@@ -1917,7 +1917,7 @@ caseMigrateClearBackupExistsHonest = withScratch "ctl-migrate" $ \dir -> do
   let backups = dir </> "backups"; journal = store ++ "-journal"
   createDirectory backups
   BS.writeFile journal (BS.replicate 512 0)
-  mapM_ (\c -> writeFile c "taken") (backupCandidates store backups 2 1700000000)
+  mapM_ (`writeFile` "taken") (backupCandidates store backups 2 1700000000)
   (code, out, err) <- storeMigrateCommandWith epochClock
     ["--path", store, "--config", cfgPath, "--backup-dir", backups]
   assertEqual "exit 1" 1 code

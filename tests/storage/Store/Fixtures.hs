@@ -151,7 +151,7 @@ expectJust ctx = maybe (assertFailure ("missing: " ++ ctx)) pure
 seedSchema1 :: FilePath -> [TokenRecord] -> IO ()
 seedSchema1 path toks = do
   mapM_ (rawExec path . T.pack) v1SchemaDdl
-  when (not (null toks)) $ do
+  unless (null toks) $ do
     let src = path ++ ".v2-source"
     r <- commitFile src emptyDelta { sdPutTokens = toks }
     assertEqual "source token rows commit" Committed r
@@ -497,7 +497,7 @@ spawnHolder mkScope path doneFile readyFile = do
 withEnvGate :: IO EnvScope -> IO a -> IO a
 withEnvGate mkScope action = do
   (gate, _, _) <- mkScope
-  withMVar gate (\_ -> action)
+  withMVar gate (const action)
 
 -- | Restore a saved process-env value exactly: 'setEnv' removes
 -- empty-valued variables, so restoration goes through the POSIX

@@ -2228,7 +2228,7 @@ caseSignShortFail = do
   let (ops0, _) = initOperation signEnv emptySessionOps testSession signArgs
   let (ops1, _, o1) = planSignOneShot ops0 testSession "signature" "message"
   res <- case soEffects o1 of
-    [fx@(FxSign _ _ _ _)] -> pure (runSignEffect fx)
+    [fx@(FxSign {})] -> pure (runSignEffect fx)
     other -> assertFailure ("expected one sign effect, got " ++ show other)
   let (ops2, short) = finishSign F_Sign ops1 SlotSign "signature" res (IntentBuffer 2)
   assertEqual "short buffer" CKR_BUFFER_TOO_SMALL (soCode short)

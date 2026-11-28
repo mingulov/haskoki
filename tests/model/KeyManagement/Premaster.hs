@@ -1642,7 +1642,7 @@ caseDsaParamSizesPlanner = do
     (argsOf (withN (dsaParamsTmpl 2048) 160))
   -- Malformed sizes are inconsistent.
   assertEqual "malformed prime bits" (Left CKR_TEMPLATE_INCONSISTENT)
-    (argsOf ([(AttrPrimeBits, ValBool True), (AttrToken, ValBool False)]))
+    (argsOf [(AttrPrimeBits, ValBool True), (AttrToken, ValBool False)])
 
 caseDsaDomainPlanner :: IO ()
 caseDsaDomainPlanner = do
@@ -3258,7 +3258,7 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
     , (AttrLabel, ValBytes "unwrapped")
     , (AttrEncrypt, ValBool True)
     ] of
-    KeyEffect pw@(PwUnwrapRaw _) fx@(FxUnwrap _ _ _ _) -> do
+    KeyEffect pw@(PwUnwrapRaw _) fx@(FxUnwrap {}) -> do
       assertBool "raw pair coherent" (keyPairCompatible pw fx)
       c <- finishCommit m2 st pw (GotBytes targetMat) 1
       h <- handleOf (pcOutputs c !! 0)
@@ -3291,7 +3291,7 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
     unwrapPlanOk m st wrapH (mech, params) =
       case planUnwrapKey defaultRules m st mech params wrapH (BS.replicate 256 0)
         [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)] of
-        KeyEffect pw@(PwUnwrapRaw _) fx@(FxUnwrap _ _ _ _) ->
+        KeyEffect pw@(PwUnwrapRaw _) fx@(FxUnwrap {}) ->
           assertBool ("raw pair coherent " ++ show mech) (keyPairCompatible pw fx)
         other -> assertFailure ("unwrap plan is not a raw effect: " ++ show other)
 
@@ -3408,7 +3408,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
         , (AttrExtractable, ValBool True)
         ]
   case planUnwrapKey defaultRules m2 st rsaX509Mech BS.empty privH blob tmpl16 of
-    KeyEffect pw@(PwUnwrapTail _ 256 16) fx@(FxUnwrap _ _ _ _) -> do
+    KeyEffect pw@(PwUnwrapTail _ 256 16) fx@(FxUnwrap {}) -> do
       assertBool "tail pair coherent" (keyPairCompatible pw fx)
       res <- answer m2 fx
       case finishWork m2 st pw res of

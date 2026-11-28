@@ -304,7 +304,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                   modifiableCopyRefusal v = case v of
                     ValBool n
                       | flagOr modifiableDefault AttrModifiable srcAttrs == n -> Nothing
-                      | n == False -> Nothing
+                      | not n -> Nothing
                       | otherwise -> Just (CKR_ATTRIBUTE_READ_ONLY,
                           "copy cannot loosen MODIFIABLE false->true")
                     _ -> Just (CKR_ATTRIBUTE_READ_ONLY,
@@ -312,7 +312,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                   privateRefusal v = case v of
                     ValBool n
                       | flagOr privateDefault AttrPrivate srcAttrs == n -> Nothing
-                      | n == False
+                      | not n
                       , flagOr privateDefault AttrPrivate srcAttrs
                       , payloadSealed (effectiveAttrs srcAttrs) ->
                           Just (CKR_ATTRIBUTE_READ_ONLY,

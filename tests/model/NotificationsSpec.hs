@@ -167,7 +167,7 @@ caseServingWaitCompetition = forM_ [0, 2] $ \pollers -> forM_ [1, 2] $ \flags ->
           (sort [slot | SlotReady slot <- outcomes])
         assertEqual "all undecided blockers closed" (length losers) (length (filter (== SlotWaitClosed) blocked))
         assertEqual "block never returns no-event" 0 (length (filter (== SlotNoEvent) blocked))
-        assertBool "polls decide without retry" (all (/= SlotWaitClosed) polled)
+        assertBool "polls decide without retry" (SlotWaitClosed `notElem` polled)
         waitSlot hub DontBlock >>= assertEqual "no closed tail" SlotWaitClosed
         putStrLn ("T-N05 competition flags=" ++ show flags ++ " pollers=" ++ show pollers
           ++ " successes=" ++ show flags ++ " duplicates=0 parked-losers=" ++ show (length losers)

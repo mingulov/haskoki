@@ -207,18 +207,18 @@ keyPairCompatible (PwGenerateKeyIv _ _) (FxGenerateKey _ _ input) =
   case decodeGenArgs input of
     Just (GenPbe _) -> True
     _ -> False
-keyPairCompatible (PwBlobOut _) (FxWrap _ _ _ _) = True
-keyPairCompatible (PwBlobOut _) (FxAuthWrap _ _ _ _) = True
-keyPairCompatible (PwUnwrap _) (FxUnwrap _ _ _ _) = True
-keyPairCompatible (PwUnwrap _) (FxAuthUnwrap _ _ _ _) = True
-keyPairCompatible (PwUnwrapRaw _) (FxUnwrap _ _ _ _) = True
-keyPairCompatible (PwUnwrapPad8 _) (FxUnwrap _ _ _ _) = True
-keyPairCompatible (PwUnwrapTail _ _ _) (FxUnwrap _ _ _ _) = True
-keyPairCompatible (PwEncaps _ _ _) (FxKemEncaps _ _ _ _) = True
-keyPairCompatible (PwDecaps _) (FxKemDecaps _ _ _ _) = True
-keyPairCompatible (PwDerive _ _) (FxDerive _ _ _ _ _ _) = True
-keyPairCompatible (PwDeriveIv _ _ _) (FxDerive _ _ _ _ _ _) = True
-keyPairCompatible (PwDerivePub _ _) (FxDerive _ _ _ _ _ _) = True
+keyPairCompatible (PwBlobOut _) (FxWrap {}) = True
+keyPairCompatible (PwBlobOut _) (FxAuthWrap {}) = True
+keyPairCompatible (PwUnwrap _) (FxUnwrap {}) = True
+keyPairCompatible (PwUnwrap _) (FxAuthUnwrap {}) = True
+keyPairCompatible (PwUnwrapRaw _) (FxUnwrap {}) = True
+keyPairCompatible (PwUnwrapPad8 _) (FxUnwrap {}) = True
+keyPairCompatible (PwUnwrapTail {}) (FxUnwrap {}) = True
+keyPairCompatible (PwEncaps {}) (FxKemEncaps {}) = True
+keyPairCompatible (PwDecaps _) (FxKemDecaps {}) = True
+keyPairCompatible (PwDerive _ _) (FxDerive {}) = True
+keyPairCompatible (PwDeriveIv {}) (FxDerive {}) = True
+keyPairCompatible (PwDerivePub _ _) (FxDerive {}) = True
 keyPairCompatible _ _ = False
 
 -- | Finish planned work against the driver's answer. On bytes the

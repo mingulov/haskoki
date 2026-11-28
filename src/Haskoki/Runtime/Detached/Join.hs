@@ -213,7 +213,7 @@ attachmentGate dc table pid rec = do
   mAtt <- lookupAttachment dc pid
   case mAtt of
     Just (AttTerminal s) -> pure (Just (JoinTerminal s))
-    Just (AttClaim _ _ _ _) ->
+    Just (AttClaim {}) ->
       pure (Just (JoinAlreadyAttached joinPolicyName))
     Just (AttActive owner jid)
       | owner /= asyncTableId table ->

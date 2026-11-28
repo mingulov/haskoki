@@ -810,7 +810,7 @@ parseTokenCatalog kvs labels soPins userPins
       "tokens.labels[0] must be haskoki-demo (slot 0 stability anchor)")
   | any (\l -> length l > 32) labels = Left (CfgInvalid
       "tokens.labels must fit the 32-byte CK_TOKEN_INFO label field")
-  | Just bad <- find (any (not . isAscii)) labels = Left (CfgInvalid
+  | Just bad <- find (not . all isAscii) labels = Left (CfgInvalid
       ("tokens catalog label \"" ++ bad
         ++ "\" contains a non-ASCII character (labels must be ASCII: "
         ++ "the 32-byte CK_TOKEN_INFO field is filled one byte per Char)"))
@@ -842,7 +842,7 @@ parseTokenCatalog kvs labels soPins userPins
       -- Catalog PINs are Char8-packed at login, so non-ASCII is
       -- refused up front (naming the token and role); past this
       -- gate, character count is the byte length.
-      | any (not . isAscii) pin = Left (CfgInvalid
+      | (not . all isAscii) pin = Left (CfgInvalid
           ("tokens catalog PIN for \"" ++ label ++ "\" (" ++ role
             ++ ") contains a non-ASCII character (PINs must be ASCII)"))
       | otherwise = case checkPinLength policy (length pin) of

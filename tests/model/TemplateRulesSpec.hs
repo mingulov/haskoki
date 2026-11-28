@@ -288,26 +288,26 @@ caseRulesConsistent = do
   mapM_ checkRule generatedTemplateRules
   where
     checkRule (cls, keyType, req, frb) = do
-      assertBool ("class known " ++ show cls) (classIdByName cls /= Nothing)
+      assertBool ("class known " ++ show cls) (isJust (classIdByName cls))
       case keyType of
         Nothing -> pure ()
         Just kn -> assertBool ("key type known " ++ show kn)
-          (keyTypeIdByName kn /= Nothing)
+          (isJust (keyTypeIdByName kn))
       mapM_ (\n -> assertBool ("required maps " ++ show n)
-        (attributeTypeByName n /= Nothing)) req
+        (isJust (attributeTypeByName n))) req
       mapM_ (\n -> assertBool ("forbidden maps " ++ show n)
-        (attributeTypeByName n /= Nothing)) frb
+        (isJust (attributeTypeByName n))) frb
 
 caseFindRule :: IO ()
 caseFindRule = do
   assertBool "SECRET/AES resolves"
-    (findRule "CKO_SECRET_KEY" "CKK_AES" /= Nothing)
+    (isJust (findRule "CKO_SECRET_KEY" "CKK_AES"))
   assertBool "PUB/EC resolves"
-    (findRule "CKO_PUBLIC_KEY" "CKK_EC" /= Nothing)
+    (isJust (findRule "CKO_PUBLIC_KEY" "CKK_EC"))
   assertBool "PUB/RSA resolves"
-    (findRule "CKO_PUBLIC_KEY" "CKK_RSA" /= Nothing)
+    (isJust (findRule "CKO_PUBLIC_KEY" "CKK_RSA"))
   assertBool "SECRET/HOTP resolves"
-    (findRule "CKO_SECRET_KEY" "CKK_HOTP" /= Nothing)
+    (isJust (findRule "CKO_SECRET_KEY" "CKK_HOTP"))
   -- KEM pairs carry no presence rule: CKA_DERIVE defaults FALSE
   -- via kemNoDerive (it must READ false, not go missing).
   assertEqual "PUB/KEM has no presence rule" Nothing
