@@ -234,7 +234,7 @@ data CryptoAcquisition = CryptoAcquisition
 -- | Production acquisition steps.
 cryptoAcquisition :: CryptoAcquisition
 cryptoAcquisition = CryptoAcquisition
-  { caInit = \env -> initialize env defaultInitArgs
+  { caInit = (`initialize` defaultInitArgs)
   , caSeat = seatToken
   , caOpenBackend = openBackend "provider=default"
   , caCloseBackend = closeBackend

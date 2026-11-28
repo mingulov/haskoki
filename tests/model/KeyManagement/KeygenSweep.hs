@@ -185,7 +185,7 @@ sweepLengths (SweepFixed n) =
 sweepLengths (SweepDiscrete ns) =
   (ns, filter (`notElem` ns) [0, 1, 8, 20, 48, 65], Nothing)
 sweepLengths (SweepRange lo hi) =
-  ([lo, (lo + hi) `div` 2, hi], [0] ++ [x | x <- [lo - 1, hi + 1], x > 0], Nothing)
+  ([lo, (lo + hi) `div` 2, hi], 0 : [x | x <- [lo - 1, hi + 1], x > 0], Nothing)
 
 caseKeygenSweep :: IO ()
 caseKeygenSweep = withSynth $ \answer -> do

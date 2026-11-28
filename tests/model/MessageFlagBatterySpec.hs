@@ -294,7 +294,7 @@ loadFlags = do
                      Just inner ->
                        let flags = [ T.strip f
                                    | f <- T.splitOn "|" (T.dropEnd 1 inner) ]
-                       in if any (not . ("CKF_" `T.isPrefixOf`)) flags
+                       in if (not . all ("CKF_" `T.isPrefixOf`)) flags
                           then Left ("bad inc flags: " ++ T.unpack l)
                           else Right (n, flags, ())
           _ -> Left ("bad inc row cells: " ++ T.unpack l)

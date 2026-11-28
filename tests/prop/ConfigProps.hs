@@ -66,7 +66,7 @@ genLine = oneof
   [ (\s -> "[" ++ s ++ "]") <$> oneof [genAtom, pure "", pure "a[b", pure " a "]
   , elements ["[", "]", "[]", "[a", "a]", "="]
   , (\k v -> k ++ " = " ++ v) <$> genAtom <*> genValue
-  , (\k -> k ++ " =") <$> genAtom
+  , (++ " =") <$> genAtom
   , (\v -> "= " ++ v) <$> genValue
   , (\c -> "#" ++ c) <$> listOf (elements "ab #01_-")
   , elements ["", " ", "   "]

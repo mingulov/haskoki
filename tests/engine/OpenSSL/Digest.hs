@@ -28,7 +28,7 @@ import OpenSSL.Fixtures
 
 expectNative :: Show a => String -> EngineResult a -> IO ()
 expectNative label r = case r of
-  EngineFail (BackendNative _ _ _) -> pure ()
+  EngineFail (BackendNative {}) -> pure ()
   other -> assertFailure (label ++ ": expected BackendNative, got " ++ show other)
 
 sha256Empty :: ByteString

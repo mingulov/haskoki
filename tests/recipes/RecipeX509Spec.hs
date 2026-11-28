@@ -110,9 +110,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (rsaX509RecipeFor (MechanismId 0x4712))
   assertEqual "v1.5 has no X.509 recipe" Nothing
-    (rsaX509RecipeFor (MechanismId (ckm_RSA_PKCS)))
+    (rsaX509RecipeFor (MechanismId ckm_RSA_PKCS))
   assertEqual "OAEP has no X.509 recipe" Nothing
-    (rsaX509RecipeFor (MechanismId (ckm_RSA_PKCS_OAEP)))
+    (rsaX509RecipeFor (MechanismId ckm_RSA_PKCS_OAEP))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -200,9 +200,9 @@ caseDriverMap = do
   assertEqual "driver cipher rejects params" Nothing
     (rsaX509CipherFor x509Mech (BS.pack [0]))
   assertEqual "non-x509 sig uncovered" Nothing
-    (rsaX509SigFor (MechanismId (ckm_RSA_PKCS)) BS.empty)
+    (rsaX509SigFor (MechanismId ckm_RSA_PKCS) BS.empty)
   assertEqual "non-x509 cipher uncovered" Nothing
-    (rsaX509CipherFor (MechanismId (ckm_RSA_PKCS_OAEP)) BS.empty)
+    (rsaX509CipherFor (MechanismId ckm_RSA_PKCS_OAEP) BS.empty)
 
 -- | The recover shape for a 2048-bit RSA key: capacity and tag
 -- width both fix the modulus width (the driver block stages

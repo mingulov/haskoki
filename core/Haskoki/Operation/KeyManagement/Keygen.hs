@@ -682,7 +682,7 @@ planGenerateKeyPair rules model st mech pubT privT =
         Right () -> KeyEffect pw fx
   where
     validated
-      | mech == MechanismId (ckm_ML_KEM_KEY_PAIR_GEN) =
+      | mech == MechanismId ckm_ML_KEM_KEY_PAIR_GEN =
           withPair st mech ckkMlKem pubT privT $ \pubA privA -> do
             alg <- kemAlgOf pubA privA
             pubA' <- kemNoDerive pubT pubA

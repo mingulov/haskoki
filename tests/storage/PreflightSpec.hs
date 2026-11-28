@@ -1818,7 +1818,7 @@ caseMigrateVerifyFails = withScratch "migrate" $ \dir -> do
   createDirectory backups
   pre <- BS.readFile store
   cfg <- loadConfigOrFail cfgPath
-  let lossy = fixedClock { mhSQLite = noMigrationHooks { mgBeforeCommit = \db -> S.exec db "DELETE FROM objects" } }
+  let lossy = fixedClock { mhSQLite = noMigrationHooks { mgBeforeCommit = (`S.exec` "DELETE FROM objects") } }
   r <- migrateStoreWith lossy store cfg backups
   case r of
     Left err@(MigrateVerifyFailed b why) -> do
@@ -2078,7 +2078,7 @@ caseMigrateCommitFailureHonest = withScratch "migrate" $ \dir -> do
   createDirectory backups
   cfg <- loadConfigOrFail cfgPath
   before <- captureState store
-  let commitEarly = fixedClock { mhSQLite = noMigrationHooks { mgBeforeCommit = \db -> S.exec db "COMMIT" } }
+  let commitEarly = fixedClock { mhSQLite = noMigrationHooks { mgBeforeCommit = (`S.exec` "COMMIT") } }
   r <- migrateStoreWith commitEarly store cfg backups
   case r of
     Left err@(MigrateCommitUnknown _ _) -> do
@@ -2180,7 +2180,7 @@ caseForeignSidecarRemedy = do
   assertBool "keep both" ("keep both" `isInfixOf` detail)
   assertBool "check again" ("run store check again" `isInfixOf` detail)
   assertBool "no start-the-service route" (not ("Start the serving" `isInfixOf` detail))
-  assertBool "single line" (not ('\n' `elem` detail))
+  assertBool "single line" ('\n' `notElem` detail)
   assertNoPins "remedy" (tag ++ ": " ++ detail)
   let (tag2, detail2) = renderStoreRefusal (StoreForeignSidecar "/srv/t/token.sqlite-shm")
   assertEqual "shm tag" "store-foreign-sidecar" tag2

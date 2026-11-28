@@ -414,7 +414,7 @@ kwBlobLen :: MechanismId -> Int -> Maybe Int
 kwBlobLen mech n
   | mech == aesKwMech
   , n >= 16 && n `mod` 8 == 0 = Just (n + 8)
-  | (mech == aesKwPadMech || mech == aesKwpMech)
+  | mech == aesKwPadMech || mech == aesKwpMech
   , n >= 1 = Just (n + (8 - n `mod` 8) `mod` 8 + 8)
   | otherwise = Nothing
 

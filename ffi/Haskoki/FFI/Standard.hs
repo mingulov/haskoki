@@ -818,7 +818,7 @@ data StdAcquisition = StdAcquisition
 -- | Production acquisition steps.
 stdAcquisition :: StdAcquisition
 stdAcquisition = StdAcquisition
-  { saInit = \env -> initialize env defaultInitArgs
+  { saInit = (`initialize` defaultInitArgs)
   , saOpenStore = openStdStore
   , saCloseStore = closeStdStore
   , saOpenBackend = openBackend "provider=default"
@@ -1791,7 +1791,7 @@ withStdAsyncBinding inst sid function action = do
     Nothing -> pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
     Just binding -> do
       views <- readIORef (siAsyncViews inst)
-      maybe (pure ckrGeneralError) (\view -> action view binding) (Map.lookup sid views)
+      maybe (pure ckrGeneralError) (`action` binding) (Map.lookup sid views)
 
 removeStdAsyncBinding :: StdInstance -> SessionId -> JobFunction -> IO ()
 removeStdAsyncBinding inst sid function =
@@ -2088,15 +2088,15 @@ buildObjectProjection ids m m' (StateDelta ops) = ObjectProjection
     tokenOf slot = Map.findWithDefault (tokenIdForSlot slot) slot ids
     putOf (DeltaCreateObjectFull oid _ _ _) =
       case Map.lookup oid (mObjects m') of
-        Just ost' | osOwner ost' == Nothing ->
+        Just ost' | isNothing (osOwner ost') ->
           [ObjectPut Nothing (objectToRecord (tokenOf (osSlot ost')) ost')]
         _ -> []
     putOf (DeltaSetAttributes oid _) =
       case Map.lookup oid (mObjects m') of
-        Just ost' | osOwner ost' == Nothing ->
+        Just ost' | isNothing (osOwner ost') ->
           let rec' = objectToRecord (tokenOf (osSlot ost')) ost'
               expected = case Map.lookup oid (mObjects m) of
-                Just ost | osOwner ost == Nothing -> Just (osRevision ost)
+                Just ost | isNothing (osOwner ost) -> Just (osRevision ost)
                 _ -> Nothing
           in [ObjectPut expected rec']
         _ -> []
@@ -2106,7 +2106,7 @@ buildObjectProjection ids m m' (StateDelta ops) = ObjectProjection
       | otherwise = []
     dropOf _ = []
     destroyedTokenOwned oid = case Map.lookup oid (mObjects m) of
-      Just ost -> osOwner ost == Nothing
+      Just ost -> isNothing (osOwner ost)
       Nothing -> False
 
 -- | A projection with no puts, drops, or meta rows bypasses the
@@ -6667,7 +6667,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
                     m <- snapshotModel (siEnv inst)
                     let plan = planDerive (envRules (siEnv inst)) m st mid
                           (ExternalHandle (fromIntegral baseH))
-                          (encodeDeriveParams blob ([entries] ++ extraTmpls))
+                          (encodeDeriveParams blob (entries : extraTmpls))
                     case wb of
                       WbKeyMat slots -> do
                         eOut <- runKeyPlanFull inst m st plan

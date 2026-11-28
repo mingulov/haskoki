@@ -916,7 +916,7 @@ caseMagicLinkSkipped = do
       BC8.writeFile store (BC8.replicate 64 's')
       createLink store survivor
       cDir <- canonicalizePath dir
-      bracket (openFile store ReadMode) hClose $ \_h -> do
+      withFile store ReadMode $ \_h -> do
         removeFile store
         mLink <- findProcFd (cDir ++ "/store.sqlite")
         case mLink of

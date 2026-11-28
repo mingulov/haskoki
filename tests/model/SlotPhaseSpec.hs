@@ -92,7 +92,7 @@ spec = testGroup "Slot phases"
             sc' = setStaged (Just sampleStaged) sc
         assertEqual "phase staged" (PhaseStaged sampleStaged) (phaseOf sc')
         assertEqual "staged held" (Just sampleStaged) (stagedOf sc')
-        assertEqual "buffer retained" ("kept") (bufferedOf sc')
+        assertEqual "buffer retained" "kept" (bufferedOf sc')
     , testCase "stages a live slot, clearing the stream" $ do
         let sc = setLive sampleStream sampleCommon
             sc' = setStaged (Just sampleStaged) sc
@@ -197,7 +197,7 @@ sampleStream = DigestStream (EngineResourceId 7) True
 
 -- | A sample staged final output.
 sampleStaged :: StagedOutput
-sampleStaged = StagedOutput "digest" ("out") (OpLive (Consumption 0))
+sampleStaged = StagedOutput "digest" "out" (OpLive (Consumption 0))
 
 -- | A sample session over slot 7.
 mkSession :: SessionId -> SessionState

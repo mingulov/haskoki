@@ -295,7 +295,7 @@ resolveStorePathTracked p
                        ('/' : _) -> follow (target ++ cs) [] True sawFinal (n + 1)
                        _ -> follow (target ++ cs) stack absolute sawFinal (n + 1)
     popForDotDot :: Bool -> [String] -> [String]
-    popForDotDot absolute [] = if absolute then [] else [".."]
+    popForDotDot absolute [] = [".." | not absolute]
     popForDotDot absolute stack
       | absolute = init stack
       | last stack == ".." = stack ++ [".."]

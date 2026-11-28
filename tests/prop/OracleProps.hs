@@ -135,7 +135,7 @@ sha256Mech :: MechanismId
 sha256Mech = MechanismId 0x250
 
 sha512Mech :: MechanismId
-sha512Mech = MechanismId (ckm_SHA512)
+sha512Mech = MechanismId ckm_SHA512
 
 hmacMech :: MechanismId
 hmacMech = MechanismId 0x251

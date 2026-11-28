@@ -488,7 +488,7 @@ caseSaveAsValidated = do
     Right sc -> assertEqual "one step" 1 (length (scSteps sc))
   where
     openWith extras = scenarioWith "c4-saveas" Nothing
-      [JObj ([("action", JStr "session.open")] ++ extras)]
+      [JObj (("action", JStr "session.open") : extras)]
 
 -- | 'expect' must be an object carrying the clause its action
 -- produces ('return' everywhere; the slot wait also takes 'event'
@@ -1185,7 +1185,7 @@ caseCapacityZero = do
     (prefix ++ [signWith 256 "CKR_OK"])
   assertEqual ("sized capacity signs: " ++ ceErr r3) 0 (ceCode r3)
   assertBool "consumption echoed"
-    (("bytes=1 capacity=256") `isInfixOf` ceOut r3)
+    ("bytes=1 capacity=256" `isInfixOf` ceOut r3)
 
 -- | Steps before any initialize refuse; expecting OK for one fails
 -- the run.

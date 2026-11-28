@@ -253,7 +253,7 @@ coverDeletedJobIds :: Maybe String -> [Word64] -> Maybe String
 coverDeletedJobIds mStored doomed
   | null doomed = mStored
   | otherwise = case base of
-      Just b -> Just (encodeHexWord64 (foldr max b (map saturate doomed)))
+      Just b -> Just (encodeHexWord64 (foldr (max . saturate) b doomed))
       Nothing -> mStored
   where
     base = case mStored of

@@ -121,9 +121,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (des3macRecipeFor (MechanismId 0x4712))
   assertEqual "HMAC has no 3DES-MAC recipe" Nothing
-    (des3macRecipeFor (MechanismId (ckm_SHA256_HMAC)))
+    (des3macRecipeFor (MechanismId ckm_SHA256_HMAC))
   assertEqual "CMAC has no 3DES-MAC recipe" Nothing
-    (des3macRecipeFor (MechanismId (ckm_DES3_CMAC)))
+    (des3macRecipeFor (MechanismId ckm_DES3_CMAC))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -175,8 +175,8 @@ caseKeyLens = do
 -- ---------------------------------------------------------------------------
 
 des3macMech, des3macGenMech :: MechanismId
-des3macMech = MechanismId (ckm_DES3_MAC)
-des3macGenMech = MechanismId (ckm_DES3_MAC_GENERAL)
+des3macMech = MechanismId ckm_DES3_MAC
+des3macGenMech = MechanismId ckm_DES3_MAC_GENERAL
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -212,8 +212,8 @@ caseInitParams = do
 
 caseDriverMap :: IO ()
 caseDriverMap = do
-  let plain = MechanismId (ckm_DES3_MAC)
-      gen = MechanismId (ckm_DES3_MAC_GENERAL)
+  let plain = MechanismId ckm_DES3_MAC
+      gen = MechanismId ckm_DES3_MAC_GENERAL
   assertEqual "two-key half block" (Just (C_DES3_ECB, Just 4)) (des3macSpecFor plain BS.empty 16)
   assertEqual "three-key half block" (Just (C_DES3_ECB, Just 4)) (des3macSpecFor plain BS.empty 24)
   assertEqual "bad length" Nothing (des3macSpecFor plain BS.empty 32)
@@ -225,9 +225,9 @@ caseDriverMap = do
   assertEqual "general over block" Nothing (des3macSpecFor gen (encodeMacGeneral 9) 24)
   assertEqual "general zero" Nothing (des3macSpecFor gen (encodeMacGeneral 0) 16)
   assertEqual "non-MAC uncovered" Nothing
-    (des3macSpecFor (MechanismId (ckm_SHA256_HMAC)) BS.empty 32)
+    (des3macSpecFor (MechanismId ckm_SHA256_HMAC) BS.empty 32)
   assertEqual "CMAC uncovered" Nothing
-    (des3macSpecFor (MechanismId (ckm_DES3_CMAC)) BS.empty 24)
+    (des3macSpecFor (MechanismId ckm_DES3_CMAC) BS.empty 24)
   -- Whole-table agreement: every (recipe, key length) pair maps.
   mapM_ (\(suffix, isGen) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))

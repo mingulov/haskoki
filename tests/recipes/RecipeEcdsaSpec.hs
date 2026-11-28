@@ -130,9 +130,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (ecdsaRecipeFor (MechanismId 0x4712))
   assertEqual "ECDH has no ECDSA recipe" Nothing
-    (ecdsaRecipeFor (MechanismId (ckm_ECDH1_DERIVE)))
+    (ecdsaRecipeFor (MechanismId ckm_ECDH1_DERIVE))
   assertEqual "EdDSA has no ECDSA recipe" Nothing
-    (ecdsaRecipeFor (MechanismId (ckm_EDDSA)))
+    (ecdsaRecipeFor (MechanismId ckm_EDDSA))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -195,8 +195,8 @@ caseParams = do
     ) groupShape
 
 ecdsaMech, rawMech :: MechanismId
-ecdsaMech = MechanismId (ckm_ECDSA_SHA256)
-rawMech = MechanismId (ckm_ECDSA)
+ecdsaMech = MechanismId ckm_ECDSA_SHA256
+rawMech = MechanismId ckm_ECDSA
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -286,7 +286,7 @@ caseCurveSniff = do
 
 caseDriverMap :: IO ()
 caseDriverMap = do
-  let sha256 = MechanismId (ckm_ECDSA_SHA256)
+  let sha256 = MechanismId ckm_ECDSA_SHA256
   assertEqual "sha256 DER P-256"
     (Just (SigECDSA (EcSpec "P-256" "DER") (Just D_SHA256)))
     (ecdsaSpecFor sha256 "DER" p256Pub)
@@ -308,7 +308,7 @@ caseDriverMap = do
     (Just (SigECDSA (EcSpec "P-256" "DER") (Just D_SHA256)))
     (ecdsaSpecFor sha256 "DER" (KeyBytes (BS.replicate 32 0)))
   assertEqual "non-ECDSA uncovered" Nothing
-    (ecdsaSpecFor (MechanismId (ckm_SHA256_RSA_PKCS)) "DER" p256Pub)
+    (ecdsaSpecFor (MechanismId ckm_SHA256_RSA_PKCS) "DER" p256Pub)
   -- Whole-table agreement: every (recipe, encoding, curve) triple maps.
   mapM_ (\(suffix, _stem, alg) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))

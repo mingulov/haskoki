@@ -185,7 +185,7 @@ withOpenPause mkScope dir want action =
     (\(prevDir, prevWant) -> reapThenRestore mkScope $ do
         restoreEnv "HASKOKI_OPEN_PAUSE" prevDir
         restoreEnv "HASKOKI_OPEN_PAUSE_PATH" prevWant)
-    (\_ -> action)
+    (const action)
 
 -- | Probe-error guard: a @\/proc@ root the opener cannot read
 -- (@EACCES@) defers to the kernel lock - a held lock fails closed
@@ -710,7 +710,7 @@ testPauseDirectWaitsOnLoop mkScope =
         -- Tracked so a failing run cannot leave it writing into the
         -- removed scratch directory (reaped before restore).
         _ <- forkOpener mkScope (\_ -> pure ()) (threadDelay 100000 >> writeFile (pauseDir </> "go") "go\n")
-        mDone <- timeout (1000000) (pauseForFreshCreate True path)
+        mDone <- timeout 1000000 (pauseForFreshCreate True path)
         case mDone of
           Nothing -> assertFailure "directpause: pause did not release on go file within 1s (not waiting on the loop)"
           Just () -> pure ()

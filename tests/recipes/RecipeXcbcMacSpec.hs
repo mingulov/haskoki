@@ -115,9 +115,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (xcbcRecipeFor (MechanismId 0x4712))
   assertEqual "HMAC has no XCBC recipe" Nothing
-    (xcbcRecipeFor (MechanismId (ckm_SHA256_HMAC)))
+    (xcbcRecipeFor (MechanismId ckm_SHA256_HMAC))
   assertEqual "CMAC has no XCBC recipe" Nothing
-    (xcbcRecipeFor (MechanismId (ckm_AES_CMAC)))
+    (xcbcRecipeFor (MechanismId ckm_AES_CMAC))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -161,8 +161,8 @@ caseKeyLens = do
 -- ---------------------------------------------------------------------------
 
 xcbcMech, xcbc96Mech :: MechanismId
-xcbcMech = MechanismId (ckm_AES_XCBC_MAC)
-xcbc96Mech = MechanismId (ckm_AES_XCBC_MAC_96)
+xcbcMech = MechanismId ckm_AES_XCBC_MAC
+xcbc96Mech = MechanismId ckm_AES_XCBC_MAC_96
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -198,8 +198,8 @@ caseInitParams = do
 
 caseDriverMap :: IO ()
 caseDriverMap = do
-  let plain = MechanismId (ckm_AES_XCBC_MAC)
-      trunc = MechanismId (ckm_AES_XCBC_MAC_96)
+  let plain = MechanismId ckm_AES_XCBC_MAC
+      trunc = MechanismId ckm_AES_XCBC_MAC_96
   assertEqual "128-bit full tag"
     (Just (C_AES128_ECB, Just 16)) (xcbcSpecFor plain BS.empty 16)
   assertEqual "192 refused" Nothing (xcbcSpecFor plain BS.empty 24)
@@ -209,9 +209,9 @@ caseDriverMap = do
     (Just (C_AES128_ECB, Just 12)) (xcbcSpecFor trunc BS.empty 16)
   assertEqual "96 192 refused" Nothing (xcbcSpecFor trunc BS.empty 24)
   assertEqual "non-MAC uncovered" Nothing
-    (xcbcSpecFor (MechanismId (ckm_SHA256_HMAC)) BS.empty 16)
+    (xcbcSpecFor (MechanismId ckm_SHA256_HMAC) BS.empty 16)
   assertEqual "CMAC uncovered" Nothing
-    (xcbcSpecFor (MechanismId (ckm_AES_CMAC)) BS.empty 16)
+    (xcbcSpecFor (MechanismId ckm_AES_CMAC) BS.empty 16)
   -- Whole-table agreement: every recipe maps on its 128-bit key.
   mapM_ (\(suffix, _) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))

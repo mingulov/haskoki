@@ -174,12 +174,12 @@ ctorName op = case op of
   DeltaBumpGeneration _ _ -> "BumpGeneration"
   DeltaCreateObject _ -> "CreateObject"
   DeltaDestroyObject _ -> "DestroyObject"
-  DeltaCreateObjectFull _ _ _ _ -> "CreateObjectFull"
+  DeltaCreateObjectFull {} -> "CreateObjectFull"
   DeltaSetAttributes _ _ -> "SetAttributes"
   DeltaBindHandle _ _ -> "BindHandle"
   DeltaUnbindHandle _ -> "UnbindHandle"
   DeltaBumpHandle _ -> "BumpHandle"
-  DeltaOpenSession _ _ _ -> "OpenSession"
+  DeltaOpenSession {} -> "OpenSession"
   DeltaSetSessionLogin _ _ -> "SetSessionLogin"
   DeltaSetTokenAuth _ _ -> "SetTokenAuth"
   DeltaSetSessionOps _ _ -> "SetSessionOps"
@@ -215,12 +215,12 @@ genOpFull14 s0 =
       genV = Generation (1 + fromIntegral ((s2 `div` 450) `mod` 4))
       readOnly = s3 `mod` 2 == 1
       attrs =
-        if s3 `div` 2 `mod` 2 == 0
+        if even (s3 `div` 2)
           then Map.empty
           else Map.singleton AttrClass (ValULong (fromIntegral (s3 `mod` 7)))
       over13 = Map.singleton AttrClass (ValULong (fromIntegral (s3 `mod` 7)))
       owner =
-        if s3 `div` 4 `mod` 2 == 0
+        if even (s3 `div` 4)
           then Nothing
           else Just sid2
       loginV = case s3 `div` 8 `mod` 3 of
@@ -229,8 +229,8 @@ genOpFull14 s0 =
         _ -> LoginSO
       authV =
         TokenAuth
-          (if s3 `div` 24 `mod` 2 == 0 then Nothing else Just AuthUser)
-          (if s3 `div` 48 `mod` 2 == 0 then Nothing else Just "test-user")
+          (if even (s3 `div` 24) then Nothing else Just AuthUser)
+          (if even (s3 `div` 48) then Nothing else Just "test-user")
           (fromIntegral (s3 `div` 96 `mod` 5))
           (fromIntegral (s3 `div` 480 `mod` 4))
           (fromIntegral (s3 `div` 1920 `mod` 4))

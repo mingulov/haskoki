@@ -112,13 +112,13 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (mldsaRecipeFor (MechanismId 0x4712))
   assertEqual "ECDSA has no ML-DSA recipe" Nothing
-    (mldsaRecipeFor (MechanismId (ckm_ECDSA)))
+    (mldsaRecipeFor (MechanismId ckm_ECDSA))
   assertEqual "DSA has no ML-DSA recipe" Nothing
-    (mldsaRecipeFor (MechanismId (ckm_DSA)))
+    (mldsaRecipeFor (MechanismId ckm_DSA))
   assertEqual "EdDSA has no ML-DSA recipe" Nothing
-    (mldsaRecipeFor (MechanismId (ckm_EDDSA)))
+    (mldsaRecipeFor (MechanismId ckm_EDDSA))
   assertEqual "raw id resolves" (Just "CKM_ML_DSA")
-    (rmlName <$> mldsaRecipeFor (MechanismId (ckm_ML_DSA)))
+    (rmlName <$> mldsaRecipeFor (MechanismId ckm_ML_DSA))
 
 -- | Canonical default-params image: two zero words (hedge 0 =
 -- preferred, length 0).
@@ -128,7 +128,7 @@ defaultImage = BS.replicate 16 0x00
 caseCodec :: IO ()
 caseCodec = do
   assertEqual "mldsa codec" (ParameterCodec "mldsa-params" 1) mldsaCodec
-  case mldsaRecipeFor (MechanismId (ckm_ML_DSA)) of
+  case mldsaRecipeFor (MechanismId ckm_ML_DSA) of
     Nothing -> assertFailure "CKM_ML_DSA unresolved"
     Just r -> assertEqual "codec row" mldsaCodec (mldsaCodecFor r)
   assertEqual "default encodes to two zero words" defaultImage
@@ -200,7 +200,7 @@ caseParams = do
     ) [BS.empty, defaultImage, encodeMldsaParams HedgeDeterministic "CTX"]
 
 mldsaMech :: MechanismId
-mldsaMech = MechanismId (ckm_ML_DSA)
+mldsaMech = MechanismId ckm_ML_DSA
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -250,7 +250,7 @@ loadKeys = mapM load
 caseDriverMap :: IO ()
 caseDriverMap = do
   keys <- loadKeys
-  let mldsa = MechanismId (ckm_ML_DSA)
+  let mldsa = MechanismId ckm_ML_DSA
   mapM_ (\(alg, pub, priv) -> do
     assertEqual ("SPKI maps, level " ++ show alg)
       (Just (SigMLDSA alg False BS.empty True))
@@ -284,9 +284,9 @@ caseDriverMap = do
   assertEqual "malformed refused" Nothing
     (mldsaSpecFor mldsa "PEM" pub44)
   assertEqual "non-ML-DSA uncovered" Nothing
-    (mldsaSpecFor (MechanismId (ckm_EDDSA)) BS.empty pub44)
+    (mldsaSpecFor (MechanismId ckm_EDDSA) BS.empty pub44)
   assertEqual "ECDSA uncovered" Nothing
-    (mldsaSpecFor (MechanismId (ckm_ECDSA)) BS.empty pub44)
+    (mldsaSpecFor (MechanismId ckm_ECDSA) BS.empty pub44)
   assertEqual "unscannable key defaults ML-DSA-44"
     (Just (SigMLDSA ML_DSA_44 False BS.empty True))
     (mldsaSpecFor mldsa defaultImage (KeyBytes (BS.replicate 32 0)))

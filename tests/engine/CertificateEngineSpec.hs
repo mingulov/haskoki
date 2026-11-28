@@ -420,7 +420,7 @@ caseReadOnlyCycles envLock = do
         -- handles, so the handle high-water flush fires (this is
         -- what keeps the generations disjoint below).
         assertEqual ("flush committed gen " ++ show gen)
-          (if gen == 0 then [] else ["committed"]) flushTags
+          (["committed" | gen /= 0]) flushTags
   forM_ [0, 1, 2, 3] runGen
   sets <- readIORef genHandles
   assertDisjoint "readonly cycles" sets

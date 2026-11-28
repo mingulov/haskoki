@@ -765,7 +765,7 @@ boxKilledMemory park = do
   world <- newMemoryWorld
   (tracked, opened) <- trackOpened (memoryStoreSteps world asyncAcquisition)
   (acq, readCounts) <- countingAcquisitionOver tracked
-  (do killVictimAt park acq (\a -> openStoreBoxWith a nullPtr)
+  (do killVictimAt park acq (`openStoreBoxWith` nullPtr)
       c <- readCounts
       (refused, why) <- memoryReopenRefused world
       assertBalanced ("memory world reopen: " ++ why) c
@@ -778,7 +778,7 @@ ctxKilledGated :: AcquireStep -> IO ()
 ctxKilledGated step = withOwnGate $ \g -> do
   (tracked, opened) <- trackOpened (gatedBackendSteps g asyncAcquisition)
   (acq, readCounts) <- countingAcquisitionOver tracked
-  (do killVictimAt (parkAt step) acq (\a -> openAsyncCtxWith a defaultConfig)
+  (do killVictimAt (parkAt step) acq (`openAsyncCtxWith` defaultConfig)
       c <- readCounts
       envOut <- c_ownGateEnvOutstanding g
       let note = "env_outstanding=" ++ show envOut

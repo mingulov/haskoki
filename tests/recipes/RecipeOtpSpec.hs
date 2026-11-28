@@ -114,7 +114,7 @@ hex s = BS.pack (go (filter isHexDigit s))
     go [_] = error "hex: odd digit count"
 
 hotpMech :: MechanismId
-hotpMech = MechanismId (ckm_HOTP)
+hotpMech = MechanismId ckm_HOTP
 
 recipeOf :: OtpRecipe
 recipeOf = case hotpRecipeFor hotpMech of
@@ -142,7 +142,7 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (hotpRecipeFor (MechanismId 0x4712))
   assertEqual "HMAC-SHA1 has no HOTP recipe" Nothing
-    (hotpRecipeFor (MechanismId (ckm_SHA_1_HMAC)))
+    (hotpRecipeFor (MechanismId ckm_SHA_1_HMAC))
 
 caseCodec :: IO ()
 caseCodec = do

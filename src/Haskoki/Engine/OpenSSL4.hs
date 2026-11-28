@@ -1928,7 +1928,7 @@ withOpenBackend env op action = withEnvGate env $ do
   closed <- readMVar (osslClosed env)
   if closed
     then pure (EngineFail (BackendInvalidState op "backend is closed"))
-    else withForeignPtr (osslEnv env) $ \_ -> action
+    else withForeignPtr (osslEnv env) $ const action
 
 -- | Gate-then-run for total lifecycle methods ('releaseResource',
 -- 'destroyKey'): the gate serializes against 'closeBackend'; on a
@@ -2226,20 +2226,20 @@ cipherRunWorker env op enc spec key iv input = do
                 ++ " outside 1..1024 (R2 fail-closed)")))
         | isKwSpec spec && BS.length input < 16 ->
             pure (EngineFail (BackendBadParam op
-              ("KW input must be at least 16 bytes (RFC 3394)")))
+              "KW input must be at least 16 bytes (RFC 3394)"))
         | isKwpSpec spec && BS.null input ->
             pure (EngineFail (BackendBadParam op
-              ("KWP input must be non-empty (the provider answers empty input with a vacuous 0-byte success)")))
+              "KWP input must be non-empty (the provider answers empty input with a vacuous 0-byte success)"))
         | not enc && isKwSpec spec && BS.length input < 24 ->
             pure (EngineFail (BackendBadParam op
-              ("KW ciphertext must be at least 24 bytes (16-byte minimum plaintext plus IV)")))
+              "KW ciphertext must be at least 24 bytes (16-byte minimum plaintext plus IV)"))
         | not enc && isKwpSpec spec
           && (BS.length input < 16 || BS.length input `mod` 8 /= 0) ->
             pure (EngineFail (BackendBadParam op
-              ("KWP ciphertext must be a multiple of 8, at least 16 bytes")))
+              "KWP ciphertext must be a multiple of 8, at least 16 bytes"))
         | isXtsSpec spec && BS.length input < 16 ->
             pure (EngineFail (BackendBadParam op
-              ("XTS input must be at least 16 bytes (IEEE 1619 data unit)")))
+              "XTS input must be at least 16 bytes (IEEE 1619 data unit)"))
         | otherwise -> do
             r <- withForeignPtr (osslEnv env) $ \_ ->
               cipherNative (osslCtx env) (cipherPropQ env spec) enc spec

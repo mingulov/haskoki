@@ -84,7 +84,7 @@ spec = testGroup "GMAC recipe"
 -- ---------------------------------------------------------------------------
 
 gmacMech :: MechanismId
-gmacMech = MechanismId (ckm_AES_GMAC)
+gmacMech = MechanismId ckm_AES_GMAC
 
 caseTable :: IO ()
 caseTable = case gmacRecipes of
@@ -99,9 +99,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (gmacRecipeFor (MechanismId 0x4712))
   assertEqual "HMAC has no GMAC recipe" Nothing
-    (gmacRecipeFor (MechanismId (ckm_SHA256_HMAC)))
+    (gmacRecipeFor (MechanismId ckm_SHA256_HMAC))
   assertEqual "GCM has no GMAC recipe" Nothing
-    (gmacRecipeFor (MechanismId (ckm_AES_GCM)))
+    (gmacRecipeFor (MechanismId ckm_AES_GCM))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -207,6 +207,6 @@ caseDriverMap = do
   assertEqual "unapproved width" Nothing
     (gmacSpecFor gmacMech (encodeGcmParams iv12 BS.empty 5) 16)
   assertEqual "non-MAC uncovered" Nothing
-    (gmacSpecFor (MechanismId (ckm_SHA256_HMAC)) good 16)
+    (gmacSpecFor (MechanismId ckm_SHA256_HMAC) good 16)
   assertEqual "GCM uncovered" Nothing
-    (gmacSpecFor (MechanismId (ckm_AES_GCM)) good 16)
+    (gmacSpecFor (MechanismId ckm_AES_GCM) good 16)

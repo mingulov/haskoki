@@ -54,7 +54,7 @@ import Haskoki.Types (ExternalHandle (..), ObjectId, ReturnCode (..))
 -- unreachable-defensive and denies at the call site.
 auxAttrsOf :: Model -> Maybe ObjectId -> Maybe (Maybe (Map.Map AttributeType AttributeValue))
 auxAttrsOf _ Nothing = Just Nothing
-auxAttrsOf model (Just oid) = Just <$> (osAttrs <$> Map.lookup oid (mObjects model))
+auxAttrsOf model (Just oid) = Just . osAttrs <$> Map.lookup oid (mObjects model)
 
 -- | How a derive family fills an omitted @CKA_VALUE_LEN@.
 data LenDefault

@@ -71,12 +71,12 @@ isSessionOp op = case op of
   DeltaBumpGeneration _ _ -> True
   DeltaCreateObject _ -> False
   DeltaDestroyObject _ -> False
-  DeltaCreateObjectFull _ _ _ _ -> False
+  DeltaCreateObjectFull {} -> False
   DeltaSetAttributes _ _ -> False
   DeltaBindHandle _ _ -> False
   DeltaBumpHandle _ -> False
   DeltaUnbindHandle _ -> False
-  DeltaOpenSession _ _ _ -> True
+  DeltaOpenSession {} -> True
   DeltaSetSessionLogin _ _ -> True
   DeltaSetTokenAuth _ _ -> True
   DeltaSetSessionOps _ _ -> True
@@ -149,12 +149,12 @@ opClass op = case op of
   DeltaBumpGeneration _ _ -> OCSession
   DeltaCreateObject _ -> OCObject
   DeltaDestroyObject _ -> OCObject
-  DeltaCreateObjectFull _ _ _ _ -> OCObject
+  DeltaCreateObjectFull {} -> OCObject
   DeltaSetAttributes _ _ -> OCObject
   DeltaBindHandle _ _ -> OCObject
   DeltaBumpHandle _ -> OCObject
   DeltaUnbindHandle _ -> OCObject
-  DeltaOpenSession _ _ _ -> OCSession
+  DeltaOpenSession {} -> OCSession
   DeltaSetSessionLogin _ _ -> OCSession
   DeltaSetTokenAuth _ _ -> OCToken
   DeltaSetSessionOps _ _ -> OCSession
@@ -176,11 +176,11 @@ genOpFull s0 =
       genV = Generation (1 + fromIntegral ((s2 `div` 450) `mod` 4))
       readOnly = s3 `mod` 2 == 1
       attrs =
-        if s3 `div` 2 `mod` 2 == 0
+        if even (s3 `div` 2)
           then Map.empty
           else Map.singleton AttrClass (ValULong (fromIntegral (s3 `mod` 7)))
       owner =
-        if s3 `div` 4 `mod` 2 == 0
+        if even (s3 `div` 4)
           then Nothing
           else Just sid2
       loginV = case s3 `div` 8 `mod` 3 of
@@ -189,8 +189,8 @@ genOpFull s0 =
         _ -> LoginSO
       authV =
         TokenAuth
-          (if s3 `div` 24 `mod` 2 == 0 then Nothing else Just AuthUser)
-          (if s3 `div` 48 `mod` 2 == 0 then Nothing else Just "test-user")
+          (if even (s3 `div` 24) then Nothing else Just AuthUser)
+          (if even (s3 `div` 48) then Nothing else Just "test-user")
           (fromIntegral (s3 `div` 96 `mod` 5))
           (fromIntegral (s3 `div` 480 `mod` 4))
           (fromIntegral (s3 `div` 1920 `mod` 4))
@@ -408,7 +408,7 @@ caseAttrNamespace = do
         ]
   assertBool "generator emits attribute updates" (not (null overlays))
   assertBool "generated overlays are nonempty"
-    (all (not . Map.null) overlays)
+    ((not . any Map.null) overlays)
   mapM_ (checkGenOverlay (ObjectId 9)) overlays
   where
     oidWitness = ObjectId 11

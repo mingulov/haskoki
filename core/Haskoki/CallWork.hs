@@ -118,21 +118,21 @@ effectShape fx = case fx of
   FxDigestFeed _ _ -> ShapeDigestFeed
   FxDigestConsume _ -> ShapeDigestConsume
   FxCipher dir _ _ _ _ -> ShapeCipher dir
-  FxSign _ _ _ _ -> ShapeSign
-  FxVerify _ _ _ _ _ -> ShapeVerify
-  FxSignRecover _ _ _ _ _ -> ShapeSignRecover
-  FxVerifyRecover _ _ _ _ _ -> ShapeVerifyRecover
+  FxSign {} -> ShapeSign
+  FxVerify {} -> ShapeVerify
+  FxSignRecover {} -> ShapeSignRecover
+  FxVerifyRecover {} -> ShapeVerifyRecover
   FxMessageCipher dir _ _ _ _ _ -> ShapeMsgCipher dir
-  FxMessageSign _ _ _ _ -> ShapeMsgSign
-  FxMessageVerify _ _ _ _ _ -> ShapeMsgVerify
-  FxGenerateKey _ _ _ -> ShapeKeyMgmt
-  FxWrap _ _ _ _ -> ShapeKeyMgmt
-  FxUnwrap _ _ _ _ -> ShapeKeyMgmt
-  FxAuthWrap _ _ _ _ -> ShapeKeyMgmt
-  FxAuthUnwrap _ _ _ _ -> ShapeKeyMgmt
-  FxDerive _ _ _ _ _ _ -> ShapeKeyMgmt
-  FxKemEncaps _ _ _ _ -> ShapeKeyMgmt
-  FxKemDecaps _ _ _ _ -> ShapeKeyMgmt
+  FxMessageSign {} -> ShapeMsgSign
+  FxMessageVerify {} -> ShapeMsgVerify
+  FxGenerateKey {} -> ShapeKeyMgmt
+  FxWrap {} -> ShapeKeyMgmt
+  FxUnwrap {} -> ShapeKeyMgmt
+  FxAuthWrap {} -> ShapeKeyMgmt
+  FxAuthUnwrap {} -> ShapeKeyMgmt
+  FxDerive {} -> ShapeKeyMgmt
+  FxKemEncaps {} -> ShapeKeyMgmt
+  FxKemDecaps {} -> ShapeKeyMgmt
 
 -- | The slot a finishing function runs over, if it has a finishing
 -- leg. Mirrors 'Haskoki.Transition.runFinisher' arm for arm: the

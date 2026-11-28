@@ -811,7 +811,7 @@ caseCallEffectMatrix = do
             (Left (WorkSessionMismatch h1SidOther h1Sid))
             (checkedCallWork h1SidOther res eff)
     checkNoLeg fid =
-      mapM_ check [s | s <- [minBound .. maxBound]]
+      mapM_ check [minBound .. maxBound]
       where
         check s = mapM_ (checkFx s) allReps
         checkFx s fx = do

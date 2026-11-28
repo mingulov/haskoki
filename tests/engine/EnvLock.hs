@@ -27,4 +27,4 @@ import Control.Concurrent.MVar (MVar, withMVar)
 -- env-sensitive sections in this process. Never nest: the MVar is
 -- not reentrant.
 withEnvLock :: MVar () -> IO a -> IO a
-withEnvLock lock action = withMVar lock (\_ -> action)
+withEnvLock lock action = withMVar lock (const action)

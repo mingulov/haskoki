@@ -213,7 +213,7 @@ keptCause fid res code
       GotCryptoError e -> case e of
         CryptoFailed _ -> Just (CryptoCause fid e)
         CryptoInvalidState _ _ -> Just (CryptoCause fid e)
-        CryptoNative _ _ _ -> Just (CryptoCause fid e)
+        CryptoNative {} -> Just (CryptoCause fid e)
         _ -> Nothing
       _ -> Nothing
 
@@ -240,7 +240,7 @@ interpretError fid terr = case terr of
     CryptoAuthFailed _ -> CKR_ENCRYPTED_DATA_INVALID
     CryptoSigLenRange _ -> CKR_SIGNATURE_LEN_RANGE
     CryptoInvalidState _ _ -> CKR_GENERAL_ERROR
-    CryptoNative _ _ _ -> CKR_GENERAL_ERROR
+    CryptoNative {} -> CKR_GENERAL_ERROR
     CryptoResourceGone _ _ -> resourceGoneCode fid
 
 -- | Bad-key cell: the backend rejected bound key material. Sign,

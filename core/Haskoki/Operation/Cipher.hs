@@ -241,7 +241,7 @@ cipherUpdateSplit mech spec dir total
 -- CTR stream whose shape is unit), else the operation shape.
 streamBlock :: MechanismId -> CipherSpec -> Int
 streamBlock mech spec =
-  fromMaybe (csBlock spec) (crBlockBytes <$> cipherRecipeFor mech)
+  maybe (csBlock spec) crBlockBytes (cipherRecipeFor mech)
 
 -- | The chaining IV for a cipher effect: the running value once the
 -- slot has streamed, else the init IV from the parameters.

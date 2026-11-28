@@ -1265,7 +1265,7 @@ caseJoinedCleanupReopensSameStore = do
   (tracked, opened) <- trackOpened (memoryStoreSteps world asyncAcquisition)
   (acq, readCounts) <- countingAcquisitionOver tracked
   (do
-    ctx2 <- joinedCleanupReopen acq (\a -> openStoreBoxWith a nullPtr)
+    ctx2 <- joinedCleanupReopen acq (`openStoreBoxWith` nullPtr)
     nLive <- asyncLiveHandles ctx2
     assertZero "live_handles" "no live handles" nLive
     (liveAfter, _, _) <- tableStats (acTable ctx2)

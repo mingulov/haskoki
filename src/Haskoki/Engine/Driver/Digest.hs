@@ -32,21 +32,21 @@ import Haskoki.Registry.Generated
 -- table and the recipe can never drift silently).
 digestAlgFor :: MechanismId -> Maybe DigestAlg
 digestAlgFor mech
-  | mech == MechanismId (ckm_BLAKE2B_512) = Just D_BLAKE2B512
-  | mech == MechanismId (ckm_BLAKE2B_160) = Just D_BLAKE2B160
-  | mech == MechanismId (ckm_BLAKE2B_256) = Just D_BLAKE2B256
-  | mech == MechanismId (ckm_BLAKE2B_384) = Just D_BLAKE2B384
-  | mech == MechanismId (ckm_SHA224) = Just D_SHA224
-  | mech == MechanismId (ckm_SHA256) = Just D_SHA256
-  | mech == MechanismId (ckm_SHA384) = Just D_SHA384
-  | mech == MechanismId (ckm_SHA512) = Just D_SHA512
-  | mech == MechanismId (ckm_SHA512_224) = Just D_SHA512_224
-  | mech == MechanismId (ckm_SHA512_256) = Just D_SHA512_256
-  | mech == MechanismId (ckm_SHA3_224) = Just D_SHA3_224
-  | mech == MechanismId (ckm_SHA3_256) = Just D_SHA3_256
-  | mech == MechanismId (ckm_SHA3_384) = Just D_SHA3_384
-  | mech == MechanismId (ckm_SHA3_512) = Just D_SHA3_512
-  | mech == MechanismId (ckm_SHA_1) = Just D_SHA1
-  | mech == MechanismId (ckm_MD5) = Just D_MD5
-  | mech == MechanismId (ckm_RIPEMD160) = Just D_RIPEMD160
+  | mech == MechanismId ckm_BLAKE2B_512 = Just D_BLAKE2B512
+  | mech == MechanismId ckm_BLAKE2B_160 = Just D_BLAKE2B160
+  | mech == MechanismId ckm_BLAKE2B_256 = Just D_BLAKE2B256
+  | mech == MechanismId ckm_BLAKE2B_384 = Just D_BLAKE2B384
+  | mech == MechanismId ckm_SHA224 = Just D_SHA224
+  | mech == MechanismId ckm_SHA256 = Just D_SHA256
+  | mech == MechanismId ckm_SHA384 = Just D_SHA384
+  | mech == MechanismId ckm_SHA512 = Just D_SHA512
+  | mech == MechanismId ckm_SHA512_224 = Just D_SHA512_224
+  | mech == MechanismId ckm_SHA512_256 = Just D_SHA512_256
+  | mech == MechanismId ckm_SHA3_224 = Just D_SHA3_224
+  | mech == MechanismId ckm_SHA3_256 = Just D_SHA3_256
+  | mech == MechanismId ckm_SHA3_384 = Just D_SHA3_384
+  | mech == MechanismId ckm_SHA3_512 = Just D_SHA3_512
+  | mech == MechanismId ckm_SHA_1 = Just D_SHA1
+  | mech == MechanismId ckm_MD5 = Just D_MD5
+  | mech == MechanismId ckm_RIPEMD160 = Just D_RIPEMD160
   | otherwise = Nothing

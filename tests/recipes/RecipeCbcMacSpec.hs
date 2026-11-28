@@ -133,9 +133,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (cbcmacRecipeFor (MechanismId 0x4712))
   assertEqual "HMAC has no CBC-MAC recipe" Nothing
-    (cbcmacRecipeFor (MechanismId (ckm_SHA256_HMAC)))
+    (cbcmacRecipeFor (MechanismId ckm_SHA256_HMAC))
   assertEqual "3DES-MAC has no CBC-MAC recipe" Nothing
-    (cbcmacRecipeFor (MechanismId (ckm_DES3_MAC)))
+    (cbcmacRecipeFor (MechanismId ckm_DES3_MAC))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -275,9 +275,9 @@ caseDriverMap = do
   assertEqual "general over block" Nothing (cbcmacSpecFor aesGen (encodeMacGeneral 17) 24)
   assertEqual "general zero" Nothing (cbcmacSpecFor aesGen (encodeMacGeneral 0) 16)
   assertEqual "non-MAC uncovered" Nothing
-    (cbcmacSpecFor (MechanismId (ckm_SHA256_HMAC)) BS.empty 32)
+    (cbcmacSpecFor (MechanismId ckm_SHA256_HMAC) BS.empty 32)
   assertEqual "3DES-MAC uncovered" Nothing
-    (cbcmacSpecFor (MechanismId (ckm_DES3_MAC)) BS.empty 24)
+    (cbcmacSpecFor (MechanismId ckm_DES3_MAC) BS.empty 24)
   -- Whole-table agreement: every (recipe, key length) pair maps.
   mapM_ (\(suffix, isGen, _) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))

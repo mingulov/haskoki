@@ -116,15 +116,15 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (slhdsaRecipeFor (MechanismId 0x4712))
   assertEqual "ECDSA has no SLH-DSA recipe" Nothing
-    (slhdsaRecipeFor (MechanismId (ckm_ECDSA)))
+    (slhdsaRecipeFor (MechanismId ckm_ECDSA))
   assertEqual "DSA has no SLH-DSA recipe" Nothing
-    (slhdsaRecipeFor (MechanismId (ckm_DSA)))
+    (slhdsaRecipeFor (MechanismId ckm_DSA))
   assertEqual "EdDSA has no SLH-DSA recipe" Nothing
-    (slhdsaRecipeFor (MechanismId (ckm_EDDSA)))
+    (slhdsaRecipeFor (MechanismId ckm_EDDSA))
   assertEqual "ML-DSA has no SLH-DSA recipe" Nothing
-    (slhdsaRecipeFor (MechanismId (ckm_ML_DSA)))
+    (slhdsaRecipeFor (MechanismId ckm_ML_DSA))
   assertEqual "raw id resolves" (Just "CKM_SLH_DSA")
-    (rslName <$> slhdsaRecipeFor (MechanismId (ckm_SLH_DSA)))
+    (rslName <$> slhdsaRecipeFor (MechanismId ckm_SLH_DSA))
 
 -- | Canonical default-params image: two zero words (hedge 0 =
 -- preferred, length 0).
@@ -134,7 +134,7 @@ defaultImage = BS.replicate 16 0x00
 caseCodec :: IO ()
 caseCodec = do
   assertEqual "slhdsa codec" (ParameterCodec "slhdsa-params" 1) slhdsaCodec
-  case slhdsaRecipeFor (MechanismId (ckm_SLH_DSA)) of
+  case slhdsaRecipeFor (MechanismId ckm_SLH_DSA) of
     Nothing -> assertFailure "CKM_SLH_DSA unresolved"
     Just r -> assertEqual "codec row" slhdsaCodec (slhdsaCodecFor r)
   assertEqual "default encodes to two zero words" defaultImage
@@ -206,7 +206,7 @@ caseParams = do
     ) [BS.empty, defaultImage, encodeSlhdsaParams SlhDeterministic "CTX"]
 
 slhdsaMech :: MechanismId
-slhdsaMech = MechanismId (ckm_SLH_DSA)
+slhdsaMech = MechanismId ckm_SLH_DSA
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -268,7 +268,7 @@ loadKeys = mapM load slhSets
 caseDriverMap :: IO ()
 caseDriverMap = do
   keys <- loadKeys
-  let slhdsa = MechanismId (ckm_SLH_DSA)
+  let slhdsa = MechanismId ckm_SLH_DSA
   mapM_ (\(alg, pub, priv) -> do
     assertEqual ("SPKI maps, set " ++ show alg)
       (Just (SigSLHDSA alg BS.empty True))
@@ -302,9 +302,9 @@ caseDriverMap = do
   assertEqual "malformed refused" Nothing
     (slhdsaSpecFor slhdsa "PEM" pub128s)
   assertEqual "non-SLH-DSA uncovered" Nothing
-    (slhdsaSpecFor (MechanismId (ckm_EDDSA)) BS.empty pub128s)
+    (slhdsaSpecFor (MechanismId ckm_EDDSA) BS.empty pub128s)
   assertEqual "ECDSA uncovered" Nothing
-    (slhdsaSpecFor (MechanismId (ckm_ECDSA)) BS.empty pub128s)
+    (slhdsaSpecFor (MechanismId ckm_ECDSA) BS.empty pub128s)
   assertEqual "unscannable key defaults SLH-DSA-SHA2-128s"
     (Just (SigSLHDSA SLH_DSA_SHA2_128s BS.empty True))
     (slhdsaSpecFor slhdsa defaultImage (KeyBytes (BS.replicate 32 0)))

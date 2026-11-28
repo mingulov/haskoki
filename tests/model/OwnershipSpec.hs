@@ -2253,7 +2253,7 @@ caseTableSaltExact = do
   assertEqual "salt stable" s1 (asyncTableSalt t1)
   many <- mapM (const (newAsyncTable 8)) [1 .. 128 :: Int]
   let salts = map asyncTableSalt many
-  assertBool "128 fresh tables, all salts nonzero" (all (/= 0) salts)
+  assertBool "128 fresh tables, all salts nonzero" (0 `notElem` salts)
   assertEqual "128 fresh tables, 128 salts" 128 (Set.size (Set.fromList salts))
 
 -- | Salt-mint boundary: the n-th table (0-based) salts n+1, so the

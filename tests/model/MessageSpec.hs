@@ -289,7 +289,7 @@ caseTwoMessages = do
       (ops5, _, o1) = planMessageOneShot ct1 st3 MsgEncrypt "ct2" one
   assertEqual "one-shot plans ok" CKR_OK (soCode o1)
   ops6 <- case soEffects o1 of
-    [fx@(FxMessageCipher _ _ _ _ _ _)] -> do
+    [fx@(FxMessageCipher {})] -> do
       let (opsS, short) = finishMessage F_EncryptMessage MsgEncrypt ops5 SlotEncrypt "ct2"
             (runMessageEffect fx) (IntentBuffer 2)
       assertEqual "short buffer" CKR_BUFFER_TOO_SMALL (soCode short)

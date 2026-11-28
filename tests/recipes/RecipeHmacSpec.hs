@@ -137,9 +137,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (hmacRecipeFor (MechanismId 0x4712))
   assertEqual "digest mech has no HMAC recipe" Nothing
-    (hmacRecipeFor (MechanismId (ckm_SHA256)))
+    (hmacRecipeFor (MechanismId ckm_SHA256))
   assertEqual "ECDSA has no HMAC recipe" Nothing
-    (hmacRecipeFor (MechanismId (ckm_ECDSA)))
+    (hmacRecipeFor (MechanismId ckm_ECDSA))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -200,8 +200,8 @@ caseCodecRoundTrip = do
   assertEqual "long rejected" Nothing (decodeMacGeneral (BS.replicate 9 0))
 
 plainMech, generalMech :: MechanismId
-plainMech = MechanismId (ckm_SHA256_HMAC)
-generalMech = MechanismId (ckm_SHA256_HMAC_GENERAL)
+plainMech = MechanismId ckm_SHA256_HMAC
+generalMech = MechanismId ckm_SHA256_HMAC_GENERAL
 
 testEnv :: OpEnv
 testEnv = OpEnv

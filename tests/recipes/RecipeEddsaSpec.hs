@@ -104,13 +104,13 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (eddsaRecipeFor (MechanismId 0x4712))
   assertEqual "ECDSA has no EdDSA recipe" Nothing
-    (eddsaRecipeFor (MechanismId (ckm_ECDSA)))
+    (eddsaRecipeFor (MechanismId ckm_ECDSA))
   assertEqual "DSA has no EdDSA recipe" Nothing
-    (eddsaRecipeFor (MechanismId (ckm_DSA)))
+    (eddsaRecipeFor (MechanismId ckm_DSA))
   assertEqual "ML-DSA has no EdDSA recipe" Nothing
-    (eddsaRecipeFor (MechanismId (ckm_ML_DSA)))
+    (eddsaRecipeFor (MechanismId ckm_ML_DSA))
   assertEqual "raw id resolves" (Just "CKM_EDDSA")
-    (redName <$> eddsaRecipeFor (MechanismId (ckm_EDDSA)))
+    (redName <$> eddsaRecipeFor (MechanismId ckm_EDDSA))
 
 -- | Canonical pure-params image: two zero words (flag, length).
 pureImage :: BS.ByteString
@@ -119,7 +119,7 @@ pureImage = BS.replicate 16 0x00
 caseCodec :: IO ()
 caseCodec = do
   assertEqual "eddsa codec" (ParameterCodec "eddsa-params" 1) eddsaCodec
-  case eddsaRecipeFor (MechanismId (ckm_EDDSA)) of
+  case eddsaRecipeFor (MechanismId ckm_EDDSA) of
     Nothing -> assertFailure "CKM_EDDSA unresolved"
     Just r -> assertEqual "codec row" eddsaCodec (eddsaCodecFor r)
   assertEqual "pure encodes to two zero words" pureImage
@@ -178,7 +178,7 @@ caseParams = do
     ) [BS.empty, pureImage, encodeEddsaParams True "CTX"]
 
 eddsaMech :: MechanismId
-eddsaMech = MechanismId (ckm_EDDSA)
+eddsaMech = MechanismId ckm_EDDSA
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -232,7 +232,7 @@ p256Pub = KeyDer (hex "3059301306072a8648ce3d020106082a8648ce3d03010703420004a34
 
 caseDriverMap :: IO ()
 caseDriverMap = do
-  let eddsa = MechanismId (ckm_EDDSA)
+  let eddsa = MechanismId ckm_EDDSA
   assertEqual "Ed25519 pure image"
     (Just (SigEdDSA (EcSpec "Ed25519" "RAW") ""))
     (eddsaSpecFor eddsa pureImage ed19Pub)
@@ -251,9 +251,9 @@ caseDriverMap = do
   assertEqual "malformed refused" Nothing
     (eddsaSpecFor eddsa "PEM" ed19Pub)
   assertEqual "non-EdDSA uncovered" Nothing
-    (eddsaSpecFor (MechanismId (ckm_SHA256_RSA_PKCS)) BS.empty ed19Pub)
+    (eddsaSpecFor (MechanismId ckm_SHA256_RSA_PKCS) BS.empty ed19Pub)
   assertEqual "ECDSA uncovered" Nothing
-    (eddsaSpecFor (MechanismId (ckm_ECDSA)) BS.empty ed19Pub)
+    (eddsaSpecFor (MechanismId ckm_ECDSA) BS.empty ed19Pub)
   assertEqual "unscannable key defaults Ed25519"
     (Just (SigEdDSA (EcSpec "Ed25519" "RAW") ""))
     (eddsaSpecFor eddsa pureImage (KeyBytes (BS.replicate 32 0)))

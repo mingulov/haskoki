@@ -115,9 +115,9 @@ caseLookup = do
   assertEqual "unknown id has no recipe" Nothing
     (rsaPssRecipeFor (MechanismId 0x4712))
   assertEqual "v1.5 has no PSS recipe" Nothing
-    (rsaPssRecipeFor (MechanismId (ckm_SHA256_RSA_PKCS)))
+    (rsaPssRecipeFor (MechanismId ckm_SHA256_RSA_PKCS))
   assertEqual "OAEP has no PSS recipe" Nothing
-    (rsaPssRecipeFor (MechanismId (ckm_RSA_PKCS_OAEP)))
+    (rsaPssRecipeFor (MechanismId ckm_RSA_PKCS_OAEP))
 
 caseCodec :: IO ()
 caseCodec = do
@@ -192,7 +192,7 @@ caseParams = do
     ) groupShape
 
 pssMech :: MechanismId
-pssMech = MechanismId (ckm_SHA256_RSA_PKCS_PSS)
+pssMech = MechanismId ckm_SHA256_RSA_PKCS_PSS
 
 testEnv :: OpEnv
 testEnv = OpEnv
