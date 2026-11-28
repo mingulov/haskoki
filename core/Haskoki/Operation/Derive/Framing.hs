@@ -124,10 +124,9 @@ decodeHkdfInfo :: ByteString -> Maybe (Word8, Word8, ByteString, ByteString)
 decodeHkdfInfo bs = do
   (prfBs, r0) <- takeN 1 bs
   (modeBs, r1) <- takeN 1 r0
-  (lenBs, r2) <- takeN 2 r1
+  (saltN, r2) <- takeU16be r1
   let prf = BS.head prfBs
       mode = BS.head modeBs
-      saltN = BS.foldl' (\acc x -> acc * 256 + fromIntegral x) 0 lenBs
   case kdfCodeDigest (fromIntegral prf) of
     Nothing -> Nothing
     Just _ ->
