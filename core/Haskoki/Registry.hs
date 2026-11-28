@@ -255,7 +255,6 @@ isExecutable reg caps mid op =
       && any ((== op) . routeOperation) (descRoutes d)
       && supports caps mid op
 
-
 -- | The curated population: 295 reviewed behavior descriptors
 -- with concrete rules, plus the full header inventory (464
 -- canonical rows covering all 480 header CKM names) folded in from
