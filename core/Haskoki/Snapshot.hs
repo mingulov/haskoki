@@ -65,7 +65,6 @@ untouched.
 module Haskoki.Snapshot
   ( -- * Format
     snapshotMagic
-  , snapshotFormatVersion
     -- * Quotas
   , SnapshotQuotas (..)
   , defaultQuotas
@@ -171,10 +170,6 @@ import Haskoki.Types
 -- | Snapshot magic: schema id plus format version.
 snapshotMagic :: ByteString
 snapshotMagic = "HKSNAP02"
-
--- | Snapshot format version carried in the magic.
-snapshotFormatVersion :: Word8
-snapshotFormatVersion = 2
 
 -- | Snapshot size policy: the total-bytes bound plus the per-staged-output
 -- bound. Restore enforces the same quotas, so hostile bytes cannot stage

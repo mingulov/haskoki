@@ -20,13 +20,11 @@ module Haskoki.Runtime.Trace
   , newTracer
   , fileSink
   , newFileTracer
-  , tracerAliasesStore
   , tracerAliasesStoreWith
   , tracerSkipsStoreWith
   , isFsEncodingUtf8
   , isUtf8EncodingName
   , shouldDropForEncoding
-  , spellingDrops
   , spellingDropsWith
   , tracerFilePath
   , uriEffective
@@ -332,7 +330,7 @@ expandPid (c : rest) pid = c : expandPid rest pid
 
 -- | A file-backed tracer from the trace config (queue bound from
 -- the config floor, non-strict). Records the destination for the
--- store-alias guard ('tracerAliasesStore'); nothing when disabled,
+-- store-alias guard ('tracerAliasesStoreWith'); nothing when disabled,
 -- so disabled tracers skip the alias lookups for rows that can
 -- never be written.
 newFileTracer :: TraceCfg -> IO Tracer
@@ -371,14 +369,9 @@ newFileTracer tc = do
 -- always drops (its drain fails anyway). Non-file tracers
 -- never alias. Compares configuration at call time; a trace
 -- file replaced by a store alias afterwards still aliases
--- (TOCTOU, out of scope).
-tracerAliasesStore :: Tracer -> FilePath -> IO Bool
-tracerAliasesStore = tracerAliasesStoreWith isFsEncodingUtf8
-
--- | 'tracerAliasesStore' with the UTF-8-filesystem probe injected
--- (the probe reads process-global state, so tests pass it
--- explicitly instead of flipping the global under parallel
--- suites).
+-- (TOCTOU, out of scope). The UTF-8-filesystem probe is injected
+-- (it reads process-global state, so tests pass it explicitly
+-- instead of flipping the global under parallel suites).
 tracerAliasesStoreWith :: IO Bool -> Tracer -> FilePath -> IO Bool
 tracerAliasesStoreWith isUtf8 tr db0 = case trPath tr of
   Nothing -> pure False
@@ -651,11 +644,7 @@ shouldDropForEncoding isUtf8 a b =
 -- or a non-UTF-8 filesystem with non-ASCII bytes. Callers check
 -- spellings the guard never sees unresolved (the raw store path
 -- and the decoded URI), since resolution can consume the very
--- characters the check looks for.
-spellingDrops :: FilePath -> IO Bool
-spellingDrops = spellingDropsWith isFsEncodingUtf8
-
--- | 'spellingDrops' with the UTF-8 probe injected (see
+-- characters the check looks for. The UTF-8 probe is injected (see
 -- 'tracerAliasesStoreWith' for why tests pass it explicitly).
 spellingDropsWith :: IO Bool -> FilePath -> IO Bool
 spellingDropsWith isUtf8 s

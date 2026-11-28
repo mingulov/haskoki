@@ -7,20 +7,14 @@ module Haskoki.Der.Pqc
   , mldsaPrivateDer
   , mldsaSpkiFields
   , mldsaPkcs8Fields
-  , mldsaOidOfParams
-  , mldsaNameOfOid
   , mldsaWidthsOfOid
-  , mldsaCkpOfOid
   , mldsaOidOfCkp
   , mlkemTable
   , mlkemPublicDer
   , mlkemPrivateDer
   , mlkemSpkiFields
   , mlkemPkcs8Fields
-  , mlkemOidOfParams
-  , mlkemNameOfOid
   , mlkemWidthsOfOid
-  , mlkemCkpOfOid
   , mlkemOidOfCkp
   , mlkemEkWellFormed
   , slhdsaTable
@@ -28,8 +22,6 @@ module Haskoki.Der.Pqc
   , slhdsaPrivateDer
   , slhdsaSpkiFields
   , slhdsaPkcs8Fields
-  , slhdsaOidOfParams
-  , slhdsaNameOfOid
   , slhdsaWidthsOfOid
   , slhdsaCkpOfOid
   , slhdsaOidOfCkp
@@ -55,37 +47,11 @@ mldsaTable =
   , ("ML-DSA-87", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13], 2592, 4896, 4627, 3)
   ]
 
--- | Resolve engine ML-DSA names (@"ML-DSA-44"@, …) or raw DER
--- OIDs to the DER OID (the 'edwardsOidOfParams' precedent).
-mldsaOidOfParams :: ByteString -> Maybe ByteString
-mldsaOidOfParams bs = case find hit mldsaTable of
-  Just (_, oid, _, _, _, _) -> Just oid
-  Nothing -> Nothing
-  where
-    hit (name, oid, _, _, _, _) = bs == name || bs == oid
-
--- | The engine ML-DSA name for a DER OID ('Nothing' for
--- foreign OIDs).
-mldsaNameOfOid :: ByteString -> Maybe ByteString
-mldsaNameOfOid oid = case find hit mldsaTable of
-  Just (name, _, _, _, _, _) -> Just name
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
-
 -- | Public-key, private (expanded), and signature widths in
 -- bytes for a DER ML-DSA OID.
 mldsaWidthsOfOid :: ByteString -> Maybe (Int, Int, Int)
 mldsaWidthsOfOid oid = case find hit mldsaTable of
   Just (_, _, pubW, privW, sigW, _) -> Just (pubW, privW, sigW)
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
-
--- | The @CKP_ML_DSA_*@ id for a DER ML-DSA OID.
-mldsaCkpOfOid :: ByteString -> Maybe Int
-mldsaCkpOfOid oid = case find hit mldsaTable of
-  Just (_, _, _, _, _, ckp) -> Just ckp
   Nothing -> Nothing
   where
     hit (_, o, _, _, _, _) = oid == o
@@ -119,25 +85,6 @@ slhdsaTable =
   , ("SLH-DSA-SHAKE-256s", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1e], 64, 128, 29792, 10)
   , ("SLH-DSA-SHAKE-256f", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f], 64, 128, 49856, 12)
   ]
-
--- | Resolve engine SLH-DSA names (@"SLH-DSA-SHA2-128s"@, …) or
--- raw DER OIDs to the DER OID (the 'mldsaOidOfParams'
--- precedent).
-slhdsaOidOfParams :: ByteString -> Maybe ByteString
-slhdsaOidOfParams bs = case find hit slhdsaTable of
-  Just (_, oid, _, _, _, _) -> Just oid
-  Nothing -> Nothing
-  where
-    hit (name, oid, _, _, _, _) = bs == name || bs == oid
-
--- | The engine SLH-DSA name for a DER OID ('Nothing' for
--- foreign OIDs).
-slhdsaNameOfOid :: ByteString -> Maybe ByteString
-slhdsaNameOfOid oid = case find hit slhdsaTable of
-  Just (name, _, _, _, _, _) -> Just name
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
 
 -- | Public-key, private (4n secret), and signature widths in
 -- bytes for a DER SLH-DSA OID.
@@ -177,37 +124,11 @@ mlkemTable =
   , ("ML-KEM-1024", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x03], 1568, 3168, 1568, 3)
   ]
 
--- | Resolve engine ML-KEM names (@"ML-KEM-512"@, …) or raw DER
--- OIDs to the DER OID (the 'mldsaOidOfParams' precedent).
-mlkemOidOfParams :: ByteString -> Maybe ByteString
-mlkemOidOfParams bs = case find hit mlkemTable of
-  Just (_, oid, _, _, _, _) -> Just oid
-  Nothing -> Nothing
-  where
-    hit (name, oid, _, _, _, _) = bs == name || bs == oid
-
--- | The engine ML-KEM name for a DER OID ('Nothing' for
--- foreign OIDs).
-mlkemNameOfOid :: ByteString -> Maybe ByteString
-mlkemNameOfOid oid = case find hit mlkemTable of
-  Just (name, _, _, _, _, _) -> Just name
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
-
 -- | Encapsulation-key, decapsulation-key, and ciphertext
 -- widths in bytes for a DER ML-KEM OID.
 mlkemWidthsOfOid :: ByteString -> Maybe (Int, Int, Int)
 mlkemWidthsOfOid oid = case find hit mlkemTable of
   Just (_, _, ekW, dkW, ctW, _) -> Just (ekW, dkW, ctW)
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
-
--- | The @CKP_ML_KEM_*@ id for a DER ML-KEM OID.
-mlkemCkpOfOid :: ByteString -> Maybe Int
-mlkemCkpOfOid oid = case find hit mlkemTable of
-  Just (_, _, _, _, _, ckp) -> Just ckp
   Nothing -> Nothing
   where
     hit (_, o, _, _, _, _) = oid == o

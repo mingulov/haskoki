@@ -53,20 +53,14 @@ module Haskoki.Der
   , mldsaPrivateDer
   , mldsaSpkiFields
   , mldsaPkcs8Fields
-  , mldsaOidOfParams
-  , mldsaNameOfOid
   , mldsaWidthsOfOid
-  , mldsaCkpOfOid
   , mldsaOidOfCkp
   , mlkemTable
   , mlkemPublicDer
   , mlkemPrivateDer
   , mlkemSpkiFields
   , mlkemPkcs8Fields
-  , mlkemOidOfParams
-  , mlkemNameOfOid
   , mlkemWidthsOfOid
-  , mlkemCkpOfOid
   , mlkemOidOfCkp
   , mlkemEkWellFormed
   , slhdsaTable
@@ -74,8 +68,6 @@ module Haskoki.Der
   , slhdsaPrivateDer
   , slhdsaSpkiFields
   , slhdsaPkcs8Fields
-  , slhdsaOidOfParams
-  , slhdsaNameOfOid
   , slhdsaWidthsOfOid
   , slhdsaCkpOfOid
   , slhdsaOidOfCkp

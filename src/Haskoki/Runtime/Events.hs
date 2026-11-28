@@ -1,7 +1,7 @@
 {- | Waitable slot events, token presence, and session notification
 callbacks (@C_WaitForSlotEvent@ semantics).
 
-* 'EventQueue' is bounded ('defaultEventBound' = 1024): overflow
+* 'EventQueue' is bounded (1024 queued slot events): overflow
   follows the named 'OverflowPolicy' ('DropOldest' default) and every
   drop increments 'droppedEvents'. Blocking waiters sleep in STM and
   wake on post; 'finalizeEvents' wakes ALL waiters with the
@@ -23,7 +23,6 @@ job cancellation run outside 'atomically'.
 module Haskoki.Runtime.Events
   ( SlotEvent (..)
   , OverflowPolicy (..)
-  , defaultEventBound
   , EventQueue
   , newEventQueue
   , postSlotEvent
@@ -94,10 +93,6 @@ data OverflowPolicy
   = DropOldest
   | DropNewest
   deriving (Eq, Show)
-
--- | §3 default: 1024 queued slot events.
-defaultEventBound :: Int
-defaultEventBound = 1024
 
 -- | The bounded waitable queue.
 data EventQueue = EventQueue

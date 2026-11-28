@@ -26,7 +26,6 @@ module Haskoki.Recipe.Chacha20
   , encodeChachaStreamParams
   , decodeChachaStreamParams
   , encodeChachaIv
-  , decodeChachaIv
   , chachaStreamParamsValid
   , chachaParamsValid
   , chachaMaxCounter
@@ -157,28 +156,12 @@ decodeChachaStreamParams bs = do
 encodeChachaIv :: Int -> ByteString -> ByteString
 encodeChachaIv counter nonce = encodeWord32LE counter <> nonce
 
--- | Decode the backend ChaCha20 IV framing: @(counter, nonce)@.
--- 'Nothing' unless the image is exactly 16 bytes.
-decodeChachaIv :: ByteString -> Maybe (Int, ByteString)
-decodeChachaIv bs = do
-  let (wCtr, nonce) = BS.splitAt 4 bs
-  counter <- decodeWord32LE wCtr
-  if BS.length nonce == chachaNonceLen
-    then Just (counter, nonce)
-    else Nothing
-
 -- | Encode one 4-byte little-endian word.
 encodeWord32LE :: Int -> ByteString
 encodeWord32LE n = BS.pack [byte s | s <- [0, 8, 16, 24]]
   where
     byte :: Int -> Word8
     byte s = fromIntegral ((n `shiftR` s) .&. 0xff)
-
--- | Decode one 4-byte little-endian word.
-decodeWord32LE :: ByteString -> Maybe Int
-decodeWord32LE bs
-  | BS.length bs /= 4 = Nothing
-  | otherwise = Just (sum [fromIntegral b `shiftL` s | (b, s) <- zip (BS.unpack bs) [0, 8, 16, 24]])
 
 -- | Validate canonical raw-stream parameters: the image decodes
 -- exactly, the counter is in bound, and the nonce is the IETF 12.

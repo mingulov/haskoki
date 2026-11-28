@@ -31,7 +31,6 @@ module Haskoki.Runtime.Usdt
   , routeOfFunc
   , slotKindOfFunc
   , resolvePk
-  , isVerdictCode
   , isVerdictRv
   , UsdtStagedMeta (..)
   , fxMechOf
@@ -473,13 +472,8 @@ isDirectRsaWrap mid = case mechNameOf mid of
     && not ("AES" `isInfixOf'` n)
     && not ("KEM" `isInfixOf'` n)
 
--- | Definitive negative-verdict codes: crypto ran and reported.
-isVerdictCode :: ReturnCode -> Bool
-isVerdictCode CKR_SIGNATURE_INVALID = True
-isVerdictCode CKR_ENCRYPTED_DATA_INVALID = True
-isVerdictCode _ = False
-
--- | 'isVerdictCode' by raw CKR number.
+-- | Definitive negative-verdict codes by raw CKR number: crypto ran
+-- and reported.
 isVerdictRv :: Word32 -> Bool
 isVerdictRv w = w == returnCodeToRV CKR_SIGNATURE_INVALID
   || w == returnCodeToRV CKR_ENCRYPTED_DATA_INVALID
