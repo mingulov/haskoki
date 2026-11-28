@@ -33,7 +33,6 @@ module Haskoki.Runtime.Storage.SQLite.Statements
   ) where
 
 import Control.Exception (bracket, try)
-import Data.Bits (shiftR, (.&.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Int (Int64)
@@ -43,6 +42,7 @@ import Data.Word (Word64)
 import qualified Database.SQLite3 as S
 import System.IO.Error (tryIOError)
 
+import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..)
   , JobRecord (..)
@@ -252,22 +252,14 @@ rollbackQuiet db = do
 
 -- | Encode a non-negative 'Int' as an 8-byte big-endian blob.
 encodeBlob8 :: Int -> ByteString
-encodeBlob8 n = BS.pack
-  [ fromIntegral ((w `shiftR` s) .&. 0xFF) | s <- [56, 48 .. 0] ]
-  where
-    w :: Word64
-    w = fromIntegral n
+encodeBlob8 = u64be
 
 -- | Decode an 8-byte big-endian blob into a non-negative 'Int';
 -- wrong lengths and out-of-range values fail.
 decodeBlob8 :: ByteString -> Maybe Int
-decodeBlob8 bs
-  | BS.length bs /= 8 = Nothing
-  | w > fromIntegral (maxBound :: Int) = Nothing
-  | otherwise = Just (fromIntegral w)
-  where
-    w :: Word64
-    w = BS.foldl' (\acc b -> acc * 256 + fromIntegral b) 0 bs
+decodeBlob8 bs = case takeU64be bs of
+  Just (n, rest) | BS.null rest && n >= 0 -> Just n
+  _ -> Nothing
 
 -- | Decode a bounded revision counter; rejects non-positive and
 -- out-of-range values (never a blind cast).
@@ -279,12 +271,11 @@ decodeRevision n
 -- | Encode a 'Word64' persistent id as an 8-byte big-endian blob
 -- (the whole domain, no narrowing).
 encodeBlobW64 :: Word64 -> ByteString
-encodeBlobW64 w = BS.pack
-  [ fromIntegral ((w `shiftR` s) .&. 0xFF) | s <- [56, 48 .. 0] ]
+encodeBlobW64 w = u64be (fromIntegral w)
 
 -- | Decode an 8-byte big-endian blob into a 'Word64'; wrong
 -- lengths fail.
 decodeBlobW64 :: ByteString -> Maybe Word64
-decodeBlobW64 bs
-  | BS.length bs /= 8 = Nothing
-  | otherwise = Just (BS.foldl' (\acc b -> acc * 256 + fromIntegral b) 0 bs)
+decodeBlobW64 bs = case takeU64be bs of
+  Just (n, rest) | BS.null rest -> Just (fromIntegral n)
+  _ -> Nothing

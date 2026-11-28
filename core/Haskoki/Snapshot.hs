@@ -84,7 +84,7 @@ module Haskoki.Snapshot
   , restoreOperation
   ) where
 
-import Data.Bits (shiftR, xor)
+import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -93,7 +93,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Word (Word8, Word64)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Bytes (foldBE)
+import Haskoki.Bytes (foldBE, u32be, u64be)
 import Haskoki.Model (Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Operation (grantAdmitsPending, maxBuffered)
@@ -537,16 +537,11 @@ encodeSlot (SlotId s)
 
 -- | Big-endian u32; the caller guarantees @0 <= n < 2^32@.
 putU32 :: Int -> ByteString
-putU32 n = BS.pack
-  [ fromIntegral (n `shiftR` 24)
-  , fromIntegral (n `shiftR` 16)
-  , fromIntegral (n `shiftR` 8)
-  , fromIntegral n
-  ]
+putU32 = u32be
 
 -- | Big-endian u64.
 putU64 :: Word64 -> ByteString
-putU64 w = BS.pack [fromIntegral (w `shiftR` s) | s <- [56, 48 .. 0]]
+putU64 w = u64be (fromIntegral w)
 
 -- | Length-prefixed bytes; lengths past 2^31 - 1 refuse to encode.
 putLen :: ByteString -> Either SaveError ByteString

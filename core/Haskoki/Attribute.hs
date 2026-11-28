@@ -28,7 +28,6 @@ module Haskoki.Attribute
   , decodeTextAttribute
   ) where
 
-import Data.Bits (shiftR, (.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
@@ -38,6 +37,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
 
 import Haskoki.Attribute.Generated (mustClassId)
+import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Types (ReturnCode (..), redactShown)
 
 -- | Attribute inventory: exactly the types the object flows
@@ -396,8 +396,7 @@ decodeTextAttribute t bs
 -- Total: every 'Word64' encodes (same bytes as before for
 -- in-range values).
 encodeULong :: Word64 -> ByteString
-encodeULong w = BS.pack
-  [ fromIntegral ((w `shiftR` s) .&. 0xFF) | s <- [56, 48 .. 0] ]
+encodeULong w = u64be (fromIntegral w)
 
 -- | Standard @CKA_*@ name back to its inventory type. @AttrKemAlg@
 -- is model-local (no standard @CKA_*@ names ML-KEM parameter sets in
@@ -473,6 +472,6 @@ attributeTypeByName name = case name of
 -- model values; conversions to platform-width types guard at
 -- their own site (e.g. 'Haskoki.Object.decodeHandle').
 decodeULong :: ByteString -> Maybe Word64
-decodeULong bs
-  | BS.length bs /= 8 = Nothing
-  | otherwise = Just (BS.foldl' (\acc b -> acc * 256 + fromIntegral b) 0 bs)
+decodeULong bs = case takeU64be bs of
+  Just (n, rest) | BS.null rest -> Just (fromIntegral n)
+  _ -> Nothing

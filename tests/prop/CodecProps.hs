@@ -428,6 +428,14 @@ oracleFoldW64Shift = BS.foldl' (\acc b -> (acc `shiftL` 8) .|. fromIntegral b) 0
 oracleFoldW64Mul :: ByteString -> Word64
 oracleFoldW64Mul = BS.foldl' (\acc b -> acc * 256 + fromIntegral b) 0
 
+-- | Deleted Int folds (recipe decodeWord64 shiftL, Sp800108\/TlsKdf\/
+-- TlsPrf\/Derive\/Snapshot\/getWord32BE multiply).
+oracleFoldIntShift :: ByteString -> Int
+oracleFoldIntShift = BS.foldl' (\a b -> a `shiftL` 8 + fromIntegral b) 0
+
+oracleFoldIntMul :: ByteString -> Int
+oracleFoldIntMul = BS.foldl' (\a b -> a * 256 + fromIntegral b) 0
+
 pU16Word :: Property
 pU16Word = forAll (arbitrary :: Gen Word16) $ \w ->
   u16be (fromIntegral w) == oracleU16 w
@@ -528,6 +536,9 @@ caseFrameEdges = do
   assertEqual "takeU32be empty" Nothing (takeU32be BS.empty)
   assertEqual "takeU64be truncates" Nothing (takeU64be (BS.pack [1, 2, 3, 4, 5, 6, 7]))
   assertEqual "takeU64be empty" Nothing (takeU64be BS.empty)
+  assertEqual "takeU64be overlong keeps rest"
+    (Just (0x0102030405060708, BS.singleton 9))
+    (takeU64be (BS.pack [1, 2, 3, 4, 5, 6, 7, 8, 9]))
   let blobs = [BS.empty, BS.singleton 0, BS.singleton 0xFF,
                BS.replicate 8 0xFF, BS.replicate 12 0xFF,
                BS.pack [1..12], BS.pack [0x80, 0x00, 0x80, 0x00]]
@@ -538,3 +549,7 @@ caseFrameEdges = do
       (oracleFoldW64Shift bs) (fromInteger (foldBE bs))
     assertEqual ("foldBE w64mul " ++ show bs)
       (oracleFoldW64Mul bs) (fromInteger (foldBE bs))
+    assertEqual ("foldBE intshift " ++ show bs)
+      (oracleFoldIntShift bs) (fromInteger (foldBE bs))
+    assertEqual ("foldBE intmul " ++ show bs)
+      (oracleFoldIntMul bs) (fromInteger (foldBE bs))

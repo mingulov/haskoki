@@ -65,7 +65,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
-import Haskoki.Bytes (takeU16be, u16be, u64be)
+import Haskoki.Bytes (takeU16be, takeU64be, u16be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -173,11 +173,9 @@ maxPbeMaterial = 65536
 
 
 decodeU64 :: ByteString -> Maybe (Word64, ByteString)
-decodeU64 bs
-  | BS.length bs < 8 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 8 bs
-      in Just (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 w, rest)
+decodeU64 bs = case takeU64be bs of
+  Just (n, rest) -> Just (fromIntegral n, rest)
+  Nothing -> Nothing
 
 -- | Encode the canonical frame: @iter:u64be pwLen:u16be pw
 -- saltLen:u16be salt@.

@@ -10,6 +10,11 @@ wrap matches the shift form bit for bit (pinned by the
 equivalence properties in @CodecProps@, full-range
 'QuickCheck' over every form, negatives included).
 
+Deliberately NOT consolidated here: little-endian pairs (the
+'Word64' @CK_ULONG@ shape), masked folds, variable-length DER
+length folds, zero-padding decodes, and the 'Word'-typed takes in
+'Haskoki.Operation.Codec', which form their own single-owner family.
+
 Pure leaf: @base@ and @bytestring@ only.
 -}
 module Haskoki.Bytes
