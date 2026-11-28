@@ -174,8 +174,11 @@ library haskoki-core
     Haskoki.Transition
     Haskoki.Output
     Haskoki.Registry
+    Haskoki.Registry.ExplicitTables
     Haskoki.Registry.Generated
     Haskoki.Registry.KeyMatrix
+    Haskoki.Registry.TableBuilders
+    Haskoki.Registry.Tables
     Haskoki.Registry.Types
     Haskoki.Recipe.CbcMac
     Haskoki.Recipe.Ccm
