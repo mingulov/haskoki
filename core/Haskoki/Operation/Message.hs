@@ -81,7 +81,7 @@ import Haskoki.Operation
   , validateOperationIn
   )
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
-import Haskoki.Output (OpDisposition (..), OutputPlan (..), ResultDisposition (..), planOneShot)
+import Haskoki.Output (OutputPlan (..), planOneShot, verdictPlan)
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
 import Haskoki.Registry.Types (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
@@ -830,17 +830,6 @@ runFinishDecrypt fid ops ms name result intent = case stagedOf (msCommon ms) of
                  (ms { msCommon = setStaged staged sc })
              , StepOutcome CKR_BUFFER_TOO_SMALL [] (Just plan)
                  ["message output staged; retry with the reported length"] [] Nothing)
-
--- | A terminating plan with no output bytes, for verification
--- verdicts: the code plus a single terminating disposition.
-verdictPlan :: String -> ReturnCode -> String -> OutputPlan
-verdictPlan name code why = OutputPlan
-  { opCode = code
-  , opWrites = []
-  , opLengths = []
-  , opDispositions = [ResultDisposition [name] code OpTerminate]
-  , opReasons = [why]
-  }
 
 -- | Finish a verify message. A valid witness completes, a mismatch
 -- reports 'CKR_SIGNATURE_INVALID' (both counted deliveries), and

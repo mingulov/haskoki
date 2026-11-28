@@ -326,7 +326,7 @@ library haskoki-internal
     Haskoki.Runtime.Storage.Memory
     Haskoki.Runtime.Storage.Preflight
     Haskoki.Runtime.Storage.SQLite
-    Haskoki.Runtime.Storage.SQLite.Stats
+    Haskoki.Runtime.Storage.Stats
     Haskoki.Runtime.Storage.SQLite.Conn
     Haskoki.Runtime.Storage.SQLite.Commit
     Haskoki.Runtime.Storage.SQLite.Init
@@ -509,7 +509,7 @@ foreign-library haskoki
     Haskoki.Runtime.Storage.Memory
     Haskoki.Runtime.Storage.Preflight
     Haskoki.Runtime.Storage.SQLite
-    Haskoki.Runtime.Storage.SQLite.Stats
+    Haskoki.Runtime.Storage.Stats
     Haskoki.Runtime.Storage.SQLite.Conn
     Haskoki.Runtime.Storage.SQLite.Commit
     Haskoki.Runtime.Storage.SQLite.Init

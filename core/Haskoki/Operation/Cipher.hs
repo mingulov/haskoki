@@ -26,11 +26,11 @@ module Haskoki.Operation.Cipher
   , pkcs7Unpad
   ) where
 
-import Control.Monad (guard)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Maybe (fromMaybe)
 
+import Haskoki.Bytes (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Model (SessionState)
 import Haskoki.Operation
   ( CipherDir (..)
@@ -89,29 +89,7 @@ import Haskoki.Types (ReturnCode (..))
 -- PKCS#7 framing
 -- ---------------------------------------------------------------------------
 
--- | Pad to a multiple of the block width, always adding at least one
--- byte. 'Nothing' for block widths outside the PKCS#7 byte range.
-pkcs7Pad :: Int -> ByteString -> Maybe ByteString
-pkcs7Pad block bs
-  | block < 1 || block > 255 = Nothing
-  | otherwise = Just (bs <> BS.replicate n (fromIntegral n))
-  where
-    n = block - (BS.length bs `mod` block)
-
--- | Strip PKCS#7 padding, checking the framing strictly: non-empty
--- block-aligned input, a pad length in @1..block@, and every pad byte
--- equal to the length. Anything else is 'Nothing'.
-pkcs7Unpad :: Int -> ByteString -> Maybe ByteString
-pkcs7Unpad block bs = do
-  guard (block >= 1 && block <= 255)
-  let len = BS.length bs
-  guard (len > 0 && len `mod` block == 0)
-  let padByte = BS.index bs (len - 1)
-      n = fromIntegral padByte
-  guard (n >= 1 && n <= min block len)
-  let (plain, pad) = BS.splitAt (len - n) bs
-  guard (BS.all (== padByte) pad)
-  pure plain
+-- PKCS#7 padding lives in Haskoki.Bytes (re-exported here).
 
 -- ---------------------------------------------------------------------------
 -- Slot validation

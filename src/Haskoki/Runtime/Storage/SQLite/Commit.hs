@@ -10,7 +10,6 @@ import Control.Exception (mask_)
 import Data.IORef (IORef, readIORef, writeIORef)
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
 import Data.Text (Text)
 import Data.Word (Word64)
@@ -45,6 +44,7 @@ import Haskoki.Runtime.Storage
   , encodeJobRecord
   , encodeObjectRecord
   , encodeTokenRecord
+  , firstQuarantined
   , jobIdCounterKey
   , reconcileCredentialsReload
   , reconcileJobsReload
@@ -55,7 +55,7 @@ import Haskoki.Runtime.Storage
 import Haskoki.Runtime.Storage.SQLite.Conn
 import Haskoki.Runtime.Storage.SQLite.Records
 import Haskoki.Runtime.Storage.SQLite.Statements
-import Haskoki.Runtime.Storage.SQLite.Stats
+import Haskoki.Runtime.Storage.Stats
 import Haskoki.Runtime.Storage.SQLite.Txn
 import Haskoki.Runtime.Storage.SQLite.Types
 import Haskoki.Types (Generation (..), ObjectId (..), SlotId (..), TokenId (..))
@@ -442,10 +442,6 @@ effectiveDelta doomed delta =
       , Just v <- [Map.lookup k covered]
       ]
 
--- | The first touched token that is quarantined, if any.
-firstQuarantined :: [(TokenId, String)] -> [TokenId] -> Maybe (TokenId, String)
-firstQuarantined q tids =
-  listToMaybe [(tid, why) | tid <- tids, Just why <- [lookup tid q]]
 
 -- | Authoritative reload: a clean load clears the quarantine; a
 -- failed load keeps it and reports the error. Reloads never

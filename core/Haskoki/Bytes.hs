@@ -17,8 +17,14 @@ module Haskoki.Bytes
   , u32be
   , u64be
   , foldBE
+  , pkcs7Pad
+  , pkcs7Unpad
+  , bitsOf
+  , takeU16be
   ) where
 
+import Control.Monad (guard)
+import Data.Bits (countLeadingZeros)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
@@ -54,3 +60,43 @@ u64be n = BS.pack
 -- | Big-endian fold computed in 'Integer' so large values never wrap.
 foldBE :: ByteString -> Integer
 foldBE = BS.foldl' (\acc b -> acc * 256 + fromIntegral b) 0
+
+-- | Pad to a multiple of the block width, always adding at least one
+-- byte. 'Nothing' for block widths outside the PKCS#7 byte range.
+pkcs7Pad :: Int -> ByteString -> Maybe ByteString
+pkcs7Pad block bs
+  | block < 1 || block > 255 = Nothing
+  | otherwise = Just (bs <> BS.replicate n (fromIntegral n))
+  where
+    n = block - (BS.length bs `mod` block)
+
+-- | Strip PKCS#7 padding, checking the framing strictly: non-empty
+-- block-aligned input, a pad length in @1..block@, and every pad byte
+-- equal to the length. Anything else is 'Nothing'.
+pkcs7Unpad :: Int -> ByteString -> Maybe ByteString
+pkcs7Unpad block bs = do
+  guard (block >= 1 && block <= 255)
+  let len = BS.length bs
+  guard (len > 0 && len `mod` block == 0)
+  let padByte = BS.index bs (len - 1)
+      n = fromIntegral padByte
+  guard (n >= 1 && n <= min block len)
+  let (plain, pad) = BS.splitAt (len - n) bs
+  guard (BS.all (== padByte) pad)
+  pure plain
+
+-- | Bit length of an unsigned big-endian integer: leading zero bytes
+-- contribute nothing, the empty (all-zero) input has 0 bits.
+bitsOf :: ByteString -> Int
+bitsOf bs = case BS.dropWhile (== 0) bs of
+  stripped
+    | BS.null stripped -> 0
+    | otherwise -> BS.length stripped * 8 - countLeadingZeros (BS.head stripped)
+
+-- | Take a 2-byte big-endian frame, 'Nothing' on truncation.
+takeU16be :: ByteString -> Maybe (Int, ByteString)
+takeU16be bs
+  | BS.length bs < 2 = Nothing
+  | otherwise =
+      let (w, rest) = BS.splitAt 2 bs
+      in Just (fromInteger (foldBE w), rest)

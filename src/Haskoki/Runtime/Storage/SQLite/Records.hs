@@ -52,7 +52,7 @@ import Haskoki.Runtime.Storage
   , knownMaterialEncodings
   )
 import Haskoki.Runtime.Storage.SQLite.Statements
-import Haskoki.Runtime.Storage.SQLite.Stats
+import Haskoki.Runtime.Storage.Stats
 import Haskoki.Types (Generation (..), ObjectId (..), Revision (..), TokenId (..))
 
 -- | Read the job-id counter row ('Nothing' = the key is
