@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.5.0] - 2026-11-28
+
+Maintainability release. No behavior change: the Registry table
+split lands (Types/Tables/ExplicitTables/TableBuilders), R1
+consolidates Word32/Word64 takes into `Haskoki.Bytes`, and safe
+HLint classes apply (ratchet 1644 -> 1036). Detail in
+[docs/release-notes-0.6.5.0.md](docs/release-notes-0.6.5.0.md).
+Reports `libraryVersion` 0.6 and `haskoki-ctl 0.6.5.0`.
+
 ## [0.6.4.0] - 2026-11-28
 
 Maintainability release. No behavior change: the four 0.6.3
