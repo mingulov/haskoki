@@ -235,6 +235,9 @@ jobs:
           python3 scripts/test-shell-config.py
           python3 scripts/publish-coverage.py --check
       - name: HLint ratchet (no new hints)
+        # Container steps default to sh/dash, which has no [[ =~ ]]:
+        # select bash for the summary parse.
+        shell: bash
         run: |
           set -euo pipefail
           # Pinned HLint binary (hash = bytes served by github.com over
