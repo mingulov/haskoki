@@ -2804,13 +2804,20 @@ def _with_env_decoy(ci: str) -> str:
     return ci[:nl] + _anchor_decoy_step() + ci[nl:]
 
 
+def _replace_first_in_cdrv(ci: str, old: str, new: str) -> str:
+    """Replace the first `old` inside the c-drivers job only: other
+    jobs legitimately carry their own `shell: bash` (e.g. HLint)."""
+    at = ci.index("  c-drivers:\n")
+    return ci[:at] + ci[at:].replace(old, new, 1)
+
+
 def probe_mutations(ci: str, docker: str):
     """Non-executable substitutes: (name, ci text, docker text, victim
     assert). Each must trip exactly its own assert while the others
     stay passing — proving the asserts match executable content."""
-    shell_sub = ci.replace("        shell: bash\n",
-                           "        # shell: bash\n", 1)
-    without_shell = ci.replace("        shell: bash\n", "", 1)
+    shell_sub = _replace_first_in_cdrv(ci, "        shell: bash\n",
+                                       "        # shell: bash\n")
+    without_shell = _replace_first_in_cdrv(ci, "        shell: bash\n", "")
     needs_sub = ci.replace(
         "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]\n",
         "    needs: [release-request, haskell, haskell-usdt, bundle, pkcs11-fast, demo-image] # c-drivers\n",
@@ -2821,13 +2828,13 @@ def probe_mutations(ci: str, docker: str):
         "         -r /tmp/checker-requirements.txt \\\n"
         "    && echo --only-binary=:all: \\\n",
         1)
-    shell_str = ci.replace(
+    shell_str = _replace_first_in_cdrv(
+        ci,
         "        shell: bash\n",
         "        env:\n"
         "          NOTE: \"timing retained\n"
         "        shell: bash\n"
-        "        for reference\"\n",
-        1)
+        "        for reference\"\n")
     needs_str = ci.replace(
         "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]\n",
         "    name: \"staged release\n"
