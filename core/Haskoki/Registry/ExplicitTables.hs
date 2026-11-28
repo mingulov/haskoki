@@ -10,7 +10,6 @@ groups live in 'Haskoki.Registry.Tables', shared combinators in
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Registry.ExplicitTables
   ( dSHA256
-  , digestDesc
   , dSHA224
   , dSHA384
   , dSHA512

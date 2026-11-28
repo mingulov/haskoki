@@ -10,37 +10,27 @@ re-export, this module); hand-written rows live in
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Registry.Tables
-  ( hmacBaselines
-  , hmacDescs
-  , rsaPkcs1Baselines
+  ( hmacDescs
   , rsaPkcs1Descs
   , rsaPssDescs
   , rsaOaepDescs
   , rsaX509Descs
-  , ecdsaBaselines
   , ecdsaDescs
-  , dsaBaselines
   , dsaDescs
-  , eddsaBaselines
   , eddsaDescs
-  , mldsaBaselines
   , mldsaDescs
-  , slhdsaBaselines
   , slhdsaDescs
   , cmacDescs
   , des3macDescs
   , cbcmacDescs
   , xcbcDescs
   , gmacDescs
-  , kdfBaselines
   , kdfDescs
   , tlsPrfDescs
   , sp800Descs
-  , tlsKdfBaselines
   , tlsKdfDescs
   , ikeDescs
   , byteOpsDescs
-  , tlsKeyMatBaselines
   , tlsKeyMatDescs
   , pbeDescs
   , ssl3Descs
@@ -244,10 +234,10 @@ import Haskoki.Recipe.Poly1305
 import Haskoki.Registry.TableBuilders
 import Haskoki.Registry.Types
 import Haskoki.Types (Pkcs11Version (..))
+
 -- ---------------------------------------------------------------------------
 -- Curated population
 -- ---------------------------------------------------------------------------
-
 
 -- | Baseline span for an HMAC recipe name (SHA-3 and BLAKE2B
 -- arrived in 3.0; the rest, GENERAL rows included, are 2.40).

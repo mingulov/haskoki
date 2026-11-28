@@ -9,10 +9,8 @@ them directly.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Registry.TableBuilders
   ( allBaselines
-  , idSources
   , synthRoute
   , noParams
-  , generatedAliases
   , mechRoute
   , promotedDesc
   ) where
@@ -22,6 +20,7 @@ import Data.Word (Word64)
 import Haskoki.Registry.Generated (generatedInventory, mustGeneratedId)
 import Haskoki.Registry.Types
 import Haskoki.Types (Pkcs11Version (..))
+
 -- | All four baseline interfaces.
 allBaselines :: [Pkcs11Version]
 allBaselines = [Pkcs11_2_40, Pkcs11_3_0, Pkcs11_3_1, Pkcs11_3_2]
