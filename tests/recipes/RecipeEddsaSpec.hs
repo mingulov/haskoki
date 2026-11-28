@@ -1,7 +1,7 @@
 {- | EdDSA recipe tests.
 
 The EdDSA group: one header mechanism, @CKM_EDDSA@, with the
-pure-EdDSA parameter shape — @eddsa-params\/1@: a prehash flag
+pure-EdDSA parameter shape - @eddsa-params\/1@: a prehash flag
 plus a context string (our engine convention; empty defaults to
 pure: phFlag clear, empty context -- the only combination haskoki
 serves). Non-pure combinations (prehash set or
@@ -17,7 +17,7 @@ recipe and its consumers:
 * the driver maps the covered (mechanism, params, key) triple
   to its backend 'SigSpec' ('eddsaSpecFor' agrees with the
   recipe table; the curve label comes from the key's SPKI OID,
-  the ECDSA precedent — key shape is the backend's call);
+  the ECDSA precedent - key shape is the backend's call);
 * engines execute the pinned specs on both served curves
   (SyntheticSpec roundtrips, OpenSSLSpec interop vectors
   against the pinned libcrypto).

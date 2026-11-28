@@ -35,7 +35,7 @@ import Haskoki.Runtime.Storage.SQLite.Types
 -- default (a close-failed handle refuses exactly like a closed
 -- one). The state check runs under the guard, and the close
 -- takes the same guard before marking the state, so a use either
--- runs fully before the close or reports closed — the close can
+-- runs fully before the close or reports closed - the close can
 -- never shut the handle beneath an in-flight use.
 withConn :: SQLiteConn -> IO a -> (S.Database -> IO a) -> IO a
 withConn conn onClosed f =
@@ -46,7 +46,7 @@ withConn conn onClosed f =
 -- | 'withConn' for every use that reads or writes through the
 -- connection: a closed handle refuses with 'storeClosed', and a
 -- connection still holding a write transaction it could not roll
--- back ('sqOpenTxn') refuses with 'connectionQuarantined' —
+-- back ('sqOpenTxn') refuses with 'connectionQuarantined' -
 -- anything read there would observe, and anything written would
 -- join, the unresolved transaction. Only 'reloadConn' (which
 -- resolves it) and 'closeConn' (whose native close rolls it back)
@@ -65,12 +65,12 @@ connectionQuarantined why =
 
 -- | Idempotent close under the connection guard: the close waits
 -- for any in-flight use, then either retires (the database
--- handle closes and the lock — path plus both held kernel
--- guards — is released exactly once) or, when the close cannot
--- complete, poisons the handle. A close that cannot complete —
+-- handle closes and the lock - path plus both held kernel
+-- guards - is released exactly once) or, when the close cannot
+-- complete, poisons the handle. A close that cannot complete -
 -- an injected 'FaultClose' (which skips the real close
 -- entirely) or a SQLite close error (which leaves the
--- connection open per @sqlite3_close@) — retains the handle,
+-- connection open per @sqlite3_close@) - retains the handle,
 -- the lock path, and both kernel guards, refuses new operations
 -- exactly like a closed handle, reports the failure by throwing
 -- it, and a later close retries for real. A failed close never
@@ -128,7 +128,7 @@ closeQuietFd fd = do
   pure ()
 
 -- | Release ownership best-effort (close path; errors ignored).
--- The path is unlinked only while it still names OUR lock inode —
+-- The path is unlinked only while it still names OUR lock inode -
 -- a live owner's close must never delete a replacement lock
 -- planted after the path was deleted. The unlink happens while the
 -- kernel lock is still held, so no takeover can confirm on the

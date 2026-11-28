@@ -1,4 +1,4 @@
-/* tests/c/consumer_provisioning.c — token-provisioning lifecycle
+/* tests/c/consumer_provisioning.c - token-provisioning lifecycle
  * proof through the legacy C table (C_InitToken / C_InitPIN /
  * C_SetPIN), on a two-token SQLite store:
  *   - reinit authorization: InitToken with a wrong SO PIN
@@ -254,7 +254,7 @@ static void phase_reinit_guard(void) {
    * strikes come before any successful SO login (which would
    * reset the counter and mask a consumed attempt): two
    * strikes still answer PIN_INCORRECT, so the refusal
-   * consumed nothing — a consumed attempt would lock on the
+   * consumed nothing - a consumed attempt would lock on the
    * second strike. */
   rv = open_rw(0, &sess);
   CHECKC(rv == CKR_OK && sess != 0, "guard: session reopens");
@@ -693,7 +693,7 @@ static void *race_worker(void *arg) {
    * the already-logged-in token (no PIN is consumed either
    * way). Every worker's own login call leaves the token
    * logged in, so every same-value change below must answer OK
-   * no matter how the gate orders the interleavings — and
+   * no matter how the gate orders the interleavings - and
    * nobody logs out mid-race. */
   rv = g_api->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR) "pin-alpha-01",
                       strlen("pin-alpha-01"));
@@ -758,7 +758,7 @@ static void phase_race_idempotent(void) {
   /* Leg two: concurrent stale-credential verification. Every
    * worker presents a superseded PIN, so exactly the first
    * two answers (in gate order) are PIN_INCORRECT, the third
-   * locks, and every later one is PIN_LOCKED — the attempt
+   * locks, and every later one is PIN_LOCKED - the attempt
    * counter serializes the race, and the aggregate counts pin
    * the linearization. */
   g_stale_incorrect = 0;

@@ -1,7 +1,7 @@
 {- | AES-XCBC-MAC recipe tests (RFC 3566).
 
 The XCBC group: 2 header mechanisms sharing the empty parameter
-shape (@no-params\/1@) — the plain row emits the full 16-byte
+shape (@no-params\/1@) - the plain row emits the full 16-byte
 tag, the _96 row its first 12 bytes. Keys are 128-bit AES only;
 192\/256-bit keys are refused.
 

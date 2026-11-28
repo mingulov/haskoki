@@ -1,4 +1,4 @@
-/* tests/c/ossl4_bounds.c — ossl4 FFI regression proof for audit findings 1-3.
+/* tests/c/ossl4_bounds.c - ossl4 FFI regression proof for audit findings 1-3.
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module, resolves the hsk_ossl4_* entry points,
@@ -552,7 +552,7 @@ int main(int argc, char **argv) {
                   iv, sizeof(iv), NULL, 0, kMsg, sizeof(kMsg), 16),
         "gcm round-trip (empty aad)");
 
-  /* bound-check: GCM error legs — codes plus *out untouched. */
+  /* bound-check: GCM error legs - codes plus *out untouched. */
   rc = pGcmEnc(lctx, "AES-256-GCM", "provider=default", key, sizeof(key),
                iv, sizeof(iv), kAad, sizeof(kAad), kMsg, sizeof(kMsg), 16,
                &ct);

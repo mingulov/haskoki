@@ -1,4 +1,4 @@
-/* tests/c/consumer_context_auth.c — WP02b: per-use context-specific
+/* tests/c/consumer_context_auth.c - WP02b: per-use context-specific
  * authentication (CKA_ALWAYS_AUTHENTICATE / CKU_CONTEXT_SPECIFIC) matrix
  * through the public C ABI.
  *
@@ -45,10 +45,10 @@
  *       the correct context PIN then grants and clears the counter.
  *   C13 context-PIN lockout (LAST: the token is this process's fresh
  *       in-memory token directly, a fresh per-scenario daemon behind the
- *       proxy): the locking miss performs the full logout transition —
+ *       proxy): the locking miss performs the full logout transition -
  *       every session public, pending marked ops on BOTH sessions
  *       retired, private session keys destroyed, user/context logins
- *       PIN_LOCKED — then the SO restores the user PIN (C_InitPIN, the
+ *       PIN_LOCKED - then the SO restores the user PIN (C_InitPIN, the
  *       policy's recovery path) and the per-use contract works again.
  *
  * Every case asserts the exact CKR, the exact output bytes on success,

@@ -1,4 +1,4 @@
-/* tests/c/consumer_sealed_derive.c — sealed generic secrets refuse
+/* tests/c/consumer_sealed_derive.c - sealed generic secrets refuse
  * shortening byte derivations.
  *
  * A sealed base (sensitive, unextractable, on the effective view) must
@@ -6,8 +6,8 @@
  * byte-operation mechanisms: CKM_EXTRACT_KEY_FROM_KEY refuses with
  * CKR_KEY_FUNCTION_NOT_PERMITTED, CKM_XOR_BASE_AND_DATA with data
  * shorter than the base refuses the same way, and a child length
- * below the natural output width — an explicit CKA_VALUE_LEN or a
- * fixed-length template key type — refuses with
+ * below the natural output width - an explicit CKA_VALUE_LEN or a
+ * fixed-length template key type - refuses with
  * CKR_TEMPLATE_INCONSISTENT on the concatenate and XOR rows. A
  * child key type outside the allow-list (generic secret, the HMAC
  * types, AES, ChaCha20, Camellia, ARIA, SEED) refuses

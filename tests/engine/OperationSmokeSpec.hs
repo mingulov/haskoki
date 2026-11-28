@@ -1,7 +1,7 @@
 {- | Operation-layer smoke over the real OpenSSL backend.
 
 Independent-consumer check: every backend call in this spec answers
-an effect planned by an operation slot — SHA-256 multipart
+an effect planned by an operation slot - SHA-256 multipart
 sequencing, HMAC sign/verify, AES-CBC encrypt/decrypt, ECDSA
 sign/verify in both DER and RAW encodings, and a dual digest+encrypt
 final. Oracles are the same independent vectors as in OpenSSLSpec

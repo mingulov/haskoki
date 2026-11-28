@@ -21,8 +21,8 @@ statements inside the real commit transaction:
   every COMMIT reaching the commit point and can turn the next
   one into a rollback: COMMIT then fails with
   @SQLITE_CONSTRAINT_COMMITHOOK@ AFTER SQLite has ended the
-  transaction (injected: the native facts — a COMMIT error with
-  the connection back in autocommit — are those of a commit whose
+  transaction (injected: the native facts - a COMMIT error with
+  the connection back in autocommit - are those of a commit whose
   outcome the store cannot establish).
 * 'withSharedReadLock': a second plain connection holding an open
   read transaction (a SHARED lock), so a real COMMIT on the store

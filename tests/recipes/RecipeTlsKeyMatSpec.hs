@@ -12,7 +12,7 @@ and the driver mapping.
 
 Reference vectors (master secret = bytes 0..47, client random =
 bytes 0..31, server random = bytes 32..63; seed = server ++
-client per RFC 2246 §6.3; cross-checked against the oracle's
+client per RFC 2246 section 6.3; cross-checked against the oracle's
 own _p_hash\/_tls_prf_legacy_md5_sha1):
 
 * 0x376 tls10 mac0\/key16\/iv16 (64-byte block): f3771f99...

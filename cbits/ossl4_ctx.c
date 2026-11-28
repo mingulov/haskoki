@@ -305,7 +305,7 @@ void hsk_ossl4_unload_provider(OSSL_PROVIDER *prov)
  * shim code (release hook-symbol check; verified by nm). The
  * sanitizer and bounds harnesses do not define it, so they still
  * free and count the context. NOTE: cabal does not recompile C
- * sources when only cc-options change — a stale dist-newstyle
+ * sources when only cc-options change - a stale dist-newstyle
  * keeps crashing until haskoki-internal is rebuilt clean. */
 #if defined(HSK_OSSL4_RETAIN_LIBCTX) && !defined(HSK_OSSL4_TEST_HOOKS)
 #error "HSK_OSSL4_RETAIN_LIBCTX is test-configuration only (needs HSK_OSSL4_TEST_HOOKS)"
@@ -2018,11 +2018,11 @@ static int hsk_ossl4_ec_orderbits(EVP_PKEY *pkey, unsigned int *bits)
 }
 
 /* Raw ECDSA sign-side half-width for one key: the group order
- * size in bytes (PKCS#11 §6.3.1 nLen — scalars range over the
+ * size in bytes (PKCS#11 section 6.3.1 nLen - scalars range over the
  * order, not the field). Curves whose order is narrower than the
  * field keep order halves (sect409k1 emits 51 bytes, not 52);
  * wider-order curves emit order halves too (secp160r1/r2/k1 emit
- * 21 bytes, secp224k1 29) — a field clamp would truncate scalars
+ * 21 bytes, secp224k1 29) - a field clamp would truncate scalars
  * that need the full order width. The encoded point is still
  * read to validate its shape. Verify takes the bound below
  * instead. Returns the width in bytes, or -1 when either size is
@@ -2052,7 +2052,7 @@ static int hsk_ossl4_ec_raw_width(EVP_PKEY *pkey)
     return (int)orderbytes;
 }
 
-/* Raw ECDSA verify-side bound for one key (PKCS#11 §6.3.1): twice
+/* Raw ECDSA verify-side bound for one key (PKCS#11 section 6.3.1): twice
  * the wider of the group order width and the field coordinate
  * width. Short even forms verify (clients that strip leading
  * zeros; wider-order curves signing 2*nLen), while a zero, odd or
@@ -2086,7 +2086,7 @@ static size_t hsk_ossl4_ec_verify_bound(EVP_PKEY *pkey)
 }
 
 /* Truncate a raw-operation input to the leftmost orderbits bits
- * (SEC1 §4.1.3 / PKCS#11 §2.3.1): full bytes plus a masked partial
+ * (SEC1 section 4.1.3 / PKCS#11 section 2.3.1): full bytes plus a masked partial
  * byte when the order is not byte-aligned. Returns 1 with *out
  * holding a fresh *outlen-byte buffer when truncation applies, 0
  * when the input already fits (caller keeps the original), -1 on
@@ -2120,12 +2120,12 @@ static int hsk_ossl4_ec_truncate(const unsigned char *msg, size_t msglen,
 }
 
 /* Map a failed ECDSA verify return onto the shim contract. X9.62
- * §7.4.2 says verification math landing on the point at infinity
+ * section 7.4.2 says verification math landing on the point at infinity
  * REJECTS the signature, but OpenSSL reports it as an internal
  * error (rc -1 with EC_R_POINT_AT_INFINITY at the head of the
  * queue). That one degenerate-math reason answers mismatch (0);
- * anything else — including a queue that also carries a malloc
- * failure or overflows the drain bound — stays native.
+ * anything else - including a queue that also carries a malloc
+ * failure or overflows the drain bound - stays native.
  * Non-infinity failures leave the queue untouched for last_error
  * (peek only); the re-put path below runs solely when an
  * infinity-headed queue also signals resource exhaustion (lib and
@@ -2195,7 +2195,7 @@ long hsk_ossl4_ecdsa_sign(OSSL_LIB_CTX *ctx, const char *mdname,
     if (no_hash) {
         /* Raw operation (CKM_ECDSA): sign the input directly with no
          * hashing; overlong input truncates to the leftmost order
-         * bits (SEC1 §4.1.3 / PKCS#11 §2.3.1). */
+         * bits (SEC1 section 4.1.3 / PKCS#11 section 2.3.1). */
         unsigned int orderbits = 0;
         int trc;
         if (!hsk_ossl4_ec_orderbits(pkey, &orderbits)) {
@@ -2335,7 +2335,7 @@ int hsk_ossl4_ecdsa_verify(OSSL_LIB_CTX *ctx, const char *mdname,
     }
     if (no_hash) {
         /* Raw operation: overlong input truncates to the leftmost
-         * order bits (SEC1 §4.1.3 / PKCS#11 §2.3.1). */
+         * order bits (SEC1 section 4.1.3 / PKCS#11 section 2.3.1). */
         unsigned int orderbits = 0;
         int trc;
         if (!hsk_ossl4_ec_orderbits(pkey, &orderbits)) {
@@ -2379,7 +2379,7 @@ int hsk_ossl4_ecdsa_verify(OSSL_LIB_CTX *ctx, const char *mdname,
         derlen = siglen;
     } else {
         /* Raw r||s -> DER: the signature is any even non-zero
-         * length up to the verify bound (PKCS#11 §6.3.1), split
+         * length up to the verify bound (PKCS#11 section 6.3.1), split
          * at half the presented length; a zero, odd or
          * past-bound length is disproved by length alone
          * (SIGLEN). Range is enforced by the provider math, not
@@ -2465,7 +2465,7 @@ end:
 
 /* --- DSA sign/verify ---------------------------------------------------- */
 
-/* Subprime (q) size in bits from the provider key (FIPS 186-4 §4.6
+/* Subprime (q) size in bits from the provider key (FIPS 186-4 section 4.6
  * truncation input: the signed digest is the leftmost min(N, n)
  * bits of the input). Returns 1 on success, 0 otherwise. */
 static int hsk_ossl4_dsa_qbits(EVP_PKEY *pkey, unsigned int *bits)
@@ -2485,7 +2485,7 @@ static int hsk_ossl4_dsa_qbits(EVP_PKEY *pkey, unsigned int *bits)
 }
 
 /* Truncate a raw-operation input to the leftmost qbits bits (FIPS
- * 186-4 §4.6): full bytes plus a masked partial byte when the
+ * 186-4 section 4.6): full bytes plus a masked partial byte when the
  * subprime is not byte-aligned. Returns 1 with *out holding a
  * fresh *outlen-byte buffer when truncation applies, 0 when the
  * input already fits (caller keeps the original), -1 on allocation
@@ -2554,7 +2554,7 @@ long hsk_ossl4_dsa_sign(OSSL_LIB_CTX *ctx, const char *mdname,
     if (no_hash) {
         /* Raw operation (CKM_DSA): sign the input directly with no
          * hashing; overlong input truncates to the leftmost q bits
-         * (FIPS 186-4 §4.6). */
+         * (FIPS 186-4 section 4.6). */
         unsigned int qbits = 0;
         int trc;
         if (!hsk_ossl4_dsa_qbits(pkey, &qbits)) {
@@ -2697,7 +2697,7 @@ int hsk_ossl4_dsa_verify(OSSL_LIB_CTX *ctx, const char *mdname,
     }
     if (no_hash) {
         /* Raw operation: overlong input truncates to the leftmost
-         * q bits (FIPS 186-4 §4.6). */
+         * q bits (FIPS 186-4 section 4.6). */
         unsigned int qbits = 0;
         int trc;
         if (!hsk_ossl4_dsa_qbits(pkey, &qbits)) {
@@ -3276,7 +3276,7 @@ long hsk_ossl4_mldsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
      * deterministic signing (CKH_DETERMINISTIC_REQUIRED);
      * zero is the provider default, proven randomized
      * (hedged) by probe, which also serves
-     * CKH_HEDGE_PREFERRED and CKH_HEDGE_REQUIRED — the
+     * CKH_HEDGE_PREFERRED and CKH_HEDGE_REQUIRED - the
      * provider exposes no force-hedge param. */
     mctx = EVP_MD_CTX_new();
     if (mctx == NULL)
@@ -3436,7 +3436,7 @@ end:
 
 /* --- SLH-DSA sign/verify/keygen (FIPS 205, pure + context) --------- */
 
-/* Canonical set name ("SLH-DSA-SHA2-128s"/…/"SLH-DSA-SHAKE-256f",
+/* Canonical set name ("SLH-DSA-SHA2-128s"/.../"SLH-DSA-SHAKE-256f",
  * the backend's fetch spelling); NULL for anything else. */
 static const char *hsk_ossl4_slhdsa_name(const char *algname)
 {
@@ -3538,7 +3538,7 @@ long hsk_ossl4_slhdsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
      * deterministic signing (CKH_DETERMINISTIC_REQUIRED);
      * zero is the provider default, proven randomized
      * (hedged) by probe, which also serves
-     * CKH_HEDGE_PREFERRED and CKH_HEDGE_REQUIRED — the
+     * CKH_HEDGE_PREFERRED and CKH_HEDGE_REQUIRED - the
      * provider exposes no force-hedge param. */
     mctx = EVP_MD_CTX_new();
     if (mctx == NULL)
@@ -3784,7 +3784,7 @@ static EVP_PKEY *hsk_ossl4_mlkem_fromdata_pub(OSSL_LIB_CTX *ctx,
 
 /* Build a keypair from a width-exact raw dk (fromdata). This
  * is the dk-only import path: no decodable DER exists without
- * the seed (the provider refuses flat-dk PKCS#8 — proven by
+ * the seed (the provider refuses flat-dk PKCS#8 - proven by
  * probe), so the raw dk stores verbatim and loads here. */
 static EVP_PKEY *hsk_ossl4_mlkem_fromdata_priv(OSSL_LIB_CTX *ctx,
                                                const char *propq,
@@ -3892,7 +3892,7 @@ long hsk_ossl4_mlkem_encaps(OSSL_LIB_CTX *ctx, const char *algname,
         goto end;
     /* NULL-query the output lengths (probed 768/1088/1568 ct,
      * 32 ss); the provider is authoritative for sizing, the
-     * table for framing — disagreement is a native error. */
+     * table for framing - disagreement is a native error. */
     if (EVP_PKEY_encapsulate(ectx, NULL, &ctq, NULL, &ssq) <= 0)
         goto end;
     if (ctq != ctlen || ssq != 32)
@@ -3969,7 +3969,7 @@ long hsk_ossl4_mlkem_decaps(OSSL_LIB_CTX *ctx, const char *algname,
         goto end;
     }
     /* FIPS 203 implicit rejection: a malformed ciphertext
-     * yields a pseudorandom secret, never an error — the
+     * yields a pseudorandom secret, never an error - the
      * provider owns that behavior end to end. */
     *out = ss;
     rc = 32;
@@ -4195,7 +4195,7 @@ long hsk_ossl4_xdh_derive(OSSL_LIB_CTX *ctx, const char *propq,
     if (HSK_PKEY_DERIVE_OUT(pctx, secret, &secretlen) <= 0) {
         /* A low-order peer: the provider refuses zero-output
          * derives. The clamped scalar is always valid, so on
-         * width-exact inputs no other failure mode exists —
+         * width-exact inputs no other failure mode exists -
          * every derive failure attributes the peer. */
         OPENSSL_clear_free(secret, secretalloc);
         secret = NULL;
@@ -4321,7 +4321,7 @@ long hsk_ossl4_dh_derive(OSSL_LIB_CTX *ctx, const char *propq,
         goto end;
     }
     /* Rebuild the peer on the base's domain: the peer key type
-     * follows the base (a DHX base needs a DHX peer — set_peer
+     * follows the base (a DHX base needs a DHX peer - set_peer
      * refuses a cross-type pair as mismatching domain
      * parameters), and a named-group base needs a named-group
      * peer (the decoder canonicalizes RFC 3526 params to
@@ -4352,7 +4352,7 @@ long hsk_ossl4_dh_derive(OSSL_LIB_CTX *ctx, const char *propq,
              * supplies p/g/q from the group. Native byte order:
              * OSSL_PARAM BN import reads native-endian, so
              * big-endian bytes would store byte-reversed and
-             * derive a wrong (but plausible) secret — the KAT
+             * derive a wrong (but plausible) secret - the KAT
              * caught exactly that. */
             pbuf = OPENSSL_malloc((size_t)yn);
             if (pbuf == NULL) {
@@ -4503,7 +4503,7 @@ int hsk_ossl4_dh_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
 
     /* Decode DER domain parameters into a provider key (libctx +
      * propq bound): PKCS#3 SEQ{p, g} under "DH", X9.42 SEQ{p, g,
-     * q} under "DHX" (each decoder takes exactly its shape —
+     * q} under "DHX" (each decoder takes exactly its shape -
      * proven by probe). Undecodable params are BADKEY. */
     {
         const char *kinds[2] = { "DH", "DHX" };
@@ -5359,7 +5359,7 @@ long hsk_ossl4_rsa_pkcs1_decrypt(OSSL_LIB_CTX *ctx, const char *propq,
     }
     /* Constant-time type-2 unpad via the vetted primitive
      * (EM = 00 02 PS 00 M, |PS| >= 8): the message length, or -1
-     * for every padding failure shape — one AUTHFAIL verdict, no
+     * for every padding failure shape - one AUTHFAIL verdict, no
      * secret-dependent branches of our own. Unpad into a scratch
      * k-block, then move exactly mlen bytes to the owned output. */
     msg = OPENSSL_malloc(k);
@@ -5904,7 +5904,7 @@ int hsk_ossl4_test_gate_poll(hsk_ossl4_test_gate_t *g)
     case 2:
         g->copy_mode = 0;
         /* Latch: a release posted before checkpoint entry must
-         * survive the poll — the next park consumes it (returning
+         * survive the poll - the next park consumes it (returning
          * its verdict immediately) instead of waiting. Resetting
          * 'released' here would lose an early cleanup release and
          * strand the worker in a park nobody will release. */
@@ -5932,7 +5932,7 @@ int hsk_ossl4_test_gate_park(hsk_ossl4_test_gate_t *g)
     if (g == NULL)
         return 0;
     /* A parked call is a plain safe foreign call: the waiter
-     * CANNOT be killed out from under the mutex — a kill queued
+     * CANNOT be killed out from under the mutex - a kill queued
      * while parked lands at the Haskell level only after the
      * release lets this return. */
     pthread_mutex_lock(&g->mu);

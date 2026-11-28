@@ -1,4 +1,4 @@
-/* tests/c/consumer_seed_sealed.c — sealed PQC private keys withhold CKA_SEED.
+/* tests/c/consumer_seed_sealed.c - sealed PQC private keys withhold CKA_SEED.
  *
  * An ML-DSA, ML-KEM, or SLH-DSA private key that is sensitive or
  * unextractable (stored flags or flag-less defaults) refuses

@@ -634,7 +634,7 @@ caseMessageSignals = withMessageFixture $ \ctx inst session _ mac ->
 
 -- | Early termination drops a stranded context grant: removing the
 -- granted slot publishes the login back to a plain user login, so a
--- later marked operation admits but cannot spend the stale grant —
+-- later marked operation admits but cannot spend the stale grant -
 -- its first data call demands a fresh context login. A grant with
 -- other pending work left, or no grant at all, publishes no login
 -- change.

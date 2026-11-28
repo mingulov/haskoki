@@ -294,7 +294,7 @@ withWorkers actions use = go actions []
 -- mid-case must not leak a live handle into fixture cleanup).
 -- Sits outside the worker scopes, so workers are joined before
 -- the store and directory cleanup runs. Explicit closes inside
--- the body stay — they are the behavior under test — and the
+-- the body stay - they are the behavior under test - and the
 -- bracket close is an idempotent no-op after them.
 withOpenStore :: OpenWith -> StoreLimits -> FaultInjector -> (Store -> IO a) -> IO a
 withOpenStore openWith lim inj =
@@ -478,7 +478,7 @@ workerFailures outs = do
   pure [(t, e) | (t, Just (Left e)) <- zip [0 ..] snaps]
 
 -- | A close issued while a commit sits inside the masked
--- region waits for the commit — it never slips past and shuts
+-- region waits for the commit - it never slips past and shuts
 -- the handle beneath it. The barrier commit lands whole, later
 -- uses fail closed, and the identity reopens with the commit
 -- durable.
@@ -538,7 +538,7 @@ testCommitCloseBarrier openWith =
 
 -- | A load issued while a commit sits inside the masked
 -- region queues behind it, and a close issued in between queues
--- too — every outcome is well-defined. The load either serves
+-- too - every outcome is well-defined. The load either serves
 -- the whole seed or reports the closed handle (never torn data,
 -- never an exception), the commit lands, the close completes,
 -- and later loads fail closed.
@@ -628,7 +628,7 @@ testLoadCloseBarrier openWith =
 
 -- | A failed close (an injected 'FaultClose') reports by
 -- throwing the typed failure, retains ownership and guards,
--- refuses new operations exactly like a closed handle — and a
+-- refuses new operations exactly like a closed handle - and a
 -- later close retries for real. The next owner can never enter
 -- around the surviving handle.
 testFailedCloseRetains :: OpenWith -> IO ()
@@ -721,8 +721,8 @@ testCloseKillDuringProbe openWith = do
   releaseVar <- newEmptyMVar
   armedVar <- newIORef True
   -- Only the first close probe blocks (that is the victim's
-  -- window); every later probe — the in-body retry and any
-  -- failure-path bracket cleanup — answers immediately, so no
+  -- window); every later probe - the in-body retry and any
+  -- failure-path bracket cleanup - answers immediately, so no
   -- exit path can hang in the probe.
   let inj = noFaults { fiFire = fire }
       fire FaultClose = do
@@ -844,7 +844,7 @@ assertWholeSeed tok seedRecs loaded = case loaded of
   _ -> assertFailure ("expected one seed token, got: " ++ show (length loaded))
 
 -- | One hammered load classifies cleanly: the whole seed or the
--- closed diagnosis — never torn data, never another error.
+-- closed diagnosis - never torn data, never another error.
 classifyHammer
   :: TokenRecord
   -> [ObjectRecord]
@@ -1125,7 +1125,7 @@ failingAcquisition = stdAcquisition
 -- inline reload clears the quarantine (pinned live: removing
 -- the recovery reload wedges the next write instead), the next
 -- attempt serves normally, and the raw counters show both
--- strikes — the attempt counted exactly once, never replayed.
+-- strikes - the attempt counted exactly once, never replayed.
 caseLoginUnknownLanded :: IO ()
 caseLoginUnknownLanded =
   bracket (makeTempDir "haskoki-auth-unknown") removeDirectoryRecursive $ \dir -> do
@@ -1650,8 +1650,8 @@ caseProvisionReadOnly =
 
 -- | A failed provisioning write settles the serving view: the
 -- re-sync attempt fails here (the store handle is closed), so
--- the slot marks dirty, and a later login — even one whose
--- settled counters would bypass the store — fails closed with
+-- the slot marks dirty, and a later login - even one whose
+-- settled counters would bypass the store - fails closed with
 -- @CKR_GENERAL_ERROR@ instead of authenticating against a
 -- possibly stale view.
 caseProvisionDirty :: IO ()
@@ -1796,9 +1796,9 @@ caseConfigPinEditIgnored =
 -- Public non-home InitToken under store failure (AC-01)
 -- ---------------------------------------------------------------------------
 
--- These cases drive 'haskokiStdInitToken' — the implementation the
+-- These cases drive 'haskokiStdInitToken' - the implementation the
 -- exported @haskoki_std_init_token@ symbol (and so the C ABI's
--- C_InitToken) runs — on slot 1 of a two-token SQLite instance,
+-- C_InitToken) runs - on slot 1 of a two-token SQLite instance,
 -- opened through the production acquisition path
 -- ('openStdStoreWith') over a hooked store: the test-only seams
 -- act on the store's own connection inside the real InitToken
@@ -1949,12 +1949,12 @@ caseInitTokenCleanupFailure =
 
 -- | Injected unknown COMMIT: the commit hook turns the InitToken
 -- COMMIT into a rollback, so COMMIT fails with the connection
--- back in autocommit — an outcome the store cannot establish. The
+-- back in autocommit - an outcome the store cannot establish. The
 -- call fails with @CKR_GENERAL_ERROR@ after exactly one COMMIT
 -- (never reissued, no ROLLBACK). The slot-1 token stays
 -- quarantined: the serving view re-syncs from durable truth (the
 -- old user PIN serves on settled counters), but writes touching
--- the token — a SetPIN, a repeated InitToken — fail closed
+-- the token - a SetPIN, a repeated InitToken - fail closed
 -- without reaching the store. After reopen the whole old state
 -- holds, and the same InitToken then succeeds (the stimulus alone
 -- failed it).

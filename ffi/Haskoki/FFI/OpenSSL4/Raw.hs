@@ -372,7 +372,7 @@ foreign import ccall unsafe "ossl4_ctx.h hsk_ossl4_test_gate_poll"
 -- A plain safe call (NOT interruptible): a parked waiter cannot be
 -- killed out from under the gate mutex, so a kill queued while
 -- parked is delivered at the Haskell level only after the release
--- lets the call return — cleanup runs before delivery.
+-- lets the call return - cleanup runs before delivery.
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_test_gate_park"
   c_gate_park :: Ptr TestGate -> IO CInt
 
@@ -419,7 +419,7 @@ withBytes bs action
       action (castPtr p, fromIntegral n)
 
 -- | 'Nothing' is @(NULL, 0)@ (parameter absent); @Just@ uses
--- 'withBytes', so @Just ""@ is a present-but-empty buffer —
+-- 'withBytes', so @Just ""@ is a present-but-empty buffer -
 -- distinct from absent for shims that branch on NULL (ML-DSA
 -- context: absent means pure, present means the context-string
 -- param is set, even when empty).
@@ -484,7 +484,7 @@ withOut = withOutBy takeOwned
 -- transfers to C exactly at call entry (masked, and the safe call
 -- defers async delivery past entry, so the 'onException' below
 -- covers pre-entry failure only and frees then). After entry the
--- handle is C's; post-call cleanup owns ONLY the output buffer —
+-- handle is C's; post-call cleanup owns ONLY the output buffer -
 -- the handle is never freed again.
 withConsumingOutBy :: (Ptr CUChar -> Int -> IO ByteString) -> Ptr DigestHandle
   -> (Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
@@ -515,7 +515,7 @@ allocaPairOut k =
     k ppriv npriv ppub npub
 
 -- | Collect a keypair result: both live halves transfer via the
--- pair take; a split NULL (the shim never splits — defensive)
+-- pair take; a split NULL (the shim never splits - defensive)
 -- frees its live peer directly instead of stranding it.
 collectPairBy :: ((Ptr CUChar, Int) -> (Ptr CUChar, Int) -> IO (ByteString, ByteString))
   -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize
@@ -1120,7 +1120,7 @@ slhdsaGen ctx propq algname =
           else collectPair ppriv npriv ppub npub
 
 -- | ML-KEM encapsulate: ct||ss for (set name, SPKI DER or raw
--- ek); the shim splits nothing — the caller frames by the
+-- ek); the shim splits nothing - the caller frames by the
 -- set's ciphertext width (768/1088/1568, secret always 32).
 mlkemEncaps :: Ptr OsslLibCtx -> String -> String -> ByteString -> IO (Either Int ByteString)
 mlkemEncaps ctx algname propq pub =

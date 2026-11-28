@@ -90,7 +90,7 @@ expectBadKey label r = case r of
   EngineFail (BackendBadKey _ _) -> pure ()
   other -> assertFailure (label ++ ": expected BackendBadKey, got " ++ show other)
 
--- FIPS 180-4 §B.1 / §B.2.
+-- FIPS 180-4 section B.1 / section B.2.
 sha256Abc :: ByteString
 sha256Abc = hex "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
@@ -142,9 +142,9 @@ tamperLast :: ByteString -> ByteString
 tamperLast bs = BS.init bs <> BS.singleton (BS.last bs + 1)
 
 -- | Off-set-curve fixtures: a well-formed brainpoolP160r1 key
--- pair (CLI genpkey; curve OID @1.3.36.3.3.2.8.1.1.1@ — real but
+-- pair (CLI genpkey; curve OID @1.3.36.3.3.2.8.1.1.1@ - real but
 -- uncollected, so outside the covered set). The real backend must
--- refuse these with 'BackendBadKey' — never execute past the
+-- refuse these with 'BackendBadKey' - never execute past the
 -- advertised cap set.
 ecBp160Priv :: ByteString
 ecBp160Priv = hex $ concat

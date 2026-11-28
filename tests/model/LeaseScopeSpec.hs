@@ -22,16 +22,16 @@ commit path directly: a kill racing a combinator commit leaves no
 wedge on any timing. The victim commits through 'withDetachLease'
 under one in-flight kill per iteration; main then probes with a
 100ms 'beginDetach' (kept-and-free or revoked: fine; timeout: a
-wedge, FAIL). Every outcome is clean by construction —
+wedge, FAIL). Every outcome is clean by construction -
 killed pre-commit aborts (job kept, lock free), killed
-mid\/post-commit already revoked (lock free) — so this case is
+mid\/post-commit already revoked (lock free) - so this case is
 deterministic, not statistical.
 
 What this case does NOT do, deliberately: catch a torn
 revoke-STM\/release pair behaviorally. That gap is a straight
 primop sequence (STM-commit return into 'putMVar' on evaluated
 args) with no safe point inside, so no 'throwTo' can land in it
-either way — three probe shapes (single kill, un-gated spray,
+either way - three probe shapes (single kill, un-gated spray,
 gated spray) all pass identically with the masking present AND
 with it fault-removed (fault-injection logs: ~6000 commits,
 ~50 in-commit kills, 0 tears either way). The commit masking is therefore pinned by
@@ -280,7 +280,7 @@ caseRawCommitReleases = do
 -- Kill-during-commit characterization (needs 'withDetachLease')
 -- ---------------------------------------------------------------------------
 
--- | Iterations (fresh job each — a commit revokes).
+-- | Iterations (fresh job each - a commit revokes).
 nKillIters :: Int
 nKillIters = 200
 
@@ -350,7 +350,7 @@ caseKillDuringCommitNeverWedges = do
 -- | One model world for lease/detach interplay: a memory store
 -- with the home token, one detach context, one initialized env
 -- with a seated token and one digest-initialized session. Tables
--- stay with the caller — several tables share this world.
+-- stay with the caller - several tables share this world.
 mkLeaseWorld :: IO (Store, DetachCtx, Env, SessionId)
 mkLeaseWorld = do
   world <- newMemoryWorld
@@ -440,7 +440,7 @@ caseRivalTableJoinRefuses = do
   jA <- case eJoinA of
     JoinOk j -> pure j
     other -> assertFailure ("A join failed: " ++ show other)
-  -- B: two jobs, second canceled — a terminal job at the same
+  -- B: two jobs, second canceled - a terminal job at the same
   -- numeric id as A's live attachment.
   eB0 <- startFixtureJob tableB (digestRequest sid 1)
   case eB0 of

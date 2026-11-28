@@ -367,7 +367,7 @@ caseAllowEnvSeams = do
 -- | Reserved but validated: kind validates + observably selects
 -- the reported active catalog (CtlSpec caseCapabilities).
 -- Headline answer (S2a): NOTHING routes native backends by
--- engine.kind — all four native opens bind @BackendEnv OpenSSL4@
+-- engine.kind - all four native opens bind @BackendEnv OpenSSL4@
 -- ('Standard.hs' engine-policy doc, CtlSpec caseNativeScope);
 -- kind describes the configured engine only, disclosed by the
 -- native-engine report line.
@@ -416,7 +416,7 @@ caseFallbackFalse =
 
 -- | Native OpenSSL4 paths ALWAYS open a private OSSL_LIB_CTX
 -- ('OpenSSL4.hs': one private libctx per 'BackendEnv'), so @false@
--- promises a shared context that never happens — and the old
+-- promises a shared context that never happens - and the old
 -- default (@False@) was the dishonest value. The default is now
 -- @True@ and @false@ is refused. Previously parsed fine (both).
 casePrivCtxRefused :: IO ()
@@ -539,7 +539,7 @@ casePendingPolls = do
 
 -- | CONFIG-NOT-POLICY: detached records always commit to the store
 -- ('Detached/Detach.hs' detach path, unconditional 'storeCommit';
--- durability follows storage.kind), so the knob selects nothing —
+-- durability follows storage.kind), so the knob selects nothing -
 -- but both values stay parseable (fixtures use both) with a loud
 -- capabilities disclosure (reserved-knob shape).
 casePersistParses :: IO ()
@@ -743,12 +743,12 @@ caseMaxRequest = withTimeout "max request" $ do
   (codeSmall, _, _) <- dispatchControl st small (Just 65536)
   assertEqual "small executes" (fromIntegral (returnCodeToRV CKR_OK)) codeSmall
 
--- | ENFORCED-by-validation: the §5.1 budget is fixed at 65536.
+-- | ENFORCED-by-validation: the section 5.1 budget is fixed at 65536.
 caseBudgetRefused :: IO ()
 caseBudgetRefused =
   case parseConfig (unlines ["schema_version = 1", "[control]", "response_budget_bytes = 100"]) of
     Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "control.response_budget_bytes is fixed at 65536 by the §5.1 protocol" msg
+      assertEqual "exact refusal" "control.response_budget_bytes is fixed at 65536 by the section 5.1 protocol" msg
     other -> assertFailure ("non-65536 budget must be refused, got: " ++ show other)
 
 -- ---------------------------------------------------------------------------
@@ -872,7 +872,7 @@ caseLimitsZero =
 
 -- | CONFIG-NOT-POLICY (found items): transcript_bytes,
 -- aggregate_payload_bytes and attribute_depth have no reader and
--- no dedicated disclosure line — same treatment as the
+-- no dedicated disclosure line - same treatment as the
 -- reserved knobs: parse + validate + report, disclosed reserved
 -- (never silently ignored again).
 caseReservedParse :: IO ()
@@ -1020,7 +1020,7 @@ caseStartupRefusalCheck = withTimeout "config check refusal" $ withPrivateDir $ 
 
 -- ---------------------------------------------------------------------------
 -- Catalog audit: docs/config-honesty.md is complete 1:1 against
--- the knob table — every reserved knob, every never-knob, every
+-- the knob table - every reserved knob, every never-knob, every
 -- refusal rule, and the dogfood matrix must be named there.
 -- ---------------------------------------------------------------------------
 
@@ -1487,7 +1487,7 @@ synthCtlBin pkgdir kind =
     </> "haskoki-ctl" </> "haskoki-ctl"
 
 -- The ctl for the running test executable's own package version
--- and build kind is derived from the exe path — never a sorted
+-- and build kind is derived from the exe path - never a sorted
 -- search over the build tree (which can hand back a stale
 -- older-version binary). Pure: synthetic paths only, no
 -- filesystem writes.
@@ -1531,7 +1531,7 @@ caseCtlBinRejectsNonCabalPath = do
 
 -- | The built @haskoki-ctl@ binary for the same package version
 -- and build kind as the running test executable, derived from the
--- test exe path — never a sorted search over the build tree
+-- test exe path - never a sorted search over the build tree
 -- (which can hand back a stale older-version binary). A full
 -- build precedes every suite run, so the binary is present and
 -- fresh; absence fails loudly, never skips.

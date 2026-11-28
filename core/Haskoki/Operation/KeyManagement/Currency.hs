@@ -102,7 +102,7 @@ pendingWantsTrusted pw = any isTrusted (pendingObjects pw)
 
 -- | Writability over the objects a key plan will create: read-only
 -- sessions admit session objects and deny token objects
--- (PKCS #11 Base v3.0 §5.7.1-5.7.3, via 'admitWritable').
+-- (PKCS #11 Base v3.0 section 5.7.1-5.7.3, via 'admitWritable').
 -- Length queries and wrap paths create nothing and always admit.
 admitPending :: SessionState -> PendingWork -> Either KeyDeny ()
 admitPending st pw =
@@ -231,7 +231,7 @@ finishWork model st pw res
   -- Completion-time SO-only TRUSTED gate (T-C03f round 2): the
   -- submit-time check in 'admitPending' covers sync dispatch, but
   -- async completions and detached replays publish through this
-  -- finisher — refuse before any shape dispatch, with an empty
+  -- finisher - refuse before any shape dispatch, with an empty
   -- delta (no partial publication).
   | pendingWantsTrusted pw
   , ssLogin st /= LoginSO = rejectOf (KeyDeny CKR_ATTRIBUTE_READ_ONLY
@@ -382,7 +382,7 @@ finishWork model st pw res
   -- shapes) and publish the single object. Unparseable halves
   -- (synthetic opaque doubles) pass through unstamped rather
   -- than rejecting, mirroring the EC/Edwards/Montgomery keygen
-  -- arms — reads serve stored attributes only.
+  -- arms - reads serve stored attributes only.
   (PwDerivePub po kty, GotBytes bs) ->
     publish1 (storeMaterial bs (stampPub kty po bs)) [] ["derived public key"]
   (_, GotValid _) -> internal "verdict answer to key management"
@@ -537,7 +537,7 @@ storeDerivedMaterial mat po
 -- (parsed from the PKCS#8 half, whose seed the planner
 -- cannot know; the set rides both halves from the planner
 -- planner tag, and @AttrValue@ keeps the DER halves via
--- 'storeMaterial' as for every asymmetric family — reads serve
+-- 'storeMaterial' as for every asymmetric family - reads serve
 -- DER as @CKA_VALUE@, the codebase-wide convention);
 -- disagreeing or opaque halves pass through unstamped. An
 -- ML-KEM pair stamps the @CKA_SEED@ on the private half the

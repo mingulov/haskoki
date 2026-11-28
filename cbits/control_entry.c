@@ -1,4 +1,4 @@
-/* cbits/control_entry.c — control instance root + HASKOKI_Control.
+/* cbits/control_entry.c - control instance root + HASKOKI_Control.
  *
  * Owns the per-init-interval control instance handle (a StablePtr from
  * Haskoki.FFI.Instance): installed by C_Initialize, uninstalled by
@@ -17,7 +17,7 @@
  * precedent): install release-stores under the init lock, serving
  * bodies acquire-load lock-free, shutdown exchange-NULLs under the
  * init lock. The atomicity kills the data race (no load hoisting
- * across serving calls, cross-thread install visibility) — but the
+ * across serving calls, cross-thread install visibility) - but the
  * lifecycle race (resolve-then-enter across close,
  * deRef-after-free) closes one layer up, where the free happens:
  * the Haskell per-handle liveness cell (Instance.hs) is never freed, so

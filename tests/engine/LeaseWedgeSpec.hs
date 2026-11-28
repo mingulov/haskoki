@@ -2,7 +2,7 @@
 
 'caseBeginNeverWedges': 'beginDetach' is self-cleaning
 ("raises implies holds nothing": masked handoff, killable wait,
-catch-release-rethrow) — previously it took the job lock unmasked
+catch-release-rethrow) - previously it took the job lock unmasked
 and read the table before handing the lease to its owner, so an
 async exception landing in the take-to-handoff window stranded the
 lock forever. A kill can now only clean-abort or be deferred past
@@ -12,7 +12,7 @@ Probe shape (statistical but honest): a victim loops over 1000
 fresh jobs; per iteration it rendezvouses (@ready@), runs one
 'beginDetach' inside @try (restore ...)@, releases an acquired
 lease across a MASKED gap (so a kill can never strand the probe's
-own pairing — no false positives), and reports (@done@). Main
+own pairing - no false positives), and reports (@done@). Main
 fires ONE 'killThread' per iteration and then probes the lock with
 a 100ms 'beginDetach' (healthy: instant; wedged: timeout). Both
 rendezvous carry a 10s 'System.Timeout' backstop ('assertFailure'
@@ -25,7 +25,7 @@ so no iteration wedges.
 
 Ordering discipline: 'try' sits OUTSIDE 'restore'. The reversed
 order lets a kill that is already pending when the victim unmasks
-escape past the handler and kill the victim outright — a probe
+escape past the handler and kill the victim outright - a probe
 bug (@outcome=Just "died: thread killed"@). With
 'try' outside, every delivery point is guarded and the victim
 cannot die from the probe's kills.
@@ -34,7 +34,7 @@ The commit-window half is NOT runnable hook-free:
 a kill between the revoke STM and the lock release orphans a
 lock on an already-revoked job, which no hook-free observable
 can distinguish from a clean commit (the orphan is unreachable
-— the job is gone from the table). The commit fix rides with
+- the job is gone from the table). The commit fix rides with
 the begin fix (same uninterruptible-handoff pattern, fixed by
 construction), and its regression probe lives in the model
 suite ('LeaseScopeSpec', over the 'leaseLockHeld' seam).
@@ -141,7 +141,7 @@ caseBeginNeverWedges = do
     -- No order is asserted here: a kill landing in 'try''s return
     -- path can double-put a ghost token, skewing one rendezvous by
     -- an iteration. Ghosts self-heal (MVars drain) and never touch
-    -- the wedge count — only a >100ms held lock counts — so the
+    -- the wedge count - only a >100ms held lock counts - so the
     -- rendezvous stays loose on purpose.
     case mReady of
       Nothing -> assertFailure "wedge detected: victim stalled before begin"

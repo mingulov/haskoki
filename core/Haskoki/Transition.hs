@@ -214,7 +214,7 @@ planCall rules model req = case reqFunction req of
   F_Logout -> withSession $ \st -> planLogout model st
   -- Provisioning lifecycle (pure auth/object half only): the new
   -- PIN bytes NEVER ride 'reqInput' (they would render through
-  -- 'Show') — the FFI commits them as a durable credential
+  -- 'Show') - the FFI commits them as a durable credential
   -- fragment alongside the published delta. InitToken is
   -- slot-scoped (no session); InitPIN/SetPIN are session-scoped.
   F_InitToken -> planInitToken model req
@@ -302,7 +302,7 @@ planCall rules model req = case reqFunction req of
   F_MessageDecryptFinal -> withSession $ planMsgFinal req MsgDecrypt
   F_MessageSignFinal -> withSession $ planMsgFinal req MsgSign
   F_MessageVerifyFinal -> withSession $ planMsgFinal req MsgVerify
-  -- Legacy-bytes compat decode — the ONE decode of
+  -- Legacy-bytes compat decode - the ONE decode of
   -- 'reqInput' for byte-carrying callers (a genuine representation
   -- boundary); admission now runs after decode (parse-first:
   -- full store + malformed bytes refuses ARGUMENTS_BAD, fail-safe
@@ -340,7 +340,7 @@ planCall rules model req = case reqFunction req of
       (_, Nothing) -> badArgs "malformed set-attributes template"
   -- Key-management and dual identities never arrive through a
   -- legacy-bytes 'Request' (dedicated decoded-args entries; dual
-  -- currently test-only — see 'notPlannedHere'): defensive
+  -- currently test-only - see 'notPlannedHere'): defensive
   -- totality arms; they reject loudly and change no observable
   -- behavior.
   F_GenerateKey -> withSession $ \_st -> notPlannedHere F_GenerateKey
@@ -413,8 +413,8 @@ admissionDenied deny = Reject Rejection
 -- directly by the FFI and Detached layers); dual functions are
 -- planned through the 'Haskoki.Operation.Dual' planners
 -- (currently test-only, unwired from production entries).
--- Neither arrives through a legacy-bytes 'Request' — no
--- producer builds one — so this is defensive totality only:
+-- Neither arrives through a legacy-bytes 'Request' - no
+-- producer builds one - so this is defensive totality only:
 -- reject loudly instead of crashing, changing no observable
 -- behavior.
 notPlannedHere :: FunctionId -> PlanResult
@@ -436,7 +436,7 @@ withSessionSid model sid k = case lookupSession model sid of
 
 -- | Plan one decoded request: the domain payload arrives
 -- already decoded and validated, so this entry never parses
--- 'reqInput' — byte decoding happens only at genuine
+-- 'reqInput' - byte decoding happens only at genuine
 -- representation boundaries (the FFI frame decoders, the wire
 -- codecs, and 'planCall''s legacy-bytes compat arms). Session
 -- lookup precedes admission, exactly as in 'planCall'.
@@ -643,7 +643,7 @@ planCloseSession model st =
 
 -- | Plan SessionCancel: decode the CKF_* selector mask and drop the
 -- selected operations immediately (pure state transition, no engine
--- effect — the MCT recovery path depends on cancel clearing
+-- effect - the MCT recovery path depends on cancel clearing
 -- CKR_OPERATION_ACTIVE). A cancelled live digest stream drains its
 -- backend context, exactly as session close drains it; cancelling
 -- an idle selection commits an empty delta. Cancelling the granted
@@ -741,7 +741,7 @@ planLogin rules model req st =
       | before /= after = [DeltaSetTokenAuth slot after]
       | otherwise = []
     -- A context-PIN lockout while the user is logged in performs
-    -- the full logout transition (PKCS #11 3.2 §4.10): the
+    -- the full logout transition (PKCS #11 3.2 section 4.10): the
     -- locked role must not leave ordinary login in place.
     contextLockout :: LoginKind -> TokenAuth -> Bool
     contextLockout kind auth' =
@@ -752,7 +752,7 @@ planLogin rules model req st =
 -- | Plan Logout: clear the token login, return every session on
 -- the slot to public, stale-mark every handle bound to a live
 -- private object on the slot, destroy every private session object
--- on the slot (PKCS #11 3.2 §5.6.10 — token objects and
+-- on the slot (PKCS #11 3.2 section 5.6.10 - token objects and
 -- public session objects survive), and retire every cached
 -- operation bound to a private key on the slot
 -- ('retirePrivateKeyOps'). Invalidated handles never resurrect: a
@@ -820,7 +820,7 @@ logoutTransition model slot auth' =
         ]
   in (ops, releases)
 
--- | Plan InitToken: the pure half of token reinitialization —
+-- | Plan InitToken: the pure half of token reinitialization -
 -- fresh authentication state ('tokenAuthNew': public, epoch
 -- zero, counters zero, nothing locked) plus the destruction of
 -- every object on the slot. Handles bound to destroyed objects
@@ -833,9 +833,9 @@ logoutTransition model slot auth' =
 --
 -- Authorization rides the request as the FFI's old-PIN verdict
 -- (the SetPIN precedent: @so:ok|bad@, never the PIN bytes).
--- A bare slot argument is a first initialization — the token
+-- A bare slot argument is a first initialization - the token
 -- carries no SO PIN yet, so there is nothing to check against
--- — and plans the wipe. A good verdict plans the wipe; a bad
+-- - and plans the wipe. A good verdict plans the wipe; a bad
 -- verdict refuses with @CKR_PIN_INCORRECT@ and an empty delta,
 -- so objects, auth halves, and counters survive untouched (a
 -- refused reinit consumes no SO attempt: it is a sessionless
@@ -843,7 +843,7 @@ logoutTransition model slot auth' =
 -- the verdict either way: a missing token reports
 -- @CKR_TOKEN_NOT_PRESENT@, since there is no existing PIN to
 -- check against. A granted reinit clears locks as part of the
--- fresh-auth reset — presenting the SO PIN authorizes the
+-- fresh-auth reset - presenting the SO PIN authorizes the
 -- reset, which is the locked-SO recovery path (no other call
 -- clears an SO lock).
 --
@@ -925,7 +925,7 @@ parseNat bs
 -- | Plan InitPIN: the SO sets the user PIN. Requires a
 -- read/write SO session (the session-state rule: a read-only
 -- session, or any non-SO session, refuses with
--- 'CKR_USER_NOT_LOGGED_IN' and no mutation — a read-only
+-- 'CKR_USER_NOT_LOGGED_IN' and no mutation - a read-only
 -- session observes as public while the SO is logged in
 -- elsewhere, exactly like the reference state machine). A
 -- grant resets the user attempt counter and clears the user
@@ -970,7 +970,7 @@ planInitPin model st =
 
 -- | Plan SetPIN: the session's role changes its own PIN. The
 -- request reuses the login-argument shape (@user:ok|bad@,
--- @so:ok|bad@: role plus the FFI's old-PIN verdict — never the
+-- @so:ok|bad@: role plus the FFI's old-PIN verdict - never the
 -- PIN bytes); a context kind refuses (a one-operation grant
 -- never changes credentials). The role comes from the SESSION
 -- state, exactly like the reference state machine: a
@@ -980,14 +980,14 @@ planInitPin model st =
 -- login is required); a read-only session refuses with
 -- 'CKR_SESSION_READ_ONLY'. Check order: read-only first,
 -- then the kind must agree with the session role (a
--- contradiction refuses with 'CKR_ARGUMENTS_BAD' — the FFI
+-- contradiction refuses with 'CKR_ARGUMENTS_BAD' - the FFI
 -- never sends one), then a locked role denies with
 -- 'CKR_PIN_LOCKED' (consuming nothing), then the verdict
 -- decides. A wrong
 -- old PIN bumps the role counter and locks deterministically
 -- at the policy limit (a SetPIN strike counts exactly like a
 -- login strike); a correct old PIN resets the role counter
--- (never unlocking a locked role — unreachable here, since
+-- (never unlocking a locked role - unreachable here, since
 -- locked denies above). The new PIN bytes commit as the
 -- durable credential fragment alongside this delta. Sessions
 -- stay logged in: a PIN change, granted or denied, never logs
@@ -1080,10 +1080,10 @@ privateHandlesOnSlot model slot =
 
 -- | Retire the cached operations a logout strands: every slot bound
 -- to a private key object drops (its staged output retires with it
--- — staged bytes live in the same slot), as does every slot whose
+-- - staged bytes live in the same slot), as does every slot whose
 -- key no longer resolves to a live object (destroy leaves 'ssOps'
 -- intact, and staged recalls deliver without key resolution, so an
--- unresolvable key fails closed — its original classification is
+-- unresolvable key fails closed - its original classification is
 -- unknowable and its staged bytes may be sensitive). Unkeyed
 -- operations (digest) and live public-key operations survive: logout
 -- ends private-key use, nothing else. The dual drops when either
@@ -1323,16 +1323,16 @@ packStep req st kind ops' st' outcome
     -- A context grant whose operation is gone: the step terminated
     -- (or freed) the granted slot without spending the grant, so the
     -- session drops back to a plain user login instead of stranding
-    -- a spendable grant. Steps that keep a pending slot — including
-    -- premature denials — leave the grant alone.
+    -- a spendable grant. Steps that keep a pending slot - including
+    -- premature denials - leave the grant alone.
     st'' = invalidateStaleGrant ops' st'
 
 -- | Drop a context grant with no pending operation left to spend it
 -- on: 'LoginContextUser' requires an always-authenticate slot still
 -- awaiting its first data call ('hasAuthPendingOp'). The gate spends
--- grants at first data use; this covers the complementary end — an
+-- grants at first data use; this covers the complementary end - an
 -- operation that terminates, is cancelled elsewhere, or is
--- otherwise freed before its first use — so a grant for one
+-- otherwise freed before its first use - so a grant for one
 -- operation never authorizes the next.
 invalidateStaleGrant :: SessionOps -> SessionState -> SessionState
 invalidateStaleGrant ops st
@@ -1462,7 +1462,7 @@ finishEffect _rules model res result =
       , pcDelta = StateDelta []
       , pcPersist = []
       , pcOutputs = []
-      -- Attach the rid (the stale-orphan precedent) —
+      -- Attach the rid (the stale-orphan precedent) -
       -- the commit-application site drains it instead of leaking it.
       , pcReleases = [ReleaseEngineResource rid]
       , pcReasons = ["engine resource: " ++ show rid]
@@ -1586,7 +1586,7 @@ runFinisher step res = case csFunction step of
   F_DecryptMessageNext -> goMsg F_DecryptMessageNext MsgDecrypt
   F_SignMessageNext -> goMsg F_SignMessageNext MsgSign
   F_VerifyMessageNext -> goMsg F_VerifyMessageNext MsgVerify
-  -- Exhaustive runFinisher — every 'FunctionId' has an
+  -- Exhaustive runFinisher - every 'FunctionId' has an
   -- explicit arm; functions without a finishing leg map to
   -- 'Nothing' (no wildcard). A new constructor fails validation
   -- via -Werror=incomplete-patterns, forcing an

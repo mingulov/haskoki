@@ -173,9 +173,9 @@ caseLifetimeGateSequential = do
     other -> assertFailure ("expected Gone post-close, got " ++ show other)
 
 -- | Lifetime gate, simultaneous close: concurrent closes serialize
--- into one drain — every closer returns and the backend reads
--- closed after. (The race battery — each execute path vs close,
--- plus cancel-while-closing — lives in OwnershipSpec's lifetime
+-- into one drain - every closer returns and the backend reads
+-- closed after. (The race battery - each execute path vs close,
+-- plus cancel-while-closing - lives in OwnershipSpec's lifetime
 -- gate group, the suite with the MVar rendezvous helpers.)
 caseLifetimeGateSimultaneous :: IO ()
 caseLifetimeGateSimultaneous = do

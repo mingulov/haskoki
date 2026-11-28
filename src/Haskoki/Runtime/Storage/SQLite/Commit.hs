@@ -210,9 +210,9 @@ protocolLocked conn db delta0 = do
     -- native transaction state ('endFailedTxn'): no ROLLBACK at
     -- all once SQLite has rolled the whole transaction back
     -- itself (e.g. SQLITE_FULL during a page split, or a
-    -- trigger's RAISE(ROLLBACK)) — the connection is then in
+    -- trigger's RAISE(ROLLBACK)) - the connection is then in
     -- autocommit mode, where any further statement would commit
-    -- on its own — and a surfaced, classified ROLLBACK otherwise.
+    -- on its own - and a surfaced, classified ROLLBACK otherwise.
     -- A COMMIT that fails with the transaction still active
     -- (SQLITE_BUSY) did not take effect; one that fails after the
     -- transaction ended has an unknown outcome.
@@ -232,8 +232,8 @@ protocolLocked conn db delta0 = do
                 Left err -> Left <$> endFailedTxn conn db AtCommit err
                 Right () -> pure (Right doomed)
     -- The observed outcome is discarded; a reload decides. Present
-    -- verifies committed (every table). Anything else — a failed
-    -- reload, or a reload that does not hold the whole delta —
+    -- verifies committed (every table). Anything else - a failed
+    -- reload, or a reload that does not hold the whole delta -
     -- quarantines with 'CommitUnknown': a mismatch is not proof
     -- of absence (a partial reload would be labelled "absent"
     -- while part of the delta is durable), and no pre-state is
@@ -329,14 +329,14 @@ protocolLocked conn db delta0 = do
         -- observe transient @UNIQUE(slot_key)@ conflicts whenever
         -- one put's target slot is still held by a token a later
         -- put moves (list order would decide the outcome, and a
-        -- slot swap could never land) — while the validated final
+        -- slot swap could never land) - while the validated final
         -- projection is unique and the memory backend applies it
         -- atomically. Staging first parks every put token on a
         -- temporary slot that collides with neither a current nor
         -- a final slot, so the subsequent upserts land in any
         -- order with the same result. Staging touches only
-        -- @slot_key@: the @token_id@ row — and therefore every
-        -- owned object and job — is preserved throughout.
+        -- @slot_key@: the @token_id@ row - and therefore every
+        -- owned object and job - is preserved throughout.
         runTokenPuts :: [TokenRecord] -> IO (Either StoreError ())
         runTokenPuts [] = pure (Right ())
         runTokenPuts puts = do
@@ -424,7 +424,7 @@ validateDelta db limits delta = do
 -- through the backend's own put order (sequential upserts, so
 -- the last put wins, matching 'runBody'), with the requested
 -- job-id counter row advanced by the generated deletion
--- coverage — so the stored effect, not the raw request, joins
+-- coverage - so the stored effect, not the raw request, joins
 -- the reconciliation expectation.
 effectiveDelta :: [Word64] -> StoreDelta -> StoreDelta
 effectiveDelta doomed delta =
@@ -451,7 +451,7 @@ effectiveDelta doomed delta =
 -- corrupt token row. A connection-wide quarantine (a write
 -- transaction left open by a failed ROLLBACK) resolves first:
 -- the ROLLBACK is retried, and only once SQLite reports the
--- transaction ended does the reload read — durable state, never
+-- transaction ended does the reload read - durable state, never
 -- the open transaction's writes. Until then the reload refuses
 -- and every quarantine stays.
 reloadConn :: SQLiteConn -> IO (Either StoreError ())

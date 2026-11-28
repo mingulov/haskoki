@@ -1,11 +1,11 @@
 {- | Pub-from-priv recipe: the single-row shape-group recipe.
 
-One header mechanism — @CKM_PUB_KEY_FROM_PRIV_KEY@ (0x403A) —
+One header mechanism - @CKM_PUB_KEY_FROM_PRIV_KEY@ (0x403A) -
 derives a public key object from a private base key over
 C_DeriveKey with no parameters (@no-params\/1@), ignoring
 CKA_DERIVE (the only derive row allowed to). Served base
 types: RSA, EC Weierstrass (only when the private half embeds
-its public point — scalar-only imports refuse, since y-recovery
+its public point - scalar-only imports refuse, since y-recovery
 is Fp math), EC Montgomery (agreement against the base point),
 EC Edwards. DSA\/DH\/ML-DSA\/SLH-DSA\/
 ML-KEM refuse in the planner's base-type gate
@@ -99,8 +99,8 @@ pubPrivBaseKeyOk kty =
     || kty == mustKeyTypeId "CKK_EC_EDWARDS"
 
 -- | Material gate over a type-admitted base: EC halves must embed
--- their public point (either stored framing — raw SEC1 from
--- keygen or PKCS#8 from imports — with @[1]@; scalar-only
+-- their public point (either stored framing - raw SEC1 from
+-- keygen or PKCS#8 from imports - with @[1]@; scalar-only
 -- halves refuse, since y-recovery is Fp math); every other
 -- served family passes (shape is the backend's to enforce,
 -- per the ECDH unscannable-sides precedent).
@@ -136,7 +136,7 @@ copies =
 -- (non-sensitive, extractable), LOCAL forces false and
 -- KEY_GEN_MECHANISM forces unavailable. Public outputs own no
 -- history rows. Cells outside the map (TRUSTED, dates,
--- WRAP_TEMPLATE) are out of scope by construction — see the
+-- WRAP_TEMPLATE) are out of scope by construction - see the
 -- module header.
 pubPrivMapAttrs
   :: Map AttributeType AttributeValue

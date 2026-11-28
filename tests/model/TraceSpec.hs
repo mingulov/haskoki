@@ -1,6 +1,6 @@
 {- | Trace contract suite.
 
-§7 JSONL fields, redaction by default, bounded queue + dropped
+section 7 JSONL fields, redaction by default, bounded queue + dropped
 counter, sink failure never changes the CKR, drops-as-failure mode.
 -}
 module TraceSpec (spec) where
@@ -25,7 +25,7 @@ import Haskoki.Types (JobId (..), ReturnCode (..))
 
 spec :: TestTree
 spec = testGroup "Trace"
-  [ testCase "JSONL carries every §7 field" caseFields
+  [ testCase "JSONL carries every section-7 field" caseFields
   , testCase "PINs, key material and bodies redacted" caseRedaction
   , testCase "bounded queue + dropped counter under flood" caseFlood
   , testCase "sink failure leaves the CKR unchanged" caseSinkFailure

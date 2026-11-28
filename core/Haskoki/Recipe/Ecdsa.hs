@@ -1,9 +1,9 @@
 {- | ECDSA recipe: the seventh shape-group recipe.
 
-Ten header mechanisms share the encoding parameter shape —
+Ten header mechanisms share the encoding parameter shape -
 @sig-encoding\/1@: @"RAW"@, @"DER"@, or empty (an engine
 convention selecting the signature encoding; empty defaults to
-RAW — PKCS#11 ECDSA mechanisms take no parameters and emit the
+RAW - PKCS#11 ECDSA mechanisms take no parameters and emit the
 raw r||s concatenation). Nine rows bind a digest (hash-and-sign);
 @CKM_ECDSA@ is the raw row (the input is signed directly, no
 hashing).
@@ -20,7 +20,7 @@ Consumers:
 * 'Haskoki.Engine.Driver.ecdsaSpecFor' maps covered (mechanism,
   params, key) triples to backend 'Haskoki.Engine.Backend.SigSpec's
   (the curve label comes from 'ecdsaCurveOfDer', defaulting to
-  P-256 for unscannable keys — the RSA precedent: the driver
+  P-256 for unscannable keys - the RSA precedent: the driver
   checks (mechanism, params), key shape is the backend's call);
   RecipeEcdsaSpec pins the mapping against this table;
 * the synthetic backend's per-curve/per-digest constructions and

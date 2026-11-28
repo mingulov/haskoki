@@ -49,7 +49,7 @@ toResource (EngineOk rid) = GotResource rid
 toResource (EngineFail err) = GotCryptoError (toCryptoError err)
 
 -- | Feed answers: success carries no bytes, and the unit shape is
--- preserved as 'GotUnit' — distinct from empty bytes —
+-- preserved as 'GotUnit' - distinct from empty bytes -
 -- through the driver helpers until 'encodeResult'.
 toUnit :: EngineResult () -> CryptoResult
 toUnit (EngineOk ()) = GotUnit
@@ -62,7 +62,7 @@ toUnit (EngineFail err) = GotCryptoError (toCryptoError err)
 -- categories still interpret to 'CKR_GENERAL_ERROR', except
 -- 'BackendSigLenRange', which interprets to
 -- 'CKR_SIGNATURE_LEN_RANGE', and 'BackendUnsupported', which is
--- unreachable here — the mechanism was validated at plan time;
+-- unreachable here - the mechanism was validated at plan time;
 -- should it ever arrive, classifying beats collapsing.
 toVerifyBool :: EngineResult Bool -> CryptoResult
 toVerifyBool (EngineOk v) = GotValid v
@@ -147,7 +147,7 @@ cryptoToCore err = case err of
 -- keep their shape ('O.EngineOkValid'); failures keep their
 -- taxonomy one-to-one through 'cryptoToCore', so an
 -- authentication failure arrives typed instead of collapsing onto
--- native. This is the ONLY collapse point — the unit feed
+-- native. This is the ONLY collapse point - the unit feed
 -- shape ('GotUnit') lands here as empty bytes, byte-identical to
 -- the pre-change collapse.
 encodeResult :: CryptoResult -> O.EngineResult

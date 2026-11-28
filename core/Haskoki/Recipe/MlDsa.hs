@@ -1,14 +1,14 @@
 {- | ML-DSA recipe: the tenth shape-group recipe.
 
 One header mechanism, @CKM_ML_DSA@, with the optional
-@CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape —
+@CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape -
 @mldsa-params\/1@: a hedge word plus a context string. The
-struct is OPTIONAL (PKCS #11 v3.2 §ML-DSA Signature: no
-parameter means @CKH_HEDGE_PREFERRED@ with an empty context —
+struct is OPTIONAL (PKCS #11 v3.2 section ML-DSA Signature: no
+parameter means @CKH_HEDGE_PREFERRED@ with an empty context -
 the opposite of EdDSA): missing parameters decode to the
 default and validate. All three hedge variants serve
 (preferred and required ride the provider default, proven
-hedged by probe — the provider exposes no force-hedge
+hedged by probe - the provider exposes no force-hedge
 param; deterministic sets the provider @deterministic@ int
 param), and contexts of 0..255 bytes serve (the FIPS 204
 bound); hedge words past 2 and longer contexts refuse at the
@@ -17,9 +17,9 @@ recipe (@CKR_MECHANISM_PARAM_INVALID@ at init).
 The parameter set is NOT in the mechanism parameters: it
 rides the key (@CKA_PARAMETER_SET@ on the object, the
 algorithm OID in the DER), and keygen
-(@CKM_ML_DSA_KEY_PAIR_GEN@) takes no parameter — the set
+(@CKM_ML_DSA_KEY_PAIR_GEN@) takes no parameter - the set
 comes from the public-key template (PKCS #11 v3.2
-§ML-DSA key pair generation).
+section ML-DSA key pair generation).
 
 This module owns the group's canonical codec, parameter
 validation, and mechanism table. Pure core only.
@@ -35,7 +35,7 @@ Consumers:
 * 'Haskoki.Engine.Driver.mldsaSpecFor' maps the covered
   (mechanism, params, key) triple to its backend
   'Haskoki.Engine.Backend.SigSpec' (the level label comes
-  from 'mldsaLevelOfDer', defaulting to ML-DSA-44 — key
+  from 'mldsaLevelOfDer', defaulting to ML-DSA-44 - key
   shape is the backend's call); RecipeMlDsaSpec pins the
   mapping against this table;
 * the synthetic backend's per-level constructions and the
@@ -47,7 +47,7 @@ Deferred family members (not recipes, named gaps):
 does not implement the documented external-prehash plus
 unencoded-sign path; see mechanisms.json honesty notes),
 @CKM_ML_DSA_EXTERNAL_MU@\/@CKM_ML_DSA_EXTERNAL_MU_GEN@
-(absent from the 3.2 header — out of scope).
+(absent from the 3.2 header - out of scope).
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Recipe.MlDsa
@@ -86,7 +86,7 @@ data MldsaHedge
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | One ML-DSA recipe: the mechanism name (pure ML-DSA binds no
--- digest — the level implies the parameters).
+-- digest - the level implies the parameters).
 data MldsaRecipe = MldsaRecipe
   { rmlName :: !MechanismName
   } deriving (Eq, Show)
@@ -135,7 +135,7 @@ encodeMldsaParams hedge ctx =
     <> encodeWord64 (BS.length ctx) <> ctx
 
 -- | Decode ML-DSA parameters: empty decodes to the default
--- (preferred, empty context — the struct is optional, so
+-- (preferred, empty context - the struct is optional, so
 -- missing parameters mean pure, never refusal); truncation,
 -- overrun lengths, non-0/1/2 hedge words, and trailing bytes
 -- all fail (never a crash, never a partial read).

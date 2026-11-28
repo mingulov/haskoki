@@ -67,8 +67,8 @@ import Haskoki.Types (JobId, SessionId, TokenId)
 -- their live bindings by @('AsyncTableId', 'JobId')@ instead of
 -- the bare job id: two tables sharing a detach context never
 -- confuse each other's job zero. The constructor is private to
--- the library — identities come only from the async runtime's
--- mint ('Haskoki.Runtime.Async.asyncTableId') — and values are
+-- the library - identities come only from the async runtime's
+-- mint ('Haskoki.Runtime.Async.asyncTableId') - and values are
 -- meaningless across processes (never persisted, never on the
 -- wire; persistent job ids are unchanged).
 newtype AsyncTableId = AsyncTableId Int
@@ -91,7 +91,7 @@ data JobExecState
 -- carrying the claiming table and session identity plus a fresh
 -- per-attempt token. Actives and claims name their table so two
 -- tables never resolve each other's local job ids; the attempt
--- token makes commit and rollback exact — a retry's later claim
+-- token makes commit and rollback exact - a retry's later claim
 -- is never mistaken for the older one it follows. Claims also
 -- record what they replaced (idle or absent) so a racing
 -- retirement rolls exactly them back. (No 'Show': 'Unique' has

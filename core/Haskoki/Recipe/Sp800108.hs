@@ -1,8 +1,8 @@
 {- | SP 800-108 recipe: the eleventh shape-group recipe.
 
-Three header mechanisms — @CKM_SP800_108_COUNTER_KDF@,
+Three header mechanisms - @CKM_SP800_108_COUNTER_KDF@,
 @CKM_SP800_108_FEEDBACK_KDF@, @CKM_SP800_108_DOUBLE_PIPELINE_KDF@
-(NIST SP 800-108 §5.1\/5.2\/5.3 over an HMAC PRF) — share the
+(NIST SP 800-108 section 5.1\/5.2\/5.3 over an HMAC PRF) - share the
 derive shape with a canonical parameter frame (@sp800-params\/1@:
 @prf:u8 rWidth:u8 lWidth:u8 ivLen:u64be iv fixedLen:u64be
 fixed@). The mode rides the mechanism (never the frame); the
@@ -33,7 +33,7 @@ Consumers:
   this table;
 * the driver composes the three modes over the HMAC route
   (real digests on the real backend, test constructions on
-  synthetic) — pinned by RoutingE2ESpec vectors and
+  synthetic) - pinned by RoutingE2ESpec vectors and
   SyntheticSpec constructions.
 -}
 {-# LANGUAGE OverloadedStrings #-}
@@ -62,8 +62,8 @@ import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
--- | The SP 800-108 mode: counter (§5.1), feedback (§5.2), or
--- double-pipeline (§5.3). Rides the mechanism, never the frame.
+-- | The SP 800-108 mode: counter (section 5.1), feedback (section 5.2), or
+-- double-pipeline (section 5.3). Rides the mechanism, never the frame.
 data Sp800Mode = Sp800Counter | Sp800Feedback | Sp800DoublePipeline
   deriving (Eq, Show)
 
@@ -176,9 +176,9 @@ sp800RecipeFor mid =
 -- | A PRF mechanism id onto its frame code: the mechanism must
 -- resolve to a served HMAC row whose stem sits in the
 -- 'kdfCodeDigest' space (BLAKE2B HMACs are served HMACs but
--- have no PRF code — a named gap). 'Nothing' means unserved
+-- have no PRF code - a named gap). 'Nothing' means unserved
 -- (non-HMAC mechanism, unserved HMAC, or GENERAL/tag-length
--- rows, which name the same PRF — the tag length is not a KDF
+-- rows, which name the same PRF - the tag length is not a KDF
 -- input, so GENERAL rows map too).
 sp800PrfCodeFor :: MechanismId -> Maybe Word8
 sp800PrfCodeFor mid = do

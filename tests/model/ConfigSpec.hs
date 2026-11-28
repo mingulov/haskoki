@@ -1,7 +1,7 @@
 {- | Config contract suite.
 
 TOML loads via @HASKOKI_CONFIG@; unknown keys are rejected; the
-resolved config is validated once and immutable; §3 limits are
+resolved config is validated once and immutable; section 3 limits are
 configurable and reported.
 -}
 module ConfigSpec (spec) where
@@ -703,7 +703,7 @@ caseBothAsyncRefuse = do
 
 -- | The provenance flag reports whether legacy keys migrated: True
 -- for legacy-only files, False for canonical ones. Provenance, not
--- behavior — a migrated config behaves identically to its
+-- behavior - a migrated config behaves identically to its
 -- canonical spelling (pinned by caseLegacyAsyncMigrates).
 caseLegacyProvenance :: IO ()
 caseLegacyProvenance = do

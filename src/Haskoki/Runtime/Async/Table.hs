@@ -307,7 +307,7 @@ enableAsyncSession table sid = atomically $ do
 -- withdrawing a session that was never enabled (or was already
 -- withdrawn) is a quiet no-op. Callers invoke it only after the
 -- session's successful retirement (close or removal publication),
--- so a rollback — a refused close, a faulted publish — leaves the
+-- so a rollback - a refused close, a faulted publish - leaves the
 -- enabled set untouched.
 disableAsyncSession :: AsyncTable -> SessionId -> IO ()
 disableAsyncSession table sid = atomically $ do
@@ -405,7 +405,7 @@ sessionJobs table sid = do
 -- | Re-read a job under its lease. A missing job means a
 -- third-party commit evicted it between lease admission and this
 -- re-read (eviction takes no lease): callers report unknown,
--- exactly as if the owner reaped it — never a fabricated state.
+-- exactly as if the owner reaped it - never a fabricated state.
 readJob :: AsyncTable -> JobId -> IO (Maybe Job)
 readJob table jid =
   readTVarIO (atJobs table) >>= pure . Map.lookup jid

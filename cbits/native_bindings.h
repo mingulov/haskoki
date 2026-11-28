@@ -1,4 +1,4 @@
-/* cbits/native_bindings.h — native output-contract primitives.
+/* cbits/native_bindings.h - native output-contract primitives.
  *
  * The C side of the exact-output contract, mirroring
  * core/Haskoki/Output.hs: plan decisions (size-query/short/exact),

@@ -22,7 +22,7 @@ Consumers:
   truncation; RecipeXcbcMacSpec pins the mapping against this table;
 * the driver executes the RFC 3566 composition over the backend
   ECB route (real AES on the real backend, test constructions
-  on synthetic) — pinned by RoutingE2ESpec KATs and
+  on synthetic) - pinned by RoutingE2ESpec KATs and
   SyntheticSpec constructions.
 -}
 {-# LANGUAGE OverloadedStrings #-}

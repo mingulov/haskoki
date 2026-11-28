@@ -1,4 +1,4 @@
-# check-ossl4-hooks.awk — the HSK_OSSL4_TEST_HOOKS macro belongs to the
+# check-ossl4-hooks.awk - the HSK_OSSL4_TEST_HOOKS macro belongs to the
 # private implementation library stanza only. Prints lines OUTSIDE that
 # stanza (comments stripped); the caller fails if the macro appears in
 # the output. Usage:

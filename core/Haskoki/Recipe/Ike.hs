@@ -4,7 +4,7 @@ The four IKE rows derive HMAC-based keying material from a
 base key (generic-secret or HMAC-typed) plus per-row inputs:
 
 * @CKM_IKE2_PRF_PLUS_DERIVE@ (0x402e): prf+ iteration
-  @T_i = PRF(K, T_{i-1} | seed | i)@ (RFC 4306 §2.8),
+  @T_i = PRF(K, T_{i-1} | seed | i)@ (RFC 4306 section 2.8),
   seed bytes only (a seed key is refused: no oracle leg
   carries one);
 * @CKM_IKE_PRF_DERIVE@ (0x402f): the single shot
@@ -144,7 +144,7 @@ ikeParamsValid r bs = case decodeIkeParams bs of
 -- | The PRF selector onto the code: @CKM_\<stem\>_HMAC@ over
 -- the served digest space (codes 1..13 via 'kdfCodeDigest').
 -- Bare digests, GENERAL rows, and non-MAC mechanisms refuse
--- ('Nothing' — the planner denies the reserved code-0 frame
+-- ('Nothing' - the planner denies the reserved code-0 frame
 -- with the spec code).
 ikePrfCodeFor :: MechanismId -> Maybe Word8
 ikePrfCodeFor (MechanismId mid) =

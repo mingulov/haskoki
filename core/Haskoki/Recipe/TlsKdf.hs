@@ -5,12 +5,12 @@ Eight header mechanisms in four parameter shapes:
 * @CKM_TLS_MASTER_KEY_DERIVE@ \/ @CKM_TLS_MASTER_KEY_DERIVE_DH@
   (0x375\/0x377): @PRF(pms, "master secret", client_random ++
   server_random)@ over the legacy MD5\/SHA-1 construction (RFC
-  2246 §5 — the same construction 'Haskoki.Recipe.TlsPrf'
+  2246 section 5 - the same construction 'Haskoki.Recipe.TlsPrf'
   serves, with the label fixed by the mechanism);
 * @CKM_TLS12_MASTER_KEY_DERIVE@ \/
   @CKM_TLS12_MASTER_KEY_DERIVE_DH@ (0x3e0\/0x3e2): @P_hash@
   with a selected hash over @"master secret" ++ client_random
-  ++ server_random@ (RFC 5246 §5);
+  ++ server_random@ (RFC 5246 section 5);
 * @CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE@ \/
   @CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE_DH@ (0x56\/0x57):
   @P_hash@ over @"extended master secret" ++ session_hash@
@@ -26,7 +26,7 @@ ctx@). The PRF selector is 0 for the legacy construction,
 else a 'Haskoki.Recipe.Kdf.kdfCodeDigest' hash code. The
 native structs decode in the FFI (canonical profile only:
 exact-32-byte randoms, NULL-or-live version which is never
-written back — the oracle never asserts it — hash PRFs from
+written back - the oracle never asserts it - hash PRFs from
 the served HMAC space, context on the free-label rows only);
 fixed labels are injected by the row kind, never by the
 caller. The output length arrives via the derived template's
@@ -47,7 +47,7 @@ Consumers:
   this table;
 * the driver executes the legacy construction or @P_hash@
   over the HMAC routes (real digests on the real backend,
-  test constructions on synthetic) — pinned by
+  test constructions on synthetic) - pinned by
   RoutingE2ESpec vectors and SyntheticSpec constructions.
 -}
 {-# LANGUAGE OverloadedStrings #-}
@@ -150,7 +150,7 @@ tlsKdfFixedLabel TlsKdfFree = Nothing
 
 -- | Seed width rule by kind: master and free rows carry the
 -- 32+32 randoms; extended rows carry the session hash
--- (16..64 bytes — a real hash output, MD5 to SHA-512).
+-- (16..64 bytes - a real hash output, MD5 to SHA-512).
 tlsKdfSeedOk :: TlsKdfKind -> ByteString -> Bool
 tlsKdfSeedOk TlsExtended12 seed =
   let n = BS.length seed in n >= 16 && n <= 64
@@ -166,7 +166,7 @@ tlsKdfPrfOk _ prf = prf `elem` [1 .. 13]
 
 -- | Parameter validation: the frame decodes and matches the
 -- row kind (fixed labels, seed widths, PRF range, context
--- rules — context rides the free rows with a hash PRF only;
+-- rules - context rides the free rows with a hash PRF only;
 -- the legacy construction has no context input).
 tlsKdfParamsValid :: TlsKdfRecipe -> ByteString -> Bool
 tlsKdfParamsValid r params = case decodeTlsKdfParams params of

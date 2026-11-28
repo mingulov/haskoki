@@ -1,9 +1,9 @@
 {- | DSA recipe tests.
 
 The DSA group: 10 header mechanisms sharing the encoding
-parameter shape — @sig-encoding\/1@: @"RAW"@, @"DER"@, or empty
+parameter shape - @sig-encoding\/1@: @"RAW"@, @"DER"@, or empty
 (our engine convention selecting the signature encoding; empty
-defaults to RAW per PKCS#11 — DSA signatures on the wire are the
+defaults to RAW per PKCS#11 - DSA signatures on the wire are the
 raw r||s concatenation). Nine rows bind a digest (hash-and-sign);
 @CKM_DSA@ is the raw row (the input is a caller-supplied digest
 of at least 20 bytes, signed directly, no hashing).
@@ -15,7 +15,7 @@ the recipe and its three consumers:
   'CKR_MECHANISM_PARAM_INVALID');
 * the driver maps every covered (mechanism, params) pair to its
   backend 'SigSpec' ('dsaSpecFor' agrees with the recipe table;
-  unlike ECDSA there is no curve label to hint — key shape is
+  unlike ECDSA there is no curve label to hint - key shape is
   the backend's call);
 * engines execute the pinned specs across the served (L, N)
   pairs (SyntheticSpec roundtrips, OpenSSLSpec interop vectors

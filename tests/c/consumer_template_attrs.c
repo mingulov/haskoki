@@ -1,4 +1,4 @@
-/* tests/c/consumer_template_attrs.c — direct-load consumer: template attributes.
+/* tests/c/consumer_template_attrs.c - direct-load consumer: template attributes.
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and pins the T1 template-attribute slice:

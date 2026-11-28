@@ -1,4 +1,4 @@
-/* tests/c/crypto_routed.c — A1 routed-crypto C proof.
+/* tests/c/crypto_routed.c - A1 routed-crypto C proof.
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module, resolves the A1 trampolines

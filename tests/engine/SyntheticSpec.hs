@@ -1157,8 +1157,8 @@ caseVerifyCategory = withSynth "11" $ \env -> do
     (GotCryptoError (CryptoBadKey "key" "empty key material")) r
 
 -- | Guard: the preserved category routes to the per-function
--- cell — a bad verify key interprets to 'CKR_FUNCTION_FAILED'
--- (§5.15 lists it; mismatch verdicts stay verdicts; see
+-- cell - a bad verify key interprets to 'CKR_FUNCTION_FAILED'
+-- (section 5.15 lists it; mismatch verdicts stay verdicts; see
 -- the bridge roundtrip).
 caseVerifyBadKeyCell :: IO ()
 caseVerifyBadKeyCell = withSynth "11" $ \env -> do
@@ -1367,7 +1367,7 @@ caseEcdhCompWrap = withSynth "11" $ \env -> do
       assertEqual (label ++ " second roundtrip") target pt2
       -- Tampered tag fails closed (auth fault); tampered body
       -- decrypts malleably (the synthetic seal checks tag plus
-      -- padding only, like the CBC precedent — the real backend
+      -- padding only, like the CBC precedent - the real backend
       -- pins true integrity).
       let flipAt i = BS.take i blob <> BS.pack [BS.index blob i `xor` 0x01] <> BS.drop (i + 1) blob
       r <- runEffect env resolve (FxUnwrap (MechanismId mech) oid params (flipAt 69))

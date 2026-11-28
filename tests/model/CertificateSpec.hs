@@ -517,7 +517,7 @@ fullCert = certAttrs
      ]
 
 -- | Copy/set of every certificate-immutable member refuses read-only
--- (the set path's code) — except TRUSTED=false set (allowed all
+-- (the set path's code) - except TRUSTED=false set (allowed all
 -- logins) and SO TRUSTED=true set (allowed).
 -- LABEL/APPLICATION/ID overrides stay allowed on both paths.
 caseCertImmutableMatrix :: IO ()

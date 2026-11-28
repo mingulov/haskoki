@@ -1,6 +1,6 @@
 {- | RSA-PSS recipe: the fifth shape-group recipe.
 
-Ten header mechanisms share the salted parameter shape —
+Ten header mechanisms share the salted parameter shape -
 @pss-params\/1@: the hash code, the MGF1 hash code, and the salt
 length, three 8-byte big-endian words (the width honors @CK_ULONG@
 on the pinned LP64 platform, the byte order honors the codebase

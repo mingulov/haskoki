@@ -215,7 +215,7 @@ planVerdict p = case sopIdentity p of
 -- plans (a WAL-format store can gain sidecars from the snapshot
 -- open; see 'readStoreSnapshot'). The result names ids, versions
 -- and reasons only. The path is resolved once up front: every
--- sidecar and every open below derives from the real file —
+-- sidecar and every open below derives from the real file -
 -- under a UTF-8 filesystem encoding (other locales may
 -- double-encode non-ASCII names). Bare @file:@ URIs decode once
 -- up front, so guards and SQLite agree on the decoded file;
@@ -394,18 +394,18 @@ data MigrateOutcome = MigrateNotNeeded | Migrated !MigrationReceipt deriving (Eq
 -- 'MigrateTxnFailed' is a refusal that leaves no trusted artifact
 -- behind: a failed backup may leave a file when its cleanup
 -- fails, but no digest is recorded for it, so restore cannot
--- trust it; mutations from the clear step — a removed journal,
--- possible recovery replay — surface as 'MigrateStore' with the
+-- trust it; mutations from the clear step - a removed journal,
+-- possible recovery replay - surface as 'MigrateStore' with the
 -- clearing reported separately;
 -- 'MigrateTxnFailed' failed before committing with no uniform
 -- rollback account (a COMMIT failure with an open transaction
 -- attempts a rollback, and is classified as rolled-back only
 -- when the rollback succeeds, autocommit is restored, and the
--- journal reads absent — already-ended transactions go directly
+-- journal reads absent - already-ended transactions go directly
 -- to unknown, and an unstatable journal reads absent without
 -- certifying unchanged bytes; a body failure attempts rollback
 -- best-effort with errors discarded; setup failures never begin
--- one — run @store check@ to establish state), while
+-- one - run @store check@ to establish state), while
 -- 'MigrateCommitUnknown' may already have committed (run @store
 -- check@ before retrying). A stored rowless token without a
 -- catalog credential is reported as the identity refusal it is
@@ -418,7 +418,7 @@ data MigrateError
   | MigrateStoreChanged
   | MigrateBackupExists !FilePath
   | MigrateBackupFailed !String
-  | MigrateTxnFailed !FilePath !StoreError       -- ^ backup path; failed before committing (setup, begin, body, or a rolled-back COMMIT — no blanket rollback claim; the report names store check)
+  | MigrateTxnFailed !FilePath !StoreError       -- ^ backup path; failed before committing (setup, begin, body, or a rolled-back COMMIT - no blanket rollback claim; the report names store check)
   | MigrateCommitUnknown !FilePath !StoreError   -- ^ backup path; COMMIT failed, outcome unknown (run check)
   | MigrateVerifyFailed !FilePath !String        -- ^ committed; post-check failed
   | MigrateReceiptFailed !FilePath !String       -- ^ committed; receipt finalization failed
@@ -484,7 +484,7 @@ migrateStoreWith hooks path0 cfg backupDir0 = do
 -- ran on the operator's spelling, the backup-directory guard ran on
 -- the resolved path (a link must not smuggle backups beside the
 -- real file), and every sidecar and every open below derives from
--- the real file — under a UTF-8 filesystem encoding (other
+-- the real file - under a UTF-8 filesystem encoding (other
 -- locales may double-encode non-ASCII names). Bare @file:@ URIs
 -- decode once up front (see the spelling rule); anything that
 -- would split guards from the opener refuses instead.
@@ -682,7 +682,7 @@ syncDir dir = bracket (openFd dir ReadOnly guardFlags) closeFd fileSynchronise
 -- the link path: the bytes go to a new temporary with a unique name
 -- (the final name plus the process id and a per-attempt counter, so
 -- a stale temporary from a crashed run is ignored, never fatal by
--- itself — fatal only if every candidate name is occupied and the
+-- itself - fatal only if every candidate name is occupied and the
 -- bounded search exhausts),
 -- written and fsynced by 'writeExclusive'; it is then moved into
 -- place by link(2) plus unlink (unlike rename(2), link never
@@ -695,7 +695,7 @@ syncDir dir = bracket (openFd dir ReadOnly guardFlags) closeFd fileSynchronise
 -- before writing (see 'sweepStaleReceiptTemps'). On filesystems
 -- without hard links (the link fails with EPERM, ENOTSUP, EOPNOTSUPP
 -- or EXDEV) it falls back to an O_EXCL create-and-write of the final
--- name, which still never overwrites — but unlike the link path, a
+-- name, which still never overwrites - but unlike the link path, a
 -- kill -9 mid-write there can strand a truncated final name; any
 -- other link failure stays a receipt failure.
 writeReceipt :: (FilePath -> IO ()) -> (FilePath -> FilePath -> IO ()) -> FilePath -> ByteString -> FilePath -> IO ExclusiveWrite

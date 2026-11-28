@@ -625,7 +625,7 @@ def _strip_comments(text):
 
 # Test-tree builders taking the name first, across the frozen
 # toolchain (tasty-1.5.4 Test.Tasty and Test.Tasty.Providers,
-# tasty-hunit-0.10.2, tasty-quickcheck-0.11.1 — every signature
+# tasty-hunit-0.10.2, tasty-quickcheck-0.11.1 - every signature
 # name-first per the published Haddocks): a hostile Main must
 # not smuggle a battery through a builder the pin never
 # enumerates. Longest-first: shared prefixes backtrack
@@ -903,7 +903,7 @@ def _without_imports(cleaned_lines):
 
 # Any preprocessor line: the finite directive list cannot
 # enumerate every spelling (`# define`, `#  pragma`, ...),
-# and only a directive puts `#` first on its line — in
+# and only a directive puts `#` first on its line - in
 # compiling code a `#` anywhere else is a lex error (outside
 # MagicHash suffixes, which never start a line), so the
 # ban has no false shape. Checked pre-exclusion: an
@@ -959,7 +959,7 @@ def _has_splice(frag):
 
 
 # Quasiquote opener: `[quoter|`, qualified, spaced, or bare
-# (`[|`, which GHC rejects — failing closed on it costs
+# (`[|`, which GHC rejects - failing closed on it costs
 # nothing). Comprehensions share the shape; the closer rule
 # below tells them apart.
 _RX_QQ_OPEN = re.compile(

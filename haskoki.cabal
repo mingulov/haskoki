@@ -113,7 +113,7 @@ common fatal-omissions
 -- project-internal (external data libraries only); the main library,
 -- the foreign library, and the test suites depend on it, never the
 -- reverse. Visibility is private: like `haskoki-internal`, this
--- library is same-package only — the package has no public
+-- library is same-package only - the package has no public
 -- Haskell library (the C ABI is the interface).
 library haskoki-core
   import:             fatal-omissions

@@ -273,11 +273,11 @@ finishDigestInit fid ops kind _name result _intent
     runFinish o sc res = case res of
       GotResource rid -> case stagedOf sc of
         -- A staged slot is already concluded: the alloc answer is
-        -- spurious (a second answer for one init — unreachable in
+        -- spurious (a second answer for one init - unreachable in
         -- real flows), so it is acknowledged without recording and
         -- the staged conclusion stands. Staged-first denies,
         -- occupancy, and retry then behave exactly as before; only
-        -- the coexisting stream — unrepresentable now — is gone
+        -- the coexisting stream - unrepresentable now - is gone
         -- (save admits the staged slot instead of refusing it as
         -- live, and session close releases nothing for it).
         Just _ ->

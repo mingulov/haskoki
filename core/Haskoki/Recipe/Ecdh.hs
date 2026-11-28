@@ -1,6 +1,6 @@
 {- | ECDH recipe: the eighth shape-group recipe.
 
-Two header mechanisms share the agreement parameter shape —
+Two header mechanisms share the agreement parameter shape -
 @ecdh-params\/1@: @kdf:u64be sharedLen:u64be shared pubLen:u64be
 pub@. Only the null-KDF selector (code 0, @CKD_NULL@ semantics:
 the raw x-coordinate secret at the curve's coordinate width) is
@@ -173,7 +173,7 @@ xdhWidthOfName name = case find hit montgomeryTable of
 -- | Raw-secret width in bytes for a Montgomery base-key
 -- material: the curve's coordinate width when the DER curve OID
 -- scans, else 'Nothing' (the caller falls back to the maximum
--- for unscannable opaque doubles — see 'ecdhSecretWidth').
+-- for unscannable opaque doubles - see 'ecdhSecretWidth').
 xdhSecretWidth :: ByteString -> Maybe Int
 xdhSecretWidth mat = xdhCurveOfDer mat >>= xdhWidthOfName
 

@@ -1,4 +1,4 @@
-/* tests/c/consumer_find_sealed.c — sealed private components never match find.
+/* tests/c/consumer_find_sealed.c - sealed private components never match find.
  *
  * A sealed RSA private key (explicitly sensitive, or legacy flag-less)
  * withholds every private component in C_FindObjects, not only CKA_VALUE:

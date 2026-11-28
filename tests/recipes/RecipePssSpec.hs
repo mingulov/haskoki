@@ -1,7 +1,7 @@
 {- | RSA-PSS recipe tests.
 
 The PSS group: 10 header mechanisms sharing the salted parameter
-shape — @pss-params\/1@: the hash code, the MGF1 hash code, and the
+shape - @pss-params\/1@: the hash code, the MGF1 hash code, and the
 salt length (three 8-byte big-endian words). Digest-bound rows
 (@CKM_*_RSA_PKCS_PSS@) fix the hash through the recipe; the generic
 @CKM_RSA_PKCS_PSS@ row takes any recipe digest. 'Haskoki.Recipe.RsaPss'

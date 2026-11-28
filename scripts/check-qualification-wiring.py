@@ -291,7 +291,7 @@ MATRIX_PROBES = [
 
 # Drivers honoring CPU-socket pinning for the socket-quiet and
 # async-socket cells. (The proxy pair is a transport the async
-# proofs provably cannot cross — parity DIRECT-ONLY issues 24/25 —
+# proofs provably cannot cross - parity DIRECT-ONLY issues 24/25 -
 # so the socket legs pin scheduling instead of proxying.)
 PIN_DRIVERS = ("scripts/test-sim-threaded.sh", "scripts/test-async-detached.sh")
 

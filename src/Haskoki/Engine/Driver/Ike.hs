@@ -83,7 +83,7 @@ ikeNeedsAux ex = ieKind ex == Ike1Prf
 -- the single-shot PRF in either role order, the IKEv1
 -- single shot over the aux keygxy input, and the
 -- counter-less extended iteration (truncating the base
--- when neither aux nor extra is present — the oracle
+-- when neither aux nor extra is present - the oracle
 -- reference rule). Off-range lengths are 'CryptoFailed';
 -- non-bytes keys are 'CryptoBadKey'.
 runIke :: CryptoBackend b => BackendEnv b -> IkeExec -> KeyMaterial -> Maybe KeyMaterial -> Int -> IO CryptoResult
@@ -148,7 +148,7 @@ runIke env ex key mAux outLen = case key of
     extTruncOk Nothing extra kbLen wantLen = not (BS.null extra) || wantLen <= kbLen
     extTruncOk (Just _) _ _ _ = True
 
--- | IKEv2 prf+ (RFC 4306 §2.8): @T(i) = PRF(K, T(i-1) |
+-- | IKEv2 prf+ (RFC 4306 section 2.8): @T(i) = PRF(K, T(i-1) |
 -- seed | i)@ with @T(0)@ empty, the counter a single byte
 -- (never wraps: past 255 blocks refuses).
 ikePrfPlusExpand :: CryptoBackend b => BackendEnv b -> DigestAlg -> ByteString -> ByteString -> Int -> IO (EngineResult ByteString)

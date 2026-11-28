@@ -1,6 +1,6 @@
 {- | Wrap-gate laws: the AES-CBC wrap/unwrap planners refuse any
-wrapping key that is not an AES secret key — over the whole
-key-type domain — and admit exactly AES. Keys are planted raw
+wrapping key that is not an AES secret key - over the whole
+key-type domain - and admit exactly AES. Keys are planted raw
 (no keygen round-trip), so every 'Word64' exercises the planner;
 a seed fault fails loudly rather than filtering inputs.
 -}

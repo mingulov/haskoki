@@ -43,7 +43,7 @@ Deferred family members (not recipes, named gaps): @CKM_AES_CFB64@
 (neither pinned provider has a CFB64 mode for AES), @CKM_DES_OFB8@
 (no 8-bit OFB for DES in the provider), and every
 provider-absent cipher (RC5, CDMF, SKIPJACK, BATON,
-JUNIPER, GOST, KASUMI, TWOFISH, SALSA20 — see mechanisms.json
+JUNIPER, GOST, KASUMI, TWOFISH, SALSA20 - see mechanisms.json
 honesty notes and the pinned-provider probe record). Single
 DES, RC2, RC4, CAST-128 (haskoki maps its CAST and CAST3 rows
 onto the legacy CAST5-* fetch at fixed 5- and 10-byte key
@@ -121,7 +121,7 @@ cipherIvCodec = ParameterCodec "iv-bytes" 1
 cipherCtrCodec :: ParameterCodec
 cipherCtrCodec = ParameterCodec "ctr-params" 1
 
--- | The KW-PKCS7 parameter codec: empty (default §4.3 AIV) or the
+-- | The KW-PKCS7 parameter codec: empty (default section 4.3 AIV) or the
 -- raw 8-byte alternate initial value, never a struct.
 cipherKwPkcs7Codec :: ParameterCodec
 cipherKwPkcs7Codec = ParameterCodec "optional-wrap-iv" 1
@@ -193,7 +193,7 @@ ofbName = "CKM_AES_OFB"
 -- | Length-preserving single-DES stream rows: CFB64/CFB8 chain
 -- like CBC (the ciphertext tail is the next register); OFB64
 -- takes any length too but never streams (register evolves
--- through the block cipher — 'desOfbName' excludes it from
+-- through the block cipher - 'desOfbName' excludes it from
 -- streaming, mirroring the AES row).
 desStreamNames :: [MechanismName]
 desStreamNames = ["CKM_DES_CFB64", "CKM_DES_CFB8", "CKM_DES_OFB64"]
@@ -216,7 +216,7 @@ kwpNames :: [MechanismName]
 kwpNames = ["CKM_AES_KEY_WRAP_PAD", "CKM_AES_KEY_WRAP_KWP"]
 
 -- | The KW-PKCS7 row: PKCS#7-pad to the 8-byte wrap quantum
--- (always padding, output longer than input) then RFC 3394 §6.2
+-- (always padding, output longer than input) then RFC 3394 section 6.2
 -- over the plain KW backend specs; empty or 8-byte-IV parameters
 -- (see 'Haskoki.Operation.isKwPkcs7Mech').
 kwPkcs7Name :: MechanismName

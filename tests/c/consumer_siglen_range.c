@@ -1,4 +1,4 @@
-/* tests/c/consumer_siglen_range.c — wrong-length signatures refuse
+/* tests/c/consumer_siglen_range.c - wrong-length signatures refuse
  * end to end with CKR_SIGNATURE_LEN_RANGE.
  *
  * Every asymmetric signature family requires its length: RSA one

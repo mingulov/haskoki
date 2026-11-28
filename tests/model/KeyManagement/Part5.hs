@@ -836,7 +836,7 @@ caseRealHkdfDataVector = withRealEnv $ \env -> do
   let answer = answerReal env
   -- The A.1 shape, mirrored from caseRealHkdfVector: the base
   -- carries the RFC PRK, expand-only, and the derived 42 bytes
-  -- must equal the RFC OKM — the same KDF as HKDF-DERIVE, only
+  -- must equal the RFC OKM - the same KDF as HKDF-DERIVE, only
   -- the output class differs.
   (m1, baseH) <- plantKey m0 st
     [ (AttrClass, ValULong ckoSecretKey)
@@ -1297,7 +1297,7 @@ caseByteOpsPlans = do
       assertEqual "natural code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("over-natural must deny, got: " ++ show other)
   -- XOR over unequal lengths covers the shorter operand
-  -- (§6.43.6): the 16-byte data admits 16, and 17 refuses typed
+  -- (section 6.43.6): the 16-byte data admits 16, and 17 refuses typed
   -- like every over-natural byte-op request.
   case planDerive defaultRules m2 st xorMech baseH
       (encodeDeriveParams fBD [kid 16]) of
@@ -1701,7 +1701,7 @@ denialDelta m plan = case plan of
     Execute _ _ -> StateDelta [DeltaCreateObject (ObjectId (mNextObject m))]
   KeyEffect _ _ -> StateDelta [DeltaCreateObject (ObjectId (mNextObject m))]
 
--- | Byte-operation protection inheritance (PKCS #11 3.2 §6.43.3–§6.43.7,
+-- | Byte-operation protection inheritance (PKCS #11 3.2 section 6.43.3-section 6.43.7,
 -- finding TS4): a template that explicitly downgrades inherited
 -- protection refuses 'CKR_TEMPLATE_INCONSISTENT'; matching and
 -- omitted attributes resolve to the sealed flags and retain through
@@ -2081,7 +2081,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
     KeyDenied (KeyDeny code _) ->
       assertEqual "history derive code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("history derive must deny, got: " ++ show other)
-  -- Unaffected family: HKDF carries no §6.43 inheritance rule, so
+  -- Unaffected family: HKDF carries no section 6.43 inheritance rule, so
   -- a readable template over a protected base still plans with the
   -- caller's flags (scoping control against a global rule).
   let hkdfKid = kidDown 32

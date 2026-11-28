@@ -192,7 +192,7 @@ decodeResultBody body = do
 -- is never reused, never re-minted). A refused insertion reports
 -- with the old attachment preserved. An ambiguous insert reloads
 -- and reconciles: present means the record IS durable (retire, revoke
--- and succeed — the caller asked for durability, which held),
+-- and succeed - the caller asked for durability, which held),
 -- absent means nothing was written (abort and report, old
 -- attachment preserved).
 commitDetach

@@ -9,7 +9,7 @@ after) guard the behavior the implementation preserves.
 
 Probes:
 
-* throwing runner (sync): a runner throw must terminalize the job —
+* throwing runner (sync): a runner throw must terminalize the job -
   otherwise it strands 'JobRunning' (later polls see pending).
 * killed runner (async): a kill at a barrier inside the runner must
   terminalize the job AND preserve cancellation ('ThreadKilled').
@@ -19,15 +19,15 @@ Probes:
   barrier inside the window) and is recorded as an honest
   not-reproducible note here.
 * interrupted delivery: a kill\/throw at the delivery write must not
-  strand Delivered-without-bytes — the commit must follow the write.
+  strand Delivered-without-bytes - the commit must follow the write.
 * drain-before-write order: the commit drains releases before the
   delivery write (publish-then-drain order, preserved). Passing throughout.
 * failing sink: a throwing delivery sink must leave the job
-  recoverable (Ready) with the exception propagated — previously
+  recoverable (Ready) with the exception propagated - previously
   Delivered committed first, so the retry observed a phantom
   delivery.
 * handle registry: job handles are pure key tokens over the
-  per-context live set — resolution decodes the key and checks
+  per-context live set - resolution decodes the key and checks
   membership without dereferencing, so retirement racing
   resolution refuses stale instead of dangling. Probes hammer
   resolve-vs-retire, admission storms, kill storms over admission,
@@ -537,7 +537,7 @@ caseSeqUpdateRelease = do
     other -> assertFailure ("expected ResourceGone, got " ++ show other)
 
 -- | Interruption AT the delivery write. The sink throws
--- 'ThreadKilled' synchronously to itself — the exact program point
+-- 'ThreadKilled' synchronously to itself - the exact program point
 -- where an async kill would land, fully deterministic, no threads.
 -- Previously Delivered committed BEFORE writing, so the job
 -- stranded Delivered-without-bytes; the implementation writes
@@ -580,7 +580,7 @@ caseInterruptedDelivery = do
 -- | Order characterization (passing throughout): on a completion
 -- carrying a release, the drain runs BEFORE the delivery write
 -- (publish-then-drain order the implementation preserves across its
--- commit/write reorder). No drain-before-publish path exists —
+-- commit/write reorder). No drain-before-publish path exists -
 -- the review-rev ordering difference is already reconciled
 -- (see the Publication/Delivery contract in 'Haskoki.Runtime.Async').
 caseDrainBeforeWrite :: IO ()
@@ -649,7 +649,7 @@ caseDrainBeforeWrite = do
   pure ()
 
 -- | A throwing delivery sink must leave the job recoverable
--- (Ready) with the exception propagated — previously Delivered
+-- (Ready) with the exception propagated - previously Delivered
 -- committed first, so the retry observed a phantom delivery
 -- instead of delivering.
 caseFailingSink :: IO ()
@@ -776,7 +776,7 @@ caseSnapshotLookup = do
 -- 'ThreadKilled', nothing is written, and the retry delivers
 -- exactly once. Implementation-only pin: before the fix the
 -- commit preceded the write, so a kill in the
--- sink stranded Delivered-without-bytes — the
+-- sink stranded Delivered-without-bytes - the
 -- interruption-at-delivery probe pins that defect with a
 -- deterministic synchronous throw instead).
 caseKillDuringBlockedSink :: IO ()
@@ -803,7 +803,7 @@ caseKillDuringBlockedSink = do
   takeMVar entered
   killThread tid
   -- The barrier is never released: the victim dies parked in it
-  -- (deterministic — no racer), the write never runs, the commit
+  -- (deterministic - no racer), the write never runs, the commit
   -- never runs, the job stays 'Ready'.
   r <- takeMVar done :: IO (Either SomeException CompleteOutcome)
   case r of
@@ -831,7 +831,7 @@ caseKillDuringBlockedSink = do
 --
 -- Arrival mechanism (documented forgery): the reservation's
 -- revision deps are cleared, so the stale-check cannot preempt the
--- publish fault — the real arrival is a concurrent close racing
+-- publish fault - the real arrival is a concurrent close racing
 -- snapshot-then-publish (timing, untestable); the code under test
 -- ('commitAndTryDeliver''s fault arm) is identical either way. The
 -- session itself is REALLY closed ('DeltaCloseSession'), so the
@@ -908,7 +908,7 @@ caseFaultedPublishDrains = do
 -- against the fresh model, mints FRESH handles (the finisher
 -- allocates from the live counters), and delivers exactly once.
 -- The first-published set is orphaned (published, never delivered)
--- — the documented keygen delivery-failure caveat.
+-- - the documented keygen delivery-failure caveat.
 caseKeygenDeliveryRetry :: IO ()
 caseKeygenDeliveryRetry = do
   (env, m0, st) <- openEnvSession
@@ -980,7 +980,7 @@ caseCallCompletionIn = do
     (callCompletion "eng" [NativeOutput (RegionBytes "r" IntentNull) "out"])
 
 -- | S5a OUT-matrix: multi-output, handle, scalar, and nested shapes
--- are rejected (loud 'Nothing' — the caller fails the job, never
+-- are rejected (loud 'Nothing' - the caller fails the job, never
 -- silently drops or partially delivers).
 caseCallCompletionOut :: IO ()
 caseCallCompletionOut = do
@@ -1013,7 +1013,7 @@ caseReapEligibilityMatrix = do
     BlockedLive (reapEligibility (JobReady (GotBytes "x")))
 
 -- | S5b retention pin: tombstones accumulate unbounded until the
--- owner reaps them, and the live cap counts live jobs only — full
+-- owner reaps them, and the live cap counts live jobs only - full
 -- tombstones never block submits.
 caseTombstoneCensus :: IO ()
 caseTombstoneCensus = do
@@ -1048,7 +1048,7 @@ caseTombstoneCensus = do
   assertEqual "live untouched" ReapLive rl
 
 -- | S5b detach pin: after detach-revoke the source table holds
--- nothing, so cancel (and poll) report unknown — cancel routes to
+-- nothing, so cancel (and poll) report unknown - cancel routes to
 -- the table that holds the job, which post-revoke is the
 -- rejoin-side table, never the source.
 caseCancelAfterDetach :: IO ()
@@ -1073,7 +1073,7 @@ openSynthetic = do
     B.EngineFail err -> assertFailure ("synthetic open failed: " ++ show err)
 
 -- | A feed answer must keep its unit shape through the
--- driver helpers — collapsing early to 'GotBytes BS.empty' would
+-- driver helpers - collapsing early to 'GotBytes BS.empty' would
 -- be indistinguishable from a genuine empty-bytes answer. The
 -- helper-level distinction is preserved while 'encodeResult'
 -- collapses byte-identically (the ONLY collapse point).
@@ -1170,7 +1170,7 @@ openEnvSession = do
 -- Kill-mode protocol: a parked checkpoint is a plain safe foreign
 -- call, so it cannot be killed out from under the gate mutex.
 -- 'killThread' blocks until delivery, so the kill is issued from a
--- forked killer (proven entered via a status barrier — see
+-- forked killer (proven entered via a status barrier - see
 -- 'withKillWorker') while the victim is parked and delivered at
 -- the Haskell level after the release, which is exactly the
 -- cleanup ordering the transfer guarantees.
@@ -1210,22 +1210,22 @@ withGate = bracket acquire release
     -- parked). Kill-mode cases run their worker inside
     -- 'withKillWorker', whose cleanup joins the worker first, so
     -- every gate user has returned before the free on every exit
-    -- — including a timeout or a failed assertion mid-test.
+    -- - including a timeout or a failed assertion mid-test.
     release g = c_gateRelease g 0 >> c_gateFree g
 
 -- | Run a gate-using op in a worker that is released, killed, and
 -- joined on EVERY exit. The body receives the done-'MVar' and the
 -- killer-firing action, and reads the result with 'readMVar'
--- (non-consuming — the cleanup owns the consuming take, so the
+-- (non-consuming - the cleanup owns the consuming take, so the
 -- join happens exactly once).
 --
 -- Why a forked killer plus a barrier: 'killThread' blocks until
 -- the exception is delivered, and a worker parked in a safe
 -- foreign call cannot receive until the release lets the call
--- return — so the releasing thread must not issue the kill
+-- return - so the releasing thread must not issue the kill
 -- itself (that deadlocks). The killer is therefore a separate
 -- thread; firing forks it and then waits until its status is
--- 'ThreadBlocked' — against a parked worker 'killThread' cannot
+-- 'ThreadBlocked' - against a parked worker 'killThread' cannot
 -- return, so blocked proves entry, and entry-before-release is
 -- then a fact rather than a scheduling hope (a ready-'MVar'
 -- alone cannot order this on multiple capabilities). The kill is
@@ -1237,7 +1237,7 @@ withGate = bracket acquire release
 -- 'forkIO' inside 'bracket' would inherit the masked state and
 -- the kill would pend forever): 'try' installs its handler while
 -- still masked and only the op runs unmasked, while the result
--- publication stays masked — so the done-'MVar' is filled on
+-- publication stays masked - so the done-'MVar' is filled on
 -- every path and the join below always returns. (The mirrored
 -- 'unmask (try op)' would deliver a queued kill after unmasking
 -- but before the handler installs, skipping the publication and
@@ -1273,7 +1273,7 @@ withKillWorker g op body = do
       -- path, so this always returns). Uninterruptible: 'killThread'
       -- stays interruptible even under 'bracket's mask, so a plain
       -- masked cleanup could be aborted by a timeout before the
-      -- join — every operation here is bounded, so deferring the
+      -- join - every operation here is bounded, so deferring the
       -- timeout past the join is safe. The killer needs no join
       -- for gate safety (it never touches the gate) and exits on
       -- its own once its 'killThread' resolves; the best-effort
@@ -1303,7 +1303,7 @@ awaitFiredKill fired = do
   when f (threadDelay 5000000)
 
 -- | Barrier for the forked killer: against a parked worker its
--- 'killThread' must block, so 'ThreadBlocked' proves entry —
+-- 'killThread' must block, so 'ThreadBlocked' proves entry -
 -- after this returns, the kill is strictly pending and the
 -- release cannot slip through first. Bounded like 'awaitParked'.
 awaitBlocked :: ThreadId -> IO ()
@@ -1318,7 +1318,7 @@ awaitBlocked ktid = go (200 :: Int)
             _ -> threadDelay 1000 >> go (n - 1)
 
 -- | Barrier for a closer blocked on the lifetime gate: accepts ONLY
--- 'BlockedOnMVar' — a foreign-call or exception block must never
+-- 'BlockedOnMVar' - a foreign-call or exception block must never
 -- satisfy a gate-wait proof. Bounded like 'awaitBlocked'.
 awaitMVarBlocked :: ThreadId -> IO ()
 awaitMVarBlocked ctid = go (200 :: Int)
@@ -1418,7 +1418,7 @@ caseGatedCopyFaultSync = withGate $ \g -> withRealBackend $ \env -> do
 -- | Async kill issued at the copy checkpoint: the parked safe call
 -- cannot be killed out from under the gate mutex, so the forked
 -- killer's 'killThread' blocks until the release lets the call
--- return — cancellation is preserved and the registered buffer is
+-- return - cancellation is preserved and the registered buffer is
 -- freed exactly once, before delivery.
 caseGatedCopyParkKill :: IO ()
 caseGatedCopyParkKill = withGate $ \g -> withRealBackend $ \env -> do
@@ -1513,7 +1513,7 @@ caseGatedAdoptionLoadFault = withGate $ \g -> do
 
 -- | Async kill issued at the pre-adoption load checkpoint: the
 -- forked killer's 'killThread' blocks until the fault-verdict
--- release lets the load return — deterministically 'ThreadKilled'
+-- release lets the load return - deterministically 'ThreadKilled'
 -- (early delivery unwinds via the pre-adoption 'onException',
 -- late delivery lands after the masked failure cleanup) with the
 -- live env freed exactly once either way.
@@ -1609,7 +1609,7 @@ sha256abc = BS.pack
 
 -- | Race one op against close on an open backend: the op runs under
 -- the exclusive lifetime gate, so its outcome is either the
--- pre-close answer or 'B.BackendInvalidState' — never a crash,
+-- pre-close answer or 'B.BackendInvalidState' - never a crash,
 -- never a wedge. The start rendezvous sharpens the race; every
 -- assertion accepts both orders (never timing-hope).
 raceWithCloseOn :: B.BackendEnv OpenSSL4 -> IO () -> IO ()
@@ -1636,7 +1636,7 @@ caseGateRaceOneShot = replicateM_ 15 $ withRealBackend $ \env ->
       B.EngineFail (B.BackendInvalidState _ _) -> pure ()
       other -> assertFailure ("one-shot vs close must stay typed, got " ++ show other)
 
--- | Init vs close: a fresh id (released after the win — release is
+-- | Init vs close: a fresh id (released after the win - release is
 -- total even when close drained first) or InvalidState.
 caseGateRaceInit :: IO ()
 caseGateRaceInit = replicateM_ 15 $ withRealBackend $ \env ->
@@ -1676,7 +1676,7 @@ caseGateRaceFinal = replicateM_ 15 $ withRealBackend $ \env -> do
   assertDigestCountersClean
 
 -- | Release vs close: both take the gate, so the take-to-free and
--- the close drain cannot overlap — exactly one frees the handle.
+-- the close drain cannot overlap - exactly one frees the handle.
 caseGateRaceRelease :: IO ()
 caseGateRaceRelease = replicateM_ 15 $ withRealBackend $ \env -> do
   rid <- expectGatedOk "init" =<< B.digestInit env B.D_SHA256
@@ -1703,7 +1703,7 @@ caseGateSimultaneousClose = withRealBackend $ \env -> do
 -- 'readMVar' (non-consuming); the cleanup owns the consuming take,
 -- so the join happens exactly once even when the body dies early.
 -- The cleanup is uninterruptible (a timeout mid-teardown must not
--- strand the join — every operation here is bounded): the kill
+-- strand the join - every operation here is bounded): the kill
 -- lands in the gate wait (prompt 'ThreadKilled', gate untouched)
 -- or defers past the bounded uninterruptible drain, and the
 -- publication is guaranteed (the handler installs masked, exactly
@@ -1724,7 +1724,7 @@ withJoinedCloser env body = do
 -- | Import vs close: a fresh reference or InvalidState. Registry
 -- insertion takes the gate, so the outcome is typed either way;
 -- wins are kept and must read drained after the race close (a
--- post-drain insertion would strand a live entry — the sequential
+-- post-drain insertion would strand a live entry - the sequential
 -- post-close refusal is pinned in OpenSSLSpec).
 caseGateRaceImportClose :: IO ()
 caseGateRaceImportClose = replicateM_ 15 $ withRealBackend $ \env -> do
@@ -1833,8 +1833,8 @@ caseGateCloseWaitsForFinal = withGate $ \g -> withRealBackend $ \env -> do
 
 -- | Interruption cleanup releases the gate: the parked one-shot is
 -- killed (forked killer plus release, the 'withKillWorker'
--- protocol), the worker dies 'ThreadKilled', and the closer —
--- provably blocked — proceeds through the freed gate and drains.
+-- protocol), the worker dies 'ThreadKilled', and the closer -
+-- provably blocked - proceeds through the freed gate and drains.
 caseGateCloseAfterInterrupt :: IO ()
 caseGateCloseAfterInterrupt = withGate $ \g -> withRealBackend $ \env -> do
   c_gateArmCheckpoint g 2
@@ -1866,7 +1866,7 @@ caseGateCloseAfterInterrupt = withGate $ \g -> withRealBackend $ \env -> do
 -- | Cancel while closing: a gated op parked in its checkpoint holds
 -- the env gate, so the closer provably blocks on the gate (status
 -- barrier via 'awaitBlocked', never timing-hope). Killing the
--- closer aborts the wait with the gate untouched — the victim dies
+-- closer aborts the wait with the gate untouched - the victim dies
 -- 'ThreadKilled', the parked op still completes after the release,
 -- and close still functions (a lost gate would wedge here under
 -- the outer 'guarded' timeout). Both workers bracket their
@@ -1947,7 +1947,7 @@ assertWorkerOk (Left e) = assertFailure ("worker failed: " ++ show e)
 -- roundtrip (including 0 and the 32-bit maximum); distinct salts
 -- distinguish identical job ids; ids past the 32-bit codec expose
 -- only their low 32 bits (the submission entries refuse those ids
--- before admission — see 'jobIdExhausted' — so truncation is
+-- before admission - see 'jobIdExhausted' - so truncation is
 -- unreachable for admitted handles).
 caseHandleKeyCodec :: IO ()
 caseHandleKeyCodec = do
@@ -1968,7 +1968,7 @@ caseHandleKeyCodec = do
 -- | Deterministic lookup-window reproduction (no threads): resolve
 -- a live handle, retire it (the racing terminal path), then act on
 -- the owned id exactly as an entry would after its own
--- resolution. Every post-retirement step is typed — the id is a
+-- resolution. Every post-retirement step is typed - the id is a
 -- pure value, not a loan, so there is no freed-pointer access.
 caseHandleRetireThenUse :: IO ()
 caseHandleRetireThenUse = do
@@ -2011,8 +2011,8 @@ caseHandleResolveThenClose = do
 -- while the owner cycles retirement and re-admission around them
 -- (entered rendezvous first, then no further gates, so the
 -- owner's registry operations genuinely overlap in-flight
--- resolutions under any fair schedule). Every outcome is typed —
--- the job id or stale — however the operations interleave. A
+-- resolutions under any fair schedule). Every outcome is typed -
+-- the job id or stale - however the operations interleave. A
 -- dereference-based resolver fails here (check-then-deref vs
 -- freeing retire); the key lookup cannot dangle by construction.
 caseHandleResolveRetire :: IO ()
@@ -2074,8 +2074,8 @@ caseHandleAdmissionStorm = do
 -- kills and continues, rethrowing anything else so assertion
 -- failures stay loud; a kill between iterations aborts that worker
 -- early (tolerated 'ThreadKilled'). Every recorded handle either
--- retired or still resolves to its own job — never to a wrong
--- job — and close drains everything to zero, including handles
+-- retired or still resolves to its own job - never to a wrong
+-- job - and close drains everything to zero, including handles
 -- orphaned between admission and recording (an expected kill
 -- outcome, not corruption). Scheduling may strand kills after a
 -- fast worker finishes, so assertions are prefix-tolerant; the
@@ -2140,7 +2140,7 @@ caseHandleKillStorm = do
 -- gates, so the drain genuinely overlaps in-flight worker
 -- operations under any fair schedule). The no-inversion pin: the
 -- registry path takes no locks and every job operation runs after
--- its resolution, so nothing here can wedge — termination under
+-- its resolution, so nothing here can wedge - termination under
 -- the timeout guard IS the assertion, plus a zero census (no live
 -- handles, no live jobs) afterwards. Workers never touch the
 -- backend, so closing it mid-storm is safe for them.
@@ -2290,7 +2290,7 @@ digestHandRequest sid ticks = JobRequest
 -- | One model world for claim-ownership probes: a memory store
 -- with the home token, one detach context, one initialized env
 -- with a seated token and one digest-initialized session. Tables
--- stay with the caller — several tables share this world.
+-- stay with the caller - several tables share this world.
 mkM5World :: IO (Store, DetachCtx, Env, SessionId)
 mkM5World = do
   world <- newMemoryWorld
@@ -2518,7 +2518,7 @@ caseSessionRetirementAccounting =
 
 -- | Failed closes and failed removals retire nothing: unknown
 -- handles refuse, unknown slots refuse, a repeated removal is a
--- no-op, and a removal whose publish faults rolls back — the live
+-- no-op, and a removal whose publish faults rolls back - the live
 -- sessions and the enabled set are unchanged on every path. The
 -- late fault is forced deterministically: a presence hook closes
 -- one session at the model level between removal preparation and
@@ -2605,7 +2605,7 @@ caseRetirementRollback = do
 
 -- | A cancel issued while the drive holds the lease waits on it:
 -- killing the waiter aborts the wait with 'ThreadKilled' and the
--- lease intact — the drive still publishes Ready and the job
+-- lease intact - the drive still publishes Ready and the job
 -- still completes exactly once.
 caseCancelWhileWaitingForLease :: IO ()
 caseCancelWhileWaitingForLease = do

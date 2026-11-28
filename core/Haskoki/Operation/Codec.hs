@@ -311,7 +311,7 @@ encodeCancelInput w = u32be (fromIntegral w)
 
 -- | Parse framed session-cancel flags: exactly four bytes, nothing
 -- else. A new function id with no legacy byte-carrying callers, so
--- there is no empty-input compat arm — short or long input is
+-- there is no empty-input compat arm - short or long input is
 -- malformed.
 decodeCancelInput :: ByteString -> Maybe Word32
 decodeCancelInput bs = do

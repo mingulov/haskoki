@@ -1,4 +1,4 @@
-/* tests/c/output_contracts.c — output-contract tests (standalone).
+/* tests/c/output_contracts.c - output-contract tests (standalone).
  *
  * Exercises cbits/native_bindings.c through the same contract the
  * Haskell planner implements: size-query/short/exact with canary

@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/test-crypto-routed.sh — A1 routed-crypto C proof driver.
+# scripts/test-crypto-routed.sh - A1 routed-crypto C proof driver.
 #
 # Builds nothing: expects `cabal build all` to have produced the shared
 # module (run inside the Docker toolchain image via bind mount).

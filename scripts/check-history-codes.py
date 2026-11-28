@@ -114,7 +114,7 @@ ALSO = {"Dockerfile", "CHANGELOG.md", "README.md", "SUPPORTED-HOSTS.md",
 def tracked():
     # Container-proof: checkouts mounted from the CI host are owned
     # by another uid, which git refuses (dubious ownership, exit
-    # 128) unless declared safe — scope the declaration to this one
+    # 128) unless declared safe - scope the declaration to this one
     # read-only invocation so the gate runs from anywhere.
     try:
         out = subprocess.run(

@@ -110,7 +110,7 @@ mlKemKeyPairGenMech = MechanismId (ckm_ML_KEM_KEY_PAIR_GEN)
 
 -- | The KEM set for a key handle: the object's parameter tag
 -- (512\/768\/1024). Unknown handles and untagged keys default
--- to 768 — the default never survives to an effect, because
+-- to 768 - the default never survives to an effect, because
 -- the planners deny unknown handles, mistyped keys, and
 -- mistagged keys before planning one.
 kemAlgOfKey :: Model -> ExternalHandle -> KemAlg
@@ -141,7 +141,7 @@ stampKemOutput attrs =
 -- must be ML-KEM, the handle must resolve to a visible ML-KEM key
 -- of this parameter set carrying the encapsulate mark, and the
 -- secret template must describe a 32-byte secret
--- (generic-secret, or AES-256 — the oracle's output shape).
+-- (generic-secret, or AES-256 - the oracle's output shape).
 -- Check order is documented and tested: mechanism, handle, key
 -- kind, key class, parameter set, usage mark, allowed
 -- mechanisms, template, then the output intent. A wrong key
@@ -222,7 +222,7 @@ checkSecretLen attrs = case Map.lookup AttrValueLen attrs of
 
 -- | The shared-secret template check: a strict secret-key
 -- template whose key type is generic-secret (the default when
--- absent) or AES (32 bytes mint AES-256 — the oracle's output
+-- absent) or AES (32 bytes mint AES-256 - the oracle's output
 -- shape for every KEM leg). Any other explicit type is
 -- inconsistent: no other secret type carries a 32-byte
 -- ML-KEM secret. A caller-supplied @CKA_VALUE@ refuses
@@ -250,7 +250,7 @@ checkKemSecret tmpl
     -- absent CKA_VALUE_LEN is supplied upfront rather than
     -- refused: the (secret, AES) presence rule requires the
     -- length, but the mechanism already knows it (the same 32
-    -- 'checkSecretLen' would default to — supplied early so
+    -- 'checkSecretLen' would default to - supplied early so
     -- the rule sees a complete template).
     strict key t = checkKeyTemplate ckoSecretKey key (withLen t)
     withLen t

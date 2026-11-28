@@ -1,7 +1,7 @@
 {- | CBC-MAC recipe: the 128-bit-cipher MAC shape-group recipe.
 
 Six header mechanisms share the MAC parameter shape across
-three 16-byte-block ciphers (AES, ARIA, Camellia) — plain
+three 16-byte-block ciphers (AES, ARIA, Camellia) - plain
 rows take empty parameters (@no-params\/1@) and emit the
 first 8 bytes of the final CBC-MAC block (the spec
 half-block rule, as for 3DES-MAC), GENERAL rows take the
@@ -25,7 +25,7 @@ Consumers:
   truncation; RecipeCbcMacSpec pins the mapping against this table;
 * the driver executes CBC-MAC chaining over the backend ECB route
   (real ciphers on the real backend, test constructions on
-  synthetic) — pinned by RoutingE2ESpec KATs and SyntheticSpec
+  synthetic) - pinned by RoutingE2ESpec KATs and SyntheticSpec
   constructions.
 -}
 {-# LANGUAGE OverloadedStrings #-}

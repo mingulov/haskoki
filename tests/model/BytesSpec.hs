@@ -182,7 +182,7 @@ caseTextNonContract = do
   assertEqual "class" Nothing (decodeTextAttribute AttrClass "abc")
 
 -- | The SQLite @attributes_json@ column encoding, pinned
--- byte-exactly (hand-derived from docs/byte-formats.md §5): keys
+-- byte-exactly (hand-derived from docs/byte-formats.md section 5): keys
 -- sorted, no whitespace, ulongs as 16-hex, bytes as base64.
 caseAttrsDocGolden :: IO ()
 caseAttrsDocGolden = do

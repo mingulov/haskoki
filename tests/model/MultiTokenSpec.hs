@@ -348,7 +348,7 @@ caseTokenLiveSlot1 =
 
 -- | Token-present filtering follows seating (two seated of
 -- three possible slots report 2, both with and without the
--- token-present flag — every seated slot holds a token).
+-- token-present flag - every seated slot holds a token).
 casePresentFiltering :: IO ()
 casePresentFiltering =
   withManualInstance [SlotId 0, SlotId 1] $ \inst ->
@@ -364,7 +364,7 @@ casePresentFiltering =
       assertEqual "all-query rv" (CULong 0) rvAll
       assertEqual "two slots" 2 nAll
       -- The token-present filter is vacuous by
-      -- design — the filled present-list equals the filled
+      -- design - the filled present-list equals the filled
       -- all-list, not just the counts.
       allocaArray 2 $ \(pList :: Ptr CULong) -> do
         poke pCount (CULong 2)
@@ -541,7 +541,7 @@ caseSqliteRoundTrip = withPrivateDir $ \dir -> do
 
 -- | A 3-token store reopened under a home-only
 -- config must NOT serve the stale extra slots with home-fallback
--- labels/PINs — prune or refuse loudly. This task refuses: the
+-- labels/PINs - prune or refuse loudly. This task refuses: the
 -- reopen fails (the served count is captured in the failure
 -- message as the defect evidence).
 caseCatalogShrinkRefused :: IO ()
@@ -630,7 +630,7 @@ readSerial inst slot =
     assertEqual "serial rv" (CULong 0) rv
     map (chr . fromIntegral) <$> peekArray 16 buf
 
--- | Login state is per token (slot) — logging in on slot 1
+-- | Login state is per token (slot) - logging in on slot 1
 -- leaves slot 2 public and vice versa, and logout is likewise
 -- slot-scoped. Proven slot-aware with the global PIN first
 -- (honest guard); the same shape holds with per-slot
@@ -659,11 +659,11 @@ caseLoginIndependent =
     assertEqual "slot-1 still public" (CULong 0) l1c
     assertEqual "slot-2 session user" (CULong 1) l2c
 
--- | Objects are per-token — an object created in a slot-1
+-- | Objects are per-token - an object created in a slot-1
 -- session is invisible from slot 2 (find yields zero with CKR_OK;
 -- get-one-attr and destroy refuse with OBJECT_HANDLE_INVALID,
 -- 0x82) while staying readable on slot 1: the
--- session→slot→token chain already carries through (honest guard).
+-- session->slot->token chain already carries through (honest guard).
 caseObjectsIsolated :: IO ()
 caseObjectsIsolated =
   withCatalogInstance $ \inst -> do
@@ -688,7 +688,7 @@ caseObjectsIsolated =
     rvDestroy1 <- haskokiStdDestroyObject inst s1 priv
     assertEqual "slot-1 destroy ok" (CULong 0) rvDestroy1
 
--- | User PINs route per slot — the slot-1 catalog PIN
+-- | User PINs route per slot - the slot-1 catalog PIN
 -- logs slot 1 in, while slot-0 and cross-slot PINs refuse with
 -- PIN_INCORRECT (0xA0); failed before per-slot routing (global
 -- PIN compare).
@@ -708,7 +708,7 @@ casePerSlotPins =
     rvCross <- loginAs inst s2 1 "2345"
     assertEqual "slot-1 PIN refused on slot 2" (CULong 0xA0) rvCross
 
--- | SO PINs route per slot — the slot-1 catalog SO PIN
+-- | SO PINs route per slot - the slot-1 catalog SO PIN
 -- logs slot 1 in as SO, while the slot-0 SO PIN refuses with
 -- PIN_INCORRECT (0xA0); failed before per-slot routing (global
 -- PIN compare).

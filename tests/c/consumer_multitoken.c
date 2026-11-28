@@ -1,4 +1,4 @@
-/* tests/c/consumer_multitoken.c — direct-load consumer: N-token serving.
+/* tests/c/consumer_multitoken.c - direct-load consumer: N-token serving.
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module (or, in proxy topology, the pkcs11-proxy-ng

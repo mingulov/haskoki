@@ -489,13 +489,13 @@ instance CryptoBackend Synthetic where
         seed <- readMVar (seSeed env)
         pure (B.EngineOk (genSymBytes seed ctr "random" n))
 
-  -- Reseed REPLACES the stream origin — the new seed plus a
-  -- counter reset — so the same seed plus the same subsequent call
+  -- Reseed REPLACES the stream origin - the new seed plus a
+  -- counter reset - so the same seed plus the same subsequent call
   -- sequence replays byte-identical bytes. Empty seeds are a
   -- vacuous OK (the origin is untouched); oversize seeds are
   -- 'BackendBadParam', mirroring the 'randomBytes' bounds style.
   -- Concurrency non-contract: the two 'modifyMVar's
-  -- below (seed, then counter) are NOT atomic as a pair — a
+  -- below (seed, then counter) are NOT atomic as a pair - a
   -- concurrent 'randomBytes' may observe the new seed with the
   -- old counter. Single-threaded engine use is unaffected.
   seedRandom be seedBytes = runGuarded be "seedRandom" Nothing $ \env ->

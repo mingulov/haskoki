@@ -4,10 +4,10 @@ The five served rows:
 
 * @CKM_SSL3_MASTER_KEY_DERIVE@ (0x371): 48-byte master
   secret from @MD5(pre_master + SHA1(pad + pre_master +
-  CR + SR))@ over pads @A@, @BB@, @CCC@ (§6.1);
+  CR + SR))@ over pads @A@, @BB@, @CCC@ (section 6.1);
 * @CKM_SSL3_MASTER_KEY_DERIVE_DH@ (0x373): the same
   construction over a DH-derived base;
-* @CKM_SSL3_KEY_AND_MAC_DERIVE@ (0x372): the §6.2.2 key
+* @CKM_SSL3_KEY_AND_MAC_DERIVE@ (0x372): the section 6.2.2 key
   block (@MD5(master + SHA1(pad + master + SR + CR))@
   iterated, pads @A@..@Zz...@) split client MAC, server
   MAC, client key, server key, client IV, server IV;
@@ -70,7 +70,7 @@ data Ssl3Recipe = Ssl3Recipe
   , ssl3Kind :: !Ssl3Kind
   } deriving (Eq, Show)
 
--- | One key-block segment role, in RFC 6101 §6.2.2 order.
+-- | One key-block segment role, in RFC 6101 section 6.2.2 order.
 data Ssl3KeyMatRole
   = Ssl3MacClient
   | Ssl3MacServer
@@ -177,7 +177,7 @@ ssl3MacOutLen Ssl3Sha1Mac = 20
 ssl3MacOutLen _ = 0
 
 -- | Parameter validation: master rows take non-empty
--- randoms within the material ceiling (no fixed width —
+-- randoms within the material ceiling (no fixed width -
 -- the oracle sends 28-byte randoms); keymat rows
 -- additionally require keys plus a within-ceiling block;
 -- MAC rows take a whole-byte bit length within the hash
@@ -211,7 +211,7 @@ ssl3ParamsValid r params = case ssl3Kind r of
 ssl3BaseKeyOk :: Word64 -> Bool
 ssl3BaseKeyOk kty = kty == mustKeyTypeId "CKK_GENERIC_SECRET"
 
--- | Split sizes into RFC 6101 §6.2.2-ordered segments;
+-- | Split sizes into RFC 6101 section 6.2.2-ordered segments;
 -- zero MAC\/IV sizes emit no segment.
 ssl3KeyMatLayout :: Int -> Int -> Int -> [(Ssl3KeyMatRole, Int)]
 ssl3KeyMatLayout mac key iv =

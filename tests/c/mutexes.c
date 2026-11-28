@@ -1,4 +1,4 @@
-/* tests/c/mutexes.c — callback-lock canary (standalone).
+/* tests/c/mutexes.c - callback-lock canary (standalone).
  *
  * Counts application mutex-callback create/use/destroy traffic across
  * simulated provider init/use/finalize intervals, including

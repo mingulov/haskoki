@@ -1168,7 +1168,7 @@ pbeDescs =
 -- one descriptor per recipe row, codec from 'ssl3CodecFor'.
 -- The three derive rows cite the planner case (A20), the
 -- synthetic construction (A37), and the real vectors (A39);
--- the two MAC rows cite sign and verify routes (A37, A39 —
+-- the two MAC rows cite sign and verify routes (A37, A39 -
 -- no A16: one-shot MAC only). All five rows predate 2.40;
 -- key bounds are mechanism-specific.
 ssl3Descs :: [Descriptor]

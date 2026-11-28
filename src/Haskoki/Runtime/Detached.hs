@@ -20,7 +20,7 @@ Detach protocol (design 07, section 6), in order:
    ('Recipe', replayable after restart) or a prepared owned result.
    Native-opaque work (flagged via 'markJobOpaque' by the adapter
    path that holds a live native context) takes the permitted
-   typed unsaveable outcome instead — never a crash, never a
+   typed unsaveable outcome instead - never a crash, never a
    serialized address.
 3. Reserve the persistent id from the store
    (@storeReserveJobId@: the store-wide mark advances durably
@@ -36,7 +36,7 @@ Detach protocol (design 07, section 6), in order:
 
 Rejoin validates persistent id, function, token identity\/
 generation, recipe\/format version, target-session compatibility
-and auth, and capacity — before attaching new storage. One active
+and auth, and capacity - before attaching new storage. One active
 attachment per persistent job ('joinPolicyName'); delivery-vs-cancel
 arbitration is the job lease, reused, not reimplemented: joined
 jobs complete through @completeJob@ via 'completeJoined', which
@@ -46,14 +46,14 @@ job is observed), and poll through @pollJob@ via 'pollJoined',
 which marks the observed terminal fate the same way.
 
 Join claims (concurrency): after validation, a join takes an
-in-progress claim on the persistent id in one STM step — carrying
-the claiming table and session identity — before the effectful
+in-progress claim on the persistent id in one STM step - carrying
+the claiming table and session identity - before the effectful
 replan\/start, then commits only that claim to the live
 attachment (or rolls only it back on refusal or interruption).
 Claim state is not per context: it lives in the store handle's
 claim authority (@storeClaims@, keyed by token, then persistent
 id), so every detach context over one open store sees and
-arbitrates the same attachments — two contexts cannot both join
+arbitrates the same attachments - two contexts cannot both join
 one persistent id. Live bindings key by
 @('AsyncTableId', 'JobId')@, so two tables never confuse each
 other's local job ids, and a retiring table retires only its own

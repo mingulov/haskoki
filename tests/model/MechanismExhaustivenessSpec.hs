@@ -2,8 +2,8 @@
 
 A42: every catalog id in @spec/mechanisms-canonical.txt@ (the
 'check-mechanisms.py' projection of @spec/mechanisms.json@, the
-source of truth) routes through 'initOperation' — the classic-init
-planning funnel — to its cataloged disposition:
+source of truth) routes through 'initOperation' - the classic-init
+planning funnel - to its cataloged disposition:
 
 * allowed ids (the 316 @mech|@ rows): the curated descriptor
   matches the cataloged name and routes exactly, every cataloged
@@ -11,7 +11,7 @@ planning funnel — to its cataloged disposition:
   valid parameters, and every cataloged NON-classic route
   (generate-key, derive, wrap families, encapsulate) refuses with
   the exact @(CKR_MECHANISM_INVALID, "not a classic
-  operation")@ — that refusal is this funnel's honest routing:
+  operation")@ - that refusal is this funnel's honest routing:
   those operations plan through their own dedicated planners
   ('Haskoki.Operation.KeyManagement' for generate\/wrap,
   the derive\/KEM paths for derive\/encapsulate), pinned by
@@ -260,7 +260,7 @@ fixtureSession = SessionState
 
 -- | Model holding one public key object bound to handle 3. The
 -- object carries no key-policy attributes, so 'policyFromObject'
--- yields 'Nothing' and the caller 'KeyPolicy' permits govern —
+-- yields 'Nothing' and the caller 'KeyPolicy' permits govern -
 -- exactly the OperationSpec seam, with all classic ops permitted.
 modelWithKey :: Model
 modelWithKey =

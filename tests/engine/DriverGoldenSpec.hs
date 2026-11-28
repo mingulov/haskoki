@@ -2,7 +2,7 @@
 --
 -- Every header mechanism ('generatedInventory') is driven through
 -- every stateless 'CryptoEffect' constructor (plus a digest
--- init\/feed\/consume chain and sign→verify \/ enc→dec chained
+-- init\/feed\/consume chain and sign->verify \/ enc->dec chained
 -- rows) over a fresh deterministic Synthetic backend per mechanism,
 -- across parameter validity (empty vs malformed) and key presence
 -- (no key slot, missing key, present 'KeyBytes', present 'KeyDer').
@@ -11,7 +11,7 @@
 --
 -- Outcomes render via 'Show' with two stabilizations: 'GotBytes'
 -- renders length plus an FNV-1a-64 digest of the bytes (never the
--- raw bytes — the sweep must pin outputs without leaking key
+-- raw bytes - the sweep must pin outputs without leaking key
 -- material into the repo), and a @CryptoUnsupported \"driver\"@
 -- refusal whose message equals @show fx@ renders as the
 -- @CryptoUnsupported<=fx>@ placeholder (verified in code, so a
@@ -75,7 +75,7 @@ fixedKey :: ByteString
 fixedKey = BS.pack [1 .. 32]
 
 -- | Fixed garbage DER: pins 'KeyDer' dispatch deterministically
--- (parse failure or success, whatever the driver does — the golden
+-- (parse failure or success, whatever the driver does - the golden
 -- records it, identity is what matters).
 fixedDer :: ByteString
 fixedDer = BS.pack [0x30, 0x82, 0x01, 0x00, 0x02, 0x03, 0x04, 0x05]
@@ -145,7 +145,7 @@ paramVariants =
   ]
 
 -- | The stateless effects: tag, whether the key dimension applies
--- (keyless effects run once — the resolver is never consulted), and
+-- (keyless effects run once - the resolver is never consulted), and
 -- a constructor over (mechanism, key slot, params).
 effectTemplates :: [(String, Bool, MechanismId -> Maybe ObjectId -> ByteString -> CryptoEffect)]
 effectTemplates =
@@ -234,7 +234,7 @@ sweepChain env name mech = do
 
 -- | Chained success rows (present key): the sign output feeds verify,
 -- the encrypt output feeds decrypt. Emitted only when the producer
--- yields bytes — otherwise the chain has nothing to pin beyond the
+-- yields bytes - otherwise the chain has nothing to pin beyond the
 -- unchained rows. Note @verify-recover-chained@ is currently empty:
 -- sign-recover never yields bytes on Synthetic with these keys (its
 -- own rows still trip the golden if that ever changes).

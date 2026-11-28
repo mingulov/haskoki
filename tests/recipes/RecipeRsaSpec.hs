@@ -1,7 +1,7 @@
 {- | RSA PKCS#1 v1.5 recipe tests.
 
 The RSA v1.5 group: 12 header mechanisms sharing one parameter
-shape — empty mechanism parameters, one-shot sign\/verify. Eleven
+shape - empty mechanism parameters, one-shot sign\/verify. Eleven
 rows bind a digest (@CKM_*_RSA_PKCS@: the backend hashes and signs
 in one @EVP_DigestSign@ step); @CKM_RSA_PKCS@ is the raw row (the
 input is signed directly with block-type-1 padding, no hashing).

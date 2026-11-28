@@ -178,7 +178,7 @@ genPair seed ctr = (KeyDer priv, Just (KeyDer pub))
     pub = "HKS1" <> pairId <> BS.singleton 1 <> pubM
 
 -- | Opaque DSA domain parameters: length-framed PRF bytes under
--- a DSA-params domain (an opaque test double, not DER — stamping
+-- a DSA-params domain (an opaque test double, not DER - stamping
 -- passes synthetic halves through unstamped, like EC). The length
 -- frames the (L, N) pair: p || q || g widths.
 synthDsaParams :: Word64 -> Word64 -> Int -> Int -> ByteString
@@ -360,7 +360,7 @@ classSign enc identity input = prfBytes
 -- included); EdDSA and ML-DSA specs tag with their full
 -- parameters (level, context, and hedge included); RSA rows tag
 -- with their capability name (PSS tags with its full parameters,
--- salt included) — so curves, digests, encodings, levels,
+-- salt included) - so curves, digests, encodings, levels,
 -- contexts, and families never share a test signature over one
 -- identity. (X9.31 tags with its full parameters like PSS.)
 classSignFor :: SigSpec -> ByteString -> ByteString -> ByteString

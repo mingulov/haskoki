@@ -172,7 +172,7 @@ caseSubmitKeyFunctionRefuses = do
 -- join through the detach wrapper: the committed attachment
 -- resolves canceled (durably), the out-pointer nulls, and no
 -- live orphan strands. The persistent id is consumed by the
--- cancel — the commit is the point of no return; a kill before
+-- cancel - the commit is the point of no return; a kill before
 -- it rolls the claim back instead.
 caseHandoffKillCancelsJoin :: IO ()
 caseHandoffKillCancelsJoin = do
@@ -287,7 +287,7 @@ caseHandoffPublishes = do
 -- wrapper: the committed attachment resolves canceled (durably),
 -- the out-pointer nulls, and no live orphan strands. The
 -- mid-window attachment read proves the kill lands strictly
--- post-commit — before the combined acquisition, a kill there
+-- post-commit - before the combined acquisition, a kill there
 -- left the committed attachment with no handle.
 caseJoinAcquireKillAfterCommit :: IO ()
 caseJoinAcquireKillAfterCommit = do
@@ -398,7 +398,7 @@ caseJoinAcquirePublishes = do
 -- | Interrupting the winning slot-close releases its claim
 -- instead of stranding retired-but-undrained: the gate reopens
 -- with the borrower still counted, the slot stays set, and a
--- retrying close re-claims and completes — draining the live
+-- retrying close re-claims and completes - draining the live
 -- handle, canceling the job, and nulling the slot. A third close
 -- is a silent no-op. Before the ownership transfer, the
 -- interrupted close left the gate retired with no owner, and the
@@ -449,8 +449,8 @@ caseCloseKillRetryCompletes = do
     after3 <- peek pSlot
     assertBool "slot stays nulled" (isNull after3)
 
--- | A kill landing inside the acquisition — after the fresh job
--- starts but before its claim commits — retires the fresh
+-- | A kill landing inside the acquisition - after the fresh job
+-- starts but before its claim commits - retires the fresh
 -- unregistered job, rolls the claim back, and nulls the
 -- out-pointer: the parked acquirer dies 'ThreadKilled', the
 -- durable job stands untouched and joinable, and a retry

@@ -5,7 +5,7 @@
 # Static region (parity-gated by check-gates-parity.py, which runs
 # first): every CI `Static gates` invocation, plus three intentional
 # local extras (release-evidence runner fixtures, journey engine +
-# driver self-tests — those run in other CI jobs too). Then a forced
+# driver self-tests - those run in other CI jobs too). Then a forced
 # clean build with the zero-warning norm, the hook gate, `cabal test
 # all`, the benchmark self-test and an sdist build (all in the
 # pinned toolchain container), the executed test-tree join,
@@ -19,13 +19,13 @@
 #
 # Order matters twice: the forced build runs BEFORE the tests (a fresh
 # `cabal test all` can run haskoki-core-tests before the sibling main
-# library unit registers — Cabal-9341, found by the first direct
+# library unit registers - Cabal-9341, found by the first direct
 # invocation), and check-funnel-cwd.sh runs the built
 # model-test binary from /tmp, so it runs AFTER the tests build it.
 # Every docker invocation honors timeout -s KILL + --network host.
 #
 # PR vs release/nightly driver split (F-7 / T-6): per-PR CI (the
-# `c-drivers` job) runs only the TIMED DETERMINISTIC subset —
+# `c-drivers` job) runs only the TIMED DETERMINISTIC subset -
 # test-loader.sh, test-c-abi.sh (+ --negative), test-c-output.sh,
 # test-c-mutexes.sh, test-consumers.sh, test-client.sh,
 # test-ossl4-bounds.sh. Race/threaded drivers stay on the
@@ -126,7 +126,7 @@ python3 scripts/check-sealed-callwork.py --self-test
 python3 scripts/check-ossl4-laziness.py
 python3 scripts/check-ossl4-laziness.py --self-test
 python3 scripts/check-actions-pinned.py
-# Final-review M-1: the gate defaults to ci.yml — pin every workflow
+# Final-review M-1: the gate defaults to ci.yml - pin every workflow
 # explicitly so hpc/prop-nightly cannot drift to a mutable tag.
 python3 scripts/check-actions-pinned.py .github/workflows/hpc.yml
 python3 scripts/check-actions-pinned.py .github/workflows/prop-nightly.yml

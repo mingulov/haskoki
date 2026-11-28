@@ -1,6 +1,6 @@
 {- | Delta laws: split-application equivalence generalized to ALL
 split points, all lengths 0..12, and constant (all-duplicates)
-sequences — extending the TransitionSpec corpus precedent.
+sequences - extending the TransitionSpec corpus precedent.
 -}
 module DeltaProps (spec) where
 
@@ -91,7 +91,7 @@ constOps =
   ]
 
 -- | The split law over constant sequences (incl. empty, single, and
--- sequences that fault — both sides must agree exactly).
+-- sequences that fault - both sides must agree exactly).
 caseConst :: IO ()
 caseConst = mapM_ check [(op, len) | op <- constOps, len <- [0 .. 12]]
   where

@@ -1,9 +1,9 @@
 {- | DSA recipe: the eighth shape-group recipe.
 
-Ten header mechanisms share the encoding parameter shape —
+Ten header mechanisms share the encoding parameter shape -
 @sig-encoding\/1@: @"RAW"@, @"DER"@, or empty (an engine
 convention selecting the signature encoding; empty defaults to
-RAW — PKCS#11 DSA signatures are the raw r||s concatenation).
+RAW - PKCS#11 DSA signatures are the raw r||s concatenation).
 Nine rows bind a digest (hash-and-sign); @CKM_DSA@ is the raw row
 (the input is a caller-supplied digest of at least 20 bytes,
 signed directly, no hashing).
@@ -19,7 +19,7 @@ Consumers:
   'dsaRecipeFor' + 'dsaParamsValid';
 * 'Haskoki.Engine.Driver.dsaSpecFor' maps covered (mechanism,
   params) pairs to backend 'Haskoki.Engine.Backend.SigSpec's
-  (no curve label to hint, unlike ECDSA — DSA carries its
+  (no curve label to hint, unlike ECDSA - DSA carries its
   domain parameters in the key, and key shape is the backend's
   call); RecipeDsaSpec pins the mapping against this table;
 * the synthetic backend's per-digest constructions and the
@@ -109,7 +109,7 @@ dsaRecipeFor mid =
     [] -> Nothing
 
 -- | Raw-@CKM_DSA@ digest floor: the caller-supplied digest must
--- carry at least 20 bytes (the smallest valid subprime width —
+-- carry at least 20 bytes (the smallest valid subprime width -
 -- SHA-1; FIPS 186-4 hashes run 20..64 bytes). Shorter input is
 -- not a digest on any served (L, N) pair and refuses
 -- @CKR_DATA_LEN_RANGE@ at the sign\/verify planners (the backends

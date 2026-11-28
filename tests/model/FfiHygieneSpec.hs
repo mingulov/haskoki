@@ -9,7 +9,7 @@ state (the former Haskell global 'gProviderLive' built on
 
 Behavior pins live in C (@tests/c/loader.c@, case @T00D@
 plus the routed @A03@ cycles): the direct symbols are C ABI with
-no Haskell callers, so Haskell cannot pin their behavior — the
+no Haskell callers, so Haskell cannot pin their behavior - the
 loader asserts the full return-code matrix and the proof diffs
 the two logs byte-identically.
 -}

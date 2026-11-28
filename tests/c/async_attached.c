@@ -1,4 +1,4 @@
-/* tests/c/async_attached.c — attached-async C proof.
+/* tests/c/async_attached.c - attached-async C proof.
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module, resolves the async trampolines
@@ -307,7 +307,7 @@ int main(int argc, char **argv) {
     CHECK(rv == CKR_PENDING && xjob != NULL, "cross-context job starts");
     /* Align the second table's job ids: four terminal jobs precede
      * xjob above, so cancel four dummies here and xjob2 shares
-     * xjob's numeric id — the discriminating case for aliasing. */
+     * xjob's numeric id - the discriminating case for aliasing. */
     {
       int i;
       haskoki_async_job_t dummy;

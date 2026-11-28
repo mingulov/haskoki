@@ -5,7 +5,7 @@ Every planner here returns a 'KeyPlan': a denial, an immediate
 'PlanResult' (length queries and short buffers, which create no
 objects), or exactly one 'CryptoEffect' plus the 'PendingWork' its
 answer completes. 'finishWork' runs the driver's answer against the
-pending work and publishes through 'publishPending' — the ONE
+pending work and publishes through 'publishPending' - the ONE
 atomic-publish mechanism every key, pair, unwrap, derive and
 encapsulation funnels through. All templates validate before any id
 or handle is allocated, and 'Haskoki.Transition.publishDelta' applies

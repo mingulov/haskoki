@@ -117,7 +117,7 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
 
 -- | Public-component projection for reads: 'AttrValue' stores
 -- the SPKI DER (the engine's material shape), but PKCS#11 reads
--- the DSA/DH public value @y@ through @CKA_VALUE@ — so a public
+-- the DSA/DH public value @y@ through @CKA_VALUE@ - so a public
 -- DSA/DH object whose value parses as an SPKI reads @y@ instead
 -- of the DER. Anything else (private halves, secrets, opaque
 -- synthetic values, unparseable DER) passes through untouched.
@@ -145,7 +145,7 @@ projectPublicValue attrs = case (classOf, keyTypeOf, Map.lookup AttrValue attrs)
 -- | Curve-name normalization for reads: 'AttrEcParams' stores either
 -- the engine curve name (generated and C-ABI-created keys) or the
 -- raw SPKI parameter OID (pub-from-priv derivations), but the FFI
--- template decoder maps the OID to the name before matching — so a
+-- template decoder maps the OID to the name before matching - so a
 -- stored OID reads as its name instead. Anything else (stored
 -- names, foreign OIDs, non-bytes shapes) passes through untouched.
 -- The normalization runs as part of 'readView'; stored bytes are

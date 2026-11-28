@@ -757,8 +757,8 @@ caseCallSlotPin = do
     [fid | (fid, _, _) <- acceptRows]
 
 -- | The full cross product: every accepted triple checks, and every
--- other combination — wrong effect, wrong slot, wrong session, or a
--- function with no finishing leg — refuses with its exact typed
+-- other combination - wrong effect, wrong slot, wrong session, or a
+-- function with no finishing leg - refuses with its exact typed
 -- mismatch.
 caseCallEffectMatrix :: IO ()
 caseCallEffectMatrix = do
@@ -905,7 +905,7 @@ assertCoherent sid want pr = case pr of
 
 -- | The digest streaming dialogue, planned end to end: init
 -- allocates, update feeds, final consumes, and a fresh one-shot
--- digests — every execution checks with its exact effect.
+-- digests - every execution checks with its exact effect.
 caseCoherentDigest :: IO ()
 caseCoherentDigest = do
   (sid, m0) <- openTokenSession

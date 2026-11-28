@@ -60,7 +60,7 @@ byteOpsNeedsAux :: ByteOpsExec -> Bool
 byteOpsNeedsAux ex = boeKind ex == ConcatBaseAndKey
 
 -- | Byte-op derives: pure byte manipulation over secret
--- material (no backend crypto — identical on both
+-- material (no backend crypto - identical on both
 -- backends). Concat rows join base and second input and
 -- truncate to the planned length; XOR folds the first
 -- planned-length bytes of both inputs (at most the shorter

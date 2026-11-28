@@ -23,7 +23,7 @@ import Haskoki.Engine.Synthetic.Framing
 -- Key snapshots are @0x01@-versioned; the leading byte keeps the
 -- two registries' encodings disjoint. @algByte 1@ is SHA-256 forever
 -- (legacy snapshots restore); the recipe table assigns the rest (see
--- 'digestAlgByte' — the mapping is append-only and pinned by
+-- 'digestAlgByte' - the mapping is append-only and pinned by
 -- SyntheticSpec).
 encodeDigestCtx :: DigestAlg -> ByteString -> ByteString
 encodeDigestCtx alg acc =

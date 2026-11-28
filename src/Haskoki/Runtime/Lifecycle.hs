@@ -360,7 +360,7 @@ snapshotPresence env slots = atomically $
 -- under its stable id with its stored attributes and revision, owned
 -- by its token (stored objects are always token objects); the id
 -- space reserves past the restored maximum. Sessions, handles, and
--- native bindings are NEVER reloaded — those belong to the old
+-- native bindings are NEVER reloaded - those belong to the old
 -- provider generation alone. Objects naming an unknown token are
 -- skipped (unreachable through validated stores, which enforce token
 -- references on commit). Runs under the gate with a single-cell STM
@@ -623,7 +623,7 @@ withAdapterLock ma m action = bracket_
     bump get set = atomicModifyIORef' (maCounts ma) $ \c ->
       (set c (get c + 1), ())
 
--- | Create @n@ mutexes, run an action, then destroy all of them —
+-- | Create @n@ mutexes, run an action, then destroy all of them -
 -- even when setup or the action throws. Models init-time lock
 -- provisioning with guaranteed partial-cleanup: acquisition runs
 -- incrementally, so a setup failure partway through still destroys

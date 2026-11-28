@@ -35,7 +35,7 @@ import Haskoki.Registry (MechanismId (..))
 -- digest and validates the encoding selection; the curve label is
 -- a dispatch hint from the DER key ('ecCurveOfKey'), defaulting to
 -- P-256 when the key is unscannable (the backends execute against
--- the key's actual material and refuse bad keys themselves — the
+-- the key's actual material and refuse bad keys themselves - the
 -- driver never refuses a key). 'Nothing' means uncovered
 -- (non-ECDSA mechanism) or malformed parameters.
 ecdsaSpecFor :: MechanismId -> ByteString -> KeyMaterial -> Maybe SigSpec

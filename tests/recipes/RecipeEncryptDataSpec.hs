@@ -2,7 +2,7 @@
 
 The CBC/ECB-encrypt-data group: 8 header mechanisms over four
 algorithm families deriving key material by encrypting
-caller-supplied data with the base cipher key — the CBC rows take
+caller-supplied data with the base cipher key - the CBC rows take
 the canonical @iv||data@ frame (IV width one block: 16 bytes for
 AES/ARIA/CAMELLIA, 8 for Triple-DES), the ECB rows the raw data
 bytes (chased from @CK_KEY_DERIVATION_STRING_DATA@ at the FFI

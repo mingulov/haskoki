@@ -68,7 +68,7 @@ echo "probe compiled: $BIN (headers: spec/vendor)"
 "$BIN" "$SO" || fail "lifecycle probe reported failures"
 
 # 3. Stale-handle injection (subprocess-isolated: a probe crash must
-#    not take this driver down — the exit code carries the verdict).
+#    not take this driver down - the exit code carries the verdict).
 PROBE=$(find dist-newstyle -name 'lifecycle-probe' -type f 2>/dev/null | sort | head -1)
 if [ -z "$PROBE" ]; then
   fail "lifecycle-probe binary not found (cabal build all should have built it)"

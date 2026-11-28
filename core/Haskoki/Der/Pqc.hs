@@ -144,10 +144,10 @@ mlkemOidOfCkp ckp = case find hit mlkemTable of
 -- | An encapsulation key is well-formed when its set OID is
 -- served, its width is exact, and every 12-bit-packed
 -- coefficient of the @t@ vector is reduced modulo @q = 3329@
--- (FIPS 203 §7.2 modulus check; the trailing 32-byte @rho@
+-- (FIPS 203 section 7.2 modulus check; the trailing 32-byte @rho@
 -- seed is unchecked). Non-canonical keys MUST be rejected
 -- (the oracle's encaps-modulus legs), and the provider
--- refuses them at fromdata — this pure check moves the
+-- refuses them at fromdata - this pure check moves the
 -- refusal to import time with the spec-correct code.
 mlkemEkWellFormed :: ByteString -> ByteString -> Bool
 mlkemEkWellFormed oid ek = case mlkemWidthsOfOid oid of
@@ -177,7 +177,7 @@ mldsaPrivateDer oid raw =
   derSeq [derSmallInt 0, derSeq [oid], derOctet raw]
 
 -- | SPKI for an ML-DSA public key from the DER algorithm OID and
--- the raw public key (the algorithm identifier is the bare OID —
+-- the raw public key (the algorithm identifier is the bare OID -
 -- ML-DSA SPKIs carry no parameters).
 mldsaPublicDer :: ByteString -> ByteString -> ByteString
 mldsaPublicDer oid point =
@@ -186,8 +186,8 @@ mldsaPublicDer oid point =
 -- | PKCS#8 for an ML-KEM private key from the DER algorithm OID,
 -- the 64-byte seed (@d || z@), and the raw decapsulation key:
 -- the provider's own @SEQ { seed, dk }@ form, which the pinned
--- decoder accepts (a flat @OCTET(dk)@ is refused — proven by
--- probe — so dk-only import stores raw bytes instead and this
+-- decoder accepts (a flat @OCTET(dk)@ is refused - proven by
+-- probe - so dk-only import stores raw bytes instead and this
 -- builder serves seed+dk templates only).
 mlkemPrivateDer :: ByteString -> ByteString -> ByteString -> ByteString
 mlkemPrivateDer oid seed dk =
@@ -195,14 +195,14 @@ mlkemPrivateDer oid seed dk =
 
 -- | SPKI for an ML-KEM public key from the DER algorithm OID and
 -- the raw encapsulation key (the algorithm identifier is the
--- bare OID — ML-KEM SPKIs carry no parameters).
+-- bare OID - ML-KEM SPKIs carry no parameters).
 mlkemPublicDer :: ByteString -> ByteString -> ByteString
 mlkemPublicDer oid ek =
   derSeq [derSeq [oid], derBitString ek]
 
 -- | PKCS#8 for an SLH-DSA private key from the DER algorithm OID
--- and the raw 4n secret (the provider's own flat shape —
--- asn1parse-witnessed on pinned-CLI genpkey output — so
+-- and the raw 4n secret (the provider's own flat shape -
+-- asn1parse-witnessed on pinned-CLI genpkey output - so
 -- assembly and the keygen-stored form agree; no SEQ{seed,
 -- expanded} dual shape like ML-DSA).
 slhdsaPrivateDer :: ByteString -> ByteString -> ByteString
@@ -210,7 +210,7 @@ slhdsaPrivateDer oid raw =
   derSeq [derSmallInt 0, derSeq [oid], derOctet raw]
 
 -- | SPKI for an SLH-DSA public key from the DER algorithm OID and
--- the raw public key (the algorithm identifier is the bare OID —
+-- the raw public key (the algorithm identifier is the bare OID -
 -- SLH-DSA SPKIs carry no parameters).
 slhdsaPublicDer :: ByteString -> ByteString -> ByteString
 slhdsaPublicDer oid point =
@@ -306,7 +306,7 @@ slhdsaSpkiFields der = do
 -- PKCS#8: outer SEQ of [version INTEGER 0, algId, OCTET STRING]
 -- where the algorithm identifier is the bare OID (a served
 -- 'slhdsaTable' row) and the octet string carries the flat
--- secret directly (the provider's own shape — assembly and
+-- secret directly (the provider's own shape - assembly and
 -- the keygen-stored form agree, unlike ML-DSA's SEQ form).
 -- 'Nothing' on any framing, tag, version, OID, or width
 -- mismatch.

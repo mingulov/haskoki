@@ -343,7 +343,7 @@ shrinkScript = shrinkList (const [])
 -- scripts: generated scripts are a variable-length setup (init,
 -- 0-2 update pairs, final, delivering finish) plus exactly one
 -- suffix command, and the bare setup fails "suffix pinned" on
--- its own last command — so dropping the suffix (or the whole
+-- its own last command - so dropping the suffix (or the whole
 -- script, as the generic list shrinker would) reports a
 -- degenerate input instead of the original defect. This shrinker
 -- drops update pairs only, keeping the setup shape and the

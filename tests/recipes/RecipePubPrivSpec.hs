@@ -4,7 +4,7 @@ The single header mechanism @CKM_PUB_KEY_FROM_PRIV_KEY@ (0x403A):
 C_DeriveKey with no parameters derives a public key object from
 a private base key, ignoring CKA_DERIVE (the only derive row
 allowed to). Served base types: RSA, EC Weierstrass (only when
-the private half embeds its public point — scalar-only imports
+the private half embeds its public point - scalar-only imports
 refuse, since y-recovery is Fp math), EC Montgomery (agreement
 against the base point), EC Edwards. DSA\/DH refuse (no provider
 path); ML-DSA\/SLH-DSA\/ML-KEM refuse (no provider priv-import
@@ -13,7 +13,7 @@ path at all).
 The recipe owns the row table, the no-params codec, the base
 type gate, and the attribute map (modeled attrs only: CKA_TRUSTED,
 dates and CKA_WRAP_TEMPLATE have no 'AttributeType' here, so the
-map covers the rest — reflections ENCRYPT<-DECRYPT, VERIFY<-SIGN,
+map covers the rest - reflections ENCRYPT<-DECRYPT, VERIFY<-SIGN,
 VERIFY_RECOVER<-SIGN_RECOVER, WRAP<-UNWRAP,
 ENCAPSULATE<-DECAPSULATE; copies DERIVE\/ID\/SUBJECT\/
 PUBLIC_KEY_INFO\/ALLOWED_MECHANISMS; forces TOKEN\/PRIVATE false

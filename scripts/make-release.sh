@@ -26,7 +26,7 @@
 #
 # Closure policy (reviewed in closure/review.txt): libcrypto is
 # STATICALLY linked from the pinned /opt/openssl-4.1.0 build (no
-# libcrypto/libssl in the module's ldd — stronger than "pinned .so
+# libcrypto/libssl in the module's ldd - stronger than "pinned .so
 # only"); the dynamic closure is exactly {libHS* (bundled),
 # libm/libgmp/libffi/libnuma/libc (host deps)}. No host-global
 # libcrypto can interpose. The legacy CIPHER provider is the one
@@ -257,7 +257,7 @@ if ldd "$OUT/lib/ossl-modules/legacy.so" | grep "not found"; then
   fail "shipped legacy.so has unresolved libs"
 fi
 # Provider-origin check: shipped provider modules must resolve
-# inside the artifact — never host /opt (absent on install hosts,
+# inside the artifact - never host /opt (absent on install hosts,
 # where the baked default would dangle). Enforced here at build
 # time (ldd bindings) and again by the clean-container install
 # test (inside-artifact bindings on a bare image).
@@ -286,7 +286,7 @@ if grep -v -E "^(libm\.so|libgmp\.so|libffi\.so|libnuma\.so|libc\.so|linux-vdso)
 fi
 echo "STATIC: host deps are system-only"
 
-# glibc floor: max GLIBC_* ref over EVERY shipped ELF — the module,
+# glibc floor: max GLIBC_* ref over EVERY shipped ELF - the module,
 # every bundled lib including versioned names (*.so.*: the shipped
 # libcrypto.so.4 on module-build layouts), the provider modules, and
 # the operator tool. The module alone understates it: OS-built libHS*

@@ -66,7 +66,7 @@ withPair st mech wantKey pubT privT argsOf =
 
 -- | KEM keys never derive (no KEM derive operation exists):
 -- an explicit @CKA_DERIVE=true@ refuses inconsistent, and
--- absent (or explicit-false) stamps false — the oracle's
+-- absent (or explicit-false) stamps false - the oracle's
 -- derive-false leg reads the value back, and only an explicit
 -- false passes (a missing attribute records a deviation).
 -- Inspects the RAW template (equivalent to the defaulted map:
@@ -197,7 +197,7 @@ slhdsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
 -- | The EC curve for a pair: @AttrEcParams@ is required in the
 -- public template (PKCS#11 names the curve there), the private
 -- template inherits it when absent and must agree when present.
--- Every 'Haskoki.Der.curveTable' row executes in the engine set —
+-- Every 'Haskoki.Der.curveTable' row executes in the engine set -
 -- deliberately maximal (weak sub-224-bit and binary curves ride
 -- for oracle coverage, never as a deployment recommendation);
 -- anything else is mechanism-invalid, never silently
@@ -223,10 +223,10 @@ ecCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
     "EC keypair templates must name the curve")
 
 -- | The served Edwards curve for a pair: the public template's
--- @AttrEcParams@ (an 'edwardsTable' engine name — the wire codec
+-- @AttrEcParams@ (an 'edwardsTable' engine name - the wire codec
 -- maps caller OIDs to names), which the private template inherits
 -- when absent and must agree with when present. Unknown curves
--- (including Weierstrass names — a caller mixing
+-- (including Weierstrass names - a caller mixing
 -- @CKM_EC_KEY_PAIR_GEN@ parameters into the Edwards mechanism)
 -- refuse mechanism-invalid (the 'ecCurveOf' precedent).
 edwardsCurveOf
@@ -250,10 +250,10 @@ edwardsCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
     "Edwards keypair templates must name the curve")
 
 -- | The served Montgomery curve for a pair: the public template's
--- @AttrEcParams@ (a 'montgomeryTable' engine name — the wire codec
+-- @AttrEcParams@ (a 'montgomeryTable' engine name - the wire codec
 -- maps caller OIDs to names), which the private template inherits
 -- when absent and must agree with when present. Unknown curves
--- (including Weierstrass and Edwards names — a caller mixing
+-- (including Weierstrass and Edwards names - a caller mixing
 -- another mechanism's parameters into the Montgomery mechanism)
 -- refuse mechanism-invalid (the 'ecCurveOf' precedent).
 montgomeryCurveOf
@@ -351,7 +351,7 @@ rsaBitsOf pubA privA = case Map.lookup AttrModulusBits pubA of
 -- before the missing-parameters check runs, mirroring 'rsaBitsOf');
 -- missing parameters are incomplete; malformed or empty parts are
 -- inconsistent. Size bounds are generous ceilings (4096-bit p\/g,
--- 512-bit q) — the backend, not the planner, owns the served-pair
+-- 512-bit q) - the backend, not the planner, owns the served-pair
 -- policy.
 dsaDomainOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
@@ -552,7 +552,7 @@ planWtlsPremaster st mech params tmpl = case BS.unpack params of
 -- iterations, salt, inline password) is required and validated
 -- before the template; the derived length is required and checked
 -- against the target key type's domain (generic-secret: 1 to the
--- shared ceiling; AES: 16\/24\/32; DES3: 24; XTS: 32\/64 — the
+-- shared ceiling; AES: 16\/24\/32; DES3: 24; XTS: 32\/64 - the
 -- unwrap coherence table). Unlisted target types refuse closed:
 -- minting an unknown fixed-length type would poison the object
 -- store. The validated frame rides the effect so async replays
@@ -585,8 +585,8 @@ planPbkd2Gen st mech params tmpl = case decodePbkd2Params params of
     targetRaw = lookup AttrKeyType tmpl
     -- Absent defaults to generic-secret (the strict check stamps
     -- it); listed fixed types dispatch to their own strict check
-    -- (class, generated rules, usage defaults); anything else —
-    -- including malformed shapes — refuses closed.
+    -- (class, generated rules, usage defaults); anything else -
+    -- including malformed shapes - refuses closed.
     targetKey = case targetRaw of
       Nothing -> Just ckkGenericSecret
       Just (ValULong k)

@@ -1,6 +1,6 @@
 {- | KDF recipe tests.
 
-The KDF group: 12 header mechanisms sharing the derive shape —
+The KDF group: 12 header mechanisms sharing the derive shape -
 eleven @CKM_SHA*_KEY_DERIVATION@ rows (hash the base value,
 truncate to the digest width; empty parameters) plus
 @CKM_PKCS5_PBKD2@ (@pbkd2-params\/2@: PRF code, iteration count,
@@ -294,7 +294,7 @@ caseParams = do
       (kdfXofStem (recipeOf (mechName suffix)))
     ) shaShape
 
--- | CKP_PKCS5_PBKD2_HMAC_* selector to digest stem (v3.2 §2.5.2
+-- | CKP_PKCS5_PBKD2_HMAC_* selector to digest stem (v3.2 section 2.5.2
 -- table; GOSTR3411 has no servable HMAC and stays unmapped).
 ckpShape :: [(Word64, Text)]
 ckpShape =

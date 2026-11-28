@@ -113,7 +113,7 @@ data OpenDeny
 -- The view binds the store handle's claim authority: contexts
 -- opened over one handle share every attachment and claim.
 -- The store owns id allocation ('storeReserveJobId'), so ids
--- are never recycled — not across restarts, not across detach
+-- are never recycled - not across restarts, not across detach
 -- failures, not across sibling contexts (allocation gaps are
 -- fine).
 openDetached :: Store -> TokenId -> IO (Either OpenDeny DetachCtx)

@@ -1,7 +1,7 @@
-/* tests/c/consumer_termination.c — direct-load consumer: op termination.
+/* tests/c/consumer_termination.c - direct-load consumer: op termination.
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
- * libhaskoki shared module and pins the spec termination rule — every
+ * libhaskoki shared module and pins the spec termination rule - every
  * error other than CKR_BUFFER_TOO_SMALL terminates the active
  * operation; only the successful length query keeps the slot:
  *   - NULL data/length pointers on one-shot/update/final refuse

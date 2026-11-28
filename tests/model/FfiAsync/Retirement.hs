@@ -1116,7 +1116,7 @@ caseCtxCloseStepParksBeforeTransfer = do
 
 -- | An interrupted residue retry puts back every entry it has not
 -- closed: two residue Stores on a private owner, a retry parked in
--- the first close, a kill there — the count stands at two — and the
+-- the first close, a kill there - the count stands at two - and the
 -- next retry closes both and both worlds reopen. A retry that
 -- dropped the put-back loses the entries and fails the count.
 caseResidueRetryInterruptedPutsBack :: IO ()

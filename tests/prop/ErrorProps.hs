@@ -100,8 +100,8 @@ pDenyPassthrough = forAll genDeny $ \d ->
 
 -- | The full 38x7=266 (code,detail) space, enumerated
 -- deterministically: the QC sampler above can miss codes
--- at default counts, so the strongest available property — every
--- pair keeps its code — runs as a seed-independent testCase.
+-- at default counts, so the strongest available property - every
+-- pair keeps its code - runs as a seed-independent testCase.
 caseDenyExhaustive :: IO ()
 caseDenyExhaustive =
   mapM_ check [(code, det) | code <- allCodes, det <- allDetails]

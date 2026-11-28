@@ -1019,10 +1019,10 @@ validationNumerics = [0x61e .. 0x629]
 
 -- | The deferral proof for one unmodeled numeric attribute id:
 -- the generated name exists (attributeNameById returns Just) AND
--- attributeTypeByName returns Nothing — proving the id takes the
+-- attributeTypeByName returns Nothing - proving the id takes the
 -- unknown-id path in haskokiStdGetOneAttr (Standard.hs:2299-2302),
 -- not the modeled-but-missing rejection arm (Standard.hs:2332)
--- which emits the same response triple — plus the deferral triple
+-- which emits the same response triple - plus the deferral triple
 -- read through the scalar FFI getter: RV
 -- CKR_ATTRIBUTE_TYPE_INVALID, pLen CK_UNAVAILABLE_INFORMATION
 -- (maxBound), and the value buffer byte-identical to its pre-call

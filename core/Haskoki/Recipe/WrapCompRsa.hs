@@ -1,7 +1,7 @@
 {- | The wrap-composition RSA recipe: the single header mechanism
 @CKM_RSA_AES_KEY_WRAP@ (0x1054) and its canonical parameters.
 
-The construction (PKCS #11 v3.2 §2: RSA-AES key wrap): the
+The construction (PKCS #11 v3.2 section 2: RSA-AES key wrap): the
 caller names an AES strength plus an OAEP frame; wrap mints a
 random temp KEK at that strength, RSA-OAEP-seals it under the
 recipient PUBLIC key, KWP-seals the target under the KEK, and
@@ -176,7 +176,7 @@ wrapCompRsaSplitBlob k blob
 
 -- | Scan the modulus width in bytes from RSA key material: the
 -- SPKI modulus, else the PKCS#8 CRT modulus, else 'Nothing'
--- (opaque halves carry no modulus — the planner falls back to
+-- (opaque halves carry no modulus - the planner falls back to
 -- the @CKA_MODULUS@ attribute there).
 wrapCompRsaModulusBytes :: ByteString -> Maybe Int
 wrapCompRsaModulusBytes mat = case parseRsaPublic mat of
@@ -188,7 +188,7 @@ wrapCompRsaModulusBytes mat = case parseRsaPublic mat of
 -- | Frame one OAEP seal as the modulus-wide head: exact-k
 -- seals pass through (the real backend); seals at exactly the
 -- expected seal width zero-pad to k (the tag-sized synthetic
--- backend — the structural agreement with the driver, like the
+-- backend - the structural agreement with the driver, like the
 -- ECDH opaque transport length); anything else refuses (an
 -- over-wide or wrong-short seal would strip to a wrong head).
 wrapCompRsaFrameHead :: Int -> Int -> ByteString -> Maybe ByteString
@@ -202,7 +202,7 @@ wrapCompRsaFrameHead k sealLen raw
 -- head whose trailing (k - sealLen) bytes are all zero strips
 -- to the seal (the padded synthetic framing); anything else
 -- passes through whole (real seals, whose random tails never
--- match the zero run — and a mismatch fails closed at the
+-- match the zero run - and a mismatch fails closed at the
 -- OAEP tag check or the backend length gate, never silently).
 wrapCompRsaUnframeHead :: Int -> Int -> ByteString -> ByteString
 wrapCompRsaUnframeHead k sealLen blob

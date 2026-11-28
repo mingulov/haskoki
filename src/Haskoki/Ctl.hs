@@ -17,10 +17,10 @@ Every command owns its instance or works offline:
   value admission, expectable refusals, lifecycle; only the @note@
   field carries inert prose);
 * @store inspect@ reads a SQLite store offline (SELECT-only under
-  @query_only@ — SQLite may still replay or checkpoint; never takes
+  @query_only@ - SQLite may still replay or checkpoint; never takes
   the ownership lock);
 * @store check@ plans an open of a store read-only and reports what
-  it would need (no database bytes written — WAL sidecars excepted;
+  it would need (no database bytes written - WAL sidecars excepted;
   @--async-home@ plans a store the async open created);
 * @store migrate@ upgrades a store from an earlier release, after a
   verified backup (@--async-home@ migrates a store the async open
@@ -29,7 +29,7 @@ Every command owns its instance or works offline:
   offline one only with @--confirm-demo-reset@.
 
 No command is described as remote live control: the CLI cannot touch
-another process's loaded module without an IPC transport (§5), and
+another process's loaded module without an IPC transport (section 5), and
 the help text says so.
 -}
 module Haskoki.Ctl
@@ -110,7 +110,7 @@ data CtlExit = CtlExit
 -- claims live control of another process.
 ctlHelp :: String
 ctlHelp = unlines
-  [ "haskoki-ctl — offline and owned-instance operator tool"
+  [ "haskoki-ctl - offline and owned-instance operator tool"
   , ""
   , "Usage:"
   , "  haskoki-ctl config check --config FILE"
@@ -538,7 +538,7 @@ refusalFunction verb = case verb of
   "slot-event.wait" -> "C_WaitForSlotEvent"
   _ -> verb
 
--- | Fixture credentials (test-only, from the design §6 fixture set).
+-- | Fixture credentials (test-only, from the design section 6 fixture set).
 fixtureUserPin, fixtureSoPin :: String
 fixtureUserPin = "1234"
 fixtureSoPin = "5678"
@@ -878,7 +878,7 @@ checkStepExpect st (StepEvent got) = case rsExpect st of
   Just (ExpectReturn _) -> Left "expect.return does not apply to this action"
   Nothing -> Right ()
 
--- | Emit one §7 line for the step (memory sink; counted, not printed).
+-- | Emit one section 7 line for the step (memory sink; counted, not printed).
 emit :: Tracer -> String -> Int -> String -> IO ()
 emit tr fn ckr reason = do
   _ <- emitTrace tr (TraceEvent fn "3.2" Nothing Nothing Nothing Nothing

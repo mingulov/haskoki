@@ -1,7 +1,7 @@
 {- | CMAC recipe tests.
 
 The CMAC group: 4 header mechanisms sharing the MAC parameter
-shape — plain rows take empty parameters (@no-params\/1@),
+shape - plain rows take empty parameters (@no-params\/1@),
 GENERAL rows take the 8-byte tag length (@mac-general\/1@, the
 HMAC convention, reused verbatim). The cipher binds by key
 length (AES-128\/192\/256 for the AES rows, 3DES for the DES3

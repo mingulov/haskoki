@@ -1,8 +1,8 @@
 {- | PKCS#12 password-based keygen recipes.
 
 The served rows generate keys from a password, salt, and
-iteration count (§6.38 family, based on the PKCS#12 method
-with raw password bytes — no BMPString conversion appears
+iteration count (section 6.38 family, based on the PKCS#12 method
+with raw password bytes - no BMPString conversion appears
 in the section prose):
 
 * @CKM_PBE_SHA1_DES3_EDE_CBC@ (0x3a8): 24-byte @CKK_DES3@
@@ -202,7 +202,7 @@ decodePbeParams bs = do
 
 -- | Parameter validation: the frame decodes, the iteration
 -- count is in range, and the password plus salt fit the
--- ceiling. Empty passwords and salts accept (the §6.38
+-- ceiling. Empty passwords and salts accept (the section 6.38
 -- construction defines empty S\/P).
 pbeParamsValid :: PbeRecipe -> ByteString -> Bool
 pbeParamsValid _ params = case decodePbeParams params of

@@ -520,7 +520,7 @@ caseDetachRefusals = do
     other -> assertFailure ("expected DetachOk, got " ++ show other)
   storeClose store
 
--- Detach failure (a faulted durable commit — the scripted fault
+-- Detach failure (a faulted durable commit - the scripted fault
 -- lands on the reservation, the first of the two commits)
 -- preserves the old live attachment: the job still polls, no
 -- record is stored, and the failed reservation burns no id.
@@ -760,7 +760,7 @@ caseJoinShort = do
 
 -- NAMED SOURCE DECISION (HASKOKI-JOIN-FIRST-WINS): the PKCS#11 3.2
 -- standard is silent on repeat/competing joins, so this facility
--- resolves them explicitly — the first attachment wins, competitors
+-- resolves them explicitly - the first attachment wins, competitors
 -- are refused with the job intact, and no engine work is duplicated.
 caseJoinFirstWins :: IO ()
 caseJoinFirstWins = do
@@ -1276,7 +1276,7 @@ caseRetireCancels = do
 -- Ambiguous durable commits reload and reconcile: detach runs
 -- two commits (reservation, then insertion) and the script
 -- faults both; each reconciles present (the backend applied
--- before verification), so detach succeeds exactly once — one
+-- before verification), so detach succeeds exactly once - one
 -- record, old binding gone, nothing duplicated. Real fault
 -- injection, no fakes.
 caseAmbiguousPresent :: IO ()
@@ -1326,7 +1326,7 @@ caseAmbiguousPresent = do
 
 -- A clean reservation followed by an unknown-but-durable
 -- insertion: the insert really lands, only its outcome is
--- hidden, so the detach layer reloads and reconciles present —
+-- hidden, so the detach layer reloads and reconciles present -
 -- exactly once, with the old binding revoked. (A shared fault
 -- script cannot stage this shape: its entries match in any
 -- probe order, so a verification fault would be consumed by
@@ -1364,8 +1364,8 @@ caseAmbiguousInsertPresent = do
 -- The other reconcile branch, via a scripted store: the commit
 -- outcome is unknown AND the reload shows nothing was written, so
 -- detach reports the store failure with the live attachment
--- preserved. (No backend produces this shape on demand — the memory
--- backend applies before it can go ambiguous — so the Store record
+-- preserved. (No backend produces this shape on demand - the memory
+-- backend applies before it can go ambiguous - so the Store record
 -- itself is scripted; the reload-then-decide logic is what is pinned.
 -- The reservation is pinned explicitly: a fixed scripted id, so
 -- the test never depends on the backing store's live counter.)
@@ -1437,7 +1437,7 @@ caseSeededValidates = do
 -- Simultaneous joins from two sessions (one table, one
 -- context): a barrier releases both joiners at once; exactly one
 -- creates the live attachment and the loser takes the existing
--- already-attached refusal — on every round, under every
+-- already-attached refusal - on every round, under every
 -- interleaving. Runner and output counts prove no duplicated
 -- engine work.
 caseJoinRaceTwoSessions :: IO ()
@@ -1509,7 +1509,7 @@ caseJoinRaceTwoSessions = do
 -- Two tables (two provider generations, one shared store and
 -- detach context) race one persistent id; the loser then joins a
 -- second id on its own table. Both tables' first live jobs are
--- job zero — the reverse map and the completion marks resolve
+-- job zero - the reverse map and the completion marks resolve
 -- each table's zero to its own persistent id.
 caseJoinRaceTwoTables :: IO ()
 caseJoinRaceTwoTables = do
@@ -1724,7 +1724,7 @@ caseJoinStartRefusalRollsBack = do
 -- commit: the TEST-ONLY hook parks the joiner inside the
 -- transfer window, a kill lands there deterministically, and the
 -- transfer retires the fresh unregistered job plus rolls the
--- claim back — no live orphan, no stuck claim, durable job
+-- claim back - no live orphan, no stuck claim, durable job
 -- intact, rejoin clean.
 caseJoinInterruptionRollsBack :: IO ()
 caseJoinInterruptionRollsBack = do
@@ -1888,7 +1888,7 @@ caseTwoTokensStoreWideCounter = do
 
 -- Detach, reset, reopen, detach again: reset drops the job rows
 -- but keeps the high-water mark, so the new detach mints a fresh
--- id and the stale pre-reset id names nothing — never new work.
+-- id and the stale pre-reset id names nothing - never new work.
 caseStaleIdNeverReused :: IO ()
 caseStaleIdNeverReused = do
   (world, storeA) <- mkWorld
@@ -2004,7 +2004,7 @@ caseTokenMismatchBeforeReplan = do
 -- Retirement racing a claimed join rolls the claim back: the
 -- joiner parks in the transfer window (claimed and started,
 -- pre-commit), the table retires, and the late commit is
--- refused — the fresh job retires, the durable job stands
+-- refused - the fresh job retires, the durable job stands
 -- untouched, the retired table cannot claim again, and a
 -- sibling table still joins and delivers exactly once. Pre-fix
 -- the commit succeeded after retirement and published a live
@@ -2102,7 +2102,7 @@ caseRetireRollsBackClaim = do
 
 -- A retired table refuses a late claim on an untouched record,
 -- while a sibling table joins it normally: retirement pins the
--- table, not the record. Fully sequential — no rendezvous.
+-- table, not the record. Fully sequential - no rendezvous.
 caseRetiredTableRefusesLateClaim :: IO ()
 caseRetiredTableRefusesLateClaim = do
   (_world, store) <- mkWorld
@@ -3351,7 +3351,7 @@ caseRedetachRetires = do
 -- superseded id in the same atomic insert: the one delta carries
 -- both the new record and the old record canceled, so pid1 ends
 -- terminal and durably canceled (recipe bytes unchanged), the new
--- id stays idle and queued, and the old binding is revoked —
+-- id stays idle and queued, and the old binding is revoked -
 -- exactly one store commit, with no store I/O between the insert
 -- decision and the revoke.
 caseRedetachAmbiguousPresent :: IO ()
@@ -3410,7 +3410,7 @@ caseRedetachAmbiguousPresent = do
 -- A refused re-detach commit leaves everything untouched: the
 -- scripted store refuses the two-record atomic delta, so detach
 -- answers DetachStore with pid1 still active and queued, no orphan
--- record, and the old handle still live — exactly one commit
+-- record, and the old handle still live - exactly one commit
 -- attempted.
 caseRedetachCommitRefused :: IO ()
 caseRedetachCommitRefused = do
@@ -3506,8 +3506,8 @@ caseSupersededLoadBurnsNoId = do
 -- A joined poll that observes an already-terminal job marks the
 -- observed fate, not just failures: a job canceled outside the
 -- wrapper (as token removal cancels) resolves canceled when the
--- joined poll sees it — the FFI frees the handle on a terminal
--- poll, so the owner has no later chance — and a raw-delivered job
+-- joined poll sees it - the FFI frees the handle on a terminal
+-- poll, so the owner has no later chance - and a raw-delivered job
 -- resolves delivered the same way.
 caseJoinedPollTerminalMarks :: IO ()
 caseJoinedPollTerminalMarks = do

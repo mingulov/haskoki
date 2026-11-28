@@ -1,7 +1,7 @@
 {- | RSA-X.509 recipe: the raw-RSA shape-group recipe.
 
 One header mechanism (@CKM_RSA_X_509@) with the empty parameter
-shape — @no-params\/1@: raw modular exponentiation, no padding.
+shape - @no-params\/1@: raw modular exponentiation, no padding.
 Short inputs are left-padded with zero bytes to the modulus width
 (@k@ bytes); outputs are full @k@-blocks; unwrap derives the key
 from the trailing bytes of the decrypted block (the length comes

@@ -143,7 +143,7 @@ import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 -- | Registry roots reclaim across churn: repeated owned
 -- register/retire cycles, borrowed register/retire cycles, and
 -- hook replacement/clear cycles leave no reclamation backlog once
--- joined — every displaced root frees through its retire or its
+-- joined - every displaced root frees through its retire or its
 -- last release instead of standing retained.
 caseRegistryRootsReclaim :: IO ()
 caseRegistryRootsReclaim = do
@@ -171,7 +171,7 @@ caseRegistryRootsReclaim = do
   awaitReclaimBalanced
 
 -- | Stacked displacements preserve every root: hold one borrow,
--- retire, reuse the same key, and retire again before releasing —
+-- retire, reuse the same key, and retire again before releasing -
 -- both displaced roots queue instead of the second stranding the
 -- first. The held borrow pins at least two queued roots; the
 -- release drains both, and the accounting balances.
@@ -817,7 +817,7 @@ caseStoreFailureInRetirement = do
 
 -- | Table close phases move only forward after teardown starts: a
 -- claim released before teardown reopens the gate, while a claim
--- released past teardown begin stays closing without a closer —
+-- released past teardown begin stays closing without a closer -
 -- never back to open. Entry refuses once closing, a retrying claim
 -- resumes, a racing second claim loses, teardown begin is
 -- idempotent, and finish closes for good.

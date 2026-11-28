@@ -42,7 +42,7 @@ data TxnStep = AtBody | AtCommit
 
 -- | How a failed write transaction ended, judged from the native
 -- connection state alone ('getAutoCommit' before and after any
--- cleanup) — never from a reload, and never by reissuing anything.
+-- cleanup) - never from a reload, and never by reissuing anything.
 data TxnFailure
   = TxnRolledBack !StoreError
     -- ^ provably not committed: SQLite rolled the whole
@@ -74,7 +74,7 @@ txnFailureError f = case f of
 -- autocommit mode): after a body failure that is SQLite's own
 -- whole rollback ('TxnRolledBack'); after a failed COMMIT the
 -- outcome is unknown. Otherwise the transaction is still active
--- — so a failed COMMIT did not take effect — and the explicit
+-- - so a failed COMMIT did not take effect - and the explicit
 -- ROLLBACK decides: success is a proven rollback, an error is
 -- surfaced (never discarded) as unknown, or as still open when
 -- the transaction survived it.
@@ -228,8 +228,8 @@ reserveLocked conn db = do
 -- | Reconcile an ambiguous mark-advance against a fresh
 -- reload: the reloaded mark is either the advanced value
 -- (durable: return the id) or the pre-call value (nothing
--- written: fail clean). A failed reload — or any third
--- value, unreachable under the single-writer guard —
+-- written: fail clean). A failed reload - or any third
+-- value, unreachable under the single-writer guard -
 -- quarantines every token and fails: never a shared id.
 resolveAmbiguousReserve
   :: SQLiteConn -> S.Database -> Word64 -> String -> Maybe String

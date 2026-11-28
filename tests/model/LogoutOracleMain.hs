@@ -506,7 +506,7 @@ caseRetirement = do
         (lookupSingle after kind)
 
 -- | Logging out a public token refuses with
--- 'CKR_USER_NOT_LOGGED_IN' and changes nothing at all — against a
+-- 'CKR_USER_NOT_LOGGED_IN' and changes nothing at all - against a
 -- populated public state, so any stray write has somewhere to land.
 caseRefusedWhenPublic :: IO ()
 caseRefusedWhenPublic = do

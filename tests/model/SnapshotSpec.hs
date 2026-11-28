@@ -381,8 +381,8 @@ caseMidStreamRoundtrip = do
 
 -- | Golden fixture: a digest snapshot over buffered "ab" on slot 7 under
 -- profile 3.2, hand-derived from the format document in
--- 'Haskoki.Snapshot'. Any format drift — including a smuggled pointer,
--- handle, or resource-id field — breaks this pin.
+-- 'Haskoki.Snapshot'. Any format drift - including a smuggled pointer,
+-- handle, or resource-id field - breaks this pin.
 goldenDigestAb :: BS.ByteString
 goldenDigestAb = BS.pack
   [ 0x48, 0x4B, 0x53, 0x4E, 0x41, 0x50, 0x30, 0x32 -- "HKSNAP02"
@@ -556,7 +556,7 @@ caseSchemaAndBusy = do
       (RestoreSingle Nothing) badMagic of
     Left (RestoreMalformed _) -> pure ()
     other -> assertFailure ("bad magic accepted: " ++ show other)
-  -- Occupied target slot: busy, and the occupying op is untouched —
+  -- Occupied target slot: busy, and the occupying op is untouched -
   -- it still finalizes over exactly its own buffered input.
   occupier <- initPlusUpdate (mkSession (SessionId 2)) "resident"
   case restoreOperation defaultQuotas emptyModel occupier Pkcs11_3_2
@@ -714,16 +714,16 @@ caseBufferBound = do
 -- | Forbidden byte patterns: encodings that must never appear in snapshot
 -- fixtures.
 --
--- * @"PTR\\0"@ — a native-pointer field tag. The format has no pointer
+-- * @"PTR\\0"@ - a native-pointer field tag. The format has no pointer
 --   fields; a serialized @Ptr@ would need a tag like this to be
 --   decodable.
--- * @"HDL\\0"@ — a native-handle field tag, for the same reason.
--- * @"RID\\0"@ — a backend resource-id field tag. Snapshots carry
+-- * @"HDL\\0"@ - a native-handle field tag, for the same reason.
+-- * @"RID\\0"@ - a backend resource-id field tag. Snapshots carry
 --   logical state plus canonical key identities, never
 --   'EngineResourceId' values.
--- * BE32\/BE64 of @0xDEADBEEF@ — a distinctive handle\/pointer-sized
+-- * BE32\/BE64 of @0xDEADBEEF@ - a distinctive handle\/pointer-sized
 --   canary standing in for a live native value.
--- * BE32\/BE64 of object id 9 and handle 3 — the live ids behind the
+-- * BE32\/BE64 of object id 9 and handle 3 - the live ids behind the
 --   keyed fixture; the snapshot must carry the key's canonical
 --   identity, never its ids.
 forbiddenPatterns :: [(String, BS.ByteString)]
@@ -865,8 +865,8 @@ decryptArgsFor h = InitArgs
 -- | Restoring auth-pending work into a grant-bound target refuses with
 -- the same code as a second pending init: the restored operation must
 -- not steal the grant held for the resident one. The refusal leaves
--- the target untouched — the resident operation still spends its own
--- grant — while the same bytes restore fine into unbound targets.
+-- the target untouched - the resident operation still spends its own
+-- grant - while the same bytes restore fine into unbound targets.
 caseRestoreGrantBound :: IO ()
 caseRestoreGrantBound = do
   -- Source: pending encrypt/key-A under a user login (saved pre-use,

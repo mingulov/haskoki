@@ -20,11 +20,11 @@ an authoritative reload resolves it.
 * The commit region runs masked: both commit probes observe
   'MaskedInterruptible'.
 * SQLite body failure (SQLite only): the first failed statement
-  of the transaction body stops every later delta group — after
+  of the transaction body stops every later delta group - after
   an injected @RAISE(ROLLBACK)@ (sequencing only), a
   still-active statement ABORT, and a genuine page-cap
   @SQLITE_FULL@ that SQLite answers by rolling the whole
-  transaction back — and every logical table is unchanged on
+  transaction back - and every logical table is unchanged on
   reopen.
 * SQLite COMMIT and cleanup failure (SQLite only): a genuine
   @SQLITE_BUSY@ COMMIT with the transaction still active rolls
@@ -1401,7 +1401,7 @@ testAmbiguousTokenRefresh openWith = do
 -- | Ambiguous delete-plus-stale-counter: dropping legacy job 41
 -- while repeating counter 1 durably deletes the job and advances
 -- the mark to 42 (deletion coverage), so reconciliation reports
--- 'Committed' — the verdict agrees with the durable effect,
+-- 'Committed' - the verdict agrees with the durable effect,
 -- never the raw request. The deleted id is never re-minted.
 testAmbiguousDeleteStaleCounter :: OpenWith -> IO ()
 testAmbiguousDeleteStaleCounter openWith = do
@@ -1969,7 +1969,7 @@ testDowngradeRefuses open = do
 -- records the native transaction state the failure left
 -- ('getAutoCommit' at the failure: 'True' means SQLite already
 -- rolled the whole transaction back, so any later statement would
--- run — and commit — on its own in autocommit mode).
+-- run - and commit - on its own in autocommit mode).
 --
 -- * The injected @RAISE(ROLLBACK)@ case proves group SEQUENCING
 --   only: it reaches SQLite's whole-transaction rollback branch
@@ -2017,8 +2017,8 @@ txnOps probe = reverse <$> readIORef (tsLog (bpTxn probe))
 
 -- | Hooks that record the linked version, install the write log
 -- on the given tables plus the transaction-control and commit
--- seams, then apply the case's stimulus — all on the store's
--- connection, immediately before @BEGIN IMMEDIATE@ — and capture
+-- seams, then apply the case's stimulus - all on the store's
+-- connection, immediately before @BEGIN IMMEDIATE@ - and capture
 -- the native autocommit state at the body or COMMIT failure,
 -- before any cleanup.
 probeHooks :: BodyProbe -> [Text] -> (S.Database -> IO ()) -> SQLiteTestHooks
@@ -2053,7 +2053,7 @@ caseBodyAbortStopsFollowingGroups = injectedBodyFailure "ABORT" False
 -- clearing the user PIN, meta put, deleted-job mark coverage)
 -- must never run. Asserts the classification, the native branch,
 -- every durable row after close, the exact statement-boundary
--- write log, the reopen state, and — as a control — that the
+-- write log, the reopen state, and - as a control - that the
 -- identical delta commits on an unhooked handle.
 injectedBodyFailure :: Text -> Bool -> IO String
 injectedBodyFailure kind expectAutoCommit =
@@ -2202,7 +2202,7 @@ packedLayouts = [(c, f) | f <- [13, 9, 17], c <- 14 : [c' | c' <- [8 .. 20], c' 
 
 -- | The genuine-FULL regression: walk 'packedLayouts' until one
 -- reaches SQLite's automatic-rollback branch with a native
--- @SQLITE_FULL@ (every FULL on the way — either branch — must
+-- @SQLITE_FULL@ (every FULL on the way - either branch - must
 -- already satisfy the same invariants). Reaching no
 -- automatic-rollback layout within the bound fails, recording
 -- every branch reached.
@@ -2285,7 +2285,7 @@ runPackedLayout (count, filler) =
         -- FULL from the COMMIT itself: its own branch, recorded
         -- and searched past (the body-failure invariants do not
         -- apply); the classification must still follow the
-        -- native state — never a clean refusal with the
+        -- native state - never a clean refusal with the
         -- transaction gone, never an unquarantined unknown.
         quarantined <- storeQuarantined s
         stats <- storeStats s
@@ -2346,8 +2346,8 @@ runPackedLayout (count, filler) =
 --   the transaction, so the outcome cannot be established:
 --   'CommitUnknown', the affected token stays quarantined until an
 --   authoritative reload, and the COMMIT is never reissued.
--- * Injected (authorizer denial): the ROLLBACK — after a
---   still-active body ABORT, or after a denied COMMIT — never
+-- * Injected (authorizer denial): the ROLLBACK - after a
+--   still-active body ABORT, or after a denied COMMIT - never
 --   runs, so a write transaction stays open on the connection:
 --   'CommitUnknown' and the WHOLE connection quarantines (loads,
 --   commits and reservations refuse) until a reload that does
@@ -2436,7 +2436,7 @@ caseCommitBusyRollsBackWholeDelta =
 
 -- | The injected unknown-COMMIT case: the commit hook turns the
 -- COMMIT into a rollback, so COMMIT reports an error with the
--- connection already back in autocommit — the native facts of a
+-- connection already back in autocommit - the native facts of a
 -- commit that may or may not have landed. The store must report
 -- 'CommitUnknown', run no ROLLBACK and no second COMMIT, and keep
 -- the affected token quarantined (commits touching it refuse)
@@ -2475,7 +2475,7 @@ caseCommitOutcomeUnknownQuarantines =
       other -> assertFailure ("expected a quarantine refusal, got: " ++ show other)
     assertEqual "the refusal ran no transaction" ["BEGIN", "COMMIT"] =<< txnOps probe
     -- Resolution: the connection is clean (autocommit), so an
-    -- authoritative reload reads the true durable state — here the
+    -- authoritative reload reads the true durable state - here the
     -- old one, since the hook rolled the commit back.
     _ <- storeReload s >>= expectRight "reload"
     assertEqual "reload resolves the quarantine" [] =<< storeQuarantined s
@@ -2492,7 +2492,7 @@ caseCommitOutcomeUnknownQuarantines =
 -- the write transaction stays open on the store's connection. The
 -- store must report 'CommitUnknown' with the cleanup error,
 -- quarantine every token (the bystander too) and refuse loads,
--- commits, reservations and a still-failing reload — anything
+-- commits, reservations and a still-failing reload - anything
 -- read or written there would see or commit the open
 -- transaction. The body variant resolves by close (SQLite rolls
 -- the open transaction back natively); the COMMIT variant lifts
@@ -2613,7 +2613,7 @@ caseReserveCleanupFailureQuarantines =
 -- (inside the post-success ambiguity flag, before the reload) a
 -- plain second connection reverts only its meta row, so the
 -- reload matches neither the delta nor the pre-state. That must
--- be 'CommitUnknown' with the token quarantined — never
+-- be 'CommitUnknown' with the token quarantined - never
 -- 'NotCommitted' "delta absent". This proves the classification
 -- only: a post-success flag is not COMMIT-error evidence.
 casePartialReloadIsUnknown :: IO ()

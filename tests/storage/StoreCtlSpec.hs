@@ -354,7 +354,7 @@ caseShArgvQuotedWord = do
 -- | The migration hint replays: check prints the OPERATOR's
 -- --path (not the resolved one), shell-quoted on one physical
 -- line, so the printed command passes the select exactly as
--- the checked one did — including dot-dot spellings that only
+-- the checked one did - including dot-dot spellings that only
 -- match raw and names with newlines, spaces, comment
 -- characters, and quotes.
 caseCheckHintReplays :: IO ()

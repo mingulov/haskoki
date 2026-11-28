@@ -31,7 +31,7 @@ import Haskoki.Registry (MechanismId (..))
 -- | DH agreement parameters for one covered (mechanism, params)
 -- pair: the backend spec plus the peer public value. 'Nothing'
 -- means uncovered (non-DH mechanism) or malformed parameters (a
--- KDF selector included — the recipe serves the null KDF only).
+-- KDF selector included - the recipe serves the null KDF only).
 dhParamsFor :: MechanismId -> ByteString -> Maybe (DhSpec, ByteString)
 dhParamsFor mech params = do
   r <- dhRecipeFor mech

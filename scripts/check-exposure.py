@@ -597,7 +597,7 @@ def check(cabal_text):
         if "visibility" not in fields:
             # Named libraries default to private (probed: an
             # unmarked library rejects external goals, and
-            # `common` stanzas cannot carry visibility — Cabal
+            # `common` stanzas cannot carry visibility - Cabal
             # parses them with the build-info grammar only).
             continue
         vis = _unbrace(fields["visibility"]).split()[0:1]

@@ -1,7 +1,7 @@
 {- | EdDSA recipe: the ninth shape-group recipe.
 
 One header mechanism, @CKM_EDDSA@, with the pure-EdDSA
-parameter shape — @eddsa-params\/1@: a prehash flag plus a
+parameter shape - @eddsa-params\/1@: a prehash flag plus a
 context string. The struct is optional (v3.2 Table 73:
 Ed25519 params Not Required; the rc2 oracle registry marks
 @param_required=False@): missing parameters decode to pure,
@@ -27,7 +27,7 @@ Consumers:
 * 'Haskoki.Engine.Driver.eddsaSpecFor' maps the covered
   (mechanism, params, key) triple to its backend
   'Haskoki.Engine.Backend.SigSpec' (the curve label comes
-  from 'eddsaCurveOfDer', defaulting like ECDSA — the RSA
+  from 'eddsaCurveOfDer', defaulting like ECDSA - the RSA
   precedent: the driver checks (mechanism, params), key
   shape is the backend's call); RecipeEddsaSpec pins the
   mapping against this table;
@@ -65,7 +65,7 @@ import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
 -- | One EdDSA recipe: the mechanism name (pure EdDSA binds no
--- digest — the curve implies the hash).
+-- digest - the curve implies the hash).
 data EddsaRecipe = EddsaRecipe
   { redName :: !MechanismName
   } deriving (Eq, Show)

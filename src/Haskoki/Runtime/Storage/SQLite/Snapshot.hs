@@ -129,9 +129,9 @@ readFirst8 p = bracket open hClose (`BS.hGet` 8)
   where open = bracketOnError (openFd p ReadOnly guardFlags) closeFd fdToHandle
 
 -- | A sibling the rollback-journal store never writes itself: a
--- non-empty @-wal@ or @-shm@ file means foreign tooling — or the
+-- non-empty @-wal@ or @-shm@ file means foreign tooling - or the
 -- snapshot's own read-only open of a WAL-format database, which
--- can create them itself — and refuses distinctly. Zero-byte
+-- can create them itself - and refuses distinctly. Zero-byte
 -- files are ignored, as zero-byte journals are.
 foreignSidecar :: FilePath -> IO (Maybe FilePath)
 foreignSidecar path = do
@@ -317,7 +317,7 @@ resolveStorePathTracked p
 
 -- | Read a store without writing the database: no ownership, a
 -- read-only connection (never creates the file, never recovers a
--- journal, never migrates) — but on a WAL-format database the
+-- journal, never migrates) - but on a WAL-format database the
 -- open can create -shm/-wal sidecars when the directory is
 -- writable (observed: a 32KiB -shm), which the post-read check
 -- then reports as foreign when the snapshot itself succeeded (a
@@ -328,7 +328,7 @@ resolveStorePathTracked p
 -- must parse positive, see 'loadCounter' vs 'loadMeta') stay
 -- with the serving open. Keeps the schema version, token
 -- records, credential ids, metadata, counts, and file identity
--- (credential rows reduced to token ids — no PIN byte leaves).
+-- (credential rows reduced to token ids - no PIN byte leaves).
 -- Refuses a foreign -wal/-shm sibling, a hot or unknown
 -- journal, a cold journal (distinctly), and a file that changed
 -- while read.
@@ -347,7 +347,7 @@ readStoreSnapshotAllowCold = readStoreSnapshotWith journalBlockedAllowCold
 
 -- | Whether some owner holds the store, without taking anything: the
 -- kernel flock is the authority for the same pid, a live pid, an
--- unknowable pid, an unparsable pid, and an empty file — a free
+-- unknowable pid, an unparsable pid, and an empty file - a free
 -- database kernel lock reports offline, a held one reports live
 -- with the @\/proc@ verdict kept only for the message text. A dead
 -- pid reports stale as before. Never creates, removes or rewrites

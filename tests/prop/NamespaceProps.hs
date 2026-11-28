@@ -1,11 +1,11 @@
 {- | Namespace laws: session ops never create\/destroy objects
-and object ops never touch sessions — the TransitionSpec
+and object ops never touch sessions - the TransitionSpec
 caseNamespaces precedent generalized to all lengths 0..12 plus
 constant (all-duplicates) sequences. Every side publishes on the
 seeded 'seedBase' (sessions 1..3 open, objects\/handles 9..10
 present, slots 0..1 seated) so success-path side effects are
 observable, and the OTHER namespaces are asserted UNCHANGED vs
-the base — never merely empty (the empty-model shape
+the base - never merely empty (the empty-model shape
 faulted every non-empty session side before any assertion ran).
 -}
 module NamespaceProps (spec, seedBase) where
@@ -160,7 +160,7 @@ opClass op = case op of
   DeltaSetSessionOps _ _ -> OCSession
 
 -- | One full delta op drawn from the generator state over small id
--- spaces (covers the original 12 constructors; traces frozen —
+-- spaces (covers the original 12 constructors; traces frozen -
 -- the full 14-constructor corpus lives in Gen.genSeqFull14).
 genOpFull :: Word64 -> (DeltaOp, Word64)
 genOpFull s0 =
@@ -277,7 +277,7 @@ constOpsFull =
 -- sessions+token-auth UNCHANGED; session-only leaves
 -- objects+handles+token-auth UNCHANGED; token-only leaves
 -- sessions+objects+handles UNCHANGED. A failing side passes
--- (fault atomicity is the delta law's domain) — but
+-- (fault atomicity is the delta law's domain) - but
 -- on the seeded base every class has succeeding sides, so the
 -- assertions execute (no vacuous arms).
 checkPartition :: [DeltaOp] -> IO ()

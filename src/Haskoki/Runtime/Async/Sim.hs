@@ -27,7 +27,7 @@ import Haskoki.Runtime.Async.Table
 
 -- | Decrement every pending job's ticks by the base advance plus its
 -- schedule boost, saturating at 1: the last tick ALWAYS drives
--- through the poll path — advance never executes effects, checks
+-- through the poll path - advance never executes effects, checks
 -- reservations, delivers, or fails a job. Unconfigured runs (empty
 -- schedule) apply the base advance only; the poll path itself is
 -- untouched. Returns @(advanced, saturated-at-1)@.

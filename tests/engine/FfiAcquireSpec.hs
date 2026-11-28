@@ -46,7 +46,7 @@ process-wide, and each suite is its own process, so cross-suite
 races are impossible. Within THIS suite the pins race the
 env-reading opens (the "ctx2 opens" flake: tasty runs cases
 in parallel threads over process-wide env), so both sides serialize
-on the suite-wide @EnvLock.withEnvLock@ — writers via
+on the suite-wide @EnvLock.withEnvLock@ - writers via
 @withConfigEnv@, readers at each open site.
 -}
 module FfiAcquireSpec (spec) where
@@ -581,7 +581,7 @@ caseCryptoEnvGarbage envLock =
 
 -- | A dishonest-but-parseable config (here
 -- control.enabled=false) refuses at every
--- native startup path with NULL — the honesty error fails the
+-- native startup path with NULL - the honesty error fails the
 -- resolve, and every open maps resolve failure to NULL.
 dishonestToml :: String
 dishonestToml = unlines
@@ -641,8 +641,8 @@ caseEnvRaceRegression envLock = do
         threadDelay 1000000
 
 -- | Adoption pin (no hooks): a victim looping the REAL
--- 'openBackend' dies 'ThreadKilled' when killed — the masked
--- adoption bracketing unwinds the raw env instead of wedging —
+-- 'openBackend' dies 'ThreadKilled' when killed - the masked
+-- adoption bracketing unwinds the raw env instead of wedging -
 -- and a fresh open/close works after. The rendezvous sits inside
 -- the tried region, so the kill always lands in 'try' (no silent
 -- death, no wedge). Successful opens in the loop are deliberately

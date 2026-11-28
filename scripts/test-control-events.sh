@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/test-control-events.sh — native control/slot-event proof.
+# scripts/test-control-events.sh - native control/slot-event proof.
 #
 # Builds the shared module in-container (`cabal build all`, incremental
 # over the bind-mounted dist-newstyle), then compiles

@@ -5,7 +5,7 @@ Two rows: the AEAD row takes the fixed 16-byte tag and the IETF
 ('chacha20poly1305-params/1': tag length, nonce length, nonce,
 AAD); the raw-stream row takes a bounded initial block counter
 plus the 12-byte nonce ('chacha20-params/1': counter, nonce
-length, nonce — exact-length). 'Haskoki.Recipe.Chacha20' owns
+length, nonce - exact-length). 'Haskoki.Recipe.Chacha20' owns
 the canonical codecs and parameter validation; these tests pin
 the recipe and its two consumers:
 

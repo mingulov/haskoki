@@ -324,8 +324,8 @@ pbeMd5Cast128KeyGenMech = MechanismId (ckm_PBE_MD5_CAST128_CBC)
 
 -- | PBKD2 keygen ceiling: the shared derived-total ceiling (the
 -- value mirrors 'Haskoki.Operation.Derive.maxDerivedTotal',
--- which this module cannot import — Derive depends on
--- KeyManagement — pinned equal by the PBKD2 keygen case).
+-- which this module cannot import - Derive depends on
+-- KeyManagement - pinned equal by the PBKD2 keygen case).
 pbkd2KeygenMaxBytes :: Int
 pbkd2KeygenMaxBytes = 8160
 

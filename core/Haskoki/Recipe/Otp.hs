@@ -25,7 +25,7 @@ Consumers:
   (counter, digits); RecipeOtpSpec pins the mapping;
 * the driver executes the HMAC-SHA1-plus-truncate composition over
   the backend MAC route (real HMAC-SHA1 on the real backend, test
-  constructions on synthetic) — pinned by RoutingE2ESpec KATs and
+  constructions on synthetic) - pinned by RoutingE2ESpec KATs and
   SyntheticSpec constructions;
 * 'Haskoki.Operation.KeyManagement.planGenerateKey' enforces the
   keygen bounds 'hotpKeygenMinBytes'\/'hotpKeygenMaxBytes'.

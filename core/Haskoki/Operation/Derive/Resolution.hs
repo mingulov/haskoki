@@ -191,7 +191,7 @@ ikeCeiling kind prf = case kind of
 
 -- | Base/peer curve agreement: a mismatch denies only when BOTH
 -- sides scan as DER EC keys on different curves. Unscannable sides
--- (synthetic opaque bytes) pass — the backends enforce key shape.
+-- (synthetic opaque bytes) pass - the backends enforce key shape.
 curvesDiffer :: ByteString -> ByteString -> Bool
 curvesDiffer base peer = case (ecdsaCurveOfDer base, ecdsaCurveOfDer peer) of
   (Just a, Just b) -> a /= b
@@ -205,7 +205,7 @@ isMontgomery ost =
 -- | A Montgomery base whose scanned curve width disagrees with the
 -- raw peer length (the XDH peer is the bare RFC 7748 coordinate,
 -- never a wrapped point). Unscannable bases (synthetic opaque
--- doubles) cannot be checked here — the backend arbitrates, the
+-- doubles) cannot be checked here - the backend arbitrates, the
 -- Weierstrass opaque precedent.
 xdhPeerMismatched :: ObjectState -> ByteString -> ByteString -> Bool
 xdhPeerMismatched ost mat peer =

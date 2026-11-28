@@ -35,7 +35,7 @@ data Rules = Rules
 -- | Default rules used by tests and by hosts without configuration.
 -- PIN lockout threshold defaults to 3 consecutive failures; the
 -- registry is curated and every behavior-backed pair is executable.
--- The admission bounds mirror the @[limits]@ §3 defaults
+-- The admission bounds mirror the @[limits]@ section 3 defaults
 -- (@objects=100000@, @slots=16@, @sessions=1024@): native instances
 -- take their bounds from the resolved config instead
 -- ('Haskoki.Runtime.Lifecycle.rulesFromConfig'), and equality on the

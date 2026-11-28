@@ -1,17 +1,17 @@
 {- | RSA-X9.31 recipe: the X9.31-padding shape-group recipe.
 
-Two header mechanisms with the empty parameter shape —
+Two header mechanisms with the empty parameter shape -
 @no-params\/1@:
 
 * @CKM_RSA_X9_31@ signs caller-hashed digests (the input length
   selects the X9.31 hash identifier: 20\/32\/48\/64 bytes map to
-  SHA-1\/SHA-256\/SHA-384\/SHA-512; every other length refuses —
+  SHA-1\/SHA-256\/SHA-384\/SHA-512; every other length refuses -
   the pinned provider has no hash id for it, proven by probe);
 * @CKM_SHA1_RSA_X9_31@ hashes the message with SHA-1, then
   signs with X9.31 padding.
 
 The provider needs the digest set before the pad mode
-(@invalid x931 digest@ otherwise — the driver orders the
+(@invalid x931 digest@ otherwise - the driver orders the
 parameters accordingly). Signatures are deterministic
 full-modulus blocks.
 
@@ -52,7 +52,7 @@ import Data.Text (Text)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
--- | One X9.31 recipe: the mechanism name (raw binds no digest —
+-- | One X9.31 recipe: the mechanism name (raw binds no digest -
 -- the input length selects it; the SHA-1 row digests).
 data RsaX931Recipe = RsaX931Recipe
   { rx931Name :: !MechanismName
@@ -73,7 +73,7 @@ rsaX931ParamsValid _ params = BS.null params
 
 -- | Raw-input digest rule: the (length, stem) pairs the pinned
 -- provider accepts (its X9.31 hash-id set, proven by probe;
--- SHA-224 and MD5 lengths are absent — they refuse).
+-- SHA-224 and MD5 lengths are absent - they refuse).
 x931Digests :: [(Int, Text)]
 x931Digests =
   [ (20, "SHA1")

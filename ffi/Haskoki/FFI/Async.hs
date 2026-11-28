@@ -19,7 +19,7 @@ with a ready bytes job is a sizing probe (reports the need, holds
 the result).
 
 Function codes are explicit poller identity (1 = sign, 2 = digest);
-This surface routes byte jobs only — key-template submission for handle jobs
+This surface routes byte jobs only - key-template submission for handle jobs
 is future work, and their struct delivery is covered at the sink
 level. A wrong-function poller is refused with the job intact.
 
@@ -30,16 +30,16 @@ it with 'haskokiAsyncOpenOn' (which reloads token metadata\/objects
 into the fresh model). 'haskokiAsyncGetId' detaches a live job into
 a persistent id (revoking the old handle); 'haskokiAsyncJoin'
 reattaches a persistent id as a fresh live job. Closing a context
-retires only its own table's attachments — sibling contexts on
+retires only its own table's attachments - sibling contexts on
 the same store keep theirs. Contexts opened
-without a store ('haskokiAsyncOpen') cannot detach or join — there
-is nowhere durable to put the record — and report typed failures.
+without a store ('haskokiAsyncOpen') cannot detach or join - there
+is nowhere durable to put the record - and report typed failures.
 
 Concurrency (handle resolution under concurrent retirement).
 Job handles are pure key tokens, not heap references: each handle
 packs its table's exact salt (high 32 bits, nonzero) with its job id
 (low 32 bits), and the per-context live set is the
-admission\/retirement registry — admission inserts the key,
+admission\/retirement registry - admission inserts the key,
 retirement deletes it, and resolution decodes the key and checks
 membership, all without dereferencing any caller-supplied
 pointer. A handle retired by a concurrent terminal path therefore
@@ -49,7 +49,7 @@ leak, and nothing to free. The salt keeps live handles distinct
 across contexts sharing numeric job ids (fresh tables all start
 at 0). Admission and retirement run masked single atomic steps;
 resolution is a pure read. The registry path takes no locks, so
-it cannot invert with the per-job delivery leases — every job
+it cannot invert with the per-job delivery leases - every job
 operation runs strictly after its resolution returns.
 
 Standalone ownership (caller-owned contexts and store boxes).
@@ -62,8 +62,8 @@ canceled past it leaves the context owned by its slot in a closing
 state that admits nothing, and the next close through the slot
 resumes teardown where it stopped. A failed or
 canceled box close likewise keeps its slot until a retry closes
-for real. Callers close every context on a box — and join their
-calls — before closing the box, and never close one slot
+for real. Callers close every context on a box - and join their
+calls - before closing the box, and never close one slot
 concurrently from two threads. The masked return of an open
 helper is the ownership transfer point: a Haskell caller that
 must not lose the pointer acquires under 'mask' (see
@@ -329,7 +329,7 @@ data AsyncData
 -- key token (context salt plus job id, never NULL for an admitted
 -- handle), not a heap reference: nothing ever dereferences or
 -- frees a job handle, so concurrent retirement cannot dangle a
--- resolution. The type is an empty phantom tag — handles are
+-- resolution. The type is an empty phantom tag - handles are
 -- admitted and resolved through the key codec below, never
 -- through heap values.
 data JobHandle
@@ -415,7 +415,7 @@ isNullStable p = castStablePtrToPtr p == nullPtr
 -- null check, the registry admission, and the dereference run
 -- masked as one entry step (no interruptible operation inside, so
 -- no kill can split them), and the admitted borrower holds its
--- count across the whole call — an owned close claims the gate
+-- count across the whole call - an owned close claims the gate
 -- and waits the count out before it drains or frees anything
 -- (borrowed views never claim the table; their release parks the
 -- pointer on the reclaim queue instead). Null, unknown, and
@@ -449,20 +449,20 @@ data CtxEntry
 -- always refuses without dereferencing; an absent key (never
 -- registered: a foreign value, or a hook-only park) refuses the
 -- same way, before any dereference. A caller that uses a context
--- pointer after its close completed — or whose call began before
--- the close and looks up after it — and lands on a pointer value
+-- pointer after its close completed - or whose call began before
+-- the close and looks up after it - and lands on a pointer value
 -- the allocator has reused for a new live owner, is admitted to
 -- the new owner (documented ABA: the tombstone refuses only until
 -- the value is reused, and freed values are handed back promptly,
 -- so landing on a live reuse is the likely case. Memory-safe:
 -- admission holds a registry borrow across the dereference, and
--- every close waits out admitted borrowers before freeing — an
+-- every close waits out admitted borrowers before freeing - an
 -- owned close through its claim-quiesce-drain path, a
 -- borrowed-view release through the reclaim queue. The admitted
 -- call runs against the new owner outside the C state lock; the
 -- application used a closed handle). A hook runs after its pointer's
--- null check and before its registry lookup — the exact interval
--- a racing close can complete in — so a barrier test parks a
+-- null check and before its registry lookup - the exact interval
+-- a racing close can complete in - so a barrier test parks a
 -- caller there deterministically. Scoped per pointer (never
 -- process-wide), so parallel tests never observe each other's
 -- hooks; retirement clears the entry's hook in the same locked
@@ -579,13 +579,13 @@ releaseCtxBorrow key = do
   c_ctxRelease key
   drainReclaims
 
--- | TEST-ONLY: live reclamation backlog — queued displaced roots.
+-- | TEST-ONLY: live reclamation backlog - queued displaced roots.
 -- Drains to zero at quiescence; anything standing past joined
 -- teardown is stranded.
 ctxPendingReclaims :: IO Int
 ctxPendingReclaims = fromIntegral <$> c_ctxPending
 
--- | TEST-ONLY: independent displaced/taken/freed accounting —
+-- | TEST-ONLY: independent displaced/taken/freed accounting -
 -- every displaced root is taken exactly once and freed exactly
 -- once, so the three balance at quiescence.
 ctxReclaimStats :: IO (Word64, Word64, Word64)
@@ -626,7 +626,7 @@ registerOwnedCtx sp table = mask_ $ do
   drainReclaims
 
 -- | Register a borrowed view under its pointer: admit-only, never
--- teardown authority — the view's table and backend stay owned by
+-- teardown authority - the view's table and backend stay owned by
 -- Standard. The Standard surface calls this masked with the
 -- allocation, before the pointer escapes, and retires at view
 -- release. Overwrites that value's tombstone when the allocator
@@ -634,8 +634,8 @@ registerOwnedCtx sp table = mask_ $ do
 -- recycled index admits while genuinely retired contexts stay
 -- refused. Standard installs and retires borrowed views under the
 -- C state lock, but admission on a view does not take that lock:
--- a caller admitted on one — including a stale native-API pointer
--- that lands on a reused value — runs outside it. Views are
+-- a caller admitted on one - including a stale native-API pointer
+-- that lands on a reused value - runs outside it. Views are
 -- internal (no interface offers them directly), yet reachable from
 -- any retained pointer value.
 registerBorrowedCtx :: StablePtr AsyncCtx -> AsyncTable -> IO ()
@@ -651,8 +651,8 @@ registerBorrowedCtx sp table = mask_ $ do
 -- pointer; borrowed-view release retires through
 -- 'releaseBorrowedView' instead, which calls @c_ctxRetire@
 -- itself and defers the free behind the borrow count. Retire
--- strictly before free, so a caller resuming after the close —
--- even one that passed its null check before it — meets the
+-- strictly before free, so a caller resuming after the close -
+-- even one that passed its null check before it - meets the
 -- tombstone and refuses instead of dereferencing a freed pointer.
 retireCtx :: StablePtr AsyncCtx -> IO ()
 retireCtx sp = mask_ $ do
@@ -663,7 +663,7 @@ retireCtx sp = mask_ $ do
 -- view's own pointer on the entry's reclaim queue instead of
 -- freeing it outright. The free waits behind the entry's borrow
 -- count like any displaced root, so a caller admitted before the
--- release — holding a registry borrow across its dereference —
+-- release - holding a registry borrow across its dereference -
 -- never sees the pointer freed underneath it. The trailing drain
 -- frees immediately when no borrow stands (the uncontended
 -- close); under contention the freeing release drains. The one
@@ -729,7 +729,7 @@ derefAcquired key pTable con = do
   pure (Just (con table))
 
 -- | Look up the entry behind a context pointer. A single locked
--- acquire plus a borrow release — safe on any pointer value,
+-- acquire plus a borrow release - safe on any pointer value,
 -- including stale ones.
 lookupCtxEntry :: StablePtr AsyncCtx -> IO (Maybe CtxEntry)
 lookupCtxEntry sp = mask_ $ alloca $ \pTable -> do
@@ -741,7 +741,7 @@ lookupCtxEntry sp = mask_ $ alloca $ \pTable -> do
     _ -> pure Nothing
 
 -- | Look up a pointer's TEST-ONLY entry hook, when armed. A single
--- locked acquire plus a borrow release — safe on any pointer value.
+-- locked acquire plus a borrow release - safe on any pointer value.
 lookupEnterHook :: StablePtr AsyncCtx -> IO (Maybe (IO ()))
 lookupEnterHook sp = mask_ $ alloca $ \pHook -> do
   found <- c_ctxHookAcquire (ctxKey sp) pHook
@@ -755,8 +755,8 @@ lookupEnterHook sp = mask_ $ alloca $ \pHook -> do
 
 -- | Masked entry step for 'withCtx': null check, test hook,
 -- externally reachable admission, then the dereference.
--- Admission consults the registry — reachable from the bare
--- pointer bits — BEFORE any dereference, and the context
+-- Admission consults the registry - reachable from the bare
+-- pointer bits - BEFORE any dereference, and the context
 -- dereference runs UNDER the lookup borrow the admission took:
 -- the borrow is released only after the pointer is read, so a
 -- concurrent close cannot free the pointer between the check and
@@ -812,7 +812,7 @@ encodeJobHandle salt (JobId n) =
     key = fromIntegral salt `shiftL` 32 .|. fromIntegral n
 
 -- | Decode an opaque handle token. NULL decodes to 'Nothing';
--- every other value decodes totally — membership in the caller's
+-- every other value decodes totally - membership in the caller's
 -- live set, checked by 'resolveJobHandle', is what admits or
 -- refuses it. Decoding a foreign value (another context's live
 -- key, a bogus integer) is pure and safe; it simply fails the
@@ -828,7 +828,7 @@ decodeJobHandle h
 -- key lookup: decode plus a membership check against the caller's
 -- own live set. No caller-supplied pointer is ever dereferenced,
 -- so a handle retired concurrently resolves stale instead of
--- dangling. A pure read — there is no state to corrupt, hence no
+-- dangling. A pure read - there is no state to corrupt, hence no
 -- masking.
 resolveJobHandle :: AsyncCtx -> StablePtr JobHandle -> IO (Maybe JobId)
 resolveJobHandle ctx h = case decodeJobHandle h of
@@ -838,8 +838,8 @@ resolveJobHandle ctx h = case decodeJobHandle h of
     pure (if castStablePtrToPtr h `Set.member` live then Just jid else Nothing)
 
 -- | Resolve a live job handle to its job id. Stale (retired or
--- foreign) tokens refuse without dereferencing. The continuation —
--- and with it the job-lease acquisition — runs strictly after
+-- foreign) tokens refuse without dereferencing. The continuation -
+-- and with it the job-lease acquisition - runs strictly after
 -- resolution returns, so the lock-free registry path never nests a
 -- job operation.
 withLiveJob
@@ -863,7 +863,7 @@ freeJobHandle ctx h = mask_ $
 
 -- | Admit a job's native handle (submission success path only).
 -- The salt is the table's exact minted salt (nonzero, distinct
--- per table, stable for the table's life — see 'asyncTableSalt');
+-- per table, stable for the table's life - see 'asyncTableSalt');
 -- key derivation is pure and infallible, so allocation cannot
 -- leak, and the masked section holds no interruptible operation.
 -- Job ids are never reused within a table, so an admitted key is
@@ -986,9 +986,9 @@ data AcquireFailure
 -- through 'aaResidue', so a test injects a private owner and never
 -- shares the process instance. Every later standalone open and
 -- close through a record retries the Stores on that record's owner
--- ('retryResidue') — save the value-level close ('asyncCloseCtx'),
+-- ('retryResidue') - save the value-level close ('asyncCloseCtx'),
 -- a NULL-box open, and the config-failure refusals, which return
--- before the retry — so a residue's lock is recovered by the next
+-- before the retry - so a residue's lock is recovered by the next
 -- retrying open or close in the process; until then it stays held.
 data ResidueOwner
   = ProcessResidue
@@ -1056,7 +1056,7 @@ withResidueSlot owner body = do
 -- root allocation and the push run masked, so no kill can strand the
 -- root between them. A second push through one slot (a protocol
 -- slip) reserves afresh; if that cannot grow the cell, the Store
--- keeps its root but stays unreachable — a leaked root and lock —
+-- keeps its root but stays unreachable - a leaked root and lock -
 -- rather than being dropped.
 pushResidue :: ResidueSlot -> Store -> IO ()
 pushResidue (ResidueSlot (PrivateResidue ref) held) st = do
@@ -1429,7 +1429,7 @@ asyncOpenReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
 -- and null the slot. The drain reruns idempotently, so a resumed
 -- close re-cancels before it retires. The dereference runs only
 -- after the winning claim, when no other thread can free the
--- pointer — racing closes never dereference. A racing second
+-- pointer - racing closes never dereference. A racing second
 -- close through the same slot claims nothing and returns without
 -- touching the slot: the owner completes teardown and nulls it,
 -- so the pointer frees exactly once. Close is cancellable at
@@ -1438,8 +1438,8 @@ asyncOpenReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
 -- past the borrower drain leaves the context owned by its slot
 -- in a closing state that admits nothing, and the next close
 -- through the slot resumes teardown where it stopped.
--- After killing a closer, join it — or loop until the slot is
--- null — before retrying: a retry issued while the killed closer
+-- After killing a closer, join it - or loop until the slot is
+-- null - before retrying: a retry issued while the killed closer
 -- still unwinds claims nothing and returns silently with the
 -- slot set. Closing a null slot is a
 -- silent no-op, and closing a retired, borrowed, or
@@ -1492,10 +1492,10 @@ closeCtxSlotWith acq pSlot = do
 
 -- | The close worker: claim the table gate, wait out admitted
 -- borrowers, then run the same drain the export runs after its
--- winning claim — retire this table's detach attachments (its
+-- winning claim - retire this table's detach attachments (its
 -- active joins resolve canceled, durably; sibling contexts on
 -- the same store keep theirs), drain jobs and handles, shut the
--- backend. Only a winning claim drains — a resumed claim wins
+-- backend. Only a winning claim drains - a resumed claim wins
 -- again and drains too; a close that claims nothing is a silent
 -- no-op. The claim and the teardown run under one
 -- mask, so no kill can split the claim from the teardown
@@ -1565,7 +1565,7 @@ transferCtxClose table mSp after = uninterruptibleMask_ $
 -- masked-interruptible: the worker holds 'mask' across it, and
 -- both close callers hold 'mask_', so the restored sections
 -- deliver kills only at blocking waits (the quiescence wait, the
--- Store lock wait, the job lease waits, the backend gate wait) —
+-- Store lock wait, the job lease waits, the backend gate wait) -
 -- never between two non-blocking steps. Nothing here runs under
 -- an uninterruptible mask: only the pointer transfer does.
 closeClaimedCtx :: AsyncAcquisition -> AsyncCtx -> IO ()
@@ -1600,13 +1600,13 @@ drainClaimedCtx acq ctx = do
     drainOne key = do
       let h = castPtrToStablePtr key :: StablePtr JobHandle
       -- Cancel-then-retire per key: the cancel lands first, so the
-      -- retry order stays valid — a kill between the two would leave
+      -- retry order stays valid - a kill between the two would leave
       -- the job canceled but the key live, and the retry re-cancels
       -- (idempotent) before it retires. No interruptible point sits
       -- between the two steps, so under the masked drain the window
       -- never opens; the order is the standing idempotence argument.
-      -- The job id comes from the pure key decode —
-      -- nothing is dereferenced — and the retirement is an
+      -- The job id comes from the pure key decode -
+      -- nothing is dereferenced - and the retirement is an
       -- idempotent delete, so a racing terminal path simply wins
       -- or loses it.
       case decodeJobHandle h of
@@ -1619,13 +1619,13 @@ drainClaimedCtx acq ctx = do
 -- | Publish a prepared commit, then drain its releases through the
 -- backend (every commit-application site routes here, so
 -- releases are impossible to forget). A faulted publish
--- still drains (drain-then-report) — releases free engine
+-- still drains (drain-then-report) - releases free engine
 -- resources that exist independent of the model commit.
 publishCommit :: Env -> BackendEnv OpenSSL4 -> PreparedCommit -> IO (Either ModelFault ())
 publishCommit env be pc = do
   pr <- publish env (pcDelta pc)
   case pr of
-    -- Drain-then-report — a faulted publish still drains
+    -- Drain-then-report - a faulted publish still drains
     -- (same orphan analysis as 'commitAndTryDeliver''s fault arm:
     -- releases free resources that exist independent of the
     -- commit; frees are idempotent takes).
@@ -1749,7 +1749,7 @@ submitJob c sid jfunc input cap ticks pHandleOut = do
       refuse pHandleOut (rvOf (pcCode pc))
     Execute res eff -> case checkedCallWork sid res eff of
       -- Unreachable through the planner (every produced execution
-      -- checks — see the TransitionSpec coherence sweep): an
+      -- checks - see the TransitionSpec coherence sweep): an
       -- incoherent pair is an internal breach, refused loudly with
       -- no submission and no id consumed.
       Left _ -> refuse pHandleOut (rvOf CKR_GENERAL_ERROR)
@@ -1766,7 +1766,7 @@ submitJob c sid jfunc input cap ticks pHandleOut = do
 -- | Start one planned job and transfer its handle to the caller
 -- as a single protected step: the start, the admission, and the
 -- publication run masked, and the test-only hook runs restored
--- between the start and the admission — the interruption window
+-- between the start and the admission - the interruption window
 -- the transfer must survive. Production passes a no-op hook, so
 -- a kill lands only after the handle is published (owned and
 -- drainable); a kill inside the window cancels the fresh
@@ -2074,7 +2074,7 @@ ensureHomeToken store = do
 -- ownership, free the pointer, and null the slot. Idempotent by
 -- construction, like context close. A failed or killed close keeps
 -- the slot and the pointer, and a retry closes for real. Close
--- every context on the box — and join their calls — before
+-- every context on the box - and join their calls - before
 -- closing the box, and never close one slot concurrently from two
 -- threads: only a serialized box lifetime is supported.
 haskokiAsyncStoreClose :: Ptr (StablePtr StoreBox) -> IO ()
@@ -2095,8 +2095,8 @@ transferBoxClose acq box pSlot =
 
 -- | The body of 'haskokiAsyncStoreClose' over injected steps: retry
 -- the record's residue first (every call, a null slot included),
--- then close the Store interruptibly — a kill lands in the lock
--- wait — and transfer the box. The Store close and the box free go
+-- then close the Store interruptibly - a kill lands in the lock
+-- wait - and transfer the box. The Store close and the box free go
 -- through the record. A failed or killed close keeps the slot and
 -- the pointer; only a returned close transfers. Exceptions
 -- propagate; the export swallows them.
@@ -2236,8 +2236,8 @@ haskokiAsyncJoin ctx (CULong pid) (CULong func) hSession (CULong cap)
 -- admission, and the admission plus the publication run masked.
 -- Production passes a no-op hook, so a kill lands only after the
 -- handle is published (owned and drainable); a kill inside the
--- window cancels through the detach wrapper — the committed
--- attachment resolves canceled, durably — and nulls the
+-- window cancels through the detach wrapper - the committed
+-- attachment resolves canceled, durably - and nulls the
 -- out-pointer instead, so no unreachable live job ever strands.
 joinTransfer
   :: IO () -> AsyncCtx -> JobId -> Ptr (StablePtr JobHandle)
@@ -2261,7 +2261,7 @@ joinTransfer hook c jid pHandleOut = mask $ \restore ->
 -- kill waits out the pure commit boundary instead of landing
 -- between the commit and the handoff's cleanup), and the
 -- committed 'JoinOk' crosses to the handoff's cleanup ownership
--- while still masked — the first unmasking past the commit runs
+-- while still masked - the first unmasking past the commit runs
 -- under 'joinTransfer' (whose cleanup cancels through the detach
 -- wrapper and nulls the out-pointer) rather than stranding a
 -- committed attachment with no handle. Blocking points inside

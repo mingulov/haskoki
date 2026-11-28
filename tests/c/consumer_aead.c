@@ -1,4 +1,4 @@
-/* tests/c/consumer_aead.c — AEAD application journey on the C surface.
+/* tests/c/consumer_aead.c - AEAD application journey on the C surface.
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives AES-GCM through the pinned 3.2

@@ -62,7 +62,7 @@ import Haskoki.Runtime.Async.Table
 
 -- | A job's detach-relevant state, copied out of the table. Ready
 -- snapshots carry the held bytes (for pointer-free result records);
--- verdict and error holdings report their tag instead — detach
+-- verdict and error holdings report their tag instead - detach
 -- prepares result records for bytes only.
 data JobSnapState
   = SnapPending !Int
@@ -140,7 +140,7 @@ toSnapshot job = JobSnapshot
       JobRunning -> SnapRunning
       JobReady (GotBytes bs) -> SnapReady bs
       -- A unit holding snapshots as empty-ready (rejoin
-      -- seeds empty bytes — identical to the pre-change
+      -- seeds empty bytes - identical to the pre-change
       -- held-empty-bytes behavior).
       JobReady GotUnit -> SnapReady BS.empty
       JobReady (GotValid _) -> SnapHeld "verdict"
@@ -173,8 +173,8 @@ data DetachLease = DetachLease
 -- otherwise the caller holds the lease until commit or abort.
 --
 -- Masking contract: the FULL take-to-handoff path runs
--- masked. The wait for a contested lock stays killable — a blocking
--- 'takeMVar' is interruptible even under 'mask_' — but a take that
+-- masked. The wait for a contested lock stays killable - a blocking
+-- 'takeMVar' is interruptible even under 'mask_' - but a take that
 -- succeeds never re-enters an unmasked state before the lease is
 -- handed off, so no async exception can strand the lock between the
 -- take and the handoff ("raises implies holds nothing": an exception
@@ -210,13 +210,13 @@ leaseSnapshot :: DetachLease -> JobSnapshot
 leaseSnapshot = dlSnapshot
 
 -- | Revoke the leased job: remove it from the table (no admitted
--- poll\/complete\/cancel can reach it afterwards — late callers
+-- poll\/complete\/cancel can reach it afterwards - late callers
 -- observe unknown) and release the lease. One-shot: the lease is
 -- spent.
 --
 -- Masking contract: the revoke-then-release pair is
 -- uninterruptible, so a kill can neither orphan the lock on a
--- revoked job nor surface between the two steps — an exception
+-- revoked job nor surface between the two steps - an exception
 -- escaping 'commitDetachRevoke' still leaves a clean state
 -- (revoked AND released).
 commitDetachRevoke :: DetachLease -> IO ()

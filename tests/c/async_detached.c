@@ -1,4 +1,4 @@
-/* tests/c/async_detached.c — detach/rejoin C proof (guard page).
+/* tests/c/async_detached.c - detach/rejoin C proof (guard page).
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives the detach lifecycle across the

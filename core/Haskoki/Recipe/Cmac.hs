@@ -1,6 +1,6 @@
 {- | CMAC recipe: the ninth shape-group recipe.
 
-Four header mechanisms share the MAC parameter shape — plain
+Four header mechanisms share the MAC parameter shape - plain
 rows take empty parameters (@no-params\/1@), GENERAL rows take the
 8-byte tag length (@mac-general\/1@, the HMAC convention,
 reused verbatim). The cipher binds by key length (AES-128\/192\/256
@@ -22,7 +22,7 @@ Consumers:
   truncation; RecipeCmacSpec pins the mapping against this table;
 * the driver executes the SP 800-38B composition over the backend
   ECB route (real AES\/3DES on the real backend, test
-  constructions on synthetic) — pinned by RoutingE2ESpec KATs and
+  constructions on synthetic) - pinned by RoutingE2ESpec KATs and
   SyntheticSpec constructions.
 -}
 {-# LANGUAGE OverloadedStrings #-}

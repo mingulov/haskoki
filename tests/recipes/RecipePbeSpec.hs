@@ -9,7 +9,7 @@ codec identity, the parameter matrix (iteration bounds, material
 ceilings), and the parity helper.
 
 Reference vectors (password = @TestPassword123!@, salt =
-@deadbeefcafebabe@, iterations = 1024; the PKCS#12 §6.38
+@deadbeefcafebabe@, iterations = 1024; the PKCS#12 section 6.38
 construction with raw password bytes; triple-checked: a Python
 implementation of the section prose agrees byte-exact with the
 pinned provider @PKCS12KDF@, and the unicode-password variant

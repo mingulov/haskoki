@@ -1,4 +1,4 @@
-/* tests/c/consumer_derive_atomic.c — a multi-output derivation that
+/* tests/c/consumer_derive_atomic.c - a multi-output derivation that
  * mixes valid and invalid destinations publishes nothing (public
  * C_DeriveKey, SQLite token store).
  *

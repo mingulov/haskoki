@@ -132,10 +132,10 @@ data StartDeny
 -- allocation ('FxDigestInit') and verdict-producing verification
 -- ('FxVerify', 'FxMessageVerify') never can. Recovery effects
 -- hold by their natural bytes shape (a driver that cannot run
--- them refuses loudly at drive time — defense in depth,
+-- them refuses loudly at drive time - defense in depth,
 -- unchanged). @startJobChecked@ refuses unholdable work at submit.
 effectHoldable :: CryptoEffect -> Bool
--- Exhaustive, not fail-open — every constructor has an
+-- Exhaustive, not fail-open - every constructor has an
 -- explicit arm (no wildcard). A new effect fails validation via
 -- -Werror=incomplete-patterns, forcing an explicit
 -- holdability verdict here; the holdability battery pins every

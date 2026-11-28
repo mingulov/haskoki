@@ -26,7 +26,7 @@ implemented here):
 
 * R2 alloc\/register: the native handle is allocator-owned until
   registered. Alloc-to-register runs masked; an interruption after
-  alloc frees the handle — never registered-or-leaked.
+  alloc frees the handle - never registered-or-leaked.
 * R3 take\/consume: the masked take hands the handle to the
   consuming helper, which transfers destruction to C exactly at
   call entry; pre-entry failure frees, post-entry cleanup owns
@@ -39,7 +39,7 @@ implemented here):
   material), which cannot dangle.
 * Environment lifetime gate: every supported method holds the
   exclusive @osslGate@ across its work, and 'closeBackend' takes the
-  same gate — so close waits for in-flight native borrowers and
+  same gate - so close waits for in-flight native borrowers and
   post-close stateful work answers 'BackendInvalidState' instead of
   touching freed state. Lock order is environment-then-registry;
   composite entries split into unleased private workers (one lease
@@ -142,7 +142,7 @@ openBackendGated gate propq =
 #endif
 
 -- | Open with a pluggable env allocator + provider loader.
--- Ownership: the raw env is bracketed until adoption — provider
+-- Ownership: the raw env is bracketed until adoption - provider
 -- loads + version run interruptibly (slow work stays killable)
 -- with any throw freeing the unadopted env; the ForeignPtr
 -- adoption itself is atomic under mask; post-adoption
@@ -212,8 +212,8 @@ instance CryptoBackend OpenSSL4 where
   -- Lifetime gate, closer half: the exclusive take waits out
   -- in-flight borrowers; the drain then runs uninterruptibly (the
   -- frees are safe foreign calls, still killable under a plain
-  -- mask) so a kill can only land in the gate wait — where it
-  -- aborts the wait with the gate untouched — never mid-drain.
+  -- mask) so a kill can only land in the gate wait - where it
+  -- aborts the wait with the gate untouched - never mid-drain.
   -- Concurrent and repeat closes serialize into the single drain.
   closeBackend (OSSL4Backend env) = withEnvGate env $ uninterruptibleMask_ $
     modifyMVar (osslClosed env) $ \wasClosed ->
@@ -245,7 +245,7 @@ instance CryptoBackend OpenSSL4 where
     case digestFetchName alg of
       Nothing -> pure (EngineFail (BackendUnsupported "digestInit"
         ("XOF needs an explicit output length: " ++ show alg)))
-      -- Ownership rule R2: alloc-to-register is one masked transfer — an
+      -- Ownership rule R2: alloc-to-register is one masked transfer - an
       -- interruption after alloc frees the handle instead of
       -- leaking it, and no kill can land between the two steps.
       Just mdname -> mask_ $ do
@@ -263,7 +263,7 @@ instance CryptoBackend OpenSSL4 where
   digestUpdate (OSSL4Backend env) rid msg =
     -- Lifetime gate first (environment-then-registry lock order),
     -- then ownership rule R4: the handle is borrowed UNDER the
-    -- registry lock — a concurrent take (final\/release\/close)
+    -- registry lock - a concurrent take (final\/release\/close)
     -- waits for this use, and the raw pointer never escapes
     -- unguarded. The borrow continuation is backend-internal (the
     -- FFI use itself), never a caller-supplied callback.
@@ -1008,7 +1008,7 @@ instance CryptoBackend OpenSSL4 where
         "OpenSSL4 key resources have no restore path in the engine set")
       (Nothing, Nothing) -> ResourceUnsaveable (UnsaveableGone rid)
   releaseResource (OSSL4Backend env) rid = withClosedOk env $ mask_ $ do
-    -- Ownership rule R3: take-to-free is one masked transfer — no kill can
+    -- Ownership rule R3: take-to-free is one masked transfer - no kill can
     -- strand a taken-but-unfreed handle.
     mh <- takeRegistry (osslDigests env) rid
     mapM_ (\h -> withForeignPtr (osslEnv env) $ \_ -> Raw.digestFree h) mh
@@ -1143,7 +1143,7 @@ ossl4StaticCapsBuild () = forceCaps BackendCaps
 
 -- | The ECDSA curve set: the NIST prime curves.
 -- | The ECDSA curve set: every covered curve (deliberately
--- maximal — weak sub-224-bit and binary rows ride for oracle
+-- maximal - weak sub-224-bit and binary rows ride for oracle
 -- coverage, never as a deployment recommendation).
 t16EcdsaCurves :: [String]
 t16EcdsaCurves = coveredCurveNames
@@ -1621,7 +1621,7 @@ kemSupported (OSSL4Backend env) spec
   | otherwise = Just ("kem not in probed set: " ++ show spec)
 
 -- | Provider fetch names per ML-KEM set. Total over the
--- served sets ('Nothing' is uninhabited — the type admits
+-- served sets ('Nothing' is uninhabited - the type admits
 -- exactly the three FIPS 203 sets).
 mlkemNativeAlg :: PqcKemAlg -> Maybe String
 mlkemNativeAlg alg = case alg of
@@ -1654,7 +1654,7 @@ dsaNativeDigest (Just alg) = (, False) <$> digestFetchName alg
 -- the prehash flag. Raw inputs map by length onto the provider's
 -- X9.31 hash-id set (20\/32\/48\/64 bytes); digested inputs admit
 -- the same four digests only (the provider has no X9.31 id for
--- SHA-224, the SHA-512\/t rows, SHA-3, or the XOFs — proven by
+-- SHA-224, the SHA-512\/t rows, SHA-3, or the XOFs - proven by
 -- probe). 'Nothing' means unservable.
 x931NativeDigest :: Maybe DigestAlg -> ByteString -> Maybe (String, Bool)
 x931NativeDigest (Just alg) _
@@ -1693,7 +1693,7 @@ eddsaFetchName name = case BC8.unpack name of
 
 -- | Native level selection for one ML-DSA spec: the provider fetch
 -- name, pure/context mode only. 'Nothing' means unservable
--- (external-mu mode or a non-ML-DSA level — SLH-DSA rows are
+-- (external-mu mode or a non-ML-DSA level - SLH-DSA rows are
 -- never ML-DSA specs).
 mldsaNativeAlg :: PqcSigAlg -> Bool -> Maybe String
 mldsaNativeAlg alg mu
@@ -1714,7 +1714,7 @@ mldsaContext ctx
 
 -- | Native set selection for one SLH-DSA spec: the provider fetch
 -- name, pure/context mode only. 'Nothing' means unservable (a
--- non-SLH-DSA set — ML-DSA levels are never SLH-DSA specs).
+-- non-SLH-DSA set - ML-DSA levels are never SLH-DSA specs).
 slhdsaNativeAlg :: PqcSigAlg -> Maybe String
 slhdsaNativeAlg alg = case alg of
   SLH_DSA_SHA2_128s -> Just "SLH-DSA-SHA2-128s"
@@ -1908,12 +1908,12 @@ symLenOk alg n
 
 -- | The exclusive environment lifetime gate, raw half: runs the
 -- action holding @osslGate@, released on every exit (a kill while
--- blocked in the take aborts the wait with the gate untouched —
+-- blocked in the take aborts the wait with the gate untouched -
 -- 'takeMVar' stays interruptible under 'bracket_'s mask). Callers
 -- must never nest takes (composites split into unleased workers
 -- below) and must acquire the gate before any registry 'MVar'
 -- (environment-then-registry lock order). No caller-supplied
--- callback ever runs under the gate — only backend-internal
+-- callback ever runs under the gate - only backend-internal
 -- native calls and registry transfers.
 withEnvGate :: OSSL4Env -> IO a -> IO a
 withEnvGate env = bracket_ (takeMVar (osslGate env)) (putMVar (osslGate env) ())
@@ -2374,7 +2374,7 @@ allocResource env h = do
 -- | Borrow a registry entry UNDER the lock: the use runs inside
 -- 'withMVar', so a concurrent take (final\/release\/close) waits
 -- for permitted in-flight use and the value never escapes
--- unguarded (rule R4 — the borrowing half of the either\/or, chosen
+-- unguarded (rule R4 - the borrowing half of the either\/or, chosen
 -- over explicit external serialization). Exception-safe: a throw
 -- or kill inside the use restores the lock with the entry intact
 -- (borrows never consume; takes own their transfer).
@@ -2383,7 +2383,7 @@ withBorrowedRegistry mv n k = withMVar mv (k . Map.lookup n)
 
 -- | Snapshot lookup, restricted to IMMUTABLE registry values (key
 -- material): the copy cannot dangle, so no lock is held across the
--- use (rule R4). Never use for native handles — those borrow via
+-- use (rule R4). Never use for native handles - those borrow via
 -- 'withBorrowedRegistry'.
 lookupRegistry :: MVar (Map Word32 v) -> Word32 -> IO (Maybe v)
 lookupRegistry mv n = Map.lookup n <$> readMVar mv

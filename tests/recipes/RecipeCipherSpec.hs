@@ -1,7 +1,7 @@
 {- | block-cipher-shape recipe tests.
 
 The CBC/ECB group: 50 header mechanisms sharing one parameter shape
-over eleven algorithm families — CBC takes the IV as mechanism
+over eleven algorithm families - CBC takes the IV as mechanism
 parameters (one block: 16 bytes for AES/ARIA/CAMELLIA, 8 for
 Triple-DES), ECB takes empty parameters, @CKM_AES_CTR@ and
 @CKM_CAMELLIA_CTR@ take the canonical counter image,

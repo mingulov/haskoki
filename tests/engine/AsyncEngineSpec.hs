@@ -455,7 +455,7 @@ caseHmacSign = withBackend $ \be -> do
   pure ()
 
 -- | A real digest reservation re-paired with a foreign effect refuses
--- at submit — before the engine runner could fire. The coherent
+-- at submit - before the engine runner could fire. The coherent
 -- control drives exactly once first (the counter works), the
 -- refusals add no runs and consume no ids, and a second coherent
 -- submit lands on the next id.
@@ -741,7 +741,7 @@ caseFfiCancel envLock = withACtx envLock $ \ctx -> do
   assertEqual "double cancel stale" rvBad rvCancel2
 
 -- | Two threads cancel the same pending job through the export
--- boundary. Exactly one wins with OK; the loser is typed — stale
+-- boundary. Exactly one wins with OK; the loser is typed - stale
 -- when it resolves after retirement, the terminal cancel code when
 -- it resolves first and meets the already-canceled job. The
 -- handle retires once however the race interleaves, and nothing
@@ -775,8 +775,8 @@ caseFfiCancelRace envLock = withACtx envLock $ \ctx -> do
   assertZero "live_handles" "handle retired once" nLive
 
 -- | Two threads complete the same ready job into disjoint canary
--- structs. Delivery happens exactly once — one struct lands KAT
--- bytes, the other is untouched — and both return codes are typed
+-- structs. Delivery happens exactly once - one struct lands KAT
+-- bytes, the other is untouched - and both return codes are typed
 -- (a second OK reports an already-delivered job and writes
 -- nothing). The handle retires once.
 caseFfiCompleteRace :: MVar () -> IO ()
@@ -1782,7 +1782,7 @@ caseAsyncCleanupSurface envLock = do
 -- ---------------------------------------------------------------------------
 
 -- | Two contexts on one store through the exports: A starts and
--- detaches, B joins, A closes mid-test — and B's attachment,
+-- detaches, B joins, A closes mid-test - and B's attachment,
 -- live handle, reverse entry, and KAT delivery all survive. The
 -- closing table retires only its own attachments.
 caseFfiCloseOneKeepsOther :: MVar () -> IO ()
@@ -1947,7 +1947,7 @@ caseFfiJoinRace envLock =
 -- | CloseSession retires the session's find cursor: after FindInit
 -- the session id keys siFind, and after close it no longer does.
 -- A fresh session id could never collide anyway (ids only
--- increase), so only this map lookup proves the retirement — the
+-- increase), so only this map lookup proves the retirement - the
 -- consumer's fresh-session leg merely shows a new id starts
 -- cursorless.
 caseCloseRetiresFindCursor :: MVar () -> IO ()

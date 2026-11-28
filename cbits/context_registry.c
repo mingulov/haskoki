@@ -1,4 +1,4 @@
-/* cbits/context_registry.c — C-owned async-context registry.
+/* cbits/context_registry.c - C-owned async-context registry.
  *
  * Owns the process-wide map from context-pointer bits to the
  * admission entry behind Haskoki.FFI.Async: live owned entries,
@@ -15,7 +15,7 @@
  * clear only through an explicit clear or through retire, in the
  * same locked step as the tombstone). A hook set on a
  * never-registered key parks in a hook-only slot that reads as
- * absent for admission while still firing the hook — the exact
+ * absent for admission while still firing the hook - the exact
  * prior two-map behavior.
  *
  * Roots are Haskell StablePtr values with borrower-safe

@@ -1,4 +1,4 @@
-/* cbits/rts_bootstrap.c — GHC RTS bootstrap adapter.
+/* cbits/rts_bootstrap.c - GHC RTS bootstrap adapter.
  *
  * Owns exactly two things:
  *   1. the process-lifetime hs_init policy: the RTS is started at most
@@ -8,7 +8,7 @@
  *      pins one capability and ignores GHCRTS
  *      (see haskoki_rts_ensure); and
  *   2. the boot-PID record used to refuse fork children before they can
- *      enter inherited Haskell state (03 §6: post-init fork without
+ *      enter inherited Haskell state (03 section 6: post-init fork without
  *      exec is unsupported).
  *
  * C_Finalize ends a provider interval, NEVER the runtime: this file (and
@@ -36,7 +36,7 @@
 #include <stdint.h>
 #endif
 
-/* Poison: finalization must not stop the RTS (03 §1, §5). Any use of the
+/* Poison: finalization must not stop the RTS (03 section 1, section 5). Any use of the
  * identifier below fails compilation. The token is split so the static
  * symbol check keeps matching only real references. */
 #define hs_exit DO_NOT_STOP_THE_RTS__C_Finalize_ENDS_THE_INTERVAL_ONLY
@@ -50,7 +50,7 @@ static atomic_int g_boot_pid = ATOMIC_VAR_INIT(0);
 static atomic_int g_rts_ready = ATOMIC_VAR_INIT(0);
 
 /* Library-owned RTS argv: the host command line is never parsed or
- * rewritten (03 §5). No custom RTS flags: one capability is already
+ * rewritten (03 section 5). No custom RTS flags: one capability is already
  * the default, and the options below keep it there. */
 static int g_rts_argc = 1;
 static char *g_rts_argv[] = { (char *)"libhaskoki", NULL };

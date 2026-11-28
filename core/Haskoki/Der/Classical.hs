@@ -88,7 +88,7 @@ import Haskoki.Der.Primitives
 -- secp160r1/r2/k1 (21 against 20) and secp224k1 (29 against 28),
 -- and the narrower-order sect409k1 (51 against 52). Coordinate
 -- width sizes field elements (points, ECDH secrets); order width
--- sizes scalars and raw signatures (SEC1 §2.3.6, PKCS#11 §6.3.1
+-- sizes scalars and raw signatures (SEC1 section 2.3.6, PKCS#11 section 6.3.1
 -- nLen). Order widths are provider-witnessed: the sign-width
 -- battery emits them against the pinned libcrypto.
 curveTable :: [(ByteString, ByteString, Int, Int)]
@@ -107,7 +107,7 @@ curveTable =
   , ("secp160r1", BS.pack [0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x08], 20, 21)
   , ("secp160r2", BS.pack [0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x1E], 20, 21)
   , ("secp160k1", BS.pack [0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x09], 20, 21)
-  -- Brainpool prime curves (RFC 5639; the P224r1 tail byte is 0x05 —
+  -- Brainpool prime curves (RFC 5639; the P224r1 tail byte is 0x05 -
   -- 0x0C would be the twisted variant, which is NOT covered).
   , ("brainpoolP224r1", BS.pack [0x06, 0x09, 0x2B, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x05], 28, 28)
   , ("brainpoolP256r1", BS.pack [0x06, 0x09, 0x2B, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01, 0x07], 32, 32)
@@ -154,7 +154,7 @@ edwardsCurveNames = [BC8.unpack n | (n, _, _, _) <- edwardsTable]
 montgomeryCurveNames :: [String]
 montgomeryCurveNames = [BC8.unpack n | (n, _, _) <- montgomeryTable]
 
--- | Resolve engine curve names (@"P-256"@, …) or raw DER OIDs to the
+-- | Resolve engine curve names (@"P-256"@, ...) or raw DER OIDs to the
 -- DER OID. Anything else is unsupported ('Nothing'). The OID table
 -- must agree with 'ecParamsToWire' (pinned by KeyImportSpec).
 curveOidOfParams :: ByteString -> Maybe ByteString
@@ -173,7 +173,7 @@ curveCoordLen oid = case find hit curveTable of
     hit (_, o, _, _) = oid == o
 
 -- | Group-order length in bytes for a DER curve OID (scalar and
--- raw-signature width; SEC1 §2.3.6, PKCS#11 §6.3.1 nLen).
+-- raw-signature width; SEC1 section 2.3.6, PKCS#11 section 6.3.1 nLen).
 curveOrderLen :: ByteString -> Maybe Int
 curveOrderLen oid = case find hit curveTable of
   Just (_, _, _, w) -> Just w
@@ -229,7 +229,7 @@ curveNameOfOid oid = case find hit curveTable of
   where
     hit (_, o, _, _) = oid == o
 
--- | Resolve engine Edwards names (@"Ed25519"@, …) or raw DER
+-- | Resolve engine Edwards names (@"Ed25519"@, ...) or raw DER
 -- OIDs to the DER OID (the 'curveOidOfParams' precedent).
 edwardsOidOfParams :: ByteString -> Maybe ByteString
 edwardsOidOfParams bs = case find hit edwardsTable of
@@ -255,7 +255,7 @@ edwardsWidthsOfParams oid = case find hit edwardsTable of
   where
     hit (_, o, _, _) = oid == o
 
--- | Resolve engine Montgomery names (@"X25519"@, …) or raw DER
+-- | Resolve engine Montgomery names (@"X25519"@, ...) or raw DER
 -- OIDs to the DER OID (the 'curveOidOfParams' precedent).
 montgomeryOidOfParams :: ByteString -> Maybe ByteString
 montgomeryOidOfParams bs = case find hit montgomeryTable of
@@ -323,7 +323,7 @@ unwrapEcPoint coordLen bs = case BS.uncons bs of
 -- | Unwrap a @CKA_EC_POINT@ value for a @CKK_EC_EDWARDS@ key
 -- against the expected seed width. Raw RFC 8032 bytes
 -- (width-exact) pass through; a DER OCTET STRING wrapper
--- unwraps (some providers emit it). The length decides —
+-- unwraps (some providers emit it). The length decides -
 -- unambiguous, since a wrapped point is always longer than the
 -- seed width.
 unwrapEdwardsPoint :: Int -> ByteString -> Maybe ByteString
@@ -336,7 +336,7 @@ unwrapEdwardsPoint seedW bs
 -- | Unwrap a @CKA_EC_POINT@ value for a @CKK_EC_MONTGOMERY@ key
 -- against the expected coordinate width. Raw RFC 7748 bytes
 -- (width-exact) pass through; a DER OCTET STRING wrapper
--- unwraps (the Edwards precedent). The length decides —
+-- unwraps (the Edwards precedent). The length decides -
 -- unambiguous, since a wrapped point is always longer than the
 -- coordinate width.
 unwrapMontgomeryPoint :: Int -> ByteString -> Maybe ByteString
@@ -457,7 +457,7 @@ dhParamsDer :: ByteString -> ByteString -> ByteString
 dhParamsDer p g = derSeq [derInteger p, derInteger g]
 
 -- | DER X9.42 DH domain parameters: the SEQUENCE of p, g, q
--- INTEGERs (no cofactor/validation fields — the pinned decoder
+-- INTEGERs (no cofactor/validation fields - the pinned decoder
 -- accepts the 3-field form, proven by probe).
 dhParamsDerQ :: ByteString -> ByteString -> ByteString -> ByteString
 dhParamsDerQ p g q = derSeq [derInteger p, derInteger g, derInteger q]
@@ -496,7 +496,7 @@ eddsaPrivateDer oid seed =
   derSeq [derSmallInt 0, derSeq [oid], derOctet (derOctet seed)]
 
 -- | SPKI for an Edwards public key from the DER curve OID and the
--- raw point (the algorithm identifier is the bare OID — Edwards
+-- raw point (the algorithm identifier is the bare OID - Edwards
 -- SPKIs carry no parameters).
 eddsaPublicDer :: ByteString -> ByteString -> ByteString
 eddsaPublicDer oid point =
@@ -504,13 +504,13 @@ eddsaPublicDer oid point =
 
 -- | PKCS#8 for a Montgomery private key from the DER curve OID and
 -- the scalar (RFC 8410 @OneAsymmetricKey@: the inner OCTET STRING
--- carries the scalar directly — the Edwards shape).
+-- carries the scalar directly - the Edwards shape).
 montgomeryPrivateDer :: ByteString -> ByteString -> ByteString
 montgomeryPrivateDer oid scalar =
   derSeq [derSmallInt 0, derSeq [oid], derOctet (derOctet scalar)]
 
 -- | SPKI for a Montgomery public key from the DER curve OID and
--- the raw u-coordinate (the algorithm identifier is the bare OID —
+-- the raw u-coordinate (the algorithm identifier is the bare OID -
 -- Montgomery SPKIs carry no parameters).
 montgomeryPublicDer :: ByteString -> ByteString -> ByteString
 montgomeryPublicDer oid point =
@@ -598,7 +598,7 @@ ecSpkiFields der = do
 -- the SEC1 @ECPrivateKey@ carries @[1] publicKey@ (tag @0xA1@).
 -- Import halves built by 'ecPrivateDer' (scalar-only) do not;
 -- keygen halves ride raw SEC1 ('ecSec1HasPub'), not this
--- framing. Structural parse only — never curve math. 'False'
+-- framing. Structural parse only - never curve math. 'False'
 -- on any framing mismatch (garbage, truncation, non-EC
 -- PKCS#8).
 ecPkcs8HasPub :: ByteString -> Bool
@@ -615,7 +615,7 @@ ecPkcs8HasPub der = isJust $ do
 -- anywhere after. The keygen finisher stores this shape (the
 -- live P-256 @CKA_VALUE@ is 121 bytes of it); scalar-only
 -- SEC1 (version + scalar, no @[1]@) refuses. Structural
--- parse only — never curve math.
+-- parse only - never curve math.
 ecSec1HasPub :: ByteString -> Bool
 ecSec1HasPub der = isJust $ do
   parts <- whole 0x30 der >>= seqTop
@@ -833,7 +833,7 @@ montgomerySpkiFields der = do
 -- SEQ of [version INTEGER 0, algId, OCTET STRING] where the
 -- algorithm identifier is the bare OID (a served
 -- 'montgomeryTable' row) and the octet string wraps the
--- width-exact scalar (RFC 8410 nested OCTET STRING — the Edwards
+-- width-exact scalar (RFC 8410 nested OCTET STRING - the Edwards
 -- shape). 'Nothing' on any framing, tag, version, OID, or width
 -- mismatch.
 montgomeryPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString)

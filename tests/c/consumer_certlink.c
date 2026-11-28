@@ -1,4 +1,4 @@
-/* tests/c/consumer_certlink.c — metadata and CKA_ID linkage of a fixture
+/* tests/c/consumer_certlink.c - metadata and CKA_ID linkage of a fixture
  * certificate to a separately generated key.
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built

@@ -86,7 +86,7 @@ import Haskoki.Types (JobId (..), ReturnCode (..), redactShown)
 -- Events
 -- ---------------------------------------------------------------------------
 
--- | The §7 identity prefix shared by every line of a run.
+-- | The section 7 identity prefix shared by every line of a run.
 data TraceIds = TraceIds
   { tiSchema :: !String
   , tiBuild :: !String
@@ -255,11 +255,11 @@ fileSink tc line
 
 -- | Open-append-close without ever waiting on FIFO/pipe capacity
 -- or readers: O_NONBLOCK fails fast on FIFOs with no reader (or
--- full) instead of stalling the caller — the refusal drain runs
+-- full) instead of stalling the caller - the refusal drain runs
 -- synchronously under the initialization lock, so waiting would
 -- hang C_Initialize. Regular files behave as before (short
 -- writes retry to completion); a write that makes no progress,
--- or any write error, fails without waiting — the descriptor is
+-- or any write error, fails without waiting - the descriptor is
 -- non-blocking, so a retry never stalls on a full readerless
 -- FIFO. O_NONBLOCK does not make storage IO non-blocking (a
 -- wedged filesystem can still stall). FIFOs hold a reader across
@@ -379,7 +379,7 @@ tracerAliasesStoreWith isUtf8 tr db0 = case trPath tr of
     -- Surrogate escapes (undecodable filename bytes, as argv and
     -- readdir produce) fail the row closed: the POSIX lookups
     -- below round-trip them to the true bytes while the SQLite
-    -- opener passes its path through Text, which replaces them —
+    -- opener passes its path through Text, which replaces them -
     -- the two sides would compare different files.
     | hasSurrogates raw || hasSurrogates db0 -> pure True
     | otherwise -> do
@@ -440,7 +440,7 @@ tracerAliasesStoreWith isUtf8 tr db0 = case trPath tr of
       pure (any (/= LegClear) [compareLeg (Known lt) lexS, compareLeg fullT fullS, compareLeg idT idS, compareLeg dirT dirS])
 
 -- | Follow a final-component symlink chain (bound 41: 40 links
--- resolve, matching the most permissive kernels — Linux allows
+-- resolve, matching the most permissive kernels - Linux allows
 -- 40 traversals; longer chains and loops fail closed, and the
 -- drain could not open them on any supported kernel): the sink
 -- follows the same links, so the guard must compare the
@@ -655,8 +655,8 @@ spellingDropsWith isUtf8 s
 
 -- | Decode a URI path to the filesystem spelling: literal
 -- characters pass through; consecutive escapes decode as UTF-8
--- (what SQLite opens — decoding per byte would double-encode
--- multibyte characters). Anything else fails closed — including
+-- (what SQLite opens - decoding per byte would double-encode
+-- multibyte characters). Anything else fails closed - including
 -- any NUL byte, which SQLite truncates at while pure string
 -- processing would keep (a later dot-dot could then point the
 -- guard away from the opened file).
@@ -732,7 +732,7 @@ noteTraceDropped tr = atomically $ do
 -- (close paths must unwind); only the concrete 'AsyncException'
 -- type is rethrown. 'Timeout' is a 'SomeAsyncException' child but
 -- not an 'AsyncException' ('System.Timeout'), so it returns
--- 'Left' like a sync failure — a deadline around the tried
+-- 'Left' like a sync failure - a deadline around the tried
 -- action still converts to a sink failure instead of unwinding;
 -- enforce it outside the handler.
 trySync :: IO a -> IO (Either SomeException a)
@@ -745,7 +745,7 @@ trySync act = do
       Nothing -> pure (Left ex)
 
 -- | Emit an event: render, enqueue within the bound (else count a
--- drop). ALWAYS returns the input CKR unchanged — trace failure
+-- drop). ALWAYS returns the input CKR unchanged - trace failure
 -- (queue or sink) never changes an already computed PKCS#11 result.
 emitTrace :: Tracer -> TraceEvent -> Word32 -> IO Word32
 emitTrace tr ev ckr = do
@@ -839,7 +839,7 @@ causeEvent mode job (CryptoCause fid err) = TraceEvent
   }
 
 -- | The typed constructor with its diagnostic fields. Whys are
--- backend-authored labels (ops, counts, curve names) — never
+-- backend-authored labels (ops, counts, curve names) - never
 -- caller echoes or key material (audited at introduction; a new
 -- producer echoing caller input must sanitize here).
 causeReason :: CryptoError -> String

@@ -83,8 +83,8 @@ import Haskoki.Types
 -- caller is an AES-CBC wrap/unwrap path, so the key must be an AES
 -- secret key; anything else (EC/RSA halves, generic secrets) is a
 -- key-type refusal, never a silent coercion of foreign material.
--- Check order is usage, allowed list, then class\/type — unlike
--- operation init (type, class, allowed list, usage) — so an
+-- Check order is usage, allowed list, then class\/type - unlike
+-- operation init (type, class, allowed list, usage) - so an
 -- unlisted mechanism on a wrong-type key reports
 -- @CKR_KEY_FUNCTION_NOT_PERMITTED@ here. The RSA and EC-composition
 -- helpers share this order.
@@ -114,7 +114,7 @@ withWrappingKey model st usage label dMech h = case resolveHandle model h of
           "wrapping key lacks material")
 
 -- | Modulus byte width of an RSA wrapping key: the stored DER
--- parses first (authoritative — the same parser that stamps
+-- parses first (authoritative - the same parser that stamps
 -- keygen components), the stamped @CKA_MODULUS@ second. The DER
 -- integers parse minimal, and a real modulus always sets its top
 -- bit, so the parsed length is the modulus width.
@@ -170,7 +170,7 @@ withRsaWrappingKey model st usage label dMech wantClass h =
 -- | Resolve an ECDH-composition wrapping key: the handle resolves
 -- to a visible key carrying the usage mark, listing the wrap
 -- mechanism in its allowed mechanisms, whose class matches
--- the direction (wrap takes the recipient PUBLIC key — the
+-- the direction (wrap takes the recipient PUBLIC key - the
 -- agreement runs against an ephemeral transport pair; unwrap
 -- takes the PRIVATE key) and whose key type the composition row
 -- admits (plain: EC or Montgomery; cofactor: EC; X:

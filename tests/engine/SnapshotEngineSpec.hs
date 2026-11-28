@@ -99,7 +99,7 @@ caseNoRidBytes = withSynth "21" $ \env -> do
     Left err -> assertFailure ("snapshot failed: " ++ err) >> undefined
     Right b -> pure b
   -- Structural proof: the context is exactly version + alg + length +
-  -- accumulation — no field where an id could hide.
+  -- accumulation - no field where an id could hide.
   assertEqual "digest context layout"
     (BS.singleton 0x02 <> BS.singleton 0x01 <> u32be 8 <> "abcdefgh") ctx
   assertBool "no BE32 resource id" (not (u32be n `BS.isInfixOf` ctx))

@@ -43,9 +43,9 @@ import Haskoki.Runtime.Detached.Context
 
 -- | One persistent job's attachment: actively bound to a live job,
 -- detached-awaiting-join, or terminally resolved (delivered,
--- canceled, or failed — never rejoinable, never recompleted).
+-- canceled, or failed - never rejoinable, never recompleted).
 -- The public inspection vocabulary is stable: an in-progress join
--- claim projects to 'AvIdle' (no live binding exists yet — the
+-- claim projects to 'AvIdle' (no live binding exists yet - the
 -- job is still detached-awaiting-join).
 data AttachmentView
   = AvActive !JobId
@@ -62,7 +62,7 @@ attView (AttClaim _ _ _ _) = AvIdle
 
 -- | Inspect a persistent job's attachment on the store handle's
 -- shared authority ('Nothing' = never detached or touched through
--- this handle — rejoin resolves those against the durable record
+-- this handle - rejoin resolves those against the durable record
 -- instead). Every context over the handle sees the same answer.
 inspectAttachment :: DetachCtx -> Word64 -> IO (Maybe AttachmentView)
 inspectAttachment dc pid = fmap attView <$> lookupAttachment dc pid
@@ -82,7 +82,7 @@ inspectReverse dc tid jid =
 detachStats :: DetachCtx -> IO (Int, Int, Int)
 detachStats dc = claimCensus (dcClaims dc) (dcToken dc)
 
--- | Record a fresh detach as idle (awaiting join) — only when the
+-- | Record a fresh detach as idle (awaiting join) - only when the
 -- id has no entry yet. The durable insert is visible before this
 -- runs, so a join through any context over the handle may already
 -- have claimed, bound, or resolved the id; that state stands and
@@ -108,7 +108,7 @@ setIdle dc pid = atomically $ do
 -- it back; a granted claim also records its table in this
 -- context's served set (the scope of this context's
 -- retirement). STM touches the authority and this context's
--- table sets only — never Store IO.
+-- table sets only - never Store IO.
 tryClaim
   :: DetachCtx -> Word64 -> AsyncTableId -> SessionId -> Unique
   -> IO (Maybe ClaimPrior)
@@ -131,9 +131,9 @@ tryClaim dc pid tid sid uniq = atomically $ do
       pure (Just prior)
 
 -- | Roll back only our own claim attempt, restoring exactly
--- what it replaced (idle or absent). Anything else in the slot —
+-- what it replaced (idle or absent). Anything else in the slot -
 -- committed, rolled back already (including by a racing
--- retirement), or a retry's later claim — is left untouched, so
+-- retirement), or a retry's later claim - is left untouched, so
 -- rollback is safe on every exit path including nested cleanup.
 rollbackClaim
   :: DetachCtx -> Word64 -> AsyncTableId -> SessionId -> Unique
@@ -153,9 +153,9 @@ rollbackClaim dc pid tid sid uniq prior = atomically $ do
 -- | Commit only our own claim attempt to the live attachment,
 -- recording the forward entry (owned by our table) and the
 -- reverse entry keyed by our table and job identity, in one STM
--- step — unless our table retired while we were away, in which
--- case there is nothing to commit to. Reports 'False' —
--- committing nothing — when the claim is no longer ours or our
+-- step - unless our table retired while we were away, in which
+-- case there is nothing to commit to. Reports 'False' -
+-- committing nothing - when the claim is no longer ours or our
 -- table retired; the transfer retires its fresh job rather than
 -- stranding it, and rolls back (a no-op after a retirement
 -- rollback, by construction).

@@ -1,4 +1,4 @@
-/* tests/c/consumer_policy_metadata.c — direct-load consumer: effective
+/* tests/c/consumer_policy_metadata.c - direct-load consumer: effective
  * session/PIN policy metadata.
  *
  * Standalone C consumer (non-Haskell executable): drives the native

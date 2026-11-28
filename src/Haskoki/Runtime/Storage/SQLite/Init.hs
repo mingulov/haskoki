@@ -36,14 +36,14 @@ import Haskoki.Runtime.Storage.SQLite.Types
 -- | Test seam: when @HASKOKI_OPEN_PAUSE@ is a nonempty value AND
 -- @HASKOKI_OPEN_PAUSE_PATH@ names THIS open's database path
 -- (exact string match) AND this open created the file, write a
--- @paused@ marker and wait for a @go@ file (10ms poll, 3000 polls —
+-- @paused@ marker and wait for a @go@ file (10ms poll, 3000 polls -
 -- about 30s wall-clock when running, longer if the process is
--- suspended — then proceed regardless). The marker write is
+-- suspended - then proceed regardless). The marker write is
 -- best-effort and the value is not checked to be a directory: a
 -- nonexistent directory simply fails the marker write and the open
 -- still waits out the poll budget. Afterwards the seam records
 -- the exact poll count in @<dir>\/polls@ (best-effort, same
--- terms): the count pins the polling structure — any reworking
+-- terms): the count pins the polling structure - any reworking
 -- of the loop (backoff, early give-up, split calls) reports a
 -- different total. Timing probes cover promptness; the count
 -- covers structure.
@@ -54,7 +54,7 @@ import Haskoki.Runtime.Storage.SQLite.Types
 -- create the file.
 -- The path binding keeps unrelated parallel SQLite creators
 -- (contract\/commit tests, inherited-env holder children) from
--- pausing on another test's handshake — only the intended opener
+-- pausing on another test's handshake - only the intended opener
 -- can write its controller's @paused@ file. Justification: the
 -- fresh-init interleaving (sidecar lost between guard acquisition
 -- and SQLite's open) is otherwise timing-only; this pauses
@@ -85,8 +85,8 @@ waitForGoFile goFile maxPolls = waitForPoll (fileExist goFile) maxPolls
 -- Returns whether it fired paired with the polls performed: True
 -- the moment it fires, (False, 0) without probing on a
 -- nonpositive budget, (False, budget) on exhaustion (the caller
--- proceeds regardless). Exported so the handshake polling — not
--- just its timing — is unit-testable (like 'livenessFromProbes'):
+-- proceeds regardless). Exported so the handshake polling - not
+-- just its timing - is unit-testable (like 'livenessFromProbes'):
 -- a seam that checked once and then slept returns a count of one,
 -- which the composition test rejects no matter how the test
 -- thread is scheduled.
@@ -100,7 +100,7 @@ waitForPoll probe maxPolls = go 0
       if done then pure (True, n') else threadDelay 10000 >> if n' >= maxPolls then pure (False, n') else go n'
 
 -- | Configure one connection: foreign keys, bounded busy timeout,
--- rollback journal, durable sync — then verify the durable modes
+-- rollback journal, durable sync - then verify the durable modes
 -- read back as set.
 configure :: S.Database -> IO (Either StoreError ())
 configure db = do
@@ -135,7 +135,7 @@ verifyPragmas db = do
 
 -- | Transactionally initialize a fresh database from the schema.
 -- On failure the partial file is removed (best effort) so a retry
--- sees a fresh path, never a half-schema — but ONLY while the path
+-- sees a fresh path, never a half-schema - but ONLY while the path
 -- still names our guarded inode, so a failed CREATE can never
 -- unlink another owner's database. Never closes the handle (owned
 -- by 'openAndInit').
@@ -165,7 +165,7 @@ initSchema db guardFd path = do
 -- | Best-effort removal of a failed-init database, only while the
 -- path still names our guarded inode. Sound: we hold the exclusive
 -- guard on that inode, and any live owner holds a guard on the
--- live inode — so if the path names ours, no other live owner
+-- live inode - so if the path names ours, no other live owner
 -- uses it. A swapped path is left alone.
 removeIfOurs :: Fd -> FilePath -> IO ()
 removeIfOurs guardFd path = do
@@ -255,7 +255,7 @@ createCredentialsTable =
 -- ('ensureDbGuard') before this runs, and freshness is read from
 -- the guarded fd (never the path: no TOCTOU between the check and
 -- SQLite's open). After opening, the path must still name the
--- guarded inode — otherwise the bytes SQLite would touch are not
+-- guarded inode - otherwise the bytes SQLite would touch are not
 -- the guarded ones and the open aborts. The handle has exactly
 -- one owner: the inner helpers never close it, so no interleaving
 -- can double-close the raw pointer; this function's case analysis

@@ -1,6 +1,6 @@
 {- | Finite-field Diffie-Hellman recipe: the agreement shape-group recipe.
 
-Two header mechanisms share the agreement parameter shape —
+Two header mechanisms share the agreement parameter shape -
 @dh-params\/1@: @kdf:u64be peerLen:u64be peer@. Only the null-KDF
 selector (code 0, @CKD_NULL@ semantics: the raw shared secret at
 the prime's byte width) is served; every other KDF selector names
@@ -114,7 +114,7 @@ dhParamsValid _ params = case decodeDhParams params of
 
 -- | The DH public-key OIDs (DER-encoded): @dhpublicnumber@
 -- (1.2.840.10046.2.1, X9.42 keys) and @dhKeyAgreement@
--- (1.2.840.113549.1.3.1, PKCS#3 keys — what OpenSSL emits).
+-- (1.2.840.113549.1.3.1, PKCS#3 keys - what OpenSSL emits).
 -- The scan gate that keeps EC/RSA/DSA DER from misreading as
 -- DH domain parameters.
 dhOidDers :: [ByteString]

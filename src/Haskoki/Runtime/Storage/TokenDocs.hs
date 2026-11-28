@@ -34,7 +34,7 @@ encodeTokenRecord t = renderJson $ JObject
 
 -- | Canonical auth-state sub-document: the DURABLE half only
 -- (retry counters and lock flags). The transient half (active
--- login, principal, epoch) is never encoded — even a caller that
+-- login, principal, epoch) is never encoded - even a caller that
 -- hands over a logged-in 'TokenAuth' persists counters alone
 -- (and the commit boundary scrubs first, so the bytes cannot
 -- carry a session either way).

@@ -1,4 +1,4 @@
-/* tests/c/consumer_dh_native.c — C1 (G01): native DH peer bytes survive
+/* tests/c/consumer_dh_native.c - C1 (G01): native DH peer bytes survive
  * normalization through public C_DeriveKey.
  *
  * The PKCS#11 parameter form for CKM_DH_PKCS_DERIVE is the bare
@@ -6,7 +6,7 @@
  * whole into its internal (kdf, len, peer) frame; it must never mistake
  * a frame-shaped peer for an already-internal frame (the old intake
  * passed such images through, silently dropping the peer's leading
- * bytes — e.g. deriving peer 2 for a full-width ffdhe2048 value).
+ * bytes - e.g. deriving peer 2 for a full-width ffdhe2048 value).
  *
  * Pins (public surface, no provider internals):
  *   - the report's full-width ffdhe2048 peer (8 zero bytes, BE64(240),
@@ -24,7 +24,7 @@
  *
  * The oracle is a hand-rolled 2048-bit modular exponentiation in this
  * TU (schoolbook multiply, shift-subtract reduction, square-and-
- * multiply) — independent of both the provider and OpenSSL. Every
+ * multiply) - independent of both the provider and OpenSSL. Every
  * setup call, mechanism call, and result (exact rv, hex images) is
  * printed, so a refusal caused by setup cannot masquerade as a passing
  * negative control.
@@ -274,7 +274,7 @@ static int dh_oracle(const CK_BYTE *base, size_t base_len, const CK_BYTE *exp,
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
 
-/* ---- pinned domain: ffdhe2048 (RFC 7919 §A.1), g = 2 ---- */
+/* ---- pinned domain: ffdhe2048 (RFC 7919 section A.1), g = 2 ---- */
 static const CK_BYTE P_FFDHE2048[256] = {
   0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xad, 0xf8, 0x54, 0x58, 0xa2, 0xbb, 0x4a, 0x9a,
   0xaf, 0xdc, 0x56, 0x20, 0x27, 0x3d, 0x3c, 0xf1, 0xd8, 0xb9, 0xc5, 0x83, 0xce, 0x2d, 0x36, 0x95,

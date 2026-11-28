@@ -1,4 +1,4 @@
-/* tests/c/rts_caps_probe.c — RTS bootstrap source probe.
+/* tests/c/rts_caps_probe.c - RTS bootstrap source probe.
  *
  * Compiles cbits/rts_bootstrap.c from source with HSK_OSSL4_TEST_HOOKS
  * (scripts/test-consumers.sh builds this; the shipped module never

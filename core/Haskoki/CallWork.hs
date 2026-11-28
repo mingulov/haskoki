@@ -1,7 +1,7 @@
 {- | Checked call-work construction (pure).
 
-A 'CallWork' is one executable call unit — the submitting session,
-the guarding reservation, and the effect the runner executes —
+A 'CallWork' is one executable call unit - the submitting session,
+the guarding reservation, and the effect the runner executes -
 validated as a triple before anything runs it. 'checkedCallWork'
 is the only checked constructor: it validates step presence,
 step/session identity, the function/slot family, and effect
@@ -224,7 +224,7 @@ callFunctionSlot fid = case fid of
 -- 'Haskoki.Operation.Message', and the decoded-init arm for
 -- digest allocation). Cipher directions pin exactly (encrypt
 -- legs take 'DirEncrypt' only, decrypt legs 'DirDecrypt'
--- only — 'withCipherSlot' guarantees the planner side);
+-- only - 'withCipherSlot' guarantees the planner side);
 -- key-management shapes pair with nothing. Exhaustive over
 -- 'FunctionId' (no wildcard); effect coverage is forced
 -- through 'effectShape'.

@@ -215,7 +215,7 @@ syncParentDir p = bracket (openFd (parentDir p) ReadOnly guardFlags) closeFd fil
 -- a transaction), or a COMMIT failure with an open transaction
 -- attempted a rollback and classified as rolled-back only when
 -- the rollback succeeded, autocommit is restored, and the
--- journal reads absent — or the COMMIT failed with an unknown
+-- journal reads absent - or the COMMIT failed with an unknown
 -- outcome (already-ended transactions go directly to unknown;
 -- the store may already be at the new schema; the operator must
 -- run @store check@ before retrying). The rolled-back
@@ -236,7 +236,7 @@ data MigrateTxnError
 -- discarded, so page effects may remain); a COMMIT failure with
 -- an open transaction attempts a rollback, and classifies as
 -- rolled-back only when the rollback succeeds, autocommit is
--- restored, and the journal reads absent — any other COMMIT
+-- restored, and the journal reads absent - any other COMMIT
 -- outcome is unknown, reported distinctly, never as unchanged.
 -- An exception attempts a rollback, closes and re-throws.
 migrateOwned :: OwnedStoreFile -> SQLiteMigration -> MigrationHooks -> IO (Either MigrateTxnError ())
@@ -275,8 +275,8 @@ migrateOwned owned mig hooks = mask $ \restore -> do
     -- journal: a still-active transaction that rolls back with
     -- autocommit restored and no journal classifies as
     -- rolled-back (an unstatable journal reads absent without
-    -- certifying it). Anything else — including an
-    -- already-ended transaction — is unknown and must not claim
+    -- certifying it). Anything else - including an
+    -- already-ended transaction - is unknown and must not claim
     -- the store was unchanged.
     commitFailed db path err = do
       ended <- getAutoCommit db

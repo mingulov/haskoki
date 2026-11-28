@@ -1367,9 +1367,9 @@ static int phase_msg_recall_nonfinal(void) {
   /* N1: a non-final recall on a staged slot still delivers the
    * staged final output: the staged state, not the caller's end
    * flag, decides terminality. Final short, a NULL query (silent,
-   * length only — queries never publish, so the recall below
+   * length only - queries never publish, so the recall below
    * still sees the staged slot), then a non-final recall with
-   * room (one delivered end — unfixed, zero ends), then a
+   * room (one delivered end - unfixed, zero ends), then a
    * one-shot on the same still-open context pinning
    * F_EncryptMessage: the recall's terminal delivery dropped the
    * retention in the same path that emitted its end, so stranded

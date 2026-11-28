@@ -1,7 +1,7 @@
 {- | SLH-DSA recipe tests.
 
 The SLH-DSA group: one header mechanism, @CKM_SLH_DSA@, with the
-optional @CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape —
+optional @CK_SIGN_ADDITIONAL_CONTEXT@ parameter shape -
 @slhdsa-params\/1@: a hedge word plus a context string (our
 engine convention, the ML-DSA mirror). The struct is OPTIONAL
 (PKCS #11 v3.2 section SLH-DSA Signature: no parameter means an empty
@@ -13,7 +13,7 @@ context 0..255 serves (the FIPS 205 bound); hedge words past 2
 and longer contexts refuse at the recipe. The parameter set
 rides the key (@CKA_PARAMETER_SET@ on the object, the
 algorithm OID in the DER), and keygen
-(@CKM_SLH_DSA_KEY_PAIR_GEN@) takes no parameter — the set
+(@CKM_SLH_DSA_KEY_PAIR_GEN@) takes no parameter - the set
 comes from the public-key template. @CKM_HASH_SLH_DSA@ and its
 10 hash-specific variants stay catalog-only (haskoki does not
 implement the documented external-prehash plus unencoded-sign
@@ -27,7 +27,7 @@ recipe and its consumers:
 * the driver maps the covered (mechanism, params, key) triple
   to its backend 'SigSpec' ('slhdsaSpecFor' agrees with the
   recipe table; the set label comes from the key's SPKI OID,
-  defaulting to SLH-DSA-SHA2-128s — key shape is the backend's
+  defaulting to SLH-DSA-SHA2-128s - key shape is the backend's
   call);
 * engines execute the pinned specs on all twelve sets
   (SyntheticSpec roundtrips, OpenSSLSpec interop vectors

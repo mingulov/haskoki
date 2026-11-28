@@ -136,16 +136,16 @@ requireRegularStore path = do
 
 -- | Take single-writer ownership via an O_EXCL sidecar lock carrying
 -- our pid. An existing lock is taken over when the kernel flock
--- confirms no live holder — the same pid, a live pid, an
+-- confirms no live holder - the same pid, a live pid, an
 -- unknowable pid, an unparsable pid, an empty file, or a dead pid
--- (a crashed run) — within a bounded number of retries; a held
+-- (a crashed run) - within a bounded number of retries; a held
 -- kernel lock refuses explicitly. Taking over never touches the
 -- database bytes. Success returns the held-open flocked lock fd,
 -- which the caller keeps for the lock's lifetime.
 --
 -- Acquisition runs fully masked: it performs only fast,
 -- non-blocking syscalls, so deferring async exceptions cannot wedge
--- the caller — and no cancellation can strand an unreachable fd
+-- the caller - and no cancellation can strand an unreachable fd
 -- holding the kernel lock (@tryIOError@ alone would not catch an
 -- async exception delivered between 'openFd' and the fd handoff).
 takeOwnership :: FilePath -> FilePath -> FilePath -> Int -> IO (Either StoreError Fd)
@@ -164,7 +164,7 @@ takeOwnership dbPath lockPath procRoot attempts
               -- The create itself failed (read-only directory or
               -- mount, no space, ...): unless a rival won the race
               -- and the lock exists now (diagnose the lock), say
-              -- exactly that — never a live owner.
+              -- exactly that - never a live owner.
               eSt <- tryIOError (getSymbolicLinkStatus lockPath)
               case eSt of
                 Right _ -> inspectLock dbPath lockPath procRoot pid attempts
@@ -192,7 +192,7 @@ claimFresh dbPath lockPath procRoot attempts fd pid = do
 
 -- | Diagnose an existing lock: the kernel flock is the authority
 -- for the same pid, a live pid, an unknowable pid, an unparsable
--- pid, and an empty file — a free lock is taken over and the pid
+-- pid, and an empty file - a free lock is taken over and the pid
 -- rewritten, a held lock refuses with the @\/proc@ verdict kept
 -- only for the message text. A dead pid takes over as before, and
 -- a truly unreadable lock fails safe. Owner pids compare as text,
@@ -255,7 +255,7 @@ probeProc entry = do
 -- only production caller). Death needs sufficient evidence:
 -- @\/proc\/self@ present (a healthy view), our own pid visible,
 -- the parent witness satisfied, and the owner cleanly absent. The
--- parent probe is 'Nothing' exactly when our parent pid is 0 —
+-- parent probe is 'Nothing' exactly when our parent pid is 0 -
 -- the kernel reports 0 when the parent lives outside our PID
 -- namespace (e.g. container-init processes), so the parent
 -- provably exists but can never have an entry under our @\/proc@:
@@ -264,7 +264,7 @@ probeProc entry = do
 -- a healthy @\/proc@ and permanently fail closed, so no probe is
 -- taken.) Any other gap fails closed. Residual: a filter hiding
 -- ONLY the owner is @\/proc@-indistinguishable from a dead
--- owner, so it still reaches 'confirmTakeover' — where the kernel
+-- owner, so it still reaches 'confirmTakeover' - where the kernel
 -- lock backstop refuses the live owner.
 livenessFromProbes :: ProcProbe -> ProcProbe -> Maybe ProcProbe -> ProcProbe -> PidLiveness
 livenessFromProbes selfProbe meProbe mParentProbe ownerProbe
@@ -287,7 +287,7 @@ livenessFromProbes selfProbe meProbe mParentProbe ownerProbe
 -- visible, and the owner cleanly absent. The parent is always a
 -- live process (the kernel re-parents orphans to init\/a
 -- subreaper), so a view hiding it is demonstrably filtered and
--- cannot prove death — except a namespace-local parent pid of 0,
+-- cannot prove death - except a namespace-local parent pid of 0,
 -- which skips the witness (no @\/proc\/0@ probe is ever taken).
 -- An owner pid of 0 likewise takes no probe: pid 0 is never a
 -- userspace owner, so it is dead by rule while the kernel
@@ -401,7 +401,7 @@ takeDbGuard dbPath fd = do
 -- | Ensure the database file exists and take the database-anchored
 -- kernel guard BEFORE any SQLite work, on both creation paths: a
 -- missing file is created (@O_CREAT|O_EXCL@) and guarded here, so
--- fresh init is never unguarded — otherwise an opener that loses
+-- fresh init is never unguarded - otherwise an opener that loses
 -- its sidecar mid-init would run schema creation against a live
 -- owner's database and even unlink it on failure. Returns the held
 -- guard fd and whether this open created the file (a lost
@@ -464,7 +464,7 @@ foreign import ccall unsafe "sys/file.h flock" c_flock :: CInt -> CInt -> IO CIn
 -- with the env-seam opt-in (@True@): @HASKOKI_PROC_ROOT@ overrides
 -- (tests mask liveness deterministically); empty or unset means
 -- @\/proc@. Any override that hides a live owner fails closed
--- (the opener is refused), never open — and the kernel lock below
+-- (the opener is refused), never open - and the kernel lock below
 -- backstops every @\/proc@ verdict. Without the opt-in the
 -- environment is not consulted at all: always @\/proc@.
 procRootFromEnv :: Bool -> IO FilePath

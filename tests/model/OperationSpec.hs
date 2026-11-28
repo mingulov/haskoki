@@ -748,7 +748,7 @@ caseGate = do
 
 -- | Context-grant eligibility over live slots: only an
 -- always-authenticate slot still awaiting its first data call
--- qualifies — idle sessions, plain digests, satisfied slots, and
+-- qualifies - idle sessions, plain digests, satisfied slots, and
 -- unrelated active slots do not. Dual cipher sides count (the
 -- digest side is unkeyed and never gated). Admission needs exactly
 -- one: the grant binds by uniqueness, so two simultaneously
@@ -852,7 +852,7 @@ caseCancelDropsPendingAuth = do
 
 -- | A grant spent on one key/operation never authorizes the next:
 -- the first data call consumes it, and the following pending slot
--- — a second key, or another session — denies grantless and
+-- - a second key, or another session - denies grantless and
 -- terminates. Simultaneously pending slots take no grant at all
 -- (binding by uniqueness, pinned at admission level); sequential
 -- reuse is the defect this gate shape closes.
@@ -1342,7 +1342,7 @@ caseStreamedDrainedMarker :: IO ()
 caseStreamedDrainedMarker = do
   let (ops0, i0) = initOperation ecbTestEnv emptySessionOps testSession ecbEncryptArgs
   assertEqual "ecb init ok" CKR_OK (ioCode i0)
-  -- One full block streams and drains the buffer — yet the slot
+  -- One full block streams and drains the buffer - yet the slot
   -- still counts as multipart-started.
   let (ops1, _, u1) = planCipherUpdate ops0 testSession SlotEncrypt
         (BS.replicate 16 0x42) Nothing
@@ -1659,7 +1659,7 @@ caseCipherShortFail = do
   assertEqual "failure code" CKR_GENERAL_ERROR (soCode failed)
   assertEqual "failure frees" [] (activeSlots ops6)
 
--- | A size query always stages — even an empty output, which would
+-- | A size query always stages - even an empty output, which would
 -- otherwise "fit" a zero cap and free the slot before the recall
 -- (the wycheproof empty-message OAEP legs).
 caseEmptyQueryStages :: IO ()
@@ -1991,7 +1991,7 @@ mldsaSignEnv = testEnv
 caseMldsaParams :: IO ()
 caseMldsaParams = do
   -- NULL params admit (the struct is optional; empty means
-  -- hedge-preferred, empty context) — the opposite of EdDSA.
+  -- hedge-preferred, empty context) - the opposite of EdDSA.
   let (_, i0) = initOperation mldsaSignEnv emptySessionOps testSession
         (InitArgs OpSign mldsaMech BS.empty (Just signKey) Nothing Nothing)
   assertEqual "mldsa NULL admits" CKR_OK (ioCode i0)
@@ -2152,7 +2152,7 @@ assertNoStream ops kind = case lookupSingle ops kind of
     assertEqual "no stream allocated" Nothing (streamOf (commonOf active))
   Nothing -> assertFailure "slot missing"
 
--- | Guard: sign stays buffered — updates plan no effects,
+-- | Guard: sign stays buffered - updates plan no effects,
 -- accumulate in the buffer, and allocate no stream. (Verdict: the
 -- backend signs/verifies one-shot only; see the walkthrough.)
 caseSignStaysBuffered :: IO ()
@@ -2170,7 +2170,7 @@ caseSignStaysBuffered = do
   assertEqual "update 2 buffered" (Just 12) (bufferedLength ops2 SlotSign)
   assertNoStream ops2 SlotSign
 
--- | Guard: verify stays buffered — updates plan no effects,
+-- | Guard: verify stays buffered - updates plan no effects,
 -- accumulate in the buffer, and allocate no stream. (Verdict: the
 -- backend signs/verifies one-shot only; see the walkthrough.)
 caseVerifyStaysBuffered :: IO ()

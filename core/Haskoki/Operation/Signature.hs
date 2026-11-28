@@ -85,7 +85,7 @@ import Haskoki.Types (ReturnCode (..))
 
 -- | The DG3 pair: the only mechanisms whose recover flows run
 -- the raw-RSA composition (exact ids through the generated
--- table — the PKCS digest rows share the recipe family but are
+-- table - the PKCS digest rows share the recipe family but are
 -- not members). Every other mechanism keeps the generic
 -- @data || tag@ staging shape below.
 isRecoverRsa :: MechanismId -> Bool
@@ -529,7 +529,7 @@ finishSignRecover fid ops kind name result intent
 -- block no longer than the tag alone holds no data and reports
 -- @CKR_SIGNATURE_INVALID@ without an effect (the empty-signature
 -- shape); both shape failures terminate the slot. Length-invalid
--- blocks refuse @CKR_SIGNATURE_LEN_RANGE@ (§5.15.6): a short
+-- blocks refuse @CKR_SIGNATURE_LEN_RANGE@ (section 5.15.6): a short
 -- pair-row block and any over-capacity block, on every row. The
 -- length arms fire before any output staging, so they outrank
 -- @CKR_BUFFER_TOO_SMALL@. Pair rows ('isRecoverRsa') take the

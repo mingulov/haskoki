@@ -117,7 +117,7 @@ putJobStmt j =
   )
 
 -- | Upsert one token row. An ordinary same-id update preserves the
--- parent row — and therefore every owned object and job — while a
+-- parent row - and therefore every owned object and job - while a
 -- conflicting slot still refuses (never silently replacing another
 -- token's row). Only an explicit token drop or reset removes
 -- children; foreign keys stay on.
@@ -160,7 +160,7 @@ firstByToken = go []
 -- (current plus final). Candidates cover the whole 'Int' range
 -- from zero upward (reaching the negatives only past
 -- 'maxBound'), skipping anything occupied, so the result never
--- collides with a live slot however slots are valued — including
+-- collides with a live slot however slots are valued - including
 -- at the range boundaries, where ascending past the maximum
 -- alone would run dry.
 pickTempSlots :: [Int] -> Int -> [Int]
