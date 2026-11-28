@@ -187,7 +187,6 @@ module Haskoki.Runtime.Async
   , jobSnapshotState
   , jobSnapshotTicks
   , jobSnapshotCapacity
-  , jobSnapshotSession
   , jobSnapshotEpoch
   , JobSnapState (..)
   , snapshotJob

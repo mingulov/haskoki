@@ -8,7 +8,6 @@ module Haskoki.Runtime.Async.Snapshot
   , jobSnapshotState
   , jobSnapshotTicks
   , jobSnapshotCapacity
-  , jobSnapshotSession
   , jobSnapshotEpoch
   , snapshotJob
   , DetachLease
@@ -119,10 +118,6 @@ jobSnapshotTicks snap = case jsState snap of
 -- | The attached byte-payload capacity.
 jobSnapshotCapacity :: JobSnapshot -> Word64
 jobSnapshotCapacity = jsCapacity
-
--- | The owning session.
-jobSnapshotSession :: JobSnapshot -> SessionId
-jobSnapshotSession = jsSession
 
 -- | The cancellation epoch.
 jobSnapshotEpoch :: JobSnapshot -> Word64

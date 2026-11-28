@@ -79,7 +79,6 @@ module Haskoki.Runtime.Storage.SQLite
   , guardFlags
   , readFileCloexec
   , OwnedStoreFile
-  , ownedPath
   , ownedDbMatches
   , withOwnedStoreFile
   , withOwnedStoreFileKeep

@@ -3,7 +3,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Runtime.Storage.SQLite.Migrate
   ( OwnedStoreFile (..)
-  , ownedPath
   , SQLiteMigration (..)
   , MigrationHooks (..)
   , noMigrationHooks
@@ -48,9 +47,6 @@ import Haskoki.Runtime.Storage.SQLite.Types
 -- sidecar lock plus the database kernel guard, exactly as the
 -- serving open takes them, without opening the serving store.
 data OwnedStoreFile = OwnedStoreFile { osfPath :: !FilePath, osfDbFd :: !Fd }
-
-ownedPath :: OwnedStoreFile -> FilePath
-ownedPath = osfPath
 
 -- | What a migration does. 'smFrom' is the schema version the plan
 -- saw (1, 2 or 3; 3 only freezes rows and leaves the marker alone).
