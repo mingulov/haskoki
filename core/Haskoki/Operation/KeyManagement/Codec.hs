@@ -19,10 +19,9 @@ module Haskoki.Operation.KeyManagement.Codec
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Control.Monad (guard)
 import Data.Word (Word8)
 
-import Haskoki.Bytes (foldBE, u16be, u32be, u64be)
+import Haskoki.Bytes (foldBE, pkcs7Pad, pkcs7Unpad, u16be, u32be, u64be)
 
 
 -- | Key-generation arguments framed for the driver: AES length in
@@ -195,28 +194,12 @@ decodeKeyPair bs
 
 -- Integer framing lives in Haskoki.Bytes (u16be/u32be/u64be/foldBE).
 
--- | Pad one wrap payload with PKCS#7. This mirrors
--- 'Haskoki.Operation.Cipher.pkcs7Pad' exactly (duplicated because
--- that module plans cipher slots while this one must stay importable
--- from the init policy without a cycle); 'KeyManagementSpec'
--- cross-checks both on every sample.
+-- | Pad one wrap payload with PKCS#7 (alias of 'Haskoki.Bytes.pkcs7Pad';
+-- the name stays for the KeyManagement facade). 'KeyManagementSpec'
+-- cross-checks the alias against Cipher's re-export on every sample.
 padPkcs7 :: Int -> ByteString -> Maybe ByteString
-padPkcs7 block bs
-  | block < 1 || block > 255 = Nothing
-  | otherwise = Just (bs <> BS.replicate n (fromIntegral n))
-  where
-    n = block - (BS.length bs `mod` block)
+padPkcs7 = pkcs7Pad
 
--- | Strip PKCS#7 padding, checking the framing strictly. Mirrors
--- 'Haskoki.Operation.Cipher.pkcs7Unpad' exactly (see 'padPkcs7').
+-- | Strip PKCS#7 padding (alias of 'Haskoki.Bytes.pkcs7Unpad').
 unpadPkcs7 :: Int -> ByteString -> Maybe ByteString
-unpadPkcs7 block bs = do
-  guard (block >= 1 && block <= 255)
-  let len = BS.length bs
-  guard (len > 0 && len `mod` block == 0)
-  let padByte = BS.index bs (len - 1)
-      n = fromIntegral padByte
-  guard (n >= 1 && n <= min block len)
-  let (plain, pad) = BS.splitAt (len - n) bs
-  guard (BS.all (== padByte) pad)
-  pure plain
+unpadPkcs7 = pkcs7Unpad
