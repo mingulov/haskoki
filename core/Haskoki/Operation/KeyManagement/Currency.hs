@@ -24,7 +24,6 @@ module Haskoki.Operation.KeyManagement.Currency
   ) where
 
 import Control.Monad (guard)
-import Data.Bits (countLeadingZeros)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -34,6 +33,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   , encodeValue
   )
+import Haskoki.Bytes (bitsOf)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, edwardsNameOfOid, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryNameOfOid, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
 import Haskoki.Model (Model (..), SessionState (..))
 import Haskoki.Object (mergedIsPrivate)
@@ -671,14 +671,6 @@ paramsReason po
   | Map.lookup AttrClass (poAttrs po) == Just (ValULong ckoDomainParameters) =
       "generated domain parameters"
   | otherwise = "generated key"
-
--- | True bit width of unsigned big-endian bytes (leading zero
--- bits discounted, so short top octets measure honestly).
-bitsOf :: ByteString -> Int
-bitsOf bs = case BS.dropWhile (== 0) bs of
-  stripped
-    | BS.null stripped -> 0
-    | otherwise -> BS.length stripped * 8 - countLeadingZeros (BS.head stripped)
 
 -- | Split concatenated derived material at the planned lengths.
 splitLens :: [Int] -> ByteString -> [ByteString]

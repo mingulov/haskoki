@@ -9,6 +9,7 @@ module Haskoki.Runtime.Storage.Commit
   , withResultHook
   , StoreStats (..)
   , zeroStats
+  , firstQuarantined
   , PublicationAdvice (..)
   , decidePublication
   , Reconcile (..)
@@ -22,9 +23,11 @@ module Haskoki.Runtime.Storage.Commit
 
 import Data.Word (Word64)
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
+import Data.Maybe (listToMaybe)
 import Haskoki.Runtime.Storage.Deltas
 import Haskoki.Runtime.Storage.Records
 import Haskoki.Runtime.Storage.Word64Hex
+import Haskoki.Types (TokenId)
 
 -- ---------------------------------------------------------------------------
 -- Commit protocol
@@ -111,6 +114,11 @@ zeroStats = StoreStats
   , ssVerifyReloads = 0
   , ssQuarantines = 0
   }
+
+-- | The first touched token that is quarantined, if any.
+firstQuarantined :: [(TokenId, String)] -> [TokenId] -> Maybe (TokenId, String)
+firstQuarantined q tids =
+  listToMaybe [(tid, why) | tid <- tids, Just why <- [lookup tid q]]
 
 -- | What the runtime must do with its in-memory delta after a
 -- commit: publish it, drop it, or reload the authoritative state

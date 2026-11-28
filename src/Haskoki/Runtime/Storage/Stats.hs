@@ -1,9 +1,8 @@
-{- | SQLite store statistics counters.
+{- | Store statistics counters shared by the Memory and SQLite backends.
 
 Leaf module: three atomic counters over 'StoreStats'.
 -}
-{-# LANGUAGE OverloadedStrings #-}
-module Haskoki.Runtime.Storage.SQLite.Stats
+module Haskoki.Runtime.Storage.Stats
   ( bumpCommits
   , bumpVerifyReloads
   , bumpQuarantines
@@ -11,7 +10,7 @@ module Haskoki.Runtime.Storage.SQLite.Stats
 
 import Data.IORef (IORef, atomicModifyIORef')
 
-import Haskoki.Runtime.Storage (StoreStats (..))
+import Haskoki.Runtime.Storage.Commit (StoreStats (..))
 
 bumpCommits :: IORef StoreStats -> IO ()
 bumpCommits v = atomicModifyIORef' v (\s -> (s { ssCommits = ssCommits s + 1 }, ()))

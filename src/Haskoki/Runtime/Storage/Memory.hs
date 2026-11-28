@@ -39,13 +39,12 @@ import Control.Concurrent.MVar
   , withMVar
   )
 import Control.Exception (bracket_, evaluate, mask_, onException, throwIO, uninterruptibleMask_)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, newIORef, readIORef)
 import Data.List (nub, sortOn)
 import Data.Unique (Unique, newUnique)
 import Data.Word (Word64)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (listToMaybe)
 
 import Haskoki.Runtime.Attach (ClaimAuthority, newClaimAuthority)
 import Haskoki.Runtime.Storage
@@ -82,6 +81,7 @@ import Haskoki.Runtime.Storage
   , encodeJobRecord
   , encodeObjectRecord
   , encodeTokenRecord
+  , firstQuarantined
   , jobIdCounterKey
   , nextJobReservation
   , noFaults
@@ -92,6 +92,7 @@ import Haskoki.Runtime.Storage
   , storeClosed
   , zeroStats
   )
+import Haskoki.Runtime.Storage.Stats
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Types (Generation (..), ObjectId (..), Revision, TokenId (..))
 
@@ -624,10 +625,6 @@ affectedTokens world delta = withMVar (mwState world) $ \st ->
       , Just j <- [Map.lookup pid (wsJobs st)]
       ]
 
--- | The first touched token that is quarantined, if any.
-firstQuarantined :: [(TokenId, String)] -> [TokenId] -> Maybe (TokenId, String)
-firstQuarantined q tids =
-  listToMaybe [(tid, why) | tid <- tids, Just why <- [lookup tid q]]
 
 -- | Quarantine tokens with a reason, counting one event per token.
 quarantineTokens :: MVar [(TokenId, String)] -> IORef StoreStats -> [TokenId] -> String -> IO ()
@@ -805,15 +802,3 @@ inspectWorld world = do
 
 -- Identifier projections ('unTokenId', 'unObjectId') come from 'Haskoki.Types'.
 
--- ---------------------------------------------------------------------------
--- Stats
--- ---------------------------------------------------------------------------
-
-bumpCommits :: IORef StoreStats -> IO ()
-bumpCommits v = atomicModifyIORef' v (\s -> (s { ssCommits = ssCommits s + 1 }, ()))
-
-bumpVerifyReloads :: IORef StoreStats -> IO ()
-bumpVerifyReloads v = atomicModifyIORef' v (\s -> (s { ssVerifyReloads = ssVerifyReloads s + 1 }, ()))
-
-bumpQuarantines :: IORef StoreStats -> Int -> IO ()
-bumpQuarantines v n = atomicModifyIORef' v (\s -> (s { ssQuarantines = ssQuarantines s + n }, ()))

@@ -5,8 +5,6 @@ module Haskoki.Object.PlanCreate
   ( planCreateObject
   ) where
 
-import Data.Bits (countLeadingZeros)
-import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.List (find)
 import Data.Map.Strict (Map)
@@ -21,6 +19,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Attribute.Generated
   ( classNameById)
+import Haskoki.Bytes (bitsOf)
 import Haskoki.Der
   ( curveCoordLen, curveOidOfParams, curveOrderOfOid, dhPrivateDer, dhPrivateDerQ, dhPublicDer, dhPublicDerQ, dsaPrivateDer, dsaPublicDer,
    ecPrivateDer, ecPublicDer, eddsaPrivateDer, eddsaPublicDer,
@@ -540,10 +539,3 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       Nothing -> Left (CKR_TEMPLATE_INCOMPLETE,
         "missing component: AttrValue")
 
--- | True bit width of unsigned big-endian bytes (leading zero
--- bits discounted, so short top octets measure honestly).
-bitsOf :: ByteString -> Int
-bitsOf bs = case BS.dropWhile (== 0) bs of
-  stripped
-    | BS.null stripped -> 0
-    | otherwise -> BS.length stripped * 8 - countLeadingZeros (BS.head stripped)

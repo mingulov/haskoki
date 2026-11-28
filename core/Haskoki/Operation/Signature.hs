@@ -72,11 +72,7 @@ import Haskoki.Operation
   , setBuffered
   , validateOperationIn
   )
-import Haskoki.Output
-  ( OpDisposition (..)
-  , OutputPlan (..)
-  , ResultDisposition (..)
-  )
+import Haskoki.Output (verdictPlan)
 import Haskoki.Recipe.Dsa (dsaRawFloorFor)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_RSA_PKCS, ckm_RSA_X_509)
@@ -86,17 +82,6 @@ import Haskoki.Types (ReturnCode (..))
 -- ---------------------------------------------------------------------------
 -- Shared verdict plans and slot checks
 -- ---------------------------------------------------------------------------
-
--- | A terminating plan with no output bytes, for verification
--- verdicts: the code plus a single terminating disposition.
-verdictPlan :: String -> ReturnCode -> String -> OutputPlan
-verdictPlan name code why = OutputPlan
-  { opCode = code
-  , opWrites = []
-  , opLengths = []
-  , opDispositions = [ResultDisposition [name] code OpTerminate]
-  , opReasons = [why]
-  }
 
 -- | The DG3 pair: the only mechanisms whose recover flows run
 -- the raw-RSA composition (exact ids through the generated

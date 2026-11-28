@@ -60,6 +60,7 @@ module Haskoki.Runtime.Storage
   , withResultHook
   , StoreStats (..)
   , zeroStats
+  , firstQuarantined
   , PublicationAdvice (..)
   , decidePublication
   , Reconcile (..)

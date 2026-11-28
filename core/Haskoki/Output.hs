@@ -32,6 +32,7 @@ module Haskoki.Output
   , OpDisposition (..)
   , ResultDisposition (..)
   , planOneShot
+  , verdictPlan
   , maxOutputBytes
   , LengthError (..)
   , checkedULong
@@ -121,6 +122,17 @@ data ResultDisposition = ResultDisposition
   , rdCode :: !ReturnCode
   , rdDisposition :: !OpDisposition
   } deriving (Eq, Show)
+
+-- | A terminating plan with no output bytes, for verification
+-- verdicts: the code plus a single terminating disposition.
+verdictPlan :: String -> ReturnCode -> String -> OutputPlan
+verdictPlan name code why = OutputPlan
+  { opCode = code
+  , opWrites = []
+  , opLengths = []
+  , opDispositions = [ResultDisposition [name] code OpTerminate]
+  , opReasons = [why]
+  }
 
 -- | Plan one call of a one-shot byte operation (the sign-final
 -- slice): @name@ is the region, @out@ the full required output.
