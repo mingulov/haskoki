@@ -248,6 +248,10 @@ caseDriverMap = do
   assertEqual "non-CMAC uncovered" Nothing
     (cmacSpecFor (MechanismId ckm_SHA256_HMAC) BS.empty 32)
   -- Whole-table agreement: every (recipe, key length) pair maps.
+  -- GENERAL rows share the plain rows' key geometry ([16, 24, 32]
+  -- AES below, [16, 24] DES3): only the parameters differ (tag
+  -- length), never the keys (cmacKeyLens/cmacCipher ignore
+  -- rcGeneral, per PKCS#11).
   mapM_ (\(suffix, gen, _) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))
         keys = [16, 24, 32]
