@@ -26,7 +26,7 @@ it in product paths (`src/`, `core/`, `ffi/`, `cbits/`, `app/`,
 | NG-04 | LYNKS promotion refused; PBA keeps its own row | `ruling:mech:CKM_KEY_WRAP_LYNKS` `ruling:mech:CKM_PBA_SHA1_WITH_SHA1_HMAC` |
 | NG-05 | Hackage publish NO-GO | `ruling:todo:hackage-sbom-signing` `checklist:docs/scope-enforcement-map.md#hackage-publish` |
 | NG-06 | PQC pre-hash shortcut (hash-ourselves-call-pure-sign) | `gate:check-prehash-receipt` |
-| NG-07 | FIPS, cert, hostile-host, constant-time claims | `gate:check-docs` `gate:check-release-pivots` `checklist:docs/trust-ladder.md#evidence-levels` |
+| NG-07 | FIPS, cert, hostile-host, timing-side-channel claims | `gate:check-docs` `gate:check-release-pivots` `checklist:docs/trust-ladder.md#evidence-levels` |
 | NG-08 | Per-token profiles, globs, new env vars, vendor impersonation, runtime switching | `gate:check-scope-gate` `checklist:docs/scope-enforcement-map.md#profiles-and-switching` |
 | NG-09 | KMIP-full, KMS, TPM2, TLS-stack, EST, age, HSS/XMSS stateful sigs | `ruling:mech:CKM_HSS` `ruling:mech:CKM_XMSS` |
 | NG-10 | Retrospective ticking | `gate:check-findings-ledger` |
@@ -63,7 +63,7 @@ refused by the inventory gate.
 - D-01: Refuse any `lookupEnv` outside `spec/env-inventory.txt`. — `gate:check-scope-gate`
 - D-02: Refuse quirk-profile and vendor-impersonation fixtures. — `checklist:docs/scope-enforcement-map.md#quirk-profiles`
 - D-03: Refuse per-token profiles, globs, and runtime switching without a plan amendment. — `checklist:docs/scope-enforcement-map.md#profiles-and-switching`
-- D-04: Refuse FIPS, cert, hostile-host, and constant-time claims without pinned justification. — `gate:check-docs`
+- D-04: Refuse FIPS, cert, hostile-host, and timing-side-channel claims without pinned justification. — `gate:check-docs`
 - D-05: Refuse retrospective ledger ticks; retire rows with dated evidence only. — `gate:check-findings-ledger`
 - D-06: Refuse LYNKS promotion and KMIP-family revival. — `ruling:mech:CKM_KEY_WRAP_LYNKS`
 - D-07: Refuse Hackage publish without a named consumer. — `ruling:todo:hackage-sbom-signing` `checklist:docs/scope-enforcement-map.md#hackage-publish`
