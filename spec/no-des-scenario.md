@@ -18,8 +18,8 @@ The no-historical alternative was recorded and not chosen.
   `DES_KEY_GEN`). Everything else stays maximal: the default
   profile is maximal, and restricted profiles are opt-in and
   subtract-only.
-- Checker pin: `f19a7e130274a18becc588f334e0660c6b56cee4` (short
-  `f19a7e1`), lane `fast` — the same pin the Q1 freeze quotes, so
+- Checker pin: `3d75c264569f195e2b90417dd8b792ffdac012a3` (short
+  `3d75c26`), lane `fast` — the same pin the Q1 freeze quotes, so
   scenario deltas stay comparable with the frozen baseline.
 
 ## Checker selection
