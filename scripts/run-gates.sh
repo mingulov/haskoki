@@ -106,6 +106,8 @@ python3 scripts/check-findings-ledger.py
 python3 scripts/check-findings-ledger.py --self-test
 python3 scripts/check-prehash-receipt.py
 python3 scripts/check-prehash-receipt.py --self-test
+python3 scripts/check-scope-gate.py
+python3 scripts/check-scope-gate.py --self-test
 python3 scripts/check-planner-join.py
 python3 scripts/check-planner-join.py --self-test
 python3 scripts/check-rv-generated.py
