@@ -4467,7 +4467,7 @@
    "observed": "triage rows todo:triage-54 through todo:triage-59 and todo:triage-61-item1/2/3 carry the per-issue verdicts",
    "owner": "provider",
    "decision": "defer-with-trigger",
-   "target": "umbrella: closes when the #54-59 and #61 triage rows retire",
+   "target": "closes when fixes for #54-59 and #61 have all landed and been verified",
    "test": "none: umbrella row, verified by the per-issue rows",
    "receipt": "none: umbrella row, no separate receipt",
    "checker_pin": "pkcs11-check 0.2.3 (the four held runs missed the behavior)"
