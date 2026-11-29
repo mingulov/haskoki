@@ -4180,9 +4180,9 @@
    "input": "hackage-sbom-signing",
    "expected": "explicit disposition",
    "observed": "recorded; see target",
-   "owner": "none",
-   "decision": "optional",
-   "target": "Hackage, SBOM, signing: optional per traceability",
+   "owner": "provider",
+   "decision": "defer-with-trigger",
+   "target": "Hackage publish NO-GO: the C-ABI module is pinned to an OpenSSL builders cannot reproduce, so testers consume binaries and images; revisit when a named Haskell consumer needs the dependency",
    "test": "docs/publishing.md",
    "receipt": "docs/publishing.md",
    "checker_pin": "n/a (not a checker case)"

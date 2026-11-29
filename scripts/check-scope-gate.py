@@ -23,9 +23,11 @@ named):
   gate:<name>                scripts/<name>.py exists and is wired in
                              the static region of scripts/run-gates.sh
   ruling:<ledger-ref>        <ledger-ref> is a row id in
-                             spec/findings-ledger.json whose decision
-                             is not `fix` (a `fix` row is in scope,
-                             so it cannot rule a non-goal out)
+                             spec/findings-ledger.json carrying a
+                             non-fix verdict with a non-none owner
+                             (a `fix` row is in scope, so it cannot
+                             rule a non-goal out; anything outside the
+                             verdict vocabulary is no ruling either)
   checklist:<doc>#<section>  <doc> exists and carries a heading whose
                              slug is <section>
 
@@ -42,6 +44,8 @@ REPO = Path(__file__).resolve().parent.parent
 PRODUCT_DIRS = ("src", "core", "ffi", "cbits", "app", "client")
 SCAN_SUFFIXES = (".hs", ".lhs", ".hsc", ".c", ".h")
 NONGOAL_IDS = ["NG-%02d" % n for n in range(1, 11)]
+DISP_IDS = ["D-%02d" % n for n in range(1, 9)]
+VERDICTS = ("fix", "permanent-non-goal", "defer-with-trigger")
 
 LOOKUP_LITERAL_RE = re.compile(r'lookupEnv\s*"([A-Za-z0-9_]+)"')
 IMPORT_RE = re.compile(r"\s*import\b")
@@ -183,6 +187,13 @@ def resolve_record(kind, target, repo, ledger, region, cache):
             return ("ruling:%s: no such row in spec/findings-ledger.json"
                     % target)
         row = ledger[target]
+        if row.get("decision") not in VERDICTS:
+            return ("ruling:%s: ledger row decision %r is not a verdict "
+                    "(fix/permanent-non-goal/defer-with-trigger)"
+                    % (target, row.get("decision")))
+        if row.get("owner") in (None, "none"):
+            return ("ruling:%s: ledger row needs a non-none owner to "
+                    "rule a non-goal out" % target)
         if row.get("decision") == "fix":
             return ("ruling:%s: ledger row decision is 'fix' (owner %s), "
                     "not a non-goal ruling" % (target, row.get("owner")))
@@ -258,6 +269,12 @@ def validate_map(text, repo, ledger, region):
     if not items:
         errs.append("`## Disposition rules` carries no `- D-NN:` items")
     ids = [did for did, _, _ in items]
+    for want in DISP_IDS:
+        if want not in ids:
+            errs.append("disposition item %s is missing from the map"
+                        % want)
+    for did in sorted(set(ids) - set(DISP_IDS)):
+        errs.append("disposition item %s is not one of D-01..D-08" % did)
     if len(ids) != len(set(ids)):
         errs.append("duplicate disposition item id")
     for did, lineno, ln in items:
@@ -426,6 +443,13 @@ def self_test():
                      validate_map(map_text, REPO, reverdicted,
                                   region)[0],
                      "decision is 'fix'")
+        undispositioned = {rid: dict(row) for rid, row in ledger.items()}
+        undispositioned[probe_ruling]["decision"] = "optional"
+        undispositioned[probe_ruling]["owner"] = "none"
+        expect_match("ruling-optional-none",
+                     validate_map(map_text, REPO, undispositioned,
+                                  region)[0],
+                     "not a verdict")
     probe_check = next((m.group(1) for ln in map_text.splitlines()
                         for m in [re.search(r"checklist:(\S+?\.md#\S+)",
                                             ln)] if m), None)
@@ -441,7 +465,16 @@ def self_test():
                   if DISP_ITEM_RE.match(ln)]
     if not disp_lines:
         fixture_off("a - D-NN: item")
+    elif not any(map_text.splitlines()[i].startswith("- D-03:")
+                 for i in disp_lines):
+        fixture_off("the D-03 item")
     else:
+        d = "\n".join(ln for ln in map_text.splitlines()
+                      if not ln.startswith("- D-03:"))
+        expect_match("disp-item-dropped",
+                     validate_map(d, REPO, ledger, region)[0],
+                     "D-03")
+    if disp_lines:
         lines = map_text.splitlines()
         lines.insert(disp_lines[-1] + 1,
                      "- D-99: probe item with no enforcement record.")
