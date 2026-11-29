@@ -197,7 +197,7 @@ jobs:
               check-coverage-boundary \
               check-release-pivots check-loader-norm check-release-install-flags \
               check-smoke-surface check-history-codes check-sealed-callwork check-ossl4-laziness check-actions-pinned \
-              check-qualification-wiring check-findings-ledger check-planner-join check-rv-generated check-exposure \
+              check-qualification-wiring check-findings-ledger check-prehash-receipt check-planner-join check-rv-generated check-exposure \
               check-usdt-codes check-usdt-redaction; do
             python3 scripts/$g.py
           done
@@ -221,6 +221,7 @@ jobs:
           python3 scripts/check-qualification-wiring.py --self-test
           python3 scripts/test-ownership-matrix-controls.py
           python3 scripts/check-findings-ledger.py --self-test
+          python3 scripts/check-prehash-receipt.py --self-test
           python3 scripts/check-planner-join.py --self-test
           python3 scripts/check-rv-generated.py --self-test
           python3 scripts/check-exposure.py --self-test
