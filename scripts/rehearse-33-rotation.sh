@@ -431,14 +431,40 @@ stage("cbits/exports.c",
       "#undef M\n"
       "  HASKOKI_FILL_300_NEW(&g_list_33);\n"
       "  HASKOKI_FILL_320_NEW(&g_list_33);\n")
+# Discovery rows, newest first: 3.3 lands at slot 0 (which answers
+# the NULL-version lookup, per C_GetInterface) and the older rows
+# shift down, as a real rotation would.
 stage("cbits/exports.c",
-      "  g_ifaces[2].pFunctionList = &g_list_30;\n  g_ifaces[2].flags = 0;\n",
-      "  g_ifaces[2].pFunctionList = &g_list_30;\n  g_ifaces[2].flags = 0;\n"
-      "  /* Rehearsal 3.3 row, newest first (the generated interface\n"
-      "   * count moves to 4 with the header regen in a real rotation). */\n"
+      "  g_ifaces[0].pInterfaceName = "
+      "(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;\n"
+      "  g_ifaces[0].pFunctionList = &g_list_32;\n"
+      "  g_ifaces[0].flags = 0; /* fork-safe NOT claimed (03 section 6) */\n"
+      "  g_ifaces[1].pInterfaceName = "
+      "(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;\n"
+      "  g_ifaces[1].pFunctionList = &g_list_31;\n"
+      "  g_ifaces[1].flags = 0;\n"
+      "  g_ifaces[2].pInterfaceName = "
+      "(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;\n"
+      "  g_ifaces[2].pFunctionList = &g_list_30;\n"
+      "  g_ifaces[2].flags = 0;\n",
+      "  /* Rehearsal 3.3 discovery: newest first, older rows shifted\n"
+      "   * down (the generated interface count moves to 4 with the\n"
+      "   * header regen in a real rotation). */\n"
+      "  g_ifaces[0].pInterfaceName = "
+      "(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;\n"
+      "  g_ifaces[0].pFunctionList = &g_list_33;\n"
+      "  g_ifaces[0].flags = 0; /* fork-safe NOT claimed (03 section 6) */\n"
+      "  g_ifaces[1].pInterfaceName = "
+      "(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;\n"
+      "  g_ifaces[1].pFunctionList = &g_list_32;\n"
+      "  g_ifaces[1].flags = 0;\n"
+      "  g_ifaces[2].pInterfaceName = "
+      "(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;\n"
+      "  g_ifaces[2].pFunctionList = &g_list_31;\n"
+      "  g_ifaces[2].flags = 0;\n"
       "  g_ifaces[3].pInterfaceName = "
       "(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;\n"
-      "  g_ifaces[3].pFunctionList = &g_list_33;\n"
+      "  g_ifaces[3].pFunctionList = &g_list_30;\n"
       "  g_ifaces[3].flags = 0;\n")
 # Config allowlist entry (the compat regen reads this).
 stage("src/Haskoki/Runtime/Config.hs",
@@ -555,9 +581,13 @@ def new_checks(base):
                 "static CK_FUNCTION_LIST_3_2 g_list_33;" in exports
                 and "g_list_33.version.major = 3;" in exports
                 and "g_list_33.version.minor = 3;" in exports
-                and "pFunctionList = &g_list_33;" in exports
+                and "g_ifaces[0].pFunctionList = &g_list_33;" in exports
+                and "g_ifaces[1].pFunctionList = &g_list_32;" in exports
+                and "g_ifaces[2].pFunctionList = &g_list_31;" in exports
+                and "g_ifaces[3].pFunctionList = &g_list_30;" in exports
                 and "#define HASKOKI_ABI_INTERFACE_COUNT 4" in header,
-                "instance, fill, discovery row, count 4"))
+                "instance, {3,3} fill, slot 0 newest with older rows "
+                "shifted down, count 4"))
     compat = read(base, "docs/compatibility.md")
     bullet = next((ln for ln in compat.splitlines()
                    if ln.startswith("- Interfaces:")), "")
