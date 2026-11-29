@@ -465,7 +465,7 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 
 ## Planned mechanisms (catalog rows, not yet served)
 
-57 rows carry behavior `planned`: catalogued with their header identity, no evidence and no C route. Each is tracked as a target-gap in the [findings ledger](../spec/findings-ledger.json). Reason is the first line of the row notes.
+57 rows carry behavior `planned`: catalogued with their header identity, no evidence and no C route. Each carries a fix-versus-non-goal verdict in the [findings ledger](../spec/findings-ledger.json). Reason is the first line of the row notes.
 
 | mechanism | id | family | reason |
 |---|---|---|---|
