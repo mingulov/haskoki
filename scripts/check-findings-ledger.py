@@ -135,6 +135,8 @@ TODO_IDS = [
     "todo:triage-60",
     "todo:triage-61-item1", "todo:triage-61-item2",
     "todo:triage-61-item3",
+    # Phase 2 CTR review corner: exact-exhaustion multipart wrap
+    "todo:ctr-multipart-exact-exhaustion",
 ]
 
 

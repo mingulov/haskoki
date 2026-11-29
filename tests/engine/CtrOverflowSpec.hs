@@ -21,13 +21,18 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Cipher (runCipher)
+import Haskoki.Engine.Driver (KeyResolver, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect
+  ( CryptoEffect (..)
+  , CryptoError (..)
+  , CryptoResult (..)
+  )
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Recipe.Cipher (encodeCtrParams)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (mustGeneratedId)
+import Haskoki.Types (ObjectId (..))
 
 spec :: TestTree
 spec = testGroup "ctr counter maximum"
@@ -47,6 +52,20 @@ aesCbc = MechanismId (mustGeneratedId "CKM_AES_CBC")
 
 testKey :: KeyMaterial
 testKey = KeyBytes (BS.replicate 16 0x2a)
+
+keyOid :: ObjectId
+keyOid = ObjectId 101
+
+resolve :: KeyResolver
+resolve oid
+  | oid == keyOid = Just testKey
+  | otherwise = Nothing
+
+-- | Cipher leg through the public driver entry: 'FxCipher' reaches
+-- the same 'runCipher' implementation the family module owns.
+runLeg :: BackendEnv OpenSSL4 -> CipherDir -> MechanismId -> ByteString -> ByteString -> IO CryptoResult
+runLeg env dir mech params input =
+  runEffect env resolve (FxCipher dir mech (Just keyOid) params input)
 
 imgMax :: ByteString
 imgMax = encodeCtrParams 128 (BS.replicate 16 0xff)
@@ -76,44 +95,44 @@ expectBytes ctx n run = do
       assertEqual (ctx ++ ": length") n (BS.length b)
       pure b
     other -> do
-      assertFailure (ctx ++ ": expected bytes, got " ++ show other)
+      _ <- assertFailure (ctx ++ ": expected bytes, got " ++ show other)
       pure BS.empty
 
 caseEncryptRefuses :: IO ()
 caseEncryptRefuses = withOssl $ \env ->
   expectBadParam "encrypt 32B at max" $
-    runCipher env DirEncrypt aesCtr testKey imgMax (BS.replicate 32 0x11)
+    runLeg env DirEncrypt aesCtr imgMax (BS.replicate 32 0x11)
 
 caseDecryptRefuses :: IO ()
 caseDecryptRefuses = withOssl $ \env ->
   expectBadParam "decrypt 32B at max" $
-    runCipher env DirDecrypt aesCtr testKey imgMax (BS.replicate 32 0x11)
+    runLeg env DirDecrypt aesCtr imgMax (BS.replicate 32 0x11)
 
 caseMaxFits :: IO ()
 caseMaxFits = withOssl $ \env -> do
   ct <- expectBytes "encrypt 16B at max" 16 $
-    runCipher env DirEncrypt aesCtr testKey imgMax (BS.replicate 16 0x11)
+    runLeg env DirEncrypt aesCtr imgMax (BS.replicate 16 0x11)
   _ <- expectBytes "decrypt 16B at max" 16 $
-    runCipher env DirDecrypt aesCtr testKey imgMax ct
+    runLeg env DirDecrypt aesCtr imgMax ct
   pure ()
 
 caseZeroFits :: IO ()
 caseZeroFits = withOssl $ \env -> do
   ct <- expectBytes "encrypt 32B at zero" 32 $
-    runCipher env DirEncrypt aesCtr testKey imgZero (BS.replicate 32 0x11)
+    runLeg env DirEncrypt aesCtr imgZero (BS.replicate 32 0x11)
   pt <- expectBytes "decrypt 32B at zero" 32 $
-    runCipher env DirDecrypt aesCtr testKey imgZero ct
+    runLeg env DirDecrypt aesCtr imgZero ct
   assertEqual "ctr roundtrips" (BS.replicate 32 0x11) pt
 
 caseCbcFits :: IO ()
 caseCbcFits = withOssl $ \env -> do
   _ <- expectBytes "cbc encrypt 16B" 16 $
-    runCipher env DirEncrypt aesCbc testKey (BS.replicate 16 0xcc) (BS.replicate 16 0x11)
+    runLeg env DirEncrypt aesCbc (BS.replicate 16 0xcc) (BS.replicate 16 0x11)
   pure ()
 
 caseMalformed :: IO ()
 caseMalformed = withOssl $ \env -> do
-  res <- runCipher env DirEncrypt aesCtr testKey "not-an-image" (BS.replicate 32 0x11)
+  res <- runLeg env DirEncrypt aesCtr "not-an-image" (BS.replicate 32 0x11)
   case res of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("malformed: expected CryptoFailed, got " ++ show other)

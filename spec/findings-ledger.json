@@ -4516,6 +4516,21 @@
    "test": "tests/model/KeyManagementSpec.hs::Derived DES-family bytes take odd-parity adjustment",
    "receipt": "CHANGELOG.md::[0.6.0.0] Fixed parity entry",
    "checker_pin": "pkcs11-check 0.2.3 (the four held runs missed the behavior)"
+  },
+  {
+   "id": "todo:ctr-multipart-exact-exhaustion",
+   "kind": "todo",
+   "dimension": "todo",
+   "source": "Phase 2 Tier-1 review disposition of the CTR counter-maximum fix (2bd84aef): exact-exhaustion multipart corner",
+   "input": "multipart CTR session whose updates consume the final counter value exactly",
+   "expected": "the exhausted-counter slot refuses further updates (no keystream reuse)",
+   "observed": "multipart CTR session consuming the final counter value wraps the chain image to zero and later updates pass the per-call guard (keystream reuse)",
+   "owner": "provider",
+   "decision": "fix",
+   "target": "Phase 2: exhausted-counter slot state or ctrNextImage semantic change (breaks pinned `advance wraps` — design decision)",
+   "test": "tests/engine/CtrOverflowSpec.hs::ctr counter maximum",
+   "receipt": "none: multipart exhaustion fix not landed yet",
+   "checker_pin": "n/a (not a checker case)"
   }
  ],
  "retired": [

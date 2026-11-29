@@ -103,6 +103,7 @@
         "AsyncEngineSpec",
         "CertificateEngineSpec",
         "CryptoExportSpec",
+        "CtrOverflowSpec",
         "DetachedEngineSpec",
         "DriverGoldenSpec",
         "EnvLock",
@@ -171,6 +172,9 @@
         ],
         "CryptoExportSpec": [
           "Crypto exports"
+        ],
+        "CtrOverflowSpec": [
+          "ctr counter maximum"
         ],
         "DetachedEngineSpec": [
           "Detached engine"
