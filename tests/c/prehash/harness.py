@@ -9,18 +9,21 @@ signed/verified with message-encoding 0. Calibration tries the open
 variants (context-string ignored vs applied; SHAKE PH length) against
 sigVer ground truth, then the full matrix runs with the winner.
 
-Env overrides (defaults reproduce the recorded run):
-  PREHASH_WORK  host work dir mounted at /work (holds probe + cases/)
-  PREHASH_ACVP  dir holding the 8 ACVP prompt/expected JSONs
+Argv flags (defaults reproduce the recorded run):
+  --work      host work dir mounted at /work (holds probe + cases/)
+  --acvp-dir  dir holding the 8 ACVP prompt/expected JSONs
 """
+import argparse
 import hashlib
 import json
 import os
 import subprocess
 import sys
 
-WORK = os.environ.get("PREHASH_WORK", "/tmp/prehash-probe")
-ACVP_DIR = os.environ.get("PREHASH_ACVP", "/tmp")
+DEFAULT_WORK = "/tmp/prehash-probe"
+DEFAULT_ACVP_DIR = "/tmp"
+WORK = DEFAULT_WORK
+ACVP_DIR = DEFAULT_ACVP_DIR
 CASES = WORK + "/cases"
 IMG = "ossl410-dev:4.1.0"
 
@@ -147,9 +150,19 @@ def group(prompt, tgId):
     raise KeyError(tgId)
 
 
-def main():
+def main(argv=None):
+    global WORK, ACVP_DIR, CASES
+    ap = argparse.ArgumentParser(description="R-11 pre-hash probe harness")
+    ap.add_argument("family", choices=["ML-DSA", "SLH-DSA"])
+    ap.add_argument("--work", default=DEFAULT_WORK,
+                    help="host work dir mounted at /work (default: %(default)s)")
+    ap.add_argument("--acvp-dir", default=DEFAULT_ACVP_DIR,
+                    help="dir holding the 8 ACVP JSONs (default: %(default)s)")
+    args = ap.parse_args(argv)
+    WORK, ACVP_DIR = args.work, args.acvp_dir
+    CASES = WORK + "/cases"
     os.makedirs(CASES, exist_ok=True)
-    fam = sys.argv[1]  # ML-DSA | SLH-DSA
+    fam = args.family
     sg_suite = "mldsa-siggen" if fam == "ML-DSA" else "slhdsa-siggen"
     sv_suite = "mldsa-sigver" if fam == "ML-DSA" else "slhdsa-sigver"
     sg, sv = load(sg_suite), load(sv_suite)
