@@ -1,0 +1,16 @@
+# Pinned environment reads for product paths.
+#
+# Every `lookupEnv` in product code (`src/`, `core/`, `ffi/`,
+# `cbits/`, `app/`, `client/`) must name one of these variables;
+# `scripts/check-scope-gate.py` refuses anything else, and refuses
+# pins that product code never reads. One variable per line; text
+# after `#` is a note carrying the read site.
+#
+# `tests/` is out of scope for the scan: suites use computed names
+# and extra hooks that must never leak into the product set.
+
+HASKOKI_CONFIG  # src/Haskoki/Runtime/Config.hs:1011 config file path
+HASKOKI_TRACE  # src/Haskoki/Runtime/Config.hs:1012 trace level
+HASKOKI_OPEN_PAUSE  # src/Haskoki/Runtime/Storage/SQLite/Init.hs:67 test-hook-in-src
+HASKOKI_OPEN_PAUSE_PATH  # src/Haskoki/Runtime/Storage/SQLite/Init.hs:68 test-hook-in-src
+HASKOKI_PROC_ROOT  # src/Haskoki/Runtime/Storage/SQLite/Ownership.hs:473 test-hook-in-src
