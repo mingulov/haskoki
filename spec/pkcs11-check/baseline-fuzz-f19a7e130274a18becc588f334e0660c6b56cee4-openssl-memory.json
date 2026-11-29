@@ -1,0 +1,27 @@
+{
+ "schema_version": 1,
+ "checker_pin": "f19a7e130274a18becc588f334e0660c6b56cee4",
+ "lane": "fuzz",
+ "backend": "openssl-memory",
+ "mode": "direct",
+ "summary": {
+  "total": 14,
+  "passed": 14,
+  "failed": 0,
+  "crashed": 0,
+  "timeout": 0,
+  "xfailed": 0,
+  "skipped": 0
+ },
+ "failed_ids": [],
+ "xfailed_ids": [],
+ "crashed_ids": [],
+ "timeout_ids": [],
+ "skip_reasons": {},
+ "skipped_by_target": {},
+ "collected_by_target": {
+  "testcases/test_fuzz.py": 11,
+  "testcases/test_stateful.py": 3
+ },
+ "skip_joint": {}
+}

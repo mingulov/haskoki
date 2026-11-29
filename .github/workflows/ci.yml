@@ -1,13 +1,14 @@
 name: CI and Release
 
 # Default toolchain (GHC 9.10.3) + bundle build + external
-# pkcs11-check conformance, both lanes on main/tag pushes and PR updates:
+# pkcs11-check conformance, all lanes on main/tag pushes and PR updates:
 #   fast  offline markers, no vector data (quick conformance signal)
 #   kat   full markers over fetched vector data (fetch-data, cached)
+#   fuzz  fuzz markers only, no vector data (informational, like KAT)
 # pkcs11-check findings are REPORTED, not gating (exit 1 passes the
 # lane): the module is a demonstrator whose honest refusals the
 # oracle records as findings. Exit >= 2 (setup error) fails loudly.
-# The framework pins to v0.3.1; build-mode dispatch can override it.
+# The framework pins to f19a7e130274a18becc588f334e0660c6b56cee4; build-mode dispatch can override it.
 #
 # CD: Actions -> Run workflow -> main, mode=release, version=X.Y.Z.W.
 # Publishing also accepts owner-pushed v* tags. Both routes use the
@@ -17,7 +18,7 @@ name: CI and Release
 # the tag matches the Cabal version, then pushes the DEMO image to GHCR and
 # attaches the release bundle to a NEW GitHub release (never
 # replacement assets: no --clobber anywhere).
-# The KAT lane stays informational (too slow to gate a release).
+# The KAT and fuzz lanes stay informational (too slow to gate a release).
 # Setup and recovery: docs/publishing.md.
 #
 # Pin policy (F-4): every third-party action is pinned to a full
@@ -57,7 +58,7 @@ on:
         type: string
       framework_ref:
         description: "mingulov/pkcs11-check ref (tag/branch/sha)"
-        default: "v0.3.1"
+        default: "f19a7e130274a18becc588f334e0660c6b56cee4"
         type: string
 
 permissions:
@@ -73,7 +74,7 @@ env:
   # and the kat lane (cache restore).
   PKCS11_CHECK_DATA_DIR: ${{ github.workspace }}/data
   # Releases retain the qualified fast-lane pin; overrides are build-only.
-  FRAMEWORK_REF: ${{ inputs.mode == 'release' && 'v0.3.1' || github.event.inputs.framework_ref || 'v0.3.1' }}
+  FRAMEWORK_REF: ${{ inputs.mode == 'release' && 'f19a7e130274a18becc588f334e0660c6b56cee4' || github.event.inputs.framework_ref || 'f19a7e130274a18becc588f334e0660c6b56cee4' }}
   RELEASE_MODE: ${{ inputs.mode || 'build' }}
   RELEASE_VERSION: ${{ inputs.version || '' }}
   # Structural tests read UTF-8 sources with locale-dependent
@@ -1333,6 +1334,102 @@ jobs:
         with:
           name: pkcs11-fast-report
           path: pkcs11-fast-results.json
+          if-no-files-found: warn
+
+  # ------------------------------------------------------------------
+  # Fuzz lane: fuzz markers only, no vector data. Informational like
+  # KAT (not needed by `publish`); diffs against its own frozen
+  # baseline so fuzz drift fails the job for review, never the release.
+  # ------------------------------------------------------------------
+  pkcs11-fuzz:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Same counter-batching as pkcs11-fast (see there).
+    env:
+      PKCS11_CHECK_COUNTERS_FLUSH_K: "100"
+    # The staged bundle was built on ubuntu:26.04 (glibc 2.42+) and
+    # cannot dlopen on the older host runner: run the lane in the
+    # matching userland (haskell/c-drivers precedent).
+    container:
+      image: ubuntu:26.04
+    steps:
+      # Base packages FIRST: without git installed, actions/checkout
+      # falls back to a REST tarball without .git, which the lane's
+      # PKCS11_CHECK_DIR validation would reject (it rev-parses the
+      # checkout for the results envelope).
+      - name: Base packages + uv
+        run: |
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git python3 libgmp10 libffi8 libnuma1
+          # setup-uv cannot provision inside the job container (node
+          # actions run on the host): install a pinned uv the same
+          # URL + SHA256 way as the OpenSSL prefix.
+          UV_VER=0.12.23
+          UV_SHA=9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6
+          UV_TGZ="uv-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSLO "https://github.com/astral-sh/uv/releases/download/$UV_VER/$UV_TGZ"
+          echo "$UV_SHA  $UV_TGZ" | sha256sum -c -
+          tar xzf "$UV_TGZ" -C /tmp
+          install -m 0755 /tmp/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv
+          rm -rf "$UV_TGZ" /tmp/uv-x86_64-unknown-linux-gnu
+          uv --version
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Checkout framework
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mingulov/pkcs11-check
+          ref: ${{ env.FRAMEWORK_REF }}
+          path: pkcs11-check
+      - run: uv sync --project pkcs11-check --frozen --extra dev
+      - name: Download bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: .
+      - name: Extract staged bundle
+        run: |
+          set -euo pipefail
+          test -f release-bundle.tar.gz || { echo "staged bundle missing"; exit 2; }
+          tar xzf release-bundle.tar.gz
+          ART=$(echo dist-release/haskoki-*)
+          test -f "$ART/lib/libhaskoki.so" || { echo "staged bundle broken: $ART"; exit 2; }
+      - name: Run fuzz lane
+        run: |
+          ART=$(echo dist-release/haskoki-*)
+          PKCS11_CHECK_DIR=pkcs11-check \
+            bash scripts/ci-pkcs11-lane.sh fuzz "$ART" pkcs11-fuzz-results.json
+      - name: Diff against frozen baseline
+        run: |
+          python3 scripts/check-pkcs11-baseline.py pkcs11-fuzz-results.json \
+            spec/pkcs11-check/baseline-fuzz-f19a7e130274a18becc588f334e0660c6b56cee4-openssl-memory.json
+      - name: Summarize results
+        if: always()
+        run: |
+          python3 - pkcs11-fuzz-results.json fuzz <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import sys, json
+          path, lane = sys.argv[1], sys.argv[2]
+          try:
+              s = json.load(open(path)).get("summary", {})
+              g = s.get
+              print(f"### {lane}: {g('total', 0)} tests - "
+                    f"{g('passed', 0)} passed, {g('failed', 0)} failed, "
+                    f"{g('crashed', 0)} crashed, {g('timeout', 0)} timeout, "
+                    f"{g('xfailed', 0)} xfailed, {g('skipped', 0)} skipped")
+          except Exception as e:  # noqa: BLE001
+              print(f"### {lane}: no JSON report ({e})")
+          PY
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkcs11-fuzz-report
+          path: pkcs11-fuzz-results.json
           if-no-files-found: warn
 
   # ------------------------------------------------------------------

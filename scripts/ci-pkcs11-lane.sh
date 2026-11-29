@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/ci-pkcs11-lane.sh -- pkcs11-check conformance lane (fast or kat).
+# scripts/ci-pkcs11-lane.sh -- pkcs11-check conformance lane (fast, kat or fuzz).
 #
 # Runs the external pkcs11-check consumer against a release artifact:
 # `doctor` first (hard gate: the module must load, seat one token,
@@ -14,10 +14,12 @@
 #   kat   full markers over fetched vector data: 'not (stress or fuzz)'
 #         (requires PKCS11_CHECK_DATA_DIR with wycheproof/acvp/cctv/
 #         x509-limbo content; see `pkcs11-check fetch-data all`)
+#   fuzz  fuzz markers only, no vector data: 'fuzz and not stress'
 #
 # Usage:
 #   scripts/ci-pkcs11-lane.sh fast <artifact-dir> [results.json]
 #   scripts/ci-pkcs11-lane.sh kat <artifact-dir> [results.json]
+#   scripts/ci-pkcs11-lane.sh fuzz <artifact-dir> [results.json]
 #
 # Env:
 #   PKCS11_CHECK          pkcs11-check entry point, words allowed
@@ -47,12 +49,12 @@ fail() {
   exit 1
 }
 
-[ $# -ge 2 ] || fail "usage: ci-pkcs11-lane.sh fast|kat <artifact-dir> [results.json]"
+[ $# -ge 2 ] || fail "usage: ci-pkcs11-lane.sh fast|kat|fuzz <artifact-dir> [results.json]"
 LANE="$1"
 ART="$2"
 OUT="${3:-pkcs11-$LANE-results.json}"
 
-[ "$LANE" = "fast" ] || [ "$LANE" = "kat" ] || fail "lane must be fast or kat"
+[ "$LANE" = "fast" ] || [ "$LANE" = "kat" ] || [ "$LANE" = "fuzz" ] || fail "lane must be fast, kat or fuzz"
 SO="$ART/lib/libhaskoki.so"
 [ -f "$SO" ] || fail "artifact module missing: $SO (run: scripts/make-release.sh)"
 CFG="${HASKOKI_CONFIG:-scripts/ci-backend.toml}"
@@ -114,6 +116,8 @@ if [ "$LANE" = "kat" ]; then
     || fail "kat lane needs fetched vectors under $DATA (run: pkcs11-check fetch-data all)"
   MARKER='not (stress or fuzz)'
   export PKCS11_CHECK_DATA_DIR="$DATA"
+elif [ "$LANE" = "fuzz" ]; then
+  MARKER='fuzz and not stress'
 else
   MARKER='not (wycheproof or acvp or cctv or stress or fuzz or slow)'
 fi
