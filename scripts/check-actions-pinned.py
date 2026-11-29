@@ -1120,11 +1120,13 @@ def self_test() -> int:
         # restores, log upload).
         # 56 -> 63: the pkcs11-kat-merge job (two checkouts, four
         # shard downloads, merged report upload).
-        count_ok = ("all 63 third-party" in out) if name == "real-ci-yml" else True
+        # 63 -> 67: the pkcs11-fuzz job (two checkouts, bundle
+        # download, report upload).
+        count_ok = ("all 67 third-party" in out) if name == "real-ci-yml" else True
         ok = (rc == expect) and count_ok
         print(f"{'ok' if ok else 'FAIL'}: selftest-{name}: "
               f"rc={rc} (want {expect})"
-              + ("" if name != "real-ci-yml" else " + 63/63 count"))
+              + ("" if name != "real-ci-yml" else " + 67/67 count"))
         if not ok:
             bad += 1
             print(out)
