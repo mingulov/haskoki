@@ -81,9 +81,14 @@ VERDICTS = ("fix", "permanent-non-goal", "defer-with-trigger")
 VERDICT_KINDS = ("mechanism-planned", "unsupported", "n-a", "todo")
 # A dated/event trigger: a calendar date, a release number, or an event
 # phrase (re-probe/revisit/re-evaluate, when/until, on-next-release...).
+# Whole words only: a bare substring (retrigger) or a denied trigger
+# (no/without/lacking + trigger) is not a trigger.
 TRIGGER_RE = re.compile(r"\d{4}-\d{2}(-\d{2})?|\b\d+\.\d+(\.\d+)?\b"
-                        r"|trigger|re-?probe|re-?visit|re-?evaluate"
-                        r"|\bwhen\b|\buntil\b|on\s+next", re.I)
+                        r"|\btriggers?\b|\bre-?probe\b|\bre-?visit\b"
+                        r"|\bre-?evaluate\b|\bwhen\b|\buntil\b"
+                        r"|\bon\s+next\b", re.I)
+NO_TRIGGER_RE = re.compile(r"\b(no|without|lacking)\b[^.\n]{0,40}?"
+                           r"\btriggers?\b", re.I)
 FIELDS = ["id", "kind", "dimension", "source", "input", "expected",
           "observed", "owner", "decision", "target", "test", "receipt",
           "checker_pin"]
@@ -253,6 +258,10 @@ def validate(ledger, src, counts=COUNTS, repo=REPO):
             errs.append("%s: %s must carry a verdict "
                         "(fix/permanent-non-goal/defer-with-trigger)"
                         % (rid, k))
+        if rid.startswith("todo:triage-") and d not in VERDICTS:
+            errs.append("%s: triage row must carry a verdict "
+                        "(fix/permanent-non-goal/defer-with-trigger)"
+                        % rid)
         if k in ("mechanism-planned", "unsupported", "n-a") and \
                 r["owner"] == "none":
             errs.append("%s: %s rows need a non-none owner" % (rid, k))
@@ -277,6 +286,10 @@ def validate(ledger, src, counts=COUNTS, repo=REPO):
         if d == "defer-with-trigger" and not TRIGGER_RE.search(r["target"]):
             errs.append("%s: defer-with-trigger needs a dated/event "
                         "trigger in target" % rid)
+        if d == "defer-with-trigger" and NO_TRIGGER_RE.search(r["target"]):
+            errs.append("%s: defer-with-trigger target carries a negated "
+                        "trigger (no/without/lacking + trigger is not a "
+                        "trigger)" % rid)
     for rid, r in seen.items():
         if r["kind"] in ("finding", "exclusion") and r["owner"] == "provider":
             d = r["decision"]
@@ -619,6 +632,25 @@ def self_test():
                         "deferred to a later catalog sweep; never removed")
     expect_match("verdict-defer-without-trigger",
                  validate(with_rows(r2), src), "dated/event trigger")
+    for cname, target in (
+            ("verdict-defer-negated-trigger-no",
+             "No trigger identified."),
+            ("verdict-defer-negated-trigger-without",
+             "Deferred without any trigger planned."),
+            ("verdict-defer-negated-trigger-lacking",
+             "Lacking a trigger date; revisit unscheduled.")):
+        r2 = copy.deepcopy(clean)
+        r2[vp]["decision"] = "defer-with-trigger"
+        r2[vp]["owner"] = "provider"
+        r2[vp]["target"] = target
+        expect_match(cname, validate(with_rows(r2), src),
+                     "negated trigger")
+    r2 = copy.deepcopy(clean)
+    r2[vp]["decision"] = "defer-with-trigger"
+    r2[vp]["owner"] = "provider"
+    r2[vp]["target"] = "retrigger review after the catalog sweep"
+    expect_match("verdict-defer-trigger-substring",
+                 validate(with_rows(r2), src), "dated/event trigger")
     r2 = copy.deepcopy(clean)
     r2[0]["decision"] = "fix"
     r2[0]["owner"] = "provider"
@@ -646,6 +678,22 @@ def self_test():
         r2[mi]["owner"] = "none"
         expect_match("verdict-none-owner-on-%s" % mkind,
                      validate(with_rows(r2), src), "non-none owner")
+    # Triage rows (todo:triage-*) must carry the verdict vocabulary;
+    # every other todo keeps its legacy decision.
+    vg = next(i for i, r in enumerate(clean)
+              if r["id"].startswith("todo:triage-"))
+    r2 = copy.deepcopy(clean)
+    r2[vg]["decision"] = "optional"
+    r2[vg]["owner"] = "none"
+    expect_match("legacy-optional-on-triage",
+                 validate(with_rows(r2), src), "must carry a verdict")
+    vo = next(i for i, r in enumerate(clean)
+              if r["kind"] == "todo"
+              and not r["id"].startswith("todo:triage-"))
+    r2 = copy.deepcopy(clean)
+    r2[vo]["decision"] = "optional"
+    r2[vo]["owner"] = "none"
+    expect_accepted("legacy-optional-on-non-triage-todo", r2)
     # retired-row controls
     ret = base["retired"]
 
