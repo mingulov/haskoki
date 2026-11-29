@@ -68,6 +68,7 @@ module Haskoki.Recipe.Cipher
   , encodeCtrParams
   , decodeCtrParams
   , ctrNextImage
+  , ctrDataOverflows
   , cipherRc2Codec
   , encodeRc2EcbParams
   , encodeRc2CbcParams
@@ -304,6 +305,27 @@ ctrNextImage bs n = case decodeCtrParams bs of
           let total = fromIntegral b + carry :: Int
           in fromIntegral (total .&. 0xff)
                : go rest (total `shiftR` 8)
+
+-- | Whether CTR data of the given byte length would run past the
+-- counter maximum: the counter values the data needs (one per
+-- 16-byte block, the partial tail included) exceed the values left
+-- from the counter block. PKCS#11 counts the low @ulCounterBits@
+-- bits; the arithmetic is general over 1..128 (only the full width
+-- is served). Empty input never overflows; malformed images and
+-- out-of-range widths answer 'False' (the recipe's parameter
+-- refusal owns those, never this check).
+ctrDataOverflows :: ByteString -> Int -> Bool
+ctrDataOverflows img len = case decodeCtrParams img of
+  Just (bits, cb)
+    | bits >= 1, bits <= 128, len > 0 ->
+        let space = (2 :: Integer) ^ bits
+        in toInteger blocks > space - (counterValue cb `mod` space)
+    | otherwise -> False
+  Nothing -> False
+  where
+    blocks = (len + 15) `div` 16
+    counterValue :: ByteString -> Integer
+    counterValue = BS.foldl' (\acc w -> acc * 256 + fromIntegral w) 0
 
 -- | Cipher key-length validation: membership in the recipe's key
 -- set (Triple-DES takes 16 two-key or 24 three-key bytes).

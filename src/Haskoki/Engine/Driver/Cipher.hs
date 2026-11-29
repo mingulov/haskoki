@@ -34,6 +34,7 @@ import Haskoki.Recipe.Cipher
   , cipherKeyLenValid
   , cipherParamsValid
   , cipherRecipeFor
+  , ctrDataOverflows
   , ctrRecipeFor
   , decodeCtrParams
   , decodeRc2Params
@@ -249,9 +250,20 @@ runCipher env dir mech key iv input = case key of
     Just spec -> case cipherImage iv of
       Nothing -> pure (GotCryptoError (CryptoFailed
         "driver: cipher parameter image rejected"))
-      Just cb -> case dir of
-        DirEncrypt -> toBytes <$> cipherEncrypt env spec key cb input
-        DirDecrypt -> toBytes <$> cipherDecrypt env spec key cb input
+      -- CTR counter-maximum refusal: data past the counter max
+      -- fails with the bad-param cell ('badParamCode' serves
+      -- CKR_DATA_LEN_RANGE on encrypt legs and
+      -- CKR_ENCRYPTED_DATA_LEN_RANGE on decrypt legs), never a
+      -- wrapped keystream. Malformed images keep the refusal
+      -- above ('ctrDataOverflows' answers False on those).
+      Just cb
+        | Just _ <- ctrRecipeFor mech
+        , ctrDataOverflows iv (BS.length input) ->
+            pure (GotCryptoError (CryptoBadParam "cipher"
+              "CTR data past the counter maximum"))
+        | otherwise -> case dir of
+            DirEncrypt -> toBytes <$> cipherEncrypt env spec key cb input
+            DirDecrypt -> toBytes <$> cipherDecrypt env spec key cb input
   _ -> pure (GotCryptoError (CryptoBadKey "driver"
     "block ciphers need raw symmetric key bytes"))
   where
