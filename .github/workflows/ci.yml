@@ -1408,6 +1408,7 @@ jobs:
             bash scripts/ci-pkcs11-lane.sh fuzz "$ART" pkcs11-fuzz-results.json
       - name: Diff against frozen baseline
         run: |
+          # A build-mode framework_ref override resolving to another SHA lands here as DRIFT: re-freeze this baseline at the new pin after review.
           python3 scripts/check-pkcs11-baseline.py pkcs11-fuzz-results.json \
             spec/pkcs11-check/baseline-fuzz-f19a7e130274a18becc588f334e0660c6b56cee4-openssl-memory.json
       - name: Summarize results
