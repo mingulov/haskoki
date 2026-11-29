@@ -15,23 +15,29 @@ their own verdicts and do not block the exit.
 ## Frozen reference totals
 
 Baseline:
-`spec/pkcs11-check/baseline-fast-f19a7e130274a18becc588f334e0660c6b56cee4-openssl-memory.json`
+`spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
 
-Checker pin `f19a7e130274a18becc588f334e0660c6b56cee4` (short
-`f19a7e1`), lane `fast`, backend `openssl-memory`, mode `direct`.
+Checker pin `3d75c264569f195e2b90417dd8b792ffdac012a3` (short
+`3d75c26`), lane `fast`, backend `openssl-memory`, mode `direct`.
 
 Quoted totals (equal to the baseline summary, checked by gate):
 
-total=11466 passed=5756 failed=24 crashed=0 timeout=0 xfailed=643 skipped=5043
+total=11467 passed=5757 failed=24 crashed=0 timeout=0 xfailed=643 skipped=5043
 
 ## Conversion accounting
 
-Conversions at `f19a7e1` are credited as the measured skip/xfail
+Conversions at `3d75c26` are credited as the measured skip/xfail
 delta against this freeze: 5043 skipped / 643 xfailed today. A
 conversion banks when a later run at the same checker pin shows the
 delta and the frozen baseline is re-frozen after review. Same-pin
 before/after evidence is required; a pin move re-baselines the
 freeze instead of crediting conversions.
+
+Re-baseline record (2026-11-29): pin moved `f19a7e1` -> `3d75c26`
+(pkcs11-check v0.3.2); totals moved 11466/5756/24/643/5043 ->
+11467/5757/24/643/5043 (+1 collected for the new CTR overflow test,
+which the accompanying CTR refusal fix turns into a pass). Pin move:
+zero conversions credited.
 
 ## First conversion target
 

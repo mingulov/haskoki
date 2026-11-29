@@ -62,7 +62,7 @@ use the tested artifact for a demo. No local compiler build is needed.
    If the anonymous pull step stops the first run, change visibility and
    choose **Re-run failed jobs** in that same run.
 
-Release mode retains the qualified fast-checker ref `f19a7e130274a18becc588f334e0660c6b56cee4`.
+Release mode retains the qualified fast-checker ref `3d75c264569f195e2b90417dd8b792ffdac012a3`.
 `framework_ref` overrides apply to build mode only. The image includes its
 separately pinned checker `0.3.1` and proxy `v0.3.1`.
 

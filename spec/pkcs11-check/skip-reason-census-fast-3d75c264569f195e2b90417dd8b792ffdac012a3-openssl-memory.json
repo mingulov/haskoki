@@ -1,12 +1,12 @@
 {
  "schema_version": 1,
- "checker_pin": "f19a7e130274a18becc588f334e0660c6b56cee4",
+ "checker_pin": "3d75c264569f195e2b90417dd8b792ffdac012a3",
  "lane": "fast",
  "backend": "openssl-memory",
  "purpose": "P-01 reason-mapped skip census: every frozen skip attributed to a findings-ledger row id or to the explicit unmapped bucket, plus the mechanisms.json recount.",
  "sources": {
-  "baseline": "spec/pkcs11-check/baseline-fast-f19a7e130274a18becc588f334e0660c6b56cee4-openssl-memory.json",
-  "skip_census": "spec/pkcs11-check/skip-census-fast-f19a7e130274a18becc588f334e0660c6b56cee4-openssl-memory.json",
+  "baseline": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+  "skip_census": "spec/pkcs11-check/skip-census-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
   "mechanisms": "spec/mechanisms.json",
   "ledger": "spec/findings-ledger.json",
   "return_codes": "spec/return-codes.json"
@@ -22858,7 +22858,7 @@
  ],
  "retained_xfail_ids": {
   "mode": "by-reference",
-  "source": "spec/pkcs11-check/baseline-fast-f19a7e130274a18becc588f334e0660c6b56cee4-openssl-memory.json",
+  "source": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
   "field": "xfailed_ids",
   "count": 643
  },
