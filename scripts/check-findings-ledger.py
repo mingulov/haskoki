@@ -608,7 +608,7 @@ def self_test():
     r2[vp]["decision"] = "defer-with-trigger"
     r2[vp]["owner"] = "provider"
     r2[vp]["target"] = ("unscheduled catalog-only row; reason refinement "
-                        "in WP12 Task 2; never removed")
+                        "deferred to a later catalog sweep; never removed")
     expect_match("verdict-defer-without-trigger",
                  validate(with_rows(r2), src), "dated/event trigger")
     r2 = copy.deepcopy(clean)
