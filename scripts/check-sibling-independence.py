@@ -5,7 +5,8 @@ projects p11scope, pkcs11-check, and pkcs11-proxy-ng.
 Scan set (positive list; everything else is out of scope by
 construction):
   dirs:  src/ core/ ffi/ cbits/ app/ client/ (every file, any suffix)
-  files: haskoki.cabal, Dockerfile, scripts/package-release.sh
+  files: haskoki.cabal, Dockerfile, scripts/package-release.sh,
+         scripts/make-release.sh
 
 Detector: case-insensitive sibling tokens `p11scope`,
 `pkcs11-check`, `pkcs11-proxy-ng`, plus separator-equivalent import
@@ -21,9 +22,10 @@ Carve-outs (each pinned by a self-test control):
     examples/release/ (whole directory), lane/diff scripts, CI lanes --
     legitimately reference siblings and sit outside the scan set.
   * The `tool_pins` block of scripts/package-release.sh holds version
-    records in the release manifest, not runtime imports, so its lines
-    are exempt. A `tool_pins` block that never closes is an error
-    (fail closed), as is any sibling token elsewhere in that script.
+    records in the release manifest, not runtime imports, so its
+    provenance-record lines are exempt. Any other line inside the
+    block range is an error (fail closed), as is a `tool_pins` block
+    that never closes or any sibling token elsewhere in that script.
 
 Usage: python3 scripts/check-sibling-independence.py [--self-test]
 """
@@ -37,7 +39,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 PRODUCT_DIRS = ("src", "core", "ffi", "cbits", "app", "client")
 PRODUCT_FILES = ("haskoki.cabal", "Dockerfile",
-                 "scripts/package-release.sh")
+                 "scripts/package-release.sh", "scripts/make-release.sh")
 TOOL_PINS_FILE = "scripts/package-release.sh"
 
 SIBLING_RE = re.compile(
@@ -48,6 +50,10 @@ SIBLING_RE = re.compile(
 # carry backslash escapes:  echo "  \"tool_pins\": {"
 TOOL_PINS_OPEN_RE = re.compile(r'\\?"tool_pins\\?"\s*:\s*\{')
 TOOL_PINS_CLOSE_RE = re.compile(r'^\s*(?:echo\s+")?\s*\},?"?\s*$')
+# A provenance record: one echoed JSON `"key": value` line (or the
+# raw JSON itself). Only these lines earn the carve-out.
+TOOL_PINS_RECORD_RE = re.compile(
+    r'^\s*(?:echo\s+")?\s*\\?"[\w.-]+\\?"\s*:')
 
 
 def is_scanned(rel):
@@ -60,23 +66,30 @@ def is_scanned(rel):
 def exempt_lines(rel, lines):
     """(exempt, errs). exempt holds the 1-based numbers of the
     tool_pins provenance lines of scripts/package-release.sh; errs is
-    non-empty when the block opens but never closes."""
+    non-empty when the block opens but never closes, or when a line
+    inside the block is not a provenance record."""
     if rel != TOOL_PINS_FILE:
         return set(), []
-    exempt, inside = set(), False
+    exempt, errs, inside = set(), [], False
     for i, line in enumerate(lines, 1):
         if not inside:
             if TOOL_PINS_OPEN_RE.search(line):
                 inside = True
                 exempt.add(i)
             continue
-        exempt.add(i)
         if TOOL_PINS_CLOSE_RE.match(line):
+            exempt.add(i)
             inside = False
+            continue
+        if TOOL_PINS_RECORD_RE.match(line):
+            exempt.add(i)
+            continue
+        errs.append("%s:%d: tool_pins block line is not a provenance "
+                    "record (carve-out refused)" % (rel, i))
     if inside:
-        return exempt, ["%s: tool_pins block opens but never closes "
-                        "(carve-out refused)" % rel]
-    return exempt, []
+        errs.append("%s: tool_pins block opens but never closes "
+                    "(carve-out refused)" % rel)
+    return exempt, errs
 
 
 def scan_text(rel, text):
@@ -238,6 +251,18 @@ def self_test():
                                "echo \"  \\\"tool_pins\\\": {\"\n"
                                "echo \"    \\\"checker\\\": {\\\"repo\\\": "
                                "\\\"mingulov/pkcs11-check\\\"}\"\n"))
+    expect_rejected("release-pins-embedded-command",
+                    *scan_text(TOOL_PINS_FILE,
+                               "#!/usr/bin/env bash\n"
+                               "echo \"  \\\"tool_pins\\\": {\"\n"
+                               "  pkcs11-check --version\n"
+                               "echo \"  },\"\n"))
+    expect_rejected("release-pins-non-provenance-line",
+                    *scan_text(TOOL_PINS_FILE,
+                               "#!/usr/bin/env bash\n"
+                               "echo \"  \\\"tool_pins\\\": {\"\n"
+                               "echo done\n"
+                               "echo \"  },\"\n"))
 
     # Must-accept: the known false positives stay silent.
     expect_accepted("p11call-field",
@@ -270,7 +295,9 @@ def self_test():
                       ("product-cabal", "haskoki.cabal"),
                       ("product-dockerfile", "Dockerfile"),
                       ("product-release-script",
-                       "scripts/package-release.sh")):
+                       "scripts/package-release.sh"),
+                      ("product-make-release",
+                       "scripts/make-release.sh")):
         expect_scanned(name, rel)
     for name, rel in (("consumer-tests", "tests/probe.py"),
                       ("consumer-demo-file", "docker/Dockerfile.demo"),
@@ -313,6 +340,17 @@ def self_test():
             print("ok   control src-violation-tree -> rejected")
         else:
             print("FAIL control src-violation-tree was accepted: %r"
+                  % (errs,))
+            bad += 1
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        skeleton(root, [("scripts/make-release.sh",
+                         "#!/bin/sh\nCHECKER=pkcs11-check\n")])
+        errs, _ = check_tree(root)
+        if errs and any("scripts/make-release.sh" in e for e in errs):
+            print("ok   control make-release-holds-token -> rejected")
+        else:
+            print("FAIL control make-release-holds-token was accepted: %r"
                   % (errs,))
             bad += 1
 
