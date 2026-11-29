@@ -125,6 +125,7 @@ import Haskoki.Recipe.Cipher
   , cipherRc2Codec
   , cipherRecipeFor
   , cipherRecipes
+  , ctrDataOverflows
   , ctrNextImage
   , decodeCtrParams
   , decodeRc2Params
@@ -207,6 +208,7 @@ spec = testGroup "Block-cipher recipe"
   , testCase "driver maps every triple to its CipherSpec" caseDriverMap
   , testCase "engine geometry agrees with the recipe" caseGeometryLaw
   , testCase "legacy rows resolve their operation shapes" caseLegacyShapes
+  , testCase "CTR data past the counter maximum overflows" caseCtrOverflow
   ]
 
 -- | (Name suffix, block bytes, key lengths, IV bytes, padded).
@@ -457,6 +459,40 @@ caseParams = do
     assertBool ("iv+1 refused " ++ T.unpack suffix)
       (not (cipherParamsValid r (BS.replicate (iv + 1) 0)))
     ) groupShape
+
+caseCtrOverflow :: IO ()
+caseCtrOverflow = do
+  let cbMax = BS.replicate 16 0xff
+      cbPreMax = BS.replicate 15 0xff <> BS.singleton 0xfe
+      cbZero = BS.replicate 16 0
+      imgMax = encodeCtrParams 128 cbMax
+      imgPreMax = encodeCtrParams 128 cbPreMax
+      imgZero = encodeCtrParams 128 cbZero
+  -- The oracle shape: at the counter maximum, a second block runs
+  -- past it (the partial tail consumes a whole counter value too).
+  assertBool "max + two blocks overflows" (ctrDataOverflows imgMax 32)
+  assertBool "max + partial second block overflows" (ctrDataOverflows imgMax 17)
+  -- Boundary: the maximum value itself is usable, and empty input
+  -- never overflows.
+  assertBool "max + one block fits" (not (ctrDataOverflows imgMax 16))
+  assertBool "max + empty fits" (not (ctrDataOverflows imgMax 0))
+  -- One below the maximum fits exactly two blocks, not three.
+  assertBool "pre-max + two blocks fits" (not (ctrDataOverflows imgPreMax 32))
+  assertBool "pre-max + three blocks overflows" (ctrDataOverflows imgPreMax 33)
+  -- Ordinary counter blocks never overflow on realistic lengths.
+  assertBool "zero + two blocks fits" (not (ctrDataOverflows imgZero 32))
+  assertBool "zero + one MiB fits" (not (ctrDataOverflows imgZero (1024 * 1024)))
+  -- Malformed images and out-of-range widths are not overflow
+  -- refusals (the recipe's parameter refusal owns those).
+  assertBool "malformed never overflows"
+    (not (ctrDataOverflows "not-an-image" (1024 * 1024)))
+  assertBool "truncated never overflows"
+    (not (ctrDataOverflows (BS.replicate 20 0) (1024 * 1024)))
+  -- Narrow-width arithmetic stays general (unserved widths never
+  -- reach the driver; the recipe refuses them at init).
+  let narrow = encodeCtrParams 8 (BS.replicate 15 0 <> BS.singleton 0xff)
+  assertBool "narrow exhausted + two blocks overflows" (ctrDataOverflows narrow 17)
+  assertBool "narrow exhausted + one block fits" (not (ctrDataOverflows narrow 16))
 
 caseRc2Params :: IO ()
 caseRc2Params = do

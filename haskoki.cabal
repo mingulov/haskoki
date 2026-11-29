@@ -809,6 +809,7 @@ test-suite haskoki-engine-tests
     AsyncEngineSpec
     CertificateEngineSpec
     CryptoExportSpec
+    CtrOverflowSpec
     DetachedEngineSpec
     DriverGoldenSpec
     EnvLock
