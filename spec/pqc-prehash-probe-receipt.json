@@ -1,0 +1,312 @@
+{
+  "schema": "pqc-prehash-probe-receipt/1",
+  "openssl_pin": "4.1.0",
+  "openssl_version_string": "OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)",
+  "probe_date": "2026-11-29",
+  "probe_image": "ossl410-dev:4.1.0",
+  "method": "External FIPS 204 HashML-DSA / FIPS 205 HashSLH-DSA encoding M' = 0x01 || len(ctx) || ctx || DER-OID(PH) || PH(message) (SHAKE-128: 32 bytes, SHAKE-256: 64 bytes, calibrated against sigVer ground truth), signed/verified one-shot via EVP_PKEY_sign/verify_message_init with OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING=0 (no internal encoding) plus deterministic/context-string params; deterministic KAT byte-match + hedged round-trip + tamper/wrong-OID/pure-encoding negatives + pure-mode control. NOT the forbidden shortcut: the provider never sees a raw message under pure encoding (neg-pure control proves the paths are domain-separated).",
+  "acvp_source": "usnistgov/ACVP-Server gen-val/json-files (ML-DSA-sigGen/sigVer-FIPS204, SLH-DSA-sigGen/sigVer-FIPS205)",
+  "families": {
+    "ML-DSA": {
+      "message_encoding_0": "yes",
+      "parameter_sets_probed": [
+        "ML-DSA-44",
+        "ML-DSA-65",
+        "ML-DSA-87"
+      ],
+      "deterministic_siggen_byte_matches": 30,
+      "sigver_valid": 6,
+      "hedged_round_trips": 3,
+      "negatives_pass": 9,
+      "pure_control": "ML-DSA-sigVer-FIPS204:tgId=1:tcId=3 VALID under encoding 1"
+    },
+    "SLH-DSA": {
+      "message_encoding_0": "yes",
+      "parameter_sets_probed": [
+        "SLH-DSA-SHA2-128s",
+        "SLH-DSA-SHAKE-128f"
+      ],
+      "deterministic_siggen_byte_matches": 20,
+      "sigver_valid": 4,
+      "hedged_round_trips": 2,
+      "negatives_pass": 6,
+      "pure_control": "SLH-DSA-sigVer-FIPS205:tgId=1:tcId=2 VALID under encoding 1"
+    }
+  },
+  "digest_table": [
+    {
+      "family": "ML-DSA",
+      "digest": "SHA224",
+      "acvp_hash_alg": "SHA2-224",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA224",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=28 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHA256",
+      "acvp_hash_alg": "SHA2-256",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA256",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=16 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHA384",
+      "acvp_hash_alg": "SHA2-384",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA384",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=21 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHA512",
+      "acvp_hash_alg": "SHA2-512",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA512",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=19 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHA3_224",
+      "acvp_hash_alg": "SHA3-224",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA3_224",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=24 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHA3_256",
+      "acvp_hash_alg": "SHA3-256",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA3_256",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=20 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHA3_384",
+      "acvp_hash_alg": "SHA3-384",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA3_384",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=22 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHA3_512",
+      "acvp_hash_alg": "SHA3-512",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHA3_512",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=27 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHAKE128",
+      "acvp_hash_alg": "SHAKE-128",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHAKE128",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=17 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": "SHAKE256",
+      "acvp_hash_alg": "SHAKE-256",
+      "ledger_row": "mech:CKM_HASH_ML_DSA_SHAKE256",
+      "verdict": "fix",
+      "evidence": "ML-DSA-sigGen-FIPS204:tgId=2:tcId=18 deterministic byte-match"
+    },
+    {
+      "family": "ML-DSA",
+      "digest": null,
+      "acvp_hash_alg": null,
+      "ledger_row": "mech:CKM_HASH_ML_DSA",
+      "verdict": "fix",
+      "evidence": "family accept: all 10 digest KATs byte-match, generic mechanism rides the same external-encoding path"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA224",
+      "acvp_hash_alg": "SHA2-224",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA224",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=164 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA256",
+      "acvp_hash_alg": "SHA2-256",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA256",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=170 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA384",
+      "acvp_hash_alg": "SHA2-384",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA384",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=166 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA512",
+      "acvp_hash_alg": "SHA2-512",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA512",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=169 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA3_224",
+      "acvp_hash_alg": "SHA3-224",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA3_224",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=174 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA3_256",
+      "acvp_hash_alg": "SHA3-256",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA3_256",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=168 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA3_384",
+      "acvp_hash_alg": "SHA3-384",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA3_384",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=172 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHA3_512",
+      "acvp_hash_alg": "SHA3-512",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHA3_512",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=167 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHAKE128",
+      "acvp_hash_alg": "SHAKE-128",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHAKE128",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=171 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": "SHAKE256",
+      "acvp_hash_alg": "SHAKE-256",
+      "ledger_row": "mech:CKM_HASH_SLH_DSA_SHAKE256",
+      "verdict": "fix",
+      "evidence": "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=175 deterministic byte-match"
+    },
+    {
+      "family": "SLH-DSA",
+      "digest": null,
+      "acvp_hash_alg": null,
+      "ledger_row": "mech:CKM_HASH_SLH_DSA",
+      "verdict": "fix",
+      "evidence": "family accept: all 10 digest KATs byte-match, generic mechanism rides the same external-encoding path"
+    }
+  ],
+  "kat_ids": [
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=28",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=16",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=21",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=19",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=24",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=20",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=22",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=27",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=17",
+    "ML-DSA-sigGen-FIPS204:tgId=2:tcId=18",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=53",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=49",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=56",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=52",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=54",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=48",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=46",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=59",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=50",
+    "ML-DSA-sigGen-FIPS204:tgId=4:tcId=47",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=90",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=89",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=85",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=86",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=87",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=77",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=79",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=76",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=83",
+    "ML-DSA-sigGen-FIPS204:tgId=6:tcId=80",
+    "ML-DSA-sigVer-FIPS204:tgId=2:tcId=21",
+    "ML-DSA-sigVer-FIPS204:tgId=2:tcId=25",
+    "ML-DSA-sigVer-FIPS204:tgId=4:tcId=46",
+    "ML-DSA-sigVer-FIPS204:tgId=4:tcId=52",
+    "ML-DSA-sigVer-FIPS204:tgId=6:tcId=80",
+    "ML-DSA-sigVer-FIPS204:tgId=6:tcId=85",
+    "ML-DSA-sigGen-FIPS204:tgId=14:tcId=196",
+    "ML-DSA-sigGen-FIPS204:tgId=16:tcId=226",
+    "ML-DSA-sigGen-FIPS204:tgId=18:tcId=256",
+    "ML-DSA-sigVer-FIPS204:tgId=1:tcId=3",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=164",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=170",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=166",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=169",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=174",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=168",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=172",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=167",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=171",
+    "SLH-DSA-sigGen-FIPS205:tgId=20:tcId=175",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=74",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=72",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=75",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=73",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=68",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=66",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=76",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=67",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=69",
+    "SLH-DSA-sigGen-FIPS205:tgId=8:tcId=70",
+    "SLH-DSA-sigVer-FIPS205:tgId=20:tcId=268",
+    "SLH-DSA-sigVer-FIPS205:tgId=20:tcId=271",
+    "SLH-DSA-sigVer-FIPS205:tgId=8:tcId=107",
+    "SLH-DSA-sigVer-FIPS205:tgId=8:tcId=111",
+    "SLH-DSA-sigGen-FIPS205:tgId=56:tcId=476",
+    "SLH-DSA-sigGen-FIPS205:tgId=44:tcId=377",
+    "SLH-DSA-sigVer-FIPS205:tgId=1:tcId=2"
+  ],
+  "ckr_map": {
+    "message_encoding_0_accept": "CKR_OK",
+    "message_encoding_0_reject": "CKR_MECHANISM_INVALID",
+    "note": "Both families accept, so the Phase 3 M slice serves these mechanisms (CKR_OK path). Had a family rejected, its rows would defer with a re-probe trigger and the mechanisms would stay refused with CKR_MECHANISM_INVALID."
+  },
+  "verdict_per_row": {
+    "mech:CKM_HASH_ML_DSA": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA224": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA256": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA384": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA3_224": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA3_256": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA3_384": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA3_512": "fix",
+    "mech:CKM_HASH_ML_DSA_SHA512": "fix",
+    "mech:CKM_HASH_ML_DSA_SHAKE128": "fix",
+    "mech:CKM_HASH_ML_DSA_SHAKE256": "fix",
+    "mech:CKM_HASH_SLH_DSA": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA224": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA256": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA384": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA3_224": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA3_256": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA3_384": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA3_512": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHA512": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHAKE128": "fix",
+    "mech:CKM_HASH_SLH_DSA_SHAKE256": "fix"
+  }
+}
