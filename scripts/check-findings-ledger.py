@@ -82,13 +82,20 @@ VERDICT_KINDS = ("mechanism-planned", "unsupported", "n-a", "todo")
 # A dated/event trigger: a calendar date, a release number, or an event
 # phrase (re-probe/revisit/re-evaluate, when/until, on-next-release...).
 # Whole words only: a bare substring (retrigger) or a denied trigger
-# (no/without/lacking + trigger) is not a trigger.
+# is not a trigger. Denial reads in either direction: no/without/
+# lacking before the word, or not/never/n't/unidentified/unknown/
+# missing/TBD after it within the same sentence.
 TRIGGER_RE = re.compile(r"\d{4}-\d{2}(-\d{2})?|\b\d+\.\d+(\.\d+)?\b"
                         r"|\btriggers?\b|\bre-?probe\b|\bre-?visit\b"
                         r"|\bre-?evaluate\b|\bwhen\b|\buntil\b"
                         r"|\bon\s+next\b", re.I)
 NO_TRIGGER_RE = re.compile(r"\b(no|without|lacking)\b[^.\n]{0,40}?"
                            r"\btriggers?\b", re.I)
+NO_TRIGGER_FWD_RE = re.compile(
+    r"\btriggers?\b[^.\n]{0,40}?"
+    r"(?:\w+['\u2019]t\b"
+    r"|\b(?:not|never|unidentified|unknown|missing|tbd|tba|tbc)\b)",
+    re.I)
 FIELDS = ["id", "kind", "dimension", "source", "input", "expected",
           "observed", "owner", "decision", "target", "test", "receipt",
           "checker_pin"]
@@ -286,10 +293,12 @@ def validate(ledger, src, counts=COUNTS, repo=REPO):
         if d == "defer-with-trigger" and not TRIGGER_RE.search(r["target"]):
             errs.append("%s: defer-with-trigger needs a dated/event "
                         "trigger in target" % rid)
-        if d == "defer-with-trigger" and NO_TRIGGER_RE.search(r["target"]):
+        if d == "defer-with-trigger" and (
+                NO_TRIGGER_RE.search(r["target"])
+                or NO_TRIGGER_FWD_RE.search(r["target"])):
             errs.append("%s: defer-with-trigger target carries a negated "
-                        "trigger (no/without/lacking + trigger is not a "
-                        "trigger)" % rid)
+                        "trigger (a denied trigger, before or after the "
+                        "word, is not a trigger)" % rid)
     for rid, r in seen.items():
         if r["kind"] in ("finding", "exclusion") and r["owner"] == "provider":
             d = r["decision"]
@@ -639,6 +648,27 @@ def self_test():
              "Deferred without any trigger planned."),
             ("verdict-defer-negated-trigger-lacking",
              "Lacking a trigger date; revisit unscheduled.")):
+        r2 = copy.deepcopy(clean)
+        r2[vp]["decision"] = "defer-with-trigger"
+        r2[vp]["owner"] = "provider"
+        r2[vp]["target"] = target
+        expect_match(cname, validate(with_rows(r2), src),
+                     "negated trigger")
+    for cname, target in (
+            ("verdict-defer-negated-trigger-forward-not",
+             "Trigger not yet identified."),
+            ("verdict-defer-negated-trigger-forward-never",
+             "Trigger never assigned; revisit unscheduled."),
+            ("verdict-defer-negated-trigger-forward-isnt",
+             "Trigger isn't assigned; revisit unscheduled."),
+            ("verdict-defer-negated-trigger-forward-unidentified",
+             "Trigger unidentified; revisit unscheduled."),
+            ("verdict-defer-negated-trigger-forward-unknown",
+             "Trigger unknown at this time."),
+            ("verdict-defer-negated-trigger-forward-missing",
+             "Trigger missing from the plan; revisit unscheduled."),
+            ("verdict-defer-negated-trigger-forward-tbd",
+             "Trigger TBD pending the next review.")):
         r2 = copy.deepcopy(clean)
         r2[vp]["decision"] = "defer-with-trigger"
         r2[vp]["owner"] = "provider"
