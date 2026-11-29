@@ -113,6 +113,12 @@ TODO_IDS = [
     "todo:xor-derive-des-parity", "todo:wrap-unwrap-kem-key-handle-code",
     # release-gate review notes ruled without a code change
     "todo:join-terminal-heal-order",
+    # checker #54-61 triage rows (upstream pkcs11-check gap issues)
+    "todo:triage-54", "todo:triage-55", "todo:triage-56",
+    "todo:triage-57", "todo:triage-58", "todo:triage-59",
+    "todo:triage-60",
+    "todo:triage-61-item1", "todo:triage-61-item2",
+    "todo:triage-61-item3",
 ]
 
 
