@@ -11,7 +11,11 @@ Receipt: spec/pqc-prehash-probe-receipt.json. Schema (v1):
                           "SLH-DSA": {"message_encoding_0": yes/no}}
   digest_table           [{family, digest, ledger_row, verdict, evidence}];
                          every entry names a verdict in
-                         {fix, defer-with-trigger}
+                         {fix, defer-with-trigger}; the table names
+                         every verdict row exactly once (partial or
+                         duplicated tables are refused)
+  family agreement       a "yes" family fixes every row, a "no"
+                         family defers every row
   kat_ids                ["<ACVP suite>:tgId=<n>:tcId=<n>", ...], non-empty
   ckr_map                {"message_encoding_0_accept": "CKR_*",
                           "message_encoding_0_reject": "CKR_*"}
@@ -129,6 +133,38 @@ def validate(receipt, ledger_rows, pin):
             if e.get("family") not in FAMILIES:
                 errs.append("%s family %r not in %s"
                             % (where, e.get("family"), list(FAMILIES)))
+        counts = {}
+        for e in dt:
+            row = e.get("ledger_row") if isinstance(e, dict) else None
+            try:
+                counts[row] = counts.get(row, 0) + 1
+            except TypeError:
+                continue
+        for rid in sorted(set(vpr) - set(counts)):
+            errs.append("digest_table misses verdict row %s" % rid)
+        for row in sorted((r for r in counts if counts[r] > 1),
+                          key=repr):
+            errs.append("digest_table names %r more than once" % (row,))
+    if isinstance(fams, dict):
+        for fam in FAMILIES:
+            entry = fams.get(fam)
+            ans = entry.get("message_encoding_0") \
+                if isinstance(entry, dict) else None
+            if ans not in ANSWERS:
+                continue
+            want = "fix" if ans == "yes" else "defer-with-trigger"
+            for rid in sorted(vpr):
+                m = PREHASH_RE.match(rid)
+                if m is None:
+                    continue
+                row_fam = "ML-DSA" if m.group(1) == "ML" else "SLH-DSA"
+                if row_fam == fam and vpr[rid] != want:
+                    errs.append(
+                        "verdict_per_row[%s] = %s disagrees with "
+                        "families.%s.message_encoding_0 = %s (a %s "
+                        "family %s every row)"
+                        % (rid, vpr[rid], fam, ans, ans,
+                           "fixes" if ans == "yes" else "defers"))
     kats = receipt.get("kat_ids")
     if not isinstance(kats, list) or not kats or not all(
             isinstance(k, str) and KAT_RE.match(k) for k in kats):
@@ -267,6 +303,23 @@ def self_test():
                     ledger_rows, pin))
     expect("schema-wrong", validate(mutate(["schema"], "other/9"),
                                     ledger_rows, pin))
+    d = copy.deepcopy(base)
+    d["families"]["ML-DSA"]["message_encoding_0"] = "no"
+    expect("family-no-with-fix-rows", validate(d, ledger_rows, pin))
+    d = copy.deepcopy(base)
+    d["verdict_per_row"][rid0] = "defer-with-trigger"
+    for e in d["digest_table"]:
+        if e["ledger_row"] == rid0:
+            e["verdict"] = "defer-with-trigger"
+    ledger2 = dict(ledger_rows)
+    ledger2[rid0] = "defer-with-trigger"
+    expect("family-yes-with-defer-row", validate(d, ledger2, pin))
+    d = copy.deepcopy(base)
+    d["digest_table"] = d["digest_table"][:1]
+    expect("digest-table-partial", validate(d, ledger_rows, pin))
+    d = copy.deepcopy(base)
+    d["digest_table"][1] = copy.deepcopy(d["digest_table"][0])
+    expect("digest-row-duplicated", validate(d, ledger_rows, pin))
     if bad:
         return 1
     print("prehash-receipt self-test: ok")
