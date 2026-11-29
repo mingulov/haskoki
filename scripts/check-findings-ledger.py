@@ -83,8 +83,9 @@ VERDICT_KINDS = ("mechanism-planned", "unsupported", "n-a", "todo")
 # phrase (re-probe/revisit/re-evaluate, when/until, on-next-release...).
 # Whole words only: a bare substring (retrigger) or a denied trigger
 # is not a trigger. Denial reads in either direction: no/without/
-# lacking before the word, or not/never/n't/unidentified/unknown/
-# missing/TBD after it within the same sentence.
+# lacking before the word, or a denial-of-existence phrase after it
+# within the same sentence (never/n't/unidentified/unknown/missing/
+# TBD, a "not ... identified"-shaped denial, "to be determined").
 TRIGGER_RE = re.compile(r"\d{4}-\d{2}(-\d{2})?|\b\d+\.\d+(\.\d+)?\b"
                         r"|\btriggers?\b|\bre-?probe\b|\bre-?visit\b"
                         r"|\bre-?evaluate\b|\bwhen\b|\buntil\b"
@@ -94,7 +95,10 @@ NO_TRIGGER_RE = re.compile(r"\b(no|without|lacking)\b[^.\n]{0,40}?"
 NO_TRIGGER_FWD_RE = re.compile(
     r"\btriggers?\b[^.\n]{0,40}?"
     r"(?:\w+['\u2019]t\b"
-    r"|\b(?:not|never|unidentified|unknown|missing|tbd|tba|tbc)\b)",
+    r"|\b(?:never|unidentified|unknown|missing|tbd|tba|tbc)\b"
+    r"|\bnot\b[^\S\n]+(?:(?:yet|currently)\b[^\S\n]+)?"
+    r"(?:identified|determined|specified|known|defined)\b"
+    r"|\bto\b[^\S\n]+be\b[^\S\n]+(?:determined|defined|identified)\b)",
     re.I)
 FIELDS = ["id", "kind", "dimension", "source", "input", "expected",
           "observed", "owner", "decision", "target", "test", "receipt",
@@ -629,6 +633,13 @@ def self_test():
     r2[vp]["owner"] = "provider"
     r2[vp]["target"] = "re-probe when OpenSSL 4.2 lands, 2027-01-15"
     expect_accepted("verdict-defer-with-trigger-accepted", r2)
+    # A conditional trigger names when the row re-opens; a bare "not"
+    # later in the sentence is part of the condition, not a denial.
+    r2 = copy.deepcopy(clean)
+    r2[vp]["decision"] = "defer-with-trigger"
+    r2[vp]["owner"] = "provider"
+    r2[vp]["target"] = "Trigger when the token is not busy."
+    expect_accepted("verdict-defer-conditional-trigger-accepted", r2)
     r2 = copy.deepcopy(clean)
     r2[vp]["decision"] = "fix"
     r2[vp]["owner"] = "none"
