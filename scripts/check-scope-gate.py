@@ -23,7 +23,9 @@ named):
   gate:<name>                scripts/<name>.py exists and is wired in
                              the static region of scripts/run-gates.sh
   ruling:<ledger-ref>        <ledger-ref> is a row id in
-                             spec/findings-ledger.json
+                             spec/findings-ledger.json whose decision
+                             is not `fix` (a `fix` row is in scope,
+                             so it cannot rule a non-goal out)
   checklist:<doc>#<section>  <doc> exists and carries a heading whose
                              slug is <section>
 
@@ -161,7 +163,7 @@ def static_region(text):
     return "\n".join(lines[start + 1:end])
 
 
-def resolve_record(kind, target, repo, ledger_ids, region, cache):
+def resolve_record(kind, target, repo, ledger, region, cache):
     """None when the record verifies present, else the error string.
     cache memoizes per-doc heading slugs."""
     if kind == "gate":
@@ -177,9 +179,13 @@ def resolve_record(kind, target, repo, ledger_ids, region, cache):
                     "static region" % (target, fname))
         return None
     if kind == "ruling":
-        if target not in ledger_ids:
+        if target not in ledger:
             return ("ruling:%s: no such row in spec/findings-ledger.json"
                     % target)
+        row = ledger[target]
+        if row.get("decision") == "fix":
+            return ("ruling:%s: ledger row decision is 'fix' (owner %s), "
+                    "not a non-goal ruling" % (target, row.get("owner")))
         return None
     # kind == "checklist"
     if "#" not in target:
@@ -207,7 +213,7 @@ def iter_records(line):
             for m in RECORD_RE.finditer(line)]
 
 
-def validate_map(text, repo, ledger_ids, region):
+def validate_map(text, repo, ledger, region):
     """Error strings (empty == valid) for the enforcement map text."""
     errs = []
     lines = text.splitlines()
@@ -230,7 +236,7 @@ def validate_map(text, repo, ledger_ids, region):
                         "(gate:/ruling:/checklist:)" % (nid, lineno))
             continue
         for kind, target in recs:
-            err = resolve_record(kind, target, repo, ledger_ids,
+            err = resolve_record(kind, target, repo, ledger,
                                  region, cache)
             if err:
                 errs.append("%s (line %d): %s" % (nid, lineno, err))
@@ -261,7 +267,7 @@ def validate_map(text, repo, ledger_ids, region):
                         "enforcement record" % (did, lineno))
             continue
         for kind, target in recs:
-            err = resolve_record(kind, target, repo, ledger_ids,
+            err = resolve_record(kind, target, repo, ledger,
                                  region, cache)
             if err:
                 errs.append("%s (line %d): %s" % (did, lineno, err))
@@ -271,8 +277,9 @@ def validate_map(text, repo, ledger_ids, region):
 
 
 def load_inputs(repo=REPO):
-    """(inventory_vars, map_text, ledger_ids, region, errs). errs is
-    non-empty when any input file is missing or unparseable."""
+    """(inventory_vars, map_text, ledger, region, errs). ledger maps
+    each row id to its decision/owner; errs is non-empty when any
+    input file is missing or unparseable."""
     errs = []
     try:
         inv_text = (repo / "spec" / "env-inventory.txt").read_text()
@@ -287,9 +294,11 @@ def load_inputs(repo=REPO):
         return None, None, None, None, [
             "docs/scope-enforcement-map.md is missing"]
     try:
-        ledger = json.loads((repo / "spec" / "findings-ledger.json")
-                            .read_text())
-        ledger_ids = {r["id"] for r in ledger["rows"]}
+        doc = json.loads((repo / "spec" / "findings-ledger.json")
+                         .read_text())
+        ledger = {r["id"]: {"decision": r.get("decision"),
+                            "owner": r.get("owner")}
+                  for r in doc["rows"]}
     except (OSError, ValueError, KeyError, TypeError) as e:
         return None, None, None, None, [
             "cannot read ledger row ids: %s" % e]
@@ -301,11 +310,11 @@ def load_inputs(repo=REPO):
             "cannot read scripts/run-gates.sh: %s" % e]
     if region is None:
         errs.append("run-gates.sh static region markers not found")
-    return inventory, map_text, ledger_ids, region, errs
+    return inventory, map_text, ledger, region, errs
 
 
 def run_gate():
-    inventory, map_text, ledger_ids, region, errs = load_inputs()
+    inventory, map_text, ledger, region, errs = load_inputs()
     if errs and inventory is None:
         for e in errs:
             print("FAIL: " + e)
@@ -313,7 +322,7 @@ def run_gate():
     reads, unresolvable, scan_errs = scan_tree()
     errs += scan_errs
     errs += validate_env(reads, unresolvable, inventory)
-    map_errs, checked = validate_map(map_text, REPO, ledger_ids, region)
+    map_errs, checked = validate_map(map_text, REPO, ledger, region)
     errs += map_errs
     for e in errs:
         print("FAIL: " + e)
@@ -328,7 +337,7 @@ def run_gate():
 
 
 def self_test():
-    inventory, map_text, ledger_ids, region, errs = load_inputs()
+    inventory, map_text, ledger, region, errs = load_inputs()
     if errs:
         for e in errs:
             print("FAIL: self-test inputs do not load: " + e)
@@ -336,7 +345,7 @@ def self_test():
     reads, unresolvable, scan_errs = scan_tree()
     base_errs = (scan_errs
                  + validate_env(reads, unresolvable, inventory)
-                 + validate_map(map_text, REPO, ledger_ids, region)[0])
+                 + validate_map(map_text, REPO, ledger, region)[0])
     if base_errs:
         print("FAIL: unmodified tree does not validate:")
         for e in base_errs[:5]:
@@ -393,12 +402,12 @@ def self_test():
         d = map_text.replace("gate:check-docs",
                              "gate:check-no-such-gate", 1)
         expect_match("unwired-gate",
-                     validate_map(d, REPO, ledger_ids, region)[0],
+                     validate_map(d, REPO, ledger, region)[0],
                      "check-no-such-gate")
     probe_ruling = None
     for ln in map_text.splitlines():
         for kind, target in iter_records(ln):
-            if kind == "ruling" and target in ledger_ids:
+            if kind == "ruling" and target in ledger:
                 probe_ruling = target
                 break
         if probe_ruling is not None:
@@ -409,8 +418,14 @@ def self_test():
         d = map_text.replace("ruling:" + probe_ruling,
                              "ruling:todo:no-such-row", 1)
         expect_match("unknown-ruling",
-                     validate_map(d, REPO, ledger_ids, region)[0],
+                     validate_map(d, REPO, ledger, region)[0],
                      "todo:no-such-row")
+        reverdicted = {rid: dict(row) for rid, row in ledger.items()}
+        reverdicted[probe_ruling]["decision"] = "fix"
+        expect_match("ruling-reverdicted-to-fix",
+                     validate_map(map_text, REPO, reverdicted,
+                                  region)[0],
+                     "decision is 'fix'")
     probe_check = next((m.group(1) for ln in map_text.splitlines()
                         for m in [re.search(r"checklist:(\S+?\.md#\S+)",
                                             ln)] if m), None)
@@ -420,7 +435,7 @@ def self_test():
         doc = probe_check.split("#", 1)[0].rstrip(RECORD_STRIP)
         d = map_text.replace(probe_check, doc + "#no-such-section", 1)
         expect_match("dangling-checklist",
-                     validate_map(d, REPO, ledger_ids, region)[0],
+                     validate_map(d, REPO, ledger, region)[0],
                      "no-such-section")
     disp_lines = [i for i, ln in enumerate(map_text.splitlines())
                   if DISP_ITEM_RE.match(ln)]
@@ -431,7 +446,7 @@ def self_test():
         lines.insert(disp_lines[-1] + 1,
                      "- D-99: probe item with no enforcement record.")
         expect_match("checklist-item-uncovered",
-                     validate_map("\n".join(lines), REPO, ledger_ids,
+                     validate_map("\n".join(lines), REPO, ledger,
                                   region)[0],
                      "D-99")
     ng_lines = [ln for ln in map_text.splitlines() if NG_ROW_RE.match(ln)]
@@ -441,7 +456,7 @@ def self_test():
         d = "\n".join(ln for ln in map_text.splitlines()
                       if not ln.startswith("| NG-04 "))
         expect_match("nongoal-row-dropped",
-                     validate_map(d, REPO, ledger_ids, region)[0],
+                     validate_map(d, REPO, ledger, region)[0],
                      "NG-04")
         victim = next(ln for ln in ng_lines if ln.startswith("| NG-04 "))
         bare = victim
@@ -449,11 +464,11 @@ def self_test():
             bare = bare.replace(prefix, prefix[:-1] + "_")
         d = map_text.replace(victim, bare, 1)
         expect_match("nongoal-without-record",
-                     validate_map(d, REPO, ledger_ids, region)[0],
+                     validate_map(d, REPO, ledger, region)[0],
                      "no enforcement record")
     recs = iter_records("probe `gate:check-docs`.")
     if recs == [("gate", "check-docs")] and resolve_record(
-            "gate", "check-docs", REPO, ledger_ids, region, {}) is None:
+            "gate", "check-docs", REPO, ledger, region, {}) is None:
         print("ok   control record-punctuation -> accepted")
     else:
         print("FAIL control record-punctuation was rejected: %r" % (recs,))
