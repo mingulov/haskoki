@@ -44,6 +44,12 @@ a section reference), or target-gap whose `target` names 0.6.0 release
 work (0.3.0 re-freeze: newly-probed pre-existing behaviors tracked for
 0.6.0 P-07); nothing else is accepted for them.
 
+R-08 verdict rows (kinds mechanism-planned, unsupported, n-a, todo) use
+decisions fix, permanent-non-goal or defer-with-trigger, always with a
+non-none owner; defer-with-trigger names its dated/event trigger in
+`target` (a calendar date, a release number, or an event phrase such as
+re-probe / when / until).
+
 Usage: python3 scripts/check-findings-ledger.py [--self-test]
 """
 
@@ -65,7 +71,18 @@ KINDS = ["finding", "exclusion", "function", "mechanism-planned",
          "unsupported", "n-a", "todo"]
 OWNERS = ["provider", "checker", "proxy", "none"]
 DECISIONS = ["provider-fix", "checker-fix", "supported-refusal",
-             "target-gap", "historical", "optional"]
+             "target-gap", "historical", "optional",
+             "fix", "permanent-non-goal", "defer-with-trigger"]
+# R-08 verdict vocabulary: fix-versus-non-goal dispositions for the Phase 1
+# verdict sweeps. Legacy decisions stay accepted on mechanism rows so the
+# pre-sweep ledger keeps validating; new verdict rows use these three.
+VERDICTS = ("fix", "permanent-non-goal", "defer-with-trigger")
+VERDICT_KINDS = ("mechanism-planned", "unsupported", "n-a", "todo")
+# A dated/event trigger: a calendar date, a release number, or an event
+# phrase (re-probe/revisit/re-evaluate, when/until, on-next-release...).
+TRIGGER_RE = re.compile(r"\d{4}-\d{2}(-\d{2})?|\b\d+\.\d+(\.\d+)?\b"
+                        r"|trigger|re-?probe|re-?visit|re-?evaluate"
+                        r"|\bwhen\b|\buntil\b|on\s+next", re.I)
 FIELDS = ["id", "kind", "dimension", "source", "input", "expected",
           "observed", "owner", "decision", "target", "test", "receipt",
           "checker_pin"]
@@ -221,16 +238,37 @@ def validate(ledger, src, counts=COUNTS, repo=REPO):
     # kind/decision consistency
     for rid, r in seen.items():
         k, d = r["kind"], r["decision"]
-        if k == "mechanism-planned" and d != "target-gap":
-            errs.append("%s: planned mechanism must be target-gap" % rid)
-        if k in ("unsupported", "n-a") and d != "supported-refusal":
-            errs.append("%s: %s must be supported-refusal" % (rid, k))
+        if k == "mechanism-planned" and d not in (
+                "target-gap",) + VERDICTS:
+            errs.append("%s: planned mechanism must be target-gap or a "
+                        "verdict (fix/permanent-non-goal/defer-with-trigger)"
+                        % rid)
+        if k in ("unsupported", "n-a") and d not in (
+                "supported-refusal",) + VERDICTS:
+            errs.append("%s: %s must be supported-refusal or a verdict "
+                        "(fix/permanent-non-goal/defer-with-trigger)"
+                        % (rid, k))
         if k == "exclusion":
             fam = src["exclusion_family"].get(rid)
             if r["dimension"] != "checker" or not r["source"].startswith(
                     fam + " "):
                 errs.append("%s: source must start with family %s"
                             % (rid, fam))
+    # R-08 verdict rules: verdict decisions live only on mechanism and
+    # todo rows, always carry a non-none owner, and defer-with-trigger
+    # names its dated/event trigger in target.
+    for rid, r in seen.items():
+        k, d = r["kind"], r["decision"]
+        if d in VERDICTS and k not in VERDICT_KINDS:
+            errs.append("%s: verdict decision %s is only valid on "
+                        "mechanism-planned, unsupported, n-a and todo rows"
+                        % (rid, d))
+        if d in VERDICTS and r["owner"] == "none":
+            errs.append("%s: verdict decision %s needs a non-none owner"
+                        % (rid, d))
+        if d == "defer-with-trigger" and not TRIGGER_RE.search(r["target"]):
+            errs.append("%s: defer-with-trigger needs a dated/event "
+                        "trigger in target" % rid)
     for rid, r in seen.items():
         if r["kind"] in ("finding", "exclusion") and r["owner"] == "provider":
             d = r["decision"]
@@ -507,6 +545,77 @@ def self_test():
     r2 = copy.deepcopy(rows)
     r2[j]["receipt"] = "no/such/file.md"
     expect("dangling-path", validate(with_rows(r2), src))
+    # R-08 verdict decisions: fix / permanent-non-goal / defer-with-trigger
+    # on mechanism-planned, unsupported, n-a and todo rows. Verdict rows
+    # need a non-none owner; defer-with-trigger needs a dated/event
+    # trigger in target; other kinds refuse verdict decisions.
+    # NOTE: `rows` above carries a synthesized provider-owned exclusion
+    # that live validation rejects, so the verdict controls start from
+    # the pristine baseline rows instead.
+    clean = base["rows"]
+    vp = next(i for i, r in enumerate(clean)
+              if r["kind"] == "mechanism-planned")
+    vu = next(i for i, r in enumerate(clean)
+              if r["kind"] == "unsupported")
+    vn = next(i for i, r in enumerate(clean) if r["kind"] == "n-a")
+    vt = next(i for i, r in enumerate(clean) if r["kind"] == "todo")
+
+    def expect_accepted(name, ledger_rows):
+        nonlocal bad
+        errs = validate(with_rows(ledger_rows), src)
+        if not errs:
+            print("ok   control %s -> accepted" % name)
+        else:
+            print("FAIL control %s was rejected: %r" % (name, errs))
+            bad += 1
+
+    def expect_match(name, errs, needle):
+        nonlocal bad
+        if any(needle in e for e in errs):
+            print("ok   control %s -> rejected (%s)" % (name, needle))
+        else:
+            print("FAIL control %s was not rejected for %s (got %r)"
+                  % (name, needle, errs))
+            bad += 1
+
+    r2 = copy.deepcopy(clean)
+    r2[vp]["decision"] = "fix"
+    r2[vp]["owner"] = "provider"
+    expect_accepted("verdict-fix-on-planned", r2)
+    r2 = copy.deepcopy(clean)
+    r2[vu]["decision"] = "permanent-non-goal"
+    r2[vu]["owner"] = "provider"
+    expect_accepted("verdict-permanent-non-goal-on-unsupported", r2)
+    r2 = copy.deepcopy(clean)
+    r2[vn]["decision"] = "fix"
+    r2[vn]["owner"] = "provider"
+    expect_accepted("verdict-fix-on-n-a", r2)
+    r2 = copy.deepcopy(clean)
+    r2[vt]["decision"] = "fix"
+    r2[vt]["owner"] = "provider"
+    expect_accepted("verdict-fix-on-todo", r2)
+    r2 = copy.deepcopy(clean)
+    r2[vp]["decision"] = "defer-with-trigger"
+    r2[vp]["owner"] = "provider"
+    r2[vp]["target"] = "re-probe when OpenSSL 4.2 lands, 2027-01-15"
+    expect_accepted("verdict-defer-with-trigger-accepted", r2)
+    r2 = copy.deepcopy(clean)
+    r2[vp]["decision"] = "fix"
+    r2[vp]["owner"] = "none"
+    expect_match("verdict-owner-none", validate(with_rows(r2), src),
+                 "non-none owner")
+    r2 = copy.deepcopy(clean)
+    r2[vp]["decision"] = "defer-with-trigger"
+    r2[vp]["owner"] = "provider"
+    r2[vp]["target"] = ("unscheduled catalog-only row; reason refinement "
+                        "in WP12 Task 2; never removed")
+    expect_match("verdict-defer-without-trigger",
+                 validate(with_rows(r2), src), "dated/event trigger")
+    r2 = copy.deepcopy(clean)
+    r2[0]["decision"] = "fix"
+    r2[0]["owner"] = "provider"
+    expect_match("verdict-on-finding", validate(with_rows(r2), src),
+                 "only valid on")
     # retired-row controls
     ret = base["retired"]
 
