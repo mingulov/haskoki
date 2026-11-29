@@ -251,8 +251,8 @@ def render(mechs, issues, funcs, refusals):
     L.append("## Planned mechanisms (catalog rows, not yet served)")
     L.append("")
     L.append(f"{len(planned)} rows carry behavior `planned`: catalogued with "
-             "their header identity, no evidence and no C route. Each is "
-             "tracked as a target-gap in the [findings ledger]"
+             "their header identity, no evidence and no C route. Each "
+             "carries a fix-versus-non-goal verdict in the [findings ledger]"
              "(../spec/findings-ledger.json). Reason is the first line of "
              "the row notes.")
     L.append("")

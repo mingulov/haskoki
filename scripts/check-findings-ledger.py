@@ -74,8 +74,9 @@ DECISIONS = ["provider-fix", "checker-fix", "supported-refusal",
              "target-gap", "historical", "optional",
              "fix", "permanent-non-goal", "defer-with-trigger"]
 # R-08 verdict vocabulary: fix-versus-non-goal dispositions for the Phase 1
-# verdict sweeps. Legacy decisions stay accepted on mechanism rows so the
-# pre-sweep ledger keeps validating; new verdict rows use these three.
+# verdict sweeps. Mechanism rows must carry one of these three with a
+# non-none owner; the legacy target-gap / supported-refusal decisions are
+# rejected there now that the sweep has landed.
 VERDICTS = ("fix", "permanent-non-goal", "defer-with-trigger")
 VERDICT_KINDS = ("mechanism-planned", "unsupported", "n-a", "todo")
 # A dated/event trigger: a calendar date, a release number, or an event
@@ -238,16 +239,17 @@ def validate(ledger, src, counts=COUNTS, repo=REPO):
     # kind/decision consistency
     for rid, r in seen.items():
         k, d = r["kind"], r["decision"]
-        if k == "mechanism-planned" and d not in (
-                "target-gap",) + VERDICTS:
-            errs.append("%s: planned mechanism must be target-gap or a "
-                        "verdict (fix/permanent-non-goal/defer-with-trigger)"
+        if k == "mechanism-planned" and d not in VERDICTS:
+            errs.append("%s: planned mechanism must carry a verdict "
+                        "(fix/permanent-non-goal/defer-with-trigger)"
                         % rid)
-        if k in ("unsupported", "n-a") and d not in (
-                "supported-refusal",) + VERDICTS:
-            errs.append("%s: %s must be supported-refusal or a verdict "
+        if k in ("unsupported", "n-a") and d not in VERDICTS:
+            errs.append("%s: %s must carry a verdict "
                         "(fix/permanent-non-goal/defer-with-trigger)"
                         % (rid, k))
+        if k in ("mechanism-planned", "unsupported", "n-a") and \
+                r["owner"] == "none":
+            errs.append("%s: %s rows need a non-none owner" % (rid, k))
         if k == "exclusion":
             fam = src["exclusion_family"].get(rid)
             if r["dimension"] != "checker" or not r["source"].startswith(
@@ -616,6 +618,28 @@ def self_test():
     r2[0]["owner"] = "provider"
     expect_match("verdict-on-finding", validate(with_rows(r2), src),
                  "only valid on")
+    # R-08 enforcement: mechanism rows must carry a verdict (the legacy
+    # target-gap / supported-refusal decisions are rejected there) with a
+    # non-none owner.
+    for mkind, legacy in (("mechanism-planned", "target-gap"),
+                          ("unsupported", "supported-refusal"),
+                          ("n-a", "supported-refusal")):
+        mi = next(i for i, r in enumerate(clean) if r["kind"] == mkind)
+        r2 = copy.deepcopy(clean)
+        r2[mi]["decision"] = legacy
+        r2[mi]["owner"] = "provider"
+        expect_match("legacy-%s-on-%s" % (legacy, mkind),
+                     validate(with_rows(r2), src), "must carry a verdict")
+        r2 = copy.deepcopy(clean)
+        r2[mi]["decision"] = legacy
+        r2[mi]["owner"] = "none"
+        expect_match("legacy-none-owner-on-%s" % mkind,
+                     validate(with_rows(r2), src), "non-none owner")
+        r2 = copy.deepcopy(clean)
+        r2[mi]["decision"] = "fix"
+        r2[mi]["owner"] = "none"
+        expect_match("verdict-none-owner-on-%s" % mkind,
+                     validate(with_rows(r2), src), "non-none owner")
     # retired-row controls
     ret = base["retired"]
 
