@@ -67,8 +67,8 @@ python3 scripts/check-prehash-receipt.py
 python3 scripts/check-prehash-receipt.py --self-test
 ```
 
-Env overrides: `PREHASH_WORK` (default `/tmp/prehash-probe`, mounted
-at `/work`, holds `probe` + `cases/`) and `PREHASH_ACVP` (default
+Flag overrides: `--work` (default `/tmp/prehash-probe`, mounted
+at `/work`, holds `probe` + `cases/`) and `--acvp-dir` (default
 `/tmp`, holds the 8 vector JSONs).
 
 ## Scope notes
