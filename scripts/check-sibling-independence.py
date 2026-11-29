@@ -50,10 +50,14 @@ SIBLING_RE = re.compile(
 # carry backslash escapes:  echo "  \"tool_pins\": {"
 TOOL_PINS_OPEN_RE = re.compile(r'\\?"tool_pins\\?"\s*:\s*\{')
 TOOL_PINS_CLOSE_RE = re.compile(r'^\s*(?:echo\s+")?\s*\},?"?\s*$')
-# A provenance record: one echoed JSON `"key": value` line (or the
-# raw JSON itself). Only these lines earn the carve-out.
+# A provenance record: one full echo line emitting a JSON `"key":
+# value` record, matched end to end (echo wrapper, escaped key,
+# closing quote). The payload carries no bare quote, so a trailing
+# `; ...` command appended past the closing quote never matches.
+# Only these lines earn the carve-out.
 TOOL_PINS_RECORD_RE = re.compile(
-    r'^\s*(?:echo\s+")?\s*\\?"[\w.-]+\\?"\s*:')
+    r'^\s*echo\s+"\s*\\?"[\w.-]+\\?"\s*:'
+    r'(?=(?:[^"\\]|\\.)*[^"\\\s])(?:[^"\\]|\\.)*"\s*$')
 
 
 def is_scanned(rel):
@@ -262,6 +266,16 @@ def self_test():
                                "#!/usr/bin/env bash\n"
                                "echo \"  \\\"tool_pins\\\": {\"\n"
                                "echo done\n"
+                               "echo \"  },\"\n"))
+    # A pin echo line with a trailing shell command appended must not
+    # earn the exemption: only the bare record line is provenance.
+    expect_rejected("release-pins-trailing-command",
+                    *scan_text(TOOL_PINS_FILE,
+                               "#!/usr/bin/env bash\n"
+                               "echo \"  \\\"tool_pins\\\": {\"\n"
+                               "echo \"    \\\"checker\\\": {\\\"repo\\\": "
+                               "\\\"mingulov/pkcs11-check\\\"},\"; "
+                               "pkcs11-check --version\n"
                                "echo \"  },\"\n"))
 
     # Must-accept: the known false positives stay silent.
