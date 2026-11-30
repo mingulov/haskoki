@@ -238,6 +238,8 @@ jobs:
           python3 scripts/test-demo-shards.py
           python3 scripts/test-shell-config.py
           python3 scripts/publish-coverage.py --check
+          python3 scripts/generate-ckr-matrix.py --check
+          python3 scripts/generate-ckr-matrix.py --self-test
       - name: HLint ratchet (no new hints)
         # Container steps default to sh/dash, which has no [[ =~ ]]:
         # select bash for the summary parse.
