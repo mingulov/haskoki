@@ -1243,8 +1243,8 @@ caseCoherentMessage = do
         (isRight (checkedCallWork h1Sid res (EffectCrypto fx)))
 
 -- | Two seated tokens, one token object each, and a worn
--- slot-0 auth (one SO strike short of nothing: attempts and
--- locks are what a refused reinit must leave untouched).
+-- slot-0 auth (one SO strike short of the limit: a refused
+-- reinit consumes exactly one strike and locks at the limit).
 seedInitTokenModel :: IO Model
 seedInitTokenModel = do
   let seated = addToken (addToken emptyModel (SlotId 0)) (SlotId 1)
