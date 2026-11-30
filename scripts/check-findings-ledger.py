@@ -137,6 +137,8 @@ TODO_IDS = [
     "todo:triage-61-item3",
     # Phase 2 CTR review corner: exact-exhaustion multipart wrap
     "todo:ctr-multipart-exact-exhaustion",
+    # Phase 2 Task 1 landing: GCM auth-wrap mechanism gap (5 frozen xfails)
+    "todo:auth-wrap-gcm-mechanism",
 ]
 
 
