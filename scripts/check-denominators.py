@@ -189,7 +189,7 @@ def main():
              f"name field: {line.strip()[:80]}")
     # Planner-scope wording: the behavior label claims
     # planner/in-process reachability, never C-table routing.
-    # 63 -> 66 -> 67 -> 68 -> 70 -> 78 -> 81; the session-info rows
+    # 63 -> 66 -> 67 -> 68 -> 70 -> 78 -> 81 -> 83; the session-info rows
     # reclassified first, then C_DigestKey (routed via the
     # digest-update planner), then C_SetAttributeValue (routed via
     # the object planner with executed consumer evidence), then
@@ -198,9 +198,12 @@ def main():
     # plus 4 recover rows (T-M02/T-M03 flips with executed
     # consumer evidence), then the 3 provisioning rows
     # (C_InitToken/C_InitPIN/C_SetPIN planCall arms with the
-    # provisioning consumer as executed evidence).
-    if text.count('"contract": "planned-with-behavior"') != 81:
-        fail("function-contracts.json: planned-with-behavior count != 81")
+    # provisioning consumer as executed evidence), then the
+    # auth-wrap pair (C_WrapKeyAuthenticated/
+    # C_UnwrapKeyAuthenticated std_*Authenticated routes with the
+    # authwrap consumer as executed evidence).
+    if text.count('"contract": "planned-with-behavior"') != 83:
+        fail("function-contracts.json: planned-with-behavior count != 83")
     # The three reclassified rows stay planned with
     # executed evidence (the stale "no behavior test" reasons stay gone).
     for _name in ("C_GetSessionInfo", "C_GetSlotInfo", "C_GetTokenInfo"):

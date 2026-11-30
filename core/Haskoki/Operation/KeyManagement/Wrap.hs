@@ -404,7 +404,7 @@ answerWrapLength blobLen intent fx =
           , rejReasons = ["short buffer"]
           , rejCause = Nothing
           })
-      | otherwise -> KeyEffect (PwBlobOut "wrapped") fx
+      | otherwise -> KeyEffect (PwBlobOut "wrapped" WrapOrdinary) fx
 
 -- | Wrapped-blob length for a payload length, or 'Nothing' when
 -- the payload violates the row's floor (KW: multiple-of-8 >= 16;
@@ -450,7 +450,7 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
           Right (wrapOid, _) -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs))
+              ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs)) WrapOrdinary
               , FxUnwrap mech (Just wrapOid) iv blob
               )
 

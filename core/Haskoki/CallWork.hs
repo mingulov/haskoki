@@ -210,6 +210,8 @@ callFunctionSlot fid = case fid of
   F_DeriveKey -> Nothing
   F_WrapKey -> Nothing
   F_UnwrapKey -> Nothing
+  F_WrapKeyAuthenticated -> Nothing
+  F_UnwrapKeyAuthenticated -> Nothing
   F_EncapsulateKey -> Nothing
   F_DecapsulateKey -> Nothing
   F_DigestEncryptUpdate -> Nothing
@@ -301,6 +303,8 @@ callFunctionEffect fid fx =
     F_DeriveKey -> False
     F_WrapKey -> False
     F_UnwrapKey -> False
+    F_WrapKeyAuthenticated -> False
+    F_UnwrapKeyAuthenticated -> False
     F_EncapsulateKey -> False
     F_DecapsulateKey -> False
     F_DigestEncryptUpdate -> False
@@ -417,6 +421,8 @@ callFunctionFamily fid = case fid of
   F_DeriveKey -> FamilyOther
   F_WrapKey -> FamilyOther
   F_UnwrapKey -> FamilyOther
+  F_WrapKeyAuthenticated -> FamilyOther
+  F_UnwrapKeyAuthenticated -> FamilyOther
   F_EncapsulateKey -> FamilyOther
   F_DecapsulateKey -> FamilyOther
   F_DigestEncryptUpdate -> FamilyOther

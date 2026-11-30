@@ -70,9 +70,11 @@ import Haskoki.Types
 -- | The C function a unit of key work belongs to (error
 -- attribution for finishers). Total: every constructor maps.
 -- PwBlobOut covers both wrap planners ('planWrapKey' and
--- 'planAuthWrapKey'): authenticated wrap is a C_WrapKey shape,
--- not a distinct C entry. Likewise PwUnwrap covers
--- 'planUnwrapKey' and 'planAuthUnwrapKey' under C_UnwrapKey.
+-- 'planAuthWrapKey') and PwUnwrap both unwrap planners
+-- ('planUnwrapKey' and 'planAuthUnwrapKey'); the carried
+-- 'WrapIdentity' selects the entry, so ordinary and
+-- authenticated calls attribute to their own C function and
+-- neither family relabels the other.
 workFunction :: PendingWork -> FunctionId
 workFunction work = case work of
   PwGeneratePair {} -> F_GenerateKeyPair
@@ -80,8 +82,10 @@ workFunction work = case work of
   PwGenerateKeyIv {} -> F_GenerateKey
   PwEncaps {} -> F_EncapsulateKey
   PwDecaps {} -> F_DecapsulateKey
-  PwBlobOut {} -> F_WrapKey
-  PwUnwrap {} -> F_UnwrapKey
+  PwBlobOut _ WrapOrdinary -> F_WrapKey
+  PwBlobOut _ WrapAuthenticated -> F_WrapKeyAuthenticated
+  PwUnwrap _ WrapOrdinary -> F_UnwrapKey
+  PwUnwrap _ WrapAuthenticated -> F_UnwrapKeyAuthenticated
   PwUnwrapRaw {} -> F_UnwrapKey
   PwUnwrapPad8 {} -> F_UnwrapKey
   PwUnwrapTail {} -> F_UnwrapKey
@@ -136,8 +140,8 @@ pendingObjects pw = case pw of
   PwGenerateKeyIv k _ -> [k]
   PwEncaps s _ _ -> [s]
   PwDecaps s -> [s]
-  PwBlobOut _ -> []
-  PwUnwrap k -> [k]
+  PwBlobOut _ _ -> []
+  PwUnwrap k _ -> [k]
   PwUnwrapRaw k -> [k]
   PwUnwrapPad8 k -> [k]
   PwUnwrapTail k _ _ -> [k]
@@ -207,10 +211,10 @@ keyPairCompatible (PwGenerateKeyIv _ _) (FxGenerateKey _ _ input) =
   case decodeGenArgs input of
     Just (GenPbe _) -> True
     _ -> False
-keyPairCompatible (PwBlobOut _) (FxWrap {}) = True
-keyPairCompatible (PwBlobOut _) (FxAuthWrap {}) = True
-keyPairCompatible (PwUnwrap _) (FxUnwrap {}) = True
-keyPairCompatible (PwUnwrap _) (FxAuthUnwrap {}) = True
+keyPairCompatible (PwBlobOut _ _) (FxWrap {}) = True
+keyPairCompatible (PwBlobOut _ _) (FxAuthWrap {}) = True
+keyPairCompatible (PwUnwrap _ _) (FxUnwrap {}) = True
+keyPairCompatible (PwUnwrap _ _) (FxAuthUnwrap {}) = True
 keyPairCompatible (PwUnwrapRaw _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapPad8 _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapTail {}) (FxUnwrap {}) = True
@@ -278,7 +282,7 @@ finishWork model st pw res
           ("pbe answer lengths " ++ show (BS.length mat) ++ "+"
             ++ show (BS.length iv) ++ " mismatch " ++ show keyLen ++ "+8")
     _ -> internal "pbe answer is not a key/iv pair"
-  (PwBlobOut region, GotBytes bs) -> Immediate PreparedCommit
+  (PwBlobOut region _, GotBytes bs) -> Immediate PreparedCommit
     { pcCode = CKR_OK
     , pcDelta = StateDelta []
     , pcPersist = []
@@ -286,7 +290,7 @@ finishWork model st pw res
     , pcReleases = []
     , pcReasons = ["wrapped blob ready"]
     }
-  (PwUnwrap po, GotBytes bs) -> case unpadPkcs7 16 bs of
+  (PwUnwrap po _, GotBytes bs) -> case unpadPkcs7 16 bs of
     Just mat -> publishUnwrap mat po
     Nothing -> Reject Rejection
       { rejCode = CKR_ENCRYPTED_DATA_INVALID

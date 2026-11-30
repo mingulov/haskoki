@@ -136,10 +136,13 @@ def main() -> int:
     # Floor history: 20 before message routing; 11 after the twenty
     # message-family entries left the stub generator for real bodies
     # (2026-09-30); 8 after the three async entries registered to
-    # std_Async* bodies (routing commit 577a015, 2026-09-30).
+    # std_Async* bodies (routing commit 577a015, 2026-09-30);
+    # 6 after the auth-wrap pair registered to std_*Authenticated
+    # bodies (routing commit "feat(authwrap): C framing for
+    # authenticated wrap", 2026-11-30).
     # Lower deliberately with the routing commit cited.
     check("STUB-UNIFORM-INC",
-          len(inc_bodies) >= 8 and all(
+          len(inc_bodies) >= 6 and all(
               body_voids_only(b, ("return x_live_check();",))
               for _, b in inc_bodies),
           f"all {len(inc_bodies)} generated stubs void args")

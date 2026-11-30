@@ -1413,21 +1413,6 @@
    "checker_pin": "n/a (not a checker case)"
   },
   {
-   "id": "function:C_UnwrapKeyAuthenticated",
-   "kind": "function",
-   "dimension": "c-routing",
-   "source": "cbits/function_tables.c stub_probe or cbits/abi_stubs.inc x_live_check; SUPPORTED-HOSTS.md",
-   "input": "C_UnwrapKeyAuthenticated",
-   "expected": "CKR_FUNCTION_NOT_SUPPORTED once live (CKR_CRYPTOKI_NOT_INITIALIZED before)",
-   "observed": "hard refusal in the C table; planner has no framing",
-   "owner": "none",
-   "decision": "supported-refusal",
-   "target": "B-API (traceability package); not implemented in 0.5.0.0",
-   "test": "scripts/check-release-pivots.py",
-   "receipt": "SUPPORTED-HOSTS.md",
-   "checker_pin": "n/a (not a checker case)"
-  },
-  {
    "id": "function:C_VerifySignature",
    "kind": "function",
    "dimension": "c-routing",
@@ -1478,21 +1463,6 @@
    "dimension": "c-routing",
    "source": "cbits/function_tables.c stub_probe or cbits/abi_stubs.inc x_live_check; SUPPORTED-HOSTS.md",
    "input": "C_VerifySignatureUpdate",
-   "expected": "CKR_FUNCTION_NOT_SUPPORTED once live (CKR_CRYPTOKI_NOT_INITIALIZED before)",
-   "observed": "hard refusal in the C table; planner has no framing",
-   "owner": "none",
-   "decision": "supported-refusal",
-   "target": "B-API (traceability package); not implemented in 0.5.0.0",
-   "test": "scripts/check-release-pivots.py",
-   "receipt": "SUPPORTED-HOSTS.md",
-   "checker_pin": "n/a (not a checker case)"
-  },
-  {
-   "id": "function:C_WrapKeyAuthenticated",
-   "kind": "function",
-   "dimension": "c-routing",
-   "source": "cbits/function_tables.c stub_probe or cbits/abi_stubs.inc x_live_check; SUPPORTED-HOSTS.md",
-   "input": "C_WrapKeyAuthenticated",
    "expected": "CKR_FUNCTION_NOT_SUPPORTED once live (CKR_CRYPTOKI_NOT_INITIALIZED before)",
    "observed": "hard refusal in the C table; planner has no framing",
    "owner": "none",
@@ -1728,21 +1698,6 @@
    "checker_pin": "n/a (not a checker case)"
   },
   {
-   "id": "planner:C_UnwrapKeyAuthenticated",
-   "kind": "function",
-   "dimension": "planner",
-   "source": "spec/function-contracts.json (scope: planner/in-process reachability, NOT C-table routing)",
-   "input": "C_UnwrapKeyAuthenticated",
-   "expected": "planner contract: unsupported-with-reason",
-   "observed": "planner unsupported and refused by the C table (also a C hard refusal row); operation-layer behavior tested but no planCall FunctionId and no C-table route (KeyManagementSpec authenticated-unwrapp",
-   "owner": "none",
-   "decision": "supported-refusal",
-   "target": "B-API; not implemented in 0.5.0.0",
-   "test": "spec/function-contracts.json",
-   "receipt": "scripts/check-denominators.py",
-   "checker_pin": "n/a (not a checker case)"
-  },
-  {
    "id": "planner:C_VerifySignature",
    "kind": "function",
    "dimension": "planner",
@@ -1795,21 +1750,6 @@
    "input": "C_VerifySignatureUpdate",
    "expected": "planner contract: unsupported-with-reason",
    "observed": "planner unsupported and refused by the C table (also a C hard refusal row); no validation-object verify planning",
-   "owner": "none",
-   "decision": "supported-refusal",
-   "target": "B-API; not implemented in 0.5.0.0",
-   "test": "spec/function-contracts.json",
-   "receipt": "scripts/check-denominators.py",
-   "checker_pin": "n/a (not a checker case)"
-  },
-  {
-   "id": "planner:C_WrapKeyAuthenticated",
-   "kind": "function",
-   "dimension": "planner",
-   "source": "spec/function-contracts.json (scope: planner/in-process reachability, NOT C-table routing)",
-   "input": "C_WrapKeyAuthenticated",
-   "expected": "planner contract: unsupported-with-reason",
-   "observed": "planner unsupported and refused by the C table (also a C hard refusal row); operation-layer behavior tested but no planCall FunctionId and no C-table route (KeyManagementSpec authenticated-wrappin",
    "owner": "none",
    "decision": "supported-refusal",
    "target": "B-API; not implemented in 0.5.0.0",
@@ -4078,7 +4018,7 @@
    "source": "todo.md E mechanisms (authenticated wrap)",
    "input": "auth-wrap-functions",
    "decision": "supported-refusal",
-   "target": "C_WrapKeyAuthenticated and C_UnwrapKeyAuthenticated are refused-by-design stubs (CKR_FUNCTION_NOT_SUPPORTED); no authenticated-wrap mechanism is advertised",
+   "target": "C_WrapKeyAuthenticated and C_UnwrapKeyAuthenticated are routed (std_*Authenticated bodies over planAuthWrapKey/planAuthUnwrapKey, AES-CBC only); no other authenticated-wrap mechanism is advertised",
    "test": "SUPPORTED-HOSTS.md",
    "receipt": "SUPPORTED-HOSTS.md"
   },
@@ -4527,7 +4467,7 @@
    "observed": "multipart CTR session consuming the final counter value wraps the chain image to zero and later updates pass the per-call guard (keystream reuse)",
    "owner": "provider",
    "decision": "fix",
-   "target": "Phase 2: exhausted-counter slot state or ctrNextImage semantic change (breaks pinned `advance wraps` — design decision)",
+   "target": "Phase 2: exhausted-counter slot state or ctrNextImage semantic change (breaks pinned `advance wraps` \u2014 design decision)",
    "test": "tests/engine/CtrOverflowSpec.hs::ctr counter maximum",
    "receipt": "none: multipart exhaustion fix not landed yet",
    "checker_pin": "n/a (not a checker case)"
@@ -4548,7 +4488,9 @@
    "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
    "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
    "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
-   "retired_by": ["cc41235"],
+   "retired_by": [
+    "cc41235"
+   ],
    "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
   },
   {
@@ -4565,7 +4507,9 @@
    "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
    "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
    "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
-   "retired_by": ["cc41235"],
+   "retired_by": [
+    "cc41235"
+   ],
    "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
   },
   {
@@ -4582,7 +4526,9 @@
    "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
    "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
    "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
-   "retired_by": ["cc41235"],
+   "retired_by": [
+    "cc41235"
+   ],
    "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
   },
   {
@@ -4599,7 +4545,9 @@
    "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
    "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
    "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
-   "retired_by": ["cc41235"],
+   "retired_by": [
+    "cc41235"
+   ],
    "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
   },
   {

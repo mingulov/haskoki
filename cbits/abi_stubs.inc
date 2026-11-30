@@ -57,34 +57,6 @@ static CK_DECLARE_FUNCTION(CK_RV, x32_C_GetSessionValidationFlags)
   return x_live_check();
 }
 
-static CK_DECLARE_FUNCTION(CK_RV, x32_C_WrapKeyAuthenticated)
-(CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_OBJECT_HANDLE p3, CK_BYTE * p4, CK_ULONG p5, CK_BYTE * p6, CK_ULONG * p7) {
-  (void)p0;
-  (void)p1;
-  (void)p2;
-  (void)p3;
-  (void)p4;
-  (void)p5;
-  (void)p6;
-  (void)p7;
-  return x_live_check();
-}
-
-static CK_DECLARE_FUNCTION(CK_RV, x32_C_UnwrapKeyAuthenticated)
-(CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4, CK_ATTRIBUTE * p5, CK_ULONG p6, CK_BYTE * p7, CK_ULONG p8, CK_OBJECT_HANDLE * p9) {
-  (void)p0;
-  (void)p1;
-  (void)p2;
-  (void)p3;
-  (void)p4;
-  (void)p5;
-  (void)p6;
-  (void)p7;
-  (void)p8;
-  (void)p9;
-  return x_live_check();
-}
-
 /* HASKOKI_FILL_300_NEW(T): assign post-2.40 entries of table pointer (T) in pinned order. */
 #define HASKOKI_FILL_300_NEW(T) \
   do { \
@@ -127,6 +99,6 @@ static CK_DECLARE_FUNCTION(CK_RV, x32_C_UnwrapKeyAuthenticated)
     (T)->C_AsyncComplete = std_AsyncComplete; \
     (T)->C_AsyncGetID = std_AsyncGetID; \
     (T)->C_AsyncJoin = std_AsyncJoin; \
-    (T)->C_WrapKeyAuthenticated = x32_C_WrapKeyAuthenticated; \
-    (T)->C_UnwrapKeyAuthenticated = x32_C_UnwrapKeyAuthenticated; \
+    (T)->C_WrapKeyAuthenticated = std_WrapKeyAuthenticated; \
+    (T)->C_UnwrapKeyAuthenticated = std_UnwrapKeyAuthenticated; \
   } while (0)

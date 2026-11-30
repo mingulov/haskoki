@@ -529,11 +529,11 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 
 ## Function contracts
 
-104 function contracts from spec/function-contracts.json 2 not-applicable, 81 planned-with-behavior, 21 unsupported-with-reason. The contract scope is planner/in-process reachability, NOT C-table routing, so the planner and C columns can differ.
+104 function contracts from spec/function-contracts.json 2 not-applicable, 83 planned-with-behavior, 19 unsupported-with-reason. The contract scope is planner/in-process reachability, NOT C-table routing, so the planner and C columns can differ.
 
 ### C hard refusals
 
-11 C functions are refused by the C function tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): `C_GetObjectSize`, `C_GetOperationState`, `C_GetSessionValidationFlags`, `C_LoginUser`, `C_SetOperationState`, `C_UnwrapKeyAuthenticated`, `C_VerifySignature`, `C_VerifySignatureFinal`, `C_VerifySignatureInit`, `C_VerifySignatureUpdate`, `C_WrapKeyAuthenticated`. Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) give the mandated legacy responses and are not counted. These are the "C routing" refusals; they are a different set from the planner-unsupported contracts below. Decisions are in the [findings ledger](../spec/findings-ledger.json).
+9 C functions are refused by the C function tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): `C_GetObjectSize`, `C_GetOperationState`, `C_GetSessionValidationFlags`, `C_LoginUser`, `C_SetOperationState`, `C_VerifySignature`, `C_VerifySignatureFinal`, `C_VerifySignatureInit`, `C_VerifySignatureUpdate`. Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) give the mandated legacy responses and are not counted. These are the "C routing" refusals; they are a different set from the planner-unsupported contracts below. Decisions are in the [findings ledger](../spec/findings-ledger.json).
 
 | function | ordinal (3.2) | C routing | planner contract | planner reason |
 |---|---|---|---|---|
@@ -639,8 +639,8 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 | C_AsyncComplete | 100 | served | planned-with-behavior |  |
 | C_AsyncGetID | 101 | served | planned-with-behavior |  |
 | C_AsyncJoin | 102 | served | planned-with-behavior |  |
-| C_WrapKeyAuthenticated | 103 | hard refusal (C routing) | unsupported-with-reason | operation-layer behavior tested but no planCall FunctionId and no C-table route (KeyManagementSpec authenticated-wrapping cases) |
-| C_UnwrapKeyAuthenticated | 104 | hard refusal (C routing) | unsupported-with-reason | operation-layer behavior tested but no planCall FunctionId and no C-table route (KeyManagementSpec authenticated-unwrapping cases) |
+| C_WrapKeyAuthenticated | 103 | served | planned-with-behavior |  |
+| C_UnwrapKeyAuthenticated | 104 | served | planned-with-behavior |  |
 
 Release-wide limitations (reviewed, non-generated):
 

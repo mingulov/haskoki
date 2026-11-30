@@ -419,10 +419,13 @@ import Haskoki.Operation.KeyManagement
   , finishWork
   , keyBytesOf
   , keyPairCompatible
+  , planAuthUnwrapKey
+  , planAuthWrapKey
   , planGenerateKey
   , planGenerateKeyPair
   , planUnwrapKey
   , planWrapKey
+  , workFunction
   )
 import Haskoki.Operation.Kem
   ( kemAlgOfKey
@@ -6475,6 +6478,12 @@ foreign export ccall "haskoki_std_wrap_key" haskokiStdWrapKey
 foreign export ccall "haskoki_std_unwrap_key" haskokiStdUnwrapKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
+foreign export ccall "haskoki_std_wrap_key_authenticated" haskokiStdWrapKeyAuthenticated
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
+  -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
+foreign export ccall "haskoki_std_unwrap_key_authenticated" haskokiStdUnwrapKeyAuthenticated
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
+  -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
 foreign export ccall "haskoki_std_derive_hkdf" haskokiStdDeriveHkdf
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
   -> Ptr Word8 -> CULong -> CULong -> CULong -> CULong
@@ -6523,6 +6532,15 @@ publishWrapResult inst pr pOut pLen = case pr of
         | otherwise -> pokeBlob (pcOutputs pc) pOut pLen
   Execute _ _ -> pure ckrGeneralError
 
+-- | The terminal-event identity for a wrap/unwrap plan: effects
+-- attribute through the pending work's carried identity
+-- ('workFunction'), so ordinary and authenticated legs report
+-- under their own entry; denials and immediate legs (no pending
+-- work) attribute to the entry's own identity.
+keyPlanFunction :: FunctionId -> KeyPlan -> FunctionId
+keyPlanFunction _ (KeyEffect pw _) = workFunction pw
+keyPlanFunction def _ = def
+
 -- | Execute one wrap plan through the instance backend.
 runWrapPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan -> Ptr Word8 -> Ptr CULong
@@ -6561,18 +6579,57 @@ haskokiStdWrapKey ctx h (CULong mech) pIv (CULong ivLen)
                 mid = MechanismId (fromIntegral mech)
             params <- normalizeMechParams mid pIv ivLen raw
             m <- snapshotModel (siEnv inst)
-            rv <- runWrapPlan inst m st
-              (planWrapKey m st mid params
-                (ExternalHandle (fromIntegral wrapH))
-                (ExternalHandle (fromIntegral targetH)) intent)
-              pOut pLen
+            let plan = planWrapKey m st mid params
+                  (ExternalHandle (fromIntegral wrapH))
+                  (ExternalHandle (fromIntegral targetH)) intent
+            rv <- runWrapPlan inst m st plan pOut pLen
             -- Successful NULL/short queries answer lengths
             -- without crypto; refused queries report through
             -- the hook (policy denials must reject).
             if (pOut == nullPtr && rv == ckrOk) || rv == ckrBufferTooSmall
               then pure rv
-              else usdtTerminalKey inst F_WrapKey mid params
+              else usdtTerminalKey inst (keyPlanFunction F_WrapKey plan) mid params
                 (Just (ExternalHandle (fromIntegral wrapH))) rv
+
+-- | Wrap one key with associated data: the mechanism
+-- parameters ride the raw block (a 16-byte IV for AES-CBC, the
+-- only served row); the tag binds the blob, the AAD, and the
+-- wrapping key. A NULL out-buffer queries the blob length; the
+-- terminal event attributes through the carried identity.
+haskokiStdWrapKeyAuthenticated
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
+  -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
+haskokiStdWrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen)
+    (CULong wrapH) (CULong targetH) pAad (CULong aadLen) pOut pLen =
+  withStdCtx ctx $ \inst ->
+    if pLen == nullPtr
+      then pure ckrArgsBad
+      else withSessionState inst h $ \st -> do
+        eIv <- decodeInputBytes pIv ivLen
+        case eIv of
+          Left _ -> pure ckrArgsBad
+          Right raw -> do
+            eAad <- decodeInputBytes pAad aadLen
+            case eAad of
+              Left _ -> pure ckrArgsBad
+              Right aad -> do
+                CULong cap <- peek pLen
+                let intent = if pOut == nullPtr then IntentNull
+                             else IntentBuffer (fromIntegral cap)
+                    mid = MechanismId (fromIntegral mech)
+                params <- normalizeMechParams mid pIv ivLen raw
+                m <- snapshotModel (siEnv inst)
+                let plan = planAuthWrapKey m st mid params
+                      (ExternalHandle (fromIntegral wrapH))
+                      (ExternalHandle (fromIntegral targetH)) aad intent
+                rv <- runWrapPlan inst m st plan pOut pLen
+                -- Successful NULL/short queries answer lengths
+                -- without crypto; refused queries report through
+                -- the hook (policy denials must reject).
+                if (pOut == nullPtr && rv == ckrOk) || rv == ckrBufferTooSmall
+                  then pure rv
+                  else usdtTerminalKey inst (keyPlanFunction F_WrapKeyAuthenticated plan)
+                    mid params (Just (ExternalHandle (fromIntegral wrapH))) rv
 
 -- | Unwrap one blob into a key from a template frame.
 haskokiStdUnwrapKey
@@ -6599,18 +6656,65 @@ haskokiStdUnwrapKey ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
                     let mid = MechanismId (fromIntegral mech)
                     params <- normalizeMechParams mid pIv ivLen raw
                     m <- snapshotModel (siEnv inst)
-                    eHs <- runKeyPlan inst m st
-                      (planUnwrapKey (envRules (siEnv inst)) m st
-                        mid params
-                        (ExternalHandle (fromIntegral wrapH)) blob entries)
+                    let plan = planUnwrapKey (envRules (siEnv inst)) m st
+                          mid params
+                          (ExternalHandle (fromIntegral wrapH)) blob entries
+                        fid = keyPlanFunction F_UnwrapKey plan
+                    eHs <- runKeyPlan inst m st plan
                     let wh = ExternalHandle (fromIntegral wrapH)
                     case eHs of
-                      Left rv -> usdtTerminalKey inst F_UnwrapKey mid params (Just wh) rv
+                      Left rv -> usdtTerminalKey inst fid mid params (Just wh) rv
                       Right [oh] -> do
                         poke phKey (CULong oh)
-                        usdtTerminalKey inst F_UnwrapKey mid params (Just wh) ckrOk
-                      Right _ -> usdtTerminalKey inst F_UnwrapKey mid params (Just wh)
+                        usdtTerminalKey inst fid mid params (Just wh) ckrOk
+                      Right _ -> usdtTerminalKey inst fid mid params (Just wh)
                         ckrGeneralError
+
+-- | Unwrap one authenticated blob into a key from a template
+-- frame: the tag is verified against the associated data before
+-- the key mints. The terminal event attributes through the
+-- carried identity.
+haskokiStdUnwrapKeyAuthenticated
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
+  -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
+haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
+    pBlob (CULong blobLen) pFrame (CULong frameLen) pAad (CULong aadLen) phKey =
+  withStdCtx ctx $ \inst ->
+    if phKey == nullPtr
+      then pure ckrArgsBad
+      else withSessionState inst h $ \st -> do
+        eIv <- decodeInputBytes pIv ivLen
+        case eIv of
+          Left _ -> pure ckrArgsBad
+          Right raw -> do
+            eBlob <- decodeInputBytes pBlob blobLen
+            case eBlob of
+              Left _ -> pure ckrArgsBad
+              Right blob -> do
+                eTmpl <- readFrame pFrame (CULong frameLen)
+                case eTmpl of
+                  Left ferr -> pure (frameErrorRV ferr)
+                  Right entries -> do
+                    eAad <- decodeInputBytes pAad aadLen
+                    case eAad of
+                      Left _ -> pure ckrArgsBad
+                      Right aad -> do
+                        let mid = MechanismId (fromIntegral mech)
+                        params <- normalizeMechParams mid pIv ivLen raw
+                        m <- snapshotModel (siEnv inst)
+                        let plan = planAuthUnwrapKey (envRules (siEnv inst)) m st
+                              mid params
+                              (ExternalHandle (fromIntegral wrapH)) blob aad entries
+                            fid = keyPlanFunction F_UnwrapKeyAuthenticated plan
+                        eHs <- runKeyPlan inst m st plan
+                        let wh = ExternalHandle (fromIntegral wrapH)
+                        case eHs of
+                          Left rv -> usdtTerminalKey inst fid mid params (Just wh) rv
+                          Right [oh] -> do
+                            poke phKey (CULong oh)
+                            usdtTerminalKey inst fid mid params (Just wh) ckrOk
+                          Right _ -> usdtTerminalKey inst fid mid params (Just wh)
+                            ckrGeneralError
 
 -- | Opaque derive for the ECDH, DH, SHA-KDF, TLS-PRF,
 -- SP 800-108, TLS-KDF, IKE, byte-op, and key-material rows: the

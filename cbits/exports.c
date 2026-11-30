@@ -78,6 +78,24 @@ extern CK_RV std_DecapsulateKey(CK_SESSION_HANDLE hSession,
                                 CK_BYTE_PTR pCiphertext,
                                 CK_ULONG ulCiphertextLen,
                                 CK_OBJECT_HANDLE_PTR phKey);
+extern CK_RV std_WrapKeyAuthenticated(CK_SESSION_HANDLE hSession,
+                                      CK_MECHANISM_PTR pMechanism,
+                                      CK_OBJECT_HANDLE hWrappingKey,
+                                      CK_OBJECT_HANDLE hKey,
+                                      CK_BYTE_PTR pAssociatedData,
+                                      CK_ULONG ulAssociatedDataLen,
+                                      CK_BYTE_PTR pWrappedKey,
+                                      CK_ULONG_PTR pulWrappedKeyLen);
+extern CK_RV std_UnwrapKeyAuthenticated(CK_SESSION_HANDLE hSession,
+                                        CK_MECHANISM_PTR pMechanism,
+                                        CK_OBJECT_HANDLE hUnwrappingKey,
+                                        CK_BYTE_PTR pWrappedKey,
+                                        CK_ULONG ulWrappedKeyLen,
+                                        CK_ATTRIBUTE_PTR pTemplate,
+                                        CK_ULONG ulAttributeCount,
+                                        CK_BYTE_PTR pAssociatedData,
+                                        CK_ULONG ulAssociatedDataLen,
+                                        CK_OBJECT_HANDLE_PTR phKey);
 
 /* Lifecycle-aware stub result: state first (matches the contract
  * order), arguments are never inspected by stubs. Fork children observe no

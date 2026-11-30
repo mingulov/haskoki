@@ -135,7 +135,7 @@ caseConstNamespaces =
 
 -- | Namespace class: object ops touch objects/handles only, session
 -- ops touch sessions only, token ops touch token-auth only
--- (verified against every applyOp branch in Transition.hs).
+-- (verified against every applyOp branch in Transition/Publish.hs).
 -- Deliberately exhaustive with no catch-all: a new constructor
 -- fails compilation here (fatal-omissions) instead of inheriting
 -- a class silently.

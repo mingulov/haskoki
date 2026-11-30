@@ -172,6 +172,7 @@ library haskoki-core
     Haskoki.Operation.Signature
     Haskoki.Operation.State
     Haskoki.Transition
+    Haskoki.Transition.Publish
     Haskoki.Output
     Haskoki.Registry
     Haskoki.Registry.ExplicitTables

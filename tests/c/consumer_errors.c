@@ -787,8 +787,10 @@ int main(int argc, char **argv) {
    * stub_parallel handlers. Garbage args, stub code wins, same
    * contract as above (x_live_check / stub_probe ->
    * CKR_FUNCTION_NOT_SUPPORTED when live; stub_parallel ->
-   * CKR_FUNCTION_NOT_PARALLEL). Direct-only: module contract, out
-   * of the parity transcript. */
+   * CKR_FUNCTION_NOT_PARALLEL). The routed auth-wrap pair pins
+   * the routed precedence instead (liveness -> args -> behavior:
+   * garbage args answer CKR_ARGUMENTS_BAD, never the stub code).
+   * Direct-only: module contract, out of the parity transcript. */
   if (!isProxy) {
     CK_FLAGS vflags = 0;
     CK_ULONG outlen = 0;
@@ -812,13 +814,13 @@ int main(int argc, char **argv) {
     rv = g_t32->C_WrapKeyAuthenticated(0xFFFFFFFFUL, NULL_PTR,
                                        0xFFFFFFFFUL, 0xFFFFFFFFUL, NULL_PTR,
                                        0, NULL_PTR, &outlen);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub wrap-key-authenticated (3.2)");
+    CHECKM(rv == CKR_ARGUMENTS_BAD,
+           "routed wrap-key-authenticated refuses args (3.2)");
     rv = g_t32->C_UnwrapKeyAuthenticated(0xFFFFFFFFUL, NULL_PTR,
                                          0xFFFFFFFFUL, NULL_PTR, 0, NULL_PTR,
                                          0, NULL_PTR, 0, &hkey);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub unwrap-key-authenticated (3.2)");
+    CHECKM(rv == CKR_ARGUMENTS_BAD,
+           "routed unwrap-key-authenticated refuses args (3.2)");
     rv = legacy->C_GetObjectSize(0xFFFFFFFFUL, 0xFFFFFFFFUL, &outlen);
     CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
            "stub get-object-size (legacy)");

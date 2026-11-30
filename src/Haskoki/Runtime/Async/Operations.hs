@@ -214,8 +214,8 @@ jobFunctionCoherent JobGenKey (WorkKey _ pw _) = case pw of
   PwGeneratePair _ _ -> False
   PwEncaps {} -> False
   PwDecaps _ -> False
-  PwBlobOut _ -> False
-  PwUnwrap _ -> False
+  PwBlobOut _ _ -> False
+  PwUnwrap _ _ -> False
   PwUnwrapRaw _ -> False
   PwUnwrapPad8 _ -> False
   PwUnwrapTail {} -> False
@@ -229,8 +229,8 @@ jobFunctionCoherent JobGenKeyPair (WorkKey _ pw _) = case pw of
   PwGeneratePair _ _ -> True
   PwEncaps {} -> False
   PwDecaps _ -> False
-  PwBlobOut _ -> False
-  PwUnwrap _ -> False
+  PwBlobOut _ _ -> False
+  PwUnwrap _ _ -> False
   PwUnwrapRaw _ -> False
   PwUnwrapPad8 _ -> False
   PwUnwrapTail {} -> False

@@ -269,6 +269,12 @@ PLANNED = {
     "C_UnwrapKey": ("c-table:std_UnwrapKey",
                   [("haskoki-model-tests", "tests/model/KeyManagementSpec.hs"),
                    ("test-consumers.sh", "tests/c/consumer_roundtrip.c")]),
+    "C_WrapKeyAuthenticated": ("c-table:std_WrapKeyAuthenticated",
+                [("haskoki-model-tests", "tests/model/KeyManagementSpec.hs"),
+                 ("test-consumers.sh", "tests/c/consumer_authwrap.c")]),
+    "C_UnwrapKeyAuthenticated": ("c-table:std_UnwrapKeyAuthenticated",
+                  [("haskoki-model-tests", "tests/model/KeyManagementSpec.hs"),
+                   ("test-consumers.sh", "tests/c/consumer_authwrap.c")]),
     "C_AsyncComplete": ("haskoki-export:haskoki_hs_async_complete",
                         [("haskoki-engine-tests", "tests/engine/AsyncEngineSpec.hs"),
                          ("haskoki-engine-tests", "tests/engine/DetachedEngineSpec.hs"),
@@ -394,8 +400,6 @@ UNSUPPORTED = {
     "C_VerifySignatureUpdate": "no validation-object verify planning",
     "C_VerifySignatureFinal": "no validation-object verify planning",
     "C_GetSessionValidationFlags": "no validation-flags planning",
-    "C_WrapKeyAuthenticated": UNWIRed_OP + " (KeyManagementSpec authenticated-wrapping cases)",
-    "C_UnwrapKeyAuthenticated": UNWIRed_OP + " (KeyManagementSpec authenticated-unwrapping cases)",
 }
 
 NOT_APPLICABLE = {
@@ -465,10 +469,6 @@ REFUSAL_EVIDENCE = {
                                 "tests/c/consumer_errors.c")],
     "C_GetSessionValidationFlags": [("test-consumers.sh",
                                      "tests/c/consumer_errors.c")],
-    "C_WrapKeyAuthenticated": [("test-consumers.sh",
-                                "tests/c/consumer_errors.c")],
-    "C_UnwrapKeyAuthenticated": [("test-consumers.sh",
-                                  "tests/c/consumer_errors.c")],
 }
 
 # Reviewed task-label aliases: the dual/recover rows cite the
