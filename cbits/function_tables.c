@@ -784,15 +784,15 @@ static CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
  * yield the stub code (pinned by the STB stub-beats-args checks),
  * so argument bugs in stub CALLERS are invisible here by design;
  * routed entries keep liveness -> args -> behavior. Per-entry
- * setting (3 x stub_probe, 2 x stub_parallel):
- * stub_GetOperationState, stub_SetOperationState,
- * stub_GetObjectSize -> stub_probe (NOT_INITIALIZED pre-init,
- * NOT_SUPPORTED live); stub_GetFunctionStatus,
- * stub_CancelFunction -> stub_parallel (legacy parallel pair:
- * NOT_PARALLEL live). Revisit: when an entry gains an
- * implementation it leaves this table for the routed shape
- * (InitToken/InitPIN/SetPIN routed by the token-provisioning
- * lifecycle). Structural uniformity is gated
+ * setting (2 x stub_probe, 2 x stub_parallel):
+ * stub_GetOperationState, stub_SetOperationState -> stub_probe
+ * (NOT_INITIALIZED pre-init, NOT_SUPPORTED live);
+ * stub_GetFunctionStatus, stub_CancelFunction -> stub_parallel
+ * (legacy parallel pair: NOT_PARALLEL live). Revisit: when an
+ * entry gains an implementation it leaves this table for the
+ * routed shape (InitToken/InitPIN/SetPIN routed by the
+ * token-provisioning lifecycle; GetObjectSize routed by the
+ * object-size planner). Structural uniformity is gated
  * (STUB-UNIFORM-LEGACY). */
 
 static CK_RV stub_probe(void) {
@@ -833,18 +833,10 @@ static CK_RV stub_SetOperationState(CK_SESSION_HANDLE h, CK_BYTE_PTR p,
   return stub_probe();
 }
 /* Login/logout routed (std_Login/std_Logout). */
-/* Create/copy/destroy/get-attribute/set-attribute/find routed
- * (std_CreateObject/std_CopyObject/std_DestroyObject/
- * std_GetAttributeValue/std_SetAttributeValue/std_FindObjectsInit/
- * std_FindObjects/std_FindObjectsFinal). GetObjectSize stays
- * honestly unsupported (no engine planner). */
-static CK_RV stub_GetObjectSize(CK_SESSION_HANDLE h, CK_OBJECT_HANDLE o,
-                                 CK_ULONG_PTR n) {
-  (void)h;
-  (void)o;
-  (void)n;
-  return stub_probe();
-}
+/* Create/copy/destroy/object-size/get-attribute/set-attribute/find
+ * routed (std_CreateObject/std_CopyObject/std_DestroyObject/
+ * std_GetObjectSize/std_GetAttributeValue/std_SetAttributeValue/
+ * std_FindObjectsInit/std_FindObjects/std_FindObjectsFinal). */
 /* Digest update/final/key routed (std_DigestUpdate/
  * std_DigestKey/std_DigestFinal). */
 /* Sign/verify recovery routed (std_SignRecoverInit/
@@ -913,6 +905,9 @@ extern CK_RV std_SetAttributeValue(CK_SESSION_HANDLE hSession,
                                    CK_ULONG ulCount);
 extern CK_RV std_DestroyObject(CK_SESSION_HANDLE hSession,
                                CK_OBJECT_HANDLE hObject);
+extern CK_RV std_GetObjectSize(CK_SESSION_HANDLE hSession,
+                               CK_OBJECT_HANDLE hObject,
+                               CK_ULONG_PTR pulSize);
 extern CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession,
                                    CK_OBJECT_HANDLE hObject,
                                    CK_ATTRIBUTE_PTR pTemplate,
@@ -1066,7 +1061,7 @@ static struct CK_FUNCTION_LIST g_function_list = {
   .C_CreateObject = std_CreateObject,
   .C_CopyObject = std_CopyObject,
   .C_DestroyObject = std_DestroyObject,
-  .C_GetObjectSize = stub_GetObjectSize,
+  .C_GetObjectSize = std_GetObjectSize,
   .C_GetAttributeValue = std_GetAttributeValue,
   .C_SetAttributeValue = std_SetAttributeValue,
   .C_FindObjectsInit = std_FindObjectsInit,

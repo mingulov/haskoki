@@ -28,21 +28,21 @@ baseline's `checker_pin`.
 Quoted totals (equal to the baseline `summary` section, checked by gate):
 
 - total=11467: `summary.total` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- passed=5758: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- passed=5761: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - failed=24: `summary.failed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - crashed=0: `summary.crashed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - timeout=0: `summary.timeout` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- xfailed=648: `summary.xfailed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- xfailed=645: `summary.xfailed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - skipped=5037: `summary.skipped` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 
 ## Conversion accounting
 
 Conversions at `3d75c26` are credited as the measured skip/xfail
-delta against this freeze: 5037 skipped / 648 xfailed today. A
+delta against this freeze: 5037 skipped / 645 xfailed today. A
 conversion banks when a later run at the same checker pin shows the
 delta and the frozen baseline is re-frozen after review. Same-pin
 before/after evidence is required; a pin move re-baselines the
-freeze instead of crediting conversions. The 5037 skipped / 648
+freeze instead of crediting conversions. The 5037 skipped / 645
 xfailed tallies are the Quoted totals `summary.skipped` and
 `summary.xfailed` from the same baseline artifact at the same
 envelope SHA.
@@ -117,6 +117,35 @@ them apart.
   at the re-freeze commit carrying this entry (`feat(authwrap): C
   framing for authenticated wrap` on `feat/070-phase2`); producing
   lane results sha256:`f77fc5a42b63f433aa56489dd982cdefa002e6bc47acd0c45526ff7b4516c565`
+  (11467 tests; checker exit 1, the findings-expected code)
+
+### 2026-11-30 objectsize-planner
+
+- before: total=11467, passed=5758, failed=24, xfailed=648,
+  skipped=5037 (`summary.*` from
+  `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`)
+- after: total=11467, passed=5761, failed=24, xfailed=645,
+  skipped=5037 (same binding)
+- converted xfails, 3 (xfails carry per-id records, so the ids
+  key the rows; each xfailed before with
+  `C_GetObjectSize rejected a valid object handle:
+  CKR_FUNCTION_NOT_SUPPORTED`):
+  - `testcases/test_object_size.py::TestObjectSize::test_aes_key_has_size`
+  - `testcases/test_object_size.py::TestObjectSize::test_data_object_size_scales`
+  - `testcases/test_object_size.py::TestObjectSize::test_rsa_key_larger_than_aes`
+- landing: all 3 as passes (zero new fails; failed=24 and
+  skipped=5037 unchanged; the per-test non-pass record sets
+  differ by exactly these 3 removals)
+- evidence-before: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at `ef78d452` (the authwrap re-freeze commit); the hermetic
+  before-lane at the same pin reproduces it exactly (gate exit 0;
+  producing lane results
+  sha256:`d648fa71bbcf67fa8d72bcbdc3089a3629058374389ee4478e71ab95a478e7dd`)
+- evidence-after: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at the re-freeze commit carrying this entry (`feat(objects):
+  GetObjectSize planner` on `feat/070-phase2`); producing lane
+  results sha256:`21d042892fd3cac73da89badb26ffde5c030cc74f6bdf8f92301a1a48a9af8a3`
   (11467 tests; checker exit 1, the findings-expected code)
 
 ## First conversion target

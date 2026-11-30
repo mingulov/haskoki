@@ -45,6 +45,7 @@ module Haskoki.Object
   , planSetAttributes
   , planFindObjects
   , planGetAttributes
+  , planGetObjectSize
   , readView
   , viewForFind
   , isAsymmetricKeyType

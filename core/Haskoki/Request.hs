@@ -111,6 +111,9 @@ data FunctionId
   -- 103/104) with their own attribution; appended, never reordered.
   | F_WrapKeyAuthenticated
   | F_UnwrapKeyAuthenticated
+  -- Object size: the legacy C_GetObjectSize entry served by the
+  -- object-size planner; appended, never reordered.
+  | F_GetObjectSize
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | How the caller provided (or omitted) an output buffer. Null (absent)
@@ -227,6 +230,11 @@ data DecodedRequest
       !Bool
       !ByteString
       !RecoverSpec
+  | -- | Size one object (decoded handle, no template).
+    DRGetObjectSize
+      { drSession :: !SessionId
+      , drHandle :: !ExternalHandle
+      }
   deriving (Eq)
 
 -- | 'Show' redacts decoded templates (following the 'Request'
@@ -234,8 +242,9 @@ data DecodedRequest
 -- templates
 -- that may embed key material, so their 'drTemplate' renders its
 -- kind and entry count only ('redactShown'). Wanted attribute
--- types and init parameters render normally: types name no values,
--- and init params are ordinary operation data, not secrets.
+-- types, size-query handles, and init parameters render normally:
+-- types and handles name no values, and init params are ordinary
+-- operation data, not secrets.
 -- Explicit inspection pattern-matches the exported constructors
 -- (never 'Show').
 instance Show DecodedRequest where
@@ -274,6 +283,9 @@ instance Show DecodedRequest where
       ++ ", drInitAuth = " ++ show auth
       ++ ", drInitParams = " ++ show params
       ++ ", drInitRecover = " ++ show spec ++ "}"
+  show (DRGetObjectSize sid h) =
+    "DRGetObjectSize {drSession = " ++ show sid
+      ++ ", drHandle = " ++ show h ++ "}"
 
 -- | The classic init shapes: digest plus the four keyed
 -- inits plus the two recovery inits. The planner function id

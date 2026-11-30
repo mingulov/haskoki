@@ -157,6 +157,9 @@ spec = testGroup "objects and attributes"
   , testCase "redaction: adversarial flag mixes never leak" caseRedactionMixes
   , testCase "get-attributes: partial outcome is error plus effects" casePartialOutcome
   , testCase "get-attributes: all readable commits" caseReadAllOk
+  , testCase "get-object-size: stored-only sum on a bare-created object" caseObjectSizeStoredSum
+  , testCase "get-object-size: reported defaults excluded" caseObjectSizeDefaultsExcluded
+  , testCase "get-object-size: invisible object refuses" caseObjectSizeInvisibleRefused
   , testCase "set-attributes: label change and token promotion" caseSetAttrFlow
   , testCase "set-attributes: ratchets and atomicity" caseSetAttrRatchets
   , testCase "copy: COPYABLE=false prohibits" caseCopyableGate
@@ -352,6 +355,10 @@ getReq :: SessionId -> ExternalHandle -> [AttributeType] -> Request
 getReq sid h wanted =
   (mkRequest F_GetAttributeValue (Just sid))
     { reqHandle = Just h, reqInput = encodeWanted wanted }
+
+sizeReq :: SessionId -> ExternalHandle -> Request
+sizeReq sid h =
+  (mkRequest F_GetObjectSize (Just sid)) { reqHandle = Just h }
 
 setReq :: SessionId -> ExternalHandle -> [(AttributeType, AttributeValue)] -> Request
 setReq sid h tmpl =
@@ -1987,6 +1994,89 @@ caseReadAllOk = do
   (pcE, _) <- runCommit m2 (getReq sid h [])
   assertEqual "empty read" CKR_OK (pcCode pcE)
   assertEqual "no outputs" [] (pcOutputs pcE)
+
+-- | Plan an object-size query and decode its single 8-byte output.
+mustSize :: Model -> SessionId -> ExternalHandle -> IO Word64
+mustSize m sid h = case planCall defaultRules m (sizeReq sid h) of
+  Immediate pc -> do
+    assertEqual "size code" CKR_OK (pcCode pc)
+    case pcOutputs pc of
+      [NativeOutput _ bs] -> case decodeValue AttrClass bs of
+        Just (ValULong n) -> pure n
+        _ -> assertFailure ("size output undecodable: " ++ show bs)
+      outs -> assertFailure ("expected one size output, got: " ++ show outs)
+  Reject rej -> assertFailure ("size rejected: " ++ show (rejCode rej))
+  Execute _ _ -> assertFailure "size must not execute"
+
+-- | Object size is the stored-only canonical sum: a bare-created
+-- data object sizes to the sum of 'encodeValue' lengths over its
+-- stored attribute map, and the size is stable across reads and
+-- finds (same object, both paths, equal - the size path is
+-- effect-free).
+caseObjectSizeStoredSum :: IO ()
+caseObjectSizeStoredSum = do
+  (sid, m0) <- openSession seeded
+  (pc, m1) <- runCommit m0
+    (createReq sid [classData, label "sized", dfltTag "sz"])
+  h <- commitHandle pc
+  ost <- mustResolve m1 h
+  let want = sum
+        [ fromIntegral (BS.length (encodeValue v))
+        | v <- Map.elems (osAttrs ost)
+        ] :: Word64
+  size1 <- mustSize m1 sid h
+  assertEqual "size is the stored-only sum" want size1
+  (pcG, _) <- runCommit m1 (getReq sid h [AttrLabel, AttrApplication])
+  assertEqual "read code" CKR_OK (pcCode pcG)
+  (pcF, _) <- runCommit m1 (findReq sid [dfltTag "sz"])
+  found <- findHandles pcF
+  assertEqual "find sees it" [h] found
+  size2 <- mustSize m1 sid h
+  assertEqual "size stable across read/find" size1 size2
+
+-- | Reported storage defaults are excluded from the size: a
+-- minimally-created data object reports defaults on read but sizes
+-- to its stored map only (the reported defaults would add bytes if
+-- counted).
+caseObjectSizeDefaultsExcluded :: IO ()
+caseObjectSizeDefaultsExcluded = do
+  (sid, m0) <- openSession seeded
+  (pc, m1) <- runCommit m0 (createReq sid [classData, dfltTag "nodflt"])
+  h <- commitHandle pc
+  ost <- mustResolve m1 h
+  assertBool "defaults absent from the stored map"
+    (all (\(t, _) -> Map.notMember t (osAttrs ost)) expectedDefaults)
+  let stored = sum
+        [ fromIntegral (BS.length (encodeValue v))
+        | v <- Map.elems (osAttrs ost)
+        ] :: Word64
+      withDefaults = stored
+        + sum [ fromIntegral (BS.length (encodeValue v))
+              | (_, v) <- expectedDefaults
+              ]
+  assertBool "defaults would add bytes" (withDefaults > stored)
+  (pcAll, _) <- runCommit m1 (getReq sid h (map fst expectedDefaults))
+  assertEqual "defaults read back" CKR_OK (pcCode pcAll)
+  size <- mustSize m1 sid h
+  assertEqual "size excludes reported defaults" stored size
+
+-- | An object invisible to the calling session refuses sizing with
+-- the invalid-handle code (the resolve+visibility gate, shared with
+-- reads); unknown handles refuse the same way.
+caseObjectSizeInvisibleRefused :: IO ()
+caseObjectSizeInvisibleRefused = do
+  (sid, m0) <- openSession seeded
+  m1 <- loginAs m0 sid
+  (pc, m2) <- runCommit m1
+    (createReq sid [classData, label "hid", isToken True, isPrivate True])
+  h <- commitHandle pc
+  size <- mustSize m2 sid h
+  assertBool "visible size is positive" (size > 0)
+  m3 <- snd <$> runCommit m2 (logoutReq sid)
+  (code, m4) <- runReject m3 (sizeReq sid h)
+  assertEqual "invisible size refuses" CKR_OBJECT_HANDLE_INVALID code
+  (codeBad, _) <- runReject m4 (sizeReq sid (ExternalHandle 9999))
+  assertEqual "unknown handle refuses" CKR_OBJECT_HANDLE_INVALID codeBad
 
 -- ---------------------------------------------------------------------------
 -- Part 5 cases: visibility, logout invalidation, creator-close

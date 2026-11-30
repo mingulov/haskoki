@@ -360,6 +360,9 @@ routeOfFunc f = case f of
   F_DecryptMessage -> Just RouteDecrypt
   F_DecryptMessageNext -> Just RouteDecrypt
   F_MessageDecryptFinal -> Just RouteDecrypt
+  -- Object-size queries never yield Latchset records (explicit
+  -- arm: the fallback below must not silently absorb new ids).
+  F_GetObjectSize -> Nothing
   _ -> Nothing
 
 -- | The classic slot a function addresses, or 'Nothing' for

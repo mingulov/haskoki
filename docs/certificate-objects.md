@@ -44,7 +44,10 @@ The numeric `CKO_TRUST` and `CKO_VALIDATION` classes can use generic
 attributes, but `CKA_TRUST_*`, `CKA_HASH_OF_CERTIFICATE`, and
 `CKA_VALIDATION_*` have no typed implementation. Unsupported numeric
 attributes return `CKR_ATTRIBUTE_TYPE_INVALID`, an unavailable length, and
-leave the value buffer untouched. `C_GetObjectSize` remains unsupported.
+leave the value buffer untouched. `C_GetObjectSize` is routed:
+it reports the stored-only canonical size
+([ObjectSpec](../tests/model/ObjectSpec.hs),
+`caseObjectSizeStoredSum`).
 The full typed inventory is in [Attribute.hs](../core/Haskoki/Attribute.hs).
 
 ## Linking a certificate to a key

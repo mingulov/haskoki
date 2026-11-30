@@ -109,11 +109,13 @@ def main() -> int:
     # registered to std_InitToken/std_InitPIN/std_SetPIN bodies
     # (provisioning-lifecycle routing;
     # feat/v0.4.0.0-b9b-p6: feat: implement token provisioning
-    # lifecycle). Remaining: opstate pair (deliberate saveability
-    # stubs), object size, legacy status/cancel.
+    # lifecycle); 4 after GetObjectSize registered to the
+    # std_GetObjectSize body (object-size planner routing;
+    # "feat(objects): GetObjectSize planner"). Remaining: opstate
+    # pair (deliberate saveability stubs), legacy status/cancel.
     # Lower deliberately with the routing commit cited.
     check("STUB-UNIFORM-LEGACY",
-          len(legacy) >= 5 and all(
+          len(legacy) >= 4 and all(
               body_voids_only(b, ("return stub_probe();",
                                    "return stub_parallel();"))
               for _, b in legacy),
@@ -125,7 +127,7 @@ def main() -> int:
     check("STUB-IDENTITY-LEGACY",
           sorted(n for n, _ in legacy) == sorted([
               "GetOperationState", "SetOperationState",
-              "GetObjectSize", "GetFunctionStatus", "CancelFunction"]),
+              "GetFunctionStatus", "CancelFunction"]),
           f"legacy stub identities exact (got {sorted(n for n, _ in legacy)})")
     check("STUB-UNIFORM-GEN",
           "(void)" in gen and "return x_live_check();" in gen,

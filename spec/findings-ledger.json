@@ -1338,21 +1338,6 @@
    "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)"
   },
   {
-   "id": "function:C_GetObjectSize",
-   "kind": "function",
-   "dimension": "c-routing",
-   "source": "cbits/function_tables.c stub_probe or cbits/abi_stubs.inc x_live_check; SUPPORTED-HOSTS.md",
-   "input": "C_GetObjectSize",
-   "expected": "CKR_FUNCTION_NOT_SUPPORTED once live (CKR_CRYPTOKI_NOT_INITIALIZED before)",
-   "observed": "hard refusal in the C table; planner has no framing",
-   "owner": "none",
-   "decision": "supported-refusal",
-   "target": "B-API (traceability package); not implemented in 0.5.0.0",
-   "test": "scripts/check-release-pivots.py",
-   "receipt": "SUPPORTED-HOSTS.md",
-   "checker_pin": "n/a (not a checker case)"
-  },
-  {
    "id": "function:C_GetOperationState",
    "kind": "function",
    "dimension": "c-routing",
@@ -1603,21 +1588,6 @@
    "owner": "none",
    "decision": "historical",
    "target": "n/a (scope note)",
-   "test": "spec/function-contracts.json",
-   "receipt": "scripts/check-denominators.py",
-   "checker_pin": "n/a (not a checker case)"
-  },
-  {
-   "id": "planner:C_GetObjectSize",
-   "kind": "function",
-   "dimension": "planner",
-   "source": "spec/function-contracts.json (scope: planner/in-process reachability, NOT C-table routing)",
-   "input": "C_GetObjectSize",
-   "expected": "planner contract: unsupported-with-reason",
-   "observed": "planner unsupported and refused by the C table (also a C hard refusal row); no model planning; ABI layout only",
-   "owner": "none",
-   "decision": "supported-refusal",
-   "target": "B-API; not implemented in 0.5.0.0",
    "test": "spec/function-contracts.json",
    "receipt": "scripts/check-denominators.py",
    "checker_pin": "n/a (not a checker case)"
@@ -4032,7 +4002,7 @@
    "observed": "recorded; see target",
    "owner": "none",
    "decision": "target-gap",
-   "target": "B-OBJECT: trust/validation objects, URL, JAVA; GetObjectSize is a C refusal",
+   "target": "B-OBJECT: trust/validation objects, URL, JAVA; GetObjectSize routed (object-size planner)",
    "test": "spec/attributes.json",
    "receipt": "spec/attributes.json",
    "checker_pin": "n/a (not a checker case)"

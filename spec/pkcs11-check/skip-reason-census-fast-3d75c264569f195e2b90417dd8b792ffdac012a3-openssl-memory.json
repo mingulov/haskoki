@@ -18,7 +18,7 @@
   "n_targets": 96,
   "n_reasons": 2700,
   "n_clusters": 99,
-  "retained_xfailed": 648
+  "retained_xfailed": 645
  },
  "node_id_status": "per-skip node IDs unavailable: recording them needs a checker/lane change per Rule 5, so no checker run was performed; this map is keyed by (target, reason) only.",
  "map_rule": "A reason whose leading mechanism token names a findings-ledger mech row id maps to that id. Function-shaped reasons stay unmapped: the former function-token mapping (C_WrapKeyAuthenticated) converted to executed tests and its ledger rows are gone. Reasons whose token names no ledger row (served mechanisms and harness-shape skips, e.g. 'registered mechanism -- tested elsewhere') and reasons with no mechanism token go to the explicit 'unmapped' bucket; nothing is dropped.",
@@ -22844,7 +22844,7 @@
   "mode": "by-reference",
   "source": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
   "field": "xfailed_ids",
-  "count": 648
+  "count": 645
  },
  "recount": {
   "signal": 7,

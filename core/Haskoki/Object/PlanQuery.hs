@@ -6,8 +6,10 @@ module Haskoki.Object.PlanQuery
   , viewForFind
   , readView
   , planGetAttributes
+  , planGetObjectSize
   ) where
 
+import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
@@ -226,3 +228,33 @@ planGetAttributes model st h wanted = case resolveHandle model h of
       ResOk _ -> "ok"
       ResSensitive -> "sensitive"
       ResUnavailable -> "unavailable"
+
+-- | Plan an object-size query: the handle must resolve and be
+-- visible to the calling session, then the size commits as one
+-- 8-byte scalar: the sum of 'encodeValue' lengths over the STORED
+-- attribute map ('osAttrs') only. Reported storage defaults
+-- ('effectiveAttrs'), the public-value projection, and the
+-- curve-name normalization ('readView') never count: the size is
+-- the canonical stored bytes, stable across reads and finds. The
+-- plan is effect-free (empty delta, no releases).
+planGetObjectSize
+  :: Model -> SessionState -> ExternalHandle -> PlanResult
+planGetObjectSize model st h = case resolveHandle model h of
+  Nothing -> invalidHandle "unknown or destroyed object handle"
+  Just ost
+    | not (objectVisible st ost) ->
+        invalidHandle "object not visible to session"
+    | otherwise ->
+    let size = sum
+          [ BS.length (encodeValue v) | v <- Map.elems (osAttrs ost) ]
+    in Immediate PreparedCommit
+      { pcCode = CKR_OK
+      , pcDelta = StateDelta []
+      , pcPersist = []
+      , pcOutputs =
+          [ NativeOutput (RegionScalar "size")
+              (encodeValue (ValULong (fromIntegral size)))
+          ]
+      , pcReleases = []
+      , pcReasons = ["object size " ++ show size ++ " bytes"]
+      }

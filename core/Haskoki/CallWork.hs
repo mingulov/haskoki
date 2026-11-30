@@ -182,6 +182,7 @@ callFunctionSlot fid = case fid of
   F_CopyObject -> Nothing
   F_FindObjects -> Nothing
   F_GetAttributeValue -> Nothing
+  F_GetObjectSize -> Nothing
   F_SetAttributeValue -> Nothing
   F_SignUpdate -> Nothing
   F_VerifyInit -> Nothing
@@ -275,6 +276,7 @@ callFunctionEffect fid fx =
     F_CopyObject -> False
     F_FindObjects -> False
     F_GetAttributeValue -> False
+    F_GetObjectSize -> False
     F_SetAttributeValue -> False
     F_SignUpdate -> False
     F_VerifyInit -> False
@@ -393,6 +395,7 @@ callFunctionFamily fid = case fid of
   F_CopyObject -> FamilyOther
   F_FindObjects -> FamilyOther
   F_GetAttributeValue -> FamilyOther
+  F_GetObjectSize -> FamilyOther
   F_SetAttributeValue -> FamilyOther
   F_SignUpdate -> FamilyOther
   F_VerifyInit -> FamilyOther

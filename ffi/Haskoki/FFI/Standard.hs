@@ -151,6 +151,7 @@ module Haskoki.FFI.Standard
   , haskokiStdSetAttributeValue
   , haskokiStdDestroyObject
   , haskokiStdGetOneAttr
+  , haskokiStdGetObjectSize
   , haskokiStdFindInit
   , haskokiStdFind
   , haskokiStdFindFinal
@@ -3070,6 +3071,8 @@ foreign export ccall "haskoki_std_destroy_object" haskokiStdDestroyObject
 foreign export ccall "haskoki_std_get_one_attr" haskokiStdGetOneAttr
   :: StablePtr StdInstance -> CULong -> CULong -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
+foreign export ccall "haskoki_std_get_object_size" haskokiStdGetObjectSize
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr CULong -> IO CULong
 foreign export ccall "haskoki_std_find_init" haskokiStdFindInit
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
 foreign export ccall "haskoki_std_find" haskokiStdFind
@@ -3362,6 +3365,43 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
               pokeArray pv (BS.unpack native)
               poke pl (CULong need)
               pure ckrOk
+
+-- | Serve an object-size query: unknown sessions and
+-- unresolvable or invisible objects refuse (the length word stays
+-- untouched); otherwise the planner's single 8-byte size commits
+-- and lands in @pSize@. A NULL out-pointer refuses up front.
+haskokiStdGetObjectSize
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr CULong -> IO CULong
+haskokiStdGetObjectSize ctx (CULong h) (CULong o) pSize =
+  withStdCtx ctx $ \inst ->
+    if pSize == nullPtr
+      then pure ckrArgsBad
+      else do
+        m0 <- snapshotModel (siEnv inst)
+        -- Decoded handle straight to the planner.
+        let dreq = DRGetObjectSize (SessionId (fromIntegral h))
+              (ExternalHandle (fromIntegral o))
+        case planDecoded (envRules (siEnv inst)) m0 dreq of
+          -- Immediate sizes always carry OK plus exactly the one
+          -- scalar (the engine rejects every other outcome).
+          Immediate pc -> case (pcCode pc, pcOutputs pc) of
+            (CKR_OK, [NativeOutput _ outBytes]) ->
+              case beWord64 outBytes of
+                Nothing -> pure ckrGeneralError
+                Just size -> do
+                  pr <- publishCommit inst pc
+                  case pr of
+                    Left _ -> pure ckrGeneralError
+                    Right () -> do
+                      poke pSize (CULong size)
+                      pure ckrOk
+            (code, _) -> do
+              _ <- publishCommit inst pc
+              pure (stdRvOf code)
+          Reject rej -> do
+            publishRejection inst rej
+            pure (stdRvOf (rejCode rej))
+          Execute _ _ -> pure ckrGeneralError
 
 -- | Open a find cursor: a live cursor refuses re-init, then the
 -- template plans a one-shot engine find whose handles are

@@ -78,14 +78,14 @@ def check_functions(funcs, refusals):
     assert len(funcs) == 104, f"function contract drift: {len(funcs)} want 104"
     names = {f["name"] for f in funcs}
     assert len(names) == len(funcs), "duplicate function contract"
-    assert len(refusals) == 9, f"C hard refusals: {len(refusals)} want 9"
+    assert len(refusals) == 8, f"C hard refusals: {len(refusals)} want 8"
     # The C hard refusals are served by the C tables, and each one has
     # its own function contract row (the four C_VerifySignature*
     # functions included), so every refusal must name a contract row.
     for n in refusals:
         assert n in names, f"hard refusal {n} has no function contract row"
     n_unsup = sum(1 for f in funcs if f["contract"] == "unsupported-with-reason")
-    assert n_unsup == 19, f"planner-unsupported drift: {n_unsup} want 19"
+    assert n_unsup == 18, f"planner-unsupported drift: {n_unsup} want 18"
 
 
 def real_tested_count(mechs):
