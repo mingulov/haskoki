@@ -67,6 +67,7 @@ import Haskoki.Object
   , planDestroyObject
   , planFindObjects
   , planGetAttributes
+  , planGetObjectSize
   , planSetAttributes
   )
 import Haskoki.Operation
@@ -164,6 +165,7 @@ import Haskoki.Request
   )
 import qualified Haskoki.Request as Req (initOperation)
 import Haskoki.Rules (Rules (..))
+import Haskoki.Transition.OpName
 import Haskoki.Transition.Publish
 import Haskoki.Session
   ( ActiveLogin (..)
@@ -325,6 +327,9 @@ planCall rules model req = case reqFunction req of
       (Just h, Just wanted) -> planDecoded rules model (DRGetAttributeValue (ssId st) h wanted)
       (Nothing, _) -> badArgs "get-attributes requires an object handle"
       (_, Nothing) -> badArgs "malformed wanted-attribute list"
+  F_GetObjectSize -> withSession $ \st -> case reqHandle req of
+    Nothing -> badArgs "get-object-size requires an object handle"
+    Just h -> planDecoded rules model (DRGetObjectSize (ssId st) h)
   -- Legacy-bytes compat decode (see F_CreateObject);
   -- decode precedes admission (parse-first).
   F_SetAttributeValue -> withSession $ \st ->
@@ -450,6 +455,8 @@ planDecoded rules model dreq = case dreq of
     planFindObjects model st tmpl
   DRGetAttributeValue sid h wanted -> withSessionSid model sid $ \st ->
     planGetAttributes model st h wanted
+  DRGetObjectSize sid h -> withSessionSid model sid $ \st ->
+    planGetObjectSize model st h
   DRSetAttributeValue sid h tmpl -> withSessionSid model sid $ \st ->
     planSetAttributes model st h tmpl
   -- Plan a classic init from decoded arguments: validate against
@@ -1127,35 +1134,6 @@ rejectArgs why = Reject Rejection
   , rejCause = Nothing
   }
 
--- | The reservation label for a routed step.
-opName :: FunctionId -> String
-opName fid = case fid of
-  F_Digest -> "digest"
-  F_DigestInit -> "digest"
-  F_DigestUpdate -> "digest"
-  F_DigestFinal -> "digest"
-  F_Sign -> "sign"
-  F_SignFinal -> "sign"
-  F_SignRecoverInit -> "sign"
-  F_SignRecover -> "sign"
-  F_Verify -> "verify"
-  F_VerifyFinal -> "verify"
-  F_VerifyRecoverInit -> "verify"
-  F_VerifyRecover -> "verify"
-  F_Encrypt -> "encrypt"
-  F_EncryptFinal -> "encrypt"
-  F_Decrypt -> "decrypt"
-  F_DecryptFinal -> "decrypt"
-  F_EncryptMessage -> "message"
-  F_DecryptMessage -> "message"
-  F_SignMessage -> "message"
-  F_VerifyMessage -> "message"
-  F_EncryptMessageNext -> "message"
-  F_DecryptMessageNext -> "message"
-  F_SignMessageNext -> "message"
-  F_VerifyMessageNext -> "message"
-  _ -> "call"
-
 -- | The single byte output region a data call must describe.
 singleOutput :: Request -> Maybe (String, OutputIntent)
 singleOutput req = case reqRegions req of
@@ -1602,6 +1580,7 @@ runFinisher step res = case csFunction step of
   F_CopyObject -> Nothing
   F_FindObjects -> Nothing
   F_GetAttributeValue -> Nothing
+  F_GetObjectSize -> Nothing
   F_SetAttributeValue -> Nothing
   F_SignUpdate -> Nothing
   F_VerifyInit -> Nothing

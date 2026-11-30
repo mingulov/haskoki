@@ -6,11 +6,11 @@
  "mode": "direct",
  "summary": {
   "total": 11467,
-  "passed": 5758,
+  "passed": 5761,
   "failed": 24,
   "crashed": 0,
   "timeout": 0,
-  "xfailed": 648,
+  "xfailed": 645,
   "skipped": 5037
  },
  "failed_ids": [
@@ -652,9 +652,6 @@
   "testcases/test_misc_kdf.py::TestExtractKeyFromKey::test_extract_different_offsets_yield_different_keys",
   "testcases/test_misc_kdf.py::TestExtractKeyFromKey::test_extract_from_offset_zero",
   "testcases/test_oaep_parameter_fidelity.py::TestOaepParamMismatch::test_oaep_source_param_self_contradiction",
-  "testcases/test_object_size.py::TestObjectSize::test_aes_key_has_size",
-  "testcases/test_object_size.py::TestObjectSize::test_data_object_size_scales",
-  "testcases/test_object_size.py::TestObjectSize::test_rsa_key_larger_than_aes",
   "testcases/test_object_visibility.py::TestCrossSessionModification::test_modify_value_cross_session",
   "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[CAST3_CBC]",
   "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[CAST3_CBC_PAD]",

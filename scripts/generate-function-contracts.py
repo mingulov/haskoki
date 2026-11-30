@@ -84,6 +84,9 @@ PLANNED = {
                       [("haskoki-model-tests", "tests/model/ObjectSpec.hs")]),
     "C_GetAttributeValue": ("planCall:F_GetAttributeValue",
                             [("haskoki-model-tests", "tests/model/ObjectSpec.hs")]),
+    "C_GetObjectSize": ("planCall:F_GetObjectSize",
+                      [("haskoki-model-tests", "tests/model/ObjectSpec.hs"),
+                       ("test-consumers.sh", "tests/c/consumer_objectsize.c")]),
     "C_SetAttributeValue": ("planCall:F_SetAttributeValue",
                             [("haskoki-model-tests", "tests/model/ObjectSpec.hs"),
                              ("test-consumers.sh", "tests/c/consumer_template_attrs.c")]),
@@ -381,7 +384,6 @@ UNSUPPORTED = {
                             "machinery is tested but unwired to this entry"),
     "C_SetOperationState": ("no C_SetOperationState framing; engine snapshot "
                             "machinery is tested but unwired to this entry"),
-    "C_GetObjectSize": "no model planning; ABI layout only",
     "C_FindObjectsInit": "planner scope: one-shot find model only, no cursor state (serving cursors live in the public FFI layer above)",
     "C_FindObjectsFinal": "planner scope: one-shot find model only, no cursor state (serving cursors live in the public FFI layer above)",
     # Recover rows live in PLANNED (wired + executed).
@@ -429,7 +431,6 @@ REFUSAL_EVIDENCE = {
                              "tests/c/consumer_errors.c")],
     "C_SetOperationState": [("test-consumers.sh",
                              "tests/c/consumer_errors.c")],
-    "C_GetObjectSize": [("test-consumers.sh", "tests/c/consumer_errors.c")],
     "C_FindObjectsInit": [("test-consumers.sh",
                            "tests/c/consumer_find_sealed.c")],
     "C_FindObjectsFinal": [("test-consumers.sh",

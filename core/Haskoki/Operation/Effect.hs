@@ -332,6 +332,7 @@ badKeyCode fid = case fid of
   F_CopyObject -> CKR_GENERAL_ERROR
   F_FindObjects -> CKR_GENERAL_ERROR
   F_GetAttributeValue -> CKR_GENERAL_ERROR
+  F_GetObjectSize -> CKR_GENERAL_ERROR
   F_SetAttributeValue -> CKR_GENERAL_ERROR
   F_SessionCancel -> CKR_GENERAL_ERROR
   F_InitToken -> CKR_GENERAL_ERROR
@@ -428,6 +429,7 @@ badParamCode fid = case fid of
   F_CopyObject -> CKR_GENERAL_ERROR
   F_FindObjects -> CKR_GENERAL_ERROR
   F_GetAttributeValue -> CKR_GENERAL_ERROR
+  F_GetObjectSize -> CKR_GENERAL_ERROR
   F_SetAttributeValue -> CKR_GENERAL_ERROR
   F_SessionCancel -> CKR_GENERAL_ERROR
   F_InitToken -> CKR_GENERAL_ERROR
@@ -520,6 +522,7 @@ resourceGoneCode fid = case fid of
   F_CopyObject -> CKR_GENERAL_ERROR
   F_FindObjects -> CKR_GENERAL_ERROR
   F_GetAttributeValue -> CKR_GENERAL_ERROR
+  F_GetObjectSize -> CKR_GENERAL_ERROR
   F_SetAttributeValue -> CKR_GENERAL_ERROR
   F_SessionCancel -> CKR_GENERAL_ERROR
   F_InitToken -> CKR_GENERAL_ERROR

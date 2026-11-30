@@ -260,11 +260,13 @@ Refusals are first-class legs with expected codes, never silent
 passes. Client-facing refusal pins beyond the per-client legs above:
 
 - Token stubs answer `CKR_FUNCTION_NOT_SUPPORTED`
-  (`C_GetOperationState`, `C_SetOperationState`, `C_GetObjectSize`)
+  (`C_GetOperationState`, `C_SetOperationState`)
   and `CKR_FUNCTION_NOT_PARALLEL` (the legacy
   `C_GetFunctionStatus`/`C_CancelFunction` pair) on a live
   interval; pre-init they answer `CKR_CRYPTOKI_NOT_INITIALIZED`
-  (`cbits/function_tables.c` stub table).
+  (`cbits/function_tables.c` stub table). `C_GetObjectSize` left
+  this list when its planner routed it
+  (`tests/c/consumer_objectsize.c`).
 - Untyped attribute reads answer `CKR_ATTRIBUTE_TYPE_INVALID` with
   an unavailable length and the caller buffer untouched
   ([certificate-objects.md](certificate-objects.md)).

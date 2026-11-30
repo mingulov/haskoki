@@ -529,11 +529,11 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 
 ## Function contracts
 
-104 function contracts from spec/function-contracts.json 2 not-applicable, 83 planned-with-behavior, 19 unsupported-with-reason. The contract scope is planner/in-process reachability, NOT C-table routing, so the planner and C columns can differ.
+104 function contracts from spec/function-contracts.json 2 not-applicable, 84 planned-with-behavior, 18 unsupported-with-reason. The contract scope is planner/in-process reachability, NOT C-table routing, so the planner and C columns can differ.
 
 ### C hard refusals
 
-9 C functions are refused by the C function tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): `C_GetObjectSize`, `C_GetOperationState`, `C_GetSessionValidationFlags`, `C_LoginUser`, `C_SetOperationState`, `C_VerifySignature`, `C_VerifySignatureFinal`, `C_VerifySignatureInit`, `C_VerifySignatureUpdate`. Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) give the mandated legacy responses and are not counted. These are the "C routing" refusals; they are a different set from the planner-unsupported contracts below. Decisions are in the [findings ledger](../spec/findings-ledger.json).
+8 C functions are refused by the C function tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): `C_GetOperationState`, `C_GetSessionValidationFlags`, `C_LoginUser`, `C_SetOperationState`, `C_VerifySignature`, `C_VerifySignatureFinal`, `C_VerifySignatureInit`, `C_VerifySignatureUpdate`. Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) give the mandated legacy responses and are not counted. These are the "C routing" refusals; they are a different set from the planner-unsupported contracts below. Decisions are in the [findings ledger](../spec/findings-ledger.json).
 
 | function | ordinal (3.2) | C routing | planner contract | planner reason |
 |---|---|---|---|---|
@@ -560,7 +560,7 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 | C_CreateObject | 21 | served | planned-with-behavior |  |
 | C_CopyObject | 22 | served | planned-with-behavior |  |
 | C_DestroyObject | 23 | served | planned-with-behavior |  |
-| C_GetObjectSize | 24 | hard refusal (C routing) | unsupported-with-reason | no model planning; ABI layout only |
+| C_GetObjectSize | 24 | served | planned-with-behavior |  |
 | C_GetAttributeValue | 25 | served | planned-with-behavior |  |
 | C_SetAttributeValue | 26 | served | planned-with-behavior |  |
 | C_FindObjectsInit | 27 | served | unsupported-with-reason | planner scope: one-shot find model only, no cursor state (serving cursors live in the public FFI layer above) |

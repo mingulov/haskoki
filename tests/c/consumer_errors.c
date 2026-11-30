@@ -822,8 +822,8 @@ int main(int argc, char **argv) {
     CHECKM(rv == CKR_ARGUMENTS_BAD,
            "routed unwrap-key-authenticated refuses args (3.2)");
     rv = legacy->C_GetObjectSize(0xFFFFFFFFUL, 0xFFFFFFFFUL, &outlen);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub get-object-size (legacy)");
+    CHECKM(rv == CKR_SESSION_HANDLE_INVALID,
+           "routed get-object-size refuses session (legacy)");
     rv = legacy->C_SetOperationState(0xFFFFFFFFUL, NULL_PTR, 0,
                                      0xFFFFFFFFUL, 0xFFFFFFFFUL);
     CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,

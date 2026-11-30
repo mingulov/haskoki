@@ -724,8 +724,8 @@
       ]
     },
     {
-      "c_route": "no-plan + c-table:stub_GetObjectSize",
-      "contract": "unsupported-with-reason",
+      "c_route": "planCall:F_GetObjectSize + c-table:std_GetObjectSize",
+      "contract": "planned-with-behavior",
       "csv_acceptance": [
         "A10",
         "A11",
@@ -734,7 +734,7 @@
         "A14",
         "A15"
       ],
-      "entry": "none",
+      "entry": "planCall:F_GetObjectSize",
       "first_layout": "CK_FUNCTION_LIST",
       "layouts": [
         "2.40",
@@ -744,11 +744,15 @@
       ],
       "name": "C_GetObjectSize",
       "ordinal_3_2": 24,
-      "reason": "no model planning; ABI layout only",
+      "reason": null,
       "test_evidence": [
         {
+          "suite": "haskoki-model-tests",
+          "spec": "tests/model/ObjectSpec.hs"
+        },
+        {
           "suite": "test-consumers.sh",
-          "spec": "tests/c/consumer_errors.c"
+          "spec": "tests/c/consumer_objectsize.c"
         }
       ]
     },

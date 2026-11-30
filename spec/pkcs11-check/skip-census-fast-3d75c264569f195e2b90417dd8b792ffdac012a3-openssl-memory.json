@@ -6,7 +6,7 @@
   "skipped": 5037,
   "n_reasons": 2700,
   "n_clusters": 99,
-  "n_xfailed": 648
+  "n_xfailed": 645
  },
  "clusters": {
   "<MECH>: registered mechanism -- tested elsewhere": {

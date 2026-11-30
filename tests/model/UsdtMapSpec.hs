@@ -107,6 +107,9 @@ routePins = testGroup "function routes"
         (routeOfFunc F_WrapKeyAuthenticated)
       assertEqual "auth-unwrap" (Just RouteUnwrap)
         (routeOfFunc F_UnwrapKeyAuthenticated)
+  , testCase "object size has no route" $ do
+      assertEqual "get-object-size" Nothing
+        (routeOfFunc F_GetObjectSize)
   , testCase "message legs route by family" $ do
       assertEqual "msg-sign" (Just RouteSign) (routeOfFunc F_SignMessageNext)
       assertEqual "msg-verify" (Just RouteVerify)
