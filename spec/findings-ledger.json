@@ -4471,6 +4471,21 @@
    "test": "tests/engine/CtrOverflowSpec.hs::ctr counter maximum",
    "receipt": "none: multipart exhaustion fix not landed yet",
    "checker_pin": "n/a (not a checker case)"
+  },
+  {
+   "id": "todo:auth-wrap-gcm-mechanism",
+   "kind": "todo",
+   "dimension": "todo",
+   "source": "Phase 2 Task 1 (P-02 auth-wrap C framing, ef78d452): AES-GCM legs land as xfails on the AES-CBC-only chain",
+   "input": "AES-GCM authenticated wrap/unwrap via C_WrapKeyAuthenticated/C_UnwrapKeyAuthenticated",
+   "expected": "GCM legs served through planner+driver+registry like the CBC legs",
+   "observed": "5 AES-GCM legs refuse CKR_MECHANISM_INVALID at the pre-existing mech gate (WrapComp.hs); checker records expected failures, not findings",
+   "owner": "provider",
+   "decision": "fix",
+   "target": "Phase 3: GCM auth-wrap mechanism on the authenticated chain; acceptance = the 5 frozen xfail ids passing (see test)",
+   "test": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json::xfailed_ids (5 test_authenticated_wrap.py AES-GCM ids)",
+   "receipt": "none: GCM mechanism not implemented yet",
+   "checker_pin": "n/a (not a checker case)"
   }
  ],
  "retired": [
