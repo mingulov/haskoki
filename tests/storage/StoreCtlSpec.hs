@@ -3,7 +3,9 @@
 
 @store check@ diagnoses a store without writing; @store inspect@ reads a SQLite store offline; @store reset@ refuses a
 live (lock-held) store and resets an offline one only with the
-confirm flag. Never mutates a live store.
+confirm flag; @store unlock@ refuses a live store and clears an
+offline one's PIN locks and counters without wiping anything.
+Never mutates a live store.
 -}
 module StoreCtlSpec (spec, relChildMain) where
 
@@ -17,7 +19,7 @@ import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf)
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
-import System.IO (BufferMode (..), IOMode (..), hClose, hFlush, hGetBuffering, hSetBuffering, openFile, stdout)
+import System.IO (BufferMode (..), IOMode (..), hClose, hFlush, hGetBuffering, hSetBuffering, openFile, stderr, stdout)
 import System.IO.Error (isEOFError)
 import Foreign.C.String (withCString)
 import Foreign.Marshal.Alloc (alloca)
@@ -41,11 +43,12 @@ import Haskoki.Ctl (CtlExit (..), ResetHooks (..), ctlHelp, noResetHooks, resetS
 import Haskoki.Ctl.Store (renderCheckUnexpectedFailure, renderUnexpectedFailure, storeCheckCommand, storeMigrateCommandWith)
 import Haskoki.Runtime.Storage.Preflight (MigrateHooks (..), backupCandidates, noMigrateHooks)
 import Haskoki.FFI.Async (haskokiAsyncStoreClose, haskokiAsyncStoreOpen)
-import Haskoki.FFI.Standard (openStdStore)
+import Haskoki.FFI.Standard (StdStoreError (..), openStdStore)
 import Haskoki.Runtime.Catalog (asyncHomeEntry)
 import Haskoki.Runtime.Lifecycle (newEnv, rulesFromConfig)
-import Haskoki.Runtime.Storage (CommitResult (..), CredentialRecord (..), Store (..), StoreError (..), emptyDelta)
+import Haskoki.Runtime.Storage (CommitResult (..), CredentialRecord (..), Store (..), StoreError (..), TokenRecord (..), emptyDelta)
 import Haskoki.Runtime.Storage.SQLite (MigrationHooks (..), noMigrationHooks, openSQLiteStore)
+import Haskoki.Session (TokenAuth (..), tokenAuthNew)
 import Haskoki.Types (TokenId (..))
 
 import StoreFixtures
@@ -62,6 +65,15 @@ spec mkScope = testGroup "Store commands"
   , testCase "reset: a denied database removal fails and keeps the sidecar" caseResetDbRemoveDeniedKeepsSidecar
   , testCase "reset needs the confirm flag" caseResetConfirm
   , testCase "reset clears an offline store with the flag" caseResetOffline
+  , testCase "unlock refuses a live store" caseUnlockLive
+  , testCase "unlock: usage errors exit 2" caseUnlockUsage
+  , testCase "unlock: a missing store is refused, nothing created" caseUnlockMissing
+  , testCase "unlock clears locks and counters on an offline store" caseUnlockOffline
+  , testCase "unlock: no output carries a PIN" caseUnlockNoPins
+  , testCase "seed: example PINs warn on stderr" caseSeedDemoPinsWarns
+  , testCase "migrate: frozen example PINs warn" caseMigrateDemoPinsWarns
+  , testCase "restricted: seed refuses" caseRestrictedSeedRefuses
+  , testCase "restricted: freeze refuses" caseRestrictedFreezeRefuses
   , testCase "check: a current store is ok (exit 0)" caseCheckOk
   , testCase "check: a v0.4 store needs migration (exit 1), unchanged" caseCheckMigrationRequired
   , testCase "check: the migration hint replays through the select" caseCheckHintReplays
@@ -288,6 +300,226 @@ caseResetOffline = withStoreFile $ \dir -> do
   assertEqual "reset exits 0" 0 (ceCode r)
   gone <- doesFileExist db
   assertBool "offline db removed" (not gone)
+
+-- | Unlock refuses a live store (the reset discipline): the
+-- held database is untouched.
+caseUnlockLive :: IO ()
+caseUnlockLive = withScratch "ctl-unlock" $ \dir -> do
+  let db = dir </> "live.sqlite"
+  eSt <- openSQLiteStore db
+  case eSt of
+    Left err -> fail ("open failed: " ++ show err)
+    Right st -> do
+      r <- runCtl ["store", "unlock", "--path", db]
+      storeClose st
+      assertBool "live store refused" (ceCode r /= 0)
+      assertBool "names the lock" ("live" `elem` words (ceOut r ++ ceErr r))
+      assertNoPins "live unlock" (ceOut r ++ ceErr r)
+      stillThere <- doesFileExist db
+      assertBool "live db untouched" stillThere
+
+caseUnlockUsage :: IO ()
+caseUnlockUsage = do
+  r <- runCtl ["store", "unlock"]
+  assertEqual "exit 2" 2 (ceCode r)
+  assertBool "needs --path" ("store unlock needs --path FILE" `isInfixOf` ceErr r)
+  assertEqual "nothing on stdout" "" (ceOut r)
+
+caseUnlockMissing :: IO ()
+caseUnlockMissing = withScratch "ctl-unlock" $ \dir -> do
+  let db = dir </> "no-such.sqlite"
+  r <- runCtl ["store", "unlock", "--path", db]
+  assertBool "missing refused" (ceCode r /= 0)
+  assertBool "names store-missing" ("store-missing:" `isPrefixOf` ceErr r)
+  assertNoPins "missing unlock" (ceOut r ++ ceErr r)
+  gone <- doesFileExist db
+  assertBool "nothing created" (not gone)
+
+-- | Read every token row's durable auth straight from the file.
+readStoredAuth :: FilePath -> IO [(TokenId, TokenAuth)]
+readStoredAuth path = do
+  eSt <- openSQLiteStore path
+  st <- either (assertFailure . show) pure eSt
+  eLoaded <- storeLoadTokens st
+  loaded <- either (assertFailure . show) pure eLoaded
+  storeClose st
+  pure [(trId t, trAuth t) | (t, _) <- loaded]
+
+-- | Unlock clears locks and counters on an offline store and
+-- nothing else: both roles' attempts reset, both locks clear,
+-- and the schema marker, table set, and credential rows are
+-- byte-identical.
+caseUnlockOffline :: IO ()
+caseUnlockOffline = withScratch "ctl-unlock" $ \dir -> do
+  let db = dir </> "locked.sqlite"
+      lockedUser = (fixtureToken 1 0 "haskoki-demo")
+        { trAuth = tokenAuthNew { taUserAttempts = 3, taUserLocked = True, taSoAttempts = 2 } }
+      lockedSo = (fixtureToken 2 1 "haskoki-ops")
+        { trAuth = tokenAuthNew { taSoAttempts = 3, taSoLocked = True } }
+      creds =
+        [ CredentialRecord (TokenId 1) "58213946" (Just "12873465")
+        , CredentialRecord (TokenId 2) "69324057" (Just "23984576")
+        ]
+  makeSchemaStore 3 db [lockedUser, lockedSo] creds
+  before <- captureState db
+  r <- runCtl ["store", "unlock", "--path", db]
+  assertEqual "unlock exits 0" 0 (ceCode r)
+  assertBool "names the unlock" (("unlock: " ++ db) `isPrefixOf` ceOut r)
+  assertEqual "quiet stderr" "" (ceErr r)
+  assertNoPins "unlock output" (ceOut r ++ ceErr r)
+  auths <- readStoredAuth db
+  assertEqual "two token rows" 2 (length auths)
+  mapM_ (\(tid, a) -> do
+    assertEqual ("user attempts reset " ++ show tid) 0 (taUserAttempts a)
+    assertEqual ("SO attempts reset " ++ show tid) 0 (taSoAttempts a)
+    assertEqual ("user unlocked " ++ show tid) False (taUserLocked a)
+    assertEqual ("SO unlocked " ++ show tid) False (taSoLocked a)) auths
+  after <- captureState db
+  assertEqual "schema marker unchanged" (ssSchema before) (ssSchema after)
+  assertEqual "tables unchanged" (ssTables before) (ssTables after)
+  assertBool "credential rows unchanged" (ssCredentials before == ssCredentials after)
+  assertBool "no lock left behind" (not (ssLockPresent after))
+  assertBool "no journal left behind" (not (ssJournalPresent after))
+
+-- | No unlock output carries a PIN, on any path (offline,
+-- missing, usage, live).
+caseUnlockNoPins :: IO ()
+caseUnlockNoPins = withScratch "ctl-unlock" $ \dir -> do
+  let db = dir </> "locked.sqlite"
+      missing = dir </> "no-such.sqlite"
+  makeSchemaStore 3 db
+    [(fixtureToken 1 0 "haskoki-demo")
+      { trAuth = tokenAuthNew { taUserAttempts = 3, taUserLocked = True } }]
+    [CredentialRecord (TokenId 1) "58213946" (Just "12873465")]
+  rOff <- runCtl ["store", "unlock", "--path", db]
+  rMissing <- runCtl ["store", "unlock", "--path", missing]
+  rUsage <- runCtl ["store", "unlock"]
+  eSt <- openSQLiteStore db
+  case eSt of
+    Left err -> fail ("open failed: " ++ show err)
+    Right st -> do
+      rLive <- runCtl ["store", "unlock", "--path", db]
+      storeClose st
+      mapM_ (\r -> assertNoPins "unlock output" (ceOut r ++ ceErr r))
+        [rOff, rMissing, rUsage, rLive]
+
+-- | Write a config file naming a store, a profile, and a token
+-- catalog (the 'writeStoreConfig' shape with a profile line).
+writeProfileStoreConfig :: FilePath -> FilePath -> String -> [String] -> [String] -> [String] -> IO FilePath
+writeProfileStoreConfig cfgPath store profile labels sos users = do
+  writeFile cfgPath $ unlines
+    [ "schema_version = 1", "profile = " ++ show profile
+    , "[storage]", "kind = \"sqlite\"", "path = " ++ show store
+    , "[engine]", "kind = \"openssl\"", "allow_synthetic_fallback = false"
+    , "private_library_context = true"
+    , "[trace]", "enabled = false"
+    , "[tokens]", "labels = " ++ show labels, "so_pins = " ++ show sos
+    , "user_pins = " ++ show users
+    ]
+  pure cfgPath
+
+-- | Seeding a fresh persistent store with the catalog's example
+-- PINs warns on stderr, naming no PIN bytes; a catalog with
+-- private PINs stays silent.
+caseSeedDemoPinsWarns :: IO ()
+caseSeedDemoPinsWarns = withScratch "ctl-seed-warn" $ \dir -> do
+  let store = dir </> "seed.sqlite"; capture = dir </> "stderr.log"
+  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
+    "real-crypto" ["haskoki-demo"] ["5678"] ["1234"]
+  cfg <- loadConfigOrFail cfgPath
+  withStderrToFile capture $
+    openReconciled store cfg >>= either (assertFailure . show) closeAcquired
+  warned <- readFile capture
+  assertBool "seed warns" ("demo-pins:" `isInfixOf` warned)
+  assertNoPins "seed warning" warned
+  assertBool "no SO PIN bytes" (not ("5678" `isInfixOf` warned))
+  assertBool "no user PIN bytes" (not ("1234" `isInfixOf` warned))
+  let store2 = dir </> "seed2.sqlite"; capture2 = dir </> "stderr2.log"
+  cfgPath2 <- writeProfileStoreConfig (dir </> "c2.toml") store2
+    "real-crypto" ["haskoki-demo"] ["58213946"] ["12873465"]
+  cfg2 <- loadConfigOrFail cfgPath2
+  withStderrToFile capture2 $
+    openReconciled store2 cfg2 >>= either (assertFailure . show) closeAcquired
+  silent <- readFile capture2
+  assertBool "private PINs stay silent" (not ("demo-pins:" `isInfixOf` silent))
+
+-- | Migrating a store whose frozen credentials carry the
+-- example PINs warns on stdout, naming no PIN bytes.
+caseMigrateDemoPinsWarns :: IO ()
+caseMigrateDemoPinsWarns = withScratch "ctl-migrate-warn" $ \dir -> do
+  let store = dir </> "legacy.sqlite"; backups = dir </> "backups"
+  createDirectory backups
+  makeSchemaStore 2 store [fixtureToken 1 0 "haskoki-demo"] []
+  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
+    "real-crypto" ["haskoki-demo"] ["5678"] ["1234"]
+  r <- runCtl ["store", "migrate", "--path", store, "--config", cfgPath, "--backup-dir", backups]
+  assertEqual ("migrate exits 0; stderr: " ++ ceErr r) 0 (ceCode r)
+  assertBool "freeze warns" ("demo-pins:" `isInfixOf` ceOut r)
+  assertBool "done" ("migrate-done" `elem` lines (ceOut r))
+  assertNoPins "migrate warning" (ceOut r ++ ceErr r)
+  assertBool "no SO PIN bytes" (not ("5678" `isInfixOf` (ceOut r ++ ceErr r)))
+  assertBool "no user PIN bytes" (not ("1234" `isInfixOf` (ceOut r ++ ceErr r)))
+
+-- | Under the restricted profile, seeding a persistent store
+-- with the example PINs refuses instead of warning: the open
+-- fails, no token or credential rows land, and a catalog with
+-- private PINs still opens.
+caseRestrictedSeedRefuses :: IO ()
+caseRestrictedSeedRefuses = withScratch "ctl-restricted" $ \dir -> do
+  let store = dir </> "seed.sqlite"
+  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
+    "restricted" ["haskoki-demo"] ["5678"] ["1234"]
+  cfg <- loadConfigOrFail cfgPath
+  r <- openReconciled store cfg
+  case r of
+    Left err -> assertEqual "demo refusal" (StdStoreDemoPinsRefused [TokenId 1]) err
+    Right acq -> closeAcquired acq >> assertFailure "restricted seed must refuse"
+  roTexts store "SELECT token_id FROM tokens ORDER BY token_id"
+    >>= assertEqual "no token rows land" []
+  roTexts store "SELECT token_id FROM credentials ORDER BY token_id"
+    >>= assertEqual "no credential rows land" []
+  let store2 = dir </> "seed2.sqlite"
+  cfgPath2 <- writeProfileStoreConfig (dir </> "c2.toml") store2
+    "restricted" ["haskoki-demo"] ["58213946"] ["12873465"]
+  cfg2 <- loadConfigOrFail cfgPath2
+  openReconciled store2 cfg2 >>= either (assertFailure . show) closeAcquired
+
+-- | Under the restricted profile, a store that would freeze
+-- example PINs refuses in both tools: migrate exits 1 with
+-- the demo refusal and writes nothing, and check reports the
+-- same refusal with the plan on stdout.
+caseRestrictedFreezeRefuses :: IO ()
+caseRestrictedFreezeRefuses = withScratch "ctl-restricted" $ \dir -> do
+  let store = dir </> "legacy.sqlite"; backups = dir </> "backups"
+  createDirectory backups
+  makeSchemaStore 2 store [fixtureToken 1 0 "haskoki-demo"] []
+  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
+    "restricted" ["haskoki-demo"] ["5678"] ["1234"]
+  before <- captureState store
+  m <- runCtl ["store", "migrate", "--path", store, "--config", cfgPath, "--backup-dir", backups]
+  assertEqual "migrate exits 1" 1 (ceCode m)
+  assertBool "demo refusal tag" ("store-demo-pins-refused:" `isPrefixOf` ceErr m)
+  assertUnchanged "refused migrate" before store
+  c <- runCtl ["store", "check", "--path", store, "--config", cfgPath]
+  assertEqual "check exits 1" 1 (ceCode c)
+  assertBool "check names the refusal" ("store-demo-pins-refused:" `isPrefixOf` ceErr c)
+  assertBool "check prints the plan" ("actions: freeze-credentials 0000000000000001" `isInfixOf` ceOut c)
+  let coldStore = dir </> "cold.sqlite"; journal = coldStore ++ "-journal"
+  makeSchemaStore 2 coldStore [fixtureToken 1 0 "haskoki-demo"] []
+  cfgCold <- writeProfileStoreConfig (dir </> "cc.toml") coldStore
+    "restricted" ["haskoki-demo"] ["5678"] ["1234"]
+  BS.writeFile journal (BS.replicate 512 0)
+  cc <- runCtl ["store", "check", "--path", coldStore, "--config", cfgCold]
+  assertEqual "cold check exits 1" 1 (ceCode cc)
+  assertBool "cold check names the refusal" ("store-demo-pins-refused:" `isPrefixOf` ceErr cc)
+  let driftStore = dir </> "drift.sqlite"
+  makeSchemaStore 2 driftStore
+    [fixtureToken 1 0 "haskoki-demo", fixtureToken 2 1 "haskoki-ops"] []
+  driftCfg <- writeProfileStoreConfig (dir </> "dd.toml") driftStore
+    "restricted" ["haskoki-demo", "haskoki-ops-renamed"] ["5678", "5678"] ["1234", "1234"]
+  dc <- runCtl ["store", "check", "--path", driftStore, "--config", driftCfg]
+  assertEqual "drift check exits 1" 1 (ceCode dc)
+  assertBool "identity keeps precedence" ("store-identity-refused:" `isPrefixOf` ceErr dc)
 
 check :: FilePath -> FilePath -> IO CtlExit
 check store cfg = runCtl ["store", "check", "--path", store, "--config", cfg]
@@ -827,6 +1059,8 @@ caseHelpListsStoreCommands = do
   assertBool "flag explained" ("--async-home" `isInfixOf` ctlHelp)
   assertBool "migrate line"
     ("haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]" `isInfixOf` ctlHelp)
+  assertBool "unlock line"
+    ("haskoki-ctl store unlock --path FILE" `isInfixOf` ctlHelp)
 
 migrateCli :: FilePath -> FilePath -> FilePath -> IO CtlExit
 migrateCli store cfg backups = runCtl ["store", "migrate", "--path", store, "--config", cfg, "--backup-dir", backups]
@@ -2000,6 +2234,27 @@ withStdoutToFile file act = bracket acquire release (const act)
       hFlush stdout
       hDuplicateTo backup stdout
       hSetBuffering stdout mode
+      hClose backup
+      hClose h
+
+-- | Run an action with the process stderr redirected to a file,
+-- restoring the original stderr afterwards (the stdout
+-- capture above, for the seed-warning assertion).
+withStderrToFile :: FilePath -> IO a -> IO a
+withStderrToFile file act = bracket acquire release (const act)
+  where
+    acquire = do
+      hFlush stderr
+      mode <- hGetBuffering stderr
+      backup <- hDuplicate stderr
+      h <- openFile file WriteMode
+      hDuplicateTo h stderr
+      hSetBuffering stderr (BlockBuffering (Just 65536))
+      pure (backup, h, mode)
+    release (backup, h, mode) = do
+      hFlush stderr
+      hDuplicateTo backup stderr
+      hSetBuffering stderr mode
       hClose backup
       hClose h
 

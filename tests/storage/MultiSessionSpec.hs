@@ -18,7 +18,7 @@ import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
 import Data.Char (chr)
 import Data.Word (Word8)
-import Data.List (isInfixOf, sort, sortOn)
+import Data.List (isInfixOf, isPrefixOf, sort, sortOn)
 import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (peekArray, pokeArray)
@@ -44,6 +44,7 @@ import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Ctl (CtlExit (..), runCtl)
 import Haskoki.FFI.Standard
   ( StdAcquisition (..)
   , StdInstance (..)
@@ -220,6 +221,7 @@ spec mkScope = testGroup "Multi-session store"
   , testCase "a restart keeps the serial, objects and jobs, never a login" caseRestartPreservesIdentity
   , testCase "changed PIN persists across close and reopen" caseSetPinDurable
   , testCase "SO InitPIN recovers a locked-out user" caseInitPinRecovery
+  , testCase "offline unlock recovers a locked-out user without rotating PINs" caseUnlockRecoveryTwin
   , testCase "InitToken resets the token and unsets the user PIN" caseInitTokenResets
   , testCase "refused PIN change preserves the credential" caseSetPinRefusedPreserves
   , testCase "public read/write session changes the user PIN" caseSetPinPublic
@@ -1547,6 +1549,61 @@ caseInitPinRecovery =
     auth <- readTokenAuth path
     assertEqual "attempts reset" 0 (taUserAttempts auth)
     assertEqual "lock cleared" False (taUserLocked auth)
+
+-- | Offline twin of 'caseInitPinRecovery': after the user locks
+-- out, closing the store and running @store unlock@ clears the
+-- lock and resets the counter WITHOUT rotating credentials -
+-- the user serves again on the ORIGINAL PIN - while a
+-- committed object and the credential rows survive
+-- byte-identical.
+caseUnlockRecoveryTwin :: IO ()
+caseUnlockRecoveryTwin =
+  bracket (makeTempDir "haskoki-unlock-recovery") removeDirectoryRecursive $ \dir -> do
+    let path = dir </> "auth.db"
+    withAuthInstance path $ \ctx -> do
+      h <- openAuthSession ctx
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (stdRvOf CKR_PIN_LOCKED)
+      haskokiStdCloseSession ctx h >>= assertEqual "close session" (CULong 0)
+    eSt <- openSQLiteStore path
+    st <- either (assertFailure . show) pure eSt
+    rObj <- storeCommit st emptyDelta { sdPutObjects = [ObjectPut Nothing keptObject] }
+    assertEqual "object commits" Committed rObj
+    eCreds <- storeLoadCredentials st
+    credsBefore <- either (assertFailure . show) pure eCreds
+    storeClose st
+    r <- runCtl ["store", "unlock", "--path", path]
+    assertEqual "unlock exits 0" 0 (ceCode r)
+    assertBool "names the unlock" (("unlock: " ++ path) `isPrefixOf` ceOut r)
+    auth <- readTokenAuth path
+    assertEqual "attempts reset" 0 (taUserAttempts auth)
+    assertEqual "lock cleared" False (taUserLocked auth)
+    eSt2 <- openSQLiteStore path
+    st2 <- either (assertFailure . show) pure eSt2
+    eLoaded <- storeLoadTokens st2
+    loaded <- either (assertFailure . show) pure eLoaded
+    eCreds2 <- storeLoadCredentials st2
+    credsAfter <- either (assertFailure . show) pure eCreds2
+    storeClose st2
+    assertEqual "credentials kept" credsBefore credsAfter
+    case loaded of
+      [(_, [obj])] -> assertEqual "object kept" keptObject obj
+      other -> assertFailure ("expected one token with one object, got: " ++ show (length other))
+    withAuthInstance path $ \ctx -> do
+      h <- openAuthSession ctx
+      loginAs ctx h 1 "1234" >>= assertEqual "user serves on the original PIN" (CULong 0)
+  where
+    keptObject = ObjectRecord
+      { orId = ObjectId 7
+      , orToken = TokenId 1
+      , orClass = 3
+      , orKeyType = Nothing
+      , orAttrs = Map.fromList [(AttrClass, ValULong 3)]
+      , orMaterialEncoding = "none"
+      , orMaterial = Nothing
+      , orRevision = Revision 1
+      }
 
 -- | InitToken resets its token: fresh auth, the new SO PIN,
 -- the same label still reconciling, and an uninitialized user

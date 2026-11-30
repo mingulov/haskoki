@@ -14,6 +14,7 @@ module Haskoki.Runtime.Storage.SQLite.Migrate
   , syncParentDir
   , MigrateTxnError (..)
   , migrateOwned
+  , unlockOwned
   ) where
 
 import Control.Exception (bracket, mask, onException, try)
@@ -28,9 +29,13 @@ import System.Posix.Unistd (fileSynchronise)
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..)
   , StoreError (..)
+  , TokenRecord (..)
+  , decodeTokenRecord
   , encodeCredentialRecord
   , encodeHex16
+  , encodeTokenRecord
   )
+import Haskoki.Session (TokenAuth (..))
 import Haskoki.Types (TokenId (..))
 import Haskoki.Runtime.Storage.SQLite.Conn
 import Haskoki.Runtime.Storage.SQLite.Init
@@ -307,3 +312,74 @@ migrateOwned owned mig hooks = mask $ \restore -> do
         [S.SQLText (T.pack (show sqliteSchemaVersion)), S.SQLText (T.pack (show (smFrom mig)))]
       n <- S.changes db
       pure (e >> if n == 1 then Right () else Left (StoreRevisionConflict "schema marker not advanced"))
+
+-- | Clear every token row's PIN retry counters and lock flags in
+-- ONE transaction over an owned store (the offline @store
+-- unlock@ repair): re-read each token document, rewrite it with
+-- settled auth, commit. Objects, jobs, and credentials are
+-- never named. The discipline mirrors 'migrateOwned'
+-- (same-file check, configure, @BEGIN IMMEDIATE@, rollback on
+-- a body failure, close on every path); a COMMIT failure
+-- reports without claiming the store was unchanged, and the
+-- repair is idempotent, so the operator simply reruns. An
+-- old-schema store refuses (only the explicit migration
+-- rewrites those rows); a corrupt token document fails the
+-- whole repair. An exception rolls back, closes, and
+-- re-throws.
+unlockOwned :: OwnedStoreFile -> IO (Either StoreError ())
+unlockOwned owned = mask $ \restore -> do
+  let path = osfPath owned
+  same <- sameFile (osfDbFd owned) path
+  if not same then pure (Left (StoreIO ("store database replaced while owned: " ++ path))) else do
+    eDb <- trySQLite (S.open (T.pack path))
+    case eDb of
+      Left err -> pure (Left err)
+      Right db -> do
+        r <- restore (txn db) `onException` (rollbackQuiet db >> closeQuiet db)
+        closeQuiet db
+        pure r
+  where
+    txn db = do
+      eCfg <- configure db
+      case eCfg of
+        Left err -> pure (Left err)
+        Right () -> do
+          eBegin <- trySQLite (S.exec db "BEGIN IMMEDIATE")
+          case eBegin of
+            Left err -> pure (Left err)
+            Right () -> do
+              eBody <- body db
+              case eBody of
+                Left err -> rollbackQuiet db >> pure (Left err)
+                Right () -> do
+                  eCommit <- trySQLite (S.exec db "COMMIT")
+                  case eCommit of
+                    Left err -> do
+                      rollbackQuiet db
+                      pure (Left (StoreIO ("unlock COMMIT failed (" ++ show err
+                        ++ "); run store check before retrying")))
+                    Right () -> pure (Right ())
+    body db = do
+      eVer <- queryRows db "SELECT value FROM store_meta WHERE key = 'schema_version'" []
+      case eVer of
+        Left err -> pure (Left err)
+        Right [[S.SQLText v]] | v == T.pack (show sqliteSchemaVersion) -> do
+          eRows <- queryRows db "SELECT token_id, record_json FROM tokens ORDER BY token_id" []
+          case eRows of
+            Left err -> pure (Left err)
+            Right rows -> firstFailure (map (rewrite db) rows)
+        Right [[S.SQLText v]] -> case reads (T.unpack v) of
+          [(found, "")] -> pure (Left (StoreNeedsMigration found sqliteSchemaVersion))
+          _ -> pure (Left (StoreCorrupt "corrupt schema marker"))
+        Right _ -> pure (Left (StoreCorrupt "corrupt schema marker"))
+    rewrite db [S.SQLText tid, S.SQLText doc] =
+      case decodeTokenRecord (T.unpack doc) of
+        Nothing -> pure (Left (StoreCorrupt ("corrupt token record: " ++ T.unpack tid)))
+        Just tok ->
+          let auth = trAuth tok
+              cleared = tok { trAuth = auth
+                { taUserAttempts = 0, taSoAttempts = 0
+                , taUserLocked = False, taSoLocked = False } }
+          in execParams db "UPDATE tokens SET record_json = ? WHERE token_id = ?"
+            [ S.SQLText (T.pack (encodeTokenRecord cleared)), S.SQLText tid ]
+    rewrite _ _ = pure (Left (StoreCorrupt "corrupt token row shape"))

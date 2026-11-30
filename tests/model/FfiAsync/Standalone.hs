@@ -8,6 +8,7 @@ module FfiAsync.Standalone
   , caseBoxKilledAfterStoreOpen
   , caseBoxKilledAfterTokenSetup
   , caseBoxKilledDuringTokenLoad
+  , caseBoxSeedAbsentRefuses
   , caseSqliteBoxKilledAfterTokenSetup
   , caseCtxKilledAfterBackendOpen
   , caseCtxKilledAfterSessionOpen
@@ -63,7 +64,8 @@ import Haskoki.Engine.OpenSSL4
   ( digestOneShotGated
   )
 import Haskoki.FFI.Async
-  ( AcquireStep (..)
+  ( AcquireFailure (..)
+  , AcquireStep (..)
   , AsyncAcquisition (..)
   , AsyncCtx (..)
   , allocJobHandle
@@ -130,9 +132,12 @@ import Haskoki.Runtime.Storage
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
+  , TokenRecord (..)
   , emptyDelta
   , noFaults
   )
+import Haskoki.Session (tokenAuthNew)
+import Haskoki.Types (Generation (..), SlotId (..), TokenId (..))
 import Haskoki.Runtime.Storage.Memory
   ( newMemoryWorld
   , openMemoryStore
@@ -201,6 +206,40 @@ caseBoxKilledAfterTokenSetup = boxKilledMemory (parkAt AfterTokenSetup)
 
 caseBoxKilledDuringTokenLoad :: IO ()
 caseBoxKilledDuringTokenLoad = boxKilledMemory parkInTokenLoad
+
+-- | The async seed entry point ('ensureHomeToken') refuses a
+-- non-empty store without the home token, fail-closed: the
+-- typed open reports 'AcquireRefused', the export reports
+-- NULL, the store closes (a raw open still works), and no
+-- seed rows land.
+caseBoxSeedAbsentRefuses :: IO ()
+caseBoxSeedAbsentRefuses = withPrivateDir $ \dir -> do
+  let path = dir </> "no-home.sqlite"
+  eSt <- openSQLiteStore path
+  store <- either (assertFailure . show) pure eSt
+  let stranger = TokenRecord
+        { trId = TokenId 2
+        , trSlot = SlotId 1
+        , trGeneration = Generation 0
+        , trLabel = "stranger"
+        , trAuth = tokenAuthNew
+        }
+  res <- storeCommit store emptyDelta { sdPutTokens = [stranger] }
+  assertEqual "stranger commits" Committed res
+  storeClose store
+  eBox <- withCString path (openStoreBoxWith asyncAcquisition)
+  case eBox of
+    Left AcquireRefused -> pure ()
+    Left _ -> assertFailure "seed-absent open refused with a non-refusal failure"
+    Right _ -> assertFailure "seed-absent open must refuse"
+  nullBox <- withCString path (haskokiAsyncStoreOpenWith asyncAcquisition)
+  assertBool "seed-absent export is NULL" (isNull nullBox)
+  eRaw <- openSQLiteStore path
+  raw <- either (assertFailure . show) pure eRaw
+  eLoaded <- storeLoadTokens raw
+  loaded <- either (assertFailure . show) pure eLoaded
+  storeClose raw
+  assertEqual "no seed rows land" [TokenId 2] [trId t | (t, _) <- loaded]
 
 caseSqliteBoxKilledAfterTokenSetup :: IO ()
 caseSqliteBoxKilledAfterTokenSetup = withPrivateDir $ \dir -> do

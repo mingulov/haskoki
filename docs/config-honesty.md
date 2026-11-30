@@ -20,7 +20,7 @@ regardless of the process locale; undecodable bytes answer
 | Setting | Behavior | Rule | Test | Effective |
 |---|---|---|---|---|
 | `schema_version` | E | must be 1 (`Config.hs` build) | `ConfigHonestySpec` schema refusal | 1 only, load gate (config loader; both) |
-| `profile` | D | reserved: 3 names validated + reported; no behavior selects on it | `ConfigHonestySpec` class + `reserved-profile` line | label only, validated plus reported (config-not-policy; Ctl reporting reads it for the label plus the demo-maximal target mark) |
+| `profile` | D | reserved: 4 names validated + reported; only the `restricted` value selects behavior (demo-PIN seed/freeze refusal) | `ConfigHonestySpec` class + `reserved-profile` line | label only, validated plus reported (config-not-policy except `restricted`; Ctl reporting reads it for the label plus the demo-maximal target mark) |
 | `interfaces` | D | reserved: subset validated + reported; gates nothing (scope note below) | `ConfigHonestySpec` bad/empty/reported + `reserved-interfaces` line | declared set, gates nothing (config-not-policy; C_GetInterface and C_GetInterfaceList serve 3.2, 3.1 and 3.0 regardless; 2.40 is served via C_GetFunctionList) |
 | `seed` | R | reserved placeholder: only 1234; does not seed native crypto | `ConfigHonestySpec` seed refusal | 1234 only, read by nothing (config loader; both) |
 | `storage.kind` | E | routes the store (`openStdStore`) | `FfiAsyncSpec` success/bad-sqlite | memory or sqlite, routes the store (native open) |
@@ -101,7 +101,10 @@ empty header on either side is vacuous (loads, no refusal).
   the reservation.
 - `profile`, `interfaces`, `engine.kind`: validated labels that
   select no behavior (read-site audit, ADR-22: only `Ctl.hs`
-  reporting reads them). All documented values parse; the
+  reporting reads them), except the one selectable `profile`
+  value `restricted`, which refuses demo-PIN seeds and freezes
+  (the serving open and the store tools read the profile for
+  that refusal alone). All documented values parse; the
   `reserved-profile`, `reserved-interfaces` and `reserved-engine`
   capabilities lines (below) disclose the reservation.
 
@@ -117,7 +120,8 @@ Capabilities disclosure lines (pinned verbatim by tests):
   attribute_depth reserved (parse+report, no enforcement effect;
   buffer_bytes/attribute_entries: see template-bounds)`
 - `reserved-profile: profile reserved (validated label, reported
-  only; no behavior selects on it)`
+  only; only the restricted value selects behavior: demo-PIN
+  seed/freeze refusal)`
 - `reserved-interfaces: interfaces reserved (validated subset,
   reported only; native serves all interfaces regardless)`
 - `reserved-engine: engine.kind reserved (validated selector,
@@ -173,7 +177,8 @@ Unknown keys/sections: `CfgUnknownKey` naming the dotted key
   only; all four native opens bind `BackendEnv OpenSSL4`
   regardless (see the `native-engine` report line).
 - `profile`: validated label; `demo-maximal` is marked a target
-  profile in the report (gaps remain, not a completeness claim).
+  profile in the report (gaps remain, not a completeness claim);
+  `restricted` refuses demo-PIN seeds and freezes.
 
 ## Configured versus effective policy
 
@@ -183,7 +188,8 @@ value. The `D` (reserved) rows (`limits.buffer_bytes`,
 `limits.attribute_entries`, `limits.attribute_depth`,
 `limits.transcript_bytes`, `limits.aggregate_payload_bytes`,
 `scenario.async.persist_detached`, plus `profile`, `interfaces` and
-`engine.kind`, which are validated labels selecting no behavior)
+`engine.kind`, which are validated labels selecting no behavior
+except the one selectable `profile` value `restricted`)
 are reported but are not enforced limits: the effective attribute
 bounds are the fixed constants in `template-bounds`,
 and no transcript, aggregate-payload or depth bound exists. Read the

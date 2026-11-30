@@ -13,9 +13,11 @@ module Haskoki.Runtime.Storage.Preflight
   , StoreOpenPlan (..)
   , planStoreOpen
   , planVerdict
+  , planDemoPins
   , checkStoreOpen
   , checkStoreOpenAllowCold
   , renderPlan
+  , renderDemoPinRefusal
   , renderStoreRefusal
   , MigrateHooks (..)
   , noMigrateHooks
@@ -57,8 +59,8 @@ import System.Posix.Time (epochTime)
 import System.Posix.Types (Fd)
 import System.Posix.Unistd (fileSynchronise)
 
-import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, tokenSerial)
-import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
+import Haskoki.Runtime.Catalog (catalogCredential, demoCredentialIds, desiredTokens, isDemoCredential, tokenSerial)
+import Haskoki.Runtime.Config (Config (..), Profile (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..), IdentityRefusal (..), ReconcilePlan (..), StoreError (..), TokenRecord (..)
   , reconcileIdentities, renderIdentityRefusal, tokensWithoutCredentials )
@@ -210,6 +212,15 @@ planVerdict p = case sopIdentity p of
     | null (sopOps p) -> VerdictOpenable
     | otherwise -> VerdictMigrationRequired
 
+-- | The demo-PIN exposure a plan carries: the seed and freeze
+-- token ids whose catalog credentials are example-PIN rows,
+-- ascending. Writers consult this before persisting (warn, or
+-- refuse under the restricted profile); check reports the
+-- restricted refusal with the plan.
+planDemoPins :: Config -> StoreOpenPlan -> [TokenId]
+planDemoPins cfg plan = demoCredentialIds cfg (seeds ++ sopAbsentCredentials plan)
+  where seeds = either (const []) id (sopIdentity plan)
+
 -- | Diagnose a store for this config WITHOUT writing the database:
 -- refuses a live owner, then reads a read-only snapshot and
 -- plans (a WAL-format store can gain sidecars from the snapshot
@@ -276,6 +287,15 @@ renderPlan p = unlines
     verdictWord VerdictOpenable = "ok"
     verdictWord VerdictMigrationRequired = "migration-required"
     verdictWord (VerdictIdentityRefused _) = "identity-refused"
+
+-- | The restricted-profile demo-PIN refusal: tag plus the live
+-- detail (token serials, never PIN bytes). Check and migrate
+-- share it; the migrate render appends its not-changed clause.
+renderDemoPinRefusal :: [TokenId] -> (String, String)
+renderDemoPinRefusal tids = ("store-demo-pins-refused",
+  "the restricted profile refuses example PINs on a persistent store (tokens "
+    ++ unwords (map tokenSerial tids)
+    ++ "); replace the catalog PINs with private values and retry")
 
 -- | Operator tag and detail for a store-level refusal. Messages carry
 -- paths, ids, versions and reasons only.
@@ -415,6 +435,7 @@ data MigrateError
   | MigrateUnsafeBackupDir !FilePath !String
   | MigrateStore !StoreError
   | MigrateIdentityRefused !IdentityRefusal
+  | MigrateDemoPinsRefused ![TokenId]
   | MigrateStoreChanged
   | MigrateBackupExists !FilePath
   | MigrateBackupFailed !String
@@ -518,9 +539,13 @@ migrateResolved hooks path cfg backupDir = do
       VerdictOpenable -> pure (Right MigrateNotNeeded)
       VerdictMigrationRequired ->
         pure (traverse freezeOne (rowless plan)) >>? \freeze -> do
-          mhAfterPlan hooks
-          owned <- withOwnedStoreFile (scAllowEnvSeams (cfgStorage cfg)) path (\o -> underOwnership needsClear o plan freeze)
-          pure (either (Left . MigrateStore) id owned)
+          let demoFreeze = [crToken c | c <- freeze, isDemoCredential c]
+          if cfgProfile cfg == ProfileRestricted && not (null demoFreeze)
+            then pure (Left (MigrateDemoPinsRefused demoFreeze))
+            else do
+              mhAfterPlan hooks
+              owned <- withOwnedStoreFile (scAllowEnvSeams (cfgStorage cfg)) path (\o -> underOwnership needsClear o plan freeze)
+              pure (either (Left . MigrateStore) id owned)
     -- The owned re-read tolerates the cold journal exactly when
     -- the unowned plan did, so the comparison is like-for-like.
     readUnderOwnership needsClear
@@ -873,6 +898,9 @@ renderMigrateError e = case e of
   MigrateUnsafeBackupDir d why -> ("migrate-unsafe-backup-dir", d ++ " " ++ why ++ "; nothing was written")
   MigrateStore se -> renderStoreRefusal se
   MigrateIdentityRefused r -> ("store-identity-refused", renderIdentityRefusal r)
+  MigrateDemoPinsRefused tids ->
+    let (tag, detail) = renderDemoPinRefusal tids
+    in (tag, detail ++ "; the store was not changed")
   MigrateStoreChanged -> ("migrate-store-changed", "the store snapshot no longer matches the plan"
     ++ " (schema, token records, counts, credential coverage, metadata, or file identity);"
     ++ " this run did not change the store database. Run store check again")

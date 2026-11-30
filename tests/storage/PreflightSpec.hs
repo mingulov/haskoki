@@ -2144,6 +2144,7 @@ caseMigrateErrorRender = do
         , (MigrateUnsafeBackupDir "/b" "is not writable", "migrate-unsafe-backup-dir")
         , (MigrateStore (StoreNeedsMigration 2 3), "store-migration-required")
         , (MigrateIdentityRefused (RefuseLabelChanged (TokenId 2) (SlotId 1) "haskoki-ops" "x"), "store-identity-refused")
+        , (MigrateDemoPinsRefused [TokenId 1], "store-demo-pins-refused")
         , (MigrateStoreChanged, "migrate-store-changed")
         , (MigrateBackupExists bak, "migrate-backup-exists")
         , (MigrateBackupFailed "cannot write", "migrate-backup-failed")

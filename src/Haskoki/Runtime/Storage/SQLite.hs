@@ -88,6 +88,7 @@ module Haskoki.Runtime.Storage.SQLite
   , noMigrationHooks
   , MigrateTxnError (..)
   , migrateOwned
+  , unlockOwned
   ) where
 
 import Haskoki.Runtime.Storage.SQLite.Init

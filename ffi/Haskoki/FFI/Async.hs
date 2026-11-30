@@ -2034,8 +2034,9 @@ openStoreByPath cPath
         Left _ -> Left ()
         Right store -> Right store
 
--- | Ensure the home token and open detach state over the store.
--- 'Nothing' refuses (the caller closes the store).
+-- | The async seed entry point: ensure the home token and open
+-- detach state over the store. 'Nothing' refuses (the caller
+-- closes the store).
 ensureHomeToken :: Store -> IO (Maybe DetachCtx)
 ensureHomeToken store = do
   eToks <- storeLoadTokens store

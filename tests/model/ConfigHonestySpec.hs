@@ -67,6 +67,7 @@ spec = testGroup "Config honesty"
     , testCase "seed: default accepted" caseSeedDefault
     , testCase "schema_version: non-1 refused" caseSchemaRefused
     , testCase "profile: unknown refused" caseProfileRefused
+    , testCase "profile: restricted parses" caseProfileRestricted
     , testCase "profile: catalog class Reserved" caseProfileReserved
     , testCase "profile: disclosed as reserved" caseProfileDisclosed
     , testCase "interfaces: bad member refused" caseInterfacesBad
@@ -228,11 +229,21 @@ caseProfileRefused =
       assertEqual "exact refusal" "unknown profile: prod" msg
     other -> assertFailure ("unknown profile must be refused, got: " ++ show other)
 
--- | CONFIG-NOT-POLICY: nothing selects behavior by profile
--- (repo-wide audit: only Ctl reporting reads 'cfgProfile', and
--- only for the label plus the demo-maximal target mark), so the
--- catalog class is Reserved, disclosed loudly like the other
--- reserved knobs.
+-- | The restricted profile value parses (the one selectable
+-- value: it refuses demo-PIN seeds and freezes).
+caseProfileRestricted :: IO ()
+caseProfileRestricted =
+  case parseConfig "schema_version = 1\nprofile = \"restricted\"\n" of
+    Right cfg -> assertEqual "restricted profile" ProfileRestricted (cfgProfile cfg)
+    other -> assertFailure ("restricted must parse, got: " ++ show other)
+
+-- | CONFIG-NOT-POLICY, except the one selectable value: only
+-- Ctl reporting reads 'cfgProfile' for every value (the label
+-- plus the demo-maximal target mark), while the serving open
+-- and the store tools read it for the 'ProfileRestricted'
+-- demo-PIN refusal alone (repo-wide audit), so the catalog
+-- class stays Reserved, disclosed loudly like the other
+-- reserved knobs, with the selectable value named.
 caseProfileReserved :: IO ()
 caseProfileReserved =
   assertEqual "profile class" (Just Reserved)
@@ -244,7 +255,7 @@ caseProfileDisclosed = withTimeout "capabilities run" $ do
   assertEqual "exit 0" 0 (ceCode r)
   assertBool "reserved-profile line present" (reservedProfileLine `isInfixOf` ceOut r)
   where
-    reservedProfileLine = "reserved-profile: profile reserved (validated label, reported only; no behavior selects on it)"
+    reservedProfileLine = "reserved-profile: profile reserved (validated label, reported only; only the restricted value selects behavior: demo-PIN seed/freeze refusal)"
 
 -- | Reserved but validated: interfaces must be a non-empty subset
 -- of 2.40/3.0/3.1/3.2. Scope note (S2b): the declared set is

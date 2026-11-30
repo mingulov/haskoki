@@ -59,7 +59,7 @@ import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
 import Haskoki.Runtime.Storage (StoreError (..))
-import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, resolveStoreSpellingTracked, withOwnedStoreFileKeep)
+import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, resolveStoreSpellingTracked, unlockOwned, withOwnedStoreFileKeep)
 import Haskoki.Runtime.Control
   ( Json (..)
   , Scenario (..)
@@ -118,13 +118,14 @@ ctlHelp = unlines
   , "  haskoki-ctl scenario run --config FILE --scenario FILE"
   , "  haskoki-ctl store inspect --path FILE"
   , "  haskoki-ctl store reset --path FILE --confirm-demo-reset"
+  , "  haskoki-ctl store unlock --path FILE"
   , "  haskoki-ctl store check --path FILE --config FILE [--async-home]"
   , "  haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]"
   , ""
   , "Model: capabilities and scenario run own their module instance;"
   , "store commands are offline: check writes no database bytes (WAL sidecars"
-  , "excepted); inspect may replay or checkpoint under query_only; reset and"
-  , "migrate need the store owner stopped, and migrate writes a verified"
+  , "excepted); inspect may replay or checkpoint under query_only; reset,"
+  , "unlock and migrate need the store owner stopped, and migrate writes a verified"
   , "backup first and a receipt last. --async-home makes check and"
   , "migrate use the async home catalog (a store created through"
   , "the async open). There is no remote administration:"
@@ -171,6 +172,10 @@ runCtl ("store" : "reset" : rest) = do
   case flag "--path" rest of
     Nothing -> pure (CtlExit 2 "" "store reset needs --path FILE\n")
     Just path -> resetStore path ("--confirm-demo-reset" `elem` rest)
+runCtl ("store" : "unlock" : rest) = do
+  case flag "--path" rest of
+    Nothing -> pure (CtlExit 2 "" "store unlock needs --path FILE\n")
+    Just path -> unlockStore path
 runCtl ("store" : "check" : rest) = toCtlExit <$> storeCheckCommand rest
 runCtl ("store" : "migrate" : rest) = toCtlExit <$> storeMigrateCommand rest
 runCtl [] = pure (CtlExit 2 "" ctlHelp)
@@ -254,6 +259,7 @@ capabilitiesReport cfg = unlines $
     profileName ProfileDemoMaximal = "demo-maximal"
     profileName ProfileRealCrypto = "real-crypto"
     profileName ProfileScenario = "scenario"
+    profileName ProfileRestricted = "restricted"
 
 -- | The native binding scope sentence, pinned verbatim by CtlSpec:
 -- table, attached-crypto, attached-async and detached paths all run
@@ -285,11 +291,13 @@ reservedLimitsLine :: String
 reservedLimitsLine = "reserved-limits: transcript_bytes/aggregate_payload_bytes/attribute_depth reserved (parse+report, no enforcement effect; buffer_bytes/attribute_entries: see template-bounds)"
 
 -- | The reserved top-level/engine disclosure sentences, pinned
--- verbatim by ConfigHonestySpec: @profile@, @interfaces@ and
--- @engine.kind@ parse, validate and report, but select no
--- behavior (read-site audit: Ctl reporting only).
+-- verbatim by ConfigHonestySpec: @interfaces@ and @engine.kind@
+-- parse, validate and report, but select no behavior
+-- (read-site audit: Ctl reporting only); @profile@ is likewise
+-- reserved except for the one selectable @restricted@ value,
+-- which refuses demo-PIN seeds and freezes.
 reservedProfileLine :: String
-reservedProfileLine = "reserved-profile: profile reserved (validated label, reported only; no behavior selects on it)"
+reservedProfileLine = "reserved-profile: profile reserved (validated label, reported only; only the restricted value selects behavior: demo-PIN seed/freeze refusal)"
 
 reservedInterfacesLine :: String
 reservedInterfacesLine = "reserved-interfaces: interfaces reserved (validated subset, reported only; native serves all interfaces regardless)"
@@ -1077,3 +1085,48 @@ resetStoreWith hooks path0 confirmed =
             Left err ->
               CtlExit 1 "" ("reset-refused: cannot confirm the store is offline (" ++ show err ++ ")\n")
             Right exit -> exit
+
+-- | Offline unlock: refuse live stores; on an offline store
+-- clear every token row's PIN retry counters and lock flags
+-- while keeping objects, jobs, and credentials byte-identical
+-- (the lockout repair when no live owner can serve
+-- InitPIN/reinit). The ownership discipline mirrors reset
+-- (refuse live, exclusive guard, same-file recheck); the
+-- write itself is one idempotent transaction, so a failed run
+-- simply reruns. The report names the path and the outcome
+-- only (the reset/check disclosure shape: no owners, no
+-- items, no counts).
+unlockStore :: FilePath -> IO CtlExit
+unlockStore path0 = withStoreSpellingCtl path0 $ \path -> do
+  exists <- fileExist path
+  if not exists
+    then pure (CtlExit 1 "" ("store-missing: " ++ path ++ "\n"))
+    else do
+      eUnlock <- withOwnedStoreFileKeep False path $ \o -> do
+        same <- ownedDbMatches o
+        if not same
+          then pure (CtlExit 1 "" ("unlock-failed: store database replaced during unlock: " ++ path ++ "\n"))
+          else do
+            eTxn <- unlockOwned o
+            pure $ case eTxn of
+              Left err -> CtlExit 1 "" ("unlock-failed: " ++ renderUnlockFailure err ++ "\n")
+              Right () -> CtlExit 0 ("unlock: " ++ path ++ " locks cleared (offline)\n") ""
+      pure $ case eUnlock of
+        Left (StoreSecondWriter msg) ->
+          CtlExit 1 "" ("unlock-refused: store is live (" ++ msg ++ ")\n")
+        Left (StoreIO msg) ->
+          CtlExit 1 "" ("unlock-refused: cannot confirm the store is offline (" ++ msg ++ ")\n")
+        Left err ->
+          CtlExit 1 "" ("unlock-refused: cannot confirm the store is offline (" ++ show err ++ ")\n")
+        Right exit -> exit
+  where
+    -- A fixed redacted line per failure: raw SQLite detail can
+    -- quote row bytes, so only the failure kind renders (the
+    -- migrate-unexpected redaction precedent).
+    renderUnlockFailure :: StoreError -> String
+    renderUnlockFailure (StoreNeedsMigration found target) =
+      "schema " ++ show found ++ " needs haskoki-ctl store migrate to reach schema " ++ show target
+    renderUnlockFailure (StoreCorrupt _) = "the store content is damaged or inconsistent: restore a backup"
+    renderUnlockFailure (StoreFull _) = "the store cannot grow: free disk space and retry"
+    renderUnlockFailure (StoreIO _) = "the store cannot be unlocked (I/O or SQLite failure): run store check before retrying"
+    renderUnlockFailure _ = "the store cannot be unlocked: run store check before retrying"

@@ -72,10 +72,14 @@ import Haskoki.Types (TokenId (..), redactShown)
 
 -- | Startup profile. 'ProfileDemoMaximal' is a target label, never a
 -- completeness claim; gaps stay reported (see 'Haskoki.Ctl').
+-- 'ProfileRestricted' is the one selectable value: it refuses
+-- demo-PIN seeds and freezes, while every other value selects
+-- no behavior (full profile enforcement is a later milestone).
 data Profile
   = ProfileDemoMaximal
   | ProfileRealCrypto
   | ProfileScenario
+  | ProfileRestricted
   deriving (Eq, Show)
 
 -- | Storage backend selector.
@@ -586,6 +590,7 @@ build kvs = do
     "demo-maximal" -> Right ProfileDemoMaximal
     "real-crypto" -> Right ProfileRealCrypto
     "scenario" -> Right ProfileScenario
+    "restricted" -> Right ProfileRestricted
     other -> Left (CfgInvalid ("unknown profile: " ++ other))
   ifaces <- getStrArr kvs ("", "interfaces") (cfgInterfaces d)
   if null ifaces || any (`notElem` supportedInterfaces) ifaces

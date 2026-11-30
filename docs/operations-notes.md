@@ -349,25 +349,31 @@ token carries an SO PIN (the durable row on a SQLite store;
 in memory mode the catalog value until it changes in-band), so `C_InitToken` always
 takes the reinitialization path and checks the caller PIN
 against the token's existing SO PIN with the position-constant
-`pinsMatch` fold before planning anything. A mismatch answers
-`CKR_PIN_INCORRECT` and persists nothing — objects, jobs,
-credentials, attempt counters, and locks stay as they were
+`pinsMatch` fold before planning anything. A mismatch consumes
+one SO strike — the refusal carries the bumped counter and
+locks deterministically at the policy limit — while objects,
+jobs, and credentials stay as they were
 (`caseReinitWrongPinRefused` in `tests/model/MultiTokenSpec.hs`
-pins the preserved serving state, and
-`caseInitTokenDeniedPreserves` in
-`tests/model/TransitionSpec.hs` pins the empty plan behind
-it). A match resets the token exactly as before: the SO PIN
-becomes the caller bytes (which equal the existing SO PIN on
-this path), the label becomes the caller label, every object
-and pending detached job on the token is destroyed, the
-generation bumps, the auth half goes fresh including cleared
-locks (presenting the SO PIN authorizes the reset, which is
-the locked-SO recovery path: no other call clears an SO
-lock), and the user PIN becomes uninitialized. A refused
-reinit consumes no SO attempt — it is a sessionless
-authorization check, not a login — so a wrong PIN neither
-locks the SO role nor disturbs the counter the next `C_Login`
-observes. `CKF_TOKEN_INITIALIZED` stays set on every token,
+pins the preserved serving state plus the consumed strike, and
+`caseInitTokenRefusalStrikes` in
+`tests/model/TransitionSpec.hs` pins the strike delta behind
+it). A locked SO denies a mismatch with `CKR_PIN_LOCKED`,
+consuming nothing further. A match resets the token exactly as
+before: the SO PIN becomes the caller bytes (which equal the
+existing SO PIN on this path), the label becomes the caller
+label, every object and pending detached job on the token is
+destroyed, the generation bumps, the auth half goes fresh
+including cleared locks (presenting the SO PIN authorizes the
+reset, which is the locked-SO recovery path; besides the
+offline `store unlock` repair, no other call clears an SO
+lock), and the user PIN becomes uninitialized.
+A refused reinit is an authorization check, not a login, but
+it is a counted one: a wrong PIN advances the counter the
+next `C_Login` observes, and the third consecutive strike
+locks the SO role. The refusal persists its strike
+fail-closed: a durable write that does not land answers
+`CKR_GENERAL_ERROR` instead of the denial code.
+`CKF_TOKEN_INITIALIZED` stays set on every token,
 matching the always-reinit behavior. To rotate the SO PIN
 itself, log in as SO and use `C_SetPIN`.
 
@@ -570,8 +576,8 @@ and `store reset` report the same refusal as `store-invalid`.
 | 2 | usage error |
 | 130 | interrupted by SIGINT; one stderr line (`migrate-interrupted` or `check-interrupted`), store state unknown |
 
-Tags: `store-migration-required`, `store-identity-refused`, `store-live`,
-`store-lock-unwritable`,
+Tags: `store-migration-required`, `store-identity-refused`,
+`store-demo-pins-refused`, `store-live`, `store-lock-unwritable`,
 `store-journal-present`, `store-journal-cold`, `store-foreign-sidecar`,
 `store-unsupported-version`,
 `store-corrupt`, `store-full`, `store-missing`, `store-unreadable`,
@@ -623,6 +629,7 @@ tag's expected content (`caseDocCells` in
 | `store-commit-failed` | trace | the open's seed commit failed (rejected or outcome unknown): retry the open; if it persists, check disk space and run haskoki-ctl store check for store state | serving init |
 | `store-catalog-mismatch` | none | retained refusal (no longer produced): catalog/store drift reports as store-identity-refused | none (retained) |
 | `store-identity-refused` | trace, cli | stored token identity drifted from the catalog: run haskoki-ctl store check for the reconciler's report | serving init + CLI |
+| `store-demo-pins-refused` | trace, cli | the restricted profile refuses example PINs on a persistent store: replace the catalog PINs with private values and retry | serving init + CLI |
 | `store-missing` | cli | no store file at the path: for an ordinarily missing path, start the service once to initialize a fresh store; for a dangling link, remove the link and serve the real path, recreate the target, or restore a backup | CLI only |
 
 Reachability notes. `store-seating-refused` and `store-no-path`
@@ -652,8 +659,22 @@ file).
 
 Output and receipts name token ids (as 16 hex digits, the same text as the
 token serial), labels, versions, paths and reasons. They never print a PIN
-or key byte (`caseCheckNoPins`, `caseMigrateCliNoPins` in
-`tests/storage/StoreCtlSpec.hs`).
+or key byte (`caseCheckNoPins`, `caseMigrateCliNoPins`,
+`caseUnlockNoPins` in `tests/storage/StoreCtlSpec.hs`).
+
+Persisting the catalog's example PINs onto a durable store warns:
+the serving open writes a `demo-pins:` line to stderr when it
+seeds example-PIN credentials, and `store migrate` carries the
+same line on stdout when it freezes them; both name token
+serials only, never PIN bytes (`caseSeedDemoPinsWarns`,
+`caseMigrateDemoPinsWarns` in `tests/storage/StoreCtlSpec.hs`).
+A default refusal would contradict the maximal default, so the
+hard gate is opt-in under `profile = "restricted"`: the
+restricted profile refuses the seed at open, the freeze in
+migrate, and the plan in check, all as `store-demo-pins-refused`
+(`caseRestrictedSeedRefuses`, `caseRestrictedFreezeRefuses`).
+It is the one selectable profile value; full profile
+enforcement is a later milestone.
 
 `store check` of a rollback-journal store never writes: it opens
 the database read-only, never creates or removes `<store>.lock`,
@@ -747,6 +768,20 @@ the real path, or recreate the target by opening the real path
 once; until then the serving open fails closed on the dangling
 link, creating nothing there provided the trace file is configured
 away from both the link and its target (`caseOpenDanglingLink`).
+
+`store unlock` clears an offline store's PIN retry counters and
+lock flags without wiping anything: every token row's auth half
+goes settled while objects, jobs, and credentials stay
+byte-identical, so locked-out roles serve again on their
+existing PINs. Like reset it refuses a live store and runs
+under the exclusive ownership guard; the write itself is one
+idempotent transaction, so a failed run simply reruns. The
+report names the path and the outcome only
+(`unlock: <path> locks cleared (offline)`), carrying no PIN on
+any path (`caseUnlockOffline`, `caseUnlockLive`,
+`caseUnlockNoPins` in `tests/storage/StoreCtlSpec.hs`, and the
+InitPIN-recovery twin `caseUnlockRecoveryTwin` in
+`tests/storage/MultiSessionSpec.hs`).
 
 ### What migrate does
 
