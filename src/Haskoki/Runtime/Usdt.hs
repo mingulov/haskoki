@@ -344,6 +344,8 @@ routeOfFunc f = case f of
   F_DeriveKey -> Just RouteDerive
   F_WrapKey -> Just RouteWrap
   F_UnwrapKey -> Just RouteUnwrap
+  F_WrapKeyAuthenticated -> Just RouteWrap
+  F_UnwrapKeyAuthenticated -> Just RouteUnwrap
   F_EncapsulateKey -> Just RouteEncapsulate
   F_DecapsulateKey -> Just RouteDecapsulate
   F_SignMessage -> Just RouteSign

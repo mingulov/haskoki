@@ -465,7 +465,9 @@ def main():
                  "C_DecapsulateKey": "std_DecapsulateKey",
                  "C_AsyncComplete": "std_AsyncComplete",
                  "C_AsyncGetID": "std_AsyncGetID",
-                 "C_AsyncJoin": "std_AsyncJoin"}
+                 "C_AsyncJoin": "std_AsyncJoin",
+                 "C_WrapKeyAuthenticated": "std_WrapKeyAuthenticated",
+                 "C_UnwrapKeyAuthenticated": "std_UnwrapKeyAuthenticated"}
     discrete300, discrete320 = [], []
     for name in n300[68:]:
         if name in ("C_GetInterfaceList", "C_GetInterface"):

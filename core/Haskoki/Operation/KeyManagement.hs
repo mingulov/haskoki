@@ -44,6 +44,7 @@ module Haskoki.Operation.KeyManagement
   , KeyPlan (..)
   , PendingObject (..)
   , PendingWork (..)
+  , WrapIdentity (..)
   , publishPending
   , finishWork
   , storeDerivedMaterial

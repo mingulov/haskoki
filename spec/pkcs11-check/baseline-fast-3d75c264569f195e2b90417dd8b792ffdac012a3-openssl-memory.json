@@ -6,12 +6,12 @@
  "mode": "direct",
  "summary": {
   "total": 11467,
-  "passed": 5757,
+  "passed": 5758,
   "failed": 24,
   "crashed": 0,
   "timeout": 0,
-  "xfailed": 643,
-  "skipped": 5043
+  "xfailed": 648,
+  "skipped": 5037
  },
  "failed_ids": [
   "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]",
@@ -162,12 +162,17 @@
   "testcases/test_attribute_defaults.py::TestSecretKeyDefaults::test_private_default",
   "testcases/test_attribute_enforcement.py::TestAlwaysAuthenticate::test_always_authenticate_readable",
   "testcases/test_attribute_enforcement.py::TestDateAttributes::test_empty_dates_by_default",
+  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_aes_gcm_authenticated_wrap_generated_iv_and_tag",
+  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_aes_gcm_wrap_unwrap",
+  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_tampered_tag_rejected",
+  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrapAAD::test_aes_gcm_unwrap_with_different_aad_rejected",
   "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_bit_flip_integrity[ECDH_AES_KEY_WRAP]",
   "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_bit_flip_integrity[ECDH_COF_AES_KEY_WRAP]",
   "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_bit_flip_integrity[ECDH_X_AES_KEY_WRAP]",
   "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_roundtrip[ECDH_AES_KEY_WRAP]",
   "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_roundtrip[ECDH_COF_AES_KEY_WRAP]",
   "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_roundtrip[ECDH_X_AES_KEY_WRAP]",
+  "testcases/test_authenticated_wrap.py::TestWrapIntegrity::test_aes_gcm_wrap_bit_flip_detected",
   "testcases/test_camellia.py::TestCamelliaCTR::test_camellia_ctr_different_nonces",
   "testcases/test_capability_boundary.py::TestECKeySizeBoundary::test_ec_above_max_is_refused",
   "testcases/test_domain_params.py::TestEcDomainParameters::test_ec_domain_params_local_flag",
@@ -696,7 +701,6 @@
   "fault-proxy not built": 1,
   "C_VerifySignatureInit: C_VerifySignatureInit not implemented (CKR_FUNCTION_NOT_SUPPORTED": 1,
   "C_VerifySignature: C_VerifySignature not implemented (CKR_FUNCTION_NOT_SUPPORTED": 1,
-  "C_WrapKeyAuthenticated: C_WrapKeyAuthenticated not implemented (CKR_FUNCTION_NOT_SUPPORTED": 1,
   "Module rejected import of undersized AES wrap key (itself a valid size-range enforcement": 1,
   "inapplicable: malformed object correctly refused; downstream row not exercised": 3,
   "inapplicable: franken object correctly refused; row not exercised": 23,
@@ -717,7 +721,6 @@
   "CKM_AES_CCM does not advertise CKF_WRAP and CKF_UNWRAP": 1,
   "CKM_AES_CFB64 not supported": 2,
   "CKA_CHECK_VALUE is not supported": 4,
-  "C_WrapKeyAuthenticated not implemented: CKR_FUNCTION_NOT_SUPPORTED": 5,
   "Only relevant for v2.40 modules": 2,
   "advertised RSA min=0: no valid size strictly below it": 1,
   "advertised RSA max=0: no valid probe size above it within ceiling 16384": 1,
@@ -3398,7 +3401,7 @@
   "testcases/ckr/test_ckr_fault_inject.py": 5,
   "testcases/ckr/test_ckr_slot_token.py": 1,
   "testcases/ckr/test_ckr_universal.py": 1,
-  "testcases/ckr/test_ckr_v32_raw.py": 3,
+  "testcases/ckr/test_ckr_v32_raw.py": 2,
   "testcases/ckr/test_ckr_wrap.py": 1,
   "testcases/ckr/test_ckr_wrong_key_type_hardening.py": 26,
   "testcases/security/test_crypto_weakness.py": 1,
@@ -3416,7 +3419,7 @@
   "testcases/test_aead_wrap_outputs.py": 2,
   "testcases/test_aes_modes.py": 2,
   "testcases/test_attribute_enforcement.py": 4,
-  "testcases/test_authenticated_wrap.py": 6,
+  "testcases/test_authenticated_wrap.py": 1,
   "testcases/test_capability_boundary.py": 3,
   "testcases/test_cms.py": 5,
   "testcases/test_des.py": 3,
@@ -3744,8 +3747,7 @@
   },
   "testcases/ckr/test_ckr_v32_raw.py": {
    "C_VerifySignatureInit: C_VerifySignatureInit not implemented (CKR_FUNCTION_NOT_SUPPORTED": 1,
-   "C_VerifySignature: C_VerifySignature not implemented (CKR_FUNCTION_NOT_SUPPORTED": 1,
-   "C_WrapKeyAuthenticated: C_WrapKeyAuthenticated not implemented (CKR_FUNCTION_NOT_SUPPORTED": 1
+   "C_VerifySignature: C_VerifySignature not implemented (CKR_FUNCTION_NOT_SUPPORTED": 1
   },
   "testcases/ckr/test_ckr_wrap.py": {
    "Module rejected import of undersized AES wrap key (itself a valid size-range enforcement": 1
@@ -3807,7 +3809,6 @@
    "CKA_CHECK_VALUE is not supported": 4
   },
   "testcases/test_authenticated_wrap.py": {
-   "C_WrapKeyAuthenticated not implemented: CKR_FUNCTION_NOT_SUPPORTED": 5,
    "Only relevant for v2.40 modules": 1
   },
   "testcases/test_capability_boundary.py": {

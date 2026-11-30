@@ -2960,50 +2960,58 @@
       ]
     },
     {
-      "c_route": "no-plan + abi-stubs:x32_C_WrapKeyAuthenticated",
-      "contract": "unsupported-with-reason",
+      "c_route": "above-planner + abi-stubs:std_WrapKeyAuthenticated",
+      "contract": "planned-with-behavior",
       "csv_acceptance": [
         "A19",
         "A20",
         "A22",
         "A23"
       ],
-      "entry": "none",
+      "entry": "c-table:std_WrapKeyAuthenticated",
       "first_layout": "CK_FUNCTION_LIST_3_2",
       "layouts": [
         "3.2"
       ],
       "name": "C_WrapKeyAuthenticated",
       "ordinal_3_2": 103,
-      "reason": "operation-layer behavior tested but no planCall FunctionId and no C-table route (KeyManagementSpec authenticated-wrapping cases)",
+      "reason": null,
       "test_evidence": [
         {
+          "suite": "haskoki-model-tests",
+          "spec": "tests/model/KeyManagementSpec.hs"
+        },
+        {
           "suite": "test-consumers.sh",
-          "spec": "tests/c/consumer_errors.c"
+          "spec": "tests/c/consumer_authwrap.c"
         }
       ]
     },
     {
-      "c_route": "no-plan + abi-stubs:x32_C_UnwrapKeyAuthenticated",
-      "contract": "unsupported-with-reason",
+      "c_route": "above-planner + abi-stubs:std_UnwrapKeyAuthenticated",
+      "contract": "planned-with-behavior",
       "csv_acceptance": [
         "A19",
         "A20",
         "A22",
         "A23"
       ],
-      "entry": "none",
+      "entry": "c-table:std_UnwrapKeyAuthenticated",
       "first_layout": "CK_FUNCTION_LIST_3_2",
       "layouts": [
         "3.2"
       ],
       "name": "C_UnwrapKeyAuthenticated",
       "ordinal_3_2": 104,
-      "reason": "operation-layer behavior tested but no planCall FunctionId and no C-table route (KeyManagementSpec authenticated-unwrapping cases)",
+      "reason": null,
       "test_evidence": [
         {
+          "suite": "haskoki-model-tests",
+          "spec": "tests/model/KeyManagementSpec.hs"
+        },
+        {
           "suite": "test-consumers.sh",
-          "spec": "tests/c/consumer_errors.c"
+          "spec": "tests/c/consumer_authwrap.c"
         }
       ]
     }

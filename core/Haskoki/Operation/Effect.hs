@@ -309,6 +309,8 @@ badKeyCode fid = case fid of
   F_DeriveKey -> CKR_KEY_TYPE_INCONSISTENT
   F_WrapKey -> CKR_FUNCTION_FAILED
   F_UnwrapKey -> CKR_FUNCTION_FAILED
+  F_WrapKeyAuthenticated -> CKR_FUNCTION_FAILED
+  F_UnwrapKeyAuthenticated -> CKR_FUNCTION_FAILED
   F_EncapsulateKey -> CKR_FUNCTION_FAILED
   F_DecapsulateKey -> CKR_FUNCTION_FAILED
   -- Dual legs (unwired: the public entries are served through
@@ -403,6 +405,8 @@ badParamCode fid = case fid of
   F_DeriveKey -> CKR_GENERAL_ERROR
   F_WrapKey -> CKR_KEY_SIZE_RANGE
   F_UnwrapKey -> CKR_WRAPPED_KEY_LEN_RANGE
+  F_WrapKeyAuthenticated -> CKR_KEY_SIZE_RANGE
+  F_UnwrapKeyAuthenticated -> CKR_WRAPPED_KEY_LEN_RANGE
   F_EncapsulateKey -> CKR_GENERAL_ERROR
   F_DecapsulateKey -> CKR_WRAPPED_KEY_LEN_RANGE
   -- Dual legs (unwired: the public entries are served through
@@ -493,6 +497,8 @@ resourceGoneCode fid = case fid of
   F_DeriveKey -> CKR_DEVICE_ERROR
   F_WrapKey -> CKR_DEVICE_ERROR
   F_UnwrapKey -> CKR_DEVICE_ERROR
+  F_WrapKeyAuthenticated -> CKR_DEVICE_ERROR
+  F_UnwrapKeyAuthenticated -> CKR_DEVICE_ERROR
   F_EncapsulateKey -> CKR_DEVICE_ERROR
   F_DecapsulateKey -> CKR_DEVICE_ERROR
   -- Dual legs (unwired: the public entries are served through

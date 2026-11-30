@@ -12,16 +12,16 @@
   "return_codes": "spec/return-codes.json"
  },
  "totals": {
-  "skipped": 5043,
-  "mapped": 268,
+  "skipped": 5037,
+  "mapped": 262,
   "unmapped": 4775,
   "n_targets": 96,
-  "n_reasons": 2702,
-  "n_clusters": 101,
-  "retained_xfailed": 643
+  "n_reasons": 2700,
+  "n_clusters": 99,
+  "retained_xfailed": 648
  },
  "node_id_status": "per-skip node IDs unavailable: recording them needs a checker/lane change per Rule 5, so no checker run was performed; this map is keyed by (target, reason) only.",
- "map_rule": "A reason whose leading mechanism token names a findings-ledger mech row id maps to that id. A reason naming an unimplemented C entry point covered by a function ledger row maps to that function id (C_WrapKeyAuthenticated only; other function-shaped reasons stay unmapped until the broader function mapping lands). Reasons whose token names no ledger row (served mechanisms and harness-shape skips, e.g. 'registered mechanism -- tested elsewhere') and reasons with no mechanism token go to the explicit 'unmapped' bucket; nothing is dropped.",
+ "map_rule": "A reason whose leading mechanism token names a findings-ledger mech row id maps to that id. Function-shaped reasons stay unmapped: the former function-token mapping (C_WrapKeyAuthenticated) converted to executed tests and its ledger rows are gone. Reasons whose token names no ledger row (served mechanisms and harness-shape skips, e.g. 'registered mechanism -- tested elsewhere') and reasons with no mechanism token go to the explicit 'unmapped' bucket; nothing is dropped.",
  "map": [
   {
    "target": "testcases/ckr/test_ckr_codes.py",
@@ -94,14 +94,6 @@
    "cluster": "C_VerifySignatureInit: C_VerifySignatureInit not implemented (CKR_FUNCTION_NOT_SUPPORTED",
    "ledger": "unmapped",
    "rule": "unmapped:no-mechanism-token"
-  },
-  {
-   "target": "testcases/ckr/test_ckr_v32_raw.py",
-   "reason": "C_WrapKeyAuthenticated: C_WrapKeyAuthenticated not implemented (CKR_FUNCTION_NOT_SUPPORTED",
-   "count": 1,
-   "cluster": "C_WrapKeyAuthenticated: C_WrapKeyAuthenticated not implemented (CKR_FUNCTION_NOT_SUPPORTED",
-   "ledger": "function:C_WrapKeyAuthenticated",
-   "rule": "function-token"
   },
   {
    "target": "testcases/ckr/test_ckr_wrap.py",
@@ -302,14 +294,6 @@
    "cluster": "CKA_CHECK_VALUE is not supported",
    "ledger": "unmapped",
    "rule": "unmapped:no-mechanism-token"
-  },
-  {
-   "target": "testcases/test_authenticated_wrap.py",
-   "reason": "C_WrapKeyAuthenticated not implemented: CKR_FUNCTION_NOT_SUPPORTED",
-   "count": 5,
-   "cluster": "C_WrapKeyAuthenticated not implemented: CKR_FUNCTION_NOT_SUPPORTED",
-   "ledger": "function:C_WrapKeyAuthenticated",
-   "rule": "function-token"
   },
   {
    "target": "testcases/test_authenticated_wrap.py",
@@ -22860,7 +22844,7 @@
   "mode": "by-reference",
   "source": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
   "field": "xfailed_ids",
-  "count": 643
+  "count": 648
  },
  "recount": {
   "signal": 7,

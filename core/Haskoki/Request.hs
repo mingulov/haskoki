@@ -107,6 +107,10 @@ data FunctionId
   | F_DecryptDigestUpdate
   | F_SignEncryptUpdate
   | F_DecryptVerifyUpdate
+  -- Authenticated wrap/unwrap: distinct C entries (3.2 ordinals
+  -- 103/104) with their own attribution; appended, never reordered.
+  | F_WrapKeyAuthenticated
+  | F_UnwrapKeyAuthenticated
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | How the caller provided (or omitted) an output buffer. Null (absent)

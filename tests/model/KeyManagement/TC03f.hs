@@ -27,6 +27,7 @@ import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , PendingObject (..)
   , PendingWork (..)
+  , WrapIdentity (..)
   , admitPending
   , ckoSecretKey
   , encodeKeyPair
@@ -101,7 +102,7 @@ caseDeriveUnwrapTrustedUserRefused = do
   m <- seedModel >>= loginUser
   st <- getSession m
   expectTrustedRefused "USER derive" st (PwDerive [trustedObject] [32])
-  expectTrustedRefused "USER unwrap" st (PwUnwrap trustedObject)
+  expectTrustedRefused "USER unwrap" st (PwUnwrap trustedObject WrapOrdinary)
   expectTrustedRefused "USER encaps" st (PwEncaps trustedObject 32 32)
 
 caseKeygenTrustedAllowedPaths :: IO ()

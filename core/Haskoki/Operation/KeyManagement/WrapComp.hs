@@ -369,7 +369,7 @@ planAuthWrapKey model st mech iv wrapH targetH aad intent
                     , rejReasons = ["short buffer"]
                     , rejCause = Nothing
                     })
-                | otherwise -> KeyEffect (PwBlobOut "wrapped")
+                | otherwise -> KeyEffect (PwBlobOut "wrapped" WrapAuthenticated)
                     (FxAuthWrap mech (Just wrapOid) (encodeWrapParams iv aad) padded)
 
 -- | Plan one authenticated unwrap: like 'planUnwrapKey', with the
@@ -405,6 +405,6 @@ planAuthUnwrapKey rules model st mech iv wrapH blob aad tmpl =
           Right (wrapOid, _) -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs))
+              ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs)) WrapAuthenticated
               , FxAuthUnwrap mech (Just wrapOid) (encodeWrapParams iv aad) blob
               )

@@ -28,21 +28,21 @@ baseline's `checker_pin`.
 Quoted totals (equal to the baseline `summary` section, checked by gate):
 
 - total=11467: `summary.total` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- passed=5757: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- passed=5758: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - failed=24: `summary.failed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - crashed=0: `summary.crashed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - timeout=0: `summary.timeout` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- xfailed=643: `summary.xfailed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- skipped=5043: `summary.skipped` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- xfailed=648: `summary.xfailed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- skipped=5037: `summary.skipped` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 
 ## Conversion accounting
 
 Conversions at `3d75c26` are credited as the measured skip/xfail
-delta against this freeze: 5043 skipped / 643 xfailed today. A
+delta against this freeze: 5037 skipped / 648 xfailed today. A
 conversion banks when a later run at the same checker pin shows the
 delta and the frozen baseline is re-frozen after review. Same-pin
 before/after evidence is required; a pin move re-baselines the
-freeze instead of crediting conversions. The 5043 skipped / 643
+freeze instead of crediting conversions. The 5037 skipped / 648
 xfailed tallies are the Quoted totals `summary.skipped` and
 `summary.xfailed` from the same baseline artifact at the same
 envelope SHA.
@@ -55,9 +55,8 @@ zero conversions credited.
 
 ## Conversions-banked log
 
-No entries yet: this log stays empty until the first conversion
-re-freeze lands. Each conversion appends one dated entry in the
-schema below.
+Each conversion appends one dated entry in the schema below
+(newest last).
 
 Entry schema (one block per conversion):
 
@@ -86,6 +85,40 @@ re-freezes: two baselines frozen at one pin share one envelope SHA,
 so the git revision (or the results content digest) is what tells
 them apart.
 
+### 2026-11-30 authwrap-c-framing
+
+- before: total=11467, passed=5757, failed=24, xfailed=643,
+  skipped=5043 (`summary.*` from
+  `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`)
+- after: total=11467, passed=5758, failed=24, xfailed=648,
+  skipped=5037 (same binding)
+- converted skips, 6 (per-id skip records do not exist in any
+  artifact, so targets with reasons and counts key the rows):
+  - `testcases/test_authenticated_wrap.py`:
+    `C_WrapKeyAuthenticated not implemented:
+    CKR_FUNCTION_NOT_SUPPORTED`, count 5
+  - `testcases/ckr/test_ckr_v32_raw.py`:
+    `C_WrapKeyAuthenticated: C_WrapKeyAuthenticated not implemented
+    (CKR_FUNCTION_NOT_SUPPORTED`, count 1
+- landing: 1 as a pass (the `test_ckr_v32_raw` colon-variant
+  probe), 5 as xfails (AES-GCM legs refuse
+  `CKR_MECHANISM_INVALID` on the AES-CBC-only chain; the checker
+  records them as expected failures, not findings):
+  - `testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_aes_gcm_authenticated_wrap_generated_iv_and_tag`
+  - `testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_aes_gcm_wrap_unwrap`
+  - `testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_tampered_tag_rejected`
+  - `testcases/test_authenticated_wrap.py::TestAuthenticatedWrapAAD::test_aes_gcm_unwrap_with_different_aad_rejected`
+  - `testcases/test_authenticated_wrap.py::TestWrapIntegrity::test_aes_gcm_wrap_bit_flip_detected`
+- evidence-before: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at `b5c48170` (the v0.3.2 re-freeze commit); the hermetic
+  before-lane at the same pin reproduces it exactly (gate exit 0)
+- evidence-after: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at the re-freeze commit carrying this entry (`feat(authwrap): C
+  framing for authenticated wrap` on `feat/070-phase2`); producing
+  lane results sha256:`f77fc5a42b63f433aa56489dd982cdefa002e6bc47acd0c45526ff7b4516c565`
+  (11467 tests; checker exit 1, the findings-expected code)
+
 ## First conversion target
 
 The first conversion target is the 6 authenticated-wrap skips in
@@ -93,6 +126,9 @@ the reason-mapped census: `C_WrapKeyAuthenticated` not implemented,
 5 plain plus 1 colon-variant reason
 (`testcases/test_authenticated_wrap.py` and
 `testcases/ckr/test_ckr_v32_raw.py`).
+
+Converted 2026-11-30 by the `authwrap-c-framing` entry in the
+Conversions-banked log above (6 skips banked: 1 pass, 5 xfails).
 
 ## Q5 first-profile choice
 

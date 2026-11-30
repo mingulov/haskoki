@@ -242,6 +242,15 @@ extern uint64_t haskoki_std_unwrap_key(void *instance, uint64_t h_session,
                                        uint8_t *p_blob, uint64_t blob_len,
                                        uint8_t *p_frame, uint64_t frame_len,
                                        uint64_t *ph_key);
+extern uint64_t haskoki_std_wrap_key_authenticated(
+    void *instance, uint64_t h_session, uint64_t mechanism, uint8_t *p_iv,
+    uint64_t iv_len, uint64_t h_wrap, uint64_t h_target, uint8_t *p_aad,
+    uint64_t aad_len, uint8_t *p_out, uint64_t *p_len);
+extern uint64_t haskoki_std_unwrap_key_authenticated(
+    void *instance, uint64_t h_session, uint64_t mechanism, uint8_t *p_iv,
+    uint64_t iv_len, uint64_t h_wrap, uint8_t *p_blob, uint64_t blob_len,
+    uint8_t *p_frame, uint64_t frame_len, uint8_t *p_aad, uint64_t aad_len,
+    uint64_t *ph_key);
 extern uint64_t haskoki_std_derive_hkdf(void *instance, uint64_t h_session,
                                         uint64_t mechanism,
                                         uint8_t *p_info, uint64_t info_len,
@@ -2725,6 +2734,109 @@ CK_RV std_UnwrapKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
       (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
       (uint64_t)hUnwrappingKey, (uint8_t *)pWrappedKey,
       (uint64_t)ulWrappedKeyLen, frame, frameLen, (uint64_t *)phKey);
+  (void)haskoki_state_unlock();
+  free(frame);
+  return rv;
+}
+
+CK_RV std_WrapKeyAuthenticated(CK_SESSION_HANDLE hSession,
+                               CK_MECHANISM_PTR pMechanism,
+                               CK_OBJECT_HANDLE hWrappingKey,
+                               CK_OBJECT_HANDLE hKey,
+                               CK_BYTE_PTR pAssociatedData,
+                               CK_ULONG ulAssociatedDataLen,
+                               CK_BYTE_PTR pWrappedKey,
+                               CK_ULONG_PTR pulWrappedKeyLen) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  /* Fast-path precedence peek (the resolve under the state lock
+   * below is authoritative; this keeps NOT_INITIALIZED first). */
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  if (pMechanism == NULL_PTR || pulWrappedKeyLen == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  if (ulAssociatedDataLen > 0 && pAssociatedData == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_wrap_key_authenticated(
+      inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
+      (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
+      (uint64_t)hWrappingKey, (uint64_t)hKey, (uint8_t *)pAssociatedData,
+      (uint64_t)ulAssociatedDataLen, (uint8_t *)pWrappedKey,
+      (uint64_t *)pulWrappedKeyLen);
+  (void)haskoki_state_unlock();
+  return rv;
+}
+
+CK_RV std_UnwrapKeyAuthenticated(
+    CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
+    CK_OBJECT_HANDLE hUnwrappingKey, CK_BYTE_PTR pWrappedKey,
+    CK_ULONG ulWrappedKeyLen, CK_ATTRIBUTE_PTR pTemplate,
+    CK_ULONG ulAttributeCount, CK_BYTE_PTR pAssociatedData,
+    CK_ULONG ulAssociatedDataLen, CK_OBJECT_HANDLE_PTR phKey) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  /* Fast-path precedence peek (the resolve under the state lock
+   * below is authoritative; this keeps NOT_INITIALIZED first). */
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  uint8_t *frame = NULL;
+  uint64_t frameLen = 0;
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  if (pMechanism == NULL_PTR || phKey == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  if (ulWrappedKeyLen > 0 && pWrappedKey == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  if (ulAttributeCount > 0 && pTemplate == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  if (ulAssociatedDataLen > 0 && pAssociatedData == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
+                                &frame, &frameLen) != 0) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    free(frame);
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    free(frame);
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_unwrap_key_authenticated(
+      inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
+      (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
+      (uint64_t)hUnwrappingKey, (uint8_t *)pWrappedKey,
+      (uint64_t)ulWrappedKeyLen, frame, frameLen, (uint8_t *)pAssociatedData,
+      (uint64_t)ulAssociatedDataLen, (uint64_t *)phKey);
   (void)haskoki_state_unlock();
   free(frame);
   return rv;

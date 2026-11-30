@@ -631,7 +631,7 @@ MODSIZE_ALLOW = {
     "src/Haskoki/Engine/OpenSSL4.hs":
         (2393, "owner-call skip: FFI-adjacent, weak seams"),
     "core/Haskoki/Transition.hs":
-        (1814, "owner-call skip: weak seams"),
+        (1672, "owner-call skip: weak seams; publish leg split to Transition/Publish.hs"),
 }
 
 # Split-family import confinement (0.6.4 guardrail): a split child's
@@ -665,6 +665,8 @@ FAMILY_CHILDREN = {
          "src/Haskoki/Runtime/Detached/"),
     "Haskoki.Object.":
         ("core/Haskoki/Object.hs", "core/Haskoki/Object/"),
+    "Haskoki.Transition.":
+        ("core/Haskoki/Transition.hs", "core/Haskoki/Transition/"),
     "FfiAsync.":
         ("tests/model/FfiAsyncSpec.hs", "tests/model/FfiAsync/"),
     "KeyManagement.":

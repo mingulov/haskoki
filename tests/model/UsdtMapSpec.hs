@@ -102,6 +102,11 @@ routePins = testGroup "function routes"
         (routeOfFunc F_EncapsulateKey)
       assertEqual "decap" (Just RouteDecapsulate)
         (routeOfFunc F_DecapsulateKey)
+  , testCase "authenticated wrap routes by family" $ do
+      assertEqual "auth-wrap" (Just RouteWrap)
+        (routeOfFunc F_WrapKeyAuthenticated)
+      assertEqual "auth-unwrap" (Just RouteUnwrap)
+        (routeOfFunc F_UnwrapKeyAuthenticated)
   , testCase "message legs route by family" $ do
       assertEqual "msg-sign" (Just RouteSign) (routeOfFunc F_SignMessageNext)
       assertEqual "msg-verify" (Just RouteVerify)

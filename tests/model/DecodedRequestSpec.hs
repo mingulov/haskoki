@@ -100,6 +100,8 @@ import Haskoki.Operation.KeyManagement
   , planGenerateKey
   , planGenerateKeyPair
   , planUnwrapKey
+  , workFunction
+  , WrapIdentity (..)
   )
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Request
@@ -182,6 +184,7 @@ spec = testGroup "Decoded requests"
     , testCase "Coherent jobs still submit (guard)" caseSubmitAcceptsCoherent
     , testCase "Holdability battery" caseHoldableBattery
     , testCase "Pair-coherence battery" casePairBattery
+    , testCase "Pending-work wrap attribution" caseWorkFunctionAttribution
     , testCase "Mismatched pair refused before execution" caseDriveRefusesMismatch
     , testCase "Decoded digest init checks coherently" caseDecodedInitChecks
     , testCase "Planned allocation submit stays refused" casePlannedAllocRefused
@@ -1164,10 +1167,10 @@ casePairBattery = do
         , (PwGeneratePair po po, genKey (encodeGenArgs (GenMlKem 768)))
         , (PwGenerateKey po, genKey (encodeGenArgs (GenAes 16)))
         , (PwGenerateKey po, genKey (encodeGenArgs (GenBytes 32)))
-        , (PwBlobOut "wrapped", FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
-        , (PwBlobOut "wrapped", FxAuthWrap (MechanismId 0x1082) Nothing BS.empty "p")
-        , (PwUnwrap po, FxUnwrap (MechanismId 0x1082) Nothing BS.empty "b")
-        , (PwUnwrap po, FxAuthUnwrap (MechanismId 0x1082) Nothing BS.empty "b")
+        , (PwBlobOut "wrapped" WrapOrdinary, FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
+        , (PwBlobOut "wrapped" WrapAuthenticated, FxAuthWrap (MechanismId 0x1082) Nothing BS.empty "p")
+        , (PwUnwrap po WrapOrdinary, FxUnwrap (MechanismId 0x1082) Nothing BS.empty "b")
+        , (PwUnwrap po WrapAuthenticated, FxAuthUnwrap (MechanismId 0x1082) Nothing BS.empty "b")
         , (PwEncaps po 8 32, FxKemEncaps (MechanismId 0x1082) Nothing BS.empty "i")
         , (PwDecaps po, FxKemDecaps (MechanismId 0x1082) Nothing BS.empty "c")
         , (PwDerive [po] [32], FxDerive (MechanismId 0x1082) Nothing Nothing BS.empty "i" 32)
@@ -1179,8 +1182,8 @@ casePairBattery = do
         , (PwGenerateKey po, genKey (encodeGenArgs (GenEc "P-256")))
         , (PwGeneratePair po po, genKey (encodeGenArgs (GenAes 16)))
         , (PwGenerateKey po, genKey "not-args")
-        , (PwBlobOut "wrapped", genKey (encodeGenArgs (GenAes 16)))
-        , (PwUnwrap po, FxDigest sha256Mech "abc")
+        , (PwBlobOut "wrapped" WrapOrdinary, genKey (encodeGenArgs (GenAes 16)))
+        , (PwUnwrap po WrapOrdinary, FxDigest sha256Mech "abc")
         , (PwDerive [po] [32], FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
         , (PwEncaps po 8 32, FxKemDecaps (MechanismId 0x1082) Nothing BS.empty "c")
         , (PwDecaps po, FxKemEncaps (MechanismId 0x1082) Nothing BS.empty "i")
@@ -1191,6 +1194,22 @@ casePairBattery = do
   -- cannot pass vacuously on undecodable fixtures).
   assertEqual "genargs round-trip" (Just (GenAes 16))
     (decodeGenArgs (encodeGenArgs (GenAes 16)))
+
+-- | Pending-work attribution: the carried wrap identity decides
+-- the C entry. Ordinary and authenticated legs attribute
+-- separately: the shared 'PwBlobOut'/'PwUnwrap' shapes must not
+-- relabel each other.
+caseWorkFunctionAttribution :: IO ()
+caseWorkFunctionAttribution = do
+  let po = PendingObject Map.empty (Just (SessionId 1)) slot0
+  assertEqual "ordinary wrap" F_WrapKey
+    (workFunction (PwBlobOut "wrapped" WrapOrdinary))
+  assertEqual "authenticated wrap" F_WrapKeyAuthenticated
+    (workFunction (PwBlobOut "wrapped" WrapAuthenticated))
+  assertEqual "ordinary unwrap" F_UnwrapKey
+    (workFunction (PwUnwrap po WrapOrdinary))
+  assertEqual "authenticated unwrap" F_UnwrapKeyAuthenticated
+    (workFunction (PwUnwrap po WrapAuthenticated))
 
 -- | A pair that is holdable but finisher-incoherent submits, then
 -- is refused BEFORE execution: the drive terminalizes loudly and

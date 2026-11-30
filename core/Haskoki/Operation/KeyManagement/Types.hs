@@ -9,6 +9,7 @@ module Haskoki.Operation.KeyManagement.Types
   , KeyPlan (..)
   , PendingObject (..)
   , PendingWork (..)
+  , WrapIdentity (..)
   , KeygenLens (..)
   ) where
 
@@ -44,6 +45,18 @@ data PendingObject = PendingObject
   , poSlot :: !SlotId
   } deriving (Eq, Show)
 
+-- | Which C entry a wrap/unwrap pending work belongs to. The
+-- blob-out and unwrap shapes are shared between the ordinary
+-- planners ('planWrapKey'/'planUnwrapKey') and the authenticated
+-- planners ('planAuthWrapKey'/'planAuthUnwrapKey'); the identity
+-- rides on the work itself so the finishers ('workFunction',
+-- 'finishWork', the FFI terminal event) attribute each call to
+-- its own entry instead of relabeling one family as the other.
+data WrapIdentity
+  = WrapOrdinary
+  | WrapAuthenticated
+  deriving (Eq, Show)
+
 -- | The pending work one driver answer completes. Every variant
 -- carries fully validated templates; 'finishWork' only adds the
 -- driver-supplied material and publishes.
@@ -69,9 +82,11 @@ data PendingWork
       }
   | PwBlobOut
       { pwRegion :: !String
+      , pwWrapIdentity :: !WrapIdentity
       }
   | PwUnwrap
       { pwKey :: !PendingObject
+      , pwWrapIdentity :: !WrapIdentity
       }
   | PwUnwrapRaw
       { pwKey :: !PendingObject

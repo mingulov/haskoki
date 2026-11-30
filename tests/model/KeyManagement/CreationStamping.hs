@@ -565,7 +565,7 @@ caseGenerateExplicitBirthFlags = withSynth $ \answer -> do
 -- | Project the pending attributes out of any unwrap plan shape.
 unwrapPending :: String -> KeyPlan -> IO (Map.Map AttributeType AttributeValue)
 unwrapPending tag plan = case plan of
-  KeyEffect (PwUnwrap po) _ -> pure (poAttrs po)
+  KeyEffect (PwUnwrap po _) _ -> pure (poAttrs po)
   KeyEffect (PwUnwrapRaw po) _ -> pure (poAttrs po)
   KeyEffect (PwUnwrapPad8 po) _ -> pure (poAttrs po)
   KeyEffect (PwUnwrapTail po _ _) _ -> pure (poAttrs po)
