@@ -165,6 +165,7 @@ import Haskoki.Request
   )
 import qualified Haskoki.Request as Req (initOperation)
 import Haskoki.Rules (Rules (..))
+import Haskoki.Transition.InitPin
 import Haskoki.Transition.OpName
 import Haskoki.Transition.Publish
 import Haskoki.Session
@@ -213,7 +214,7 @@ planCall rules model req = case reqFunction req of
   -- 'Show') - the FFI commits them as a durable credential
   -- fragment alongside the published delta. InitToken is
   -- slot-scoped (no session); InitPIN/SetPIN are session-scoped.
-  F_InitToken -> planInitToken model req
+  F_InitToken -> planInitToken rules model req
   F_InitPIN -> withSession $ planInitPin model
   F_SetPIN -> withSession $ \st -> planSetPin rules model req st
   F_SessionCancel -> withSession $ planSessionCancel req
@@ -839,16 +840,21 @@ logoutTransition model slot auth' =
 -- A bare slot argument is a first initialization - the token
 -- carries no SO PIN yet, so there is nothing to check against
 -- - and plans the wipe. A good verdict plans the wipe; a bad
--- verdict refuses with @CKR_PIN_INCORRECT@ and an empty delta,
--- so objects, auth halves, and counters survive untouched (a
--- refused reinit consumes no SO attempt: it is a sessionless
--- authorization check, not a login). The token check precedes
--- the verdict either way: a missing token reports
--- @CKR_TOKEN_NOT_PRESENT@, since there is no existing PIN to
--- check against. A granted reinit clears locks as part of the
--- fresh-auth reset - presenting the SO PIN authorizes the
--- reset, which is the locked-SO recovery path (no other call
--- clears an SO lock).
+-- verdict consumes one SO strike, exactly like a wrong SO
+-- login (the reinit check is an authorization oracle, not a
+-- free guess): the refusal carries the bumped SO counter and
+-- locks deterministically at the policy limit, while objects
+-- and every other auth half survive untouched. A locked SO
+-- denies a bad verdict with @CKR_PIN_LOCKED@ and an empty
+-- delta (the login/SetPIN locked-first order: a locked role
+-- consumes nothing); the good verdict still grants through
+-- the lock. The token check precedes the verdict either way:
+-- a missing token reports @CKR_TOKEN_NOT_PRESENT@, since
+-- there is no existing PIN to check against. A granted reinit
+-- clears locks as part of the fresh-auth reset - presenting
+-- the SO PIN authorizes the reset, which is the locked-SO
+-- recovery path (besides the offline @store unlock@ repair,
+-- no other call clears an SO lock).
 --
 -- Precondition: zero sessions on the slot. The FFI enforces it
 -- (a snapshot pre-check plus a gate-held re-check, both
@@ -858,8 +864,8 @@ logoutTransition model slot auth' =
 -- With zero sessions the login is necessarily already clear
 -- (last-session-close logout), but the plan overwrites with
 -- fresh state unconditionally rather than asserting it.
-planInitToken :: Model -> Request -> PlanResult
-planInitToken model req =
+planInitToken :: Rules -> Model -> Request -> PlanResult
+planInitToken rules model req =
   case parseInitTokenArgs (reqInput req) of
     Nothing -> badArgs "malformed init-token arguments"
     Just (slot, verdict) -> case lookupTokenAuth model slot of
@@ -871,15 +877,29 @@ planInitToken model req =
         , rejReasons = ["no token in slot"]
         , rejCause = Nothing
         }
-      Just _ -> case verdict of
-        Just PinIncorrect -> Reject Rejection
-          { rejCode = CKR_PIN_INCORRECT
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["SO PIN mismatch: reinit refused"]
-          , rejCause = Nothing
-          }
+      Just auth -> case verdict of
+        Just PinIncorrect
+          | taSoLocked auth -> Reject Rejection
+              { rejCode = CKR_PIN_LOCKED
+              , rejOutputs = []
+              , rejDelta = StateDelta []
+              , rejReleases = []
+              , rejReasons = ["SO PIN mismatch: reinit refused; role locked"]
+              , rejCause = Nothing
+              }
+          | otherwise ->
+              let limit = epMaxPinAttempts (effectivePolicy rules)
+                  n' = taSoAttempts auth + 1
+                  code = if n' >= limit then CKR_PIN_LOCKED else CKR_PIN_INCORRECT
+                  auth' = auth { taSoAttempts = n', taSoLocked = n' >= limit }
+              in Reject Rejection
+                { rejCode = code
+                , rejOutputs = []
+                , rejDelta = StateDelta [DeltaSetTokenAuth slot auth']
+                , rejReleases = []
+                , rejReasons = ["SO PIN mismatch: reinit refused"]
+                , rejCause = Nothing
+                }
         _ ->
           let destroys =
                 [ DeltaDestroyObject oid
@@ -924,52 +944,6 @@ parseNat bs
         Just (n, rest) | BS.null rest, n >= 0 -> Just n
         _ -> Nothing
   | otherwise = Nothing
-
--- | Plan InitPIN: the SO sets the user PIN. Requires a
--- read/write SO session (the session-state rule: a read-only
--- session, or any non-SO session, refuses with
--- 'CKR_USER_NOT_LOGGED_IN' and no mutation - a read-only
--- session observes as public while the SO is logged in
--- elsewhere, exactly like the reference state machine). A
--- grant resets the user attempt counter and clears the user
--- lock (SO recovery: the locked-out user serves again once
--- the SO sets a fresh PIN); the SO half, the login, and the
--- epoch are untouched. The new user PIN bytes commit as the
--- durable credential fragment alongside this delta; the
--- length check lives on the FFI (it owns the PIN bytes and
--- the @CKR_PIN_LEN_RANGE@ code).
-planInitPin :: Model -> SessionState -> PlanResult
-planInitPin model st =
-  let slot = ssSlot st
-  in case lookupTokenAuth model slot of
-    Nothing -> Reject Rejection
-      { rejCode = CKR_TOKEN_NOT_PRESENT
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = []
-      , rejReasons = ["no token in slot"]
-      , rejCause = Nothing
-      }
-    Just auth
-      | ssReadOnly st || ssLogin st /= LoginSO -> Reject Rejection
-          { rejCode = CKR_USER_NOT_LOGGED_IN
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["init-pin requires a read/write SO session"]
-          , rejCause = Nothing
-          }
-      | otherwise ->
-          let auth' = auth { taUserAttempts = 0, taUserLocked = False }
-              ops = [DeltaSetTokenAuth slot auth' | auth' /= auth]
-          in Immediate PreparedCommit
-            { pcCode = CKR_OK
-            , pcDelta = StateDelta ops
-            , pcPersist = []
-            , pcOutputs = []
-            , pcReleases = []
-            , pcReasons = ["user PIN initialized"]
-            }
 
 -- | Plan SetPIN: the session's role changes its own PIN. The
 -- request reuses the login-argument shape (@user:ok|bad@,

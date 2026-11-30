@@ -23,8 +23,8 @@ import Data.Map.Strict (Map)
 import qualified Database.SQLite3 as S
 import System.IO (hFlush, stdout)
 
-import Haskoki.Runtime.Catalog (asyncHomeConfig)
-import Haskoki.Runtime.Config (Config, ConfigError (..), loadConfigFile)
+import Haskoki.Runtime.Catalog (asyncHomeConfig, demoCredentialIds, renderDemoPinWarning)
+import Haskoki.Runtime.Config (Config (..), ConfigError (..), Profile (..), loadConfigFile)
 import Haskoki.Runtime.Storage (StoreError (..), renderIdentityRefusal)
 import Haskoki.Runtime.Storage.Preflight
 import Haskoki.Runtime.Storage.SQLite (resolveStoreSpelling, sqliteSchemaVersion)
@@ -193,6 +193,18 @@ storeCheckCommand args0 =
                   Right () -> checkSelected eff path cfgPath asyncHome cfg
       _ -> pure (2, "", checkUsage)) `catch` onCheckInterrupt
 
+-- | The restricted-profile demo gate over a plan: under the
+-- restricted profile, a plan that would seed or freeze
+-- example PINs refuses (identity refusals keep precedence:
+-- the migration reports those first too).
+demoGate :: Config -> StoreOpenPlan -> Maybe (String, String)
+demoGate cfg plan
+  | cfgProfile cfg /= ProfileRestricted = Nothing
+  | otherwise = case (planVerdict plan, planDemoPins cfg plan) of
+      (VerdictIdentityRefused _, _) -> Nothing
+      (_, []) -> Nothing
+      (_, demo) -> Just (renderDemoPinRefusal demo)
+
 checkSelected :: FilePath -> FilePath -> FilePath -> Bool -> Config -> IO (Int, String, String)
 checkSelected resolved raw cfgPath asyncHome cfg = do
   r <- trySync (checkStoreOpen resolved cfg) :: IO (Either SomeException (Either StoreError StoreOpenPlan))
@@ -202,12 +214,14 @@ checkSelected resolved raw cfgPath asyncHome cfg = do
       | "no store file" `isPrefixOf` m -> pure (1, "", line ("store-missing", m))
     Right (Left cold@(StoreJournalCold _)) -> coldOkOrRefusal cold
     Right (Left se) -> pure (1, "", line (renderStoreRefusal se))
-    Right (Right plan) -> pure $ case planVerdict plan of
-      VerdictOpenable -> (0, renderPlan plan, "")
-      VerdictMigrationRequired -> (1, renderPlan plan, line ("store-migration-required",
-        "stop the store owner, then run " ++ hintCommand raw cfgPath asyncHome))
-      VerdictIdentityRefused ir ->
-        (1, renderPlan plan, line ("store-identity-refused", renderIdentityRefusal ir))
+    Right (Right plan) -> pure $ case demoGate cfg plan of
+      Just refusal -> (1, renderPlan plan, line refusal)
+      Nothing -> case planVerdict plan of
+        VerdictOpenable -> (0, renderPlan plan, "")
+        VerdictMigrationRequired -> (1, renderPlan plan, line ("store-migration-required",
+          "stop the store owner, then run " ++ hintCommand raw cfgPath asyncHome))
+        VerdictIdentityRefused ir ->
+          (1, renderPlan plan, line ("store-identity-refused", renderIdentityRefusal ir))
   where
     -- A cold journal whose plan is otherwise openable is not a
     -- refusal: preflight reports the store openable, subject to
@@ -226,6 +240,8 @@ checkSelected resolved raw cfgPath asyncHome cfg = do
       r2 <- trySync (checkStoreOpenAllowCold resolved cfg)
         :: IO (Either SomeException (Either StoreError StoreOpenPlan))
       pure $ case r2 of
+        Right (Right plan) | Just refusal <- demoGate cfg plan ->
+          (1, renderPlan plan, line refusal)
         Right (Right plan) | planVerdict plan == VerdictOpenable ->
           (0, renderPlan plan ++ "journal: cold (harmless; left alone by this command)\n", "")
         Right (Right plan) | VerdictIdentityRefused ir <- planVerdict plan ->
@@ -342,5 +358,8 @@ migrateSelectedWith hooks0 path cfg dir = do
           Right (Right MigrateNotNeeded) -> (0, coldLine ++ line ("migrate-not-needed",
             "the store is at schema " ++ show sqliteSchemaVersion
               ++ " and every token has a credential row; no migration transaction ran"), "")
-          Right (Right (Migrated rc)) -> (0, renderReceipt rc ++ "receipt: " ++ mrReceipt rc ++ "\nmigrate-done\n", "")
+          Right (Right (Migrated rc)) ->
+            let demo = demoCredentialIds cfg (mrFrozen rc)
+                warn = if null demo then "" else renderDemoPinWarning demo ++ "\n"
+            in (0, warn ++ renderReceipt rc ++ "receipt: " ++ mrReceipt rc ++ "\nmigrate-done\n", "")
   run `catch` onInt

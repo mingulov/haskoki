@@ -3,14 +3,18 @@ module Haskoki.Runtime.Catalog
   ( asyncHomeConfig
   , asyncHomeEntry
   , catalogCredential
+  , demoCredentialIds
   , desiredTokens
   , effectiveCatalog
   , homeCatalogEntry
   , identityCatalog
+  , isDemoCredential
+  , renderDemoPinWarning
   , tokenSerial
   ) where
 
 import qualified Data.ByteString.Char8 as BC8
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 
@@ -88,6 +92,30 @@ catalogCredential cfg tid =
 pinnedOrPositional :: Int -> Maybe [TokenId] -> [TokenId]
 pinnedOrPositional n (Just ids) | length ids == n = ids
 pinnedOrPositional n _ = [TokenId (k + 1) | k <- [0 .. n - 1]]
+
+-- | Whether a credential row carries the catalog's example
+-- PINs (the home entry's SO and user PINs): the well-known
+-- values whose persistence on a durable store warns, and
+-- which the restricted profile refuses to persist at all.
+isDemoCredential :: CredentialRecord -> Bool
+isDemoCredential c =
+  crSoPin c == BC8.pack demoSo && crUserPin c == Just (BC8.pack demoUser)
+  where (_, demoSo, demoUser) = homeCatalogEntry
+
+-- | The ids among a candidate set whose catalog credential is
+-- an example-PIN row, ascending (ids with no single-carrier
+-- credential never count).
+demoCredentialIds :: Config -> [TokenId] -> [TokenId]
+demoCredentialIds cfg tids =
+  [tid | tid <- sort tids, Just c <- [catalogCredential cfg tid], isDemoCredential c]
+
+-- | The demo-PIN warning line for a seed/freeze write: token
+-- serials only, never PIN bytes. The operator replaces the
+-- catalog PINs with private values and re-seeds.
+renderDemoPinWarning :: [TokenId] -> String
+renderDemoPinWarning tids =
+  "demo-pins: example PINs persisted for " ++ unwords (map tokenSerial tids)
+    ++ "; replace the catalog PINs with private values"
 
 -- | The token's @CK_TOKEN_INFO.serialNumber@: its durable identity
 -- in the one canonical 16-char lowercase-hex form the store

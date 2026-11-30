@@ -252,7 +252,8 @@ import Control.Exception
 import Control.Concurrent (MVar, forkIO, forkIOWithUnmask, newEmptyMVar, putMVar, takeMVar)
 import Control.Concurrent.STM (atomically, catchSTM, throwSTM)
 import System.Timeout (timeout)
-import Control.Monad (foldM, forM, forM_, when, zipWithM_)
+import System.IO (hFlush, hPutStrLn, stderr)
+import Control.Monad (foldM, forM, forM_, unless, when, zipWithM_)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -337,7 +338,7 @@ import Haskoki.FFI.Encode
 import Haskoki.FFI.Exports (returnCodeToRV)
 import Haskoki.FFI.Instance (Instance (..), InstanceCell, readLiveInstance)
 import Haskoki.FFI.Notify
-import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, effectiveCatalog, homeCatalogEntry, identityCatalog, tokenSerial)
+import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, effectiveCatalog, homeCatalogEntry, identityCatalog, isDemoCredential, renderDemoPinWarning, tokenSerial)
 import Haskoki.Runtime.Control (PresenceOwner (..), bindPresenceOwner)
 import Haskoki.Runtime.SlotEvents
   ( SlotEvents, SlotDefinition (..), SlotSnapshot (..), PresenceError (..), newSlotEvents
@@ -481,6 +482,7 @@ import Haskoki.Runtime.Config
   , StorageKind (..)
   , ControlCfg (..)
   , Limits (..)
+  , Profile (..)
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
@@ -1093,6 +1095,10 @@ data StdStoreError
   -- (An old-schema store never gets this far: it refuses as
   -- @StdStoreSQLite (StoreNeedsMigration n 3)@ before identity.)
   | StdStoreMigrationRequired ![TokenId]
+  -- | The restricted profile refuses to seed example PINs onto a
+  -- persistent store. Lists every affected token, ascending; the
+  -- refusal returns before the seed commit, so no rows land.
+  | StdStoreDemoPinsRefused ![TokenId]
   deriving (Eq, Show)
 
 -- | Operator tag and trace-safe remedy for a refused standard-surface
@@ -1110,8 +1116,9 @@ data StdStoreError
 --
 -- Reachability from the serving open ('openStdStoreWith'):
 -- 'StdStoreReload', 'StdStoreCommit', 'StdStoreIdentityRefusal',
--- 'StdStoreMigrationRequired' and the serving-reachable SQLite
--- constructors below fire there, including through native init.
+-- 'StdStoreMigrationRequired', 'StdStoreDemoPinsRefused' and the
+-- serving-reachable SQLite constructors below fire there,
+-- including through native init.
 -- 'StdStoreSeating' and 'StdStoreNoPath' fire only through the
 -- Haskell API - a hand-built config, an injected opener, or, for
 -- seating, a direct 'openStdStore' caller whose 'Env' seating bound
@@ -1156,6 +1163,9 @@ renderInitRefusal e = case e of
     , "stored token identity drifted from the catalog: run haskoki-ctl store check for the reconciler's report")
   StdStoreMigrationRequired _ -> ("store-migration-required"
     , "stored tokens lack credential rows: run haskoki-ctl store migrate")
+  StdStoreDemoPinsRefused _ -> ("store-demo-pins-refused"
+    , "the restricted profile refuses example PINs on a persistent store:"
+      ++ " replace the catalog PINs with private values and retry")
 
 -- | Fixed trace remedy per 'StoreError' constructor. The two
 -- 'StoreIO' branches mirror 'renderStoreRefusal' (same prefix,
@@ -1225,7 +1235,8 @@ openStdStore env cfg =
 -- The seed commit is the open's only write of store rows to an
 -- existing store, and every pre-seed refusal (an old schema first,
 -- as @StdStoreSQLite (StoreNeedsMigration n 3)@, then identity, then
--- missing credentials) returns before it. A pre-seed refusal of a
+-- missing credentials, then a restricted-profile demo seed)
+-- returns before it. A pre-seed refusal of a
 -- rollback-journal store that performs no recovery writes leaves
 -- the database bytes unchanged. Completed hot-journal rollback
 -- replays the journal before later refusals are decided; a failed
@@ -1395,19 +1406,30 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
           -- exists.
           let seedCreds =
                 [c | t <- seeds, Just c <- [catalogCredential cfg (trId t)]]
-          res <- if null seeds
-            then pure Committed
-            else storeCommit store emptyDelta
-              { sdPutTokens = seeds, sdPutCredentials = seedCreds }
-          case res of
-            Committed ->
-              let slotIds = Map.fromList
-                    ([(trSlot t, trId t) | (t, _) <- loaded]
-                      ++ [(trSlot t, trId t) | t <- seeds])
-              in pure (Right (Just (StdStore store homeTokenId slotIds)))
-            _ -> do
+              demoSeeds = [crToken c | c <- seedCreds, isDemoCredential c]
+          if cfgProfile cfg == ProfileRestricted && not (null demoSeeds)
+            then do
               storeClose store
-              pure (Left StdStoreCommit)
+              pure (Left (StdStoreDemoPinsRefused demoSeeds))
+            else do
+              -- Warn before the commit (a failed commit leaves a
+              -- spurious line in the log, never a silent seed).
+              unless (null demoSeeds) $ do
+                hPutStrLn stderr (renderDemoPinWarning demoSeeds)
+                hFlush stderr
+              res <- if null seeds
+                then pure Committed
+                else storeCommit store emptyDelta
+                  { sdPutTokens = seeds, sdPutCredentials = seedCreds }
+              case res of
+                Committed ->
+                  let slotIds = Map.fromList
+                        ([(trSlot t, trId t) | (t, _) <- loaded]
+                          ++ [(trSlot t, trId t) | t <- seeds])
+                  in pure (Right (Just (StdStore store homeTokenId slotIds)))
+                _ -> do
+                  storeClose store
+                  pure (Left StdStoreCommit)
     desired = desiredTokens cfg
 
 -- | Reserve the durable handle/revision high-waters after a
@@ -3748,13 +3770,14 @@ setPinRole m sid = do
 -- seeded with the token; in memory mode the catalog's), so this call always
 -- takes the reinitialization path: the caller PIN is checked
 -- against the token's existing SO PIN with the
--- position-constant 'pinsMatch' fold, and a mismatch refuses
--- with @CKR_PIN_INCORRECT@ before anything is planned or
--- published (objects, jobs, credentials, counters, and locks
--- stay as they were; the SO PIN becomes the caller bytes,
--- which equal the existing SO PIN on this path - rotate the
--- SO PIN itself with 'C_SetPIN' from a read/write SO
--- session). The label pointer must offer 32 readable bytes
+-- position-constant 'pinsMatch' fold, and a mismatch consumes
+-- one SO strike - the refusal carries the bumped counter and
+-- locks deterministically at the policy limit (objects, jobs,
+-- and credentials stay as they were; a locked SO denies with
+-- @CKR_PIN_LOCKED@, consuming nothing). The SO PIN becomes
+-- the caller bytes, which equal the existing SO PIN on this
+-- path - rotate the SO PIN itself with 'C_SetPIN' from a
+-- read/write SO session. The label pointer must offer 32 readable bytes
 -- (NULL refuses); the PIN pointer must be non-null and offer
 -- the passed length. Check order: bad slot first (the
 -- universal discipline), then the SO-PIN length
@@ -3769,9 +3792,11 @@ setPinRole m sid = do
 -- last the existing-PIN check (a state conflict refuses
 -- before PIN evaluation, the login check-order precedent).
 -- Only this token's rows commit; a refused call persists
--- nothing, and a durable write that does not land fails with
--- @CKR_GENERAL_ERROR@. @CKF_TOKEN_INITIALIZED@ stays set on
--- every token, matching the always-reinit behavior above.
+-- its strike alone, and a durable write that does not land
+-- fails with @CKR_GENERAL_ERROR@ (fail-closed: the denial
+-- code never answers for an uncounted attempt).
+-- @CKF_TOKEN_INITIALIZED@ stays set on every token, matching
+-- the always-reinit behavior above.
 -- The next open reconciles the catalog against the new
 -- durable label: the operator updates the catalog entry to
 -- match (the refusal names it), exactly as for any other
@@ -3825,10 +3850,9 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                                 -- authorizes). The verdict rides
                                 -- the request (the SetPIN
                                 -- precedent); a bad verdict
-                                -- refuses with
-                                -- @CKR_PIN_INCORRECT@ and an
-                                -- empty delta, publishing
-                                -- nothing.
+                                -- consumes one SO strike (the
+                                -- refusal persists its counter
+                                -- delta, fail-closed).
                                 let verdict
                                       | pinsMatch soPin (scSoPin (servingFor serving slotId)) = "ok"
                                       | otherwise = "bad"
@@ -3853,8 +3877,16 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                                             pure ckrGeneralError
                                     | otherwise -> pure ckrGeneralError
                                   Reject rej -> do
-                                    publishRejection inst rej
-                                    pure (stdRvOf (rejCode rej))
+                                    pr <- publishRejectionE inst rej
+                                    case pr of
+                                      -- Fail closed: the counter
+                                      -- did not move, so the
+                                      -- denial code (with its
+                                      -- remaining-attempts
+                                      -- implication) must not
+                                      -- answer (the SetPIN shape).
+                                      Left _ -> pure ckrGeneralError
+                                      Right () -> pure (stdRvOf (rejCode rej))
                                   Execute _ _ -> pure ckrGeneralError
 
 -- | Set the user PIN from a read/write SO session (the SO

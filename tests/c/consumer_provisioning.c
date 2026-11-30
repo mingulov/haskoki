@@ -3,7 +3,9 @@
  * C_SetPIN), on a two-token SQLite store:
  *   - reinit authorization: InitToken with a wrong SO PIN
  *     refuses CKR_PIN_INCORRECT and preserves objects, PINs,
- *     flags, and SO attempts; the token stays initialized
+ *     and flags, but consumes one SO strike, so the second
+ *     post-refusal wrong SO login locks; an authorized reinit
+ *     recovers the locked SO; the token stays initialized
  *   - ordinary-tool init: InitToken with sessions open refuses
  *     CKR_SESSION_EXISTS; with sessions closed it sets the SO PIN
  *     and label, clears CKF_USER_PIN_INITIALIZED, and resets auth
@@ -238,7 +240,7 @@ static void phase_reinit_guard(void) {
   rv = g_api->C_CloseSession(sess);
   CHECKC(rv == CKR_OK, "guard: session closes");
 
-  /* A wrong SO PIN refuses without mutating. */
+  /* A wrong SO PIN refuses, consuming one SO strike. */
   make_label32("haskoki-demo", label);
   rv = g_api->C_InitToken(0, (CK_UTF8CHAR_PTR) "wrong-pin", 9, label);
   CHECKC(rv == CKR_PIN_INCORRECT, "guard: wrong SO PIN refuses");
@@ -250,12 +252,12 @@ static void phase_reinit_guard(void) {
   CHECKC((info.flags & CKF_USER_PIN_INITIALIZED) != 0,
          "guard: user PIN stays initialized");
 
-  /* Object, PINs, and counters preserved. The wrong-SO-login
-   * strikes come before any successful SO login (which would
-   * reset the counter and mask a consumed attempt): two
-   * strikes still answer PIN_INCORRECT, so the refusal
-   * consumed nothing - a consumed attempt would lock on the
-   * second strike. */
+  /* Object and PINs preserved, but the refusal consumed a
+   * strike. The wrong-SO-login strikes come before any
+   * successful SO login (which would reset the counter and
+   * mask the consumed attempt): the first still answers
+   * PIN_INCORRECT, and the second locks - the refusal plus
+   * two logins are three strikes. */
   rv = open_rw(0, &sess);
   CHECKC(rv == CKR_OK && sess != 0, "guard: session reopens");
   if (rv != CKR_OK) return;
@@ -264,37 +266,42 @@ static void phase_reinit_guard(void) {
   rv = g_api->C_Login(sess, CKU_SO, (CK_UTF8CHAR_PTR) "bad-so-0001", 10);
   CHECKC(rv == CKR_PIN_INCORRECT, "guard: first wrong SO login");
   rv = g_api->C_Login(sess, CKU_SO, (CK_UTF8CHAR_PTR) "bad-so-0002", 10);
-  CHECKC(rv == CKR_PIN_INCORRECT, "guard: second wrong SO login");
+  CHECKC(rv == CKR_PIN_LOCKED, "guard: second wrong SO login locks");
   rv = g_api->C_Login(sess, CKU_SO, (CK_UTF8CHAR_PTR) "5678", 4);
-  CHECKC(rv == CKR_OK, "guard: SO PIN serves after strikes");
+  CHECKC(rv == CKR_PIN_LOCKED, "guard: SO PIN stays locked");
+  rv = token_info(0, &info);
+  CHECKC(rv == CKR_OK && (info.flags & CKF_SO_PIN_LOCKED) != 0,
+         "guard: SO-locked flag shows");
+  rv = g_api->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4);
+  CHECKC(rv == CKR_OK, "guard: user PIN serves during SO lockout");
+  rv = g_api->C_Logout(sess);
+  CHECKC(rv == CKR_OK, "guard: user logout");
+  rv = g_api->C_CloseSession(sess);
+  CHECKC(rv == CKR_OK, "guard: session closes");
+
+  /* An authorized reinit recovers the locked SO: the wipe
+   * destroys the staged object, the lock clears, and the user
+   * PIN is unset until the SO runs InitPIN. */
+  rv = g_api->C_InitToken(0, (CK_UTF8CHAR_PTR) "5678", 4, label);
+  CHECKC(rv == CKR_OK, "guard: authorized reinit recovers the locked SO");
+  rv = token_info(0, &info);
+  CHECKC(rv == CKR_OK && (info.flags & CKF_SO_PIN_LOCKED) == 0,
+         "guard: SO-locked flag clears");
+  rv = open_rw(0, &sess);
+  CHECKC(rv == CKR_OK && sess != 0, "guard: session reopens after recovery");
+  if (rv != CKR_OK) return;
+  rv = find_count(sess, &n);
+  CHECKC(rv == CKR_OK && n == 0, "guard: recovery wipe destroys the object");
+  rv = g_api->C_Login(sess, CKU_SO, (CK_UTF8CHAR_PTR) "5678", 4);
+  CHECKC(rv == CKR_OK, "guard: SO PIN serves after recovery");
+  rv = g_api->C_InitPIN(sess, (CK_UTF8CHAR_PTR) "1234", 4);
+  CHECKC(rv == CKR_OK, "guard: user PIN reprovisioned");
   rv = g_api->C_Logout(sess);
   CHECKC(rv == CKR_OK, "guard: SO logout");
   rv = g_api->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4);
   CHECKC(rv == CKR_OK, "guard: user PIN serves");
   rv = g_api->C_Logout(sess);
   CHECKC(rv == CKR_OK, "guard: user logout");
-
-  /* Clean up: later phases assume a fresh object set. */
-  rv = g_api->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4);
-  CHECKC(rv == CKR_OK, "guard: user login for cleanup");
-  {
-    CK_OBJECT_HANDLE hs[4];
-    CK_ULONG got = 0;
-    rv = g_api->C_FindObjectsInit(sess, NULL_PTR, 0);
-    CHECKC(rv == CKR_OK, "guard: find init for cleanup");
-    rv = g_api->C_FindObjects(sess, hs, 4, &got);
-    CHECKC(rv == CKR_OK && got == 1, "guard: one object found");
-    rv = g_api->C_FindObjectsFinal(sess);
-    CHECKC(rv == CKR_OK, "guard: find final");
-    if (got == 1) {
-      rv = g_api->C_DestroyObject(sess, hs[0]);
-      CHECKC(rv == CKR_OK, "guard: object destroyed");
-    }
-  }
-  rv = find_count(sess, &n);
-  CHECKC(rv == CKR_OK && n == 0, "guard: token holds no objects");
-  rv = g_api->C_Logout(sess);
-  CHECKC(rv == CKR_OK, "guard: logout");
   rv = g_api->C_CloseSession(sess);
   CHECKC(rv == CKR_OK, "guard: session closes");
 }

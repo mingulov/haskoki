@@ -174,11 +174,13 @@ spec = testGroup "model transitions"
   , testCase "planned sign dialogue checks coherently" caseCoherentSign
   , testCase "seeded planner emissions check coherently" caseCoherentEmissions
   , testCase "seeded message emissions check coherently" caseCoherentMessage
-  , testCase "reinit refused on a bad SO verdict preserves everything" caseInitTokenDeniedPreserves
   , testCase "reinit granted on a good SO verdict resets its own token" caseInitTokenAuthorizedResets
   , testCase "first init without a verdict grants" caseInitTokenFirstInitGrants
   , testCase "init-token argument shape refuses junk" caseInitTokenArgsShape
-  , testCase "locked SO: refusal preserves the lock, grant clears it" caseInitTokenLockedSo
+  , testCase "locked SO: grant clears it (recovery)" caseInitTokenLockedSoGrantRecovers
+  , testCase "reinit refusal consumes one SO strike" caseInitTokenRefusalStrikes
+  , testCase "third reinit refusal locks the SO role" caseInitTokenThirdStrikeLocks
+  , testCase "locked SO: bad reinit denies locked without consuming" caseInitTokenLockedSoBadDeniesLocked
   , testCase "fixture constructor admits unstepped triples explicitly" caseFixtureConstructsUnstepped
   , testCase "outer family table is pinned" caseFamilyTablePinned
   , testCase "stale resource finish drains its release" caseStaleResourceReleases
@@ -1259,24 +1261,6 @@ seedInitTokenModel = do
 initTokenReq :: BS.ByteString -> Request
 initTokenReq args = Request Pkcs11_3_2 F_InitToken Nothing Nothing args []
 
--- | A denied reinit answers @CKR_PIN_INCORRECT@ with an empty
--- delta, no outputs, and no releases: objects, auth halves,
--- and counters survive byte-identical (the published model
--- equals the pre-call model).
-caseInitTokenDeniedPreserves :: IO ()
-caseInitTokenDeniedPreserves = do
-  m0 <- seedInitTokenModel
-  case planCall defaultRules m0 (initTokenReq "slot=0,so:bad") of
-    Reject rej -> do
-      assertEqual "denied code" CKR_PIN_INCORRECT (rejCode rej)
-      assertEqual "no delta" (StateDelta []) (rejDelta rej)
-      assertEqual "no outputs" [] (rejOutputs rej)
-      assertEqual "no releases" [] (rejReleases rej)
-      case publishDelta m0 (rejDelta rej) of
-        Left fault -> assertBool (show fault) False
-        Right m1 -> assertEqual "model unchanged" m0 m1
-    other -> fail ("expected Reject, got: " ++ show other)
-
 -- | An authorized reinit plans the wipe: fresh auth plus the
 -- destruction of exactly its own slot's objects. Publishing
 -- drops the slot-0 object, keeps the sibling, and resets the
@@ -1349,25 +1333,16 @@ caseInitTokenArgsShape = do
         CKR_TOKEN_NOT_PRESENT (rejCode rej)
       other -> fail ("expected TOKEN_NOT_PRESENT for " ++ show args ++ ", got: " ++ show other)
 
--- | A locked SO role ignores the lock on the reinit path: a
--- bad verdict still refuses with @CKR_PIN_INCORRECT@ and an
--- empty delta (the lock and counters survive), while a good
--- verdict grants and the fresh auth clears the lock (the
--- locked-SO recovery path).
-caseInitTokenLockedSo :: IO ()
-caseInitTokenLockedSo = do
+-- | A good verdict grants through an SO lock, and the fresh
+-- auth clears it (the locked-SO recovery path; the bad-verdict
+-- half denies locked without consuming, pinned by
+-- 'caseInitTokenLockedSoBadDeniesLocked').
+caseInitTokenLockedSoGrantRecovers :: IO ()
+caseInitTokenLockedSoGrantRecovers = do
   m0 <- seedInitTokenModel
   let locked = tokenAuthNew { taSoAttempts = 3, taSoLocked = True, taUserAttempts = 2 }
   mLocked <- either (fail . show) pure
     (publishDelta m0 (StateDelta [DeltaSetTokenAuth (SlotId 0) locked]))
-  case planCall defaultRules mLocked (initTokenReq "slot=0,so:bad") of
-    Reject rej -> do
-      assertEqual "denied code" CKR_PIN_INCORRECT (rejCode rej)
-      assertEqual "no delta" (StateDelta []) (rejDelta rej)
-      case publishDelta mLocked (rejDelta rej) of
-        Left fault -> assertBool (show fault) False
-        Right m1 -> assertEqual "lock preserved" mLocked m1
-    other -> fail ("expected Reject, got: " ++ show other)
   case planCall defaultRules mLocked (initTokenReq "slot=0,so:ok") of
     Immediate pc -> do
       assertEqual "grant code" CKR_OK (pcCode pc)
@@ -1376,6 +1351,74 @@ caseInitTokenLockedSo = do
         Right m1 -> assertEqual "lock cleared"
           (Just tokenAuthNew) (lookupTokenAuth m1 (SlotId 0))
     other -> fail ("expected Immediate, got: " ++ show other)
+
+-- | A refused reinit consumes one SO strike, exactly like a wrong
+-- SO login: the worn seed (one SO attempt banked) answers
+-- @CKR_PIN_INCORRECT@ with a delta bumping the SO counter to
+-- two, while objects and every other auth half survive
+-- byte-identical.
+caseInitTokenRefusalStrikes :: IO ()
+caseInitTokenRefusalStrikes = do
+  m0 <- seedInitTokenModel
+  case planCall defaultRules m0 (initTokenReq "slot=0,so:bad") of
+    Reject rej -> do
+      assertEqual "denied code" CKR_PIN_INCORRECT (rejCode rej)
+      let worn = tokenAuthNew { taSoAttempts = 1, taUserAttempts = 2 }
+          struck = worn { taSoAttempts = 2 }
+      assertEqual "strike delta"
+        (StateDelta [DeltaSetTokenAuth (SlotId 0) struck]) (rejDelta rej)
+      assertEqual "no outputs" [] (rejOutputs rej)
+      assertEqual "no releases" [] (rejReleases rej)
+      case publishDelta m0 (rejDelta rej) of
+        Left fault -> assertBool (show fault) False
+        Right m1 -> do
+          assertEqual "SO counter moved"
+            (Just struck) (lookupTokenAuth m1 (SlotId 0))
+          assertEqual "own object survives"
+            (lookupObject m0 (ObjectId 1)) (lookupObject m1 (ObjectId 1))
+          assertEqual "sibling object survives"
+            (lookupObject m0 (ObjectId 2)) (lookupObject m1 (ObjectId 2))
+    other -> fail ("expected Reject, got: " ++ show other)
+
+-- | The third consecutive SO strike locks the role: two banked
+-- attempts plus a bad reinit verdict answer @CKR_PIN_LOCKED@
+-- with a delta carrying the locked auth half.
+caseInitTokenThirdStrikeLocks :: IO ()
+caseInitTokenThirdStrikeLocks = do
+  m0 <- seedInitTokenModel
+  let twoStrikes = tokenAuthNew { taSoAttempts = 2, taUserAttempts = 2 }
+  m2 <- either (fail . show) pure
+    (publishDelta m0 (StateDelta [DeltaSetTokenAuth (SlotId 0) twoStrikes]))
+  case planCall defaultRules m2 (initTokenReq "slot=0,so:bad") of
+    Reject rej -> do
+      assertEqual "lock code" CKR_PIN_LOCKED (rejCode rej)
+      let locked = twoStrikes { taSoAttempts = 3, taSoLocked = True }
+      assertEqual "lock delta"
+        (StateDelta [DeltaSetTokenAuth (SlotId 0) locked]) (rejDelta rej)
+      case publishDelta m2 (rejDelta rej) of
+        Left fault -> assertBool (show fault) False
+        Right m1 -> assertEqual "SO locked"
+          (Just locked) (lookupTokenAuth m1 (SlotId 0))
+    other -> fail ("expected Reject, got: " ++ show other)
+
+-- | A locked SO role denies a bad reinit with @CKR_PIN_LOCKED@
+-- and an empty delta (the login/SetPIN locked-first order: a
+-- locked role consumes nothing); the grant half still recovers
+-- (pinned by 'caseInitTokenLockedSoGrantRecovers').
+caseInitTokenLockedSoBadDeniesLocked :: IO ()
+caseInitTokenLockedSoBadDeniesLocked = do
+  m0 <- seedInitTokenModel
+  let locked = tokenAuthNew { taSoAttempts = 3, taSoLocked = True, taUserAttempts = 2 }
+  mLocked <- either (fail . show) pure
+    (publishDelta m0 (StateDelta [DeltaSetTokenAuth (SlotId 0) locked]))
+  case planCall defaultRules mLocked (initTokenReq "slot=0,so:bad") of
+    Reject rej -> do
+      assertEqual "denied code" CKR_PIN_LOCKED (rejCode rej)
+      assertEqual "no delta" (StateDelta []) (rejDelta rej)
+      case publishDelta mLocked (rejDelta rej) of
+        Left fault -> assertBool (show fault) False
+        Right m1 -> assertEqual "lock preserved" mLocked m1
+    other -> fail ("expected Reject, got: " ++ show other)
 
 -- | A stale reservation answered with a resource drains the orphan
 -- release on the rejection (never commits, never leaks the rid),

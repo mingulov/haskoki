@@ -2195,6 +2195,8 @@ docCells =
     , snd (renderInitRefusal StdStoreCatalogMismatch))
   , ("store-identity-refused", "trace, cli", "serving init + CLI"
     , snd (renderInitRefusal (StdStoreIdentityRefusal "x")))
+  , ("store-demo-pins-refused", "trace, cli", "serving init + CLI"
+    , snd (renderInitRefusal (StdStoreDemoPinsRefused [TokenId 1])))
   , ("store-missing", "cli", "CLI only"
     , "no store file at the path: for an ordinarily missing path, start the service once to initialize"
       ++ " a fresh store; for a dangling link, remove the link and serve the real path, recreate"
