@@ -1,0 +1,810 @@
+{
+  "schema": 1,
+  "verdicts": {
+    "C_AsyncComplete": {
+      "note": "DIRECT_ONLY entry async_routed tracks upstream issue 24; re-probe record docs/proxy-exclusions.md:135",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:313"
+      },
+      "verdict": "drop"
+    },
+    "C_AsyncGetID": {
+      "note": "DIRECT_ONLY entry async_routed tracks upstream issue 24; re-probe record docs/proxy-exclusions.md:135",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:313"
+      },
+      "verdict": "drop"
+    },
+    "C_AsyncJoin": {
+      "note": "DIRECT_ONLY entry async_routed tracks upstream issue 24; re-probe record docs/proxy-exclusions.md:135",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:313"
+      },
+      "verdict": "drop"
+    },
+    "C_CancelFunction": {
+      "ledger": "todo:proxy-legacy-parallel-forwarding-unprobed",
+      "note": "legacy parallel-management entry; behavior pinned direct-only by tests/c/loader.c with no parity leg calling it, so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_CloseAllSessions": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_discovery.c:599"
+      },
+      "verdict": "forward"
+    },
+    "C_CloseSession": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:331"
+      },
+      "verdict": "forward"
+    },
+    "C_CopyObject": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_copy_immutable.c:92"
+      },
+      "verdict": "forward"
+    },
+    "C_CreateObject": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:139"
+      },
+      "verdict": "forward"
+    },
+    "C_DecapsulateKey": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines because encaps output is randomized",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_kem.c:348"
+      },
+      "verdict": "forward"
+    },
+    "C_Decrypt": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_x942_derive.c:393"
+      },
+      "verdict": "forward"
+    },
+    "C_DecryptDigestUpdate": {
+      "note": "compared dual: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/dual_routed.c:315"
+      },
+      "verdict": "forward"
+    },
+    "C_DecryptFinal": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:3605"
+      },
+      "verdict": "forward"
+    },
+    "C_DecryptInit": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_copy_policy.c:422"
+      },
+      "verdict": "forward"
+    },
+    "C_DecryptMessage": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_DecryptMessageBegin": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_DecryptMessageNext": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_DecryptUpdate": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:3593"
+      },
+      "verdict": "forward"
+    },
+    "C_DecryptVerifyUpdate": {
+      "note": "compared dual: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/dual_routed.c:389"
+      },
+      "verdict": "forward"
+    },
+    "C_DeriveKey": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_derive_domain.c:230"
+      },
+      "verdict": "forward"
+    },
+    "C_DestroyObject": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:305"
+      },
+      "verdict": "forward"
+    },
+    "C_Digest": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_context_auth.c:502"
+      },
+      "verdict": "forward"
+    },
+    "C_DigestEncryptUpdate": {
+      "note": "compared dual: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/dual_routed.c:274"
+      },
+      "verdict": "forward"
+    },
+    "C_DigestFinal": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_errors.c:315"
+      },
+      "verdict": "forward"
+    },
+    "C_DigestInit": {
+      "note": "proxy-owned digest-key divergence: after a refused C_DigestKey the backend digest stays active behind the proxy (OPERATION_ACTIVE) while direct terminates it",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_errors.c:655"
+      },
+      "verdict": "branch"
+    },
+    "C_DigestKey": {
+      "note": "proxy-owned digest-key divergence: the shim refuses C_DigestKey on an unknown handle itself, so the backend never sees the error and its digest stays active",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_errors.c:663"
+      },
+      "verdict": "branch"
+    },
+    "C_DigestUpdate": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_errors.c:318"
+      },
+      "verdict": "forward"
+    },
+    "C_EncapsulateKey": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines because encaps output is randomized",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_kem.c:322"
+      },
+      "verdict": "forward"
+    },
+    "C_Encrypt": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:254"
+      },
+      "verdict": "forward"
+    },
+    "C_EncryptFinal": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:3553"
+      },
+      "verdict": "forward"
+    },
+    "C_EncryptInit": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:249"
+      },
+      "verdict": "forward"
+    },
+    "C_EncryptMessage": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_EncryptMessageBegin": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_EncryptMessageNext": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_EncryptUpdate": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:3550"
+      },
+      "verdict": "forward"
+    },
+    "C_Finalize": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_aead.c:455"
+      },
+      "verdict": "forward"
+    },
+    "C_FindObjects": {
+      "note": "proxy-owned restart-memory-volatile divergence: the re-find count behind the proxy differs from direct (1 vs 0) because the daemon keeps the backend initialized across a client C_Finalize",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_certificates.c:627"
+      },
+      "verdict": "branch"
+    },
+    "C_FindObjectsFinal": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:63"
+      },
+      "verdict": "forward"
+    },
+    "C_FindObjectsInit": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:56"
+      },
+      "verdict": "forward"
+    },
+    "C_GenerateKey": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_copy_policy.c:750"
+      },
+      "verdict": "forward"
+    },
+    "C_GenerateKeyPair": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:281"
+      },
+      "verdict": "forward"
+    },
+    "C_GenerateRandom": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:3994"
+      },
+      "verdict": "forward"
+    },
+    "C_GetAttributeValue": {
+      "note": "proxy-owned restart-stale-handle divergence: the pre-restart handle names the re-found object behind the proxy (BUFFER_TOO_SMALL) while direct faults (OBJECT_HANDLE_INVALID)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_certificates.c:553"
+      },
+      "verdict": "branch"
+    },
+    "C_GetFunctionList": {
+      "note": "parity-driver shim-export check (nm) over the discovery surface; every proxied leg resolves its tables through it",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:382"
+      },
+      "verdict": "forward"
+    },
+    "C_GetFunctionStatus": {
+      "ledger": "todo:proxy-legacy-parallel-forwarding-unprobed",
+      "note": "legacy parallel-management entry; behavior pinned direct-only by tests/c/loader.c with no parity leg calling it, so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_GetInfo": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_discovery.c:330"
+      },
+      "verdict": "forward"
+    },
+    "C_GetInterface": {
+      "note": "parity-driver shim-export check (nm) over the discovery surface; every proxied leg resolves its tables through it",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:382"
+      },
+      "verdict": "forward"
+    },
+    "C_GetInterfaceList": {
+      "note": "parity-driver shim-export check (nm) over the discovery surface; every proxied leg resolves its tables through it",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:382"
+      },
+      "verdict": "forward"
+    },
+    "C_GetMechanismInfo": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_derive_f10.c:132"
+      },
+      "verdict": "forward"
+    },
+    "C_GetMechanismList": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_discovery.c:393"
+      },
+      "verdict": "forward"
+    },
+    "C_GetObjectSize": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_objectsize.c:148"
+      },
+      "verdict": "forward"
+    },
+    "C_GetOperationState": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_errors.c:342"
+      },
+      "verdict": "forward"
+    },
+    "C_GetSessionInfo": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_discovery.c:415"
+      },
+      "verdict": "forward"
+    },
+    "C_GetSessionValidationFlags": {
+      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
+      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_GetSlotInfo": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_discovery.c:551"
+      },
+      "verdict": "forward"
+    },
+    "C_GetSlotList": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:107"
+      },
+      "verdict": "forward"
+    },
+    "C_GetTokenInfo": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_discovery.c:558"
+      },
+      "verdict": "forward"
+    },
+    "C_InitPIN": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_context_auth.c:671"
+      },
+      "verdict": "forward"
+    },
+    "C_InitToken": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_provisioning.c:246"
+      },
+      "verdict": "forward"
+    },
+    "C_Initialize": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_aead.c:183"
+      },
+      "verdict": "forward"
+    },
+    "C_Login": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:112"
+      },
+      "verdict": "forward"
+    },
+    "C_LoginUser": {
+      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
+      "note": "3.0 stub pinned direct-only by tests/c/consumer_errors.c (the shim interposes its own behavior), so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_Logout": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:329"
+      },
+      "verdict": "forward"
+    },
+    "C_MessageDecryptFinal": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_MessageDecryptInit": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_errors.c:581"
+      },
+      "verdict": "forward"
+    },
+    "C_MessageEncryptFinal": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_MessageEncryptInit": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_errors.c:577"
+      },
+      "verdict": "forward"
+    },
+    "C_MessageSignFinal": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_MessageSignInit": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_MessageVerifyFinal": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_MessageVerifyInit": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_OpenSession": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_aead.c:458"
+      },
+      "verdict": "forward"
+    },
+    "C_SeedRandom": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_discovery.c:435"
+      },
+      "verdict": "forward"
+    },
+    "C_SessionCancel": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_context_auth.c:587"
+      },
+      "verdict": "forward"
+    },
+    "C_SetAttributeValue": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_copy_policy.c:480"
+      },
+      "verdict": "forward"
+    },
+    "C_SetOperationState": {
+      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
+      "note": "legacy stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_SetPIN": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_policy_metadata.c:665"
+      },
+      "verdict": "forward"
+    },
+    "C_Sign": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:291"
+      },
+      "verdict": "forward"
+    },
+    "C_SignEncryptUpdate": {
+      "note": "compared dual: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/dual_routed.c:340"
+      },
+      "verdict": "forward"
+    },
+    "C_SignFinal": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_context_auth.c:412"
+      },
+      "verdict": "forward"
+    },
+    "C_SignInit": {
+      "note": "proxy-owned HOTP divergence: the shim refuses any parameterized CKM_HOTP with MECHANISM_PARAM_INVALID before forwarding (no registry entry for 0x291), while direct serves it",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:1719"
+      },
+      "verdict": "branch"
+    },
+    "C_SignMessage": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_SignMessageBegin": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_SignMessageNext": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_SignRecover": {
+      "note": "compared recover: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/recover_routed.c:224"
+      },
+      "verdict": "forward"
+    },
+    "C_SignRecoverInit": {
+      "note": "compared recover: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/recover_routed.c:201"
+      },
+      "verdict": "forward"
+    },
+    "C_SignUpdate": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_context_auth.c:406"
+      },
+      "verdict": "forward"
+    },
+    "C_UnwrapKey": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:215"
+      },
+      "verdict": "forward"
+    },
+    "C_UnwrapKeyAuthenticated": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_authwrap.c:328"
+      },
+      "verdict": "forward"
+    },
+    "C_Verify": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:298"
+      },
+      "verdict": "forward"
+    },
+    "C_VerifyFinal": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_siglen_range.c:278"
+      },
+      "verdict": "forward"
+    },
+    "C_VerifyInit": {
+      "note": "proxy-owned HOTP divergence (shared mechanism gate): the shim refuses any parameterized CKM_HOTP before forwarding; direct HOTP legs pass while the proxied probe at the pointer shows the gate firing",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:1719"
+      },
+      "verdict": "branch"
+    },
+    "C_VerifyMessage": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_VerifyMessageBegin": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_VerifyMessageNext": {
+      "note": "DIRECT_ONLY entry message_routed tracks upstream issue 23; re-probe record docs/proxy-exclusions.md:134",
+      "pointer": {
+        "kind": "driver",
+        "ref": "scripts/test-proxy-parity.sh:312"
+      },
+      "verdict": "drop"
+    },
+    "C_VerifyRecover": {
+      "note": "compared recover: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/recover_routed.c:292"
+      },
+      "verdict": "forward"
+    },
+    "C_VerifyRecoverInit": {
+      "note": "compared recover: transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/recover_routed.c:264"
+      },
+      "verdict": "forward"
+    },
+    "C_VerifySignature": {
+      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
+      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_VerifySignatureFinal": {
+      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
+      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_VerifySignatureInit": {
+      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
+      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_VerifySignatureUpdate": {
+      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
+      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
+      "verdict": "unknown"
+    },
+    "C_VerifyUpdate": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_siglen_range.c:271"
+      },
+      "verdict": "forward"
+    },
+    "C_WaitForSlotEvent": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_roundtrip.c:8043"
+      },
+      "verdict": "forward"
+    },
+    "C_WrapKey": {
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_class_confusion.c:198"
+      },
+      "verdict": "forward"
+    },
+    "C_WrapKeyAuthenticated": {
+      "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_authwrap.c:274"
+      },
+      "verdict": "forward"
+    }
+  }
+}

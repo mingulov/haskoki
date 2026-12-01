@@ -1,0 +1,96 @@
+{
+  "hits": [
+    {
+      "disposition": "resolved-reference: the comment cites the R6-era TODO(R9) beside the R9 enforcement itself (the version and NULL-bool checks around it); the convert tests below record TODO(R9) as resolved. No open action.",
+      "file": "crates/proto/src/convert/mechanism/mod.rs",
+      "line": 1243,
+      "scope": "production",
+      "text": "[...] NULL-bool reconciliation (TODO(R9) in the R6 [...]"
+    },
+    {
+      "disposition": "resolved-note: test comment recording that R9 resolved its TODO(R9).",
+      "file": "crates/proto/src/convert/mechanism/tests.rs",
+      "line": 3627,
+      "scope": "consumer-area",
+      "text": "// R9 resolves its TODO(R9) \u2014 the version-1 row converts, newer versions"
+    },
+    {
+      "disposition": "resolved-note: test comment recording that TODO(R9) is resolved.",
+      "file": "crates/proto/src/convert/mechanism/tests.rs",
+      "line": 3644,
+      "scope": "consumer-area",
+      "text": "// R9 acceptance (TODO(R9) resolved): version 1 converts; version 0 is"
+    },
+    {
+      "disposition": "resolved-note: test comment recording that TODO(R9) is resolved.",
+      "file": "crates/proto/src/convert/mechanism/tests.rs",
+      "line": 3726,
+      "scope": "consumer-area",
+      "text": "// rejects it as contradictory metadata (TODO(R9) resolved)."
+    },
+    {
+      "disposition": "hygiene-gate: test code asserting that zero TODO(R20) handoff markers remain under grpc_service/.",
+      "file": "crates/server/tests/local_quality_gate_test.rs",
+      "line": 2264,
+      "scope": "consumer-area",
+      "text": "/// validation per R13); (5) no `TODO(R20)` handoff marker remains \u2014 R20"
+    },
+    {
+      "disposition": "hygiene-gate: the marker count the gate asserts is zero.",
+      "file": "crates/server/tests/local_quality_gate_test.rs",
+      "line": 2307,
+      "scope": "consumer-area",
+      "text": "r20_markers += prod.matches(\"TODO(R20)\").count();"
+    },
+    {
+      "disposition": "hygiene-gate: failure message for a stale TODO(R20) marker.",
+      "file": "crates/server/tests/local_quality_gate_test.rs",
+      "line": 2390,
+      "scope": "consumer-area",
+      "text": "\"stale TODO(R20) sanitizer-handoff markers remain under grpc_service/ (R20)\""
+    },
+    {
+      "disposition": "staleness-forced test exemption note (TODO(R12)); the check below fails if the exemption goes stale.",
+      "file": "crates/server/tests/local_shape_gate_test.rs",
+      "line": 60,
+      "scope": "consumer-area",
+      "text": "// symmetric if its shape changes. TODO(R12): remove once Flat/Null"
+    },
+    {
+      "disposition": "staleness-forced test exemption note (TODO(R12)); emitted when the exemption goes stale.",
+      "file": "crates/server/tests/local_shape_gate_test.rs",
+      "line": 104,
+      "scope": "consumer-area",
+      "text": "\"stale R9 unwired-variant exemption for {exempt}: remove it (TODO(R12))\""
+    },
+    {
+      "disposition": "string literal inside a test fixture, not a source comment.",
+      "file": "crates/shim/src/tests/abi_audit.rs",
+      "line": 1025,
+      "scope": "consumer-area",
+      "text": "let mentioned = \"pub unsafe extern \\\"C\\\" fn c_mentioned() [...] // TODO: wrap this in catch_panics( [...]\""
+    }
+  ],
+  "open_todos": 0,
+  "provenance": {
+    "cargo_lock_sha256": "e55d03139d162c5a87bb508b063047122ca4a4f486bcfd195a5b97e8d486b633",
+    "commit": "ed803d463eb886cc42dff47afe5c03b162b37286",
+    "demo_note": "the proxy tree has no demo/ directory at this pin, so the consumer-area set is tests/ plus examples/ plus in-crate test sources.",
+    "excerpt_note": "hit texts are single-line excerpts; [...] marks trimming (length, or a milestone tag the history-codes gate forbids quoting)",
+    "excluded_consumer_areas": [
+      "tests/",
+      "examples/",
+      "in-crate test sources (tests.rs, *_test.rs, src/tests/)"
+    ],
+    "lowercase_todo_hits": 0,
+    "mine_command": "grep -rn --exclude-dir=.git --exclude-dir=target -E 'TODO|todo' .",
+    "mine_scope": "whole tree at the pinned commit; every hit is recorded above with a scope and a disposition, and only open production hits would be gap-eligible",
+    "recipe": [
+      "git clone https://github.com/mingulov/pkcs11-proxy-ng",
+      "git checkout ed803d463eb886cc42dff47afe5c03b162b37286",
+      "grep -rn --exclude-dir=.git --exclude-dir=target -E 'TODO|todo' ."
+    ],
+    "repo": "https://github.com/mingulov/pkcs11-proxy-ng",
+    "tag": "v0.3.1"
+  }
+}
