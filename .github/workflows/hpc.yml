@@ -1,13 +1,17 @@
 name: hpc
 
 # Informational HPC lane (F-15 / T-5 phase 1 + T-23 triage): measures
-# expression/branch coverage of the two libraries; it gates NOTHING.
+# expression/branch coverage of the two libraries; it gates only
+# coverage drops against the committed totals (ratchet-lite).
 # Separate workflow (prop-nightly.yml precedent): its own main/tag push + PR +
 # nightly triggers, so no other job's cost or verdict changes, and
-# the publish job's `needs:` (ci.yml) never names it. NO ratchet, NO
-# floors, NO coverage gate anywhere in this lane (deferred per the
-# F-15 brief: ratchets/floors need phase-1 numbers first, and this
-# lane produces them).
+# the publish job's `needs:` (ci.yml) never names it. Ratchet-lite:
+# the `Compare against committed totals` step fails the lane only
+# when a per-library used-count drops below its committed floor in
+# `spec/hpc-totals.json` (a rise passes; bank it with a deliberate
+# baseline-bump commit). Percentages stay informational: NO
+# percentage floor anywhere in this lane (per the F-15 brief the
+# phase-1 numbers come first, and this lane produces them).
 #
 # What it runs: forced `cabal build` first (Cabal-9341: a fresh
 # `cabal test` can probe haskoki-core-tests before the sibling main
@@ -226,6 +230,19 @@ jobs:
             --hpcdir="$CORE_MIX" --hpcdir="$MAIN_MIX" \
             --include="$MAIN_UNIT:" > hpc/total-haskoki.txt
           head -n 2 hpc/total-haskoki.txt
+      - name: Compare against committed totals
+        # Ratchet-lite: fresh per-library used-counts must meet their
+        # committed floors in spec/hpc-totals.json - a drop fails the
+        # lane, a rise passes (bank it with a deliberate
+        # baseline-bump commit). Runs even when a suite fails (same
+        # deliverable reasoning as the reports step): the totals
+        # files exist whenever the reports step ran, and a missing
+        # totals file fails loud instead of skipping the ratchet.
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check-hpc-totals.py
       - name: Reconcile compiled vs reported modules
         # Gaps fail the lane: a compiled module missing from the
         # reports must be zero-tick (auto-classified from its .mix) or
