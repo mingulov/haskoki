@@ -6,8 +6,11 @@ Every command owns its instance or works offline:
 
 * @config check@ validates a TOML file (accepts the examples,
   rejects bad keys);
+* @config init@ writes a starter TOML (defaults, loads back);
 * @capabilities@ reports the active catalog + gap set for a config
-  (@demo-maximal@ is labeled a target profile, never complete);
+  (@demo-maximal@ is a labeled target, never complete; @--json@
+  renders the same fields as one object);
+* @doctor@ maps a symptom to cause+fix (unknown stays unknown);
 * @scenario run@ executes a declarative scenario against an OWNED
   in-memory instance, deterministically (no code execution; a sync
   session never pends; strict load: nonempty rules, unknown step
@@ -55,6 +58,8 @@ import System.IO.Error (tryIOError)
 import System.Posix.Files (fileExist, removeLink)
 import Text.Read (readMaybe)
 
+import Haskoki.Ctl.Doctor (doctorCommand)
+import Haskoki.Ctl.Init (initCommand)
 import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
@@ -65,6 +70,7 @@ import Haskoki.Runtime.Control
   , Scenario (..)
   , base64DecodedLength
   , parseJson
+  , renderJson
   , validateScenario
   )
 import Haskoki.Runtime.Events
@@ -114,7 +120,9 @@ ctlHelp = unlines
   , ""
   , "Usage:"
   , "  haskoki-ctl config check --config FILE"
-  , "  haskoki-ctl capabilities --config FILE"
+  , "  haskoki-ctl config init --output FILE [--force]"
+  , "  haskoki-ctl capabilities --config FILE [--json]"
+  , "  haskoki-ctl doctor SYMPTOM"
   , "  haskoki-ctl scenario run --config FILE --scenario FILE"
   , "  haskoki-ctl store inspect --path FILE"
   , "  haskoki-ctl store reset --path FILE --confirm-demo-reset"
@@ -152,6 +160,7 @@ runCtl ("config" : "check" : rest) = do
           ("config-ok: profile=" ++ show (cfgProfile cfg)
            ++ " interfaces=" ++ show (cfgInterfaces cfg)
            ++ " storage.allow_env_seams=" ++ show (scAllowEnvSeams (cfgStorage cfg)) ++ "\n") "")
+runCtl ("config" : "init" : rest) = toCtlExit <$> initCommand rest
 runCtl ("capabilities" : rest) = do
   case flag "--config" rest of
     Nothing -> pure (CtlExit 2 "" "capabilities needs --config FILE\n")
@@ -159,7 +168,9 @@ runCtl ("capabilities" : rest) = do
       eCfg <- loadConfigFile path
       case eCfg of
         Left err -> pure (CtlExit 1 "" ("config-invalid: " ++ show err ++ "\n"))
-        Right cfg -> pure (CtlExit 0 (capabilitiesReport cfg) "")
+        Right cfg -> pure (CtlExit 0
+          (if "--json" `elem` rest then capabilitiesJson cfg else capabilitiesReport cfg) "")
+runCtl ("doctor" : rest) = pure (toCtlExit (doctorCommand rest))
 runCtl ("scenario" : "run" : rest) = do
   case (flag "--config" rest, flag "--scenario" rest) of
     (Just cfgPath, Just scPath) -> runScenario cfgPath scPath
@@ -233,7 +244,7 @@ activeCatalog cfg = case ecKind (cfgEngine cfg) of
 -- open binds @BackendEnv OpenSSL4@ regardless of @engine.kind@.
 capabilitiesReport :: Config -> String
 capabilitiesReport cfg = unlines $
-  [ "profile: " ++ profileName (cfgProfile cfg) ++ targetMark
+  [ "profile: " ++ profileLabel cfg
   , "engine: " ++ show (ecKind (cfgEngine cfg))
   , nativeEngineLine
   , templateBoundsLine
@@ -242,8 +253,7 @@ capabilitiesReport cfg = unlines $
   , reservedProfileLine
   , reservedInterfacesLine
   , reservedEngineLine
-  , "interfaces: " ++ unwords (cfgInterfaces cfg)
-      ++ " (configured set; effective native: 3.2 3.1 3.0 via C_GetInterface/C_GetInterfaceList, 2.40 via C_GetFunctionList)"
+  , "interfaces: " ++ interfacesText cfg
   , "active-catalog: " ++ unwords active
   , "gap-set: " ++ unwords gaps
   , "storage.allow_env_seams: " ++ show (scAllowEnvSeams (cfgStorage cfg))
@@ -253,6 +263,11 @@ capabilitiesReport cfg = unlines $
   where
     active = activeCatalog cfg
     gaps = filter (`notElem` active) baselineMechanisms
+
+-- | The profile label both reports print (target mark included).
+profileLabel :: Config -> String
+profileLabel cfg = profileName (cfgProfile cfg) ++ targetMark
+  where
     targetMark = case cfgProfile cfg of
       ProfileDemoMaximal -> " [target-profile: gaps remain, not a completeness claim]"
       _ -> ""
@@ -261,25 +276,65 @@ capabilitiesReport cfg = unlines $
     profileName ProfileScenario = "scenario"
     profileName ProfileRestricted = "restricted"
 
+-- | The configured-plus-effective interfaces sentence both reports print.
+interfacesText :: Config -> String
+interfacesText cfg = unwords (cfgInterfaces cfg)
+    ++ " (configured set; effective native: 3.2 3.1 3.0 via C_GetInterface/C_GetInterfaceList, 2.40 via C_GetFunctionList)"
+
+-- | The same fields as 'capabilitiesReport' as one JSON object in
+-- report order (arrays for the catalogs, scalars elsewhere),
+-- rendered through the shared codec so reruns diff cleanly.
+capabilitiesJson :: Config -> String
+capabilitiesJson cfg = BC8.unpack (renderJson (JObj fields)) ++ "\n"
+  where
+    active = activeCatalog cfg
+    gaps = filter (`notElem` active) baselineMechanisms
+    fields =
+      [ ("profile", JStr (profileLabel cfg))
+      , ("engine", JStr (show (ecKind (cfgEngine cfg))))
+      , ("native-engine", JStr nativeEngineText)
+      , ("template-bounds", JStr templateBoundsText)
+      , ("reserved-async", JStr reservedAsyncText)
+      , ("reserved-limits", JStr reservedLimitsText)
+      , ("reserved-profile", JStr reservedProfileText)
+      , ("reserved-interfaces", JStr reservedInterfacesText)
+      , ("reserved-engine", JStr reservedEngineText)
+      , ("interfaces", JStr (interfacesText cfg))
+      , ("active-catalog", JArr (map JStr active))
+      , ("gap-set", JArr (map JStr gaps))
+      , ("storage.allow_env_seams", JBool (scAllowEnvSeams (cfgStorage cfg)))
+      ] ++ map (\(k, v) -> ("limit." ++ k, JNum (fromIntegral v))) (reportLimits cfg)
+        ++ map (\(k, v) -> ("sim." ++ k, JStr v)) (reportSim cfg)
+        ++ map (\(k, v) -> ("tokens." ++ k, JStr v)) (reportTokens cfg)
+
 -- | The native binding scope sentence, pinned verbatim by CtlSpec:
 -- table, attached-crypto, attached-async and detached paths all run
 -- the OpenSSL4 backend; @engine.kind@ (and the catalog above)
 -- describes the configured engine only.
 nativeEngineLine :: String
-nativeEngineLine = "native-engine: EngineOpenSSL (native paths always run OpenSSL4; engine/active-catalog describe the configured engine)"
+nativeEngineLine = "native-engine: " ++ nativeEngineText
+
+nativeEngineText :: String
+nativeEngineText = "EngineOpenSSL (native paths always run OpenSSL4; engine/active-catalog describe the configured engine)"
 
 -- | The template-bounds disclosure sentence, pinned verbatim by
 -- ConfigSpec: effective bounds are the pinned constants; the
 -- config keys are reserved and drive no enforcement.
 templateBoundsLine :: String
-templateBoundsLine = "template-bounds: entries=64 bytes=4194304 (pinned; limits.attribute_entries/buffer_bytes reserved, no enforcement effect)"
+templateBoundsLine = "template-bounds: " ++ templateBoundsText
+
+templateBoundsText :: String
+templateBoundsText = "entries=64 bytes=4194304 (pinned; limits.attribute_entries/buffer_bytes reserved, no enforcement effect)"
 
 -- | The detached-durability disclosure sentence, pinned verbatim by
 -- ConfigHonestySpec: detached records always commit to the store
 -- (unconditional, durability follows storage.kind);
 -- @scenario.async.persist_detached@ selects nothing.
 reservedAsyncLine :: String
-reservedAsyncLine = "reserved-async: persist_detached reserved (detached records always commit to the store; durability follows storage.kind, no knob effect)"
+reservedAsyncLine = "reserved-async: " ++ reservedAsyncText
+
+reservedAsyncText :: String
+reservedAsyncText = "persist_detached reserved (detached records always commit to the store; durability follows storage.kind, no knob effect)"
 
 -- | The reserved-limits disclosure sentence, pinned verbatim by
 -- ConfigHonestySpec: the three found items
@@ -288,7 +343,10 @@ reservedAsyncLine = "reserved-async: persist_detached reserved (detached records
 -- reserved-knob shape; @buffer_bytes@/@attribute_entries@ stay on the
 -- template-bounds line above).
 reservedLimitsLine :: String
-reservedLimitsLine = "reserved-limits: transcript_bytes/aggregate_payload_bytes/attribute_depth reserved (parse+report, no enforcement effect; buffer_bytes/attribute_entries: see template-bounds)"
+reservedLimitsLine = "reserved-limits: " ++ reservedLimitsText
+
+reservedLimitsText :: String
+reservedLimitsText = "transcript_bytes/aggregate_payload_bytes/attribute_depth reserved (parse+report, no enforcement effect; buffer_bytes/attribute_entries: see template-bounds)"
 
 -- | The reserved top-level/engine disclosure sentences, pinned
 -- verbatim by ConfigHonestySpec: @interfaces@ and @engine.kind@
@@ -297,13 +355,22 @@ reservedLimitsLine = "reserved-limits: transcript_bytes/aggregate_payload_bytes/
 -- reserved except for the one selectable @restricted@ value,
 -- which refuses demo-PIN seeds and freezes.
 reservedProfileLine :: String
-reservedProfileLine = "reserved-profile: profile reserved (validated label, reported only; only the restricted value selects behavior: demo-PIN seed/freeze refusal)"
+reservedProfileLine = "reserved-profile: " ++ reservedProfileText
+
+reservedProfileText :: String
+reservedProfileText = "profile reserved (validated label, reported only; only the restricted value selects behavior: demo-PIN seed/freeze refusal)"
 
 reservedInterfacesLine :: String
-reservedInterfacesLine = "reserved-interfaces: interfaces reserved (validated subset, reported only; native serves all interfaces regardless)"
+reservedInterfacesLine = "reserved-interfaces: " ++ reservedInterfacesText
+
+reservedInterfacesText :: String
+reservedInterfacesText = "interfaces reserved (validated subset, reported only; native serves all interfaces regardless)"
 
 reservedEngineLine :: String
-reservedEngineLine = "reserved-engine: engine.kind reserved (validated selector, reported catalog only; native always binds OpenSSL4)"
+reservedEngineLine = "reserved-engine: " ++ reservedEngineText
+
+reservedEngineText :: String
+reservedEngineText = "engine.kind reserved (validated selector, reported catalog only; native always binds OpenSSL4)"
 
 -- ---------------------------------------------------------------------------
 -- Scenario runner (owned instance, declarative, deterministic)

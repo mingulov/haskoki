@@ -16,8 +16,10 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Ctl (CtlExit (..), ctlHelp, runCtl)
+import Haskoki.Runtime.Config (defaultConfig, loadConfigFile)
 import Haskoki.Runtime.Control
-  ( Scenario (..)
+  ( Json (..)
+  , Scenario (..)
   , parseJson
   , validateScenario
   )
@@ -37,6 +39,11 @@ spec = testGroup "Haskoki-ctl"
   , testCase "scenario result names the simulator scope" caseScenarioScope
   , testCase "version prints complete cabal stdout" caseVersionExact
   , testCase "store inspect refuses query URIs" caseInspectQueryRefused
+  , testCase "doctor maps a NULL case to cause and fix" caseDoctorNull
+  , testCase "doctor maps a kept GENERAL_ERROR cause" caseDoctorGeneralError
+  , testCase "doctor renders unknown symptoms as unknown" caseDoctorUnknown
+  , testCase "config init emits a file that loads" caseConfigInit
+  , testCase "capabilities --json parses with the report keys" caseCapabilitiesJson
   ]
 
 fixture :: FilePath -> FilePath
@@ -222,6 +229,80 @@ caseInspectQueryRefused = do
   assertEqual "exact stderr"
     ("store-invalid: file: URI with query/fragment refused (bare paths only): " ++ q ++ "\n")
     (ceErr r)
+
+-- | The NULL leg: a null input pointer with a nonzero length is
+-- refused before any dereference, and the diagnosis names the code
+-- plus the repair.
+caseDoctorNull :: IO ()
+caseDoctorNull = do
+  r <- runCtl ["doctor", "null-input"]
+  assertEqual "doctor exits 0" 0 (ceCode r)
+  assertBool "names a cause" ("cause:" `isInfixOf` ceOut r)
+  assertBool "names a fix" ("fix:" `isInfixOf` ceOut r)
+  assertBool "names the served code" ("CKR_ARGUMENTS_BAD" `isInfixOf` ceOut r)
+
+-- | The GENERAL_ERROR leg: an unclassified driver failure keeps the
+-- general code deliberately, and the diagnosis names the code plus
+-- the trace row that carries the typed cause.
+caseDoctorGeneralError :: IO ()
+caseDoctorGeneralError = do
+  r <- runCtl ["doctor", "driver-failure"]
+  assertEqual "doctor exits 0" 0 (ceCode r)
+  assertBool "names a cause" ("cause:" `isInfixOf` ceOut r)
+  assertBool "names a fix" ("fix:" `isInfixOf` ceOut r)
+  assertBool "names the served code" ("CKR_GENERAL_ERROR" `isInfixOf` ceOut r)
+
+-- | A symptom outside the inventory renders as unknown (never an
+-- invented mapping) and names the known symptoms.
+caseDoctorUnknown :: IO ()
+caseDoctorUnknown = do
+  r <- runCtl ["doctor", "no-such-symptom"]
+  assertBool "doctor refuses" (ceCode r /= 0)
+  let combined = ceOut r ++ ceErr r
+  assertBool "renders as unknown" ("unknown symptom:" `isInfixOf` combined)
+  assertBool "names the inventory" ("null-input" `isInfixOf` combined)
+
+-- | @config init@ writes a starter file that loads back to the
+-- defaults through the real loader.
+caseConfigInit :: IO ()
+caseConfigInit = do
+  bracket (do tmp <- getTemporaryDirectory
+              u <- newUnique
+              let dir = tmp </> ("haskoki-configinit-" ++ show (hashUnique u))
+              createDirectory dir
+              pure dir) removeDirectoryRecursive $ \dir -> do
+    let outPath = dir </> "starter.toml"
+    r <- runCtl ["config", "init", "--output", outPath]
+    assertEqual "init exits 0" 0 (ceCode r)
+    eCfg <- loadConfigFile outPath
+    case eCfg of
+      Left err -> assertFailure ("starter file must load: " ++ show err)
+      Right cfg -> assertEqual "starter loads to the defaults" defaultConfig cfg
+
+-- | @capabilities --json@ renders the same fields as the text report
+-- as one JSON object (stable key order, byte-identical reruns).
+caseCapabilitiesJson :: IO ()
+caseCapabilitiesJson = do
+  r1 <- runCtl ["capabilities", "--config", fixture "real-crypto.toml", "--json"]
+  assertEqual "json exits 0" 0 (ceCode r1)
+  r2 <- runCtl ["capabilities", "--config", fixture "real-crypto.toml", "--json"]
+  assertEqual "reruns are byte-identical" (ceOut r1) (ceOut r2)
+  case parseJson (BC8.pack (ceOut r1)) of
+    Left err -> assertFailure ("--json must parse: " ++ err)
+    Right (JObj kvs) -> do
+      let keys = map fst kvs
+      mapM_ (\k -> assertBool ("key present: " ++ k) (k `elem` keys))
+        [ "profile", "engine", "native-engine", "template-bounds"
+        , "reserved-async", "reserved-limits", "reserved-profile"
+        , "reserved-interfaces", "reserved-engine", "interfaces"
+        , "active-catalog", "gap-set", "storage.allow_env_seams"
+        , "limit.slots", "sim.enabled", "tokens.count"
+        ]
+      case lookup "active-catalog" kvs of
+        Just (JArr names) ->
+          assertBool "catalog serves CKM_SHA256" (JStr "CKM_SHA256" `elem` names)
+        other -> assertFailure ("active-catalog must be an array, got: " ++ show other)
+    Right other -> assertFailure ("top level must be an object, got: " ++ show other)
 
 caseHelpHonest :: IO ()
 caseHelpHonest = do
