@@ -67,7 +67,7 @@ name: hpc
 # reported modules and every inventoried suite must own a .tix;
 # the result lands in the bundle as hpc/module-reconciliation.json.
 # Gaps are explicit there and in the step log - never a silent
-# pass, and (this lane gates nothing) never a lane failure.
+# pass; drops against the committed totals fail the lane.
 
 on:
   push:
