@@ -67,7 +67,7 @@ Rows follow `ordinal_3_2` order in `spec/function-contracts.json`. The pointer c
 | `C_Decrypt` | `forward` | `forward` | `forward` | `forward` | `tests/c/consumer_x942_derive.c:393` |
 | `C_DecryptUpdate` | `forward` | `forward` | `forward` | `forward` | `tests/c/consumer_roundtrip.c:3593` |
 | `C_DecryptFinal` | `forward` | `forward` | `forward` | `forward` | `tests/c/consumer_roundtrip.c:3605` |
-| `C_DigestInit` | `branch` | `branch` | `branch` | `branch` | `tests/c/consumer_errors.c:655` |
+| `C_DigestInit` | `branch` | `branch` | `branch` | `branch` | `tests/c/consumer_errors.c:657` |
 | `C_Digest` | `forward` | `forward` | `forward` | `forward` | `tests/c/consumer_context_auth.c:502` |
 | `C_DigestUpdate` | `forward` | `forward` | `forward` | `forward` | `tests/c/consumer_errors.c:318` |
 | `C_DigestKey` | `branch` | `branch` | `branch` | `branch` | `tests/c/consumer_errors.c:663` |
@@ -141,12 +141,12 @@ One row per parity gap the matrix files. Targets render live from the ledger; an
 
 | Gap row | Bucket | Decision | Standing target |
 | --- | --- | --- | --- |
-| `todo:proxy-direct-only-message-routed` | direct-only | defer-with-trigger | re-probe when upstream issue 23 closes; the entry leaves DIRECT_ONLY only through a passing re-probe plus a reviewed driver edit |
-| `todo:proxy-direct-only-async-routed` | direct-only | defer-with-trigger | re-probe when upstream issue 24 closes; the entry leaves DIRECT_ONLY only through a passing re-probe plus a reviewed driver edit |
-| `todo:proxy-direct-only-notifications-routed` | direct-only | defer-with-trigger | re-probe when upstream issue 25 closes; the entry leaves DIRECT_ONLY only through a passing re-probe plus a reviewed driver edit |
+| `todo:proxy-direct-only-message-routed` | direct-only | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the remainder persists there; the entry leaves DIRECT_ONLY only through a passing re-probe plus a revi… |
+| `todo:proxy-direct-only-async-routed` | direct-only | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the failure persists there; the entry leaves DIRECT_ONLY only through a passing re-probe plus a review… |
+| `todo:proxy-direct-only-notifications-routed` | direct-only | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the failure persists there; the entry leaves DIRECT_ONLY only through a passing re-probe plus a review… |
 | `todo:proxy-divergence-digest-key-stays-active` | divergence | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; file upstream if the shim-side refusal persists there |
 | `todo:proxy-divergence-hotp-params-refused` | divergence | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; file upstream if the unmapped shape persists there |
-| `todo:proxy-divergence-restart-stale-handle` | divergence | defer-with-trigger | re-probe when upstream per-client handle teardown lands or a stale-handle issue is filed and closed |
+| `todo:proxy-divergence-restart-stale-handle` | divergence | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the 0x150-vs-0x82 split persists there |
 | `todo:proxy-divergence-restart-memory-volatile` | divergence | permanent-non-goal | upstream issue 27 closed by design 2026-10-05 (backend objects outlive a client C_Finalize); the restart-leg topology branch is the standing disposition |
 | `todo:proxy-frozen-family-a-msg-init` | frozen-family | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; skips leave the frozen subset only through a reviewed re-freeze |
 | `todo:proxy-frozen-family-b-blowfish` | frozen-family | defer-with-trigger | re-probe at the next proxy re-pin past v0.3.1; skips leave the frozen subset only through a reviewed re-freeze |

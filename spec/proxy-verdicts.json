@@ -186,7 +186,7 @@
       "note": "proxy-owned digest-key divergence: after a refused C_DigestKey the backend digest stays active behind the proxy (OPERATION_ACTIVE) while direct terminates it",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:655"
+        "ref": "tests/c/consumer_errors.c:657"
       },
       "verdict": "branch"
     },
