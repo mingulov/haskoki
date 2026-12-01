@@ -392,13 +392,31 @@ def histogram(hits, group=1):
 
 
 def ckr_histogram(paths, exclude_ok=True):
-    """[(code, count)] over CKR_ mentions in the given files."""
-    hits = mine(r"\b(%s)\b" % CODE_RE, paths, strip=False)
-    if exclude_ok:
-        hits = [hit for hit in hits if hit[3].group(1) != "CKR_OK"]
-    total_ok = sum(1 for _ in
-                   mine(r"\b(CKR_OK)\b", paths, strip=False))
-    return histogram(hits), sum(count for _, count in histogram(hits)), total_ok
+    """[(code, count)] over CKR_ mentions in the given files.
+
+    True-occurrence units: every literal on every line counts,
+    including a second code after the first match and the non-OK
+    code on an OK-first line.
+    """
+    compiled = re.compile(r"\b(%s)\b" % CODE_RE)
+    counts = {}
+    total_ok = 0
+    for path in paths:
+        try:
+            text = path.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in text.splitlines():
+            for match in compiled.finditer(line):
+                code = match.group(1)
+                if code == "CKR_OK":
+                    total_ok += 1
+                    if not exclude_ok:
+                        counts[code] = counts.get(code, 0) + 1
+                else:
+                    counts[code] = counts.get(code, 0) + 1
+    ranked = sorted(counts.items())
+    return ranked, sum(counts.values()), total_ok
 
 
 REFUSAL_RE = re.compile(
@@ -1238,6 +1256,14 @@ def self_test():
         hist, total, oks = ckr_histogram([recipe])
         expect("hist-ok", hist == [("CKR_MECHANISM_INVALID", 1)] and
                total == 1 and oks == 1)
+        multi = Path(tmp) / "MultiSpec.hs"
+        multi.write_text(
+            "want = if valid then CKR_OK else CKR_ARGUMENTS_BAD\n"
+            "-- CKR_MECHANISM_PARAM_INVALID, not CKR_ARGUMENTS_BAD.\n")
+        hist, total, oks = ckr_histogram([multi])
+        expect("hist-multi", hist == [("CKR_ARGUMENTS_BAD", 2),
+                                      ("CKR_MECHANISM_PARAM_INVALID", 1)]
+               and total == 3 and oks == 1)
 
     if bad:
         print("generate-ckr-matrix self-test: FAIL (%s)"
