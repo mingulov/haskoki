@@ -1,0 +1,16 @@
+{
+  "schema": "haskoki-hpc-totals/1",
+  "method": "Lane's own commands from .github/workflows/hpc.yml, run locally in haskoki-dev:ghc-9.10.3 (CABAL_DIR=/tmp/cabal-070 warm store): `cabal build all --enable-tests --enable-coverage`, then `cabal test --enable-coverage all` (all 5 suites passed), then `hpc sum --union` over the 8 suite .tix files and one `hpc report --include=<unit>:` per library. Counts below are the 'expressions used' and 'alternatives used' (used/total) rows of hpc/total-haskoki-core.txt and hpc/total-haskoki.txt. Re-collect with the same commands; bump deliberately when coverage rises.",
+  "produced_at": "2026-12-01",
+  "produced_from": "05ba857b6a4eb3e72a5b1ca2adda2774e2bc49ff",
+  "libraries": {
+    "haskoki-core": {
+      "expressions": {"used": 40618, "total": 47411},
+      "alternatives": {"used": 4339, "total": 5545}
+    },
+    "haskoki": {
+      "expressions": {"used": 57635, "total": 71469},
+      "alternatives": {"used": 5790, "total": 8350}
+    }
+  }
+}
