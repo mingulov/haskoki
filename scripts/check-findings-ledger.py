@@ -139,6 +139,23 @@ TODO_IDS = [
     "todo:ctr-multipart-exact-exhaustion",
     # Phase 2 auth-wrap landing: GCM auth-wrap mechanism gap (5 frozen xfails)
     "todo:auth-wrap-gcm-mechanism",
+    # Phase 2 proxy matrix: parity-gap rows (DIRECT_ONLY, divergences,
+    # frozen-subset families, forwarding coverage)
+    "todo:proxy-direct-only-message-routed",
+    "todo:proxy-direct-only-async-routed",
+    "todo:proxy-direct-only-notifications-routed",
+    "todo:proxy-divergence-digest-key-stays-active",
+    "todo:proxy-divergence-hotp-params-refused",
+    "todo:proxy-divergence-restart-stale-handle",
+    "todo:proxy-divergence-restart-memory-volatile",
+    "todo:proxy-frozen-family-a-msg-init",
+    "todo:proxy-frozen-family-b-blowfish",
+    "todo:proxy-frozen-family-c-tls12",
+    "todo:proxy-frozen-family-d-wtls",
+    "todo:proxy-frozen-family-e-boundary",
+    "todo:proxy-frozen-family-f-collection",
+    "todo:proxy-direct-only-stub-forwarding-unprobed",
+    "todo:proxy-legacy-parallel-forwarding-unprobed",
 ]
 
 
