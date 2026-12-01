@@ -274,6 +274,8 @@ library haskoki-internal
     Haskoki.Engine.Synthetic.PureOps
     Haskoki.Engine.Synthetic.Codecs
     Haskoki.Ctl
+    Haskoki.Ctl.Doctor
+    Haskoki.Ctl.Init
     Haskoki.Ctl.Store
     Haskoki.FFI.Async
     Haskoki.FFI.Decode
