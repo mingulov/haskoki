@@ -219,13 +219,13 @@ tree, not carried-over figures.
 38 recipe specs; 38 match the rule; 31 cite codes; 7 are
 predicate-only (refusal keywords, no `CKR_` literal).
 
-`tests/model/OperationSpec.hs` denial cites: 128 non-OK literal
+`tests/model/OperationSpec.hs` denial cites: 132 non-OK literal
 occurrences (`CKR_OK` cites: 122, shown for scale, never counted
 as negatives).
 
 | Code | Occurrences |
 | --- | --- |
-| `CKR_ARGUMENTS_BAD` | 27 |
+| `CKR_ARGUMENTS_BAD` | 30 |
 | `CKR_BUFFER_TOO_SMALL` | 9 |
 | `CKR_DATA_LEN_RANGE` | 8 |
 | `CKR_ENCRYPTED_DATA_INVALID` | 2 |
@@ -235,7 +235,7 @@ as negatives).
 | `CKR_KEY_HANDLE_INVALID` | 7 |
 | `CKR_MECHANISM_INVALID` | 5 |
 | `CKR_MECHANISM_PARAM_INVALID` | 23 |
-| `CKR_OBJECT_HANDLE_INVALID` | 1 |
+| `CKR_OBJECT_HANDLE_INVALID` | 2 |
 | `CKR_OPERATION_ACTIVE` | 13 |
 | `CKR_OPERATION_NOT_INITIALIZED` | 7 |
 | `CKR_SIGNATURE_INVALID` | 4 |
