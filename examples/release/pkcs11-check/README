@@ -9,10 +9,15 @@ sources `profiles.conf` and copies `backend-memory.toml` into each run.
 | Profile | Selection | Current result, direct and proxied |
 | --- | --- | --- |
 | smoke | Offline interface, slot, digest, and profile cases | 791 collected cases; zero findings; exit 0 |
-| full | All offline cases | 11466 collected cases (`report.json` `total` both full lanes); 24 documented findings in each mode (0.3.1 re-freeze with the DES-parity provider fix); exit 1 |
+| full | All offline cases | 11467 collected cases (`report.json` `total` both full lanes); 24 documented findings in each mode (0.3.1 re-freeze with the DES-parity provider fix); exit 1 |
 
 Collected cases include skips and expected failures. They are not counts
-of passing tests. The checker is pinned to 0.3.1 and the proxy to v0.3.1.
+of passing tests. The checker is pinned to 0.3.2 and the proxy to v0.3.1.
+The 11467 full total is the `summary.total` measured at checker `3d75c264`
+(0.3.2) in [the fast-lane
+baseline](../../../spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json);
+the full marker is the fast-lane marker verbatim (`profiles.conf`), so the
+same offline selection carries the same total.
 `scripts/test-demo-image.sh` checks the exact finding sets; current counters
 and measured counters are in [demo results](../../../docs/release-results.md).
 
