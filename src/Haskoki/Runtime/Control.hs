@@ -76,7 +76,13 @@ import Haskoki.FFI.Exports (returnCodeToRV)
 import Haskoki.Outcome (ModelFault (..))
 import Haskoki.Registry.Generated (generatedIdByName)
 import Haskoki.Runtime.Async (AsyncTable, advanceTicks)
-import Haskoki.Runtime.Config (Config (..), ControlCfg (..), SimCfg (..))
+import Haskoki.Runtime.Config
+  ( Config (..)
+  , ControlCfg (..)
+  , SimCfg (..)
+  , isCkrCodeName
+  , simCkrFunctions
+  )
 import Haskoki.Runtime.Events
   ( InsertOutcome (..)
   , RemoveOutcome (..)
@@ -720,7 +726,7 @@ knownVerbs =
   [ "initialize", "fixture.load", "session.open", "session.login"
   , "sign.init", "sign", "async.complete", "token.remove"
   , "slot-event.wait", "finalize"
-  , "token.insert", "async.delay", "fault.window"
+  , "token.insert", "async.delay", "fault.window", "ckr.override"
   ]
 
 -- | Validate a scenario object: bounded step count, known verbs,
@@ -848,6 +854,11 @@ validateScenario (JObj kvs) = do
         JStr s -> Left ("unsupported " ++ k ++ " '" ++ s
           ++ "' (supported: " ++ intercalate ", " alts ++ ") for action '" ++ act ++ "'")
         _ -> typeErr "a string"
+      Just ArgCkrCode -> case v of
+        JStr s | isCkrCodeName s -> Right ()
+        JStr s -> Left ("scenario argument '" ++ k ++ "' for action '" ++ act
+          ++ "' must be a CKR code name, got '" ++ s ++ "'")
+        _ -> typeErr "a string"
       where
         typeErr want = Left ("scenario argument '" ++ k ++ "' for action '"
           ++ act ++ "' must be " ++ want)
@@ -925,6 +936,7 @@ data ArgType
   | ArgBase64
   | ArgMechanism
   | ArgLiteral ![String]
+  | ArgCkrCode
   deriving (Eq, Show)
 
 -- | Per-action execution schema: every admitted key is validated and
@@ -953,6 +965,8 @@ argSpec "async.delay" =
   [("session", ArgNonEmptyString), ("polls", ArgIntRange 0 1000000)]
 argSpec "fault.window" =
   [("start", ArgIntRange 0 1000000), ("ticks", ArgIntRange 0 1000000)]
+argSpec "ckr.override" =
+  [("function", ArgLiteral simCkrFunctions), ("code", ArgCkrCode)]
 argSpec _ = []
 
 -- | Arguments without a runner default: absence would fail during
@@ -967,6 +981,7 @@ requiredArgs "async.complete" = ["function"]
 requiredArgs "token.insert" = ["slot"]
 requiredArgs "async.delay" = ["polls"]
 requiredArgs "fault.window" = ["start", "ticks"]
+requiredArgs "ckr.override" = ["function", "code"]
 requiredArgs _ = []
 
 -- | Strict base64 decoded length: empty decodes to 0; otherwise the

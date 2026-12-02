@@ -478,8 +478,8 @@ at generation time; a dead pointer fails the generator by name.
 | `initDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:174`, `src/Haskoki/Runtime/Lifecycle.hs:175` | 4 |
 | `finalizeDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:204`, `src/Haskoki/Runtime/Lifecycle.hs:205` | 4 |
 | `waitCode` | `src/Haskoki/Runtime/Events.hs:145`, `src/Haskoki/Runtime/Events.hs:146`, `src/Haskoki/Runtime/Events.hs:147`, `src/Haskoki/Runtime/Events.hs:148` | 5 |
-| `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:387`, `src/Haskoki/Runtime/Control.hs:388` | 4 |
-| `outcomeRV` | `src/Haskoki/Runtime/Control.hs:416`, `src/Haskoki/Runtime/Control.hs:417`, `src/Haskoki/Runtime/Control.hs:418` | 4 |
+| `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:393`, `src/Haskoki/Runtime/Control.hs:394` | 4 |
+| `outcomeRV` | `src/Haskoki/Runtime/Control.hs:422`, `src/Haskoki/Runtime/Control.hs:423`, `src/Haskoki/Runtime/Control.hs:424` | 4 |
 | `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3135`, `ffi/Haskoki/FFI/Standard.hs:3136`, `ffi/Haskoki/FFI/Standard.hs:3137`, `ffi/Haskoki/FFI/Standard.hs:3138`, `ffi/Haskoki/FFI/Standard.hs:3139` | 21 |
 | `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:77`, `core/Haskoki/ReturnCode/Generated.hs:78` | 73 |
 | `rvOf` | `ffi/Haskoki/FFI/Async.hs:387`, `ffi/Haskoki/FFI/Async.hs:388`, `ffi/Haskoki/FFI/Exports.hs:156`, `ffi/Haskoki/FFI/Exports.hs:157`, `ffi/Haskoki/FFI/Instance.hs:88`, `ffi/Haskoki/FFI/Instance.hs:89` | 88 |

@@ -12,7 +12,7 @@ The file is read strictly as bytes and decoded explicitly as UTF-8
 regardless of the process locale; undecodable bytes answer
 `CfgInvalid`, never an exception.
 
-## Accepted settings (49 keys)
+## Accepted settings (50 keys)
 
 `E` = ENFORCED, `R` = REFUSED (non-default/misleading values),
 `D` = CONFIG-NOT-POLICY (reserved, disclosed).
@@ -64,6 +64,7 @@ regardless of the process locale; undecodable bytes answer
 | `sim.token_script` | E | runs in the private local scenario owner at scenario start | `SimBridgeSpec` script-ran | insert/remove slot list, slots 0..0xFFFFFFFF (scenario; runner seating script) |
 | `sim.fault_window_start` | E | seeds the fault window | `SimBridgeSpec` fault windows | seeds the runner fault window (scenario only) |
 | `sim.fault_window_ticks` | E | fault window length | `SimBridgeSpec` fault windows | sizes the runner fault window 0..1000000 (scenario only) |
+| `sim.ckr_overrides` | E | seeds the per-function CKR override map | `SimCkrSpec` seed applies + disabled-identical | FUNCTION:CODE list over the 8 traced C functions, consulted only while sim.enabled holds (scenario only; verb entries win, see the trigger matrix doc) |
 | `tokens.labels` | E | catalog seating + served labels; labels must be ASCII (a non-ASCII label refuses the whole config at load with `CfgInvalid`) | `MultiTokenSpec` labels + `ConfigSpec` catalog validation | ASCII label list, at most 16, headed haskoki-demo (native; catalog seating) |
 | `tokens.so_pins` | E | per-slot SO auth; on SQLite it seeds a new token only, and the stored credential row wins after; PINs must be ASCII (a non-ASCII PIN refuses the whole config at load with `CfgInvalid`) | `MultiTokenSpec` SO per-slot | per-slot ASCII SO PIN, 4..32 bytes (native; login auth) |
 | `tokens.user_pins` | E | per-slot user auth; on SQLite it seeds a new token only, and the stored credential row wins after; PINs must be ASCII (a non-ASCII PIN refuses the whole config at load with `CfgInvalid`) | `MultiTokenSpec` per-slot PINs | per-slot ASCII user PIN, 4..32 bytes (native; login auth) |

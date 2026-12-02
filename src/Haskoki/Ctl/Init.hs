@@ -101,6 +101,7 @@ starterConfigFor cfg = unlines $
   , "token_script = " ++ tomlArr [op ++ " " ++ show slot | (op, slot) <- scTokenScript sim]
   , "fault_window_start = " ++ show (scFaultWindowStart sim)
   , "fault_window_ticks = " ++ show (scFaultWindowTicks sim)
+  , "ckr_overrides = " ++ tomlArr [fn ++ ":" ++ code | (fn, code) <- scCkrOverrides sim]
   ] ++ tokensSection
   where
     storage = cfgStorage cfg

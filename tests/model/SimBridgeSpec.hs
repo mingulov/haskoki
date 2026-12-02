@@ -219,7 +219,7 @@ caseAdvanceCompletes = do
 -- | Start one job under the given schedule, advance, read ticks left.
 boostLeft :: [(String, Int)] -> Bool -> MechanismId -> Int -> Integer -> IO (Maybe Int)
 boostLeft sched enabled mech ticks adv = do
-  (st, table, _) <- mkBridge (defaultConfig { cfgSim = SimCfg enabled sched [] 0 0 })
+  (st, table, _) <- mkBridge (defaultConfig { cfgSim = SimCfg enabled sched [] 0 0 [] })
   let sid = SessionId 1
   enableAsyncSession table sid
   eJid <- startFixtureJob table (bridgeRequest sid mech ticks)
@@ -1302,15 +1302,16 @@ caseUnknownVerbGated = do
     ]
   mapM_ (\v -> assertBool ("exempt verb stays ungated: " ++ v)
     (not (isLifecycleGated v)))
-    ["initialize", "finalize", "token.insert", "async.delay", "fault.window"]
+    ["initialize", "finalize", "token.insert", "async.delay", "fault.window", "ckr.override"]
 
--- | The exempt list holds exactly the five ungated verbs:
+-- | The exempt list holds exactly the six ungated verbs (the five
+-- long-known ones plus the sim-gated @ckr.override@ test control):
 -- widening it would silently ungate a verb, so the contents are
 -- pinned.
 caseLifecycleExemptPinned :: IO ()
 caseLifecycleExemptPinned =
   assertEqual "exempt verbs"
-    ["initialize", "finalize", "token.insert", "async.delay", "fault.window"]
+    ["initialize", "finalize", "token.insert", "async.delay", "fault.window", "ckr.override"]
     lifecycleExempt
 
 -- | Every gated verb refuses with CKR_CRYPTOKI_NOT_INITIALIZED
