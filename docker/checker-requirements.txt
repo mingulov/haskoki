@@ -11,7 +11,12 @@
 # and fails closed on any float or hash mismatch — --only-binary
 # additionally refuses sdist-only resolution, whose isolated-build
 # deps (--require-hashes does not cover them) would otherwise run
-# unbound. Qualified checker: 0.3.1.
+# unbound. Qualified checker: 0.3.2.
+# 2026-12-02: the checker entry alone moved 0.3.1 -> 0.3.2 (hashes
+# below are the published PyPI wheel + sdist artifacts); every
+# transitive pin is byte-identical because 0.3.2's runtime
+# dependency set equals 0.3.1's (compared from both wheels'
+# METADATA), so no re-resolve was needed.
 annotated-doc==0.0.5 \
     --hash=sha256:117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101 \
     --hash=sha256:c7e58ce09192557605d8bbd92836d7e1d520ac9580096042c0bfd197efacf1bb
@@ -283,9 +288,9 @@ mdurl==0.1.2 \
 packaging==26.3 \
     --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
-pkcs11-check==0.3.1 \
-    --hash=sha256:16e1037ab5e8ccae481e93babc9ca49c5d85e3078d08d0ef42fee253c9629a86 \
-    --hash=sha256:bafe9a36b115165e17feae73e0753e60d60843f1a50758179c9658b7c32f9bb4
+pkcs11-check==0.3.2 \
+    --hash=sha256:1f3703ed3a2f4eccf4928a6851e0f0c1200eec6228d8c6a6dcfead0b2cb3af41 \
+    --hash=sha256:554728a8cfb0bf31da24c73da01945f3a8070df5f3d41a7fe4ecd5042f981b24
 pluggy==1.6.0 \
     --hash=sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3 \
     --hash=sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746
