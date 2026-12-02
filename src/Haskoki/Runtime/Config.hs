@@ -37,6 +37,9 @@ module Haskoki.Runtime.Config
   , reportLimits
   , reportSim
   , reportTokens
+  , simCkrVerbs
+  , simCkrFunctions
+  , isCkrCodeName
   , ConfigCell
   , newConfigCell
   , cellResolve
@@ -176,7 +179,47 @@ data SimCfg = SimCfg
   , scTokenScript :: ![(String, Int)]
   , scFaultWindowStart :: !Int
   , scFaultWindowTicks :: !Int
+  , scCkrOverrides :: ![(String, String)]
   } deriving (Eq, Show)
+
+-- | Runner verbs whose @StepReturn@ codes a sim CKR override may
+-- rewrite, with the traced C function each override entry names.
+-- The single table behind the config entries, the @ckr.override@
+-- verb validation, and the runner's traced-call names: an override
+-- on @C_Sign@ covers both verbs that trace it (@sign@ and
+-- @async.complete@). Sim test controls (@token.insert@,
+-- @async.delay@, @fault.window@, @ckr.override@) trace no C
+-- function and are never overridable.
+simCkrVerbs :: [(String, String)]
+simCkrVerbs =
+  [ ("initialize", "C_Initialize")
+  , ("fixture.load", "C_InitToken")
+  , ("session.open", "C_OpenSession")
+  , ("session.login", "C_Login")
+  , ("sign.init", "C_SignInit")
+  , ("sign", "C_Sign")
+  , ("async.complete", "C_Sign")
+  , ("token.remove", "C_WaitForSlotEvent")
+  , ("slot-event.wait", "C_WaitForSlotEvent")
+  , ("finalize", "C_Finalize")
+  ]
+
+-- | The C functions an override entry may name (each once).
+simCkrFunctions :: [String]
+simCkrFunctions = nub (map snd simCkrVerbs)
+
+-- | Whether a string is shaped like a CKR code name: the same
+-- @CKR_[A-Z0-9_]+@ rule @scripts/generate-return-codes.py@
+-- enforces on the served spec names. Shape only: the override
+-- replays the string at the result boundary, so a well-formed but
+-- unserved name stays the operator's visible choice, asserted by
+-- the scenario's own expectation.
+isCkrCodeName :: String -> Bool
+isCkrCodeName ('C' : 'K' : 'R' : '_' : rest) =
+  not (null rest) && all codeChar rest
+  where
+    codeChar c = c == '_' || isDigit c || ('A' <= c && c <= 'Z')
+isCkrCodeName _ = False
 
 -- | @[tokens]@ section: the declarative multi-token
 -- catalog. Parallel string arrays (@labels@, @so_pins@,
@@ -294,7 +337,7 @@ defaultConfig = Config
   , cfgControl = ControlCfg True 1048576 65536 False
   , cfgFixtures = FixturesCfg "minimal-demo" "new-store-only"
   , cfgLimits = Limits 16 1024 100000 67108864 67108864 268435456 4096 8 1024 1024
-  , cfgSim = SimCfg False [] [] 0 0
+  , cfgSim = SimCfg False [] [] 0 0 []
   , cfgTokens = TokensCfg []
   , cfgTokenIds = Nothing
   }
@@ -371,6 +414,7 @@ configKeyCatalog =
   , (("sim", "token_script"), Enforced)
   , (("sim", "fault_window_start"), Enforced)
   , (("sim", "fault_window_ticks"), Enforced)
+  , (("sim", "ckr_overrides"), Enforced)
   , (("tokens", "labels"), Enforced)
   , (("tokens", "so_pins"), Enforced)
   , (("tokens", "user_pins"), Enforced)
@@ -715,6 +759,8 @@ build kvs = do
   if fwStart < 0 || fwStart > 1000000 || fwTicks < 0 || fwTicks > 1000000
     then Left (CfgInvalid "sim.fault_window_start/ticks must lie in 0..1000000")
     else pure ()
+  ckrRaw <- getStrArr kvs ("sim", "ckr_overrides") []
+  ckrOverrides <- mapM parseCkrOverrideEntry ckrRaw
   tokLabels <- getStrArr kvs ("tokens", "labels") []
   tokSo <- getStrArr kvs ("tokens", "so_pins") []
   tokUser <- getStrArr kvs ("tokens", "user_pins") []
@@ -733,7 +779,7 @@ build kvs = do
     , cfgControl = ControlCfg ctlOn maxReq respBudget testOn
     , cfgFixtures = FixturesCfg fixSet fixApply
     , cfgLimits = lims
-    , cfgSim = SimCfg simOn delaySched tokenScript fwStart fwTicks
+    , cfgSim = SimCfg simOn delaySched tokenScript fwStart fwTicks ckrOverrides
     , cfgTokens = TokensCfg tokEntries
     , cfgTokenIds = tokIds
     }
@@ -772,6 +818,20 @@ parseScriptEntry entry = case words entry of
             else bad
       | otherwise = bad
     bad = Left (CfgInvalid ("sim.token_script slot out of range: " ++ entry))
+
+-- | Parse one @FUNCTION:CODE@ CKR-override entry: the function must
+-- be one of 'simCkrFunctions', the code must be shaped like a CKR
+-- name ('isCkrCodeName'). A repeat entry for one function does not
+-- refuse here; the seed map keeps the last file entry (the
+-- delay-schedule precedence).
+parseCkrOverrideEntry :: String -> Either ConfigError (String, String)
+parseCkrOverrideEntry entry = case break (== ':') entry of
+  (fn, ':' : code)
+    | fn `elem` simCkrFunctions, isCkrCodeName code -> Right (fn, code)
+    | otherwise -> bad
+  _ -> bad
+  where
+    bad = Left (CfgInvalid ("bad sim.ckr_overrides entry (want FUNCTION:CODE): " ++ entry))
 
 -- | Validate the @[tokens]@ parallel arrays into @(label, soPin,
 -- userPin)@ triples (slot = index). An absent section (none of the
@@ -947,6 +1007,7 @@ reportSim cfg =
   , ("token_script", intercalate "," [op ++ " " ++ show s | (op, s) <- scTokenScript sim])
   , ("fault_window_start", show (scFaultWindowStart sim))
   , ("fault_window_ticks", show (scFaultWindowTicks sim))
+  , ("ckr_overrides", intercalate "," [fn ++ ":" ++ code | (fn, code) <- scCkrOverrides sim])
   ]
   where sim = cfgSim cfg
 

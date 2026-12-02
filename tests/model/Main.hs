@@ -82,6 +82,7 @@ import qualified SecretsSpec
 import qualified SessionCancelSpec
 import qualified SessionSpec
 import qualified SimBridgeSpec
+import qualified SimCkrSpec
 import qualified SimStressSpec
 import qualified SlotInsertSpec
 import qualified SlotPhaseSpec
@@ -164,6 +165,7 @@ tests = testGroup "haskoki model + lifecycle"
   , KeyImportSpec.spec
   , KeyManagementSpec.spec
   , SimBridgeSpec.spec
+  , SimCkrSpec.spec
   , SimStressSpec.spec
   , SlotInsertSpec.spec
   , SlotPhaseSpec.spec

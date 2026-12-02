@@ -300,6 +300,7 @@ library haskoki-internal
     Haskoki.Runtime.Async.Table
     Haskoki.Runtime.Config
     Haskoki.Runtime.Control
+    Haskoki.Runtime.SimCkr
     Haskoki.Runtime.Detached
     Haskoki.Runtime.Detached.Context
     Haskoki.Runtime.Detached.Saveability
@@ -771,6 +772,7 @@ test-suite haskoki-model-tests
     RegistrySpec
     RoutingSpec
     SimBridgeSpec
+    SimCkrSpec
     SimStressSpec
     SlotInsertSpec
     SlotPhaseSpec

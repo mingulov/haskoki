@@ -63,6 +63,7 @@ import Haskoki.Ctl.Init (initCommand)
 import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
+import Haskoki.Runtime.SimCkr
 import Haskoki.Runtime.Storage (StoreError (..))
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, resolveStoreSpellingTracked, unlockOwned, withOwnedStoreFileKeep)
 import Haskoki.Runtime.Control
@@ -428,8 +429,10 @@ data LogicalSession = LogicalSession
 -- tracks the slot-0 removal the @token.remove@ verb seats: while
 -- removed, opens and repeat removals refuse, and only
 -- @token.insert@ of slot 0 or @fixture.load@ seats the token again
--- (initialize leaves the flag alone: the registry keeps its
--- presence across re-initialize too).
+-- presence across re-initialize too). 'rnCkrSeed' is the
+-- config-seeded override map, 'rnCkrLive' the verb-armed map
+-- (@ckr.override@ writes it test-gated; initialize clears it).
+-- Both default to empty, which behaves exactly un-overridden.
 data Runner = Runner
   { rnTracer :: !Tracer
   , rnSessions :: !(Map String LogicalSession)
@@ -440,6 +443,8 @@ data Runner = Runner
   , rnFault :: !(Maybe (Int, Int))
   , rnOrder :: ![String]
   , rnSlotZeroRemoved :: !Bool
+  , rnCkrSeed :: !(Map String String)
+  , rnCkrLive :: !(Map String String)
   }
 
 -- | Run a scenario file against an owned instance.
@@ -514,6 +519,7 @@ execScenario cfg sc steps = do
   tr <- newTracer (max 8 (tcQueueLimit (cfgTrace cfg))) (\_ -> pure (Right ())) False
   applyTokenScript reg (simScript cfg)
   let rn0 = Runner tr Map.empty 1 False False Nothing (seedFault cfg) [] False
+        (seedCkrOverrides cfg) Map.empty
   eOut <- go rn0 reg tr (zip [0 :: Int ..] steps) []
   case eOut of
     Left err -> pure (CtlExit 1 "" ("scenario-failed: " ++ err ++ "\n"))
@@ -543,28 +549,6 @@ execScenario cfg sc steps = do
     detailSuffix "" = ""
     detailSuffix d = " " ++ d
 
--- | The effective token script (empty unless sim is enabled).
-simScript :: Config -> [(String, Int)]
-simScript cfg
-  | scEnabled (cfgSim cfg) = scTokenScript (cfgSim cfg)
-  | otherwise = []
-
--- | The seeded fault window (only when sim is enabled).
-seedFault :: Config -> Maybe (Int, Int)
-seedFault cfg
-  | scEnabled sim = Just (scFaultWindowStart sim, scFaultWindowTicks sim)
-  | otherwise = Nothing
-  where sim = cfgSim cfg
-
--- | Run the token script in file order (config validation admits
--- only @insert N@ \/ @remove N@; anything else is a no-op).
-applyTokenScript :: TokenRegistry -> [(String, Int)] -> IO ()
-applyTokenScript reg script = mapM_ one script
-  where
-    one ("insert", s) = insertToken reg (SlotId s) >> pure ()
-    one ("remove", s) = removeToken reg (SlotId s) >> pure ()
-    one _ = pure ()
-
 -- | Whether a step index falls in the live fault window.
 inFault :: Runner -> Int -> Bool
 inFault rn i = case rnFault rn of
@@ -588,7 +572,7 @@ lifecycleRefusal rn
 lifecycleExempt :: [String]
 lifecycleExempt =
   [ "initialize", "finalize"
-  , "token.insert", "async.delay", "fault.window"
+  , "token.insert", "async.delay", "fault.window", "ckr.override"
   ]
 
 -- | Whether a verb refuses with 'lifecycleRefusal' when the
@@ -601,17 +585,11 @@ isLifecycleGated act = act `notElem` lifecycleExempt
 -- verb reports the call it would have run. Unknown verbs cannot
 -- arrive (validated), so the fallback names the verb itself.
 -- Names are the scenario runner's traced calls, not an exact PKCS#11 mapping.
+-- The mapping is the single override-vocabulary table: every gated
+-- verb resolves exactly as before (initialize\/finalize never reach
+-- this path, both being lifecycle-exempt).
 refusalFunction :: String -> String
-refusalFunction verb = case verb of
-  "fixture.load" -> "C_InitToken"
-  "session.open" -> "C_OpenSession"
-  "session.login" -> "C_Login"
-  "sign.init" -> "C_SignInit"
-  "sign" -> "C_Sign"
-  "async.complete" -> "C_Sign"
-  "token.remove" -> "C_WaitForSlotEvent"
-  "slot-event.wait" -> "C_WaitForSlotEvent"
-  _ -> verb
+refusalFunction verb = fromMaybe verb (lookup verb simCkrVerbs)
 
 -- | Fixture credentials (test-only, from the design section 6 fixture set).
 fixtureUserPin, fixtureSoPin :: String
@@ -650,7 +628,26 @@ signCapable mech = case generatedIdByName (T.pack mech) of
 -- in-window step reports @CKR_DEVICE_ERROR@ instead of running,
 -- without consuming any pending poll.
 execStep :: Config -> TokenRegistry -> Tracer -> Runner -> Int -> RunStep -> IO (Either String (Runner, StepResult, String))
-execStep cfg reg tr rn i st
+execStep cfg reg tr rn i st = do
+  eRes <- execStepInner cfg reg tr rn i st
+  case eRes of
+    Left err -> pure (Left err)
+    -- The override boundary: the served StepReturn is rewritten
+    -- after the served trace line is emitted, so the trace keeps
+    -- the served code while the reported result carries the
+    -- override. Empty maps and closed gates answer Nothing and
+    -- the result passes through untouched.
+    Right (rn', res, detail) -> pure (Right (rn', applyCkr cfg rn' st res, detail))
+  where
+    applyCkr c r s res@(StepReturn _) = case functionOfVerb (rsAction s) of
+      Just fn -> case lookupCkrOverride c (rnCkrLive r) (rnCkrSeed r) fn of
+        Just code -> StepReturn code
+        Nothing -> res
+      Nothing -> res
+    applyCkr _ _ _ ev = ev
+
+execStepInner :: Config -> TokenRegistry -> Tracer -> Runner -> Int -> RunStep -> IO (Either String (Runner, StepResult, String))
+execStepInner cfg reg tr rn i st
   | isLifecycleGated (rsAction st) = case lifecycleRefusal rn of
       Just refusal -> do
         emit tr (refusalFunction (rsAction st))
@@ -673,7 +670,8 @@ execVerb cfg reg tr rn i st = case rsAction st of
         let rn' = rn { rnInitialized = True, rnFinalized = False
                      , rnSessions = Map.empty, rnNextSession = 1
                      , rnLogin = Nothing
-                     , rnOrder = [], rnFault = seedFault cfg }
+                     , rnOrder = [], rnFault = seedFault cfg
+                     , rnCkrSeed = seedCkrOverrides cfg, rnCkrLive = Map.empty }
         pure (Right (rn', StepReturn "CKR_OK", ""))
   "fixture.load" -> do
     _ <- insertToken reg (SlotId 0)
@@ -853,7 +851,7 @@ execVerb cfg reg tr rn i st = case rsAction st of
       pure (Right (rn { rnFinalized = True }, StepReturn "CKR_OK", ""))
   -- Sim verbs: test-gated like scenario.load (the gate refuses
   -- without mutation when the instance is not test-enabled).
-  "token.insert" -> withSimGate $ do
+  "token.insert" -> withSimGate cfg $ do
     case lookup "slot" (rsArgs st) of
       Just (JNum n)
         | n >= 0 && n <= 0xFFFFFFFF -> do
@@ -864,7 +862,7 @@ execVerb cfg reg tr rn i st = case rsAction st of
             let rn' = if n == 0 then rn { rnSlotZeroRemoved = False } else rn
             pure (Right (rn', StepReturn "CKR_OK", ""))
       _ -> pure (Left "token.insert needs an integer 'slot' in 0..2^32-1")
-  "async.delay" -> withSimGate $ do
+  "async.delay" -> withSimGate cfg $ do
     case sessionOf rn st of
       Left err -> pure (Left err)
       Right (name, ls) -> case lookup "polls" (rsArgs st) of
@@ -874,22 +872,22 @@ execVerb cfg reg tr rn i st = case rsAction st of
               let ls' = ls { lsPendingLeft = lsPendingLeft ls + fromInteger p }
               pure (Right (rn { rnSessions = Map.insert name ls' (rnSessions rn) }, StepReturn "CKR_OK", ""))
         _ -> pure (Left "async.delay needs integer 'polls' in 0..1000000")
-  "fault.window" -> withSimGate $ do
+  "fault.window" -> withSimGate cfg $ do
     case (lookup "start" (rsArgs st), lookup "ticks" (rsArgs st)) of
       (Just (JNum s), Just (JNum t))
         | s >= 0 && t >= 0 && s <= 1000000 && t <= 1000000 -> do
             emit tr "C_Sign" 0 "fault-window"
             pure (Right (rn { rnFault = Just (fromInteger s, fromInteger t) }, StepReturn "CKR_OK", ""))
       _ -> pure (Left "fault.window needs integer 'start'/'ticks' in 0..1000000")
+  "ckr.override" -> withSimGate cfg $ do
+    case (lookup "function" (rsArgs st), lookup "code" (rsArgs st)) of
+      (Just (JStr fn), Just (JStr code))
+        | fn `elem` simCkrFunctions, isCkrCodeName code -> do
+            emit tr "C_Sign" 0 "ckr-override"
+            let live' = Map.insert fn code (rnCkrLive rn)
+            pure (Right (rn { rnCkrLive = live' }, StepReturn "CKR_OK", "function=" ++ fn))
+      _ -> pure (Left "ckr.override needs a traced 'function' and a CKR 'code'")
   other -> pure (Left ("unknown action (rejected, never executed): " ++ other))
-  where
-    -- | Refuse sim verbs without mutation unless test-enabled (the
-    -- scenario.load gating discipline). These verbs also skip the
-    -- lifecycle gate: they are test controls that run on any
-    -- instance state.
-    withSimGate action
-      | ccTestEnabled (cfgControl cfg) = action
-      | otherwise = pure (Left "test_instance_required (sim verbs need a test-enabled instance)")
 
 -- | Session reference of a step (default save slot "s1").
 sessionOf :: Runner -> RunStep -> Either String (String, LogicalSession)

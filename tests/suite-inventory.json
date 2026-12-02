@@ -337,6 +337,7 @@
         "RegistrySpec",
         "RoutingSpec",
         "SimBridgeSpec",
+        "SimCkrSpec",
         "SimStressSpec",
         "SlotInsertSpec",
         "SlotPhaseSpec",
@@ -629,6 +630,9 @@
         ],
         "SimBridgeSpec": [
           "Sim bridge"
+        ],
+        "SimCkrSpec": [
+          "Sim CKR overrides"
         ],
         "SimStressSpec": [
           "Sim stress"
