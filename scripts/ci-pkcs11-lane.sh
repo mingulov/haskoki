@@ -32,7 +32,10 @@
 #                         Unset (ad-hoc runs): no envelope is written and
 #                         the baseline gate will refuse the results.
 #   HASKOKI_CONFIG        backend config (default: scripts/ci-backend.toml)
-#   PKCS11_CHECK_DATA_DIR vector data root (kat lane requires content)
+#   PKCS11_CHECK_DATA_DIR vector data root (kat lane requires content;
+#                         fast/fuzz default to an explicit empty dir
+#                         when unset, so ambient vector data cannot
+#                         change a no-data run)
 #   PKCS11_CHECK_PIN      user PIN (default 1234, the demo token PIN)
 #   PKCS11_CHECK_SO_PIN   SO PIN (default 5678, the demo token PIN)
 #   PKCS11_CHECK_EXTRA_ARGS extra `test` args (word-split)
@@ -121,6 +124,17 @@ elif [ "$LANE" = "fuzz" ]; then
 else
   MARKER='not (wycheproof or acvp or cctv or stress or fuzz or slow)'
 fi
+if [ "$LANE" != "kat" ] && [ -z "${PKCS11_CHECK_DATA_DIR:-}" ]; then
+  # Hermetic no-data default: with the var unset the checker
+  # discovers ambient vector data (its default data dir), which
+  # changes fast/fuzz outcomes (extra collected tests). Point it at
+  # an explicit empty dir instead. Callers that set the var (CI
+  # included) take the untouched path below and are unaffected.
+  EMPTY_DATA_DIR=$(mktemp -d "${TMPDIR:-/tmp}/p11-no-data.XXXXXX") \
+    || fail "cannot create empty data dir for $LANE lane"
+  export PKCS11_CHECK_DATA_DIR="$EMPTY_DATA_DIR"
+  echo "data dir: unset -> $EMPTY_DATA_DIR (explicit empty)"
+fi
 echo "marker: $MARKER"
 
 RC=0
@@ -128,7 +142,7 @@ RC=0
 # directly, so a failed run cannot stamp or re-read a stale report.
 STAGE="$OUT.stage.$$"
 rm -f "$STAGE"
-trap 'rm -f "$STAGE"' EXIT
+trap 'rm -f "$STAGE"; [ -n "${EMPTY_DATA_DIR:-}" ] && rm -rf "$EMPTY_DATA_DIR"' EXIT
 # Word-split extra args are the interface.
 # shellcheck disable=SC2086
 run_p11 test --module "$SO" --slot 0 --isolation auto --timeout 180 \

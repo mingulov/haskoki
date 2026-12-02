@@ -357,6 +357,10 @@ if [ "$PHASE" = all ] || [ "$PHASE" = full ]; then
 # own marker - downstream ECB KAT init refuses, DES2 cipher rows
 # unserved). Full-direct findings equal the fast-lane failed set
 # exactly (same 24 ids, verified by re-run).
+# 0.3.2 demo re-pin (2026-12-02): checker 0.3.1 -> 0.3.2 (3d75c26;
+# v0.3.2 tag 1744dff3 peels to that commit). The exact-24 findings
+# and the 65-line compare core below hold unchanged: the 0.3.2
+# fast-lane failed set equals this expected 24 id-for-id.
 run_check direct full 1
 RUN_DIR=$(latest_run "check-direct-full")
 cat > "$OUT/exp-full-direct.txt" <<'EOF'
@@ -825,7 +829,7 @@ crates no longer float here: the checker venv installs
 pinned and re-verified per build: the bundle recipe gates (static
 libcrypto, provider origin, system-only host deps, GLIBC_2.43 floor),
 the proxy canonical pair for the default ref (byte-identical assertion
-in the proxy stage), pkcs11-check == 0.3.1 (venv + version assertion),
+in the proxy stage), pkcs11-check == 0.3.2 (venv + version assertion),
 and every entrypoint verdict asserted byte-exact on its stable core by
 this driver. Four proxy-lane timing-flaky test ids carry historical
 bounds (R5 report section 4; a fifth id is transcript-stable) but

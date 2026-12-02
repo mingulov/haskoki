@@ -39,7 +39,7 @@ Rules (P-01 baseline: six rules + input contracts):
      files or a reason swapped between targets cannot hide.
   6. Smoke and doctor are enforced elsewhere and documented here, not
      re-verified: smoke stays 0 findings via the demo-image contracts
-     shard (hash-locked v0.3.1 wheel, same version as the fast lane);
+     shard (hash-locked v0.3.2 wheel, same version as the fast lane);
      doctor exit 0 is lane-enforced (the lane exits before results
      exist when doctor fails).
 
