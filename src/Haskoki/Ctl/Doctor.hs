@@ -2,10 +2,12 @@
 
 The inventory covers the two legs the release notes call opaque:
 null-pointer handling (the 'Haskoki.FFI.Decode' discipline: null
-input with length refuses, null output is a size query) and the
-kept-general-error causes ('keptCause': the three typed failures
-the edge keeps general deliberately). A symptom outside the
-inventory renders as unknown, never an invented mapping.
+input with length refuses, null output is a size query where the
+output is optional and a refusal where the entry mandates the
+pointer) and the kept-general-error causes ('keptCause': the
+three typed failures the edge keeps general deliberately). A
+symptom outside the inventory renders as unknown, never an
+invented mapping.
 -}
 module Haskoki.Ctl.Doctor
   ( diagnose
@@ -41,10 +43,13 @@ diagnose symptom = case symptom of
     )
   "null-output" -> Just
     ( "a null output pointer decodes to a size-query intent (IntentNull) \
-      \whatever the length word reads; the call reports the required \
-      \length instead of writing"
-    , "not an error: read the required length back, allocate, and recall \
-      \(two-call pattern)"
+      \where the output is optional, whatever the length word reads; the \
+      \call reports the required length instead of writing. Where the \
+      \entry mandates the pointer, null refuses instead: C_GetObjectSize \
+      \with a null pulSize answers CKR_ARGUMENTS_BAD"
+    , "for optional outputs this is not an error: read the required \
+      \length back, allocate, and recall (two-call pattern). For \
+      \mandatory outputs, pass a live pointer"
     )
   "driver-failure" -> Just
     ( "an unclassified driver failure (CryptoFailed); the edge keeps \
@@ -54,11 +59,15 @@ diagnose symptom = case symptom of
       \repair the driver leg it names"
     )
   "invalid-state" -> Just
-    ( "an operation used outside its valid state reached the driver \
-      \(CryptoInvalidState); the edge keeps CKR_GENERAL_ERROR deliberately \
-      \and the typed failure reaches the trace sink as the kept cause"
-    , "check the operation lifecycle (initialize before use, one active \
-      \operation per session); the trace row names the function"
+    ( "a backend answered invalid-state (CryptoInvalidState); the edge \
+      \keeps CKR_GENERAL_ERROR deliberately and the typed reason reaches \
+      \the trace sink as the kept cause. Both backends produce exactly \
+      \two reasons: a closed backend (post-close stateful work) and a \
+      \nested key reference (a key-registry entry holding a reference \
+      \instead of material)"
+    , "read the trace row's kept cause (function plus typed reason): a \
+      \closed backend needs a fresh open; a nested key reference names \
+      \the key-registry entry to re-examine"
     )
   "native-failure" -> Just
     ( "a native failure the adapters could not classify (CryptoNative); \

@@ -1356,7 +1356,11 @@ caseInitTokenLockedSoGrantRecovers = do
 -- SO login: the worn seed (one SO attempt banked) answers
 -- @CKR_PIN_INCORRECT@ with a delta bumping the SO counter to
 -- two, while objects and every other auth half survive
--- byte-identical.
+-- byte-identical. The closing whole-model assertion pins that
+-- the published model equals the seed moved ONLY at slot-0's SO
+-- attempt counter (built by a raw record update, never through
+-- the publisher under test, so a sibling-touching publisher
+-- regression fails).
 caseInitTokenRefusalStrikes :: IO ()
 caseInitTokenRefusalStrikes = do
   m0 <- seedInitTokenModel
@@ -1378,6 +1382,8 @@ caseInitTokenRefusalStrikes = do
             (lookupObject m0 (ObjectId 1)) (lookupObject m1 (ObjectId 1))
           assertEqual "sibling object survives"
             (lookupObject m0 (ObjectId 2)) (lookupObject m1 (ObjectId 2))
+          assertEqual "whole model moves only at slot-0 auth"
+            (m0 { mTokenAuth = Map.insert (SlotId 0) struck (mTokenAuth m0) }) m1
     other -> fail ("expected Reject, got: " ++ show other)
 
 -- | The third consecutive SO strike locks the role: two banked

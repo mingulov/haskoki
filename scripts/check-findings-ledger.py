@@ -156,6 +156,7 @@ TODO_IDS = [
     "todo:proxy-frozen-family-f-collection",
     "todo:proxy-direct-only-stub-forwarding-unprobed",
     "todo:proxy-legacy-parallel-forwarding-unprobed",
+    "todo:proxy-shim-local-discovery-reverify",
     # Phase 2 ctl trio: ctl-chain missing-leg rows (Transition,
     # Storage/SQLite, Ctl/args, Runner/verbs, Backend)
     "todo:ctl-chain-transition-message-init-decoded-leg",

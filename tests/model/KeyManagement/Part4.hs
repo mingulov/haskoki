@@ -8,6 +8,7 @@ module KeyManagement.Part4
   , caseWrapMismatch
   , caseWrapKeyTypeGate
   , caseAuthWrapMismatch
+  , caseAuthWrapIvMismatch
   , caseInitFromObject
   , caseAttrsLand
   ) where
@@ -16,7 +17,7 @@ import Data.Bits (complement)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
-import Test.Tasty.HUnit (assertEqual, assertFailure)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -351,6 +352,56 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
         other -> assertFailure ("wrong-key unwrap must reject, got: " ++ show other)
     other -> assertFailure ("unwrap must plan: " ++ show other)
   assertEqual "zero objects published" before (Map.size (mObjects m3))
+
+-- | A different valid-length IV fails closed: the tag binds the
+-- IV, so the unwrap refuses with @CKR_ENCRYPTED_DATA_INVALID@,
+-- an empty delta, and zero published objects. Runs over the real
+-- backend, where CBC decrypts blockwise: a tag that skipped the
+-- IV would verify and mint garbled key material (the synthetic
+-- stream construction garbles the padding too, masking the bug).
+caseAuthWrapIvMismatch :: IO ()
+caseAuthWrapIvMismatch = withRealEnv $ \env -> do
+  m0 <- seedModel >>= loginUser
+  st <- getSession m0
+  let answer = answerReal env
+  (m1, wrapH) <- plantKey m0 st
+    [ (AttrClass, ValULong ckoSecretKey)
+    , (AttrKeyType, ValULong ckkAes)
+    , (AttrToken, ValBool False)
+    , (AttrWrap, ValBool True)
+    , (AttrUnwrap, ValBool True)
+    ] spKey
+  (m2, targetH) <- plantKey m1 st
+    [ (AttrClass, ValULong ckoSecretKey)
+    , (AttrKeyType, ValULong ckkAes)
+    , (AttrToken, ValBool False)
+    , (AttrExtractable, ValBool True)
+    ] spP1
+  let aad = "real-aad"
+      iv2 = BS.map complement spIv
+  assertEqual "IV is valid-length" 16 (BS.length iv2)
+  assertBool "IV differs" (iv2 /= spIv)
+  blob <- case planAuthWrapKey m2 st aesCbcMech spIv wrapH targetH aad (IntentBuffer 64) of
+    KeyEffect pw fx -> do
+      res <- answer m2 fx
+      case finishWork m2 st pw res of
+        Immediate c -> case pcOutputs c of
+          [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
+          o -> assertFailure ("one blob: " ++ show o) >> undefined
+        other -> assertFailure ("wrap must commit: " ++ show other) >> undefined
+    other -> assertFailure ("wrap must plan: " ++ show other) >> undefined
+  let before = Map.size (mObjects m2)
+      tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
+  case planAuthUnwrapKey defaultRules m2 st aesCbcMech iv2 wrapH blob aad tmpl of
+    KeyEffect pw fx -> do
+      res <- answer m2 fx
+      case finishWork m2 st pw res of
+        Reject r -> do
+          assertEqual "wrong-IV code" CKR_ENCRYPTED_DATA_INVALID (rejCode r)
+          assertEqual "zero objects" (StateDelta []) (rejDelta r)
+        other -> assertFailure ("wrong-IV unwrap must reject, got: " ++ show other)
+    other -> assertFailure ("unwrap must plan: " ++ show other)
+  assertEqual "zero objects published" before (Map.size (mObjects m2))
 
 caseInitFromObject :: IO ()
 caseInitFromObject = withSynth $ \answer -> do

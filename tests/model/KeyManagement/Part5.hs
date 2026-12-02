@@ -2497,18 +2497,23 @@ caseRealAuthWrap = withRealEnv $ \env -> do
         other -> assertFailure ("wrap must commit: " ++ show other) >> undefined
     other -> assertFailure ("wrap must plan: " ++ show other) >> undefined
   assertEqual "blob length" 64 (BS.length blob)
-  -- The tag is the KAT'd HMAC over aad||ct under the derived tag key.
+  -- The tag is the KAT'd HMAC over the unambiguous tag input
+  -- (ivLen:u32be iv aadLen:u32be aad ct) under the derived tag
+  -- key; the expected input is built literally here, never
+  -- through the driver's encoder.
   mkRes <- macSign env (MacHMAC D_SHA256 Nothing) (KeyBytes spKey)
     "HASKOKI-AUTHWRAP-MAC-V1"
   macKey <- case mkRes of
     EngineOk k -> pure k
     EngineFail err -> assertFailure ("tag key failed: " ++ show err) >> undefined
   let (ct, tag) = BS.splitAt 32 blob
-  tagRes <- macSign env (MacHMAC D_SHA256 Nothing) (KeyBytes macKey) (aad <> ct)
+      macInput = BS.pack [0, 0, 0, 16] <> spIv
+        <> BS.pack [0, 0, 0, fromIntegral (BS.length aad)] <> aad <> ct
+  tagRes <- macSign env (MacHMAC D_SHA256 Nothing) (KeyBytes macKey) macInput
   tag2 <- case tagRes of
     EngineOk t -> pure t
     EngineFail err -> assertFailure ("tag recompute failed: " ++ show err) >> undefined
-  assertEqual "tag binds aad and ct" tag tag2
+  assertEqual "tag binds iv, aad and ct" tag tag2
   let tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
   case planAuthUnwrapKey defaultRules m2 st aesCbcMech spIv wrapH blob aad tmpl of
     KeyEffect pw fx -> do

@@ -4683,6 +4683,21 @@
    "checker_pin": "n/a (not a checker case)"
   },
   {
+   "id": "todo:proxy-shim-local-discovery-reverify",
+   "kind": "todo",
+   "dimension": "todo",
+   "source": "proxy matrix: discovery entries (C_GetFunctionList, C_GetInterfaceList, C_GetInterface) served shim-local at the pinned proxy commit",
+   "input": "shim-local discovery verdicts bound to PROXY_COMMIT ed803d463eb886cc42dff47afe5c03b162b37286",
+   "expected": "shim-local service re-verified against the new pin's shim source before the matrix regenerates",
+   "observed": "at ed803d46 the three discovery entries serve from shim-owned tables with a best-effort backend probe (crates/shim/src/lib.rs:41, :68, :129); the matrix carries shim-local verdicts with upstream pointers and per-layout evidence",
+   "owner": "proxy",
+   "decision": "defer-with-trigger",
+   "target": "re-verify at the next proxy re-pin past v0.3.1: re-check the discovery entries in the new pin's shim source and re-mine; the matrix generator refuses a re-pin until the upstream evidence matches PROXY_COMMIT",
+   "test": "scripts/generate-proxy-matrix.py::PROXY_COMMIT binding",
+   "receipt": "docs/proxy-forwarding-matrix.md::shim-local census row",
+   "checker_pin": "n/a (not a checker case)"
+  },
+  {
    "id": "todo:ctl-chain-transition-message-init-decoded-leg",
    "kind": "todo",
    "dimension": "todo",
@@ -4749,10 +4764,10 @@
    "source": "ctl-chain audit: backend signing surface (see docs/classical-route-gaps.md CLASSICAL-2, EDDSA-3)",
    "input": "multipart sign over the native backend",
    "expected": "a streaming sign leg (init/update/final) at the backend boundary",
-   "observed": "the Backend class exposes one-shot sign over a complete input only; multipart sign has no backend leg",
+   "observed": "the Backend class exposes one-shot sign over a complete input only, with no streaming leg; multipart sign is served via planner buffering (updates buffer, the final plans one FxSign)",
    "owner": "provider",
    "decision": "defer-with-trigger",
-   "target": "revisit when multipart sign is scheduled; until then one-shot sign only",
+   "target": "revisit when a streaming backend sign leg is scheduled; until then one-shot backend sign plus planner buffering",
    "test": "tests/engine/OpenSSLSpec.hs",
    "receipt": "src/Haskoki/Engine/Backend.hs::sign (one-shot over a complete input)",
    "checker_pin": "n/a (not a checker case)"

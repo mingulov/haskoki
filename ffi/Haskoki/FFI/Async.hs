@@ -172,6 +172,7 @@ import Foreign.StablePtr
   , newStablePtr
   )
 import Foreign.Storable (peek, poke, peekByteOff)
+import System.IO (hFlush, hPutStrLn, stderr)
 
 import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..))
@@ -197,7 +198,7 @@ import Haskoki.Request
   , OutputRegion (..)
   , Request (..)
   )
-import Haskoki.Runtime.Catalog (asyncHomeEntry)
+import Haskoki.Runtime.Catalog (asyncHomeEntry, isDemoCredential, renderDemoPinWarning)
 import Haskoki.Runtime.Async
   ( AsyncTable
   , AsyncWork (..)
@@ -1951,8 +1952,10 @@ pollThrough c jfunc jid = case acDetach c of
 -- | Open a process-level store: a NULL or empty path opens a memory
 -- world; otherwise the SQLite file at the path (single-writer
 -- ownership, released by close). A fresh store seats the home token
--- (id 1, slot 0, generation 0); a non-empty store without the home
--- token is refused. Any failure reports NULL.
+-- (id 1, slot 0, generation 0) and warns on stderr (the seed
+-- carries example PINs; see 'ensureHomeToken' for the profile
+-- boundary); a non-empty store without the home token is refused.
+-- Any failure reports NULL.
 haskokiAsyncStoreOpen :: CString -> IO (StablePtr StoreBox)
 haskokiAsyncStoreOpen = haskokiAsyncStoreOpenWith asyncAcquisition
 
@@ -2037,6 +2040,18 @@ openStoreByPath cPath
 -- | The async seed entry point: ensure the home token and open
 -- detach state over the store. 'Nothing' refuses (the caller
 -- closes the store).
+--
+-- Profile boundary: this path is path-only — no 'Config' flows
+-- through the store-box open, and the profile resolves later,
+-- per context, in 'haskokiAsyncOpenOnWith', after the seed
+-- commit is durable — and the seed PINs are the fixed
+-- 'asyncHomeEntry' values, not catalog-derived. The restricted
+-- profile's hard gate therefore cannot apply here: its remedy
+-- (private catalog PINs) names an input this API does not take,
+-- so a refusal would permanently bar fresh standalone stores
+-- with no actionable fix. The seed warns on stderr instead
+-- (token serials only, never PIN bytes), like the default
+-- profile on the config-bearing paths.
 ensureHomeToken :: Store -> IO (Maybe DetachCtx)
 ensureHomeToken store = do
   eToks <- storeLoadTokens store
@@ -2045,6 +2060,13 @@ ensureHomeToken store = do
     Right toks
       | any ((== storeHomeToken) . trId . fst) toks -> openDc
       | null toks -> do
+          -- Warn before the commit (a failed commit leaves a
+          -- spurious line in the log, never a silent seed).
+          if isDemoCredential homeCredential
+            then do
+              hPutStrLn stderr (renderDemoPinWarning [storeHomeToken])
+              hFlush stderr
+            else pure ()
           res <- storeCommit store
             emptyDelta { sdPutTokens = [homeToken], sdPutCredentials = [homeCredential] }
           case res of

@@ -664,15 +664,23 @@ or key byte (`caseCheckNoPins`, `caseMigrateCliNoPins`,
 
 Persisting the catalog's example PINs onto a durable store warns:
 the serving open writes a `demo-pins:` line to stderr when it
-seeds example-PIN credentials, and `store migrate` carries the
-same line on stdout when it freezes them; both name token
-serials only, never PIN bytes (`caseSeedDemoPinsWarns`,
-`caseMigrateDemoPinsWarns` in `tests/storage/StoreCtlSpec.hs`).
+seeds example-PIN credentials, `store migrate` carries the
+same line on stdout when it freezes them, and the standalone
+async store-box open writes it on stderr when it seeds the home
+token; all three name token serials only, never PIN bytes
+(`caseSeedDemoPinsWarns`, `caseMigrateDemoPinsWarns` in
+`tests/storage/StoreCtlSpec.hs`, `caseBoxSeedDemoPinsWarns` in
+`tests/model/FfiAsync/Standalone.hs`).
 A default refusal would contradict the maximal default, so the
 hard gate is opt-in under `profile = "restricted"`: the
 restricted profile refuses the seed at open, the freeze in
 migrate, and the plan in check, all as `store-demo-pins-refused`
 (`caseRestrictedSeedRefuses`, `caseRestrictedFreezeRefuses`).
+The gate covers the config-bearing paths only: the standalone
+store-box open is path-only (no `Config` reaches the seed, and
+the seed PINs are fixed values, not catalog-derived), so it
+warns under every profile instead of refusing under restricted
+(`haskokiAsyncStoreOpen` in `ffi/Haskoki/FFI/Async.hs`).
 It is the one selectable profile value; full profile
 enforcement is a later milestone.
 

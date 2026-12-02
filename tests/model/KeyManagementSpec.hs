@@ -124,6 +124,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Wrap key/parameter mismatches fail closed" caseWrapMismatch
   , testCase "Wrap/unwrap with a non-AES key is a key-type refusal" caseWrapKeyTypeGate
   , testCase "Auth-unwrap AAD/tag mismatches fail closed" caseAuthWrapMismatch
+  , testCase "Auth-unwrap IV mismatch fails closed" caseAuthWrapIvMismatch
   , testCase "Init reads usage from the key object" caseInitFromObject
   , testCase "Usage attributes land on unwrap/derive children" caseAttrsLand
   , testCase "Real EC keypair generates and signs" caseRealEcKeygen

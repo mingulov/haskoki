@@ -52,9 +52,9 @@ LAYOUT_PINS = {"2.40": 68, "3.0": 92, "3.1": 92, "3.2": 104}
 ABSENT_PIN = 60
 CELL_TOTAL = 416
 
-VERDICT_VALUES = ("forward", "drop", "branch", "unknown")
-POINTER_KINDS = ("driver", "consumer", "reprobe")
-ENTRY_KEYS = ("verdict", "pointer", "ledger", "note")
+VERDICT_VALUES = ("forward", "drop", "branch", "shim-local", "unknown")
+POINTER_KINDS = ("driver", "consumer", "reprobe", "upstream")
+ENTRY_KEYS = ("verdict", "pointer", "ledger", "note", "covers", "unknown_cells")
 SCOPES = ("production", "consumer-area")
 
 ROUTED_SCEN = ["tests/c/message_routed.c", "tests/c/async_routed.c",
@@ -154,11 +154,45 @@ def scen_files():
     return found
 
 
-def resolve_pointer(kind, ref, scen, root=REPO):
+def load_proxy_commit(text):
+    """The parity driver's PROXY_COMMIT pin (full SHA); loud on drift."""
+    found = re.findall(r'^PROXY_COMMIT="([0-9a-f]{40})"\s*$', text, re.M)
+    if len(found) != 1:
+        raise MatrixError("driver pins %d PROXY_COMMIT SHAs, want 1"
+                          % len(found))
+    return found[0]
+
+
+def resolve_upstream_pointer(ref, commit):
+    """Validate a path:line@commit upstream ref against the driver's pin.
+
+    The proxy source is external (never vendored), so the commit
+    binding IS the integrity anchor: the ref must name the pinned
+    commit exactly, else a re-pin silently reuses stale evidence.
+    Returns the path:line half for rendering.
+    """
+    path, sep, anchor = ref.partition("@")
+    if not sep or anchor != commit:
+        raise MatrixError("upstream pointer %r is not bound to PROXY_COMMIT"
+                          % ref)
+    sub, csep, lineno = path.rpartition(":")
+    if not csep or not lineno.isdigit() or int(lineno) < 1 \
+            or not sub or ".." in sub.split("/"):
+        raise MatrixError("upstream pointer %r is not path:line@commit"
+                          % ref)
+    return "%s:%s" % (sub, lineno)
+
+
+def resolve_pointer(kind, ref, scen, root=REPO, commit=None):
     """The pointed line's stripped text; loud on any unresolvable ref."""
     if kind not in POINTER_KINDS:
         raise MatrixError("pointer kind %r not one of %s"
                           % (kind, "/".join(POINTER_KINDS)))
+    if kind == "upstream":
+        if commit is None:
+            raise MatrixError("upstream pointer %r needs the driver commit"
+                              % ref)
+        return resolve_upstream_pointer(ref, commit)
     path, sep, lineno = ref.rpartition(":")
     if not sep or not lineno.isdigit():
         raise MatrixError("pointer ref %r is not path:line" % ref)
@@ -185,14 +219,20 @@ def resolve_pointer(kind, ref, scen, root=REPO):
     return lines[number - 1].strip()
 
 
-def validate_verdicts(contracts, verdicts, ledger_ids, scen, root=REPO):
+def validate_verdicts(contracts, verdicts, ledger_ids, scen, root=REPO,
+                      commit=None):
     """Cross-check verdicts against contracts, pointers, and ledger rows.
 
     Fail-loud rules: exact function-set match; every non-unknown
     verdict carries a resolving pointer; every unknown carries a
-    resolving ledger-row pointer and no source pointer.
+    resolving ledger-row pointer and no source pointer. Shim-local
+    verdicts attach their evidence per layout ('covers' plus
+    ledger-backed 'unknown_cells', exactly the ABI-present
+    layouts): no blind per-layout copy — a present layout with
+    neither renders nothing and fails here.
     """
     names = [name for name, _, _ in contracts]
+    present = {name: layouts for name, layouts, _ in contracts}
     missing = [name for name in names if name not in verdicts]
     extra = [name for name in verdicts if name not in set(names)]
     if missing:
@@ -215,6 +255,35 @@ def validate_verdicts(contracts, verdicts, ledger_ids, scen, root=REPO):
         note = entry.get("note")
         if not isinstance(note, str) or not note.strip():
             raise MatrixError("verdict %s carries no note" % name)
+        if verdict == "shim-local":
+            covers = entry.get("covers", [])
+            unresolved = entry.get("unknown_cells", {})
+            if not isinstance(covers, list) or any(
+                    lay not in LAYOUTS for lay in covers) \
+                    or len(set(covers)) != len(covers):
+                raise MatrixError("shim-local %s has bad covers %r"
+                                  % (name, covers))
+            if not isinstance(unresolved, dict) or any(
+                    lay not in LAYOUTS for lay in unresolved):
+                raise MatrixError("shim-local %s has bad unknown_cells %r"
+                                  % (name, unresolved))
+            for lay, row in unresolved.items():
+                if row not in ledger_ids:
+                    raise MatrixError("shim-local %s layout %s points at "
+                                      "missing row %s" % (name, lay, row))
+            if set(covers) & set(unresolved):
+                raise MatrixError("shim-local %s double-claims %s"
+                                  % (name, sorted(set(covers)
+                                                 & set(unresolved))))
+            if set(covers) | set(unresolved) != set(present[name]):
+                raise MatrixError("shim-local %s covers %s, want exactly "
+                                  "the present layouts %s"
+                                  % (name, sorted(set(covers)
+                                                 | set(unresolved)),
+                                     present[name]))
+        elif "covers" in entry or "unknown_cells" in entry:
+            raise MatrixError("only shim-local verdicts carry per-layout "
+                              "evidence (%s)" % name)
         if verdict == "unknown":
             if "pointer" in entry:
                 raise MatrixError("unknown %s must not carry a pointer" % name)
@@ -234,7 +303,8 @@ def validate_verdicts(contracts, verdicts, ledger_ids, scen, root=REPO):
                 raise MatrixError("verdict %s carries no pointer" % name)
             if sorted(pointer.keys()) != ["kind", "ref"]:
                 raise MatrixError("verdict %s pointer needs kind+ref" % name)
-            resolve_pointer(pointer["kind"], pointer["ref"], scen, root)
+            resolve_pointer(pointer["kind"], pointer["ref"], scen, root,
+                            commit)
 
 
 def parse_frozen_subset(text):
@@ -317,7 +387,10 @@ def collect():
     by_id = {row.get("id"): row for row in rows}
     scen = scen_files()
     data["scen"] = scen
-    validate_verdicts(contracts, verdicts, set(by_id), scen)
+    commit = load_proxy_commit(DRIVER.read_text())
+    data["commit"] = commit
+    validate_verdicts(contracts, verdicts, set(by_id), scen,
+                      root=REPO, commit=commit)
     gaps = []
     for row_id, bucket in GAP_ROWS:
         row = by_id.get(row_id)
@@ -341,13 +414,24 @@ def collect():
     data["fams"] = fams
     data["ftotal"] = ftotal
     data["evidence"] = load_evidence(EVIDENCE.read_text())
+    if data["evidence"]["provenance"]["commit"] != commit:
+        raise MatrixError("evidence mines %s, driver pins PROXY_COMMIT %s: "
+                          "re-mine at the new pin before regenerating"
+                          % (data["evidence"]["provenance"]["commit"],
+                             commit))
     census = {value: {"functions": 0, "cells": 0}
               for value in VERDICT_VALUES}
     absent = 0
     for name, layouts, _ in contracts:
-        verdict = verdicts[name]["verdict"]
+        entry = verdicts[name]
+        verdict = entry["verdict"]
         census[verdict]["functions"] += 1
-        census[verdict]["cells"] += len(layouts)
+        unresolved = set(entry.get("unknown_cells", {}))
+        for lay in layouts:
+            if lay in unresolved:
+                census["unknown"]["cells"] += 1
+            else:
+                census[verdict]["cells"] += 1
         absent += 4 - len(layouts)
     if absent != ABSENT_PIN:
         raise MatrixError("ABI-ABSENT cells number %d, want %d"
@@ -390,18 +474,26 @@ def render(data):
         " without an ABI entry reads `ABI-ABSENT` (60, derived from each"
         " contract's `layouts`, exempt from the gap rule). An `unknown`"
         " cell always names its ledger gap row; a bare unknown fails"
-        " the generator.")
+        " the generator. A `shim-local` row attaches its evidence per"
+        " layout instead of copying one verdict blindly: covered"
+        " layouts carry the verdict, and a present layout the evidence"
+        " does not establish reads `unknown` with its own ledger row.")
     add("")
     add("Verdict meanings: `forward` (parity legs show the call crossing"
         " the proxy with the backend result surfacing), `drop` (the call"
         " has no proxied leg under a DIRECT_ONLY entry), `branch` (a gated"
-        " leg asserts topology-specific results for the call), `unknown`"
-        " (no verdict evidence; the cell names its ledger gap row).")
+        " leg asserts topology-specific results for the call),"
+        " `shim-local` (the shim serves the call from its own tables;"
+        " any backend contact is a best-effort probe, never a forward),"
+        " `unknown` (no verdict evidence; the cell names its ledger gap"
+        " row).")
     add("")
     add("Every verdict names one source pointer: `driver` (a"
         " `scripts/test-proxy-parity.sh` line), `consumer` (a"
-        " parity-scenario assert in `tests/c/`), or `reprobe` (a"
-        " `docs/proxy-exclusions.md` record line). Consumer pointers"
+        " parity-scenario assert in `tests/c/`), `reprobe` (a"
+        " `docs/proxy-exclusions.md` record line), or `upstream` (a"
+        " `path:line@commit` in the pinned proxy source, commit-bound"
+        " to the driver's PROXY_COMMIT). Consumer pointers"
         " outside the parity scenario set fail the check, so loader,"
         " layout, USDT, and demo consumers neither source nor weaken"
         " a verdict.")
@@ -415,7 +507,7 @@ def render(data):
     add("")
     add("| Value | Functions | Cells |")
     add("| --- | --- | --- |")
-    for value in ("forward", "drop", "branch"):
+    for value in ("forward", "drop", "branch", "shim-local"):
         slot = census[value]
         add("| `%s` | %d | %d |" % (value, slot["functions"], slot["cells"]))
     add("| `ABI-ABSENT` | — | %d |" % census["absent"]["cells"])
@@ -423,10 +515,14 @@ def render(data):
     add("| `unknown` | %d | %d |" % (slot["functions"], slot["cells"]))
     add("| all cells | 104 | %d |" % CELL_TOTAL)
     add("")
-    add("Equation: %d + %d + %d + %d + %d = %d."
+    add("Functions count entry verdicts; cells count rendered cell values"
+        " (a shim-local row's ledger-backed layouts count `unknown`).")
+    add("")
+    add("Equation: %d + %d + %d + %d + %d + %d = %d."
         % (census["forward"]["cells"], census["drop"]["cells"],
-           census["branch"]["cells"], census["absent"]["cells"],
-           census["unknown"]["cells"], CELL_TOTAL))
+           census["branch"]["cells"], census["shim-local"]["cells"],
+           census["absent"]["cells"], census["unknown"]["cells"],
+           CELL_TOTAL))
     add("")
     add("## Forwarding table (104 x 4)")
     add("")
@@ -439,14 +535,23 @@ def render(data):
     for name, layouts, _ in contracts:
         entry = verdicts[name]
         verdict = entry["verdict"]
+        unresolved = entry.get("unknown_cells", {})
         row = []
         for lay in LAYOUTS:
-            row.append("`%s`" % verdict if lay in layouts
-                       else "`ABI-ABSENT`")
+            if lay not in layouts:
+                row.append("`ABI-ABSENT`")
+            elif lay in unresolved:
+                row.append("`unknown`")
+            else:
+                row.append("`%s`" % verdict)
         if verdict == "unknown":
             pointer = "ledger:`%s`" % entry["ledger"]
         else:
             pointer = "`%s`" % entry["pointer"]["ref"]
+            if unresolved:
+                pointer += " " + " ".join(
+                    "ledger:`%s`" % unresolved[lay]
+                    for lay in LAYOUTS if lay in unresolved)
         add("| `%s` | %s | %s |" % (name, " | ".join(row), pointer))
     add("")
     add("## Gap register (%d)" % len(data["gaps"]))
@@ -493,6 +598,11 @@ def render(data):
         % (prov["repo"], prov["commit"], prov["tag"],
            ", ".join("`%s`" % area
                      for area in prov.get("excluded_consumer_areas", []))))
+    add("")
+    add("The mine's commit and every `upstream` pointer's commit must"
+        " equal the parity driver's PROXY_COMMIT (`%s`); a re-pin"
+        " without a re-mine fails `--check` until the evidence is"
+        " re-established at the new pin." % data["commit"])
     add("")
     add("Mine command (run at the pinned commit):")
     add("")
@@ -609,6 +719,14 @@ def self_test():
     raises("evidence-open-drift", load_evidence, ev_text(
         lambda d: d.update(open_todos=2)))
 
+    pin = "b" * 40
+    accepts("commit-ok", load_proxy_commit,
+            "# c\nPROXY_COMMIT=\"%s\"\n" % pin)
+    raises("commit-zero", load_proxy_commit, "# no pin here\n")
+    raises("commit-two", load_proxy_commit,
+           "PROXY_COMMIT=\"%s\"\nPROXY_COMMIT=\"%s\"\n" % (pin, pin))
+    raises("commit-short", load_proxy_commit, "PROXY_COMMIT=\"abc123\"\n")
+
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -644,6 +762,21 @@ def self_test():
                "scripts/test-proxy-parity.sh:99", scen, root)
         raises("ptr-blank", resolve_pointer, "driver",
                "scripts/test-proxy-parity.sh:3", scen, root)
+        upref = "crates/shim/src/lib.rs:41@" + pin
+        accepts("ptr-upstream", resolve_pointer, "upstream", upref,
+                scen, root, pin)
+        raises("ptr-upstream-unbound", resolve_pointer, "upstream",
+               "crates/shim/src/lib.rs:41@" + "c" * 40, scen, root, pin)
+        raises("ptr-upstream-no-commit", resolve_pointer, "upstream",
+               upref, scen, root)
+        raises("ptr-upstream-no-anchor", resolve_pointer, "upstream",
+               "crates/shim/src/lib.rs:41", scen, root, pin)
+        raises("ptr-upstream-no-line", resolve_pointer, "upstream",
+               "crates/shim/src/lib.rs@" + pin, scen, root, pin)
+        raises("ptr-upstream-line-zero", resolve_pointer, "upstream",
+               "crates/shim/src/lib.rs:0@" + pin, scen, root, pin)
+        raises("ptr-upstream-traversal", resolve_pointer, "upstream",
+               "crates/../x.rs:3@" + pin, scen, root, pin)
 
         mini_contracts = [("C_A", ["2.40", "3.0", "3.1", "3.2"], 1),
                           ("C_B", ["3.2"], 2)]
@@ -703,6 +836,46 @@ def self_test():
                mini_verdicts(lambda v: v["C_A"]["pointer"].update(
                    ref="tests/c/loader.c:1")),
                mini_ids, scen, root)
+
+        def mini_shim(covers=("--all--",), unresolved=None, verdict="shim-local"):
+            up = "crates/shim/src/lib.rs:41@" + pin
+            verdicts = {
+                "C_A": {"verdict": verdict, "note": "n",
+                        "pointer": {"kind": "upstream", "ref": up}},
+                "C_B": {"verdict": "unknown", "note": "n",
+                        "ledger": "todo:gap-a"}}
+            if covers == ("--all--",):
+                verdicts["C_A"]["covers"] = ["2.40", "3.0", "3.1", "3.2"]
+            elif covers is not None:
+                verdicts["C_A"]["covers"] = covers
+            if unresolved is not None:
+                verdicts["C_A"]["unknown_cells"] = unresolved
+            return verdicts
+
+        accepts("shim-covers-all", validate_verdicts, mini_contracts,
+                mini_shim(), mini_ids, scen, root, pin)
+        accepts("shim-covers-plus-unknown", validate_verdicts,
+                mini_contracts,
+                mini_shim(covers=["2.40", "3.0"],
+                          unresolved={"3.1": "todo:gap-a",
+                                      "3.2": "todo:gap-a"}),
+                mini_ids, scen, root, pin)
+        raises("shim-no-covers", validate_verdicts, mini_contracts,
+               mini_shim(covers=None), mini_ids, scen, root, pin)
+        raises("shim-partial", validate_verdicts, mini_contracts,
+               mini_shim(covers=["2.40"]), mini_ids, scen, root, pin)
+        raises("shim-overlap", validate_verdicts, mini_contracts,
+               mini_shim(covers=["2.40", "3.0", "3.1", "3.2"],
+                         unresolved={"3.2": "todo:gap-a"}),
+               mini_ids, scen, root, pin)
+        raises("shim-dangling", validate_verdicts, mini_contracts,
+               mini_shim(covers=["2.40", "3.0", "3.1"],
+                         unresolved={"3.2": "todo:nope"}),
+               mini_ids, scen, root, pin)
+        raises("shim-unbound", validate_verdicts, mini_contracts,
+               mini_shim(), mini_ids, scen, root, "d" * 40)
+        raises("covers-on-forward", validate_verdicts, mini_contracts,
+               mini_shim(verdict="forward"), mini_ids, scen, root, pin)
 
     mini_census = {value: {"functions": 0, "cells": 0}
                    for value in VERDICT_VALUES}

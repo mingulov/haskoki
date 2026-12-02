@@ -16,8 +16,9 @@
  *   - short buffer is CKR_BUFFER_TOO_SMALL with the length
  *   - sufficient buffer lands 64 bytes
  *   - unwrap with the same AAD recovers the target value byte for byte
- *   - wrong AAD, a tampered blob, or the wrong wrapping key unwraps
- *     to CKR_ENCRYPTED_DATA_INVALID with no object minted
+ *   - wrong AAD, a tampered blob, a different valid-length IV, or
+ *     the wrong wrapping key unwraps to CKR_ENCRYPTED_DATA_INVALID
+ *     with no object minted
  *   - NULL mechanism is CKR_ARGUMENTS_BAD on both entries
  *   - a non-CBC mechanism is CKR_MECHANISM_INVALID
  *   - a short IV is CKR_ARGUMENTS_BAD
@@ -183,11 +184,12 @@ static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
   CK_OBJECT_HANDLE wrapKey = 0, wrapKey2 = 0, targetKey = 0;
   CK_OBJECT_HANDLE recovered = 0, probe = 0;
   CK_BYTE iv[16];
+  CK_BYTE iv2[16];
   CK_BYTE blob[96];
   CK_BYTE tampered[96];
   CK_BYTE before[32], after[32], back[32];
   CK_ULONG blobLen = 0, beforeLen = 0, afterLen = 0, backLen = 0;
-  CK_MECHANISM wm, badMech, shortIv;
+  CK_MECHANISM wm, badMech, shortIv, wm2;
   CK_MECHANISM kgm;
   CK_BYTE shortIvBytes[8];
   static const CK_BYTE aad[] = { 'a', 'u', 't', 'h', 'w', 'r', 'a', 'p',
@@ -340,8 +342,8 @@ static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
            "%s: unwrapped value matches the target", tag);
   }
 
-  /* The tag binds the AAD, the blob, and the wrapping key: each
-   * mismatch refuses without minting an object. */
+  /* The tag binds the IV, the AAD, the blob, and the wrapping
+   * key: each mismatch refuses without minting an object. */
   {
     CK_ATTRIBUTE utmpl[] = {
       { CKA_CLASS, &ckcls, sizeof(ckcls) },
@@ -365,6 +367,16 @@ static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
                  (CK_BYTE_PTR)aad, sizeof(aad), &probe);
     CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID && probe == 0,
            "%s: wrong wrapping key refused, no object", tag);
+    memcpy(iv2, iv, sizeof(iv));
+    iv2[0] ^= 0xFF;
+    wm2.mechanism = CKM_AES_CBC;
+    wm2.pParameter = iv2;
+    wm2.ulParameterLen = sizeof(iv2);
+    probe = 0;
+    rv = pUnwrap(sess, &wm2, wrapKey, blob, 64, utmpl, 3,
+                 (CK_BYTE_PTR)aad, sizeof(aad), &probe);
+    CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID && probe == 0,
+           "%s: wrong IV refused, no object", tag);
   }
 
   /* Unwrap-side framing refusals: NULL mechanism, a misframed blob,

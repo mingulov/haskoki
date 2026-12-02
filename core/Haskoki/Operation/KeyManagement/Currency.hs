@@ -182,7 +182,9 @@ publishPending model _st pos = do
 -- refuse incoherent pairs BEFORE running any effect; the
 -- planners below produce only coherent pairs (the suite proves
 -- it), and 'finishWork' keeps its answer-shape defenses as
--- defense in depth.
+-- defense in depth. Wrap pairs additionally match the carried
+-- 'WrapIdentity' against the effect family, so an ordinary work
+-- item never runs an authenticated effect and vice versa.
 keyPairCompatible :: PendingWork -> CryptoEffect -> Bool
 keyPairCompatible (PwGeneratePair _ _) (FxGenerateKey _ _ input) =
   case decodeGenArgs input of
@@ -211,10 +213,10 @@ keyPairCompatible (PwGenerateKeyIv _ _) (FxGenerateKey _ _ input) =
   case decodeGenArgs input of
     Just (GenPbe _) -> True
     _ -> False
-keyPairCompatible (PwBlobOut _ _) (FxWrap {}) = True
-keyPairCompatible (PwBlobOut _ _) (FxAuthWrap {}) = True
-keyPairCompatible (PwUnwrap _ _) (FxUnwrap {}) = True
-keyPairCompatible (PwUnwrap _ _) (FxAuthUnwrap {}) = True
+keyPairCompatible (PwBlobOut _ WrapOrdinary) (FxWrap {}) = True
+keyPairCompatible (PwBlobOut _ WrapAuthenticated) (FxAuthWrap {}) = True
+keyPairCompatible (PwUnwrap _ WrapOrdinary) (FxUnwrap {}) = True
+keyPairCompatible (PwUnwrap _ WrapAuthenticated) (FxAuthUnwrap {}) = True
 keyPairCompatible (PwUnwrapRaw _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapPad8 _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapTail {}) (FxUnwrap {}) = True

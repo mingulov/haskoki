@@ -116,7 +116,9 @@ mechanism's ciphertext length); 'FxWrap'\/'FxUnwrap' run raw AES-CBC
 (the planner pads) or the RSA cipher (the payload travels raw:
 v1.5 takes empty parameters, OAEP the labeled params);
 'FxAuthWrap'\/'FxAuthUnwrap' compose AES-CBC
-with an HMAC-SHA-256 tag over @aad || ct@ under a domain-separated
+with an HMAC-SHA-256 tag over @ivLen:u32be iv aadLen:u32be aad ct@
+(the 'Haskoki.Engine.Driver.AuthWrap' tag input, binding the IV,
+the associated data, and the ciphertext) under a domain-separated
 tag key; 'FxDerive' runs HKDF expand-only ('hkdfExpand') or
 extract-then-expand ('hkdfExtractExpand') with the PRF HMAC
 for the HKDF mechanism, backend ECDH agreement ('ecdhDerive',

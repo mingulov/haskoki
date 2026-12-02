@@ -42,6 +42,8 @@ spec = testGroup "Haskoki-ctl"
   , testCase "doctor maps a NULL case to cause and fix" caseDoctorNull
   , testCase "doctor maps a kept GENERAL_ERROR cause" caseDoctorGeneralError
   , testCase "doctor renders unknown symptoms as unknown" caseDoctorUnknown
+  , testCase "doctor grounds invalid-state in backend reasons" caseDoctorInvalidState
+  , testCase "doctor qualifies null-output by call shape" caseDoctorNullOutput
   , testCase "config init emits a file that loads" caseConfigInit
   , testCase "capabilities --json parses with the report keys" caseCapabilitiesJson
   ]
@@ -261,6 +263,29 @@ caseDoctorUnknown = do
   let combined = ceOut r ++ ceErr r
   assertBool "renders as unknown" ("unknown symptom:" `isInfixOf` combined)
   assertBool "names the inventory" ("null-input" `isInfixOf` combined)
+
+-- | The invalid-state leg names the backends' two reasons (a
+-- closed backend, a nested key reference), never the
+-- one-operation-per-session claim the model refutes (per-session
+-- op slots plus dual operations).
+caseDoctorInvalidState :: IO ()
+caseDoctorInvalidState = do
+  r <- runCtl ["doctor", "invalid-state"]
+  assertEqual "doctor exits 0" 0 (ceCode r)
+  assertBool "names the closed backend" ("closed backend" `isInfixOf` ceOut r)
+  assertBool "names the nested key reference" ("nested key reference" `isInfixOf` ceOut r)
+  assertBool "drops the one-op claim" (not ("one active" `isInfixOf` ceOut r))
+
+-- | The null-output leg qualifies by call shape: a size query
+-- where the output is optional, a refusal where the entry
+-- mandates the pointer (C_GetObjectSize with null pulSize).
+caseDoctorNullOutput :: IO ()
+caseDoctorNullOutput = do
+  r <- runCtl ["doctor", "null-output"]
+  assertEqual "doctor exits 0" 0 (ceCode r)
+  assertBool "names the size query" ("size-query" `isInfixOf` ceOut r)
+  assertBool "names the mandatory refusal" ("C_GetObjectSize" `isInfixOf` ceOut r)
+  assertBool "names the served code" ("CKR_ARGUMENTS_BAD" `isInfixOf` ceOut r)
 
 -- | @config init@ writes a starter file that loads back to the
 -- defaults through the real loader.

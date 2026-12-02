@@ -328,8 +328,9 @@ planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl =
                 "RSA unwrap takes framed OAEP parameters with a served AES strength")
 
 -- | Plan one authenticated wrap: like 'planWrapKey', but the blob
--- binds associated data under a 32-byte tag, so the answered length
--- is the padded length plus 32.
+-- binds the IV and the associated data under a 32-byte tag (the
+-- driver tags @ivLen:u32be iv aadLen:u32be aad ct@), so the
+-- answered length is the padded length plus 32.
 planAuthWrapKey
   :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ExternalHandle -> ByteString -> OutputIntent
@@ -373,9 +374,10 @@ planAuthWrapKey model st mech iv wrapH targetH aad intent
                     (FxAuthWrap mech (Just wrapOid) (encodeWrapParams iv aad) padded)
 
 -- | Plan one authenticated unwrap: like 'planUnwrapKey', with the
--- associated data the tag is verified against. Admission gates
--- last (parse-first): mechanism, IV, blob, key, template,
--- then the bound check just before the effect.
+-- IV and associated data the tag is verified against (a
+-- different valid-length IV fails verification: the tag binds
+-- it). Admission gates last (parse-first): mechanism, IV, blob,
+-- key, template, then the bound check just before the effect.
 planAuthUnwrapKey
   :: Rules -> Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> ByteString -> [(AttributeType, AttributeValue)]
