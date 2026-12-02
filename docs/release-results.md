@@ -91,8 +91,10 @@ the machine. Run one checker command at a time in each container.
 
 The [GitHub workflow](publishing.md) builds one candidate image and tests
 contracts, full profiles, and comparison against the same saved bytes.
-Its fast/vector framework jobs use a different checker pin and selection;
-keep their counters separate from this table.
+Its framework jobs share the checker's pin (`3d75c264`) but select
+differently: demo full uses the CI fast marker verbatim, smoke adds
+a category match filter, and the vector lane uses its own selection
+over fetched data. Keep their counters separate from this table.
 
 ## Vector-data runs
 
