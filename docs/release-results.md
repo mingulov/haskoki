@@ -73,7 +73,7 @@ image `0074ddc8…f54dd`) with the legs.json-pinned clients in
 ## Run and interpret the checks
 
 [Try Haskoki](try-it.md) gives the image setup and commands. The image pins
-`pkcs11-check` 0.3.1 and `pkcs11-proxy-ng` v0.3.1. Smoke/full select offline
+`pkcs11-check` 0.3.2 and `pkcs11-proxy-ng` v0.3.1. Smoke/full select offline
 cases, excluding vector corpora, stress, fuzz, and slow tests. Timeouts are
 180 seconds per direct case and 360 per proxy case. `doctor` must pass first.
 

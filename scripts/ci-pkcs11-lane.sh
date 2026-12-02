@@ -43,6 +43,14 @@
 # Exit status: 0 on doctor-pass + test exit 0/1; 1 otherwise.
 set -u
 
+# Cleanup scoping: the EXIT trap below must remove only what this
+# run created. An inherited EMPTY_DATA_DIR (var-set path callers
+# create nothing) must never be removed, so both the cleanup path
+# and its arming flag start empty; the flag is set only after this
+# run's own mktemp succeeds.
+EMPTY_DATA_DIR=""
+EMPTY_DATA_DIR_ARMED=""
+
 HERE=$(dirname "$0")
 PKG="$HERE/.."
 cd "$PKG" || exit 1
@@ -130,8 +138,10 @@ if [ "$LANE" != "kat" ] && [ -z "${PKCS11_CHECK_DATA_DIR:-}" ]; then
   # changes fast/fuzz outcomes (extra collected tests). Point it at
   # an explicit empty dir instead. Callers that set the var (CI
   # included) take the untouched path below and are unaffected.
+  # `test`-only: `doctor` above runs first, may still see ambient vector data.
   EMPTY_DATA_DIR=$(mktemp -d "${TMPDIR:-/tmp}/p11-no-data.XXXXXX") \
     || fail "cannot create empty data dir for $LANE lane"
+  EMPTY_DATA_DIR_ARMED=1
   export PKCS11_CHECK_DATA_DIR="$EMPTY_DATA_DIR"
   echo "data dir: unset -> $EMPTY_DATA_DIR (explicit empty)"
 fi
@@ -142,7 +152,7 @@ RC=0
 # directly, so a failed run cannot stamp or re-read a stale report.
 STAGE="$OUT.stage.$$"
 rm -f "$STAGE"
-trap 'rm -f "$STAGE"; [ -n "${EMPTY_DATA_DIR:-}" ] && rm -rf "$EMPTY_DATA_DIR"' EXIT
+trap 'rm -f "$STAGE"; [ -n "$EMPTY_DATA_DIR_ARMED" ] && rm -rf "$EMPTY_DATA_DIR"' EXIT
 # Word-split extra args are the interface.
 # shellcheck disable=SC2086
 run_p11 test --module "$SO" --slot 0 --isolation auto --timeout 180 \
