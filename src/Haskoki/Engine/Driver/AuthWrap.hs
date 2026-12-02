@@ -7,6 +7,7 @@ module Haskoki.Engine.Driver.AuthWrap
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
+import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , BackendError (..)
@@ -47,13 +48,13 @@ runAuthWrap env isWrap mech key iv aad input = case key of
       case ctR of
         EngineFail err -> pure (GotCryptoError (toCryptoError err))
         EngineOk ct -> do
-          tagR <- macSign env hmacSpec macKey (aad <> ct)
+          tagR <- macSign env hmacSpec macKey (authWrapMacInput iv aad ct)
           pure $ case tagR of
             EngineFail err -> GotCryptoError (toCryptoError err)
             EngineOk tag -> GotBytes (ct <> tag)
     unwrapWith macKey spec = do
       let (ct, tag) = BS.splitAt (BS.length input - 32) input
-      verR <- macVerify env hmacSpec macKey (aad <> ct) tag
+      verR <- macVerify env hmacSpec macKey (authWrapMacInput iv aad ct) tag
       case verR of
         EngineFail (BackendAuthFailed _) ->
           pure (GotCryptoError (CryptoAuthFailed "auth-unwrap"))
@@ -72,3 +73,14 @@ hmacSpec = MacHMAC D_SHA256 Nothing
 -- wrapping key.
 authWrapDomain :: ByteString
 authWrapDomain = "HASKOKI-AUTHWRAP-MAC-V1"
+
+-- | The tag input: @ivLen:u32be iv aadLen:u32be aad ct@. Both
+-- lengths ride explicit so the encoding is unambiguous (no split
+-- ambiguity between the fields); the ciphertext runs to the end.
+-- Wrap and unwrap build this one input, so the tag binds the IV,
+-- the associated data, and the ciphertext together: a different
+-- valid-length IV fails verification instead of minting garbled
+-- key material.
+authWrapMacInput :: ByteString -> ByteString -> ByteString -> ByteString
+authWrapMacInput iv aad ct =
+  u32be (BS.length iv) <> iv <> u32be (BS.length aad) <> aad <> ct

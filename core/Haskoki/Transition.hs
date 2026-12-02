@@ -1622,4 +1622,3 @@ firstStaleDep model (d : ds) = case d of
     Just ost
       | osRevision ost /= rev -> Just d
       | otherwise -> firstStaleDep model ds
-

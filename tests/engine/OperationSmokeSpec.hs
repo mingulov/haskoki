@@ -83,6 +83,7 @@ import Haskoki.Operation
 import Haskoki.Operation.Cipher (finishCipher, planCipherOneShot)
 import Haskoki.Operation.Digest (finishDigest, planDigestFinal, planDigestUpdate)
 import Haskoki.Operation.Dual (finishDual, planDualFinal, planDualUpdate)
+import Haskoki.Operation.KeyManagement (encodeWrapParams)
 import Haskoki.Operation.Message
   ( MsgBegin (..)
   , MsgNext (..)
@@ -154,6 +155,7 @@ spec = testGroup "operations over the real backend"
   , testCase "rsa-pkcs sign-recover round-trip through slots (synthetic)" casePkcsRecoverSynthetic
   , testCase "recover refuses non-pair mechanisms at the driver" caseRecoverRefusesNonPair
   , testCase "sign-recover empty input pins the pair verdicts" caseRecoverEmptyInput
+  , testCase "auth-wrap tag binds the IV at the driver" caseAuthWrapIvBinds
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1439,3 +1441,37 @@ caseRecoverEmptyInput = withBackend $ \env -> do
   (sig, rec) <- roundRecover env keyFor pkcsMech BS.empty
   assertEqual "pkcs empty signature width" 256 (BS.length sig)
   assertEqual "pkcs empty recovers empty" BS.empty rec
+
+-- | Authenticated wrap binds the IV at the driver: the same-IV
+-- unwrap round-trips, while a different valid-length IV (or AAD)
+-- fails tag verification with 'CryptoAuthFailed'. Runs over both
+-- backends through the production driver ('runEffect').
+caseAuthWrapIvBinds :: IO ()
+caseAuthWrapIvBinds = do
+  withBackend $ \env -> check "openssl" (runEffect env keyFor)
+  withSynth "7" $ \env -> check "synthetic" (runEffect env keyFor)
+  where
+    iv = BS.replicate 16 0x1B
+    iv2 = BS.replicate 16 0xE4
+    aad = "engine-aad"
+    padded = "0123456789abcdef0123456789abcdef"
+    check tag run = do
+      blob <- do
+        res <- run (FxAuthWrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) padded)
+        case res of
+          GotBytes b -> pure b
+          other -> assertFailure (tag ++ ": wrap must answer bytes, got: " ++ show other)
+            >> undefined
+      assertEqual (tag ++ ": blob is ct plus 32-byte tag") 64 (BS.length blob)
+      same <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) blob)
+      case same of
+        GotBytes back -> assertEqual (tag ++ ": same IV round-trips") padded back
+        other -> assertFailure (tag ++ ": same-IV unwrap must answer bytes, got: " ++ show other)
+      diff <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv2 aad) blob)
+      case diff of
+        GotCryptoError (CryptoAuthFailed _) -> pure ()
+        other -> assertFailure (tag ++ ": wrong-IV unwrap must fail closed, got: " ++ show other)
+      noAad <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv "wrong-aad") blob)
+      case noAad of
+        GotCryptoError (CryptoAuthFailed _) -> pure ()
+        other -> assertFailure (tag ++ ": wrong-AAD unwrap must fail closed, got: " ++ show other)

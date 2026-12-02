@@ -1156,7 +1156,8 @@ caseHoldableBattery = do
 -- | Pair-coherence battery: every planner-produced
 -- (pending-work, effect) shape coheres, and crossed shapes do
 -- not - including the generation-args refinement (single vs pair
--- args) and undecodable args.
+-- args), undecodable args, and the wrap-identity pairing
+-- (ordinary vs authenticated).
 casePairBattery :: IO ()
 casePairBattery = do
   let po = PendingObject Map.empty (Just (SessionId 1)) slot0
@@ -1183,6 +1184,10 @@ casePairBattery = do
         , (PwGeneratePair po po, genKey (encodeGenArgs (GenAes 16)))
         , (PwGenerateKey po, genKey "not-args")
         , (PwBlobOut "wrapped" WrapOrdinary, genKey (encodeGenArgs (GenAes 16)))
+        , (PwBlobOut "wrapped" WrapOrdinary, FxAuthWrap (MechanismId 0x1082) Nothing BS.empty "p")
+        , (PwBlobOut "wrapped" WrapAuthenticated, FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
+        , (PwUnwrap po WrapOrdinary, FxAuthUnwrap (MechanismId 0x1082) Nothing BS.empty "b")
+        , (PwUnwrap po WrapAuthenticated, FxUnwrap (MechanismId 0x1082) Nothing BS.empty "b")
         , (PwUnwrap po WrapOrdinary, FxDigest sha256Mech "abc")
         , (PwDerive [po] [32], FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
         , (PwEncaps po 8 32, FxKemDecaps (MechanismId 0x1082) Nothing BS.empty "c")

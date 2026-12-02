@@ -335,12 +335,18 @@
       "verdict": "branch"
     },
     "C_GetFunctionList": {
-      "note": "parity-driver shim-export check (nm) over the discovery surface; every proxied leg resolves its tables through it",
+      "covers": [
+        "2.40",
+        "3.0",
+        "3.1",
+        "3.2"
+      ],
+      "note": "shim serves C_GetFunctionList from its own tables: the entry best-effort probes the backend (ensure_probed errors ignored, lib.rs:46-47) then returns the shim-owned 2.40 list, patched from the probe cache or the static fallback (lib.rs:41-52, interface_probe.rs:1369 get_function_list); all three discovery entries work pre-C_Initialize without touching transport state (lib.rs:170-176). One call shape; one export serves every ABI-present layout",
       "pointer": {
-        "kind": "driver",
-        "ref": "scripts/test-proxy-parity.sh:382"
+        "kind": "upstream",
+        "ref": "crates/shim/src/lib.rs:41@ed803d463eb886cc42dff47afe5c03b162b37286"
       },
-      "verdict": "forward"
+      "verdict": "shim-local"
     },
     "C_GetFunctionStatus": {
       "ledger": "todo:proxy-legacy-parallel-forwarding-unprobed",
@@ -356,20 +362,30 @@
       "verdict": "forward"
     },
     "C_GetInterface": {
-      "note": "parity-driver shim-export check (nm) over the discovery surface; every proxied leg resolves its tables through it",
+      "covers": [
+        "3.0",
+        "3.1",
+        "3.2"
+      ],
+      "note": "shim serves C_GetInterface from its own catalog: the entry best-effort probes (errors ignored) then looks the interface up in the shim-owned cache or static fallback (lib.rs:129-168, interface_probe.rs:1470 find_interface); pre-C_Initialize with no transport touch (lib.rs:170-176). All call shapes established (default/any-version/flags/no-match, lib.rs:143-166); one export serves every ABI-present layout",
       "pointer": {
-        "kind": "driver",
-        "ref": "scripts/test-proxy-parity.sh:382"
+        "kind": "upstream",
+        "ref": "crates/shim/src/lib.rs:129@ed803d463eb886cc42dff47afe5c03b162b37286"
       },
-      "verdict": "forward"
+      "verdict": "shim-local"
     },
     "C_GetInterfaceList": {
-      "note": "parity-driver shim-export check (nm) over the discovery surface; every proxied leg resolves its tables through it",
+      "covers": [
+        "3.0",
+        "3.1",
+        "3.2"
+      ],
+      "note": "shim serves C_GetInterfaceList from its own catalog: the entry best-effort probes (errors ignored) then answers the count or copies the shim-owned catalog (lib.rs:68-108, interface_probe.rs:1388 interface_count, interface_probe.rs:1412 copy_catalog); pre-C_Initialize with no transport touch (lib.rs:170-176). Both call shapes established (count-query lib.rs:81-87, fill lib.rs:98-106); one export serves every ABI-present layout",
       "pointer": {
-        "kind": "driver",
-        "ref": "scripts/test-proxy-parity.sh:382"
+        "kind": "upstream",
+        "ref": "crates/shim/src/lib.rs:68@ed803d463eb886cc42dff47afe5c03b162b37286"
       },
-      "verdict": "forward"
+      "verdict": "shim-local"
     },
     "C_GetMechanismInfo": {
       "note": "compared transcript assert (diffed direct vs proxied)",

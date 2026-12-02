@@ -9,6 +9,7 @@ module FfiAsync.Standalone
   , caseBoxKilledAfterTokenSetup
   , caseBoxKilledDuringTokenLoad
   , caseBoxSeedAbsentRefuses
+  , caseBoxSeedDemoPinsWarns
   , caseSqliteBoxKilledAfterTokenSetup
   , caseCtxKilledAfterBackendOpen
   , caseCtxKilledAfterSessionOpen
@@ -34,6 +35,7 @@ import Control.Concurrent
   )
 import Control.Exception
   ( SomeException
+  , bracket
   , finally
   , mask_
   , throwIO
@@ -41,6 +43,7 @@ import Control.Exception
   )
 import Data.ByteString (ByteString)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (isInfixOf)
 import Foreign.C.String (withCString)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (nullPtr)
@@ -51,7 +54,18 @@ import Foreign.StablePtr
   )
 import Foreign.Storable (peek, poke)
 import GHC.Conc (BlockReason (..))
+import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.FilePath ((</>))
+import System.IO
+  ( BufferMode (..)
+  , IOMode (..)
+  , hClose
+  , hFlush
+  , hGetBuffering
+  , hSetBuffering
+  , openFile
+  , stderr
+  )
 import System.Timeout (timeout)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
@@ -240,6 +254,45 @@ caseBoxSeedAbsentRefuses = withPrivateDir $ \dir -> do
   loaded <- either (assertFailure . show) pure eLoaded
   storeClose raw
   assertEqual "no seed rows land" [TokenId 2] [trId t | (t, _) <- loaded]
+
+-- | Capture stderr to a file for the duration of an action
+-- (mirrors the storage suite's helper; the model suite cannot
+-- import across test-suite boundaries).
+withStderrToFile :: FilePath -> IO a -> IO a
+withStderrToFile file act = bracket acquire release (const act)
+  where
+    acquire = do
+      hFlush stderr
+      mode <- hGetBuffering stderr
+      backup <- hDuplicate stderr
+      h <- openFile file WriteMode
+      hDuplicateTo h stderr
+      hSetBuffering stderr (BlockBuffering (Just 65536))
+      pure (backup, h, mode)
+    release (backup, h, mode) = do
+      hFlush stderr
+      hDuplicateTo backup stderr
+      hSetBuffering stderr mode
+      hClose backup
+      hClose h
+
+-- | Seeding a fresh standalone store warns on stderr: the
+-- `demo-pins:` line names token serials only, never PIN bytes.
+-- (The restricted hard gate cannot apply on this path-only API,
+-- so the warning is the mitigation.)
+caseBoxSeedDemoPinsWarns :: IO ()
+caseBoxSeedDemoPinsWarns = withPrivateDir $ \dir -> do
+  let path = dir </> "seed.sqlite"; capture = dir </> "stderr.log"
+  box <- withStderrToFile capture $
+    withCString path (haskokiAsyncStoreOpenWith asyncAcquisition)
+  assertBool "seed opens" (not (isNull box))
+  alloca $ \pBox -> do
+    poke pBox box
+    haskokiAsyncStoreClose pBox
+  warned <- readFile capture
+  assertBool "seed warns" ("demo-pins:" `isInfixOf` warned)
+  assertBool "no SO PIN bytes" (not ("5678" `isInfixOf` warned))
+  assertBool "no user PIN bytes" (not ("1234" `isInfixOf` warned))
 
 caseSqliteBoxKilledAfterTokenSetup :: IO ()
 caseSqliteBoxKilledAfterTokenSetup = withPrivateDir $ \dir -> do
