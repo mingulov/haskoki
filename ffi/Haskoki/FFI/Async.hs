@@ -2052,6 +2052,13 @@ openStoreByPath cPath
 -- with no actionable fix. The seed warns on stderr instead
 -- (token serials only, never PIN bytes), like the default
 -- profile on the config-bearing paths.
+--
+-- Warn-failure behavior: the stderr write and flush run before
+-- the seed commit, and either one failing throws out of this
+-- entry point — the typed open reports 'AcquireThrew', the
+-- export reports NULL, the store closes, and no seed rows
+-- land. A failed warning therefore fails the fresh open
+-- closed instead of seeding silently.
 ensureHomeToken :: Store -> IO (Maybe DetachCtx)
 ensureHomeToken store = do
   eToks <- storeLoadTokens store

@@ -109,6 +109,7 @@ spec = inOrderTestGroup "FFI acquisition"
       , testCase "store box killed during token load closes the store" (counted "m3-standalone-ownership" "store-box-killed-during-token-load-closes-the-store" caseBoxKilledDuringTokenLoad)
       , testCase "seed-absent store box refuses fail-closed" (counted "m3-standalone-ownership" "seed-absent-store-box-refuses-fail-closed" caseBoxSeedAbsentRefuses)
       , testCase "standalone seed warns example PINs on stderr" (counted "m3-standalone-ownership" "standalone-seed-warns-example-pins-on-stderr" caseBoxSeedDemoPinsWarns)
+      , testCase "standalone seed with failing stderr fails closed without seeding" (counted "m3-standalone-ownership" "standalone-seed-with-failing-stderr-fails-closed-without-seeding" caseBoxSeedStderrFailsClosed)
       , testCase "sqlite store box killed after token setup releases its lock" (counted "m3-standalone-ownership" "sqlite-store-box-killed-after-token-setup-releases-its-lock" caseSqliteBoxKilledAfterTokenSetup)
       , testCase "context killed after backend open closes the backend" (counted "m3-standalone-ownership" "context-killed-after-backend-open-closes-the-backend" caseCtxKilledAfterBackendOpen)
       , testCase "context killed after session open closes the backend" (counted "m3-standalone-ownership" "context-killed-after-session-open-closes-the-backend" caseCtxKilledAfterSessionOpen)
