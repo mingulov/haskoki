@@ -47,6 +47,7 @@ module Haskoki.Ctl
   ) where
 
 import Control.Exception (SomeException, try)
+import Data.Bifunctor (bimap)
 import qualified Data.ByteString.Char8 as BC8
 import Data.List (intercalate, sort)
 import qualified Data.Map.Strict as Map
@@ -304,9 +305,9 @@ capabilitiesJson cfg = BC8.unpack (renderJson (JObj fields)) ++ "\n"
       , ("active-catalog", JArr (map JStr active))
       , ("gap-set", JArr (map JStr gaps))
       , ("storage.allow_env_seams", JBool (scAllowEnvSeams (cfgStorage cfg)))
-      ] ++ map (\(k, v) -> ("limit." ++ k, JNum (fromIntegral v))) (reportLimits cfg)
-        ++ map (\(k, v) -> ("sim." ++ k, JStr v)) (reportSim cfg)
-        ++ map (\(k, v) -> ("tokens." ++ k, JStr v)) (reportTokens cfg)
+      ] ++ map (bimap ("limit." ++) (JNum . fromIntegral)) (reportLimits cfg)
+        ++ map (bimap ("sim." ++) JStr) (reportSim cfg)
+        ++ map (bimap ("tokens." ++) JStr) (reportTokens cfg)
 
 -- | The native binding scope sentence, pinned verbatim by CtlSpec:
 -- table, attached-crypto, attached-async and detached paths all run
@@ -639,12 +640,11 @@ execStep cfg reg tr rn i st = do
     -- the result passes through untouched.
     Right (rn', res, detail) -> pure (Right (rn', applyCkr cfg rn' st res, detail))
   where
-    applyCkr c r s res@(StepReturn _) = case functionOfVerb (rsAction s) of
-      Just fn -> case lookupCkrOverride c (rnCkrLive r) (rnCkrSeed r) fn of
-        Just code -> StepReturn code
-        Nothing -> res
-      Nothing -> res
+    applyCkr c r s res@(StepReturn _) =
+      maybe res (applyOverride c r res) (functionOfVerb (rsAction s))
     applyCkr _ _ _ ev = ev
+    applyOverride cc rr res' fn =
+      maybe res' StepReturn (lookupCkrOverride cc (rnCkrLive rr) (rnCkrSeed rr) fn)
 
 execStepInner :: Config -> TokenRegistry -> Tracer -> Runner -> Int -> RunStep -> IO (Either String (Runner, StepResult, String))
 execStepInner cfg reg tr rn i st

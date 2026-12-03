@@ -50,7 +50,7 @@ module Haskoki.Runtime.Config
 
 import Control.Exception (try, IOException)
 import qualified Data.ByteString as BS
-import Data.Char (isAscii, isDigit, isSpace)
+import Data.Char (isAscii, isAsciiUpper, isDigit, isSpace)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, nub)
 import qualified Data.Map.Strict as Map
@@ -218,7 +218,7 @@ isCkrCodeName :: String -> Bool
 isCkrCodeName ('C' : 'K' : 'R' : '_' : rest) =
   not (null rest) && all codeChar rest
   where
-    codeChar c = c == '_' || isDigit c || ('A' <= c && c <= 'Z')
+    codeChar c = c == '_' || isDigit c || isAsciiUpper c
 isCkrCodeName _ = False
 
 -- | @[tokens]@ section: the declarative multi-token
