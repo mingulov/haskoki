@@ -2056,9 +2056,11 @@ openStoreByPath cPath
 -- Warn-failure behavior: the stderr write and flush run before
 -- the seed commit, and either one failing throws out of this
 -- entry point — the typed open reports 'AcquireThrew', the
--- export reports NULL, the store closes, and no seed rows
--- land. A failed warning therefore fails the fresh open
--- closed instead of seeding silently.
+-- export reports NULL, and no seed rows land. The store
+-- closes on the typed path; if cleanup also fails it reports
+-- 'AcquireResidue' and queues the store for cleanup instead.
+-- A failed warning therefore fails the fresh open closed
+-- instead of seeding silently.
 ensureHomeToken :: Store -> IO (Maybe DetachCtx)
 ensureHomeToken store = do
   eToks <- storeLoadTokens store
