@@ -2057,10 +2057,10 @@ openStoreByPath cPath
 -- the seed commit, and either one failing throws out of this
 -- entry point — the typed open reports 'AcquireThrew', the
 -- export reports NULL, and no seed rows land. The store
--- closes on the typed path; if cleanup also fails it reports
--- 'AcquireResidue' and queues the store for cleanup instead.
--- A failed warning therefore fails the fresh open closed
--- instead of seeding silently.
+-- closes on the typed path; if cleanup also fails the typed open
+-- reports 'AcquireResidue' with the store, and the C export queues
+-- that residue while reporting NULL. A failed warning therefore
+-- fails the fresh open closed instead of seeding silently.
 ensureHomeToken :: Store -> IO (Maybe DetachCtx)
 ensureHomeToken store = do
   eToks <- storeLoadTokens store
