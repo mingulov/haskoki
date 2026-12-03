@@ -149,6 +149,7 @@ import Control.Exception
   , try
   , uninterruptibleMask_
   )
+import Control.Monad (when)
 import Data.Bits ((.&.), (.|.), shiftL)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
@@ -2071,11 +2072,9 @@ ensureHomeToken store = do
       | null toks -> do
           -- Warn before the commit (a failed commit leaves a
           -- spurious line in the log, never a silent seed).
-          if isDemoCredential homeCredential
-            then do
-              hPutStrLn stderr (renderDemoPinWarning [storeHomeToken])
-              hFlush stderr
-            else pure ()
+          when (isDemoCredential homeCredential) $ do
+            hPutStrLn stderr (renderDemoPinWarning [storeHomeToken])
+            hFlush stderr
           res <- storeCommit store
             emptyDelta { sdPutTokens = [homeToken], sdPutCredentials = [homeCredential] }
           case res of

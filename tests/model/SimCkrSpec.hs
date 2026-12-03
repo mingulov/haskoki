@@ -153,7 +153,7 @@ runTempScenario cfg tag steps = withPrivateDir $ \tmp ->
 
 -- | A fresh private directory under the temp root, removed on exit.
 withPrivateDir :: (FilePath -> IO a) -> IO a
-withPrivateDir = bracket create (\d -> try' (removeDirectoryRecursive d))
+withPrivateDir = bracket create (try' . removeDirectoryRecursive)
   where
     create = do
       base <- getTemporaryDirectory

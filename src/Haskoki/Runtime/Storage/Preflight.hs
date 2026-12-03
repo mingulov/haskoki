@@ -39,6 +39,7 @@ import Data.Bits (shiftR, (.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
+import Data.Either (fromRight)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
 import Data.Word (Word8)
 import Foreign.C.Error (Errno (..), eNOTSUP, eOPNOTSUPP, ePERM, eXDEV)
@@ -219,7 +220,7 @@ planVerdict p = case sopIdentity p of
 -- restricted refusal with the plan.
 planDemoPins :: Config -> StoreOpenPlan -> [TokenId]
 planDemoPins cfg plan = demoCredentialIds cfg (seeds ++ sopAbsentCredentials plan)
-  where seeds = either (const []) id (sopIdentity plan)
+  where seeds = fromRight [] (sopIdentity plan)
 
 -- | Diagnose a store for this config WITHOUT writing the database:
 -- refuses a live owner, then reads a read-only snapshot and
