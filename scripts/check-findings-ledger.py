@@ -10,7 +10,7 @@ Sources (1:1 set equality, never a subset):
   * cbits/function_tables.c stub_probe stubs + cbits/abi_stubs.inc
     x_live_check stubs                                     (8 C refusals)
   * spec/function-contracts.json unsupported-with-reason   (18 planner)
-  * spec/mechanisms.json behavior planned/unsupported/n-a  (57/89/2)
+  * spec/mechanisms.json behavior planned/unsupported/n-a  (46/89/2)
   * TODO_IDS below (historical outer todo.md categories)
 
 Retired rows: a finding or exclusion that left the frozen sets at a
@@ -108,7 +108,7 @@ EXCL_FAMILIES = ["A-msg-init-0x71", "B-blowfish", "C-tls12", "D-wtls",
                  "E-boundary", "F-collection"]
 
 COUNTS = {"finding": 24, "exclusion": 65, "c-function": 8,
-          "planner-function": 18, "mechanism-planned": 57,
+          "planner-function": 18, "mechanism-planned": 46,
           "unsupported": 89, "n-a": 2}
 
 RETIRED_COUNTS = {"finding": 50, "exclusion": 22}
@@ -471,7 +471,7 @@ def run_gate():
         return 1
     n = len(json.loads(LEDGER.read_text())["rows"])
     print("findings-ledger: ok (%d rows; 24 findings, 65 exclusions, "
-          "8 C refusals, 18 planner, 57/89/2 mechanisms; 72 retired)" % n)
+          "8 C refusals, 18 planner, 46/89/2 mechanisms; 72 retired)" % n)
     return 0
 
 

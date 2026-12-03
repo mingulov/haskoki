@@ -4416,22 +4416,22 @@ CKM_HASH_ML_DSA|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|sign|empty|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|sign|empty|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|verify|empty|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|verify|empty|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
 CKM_HASH_ML_DSA|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -4464,22 +4464,22 @@ CKM_HASH_ML_DSA|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|msg-sign|empty|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|msg-sign|empty|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|msg-verify|empty|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|msg-verify|empty|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
+CKM_HASH_ML_DSA|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: generic pre-hash params must be mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes, hash id of Table 284)"
 CKM_HASH_ML_DSA|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA|wrap|empty|present|CryptoUnsupported<=fx>
@@ -4854,22 +4854,22 @@ CKM_HASH_ML_DSA_SHA224|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA224|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|sign|empty|present|GotBytes len=64 fnv=e139ab046879d0db
+CKM_HASH_ML_DSA_SHA224|sign|empty|present-der|GotBytes len=64 fnv=afa21e9840f215a8
+CKM_HASH_ML_DSA_SHA224|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA224|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA224|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA224|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA224|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA224|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA224|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -4902,22 +4902,22 @@ CKM_HASH_ML_DSA_SHA224|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA224|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|msg-sign|empty|present|GotBytes len=64 fnv=e139ab046879d0db
+CKM_HASH_ML_DSA_SHA224|msg-sign|empty|present-der|GotBytes len=64 fnv=afa21e9840f215a8
+CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA224|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA224|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA224|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA224|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA224|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|wrap|empty|present|CryptoUnsupported<=fx>
@@ -4977,6 +4977,7 @@ CKM_HASH_ML_DSA_SHA224|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA224|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA224|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA224|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA224|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -5000,22 +5001,22 @@ CKM_HASH_ML_DSA_SHA256|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA256|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|sign|empty|present|GotBytes len=64 fnv=39a55dd9664775e0
+CKM_HASH_ML_DSA_SHA256|sign|empty|present-der|GotBytes len=64 fnv=f05191e7545a0cfb
+CKM_HASH_ML_DSA_SHA256|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA256|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA256|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA256|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA256|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA256|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA256|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -5048,22 +5049,22 @@ CKM_HASH_ML_DSA_SHA256|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA256|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|msg-sign|empty|present|GotBytes len=64 fnv=39a55dd9664775e0
+CKM_HASH_ML_DSA_SHA256|msg-sign|empty|present-der|GotBytes len=64 fnv=f05191e7545a0cfb
+CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA256|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA256|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA256|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA256|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA256|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|wrap|empty|present|CryptoUnsupported<=fx>
@@ -5123,6 +5124,7 @@ CKM_HASH_ML_DSA_SHA256|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA256|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA256|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA256|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA256|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -5146,22 +5148,22 @@ CKM_HASH_ML_DSA_SHA384|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA384|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|sign|empty|present|GotBytes len=64 fnv=28c7d1ee24e7ba8b
+CKM_HASH_ML_DSA_SHA384|sign|empty|present-der|GotBytes len=64 fnv=90473383ad1b753c
+CKM_HASH_ML_DSA_SHA384|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA384|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA384|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA384|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA384|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA384|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA384|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -5194,22 +5196,22 @@ CKM_HASH_ML_DSA_SHA384|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA384|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|msg-sign|empty|present|GotBytes len=64 fnv=28c7d1ee24e7ba8b
+CKM_HASH_ML_DSA_SHA384|msg-sign|empty|present-der|GotBytes len=64 fnv=90473383ad1b753c
+CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA384|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA384|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA384|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA384|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA384|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|wrap|empty|present|CryptoUnsupported<=fx>
@@ -5269,6 +5271,7 @@ CKM_HASH_ML_DSA_SHA384|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA384|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA384|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA384|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA384|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -5292,22 +5295,22 @@ CKM_HASH_ML_DSA_SHA512|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA512|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|sign|empty|present|GotBytes len=64 fnv=f8bcc1b7967677a1
+CKM_HASH_ML_DSA_SHA512|sign|empty|present-der|GotBytes len=64 fnv=543058fb040d9bda
+CKM_HASH_ML_DSA_SHA512|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA512|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA512|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA512|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA512|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA512|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA512|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -5340,22 +5343,22 @@ CKM_HASH_ML_DSA_SHA512|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA512|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|msg-sign|empty|present|GotBytes len=64 fnv=f8bcc1b7967677a1
+CKM_HASH_ML_DSA_SHA512|msg-sign|empty|present-der|GotBytes len=64 fnv=543058fb040d9bda
+CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA512|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA512|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA512|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA512|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA512|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|wrap|empty|present|CryptoUnsupported<=fx>
@@ -5415,6 +5418,7 @@ CKM_HASH_ML_DSA_SHA512|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA512|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA512|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA512|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA512|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -5438,22 +5442,22 @@ CKM_HASH_ML_DSA_SHA3_224|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_224|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|sign|empty|present|GotBytes len=64 fnv=4373f63c6f6829c7
+CKM_HASH_ML_DSA_SHA3_224|sign|empty|present-der|GotBytes len=64 fnv=392863a26925e0db
+CKM_HASH_ML_DSA_SHA3_224|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_224|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_224|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_224|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_224|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_224|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_224|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -5486,22 +5490,22 @@ CKM_HASH_ML_DSA_SHA3_224|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|present|GotBytes len=64 fnv=4373f63c6f6829c7
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|empty|present-der|GotBytes len=64 fnv=392863a26925e0db
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_224|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_224|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_224|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|wrap|empty|present|CryptoUnsupported<=fx>
@@ -5561,6 +5565,7 @@ CKM_HASH_ML_DSA_SHA3_224|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_224|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA3_224|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA3_224|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA3_224|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -5584,22 +5589,22 @@ CKM_HASH_ML_DSA_SHA3_256|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_256|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|sign|empty|present|GotBytes len=64 fnv=692d63fbf50c33e8
+CKM_HASH_ML_DSA_SHA3_256|sign|empty|present-der|GotBytes len=64 fnv=5187ffec8dea9c5a
+CKM_HASH_ML_DSA_SHA3_256|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_256|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_256|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_256|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_256|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_256|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_256|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -5632,22 +5637,22 @@ CKM_HASH_ML_DSA_SHA3_256|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|present|GotBytes len=64 fnv=692d63fbf50c33e8
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|empty|present-der|GotBytes len=64 fnv=5187ffec8dea9c5a
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_256|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_256|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_256|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|wrap|empty|present|CryptoUnsupported<=fx>
@@ -5707,6 +5712,7 @@ CKM_HASH_ML_DSA_SHA3_256|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_256|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA3_256|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA3_256|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA3_256|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -5730,22 +5736,22 @@ CKM_HASH_ML_DSA_SHA3_384|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_384|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|sign|empty|present|GotBytes len=64 fnv=ef53ff6e9cbc214b
+CKM_HASH_ML_DSA_SHA3_384|sign|empty|present-der|GotBytes len=64 fnv=5dc564e69d4b9079
+CKM_HASH_ML_DSA_SHA3_384|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_384|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_384|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_384|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_384|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_384|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_384|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -5778,22 +5784,22 @@ CKM_HASH_ML_DSA_SHA3_384|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|present|GotBytes len=64 fnv=ef53ff6e9cbc214b
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|empty|present-der|GotBytes len=64 fnv=5dc564e69d4b9079
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_384|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_384|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_384|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|wrap|empty|present|CryptoUnsupported<=fx>
@@ -5853,6 +5859,7 @@ CKM_HASH_ML_DSA_SHA3_384|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_384|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA3_384|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA3_384|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA3_384|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -5876,22 +5883,22 @@ CKM_HASH_ML_DSA_SHA3_512|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_512|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|sign|empty|present|GotBytes len=64 fnv=d5ddf40f6cefdc6d
+CKM_HASH_ML_DSA_SHA3_512|sign|empty|present-der|GotBytes len=64 fnv=2ca2a544e9e9d1ed
+CKM_HASH_ML_DSA_SHA3_512|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_512|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_512|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_512|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_512|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_512|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_512|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -5924,22 +5931,22 @@ CKM_HASH_ML_DSA_SHA3_512|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|present|GotBytes len=64 fnv=d5ddf40f6cefdc6d
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|empty|present-der|GotBytes len=64 fnv=2ca2a544e9e9d1ed
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_512|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHA3_512|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHA3_512|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|wrap|empty|present|CryptoUnsupported<=fx>
@@ -5999,6 +6006,7 @@ CKM_HASH_ML_DSA_SHA3_512|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHA3_512|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHA3_512|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHA3_512|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHA3_512|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -6022,22 +6030,22 @@ CKM_HASH_ML_DSA_SHAKE128|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHAKE128|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|sign|empty|present|GotBytes len=64 fnv=a079da92e733d95d
+CKM_HASH_ML_DSA_SHAKE128|sign|empty|present-der|GotBytes len=64 fnv=83277a444d3aeccc
+CKM_HASH_ML_DSA_SHAKE128|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE128|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE128|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHAKE128|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHAKE128|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE128|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHAKE128|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -6070,22 +6078,22 @@ CKM_HASH_ML_DSA_SHAKE128|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|present|GotBytes len=64 fnv=a079da92e733d95d
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|empty|present-der|GotBytes len=64 fnv=83277a444d3aeccc
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE128|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE128|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHAKE128|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|wrap|empty|present|CryptoUnsupported<=fx>
@@ -6145,6 +6153,7 @@ CKM_HASH_ML_DSA_SHAKE128|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE128|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHAKE128|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHAKE128|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHAKE128|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|digest|malformed|keyless|CryptoUnsupported<=fx>
@@ -6168,22 +6177,22 @@ CKM_HASH_ML_DSA_SHAKE256|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHAKE256|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|sign|empty|present|GotBytes len=64 fnv=df9a3e2bab130135
+CKM_HASH_ML_DSA_SHAKE256|sign|empty|present-der|GotBytes len=64 fnv=7d321c09d098cb61
+CKM_HASH_ML_DSA_SHAKE256|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE256|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE256|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHAKE256|verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHAKE256|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE256|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHAKE256|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -6216,22 +6225,22 @@ CKM_HASH_ML_DSA_SHAKE256|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|present-der|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|missing|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|present|CryptoUnsupported<=fx>
-CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|present|GotBytes len=64 fnv=df9a3e2bab130135
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|empty|present-der|GotBytes len=64 fnv=7d321c09d098cb61
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE256|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|present|GotValid False
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|empty|present-der|GotValid False
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_HASH_ML_DSA_SHAKE256|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
 CKM_HASH_ML_DSA_SHAKE256|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|wrap|empty|present|CryptoUnsupported<=fx>
@@ -6291,6 +6300,7 @@ CKM_HASH_ML_DSA_SHAKE256|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_HASH_ML_DSA_SHAKE256|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_HASH_ML_DSA_SHAKE256|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_HASH_ML_DSA_SHAKE256|verify-chained|empty|present|GotValid True
 CKM_HASH_ML_DSA_SHAKE256|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SLH_DSA_KEY_PAIR_GEN|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_SLH_DSA_KEY_PAIR_GEN|digest|malformed|keyless|CryptoUnsupported<=fx>

@@ -306,7 +306,7 @@ import Haskoki.Engine.Driver.Kdf
 import Haskoki.Engine.Driver.MlDsa
   ( isMldsaMech
   , mldsaLevelOfKey
-  , mldsaRefusal
+  , mldsaRefusalFor
   , mldsaSpecFor
   )
 import Haskoki.Engine.Driver.Pbe (runPbe, runPbkdf1)
@@ -534,7 +534,7 @@ runEffect env resolve fx = case fx of
     | isMldsaMech mech -> withKey resolve mkey $ \key ->
         case mldsaSpecFor mech params key of
           Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure mldsaRefusal
+          Nothing -> pure (mldsaRefusalFor mech)
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toBytes <$> sign env spec key input
@@ -596,7 +596,7 @@ runEffect env resolve fx = case fx of
     | isMldsaMech mech -> withKey resolve mkey $ \key ->
         case mldsaSpecFor mech params key of
           Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure mldsaRefusal
+          Nothing -> pure (mldsaRefusalFor mech)
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toVerifyUnit <$> verify env spec key input sig
@@ -679,7 +679,7 @@ runEffect env resolve fx = case fx of
     | isMldsaMech mech -> withKey resolve mkey $ \key ->
         case mldsaSpecFor mech params key of
           Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure mldsaRefusal
+          Nothing -> pure (mldsaRefusalFor mech)
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toBytes <$> sign env spec key input
@@ -735,7 +735,7 @@ runEffect env resolve fx = case fx of
     | isMldsaMech mech -> withKey resolve mkey $ \key ->
         case mldsaSpecFor mech params key of
           Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure mldsaRefusal
+          Nothing -> pure (mldsaRefusalFor mech)
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toVerifyUnit <$> verify env spec key input sig

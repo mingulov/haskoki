@@ -41,8 +41,8 @@ loading a downloaded native bundle on your own host. For a first run, use
 
 Reading this table: every count ships with its denominator. The
 mechanism denominator is 464 catalog rows in `spec/mechanisms.json`,
-of which 316 are behavior-tested (`docs/coverage.md`); the C surface
-serves exactly those 316 (`HASKOKI_MECH_COUNT` in
+of which 327 are behavior-tested (`docs/coverage.md`); the C surface
+serves exactly those 327 (`HASKOKI_MECH_COUNT` in
 `cbits/mech_catalog.inc`). The function denominator is separate: 104
 entries in the 3.2 table layout (68/92/92/104 across 2.40/3.0/3.1/3.2
 per `scripts/generate-abi.py --check`) — 104 is never a mechanism
@@ -67,7 +67,7 @@ unverified — a missing C pin alone never makes a row model-only.
 | Keygen (secret + pair) | AES, generic secret; RSA-2048, EC P-256, ML-KEM, ML-DSA, SLH-DSA pairs | OpenSSL4 | `consumer_roundtrip`, `consumer_kem` (512/768/1024 sets) | partial: RSA-1024 + unknown PQC sets refused; further rows real engine-tested in-process; C-consumer coverage unverified |
 | Wrap, unwrap, derive | AES-CBC / AES key wrap (incl. KWP); AES-CBC authenticated wrap/unwrap (3.2); HKDF-subset, ECDH1, DH, encrypt-data derives | OpenSSL4 | `consumer_roundtrip` wrap + derive legs; `consumer_authwrap` (3.2 tag-bound round-trip) | partial: demonstrated subset only; further rows real engine-tested in-process; C-consumer coverage unverified |
 | Random | `C_GenerateRandom` / `C_SeedRandom` on all tables | OpenSSL4 (`RAND_bytes_ex`, `RAND_add` mix) | `consumer_roundtrip` seed contract, `consumer_discovery` per-table calls | seeds capped at 1 MiB; caller bytes credited no entropy; replay asserted on synthetic only |
-| PQC | ML-KEM (+ keypair gen), ML-DSA (+ keypair gen), SLH-DSA (+ keypair gen): 6 tested rows | OpenSSL4 | `consumer_kem` (encap/decap, implicit rejection), `consumer_roundtrip` (PQC keypair + sign + verify) | rest of PQC catalog planned except explicitly unsupported HSS/XMSS rows (`docs/coverage.md`); no PQC conformance claim |
+| PQC | ML-KEM (+ keypair gen), ML-DSA (+ keypair gen), SLH-DSA (+ keypair gen), HashML-DSA (generic + 10 hash variants): 17 tested rows | OpenSSL4 | `consumer_kem` (encap/decap, implicit rejection), `consumer_roundtrip` (PQC keypair + sign + verify) | rest of PQC catalog planned except explicitly unsupported HSS/XMSS rows (`docs/coverage.md`); no PQC conformance claim |
 | Message-family (v3 ops) | 20 message entries on 3.0, 3.1, 3.2 | OpenSSL4 via message planner | `tests/c/message_routed.c` (AES-CBC + HMAC-SHA256 bytes) | partial: fixed-mechanism reachability; direct-only at proxy (issue 23); no v3.0 conformance claim |
 | Async (3.2) | `C_AsyncComplete`, `C_AsyncGetID`, `C_AsyncJoin` on 3.2 only | OpenSSL4 (digest jobs) | `tests/c/async_routed.c` (pending + complete bytes) | partial: digest-only, explicit async session; direct-only at proxy (issue 24) |
 | Notifications, callbacks | `C_WaitForSlotEvent` on all tables; surrender callback on one-shot digest | in-process slot service | `notifications_routed` (72 direct legs), `consumer_notifications_poll`, `control_events` | partial: rich legs direct-only at proxy (issue 25); callbacks dropped at proxy; no broadcast promise |
@@ -131,7 +131,7 @@ presence.
   (incl. multistage, dual), digest (one-shot + streamed
   multipart), login/logout (user/SO/context), random,
   wrap/unwrap/derive, KEM encap/decap, message/async/
-  notification legs — over the 316-row
+  notification legs — over the 327-row
   `support.real == "tested"` mechanism catalog (legacy 2.40
   and versioned 3.x tables route identically). The capability
   table above names the demonstrated subset per row; genuinely

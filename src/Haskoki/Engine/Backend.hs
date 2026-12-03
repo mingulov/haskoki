@@ -54,6 +54,7 @@ module Haskoki.Engine.Backend
   , xofFetchName
   , xofServable
   , digestMacStem
+  , prehashDigestAlg
   , hmacSpecCap
   , poly1305SpecCap
   , rsaSigCap
@@ -112,6 +113,7 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 
 import Haskoki.Der (coveredCurveNames, edwardsCurveNames)
+import Haskoki.Operation.Prehash (PrehashDigest (..))
 import Haskoki.Types (EngineResourceId (..), redactShown)
 
 -- | Opaque backend-side key reference (registry id + public fingerprint).
@@ -284,6 +286,23 @@ digestMacStem alg = case alg of
   D_BLAKE2B256 -> Just "BLAKE2B-256"
   D_BLAKE2B384 -> Just "BLAKE2B-384"
 
+-- | The engine digest algorithm for one pre-hash digest (the
+-- ten PKCS #11 v3.2 pre-hash digests, spec Tables 284/294).
+-- Engines hash through this; the spec itself carries the
+-- 'PrehashDigest', so off-table digests are unrepresentable.
+prehashDigestAlg :: PrehashDigest -> DigestAlg
+prehashDigestAlg d = case d of
+  PH_SHA224 -> D_SHA224
+  PH_SHA256 -> D_SHA256
+  PH_SHA384 -> D_SHA384
+  PH_SHA512 -> D_SHA512
+  PH_SHA3_224 -> D_SHA3_224
+  PH_SHA3_256 -> D_SHA3_256
+  PH_SHA3_384 -> D_SHA3_384
+  PH_SHA3_512 -> D_SHA3_512
+  PH_SHAKE128 -> D_SHAKE128
+  PH_SHAKE256 -> D_SHAKE256
+
 -- | Capability string required by one MAC spec. 'Nothing' means the
 -- spec is never servable: a non-HMAC family, an XOF digest, or a
 -- truncation outside @1..width@ (zero and over-width are guard
@@ -379,19 +398,30 @@ eddsaSigCap _ = Nothing
 
 -- | Capability string required by one ML-DSA spec:
 -- @ML-DSA-44\/65\/87@, either hedge, contexts to 255 bytes (the
--- FIPS 204 bound). 'Nothing' means the spec is never servable
+-- FIPS 204 bound). Pre-hash specs ride the same level names
+-- (the R-11 probe proved message-encoding 0 for every digest,
+-- so no per-digest cap dimension exists; the spec carries the
+-- 'PrehashDigest' itself, so off-table digests are
+-- unrepresentable). 'Nothing' means the spec is never servable
 -- (non-ML-DSA family - SLH-DSA levels included - external-mu
 -- mode, or an overlong context).
 mldsaSigCap :: SigSpec -> Maybe String
 mldsaSigCap (SigMLDSA alg mu ctx _)
-  | not mu
-  , BS.length ctx <= 255 = ("ML-DSA-" ++) <$> levelSuffix alg
+  | not mu = mldsaLevelCap alg ctx
+mldsaSigCap (SigMLDSA_PH alg _ _ ctx _) = mldsaLevelCap alg ctx
+mldsaSigCap _ = Nothing
+
+-- | The level capability name for one ML-DSA level + context
+-- ('Nothing' for off-family levels or overlong contexts).
+mldsaLevelCap :: PqcSigAlg -> ByteString -> Maybe String
+mldsaLevelCap alg ctx
+  | BS.length ctx <= 255 = ("ML-DSA-" ++) <$> levelSuffix alg
+  | otherwise = Nothing
   where
     levelSuffix ML_DSA_44 = Just "44"
     levelSuffix ML_DSA_65 = Just "65"
     levelSuffix ML_DSA_87 = Just "87"
     levelSuffix _ = Nothing
-mldsaSigCap _ = Nothing
 
 -- | The twelve served SLH-DSA parameter sets (the single list
 -- both engines advertise from, so capabilities cannot drift).
@@ -774,6 +804,14 @@ data SigSpec
   | SigMLDSA
       { sigPqcAlg :: !PqcSigAlg
       , sigMu :: !Bool -- ^ ML-DSA-MU external-mu mode
+      , sigContext :: !ByteString
+      , sigHedge :: !Bool -- ^ hedged vs deterministic
+      }
+  | SigMLDSA_PH
+      { sigPqcAlg :: !PqcSigAlg
+      , sigPhDigest :: !PrehashDigest -- ^ the pre-hash function (one of the ten)
+      , sigPhPrehashed :: !Bool -- ^ True: the input is PH(M) (generic row);
+                                -- False: hash the message first (variants)
       , sigContext :: !ByteString
       , sigHedge :: !Bool -- ^ hedged vs deterministic
       }

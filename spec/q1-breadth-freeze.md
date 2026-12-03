@@ -27,22 +27,22 @@ baseline's `checker_pin`.
 
 Quoted totals (equal to the baseline `summary` section, checked by gate):
 
-- total=11467: `summary.total` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- passed=5761: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- total=11850: `summary.total` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- passed=5933: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - failed=24: `summary.failed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - crashed=0: `summary.crashed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - timeout=0: `summary.timeout` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - xfailed=645: `summary.xfailed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- skipped=5037: `summary.skipped` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- skipped=5248: `summary.skipped` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 
 ## Conversion accounting
 
 Conversions at `3d75c26` are credited as the measured skip/xfail
-delta against this freeze: 5037 skipped / 645 xfailed today. A
+delta against this freeze: 5248 skipped / 645 xfailed today. A
 conversion banks when a later run at the same checker pin shows the
 delta and the frozen baseline is re-frozen after review. Same-pin
 before/after evidence is required; a pin move re-baselines the
-freeze instead of crediting conversions. The 5037 skipped / 645
+freeze instead of crediting conversions. The 5248 skipped / 645
 xfailed tallies are the Quoted totals `summary.skipped` and
 `summary.xfailed` from the same baseline artifact at the same
 envelope SHA.
@@ -147,6 +147,56 @@ them apart.
   GetObjectSize planner` on `feat/070-phase2`); producing lane
   results sha256:`21d042892fd3cac73da89badb26ffde5c030cc74f6bdf8f92301a1a48a9af8a3`
   (11467 tests; checker exit 1, the findings-expected code)
+
+### 2026-12-03 pqc-prehash-ml
+
+- before: total=11467, passed=5761, failed=24, xfailed=645,
+  skipped=5037 (`summary.*` from
+  `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`)
+- after: total=11850, passed=5933, failed=24, xfailed=645,
+  skipped=5248 (same binding)
+- converted skips, 56 (per-id skip records do not exist in any
+  artifact, so targets with reasons and counts key the rows;
+  collection grows by 383 with the newly advertised mechanisms,
+  so converted reasons key the credit, not the skipped total):
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA not supported by module`, count 5
+  - `testcases/test_hash_pqc_generic_contract.py`:
+    `CKM_HASH_ML_DSA not supported by module`, count 11
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA224 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA256 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA384 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA512 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA3_224 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA3_256 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA3_384 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHA3_512 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHAKE128 not supported by module`, count 4
+  - `testcases/test_hash_ml_dsa.py`:
+    `CKM_HASH_ML_DSA_SHAKE256 not supported by module`, count 4
+- landing: all 56 as passes (zero new fails: failed=24 and
+  xfailed=645 are the identical id sets; the 267 newly collected
+  honest skips mirror the served-mechanism matrix footprint).
+  The generic contract file passes 11/11 with 8 SLH
+  still-pending skips.
+- evidence-before: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at `a36793a5` (the objectsize re-freeze commit)
+- evidence-after: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at the re-freeze commit carrying this entry (`feat(pqc):
+  HashML-DSA pre-hash mechanisms` on `feat/070-phase3`);
+  producing lane results
+  sha256:`a690b76441e4015ae280d499f3462f6a5955ee6734b173c5ba73124b6ebd84a3`
+  (11850 tests; checker exit 1, the findings-expected code)
 
 ## First conversion target
 

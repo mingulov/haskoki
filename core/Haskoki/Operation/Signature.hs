@@ -74,6 +74,13 @@ import Haskoki.Operation
   )
 import Haskoki.Output (verdictPlan)
 import Haskoki.Recipe.Dsa (dsaRawFloorFor)
+import Haskoki.Recipe.MlDsa
+  ( MldsaMode (..)
+  , MldsaRecipe (..)
+  , decodeMldsaPrehashParams
+  , mldsaRecipeFor
+  )
+import Haskoki.Operation.Prehash (prehashOfCkm, prehashOutLen)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_RSA_PKCS, ckm_RSA_X_509)
 import Haskoki.Request (FunctionId (..), OutputIntent)
@@ -116,6 +123,42 @@ rawFloorDeny sc len = case dsaRawFloorFor (commonMech sc) of
     | len < fl -> Just (mkDeny CKR_DATA_LEN_RANGE
         ("raw DSA digest is shorter than " ++ show fl ++ " bytes"))
   _ -> Nothing
+
+-- | Generic pre-hash digest-length denial (spec Table 283): the
+-- generic row signs a caller-hashed @PH(M)@ of exactly the
+-- named digest's width; anything else refuses
+-- @CKR_DATA_LEN_RANGE@ (the callers terminate the slot).
+-- Applies to sign one-shots and finals only: verify takes any
+-- length (Table 283), and hash-specific variants hash
+-- arbitrary messages. Non-generic mechanisms pass ('Nothing').
+prehashLenDeny :: SlotCommon -> Int -> Maybe StepDeny
+prehashLenDeny sc len = case mldsaRecipeFor (commonMech sc) of
+  Just r | rmlMode r == MlDsaGeneric ->
+    case decodeMldsaPrehashParams (commonParams sc) of
+      Just (_, _, hashId) -> case prehashOfCkm hashId of
+        Just digest
+          | len /= prehashOutLen digest -> Just (mkDeny CKR_DATA_LEN_RANGE
+              ("generic pre-hash input has " ++ show len ++ " bytes, want "
+                ++ show (prehashOutLen digest)))
+        _ -> Nothing
+      Nothing -> Nothing
+  _ -> Nothing
+
+-- | Sign input-length denials: the raw-DSA floor plus the
+-- generic pre-hash width (mutually exclusive by mechanism, so
+-- order is irrelevant).
+signLenDeny :: SlotCommon -> Int -> Maybe StepDeny
+signLenDeny sc len = case rawFloorDeny sc len of
+  Just d -> Just d
+  Nothing -> prehashLenDeny sc len
+
+-- | Generic ML-DSA pre-hash mechanism (single-part only per
+-- spec Table 283 prose): multipart updates refuse. (The SLH
+-- lane generalizes this predicate to both families.)
+isMlGenericPrehash :: MechanismId -> Bool
+isMlGenericPrehash mech = case mldsaRecipeFor mech of
+  Just r -> rmlMode r == MlDsaGeneric
+  Nothing -> False
 
 -- | The active plain (non-recovery) operation in a sign/verify slot.
 withPlainSlot :: SessionOps -> SlotKind -> Either StepDeny SlotCommon
@@ -177,27 +220,38 @@ planSignUpdate ops st part = case withPlainSlot ops SlotSign of
   Right sc -> runBuffer ops st SlotSign mkActiveSign sc part
 
 -- | Buffer one multipart part for a plain sign/verify slot.
+-- Generic pre-hash rows take no multipart calls (single-part
+-- mechanisms): updates refuse @CKR_MECHANISM_INVALID@ (the
+-- operation-shape mismatch code, the A42 non-classic
+-- precedent) and terminate the slot.
 runBuffer
   :: SessionOps -> SessionState -> SlotKind
   -> (SlotCommon -> ActiveOp) -> SlotCommon -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
-runBuffer ops st kind wrap sc part = case stagedOf sc of
-  Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-    "operation is finalized; retry the staged output instead"))
-  Nothing -> case gateDataCall st sc of
-    GateDeny d term ->
-      (if term then removeSingle kind ops else ops, st, denyOutcome d)
-    GateOk st' sc' -> case validateSignatureIn sc' part of
-      Left d -> (removeSingle kind ops, st', denyOutcome d)
-      Right joined ->
-        let sc'' = setBuffered joined sc'
-        in ( insertOp (wrap sc'') ops
-        , st'
-        , StepOutcome CKR_OK [] Nothing
-            ["buffered " ++ show (BS.length part)
-              ++ " bytes (" ++ show (BS.length (bufferedOf sc''))
-              ++ " total)"] [] Nothing
-        )
+runBuffer ops st kind wrap sc part
+  | isMlGenericPrehash (commonMech sc) =
+      ( removeSingle kind ops
+      , st
+      , denyOutcome (mkDeny CKR_MECHANISM_INVALID
+          "generic pre-hash takes no multipart calls")
+      )
+  | otherwise = case stagedOf sc of
+      Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+        "operation is finalized; retry the staged output instead"))
+      Nothing -> case gateDataCall st sc of
+        GateDeny d term ->
+          (if term then removeSingle kind ops else ops, st, denyOutcome d)
+        GateOk st' sc' -> case validateSignatureIn sc' part of
+          Left d -> (removeSingle kind ops, st', denyOutcome d)
+          Right joined ->
+            let sc'' = setBuffered joined sc'
+            in ( insertOp (wrap sc'') ops
+            , st'
+            , StepOutcome CKR_OK [] Nothing
+                ["buffered " ++ show (BS.length part)
+                  ++ " bytes (" ++ show (BS.length (bufferedOf sc''))
+                  ++ " total)"] [] Nothing
+            )
 
 -- | Plan a sign one-shot. Allowed only before any update.
 planSignOneShot
@@ -219,7 +273,7 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
             Left d -> (removeSingle SlotSign ops, st', denyOutcome d)
             Right joined ->
               let sc'' = setBuffered joined sc'
-              in case rawFloorDeny sc'' (BS.length (bufferedOf sc'')) of
+              in case signLenDeny sc'' (BS.length (bufferedOf sc'')) of
                 Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
                 Nothing ->
                   ( insertOp (mkActiveSign sc'') ops
@@ -244,7 +298,7 @@ planSignFinal ops st _name = case withPlainSlot ops SlotSign of
     Nothing -> case gateDataCall st sc of
       GateDeny d term ->
         (if term then removeSingle SlotSign ops else ops, st, denyOutcome d)
-      GateOk st' sc' -> case rawFloorDeny sc' (BS.length (bufferedOf sc')) of
+      GateOk st' sc' -> case signLenDeny sc' (BS.length (bufferedOf sc')) of
         Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
         Nothing ->
           ( insertOp (mkActiveSign sc') ops

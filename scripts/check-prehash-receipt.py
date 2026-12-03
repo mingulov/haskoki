@@ -2,7 +2,7 @@
 """R-11 pre-hash probe receipt gate: the HashML-DSA/HashSLH-DSA probe
 receipt must exist, name the pinned OpenSSL, record per-family
 message-encoding-0 accept/reject, give every digest-table entry a
-verdict, and agree with the 22 pre-hash ledger rows.
+verdict, and agree with the live pre-hash ledger rows.
 
 Receipt: spec/pqc-prehash-probe-receipt.json. Schema (v1):
   openssl_pin            == Dockerfile ARG OPENSSL_VERSION (4.1.0)
@@ -20,10 +20,22 @@ Receipt: spec/pqc-prehash-probe-receipt.json. Schema (v1):
   ckr_map                {"message_encoding_0_accept": "CKR_*",
                           "message_encoding_0_reject": "CKR_*"}
   verdict_per_row        {22 x "mech:CKM_HASH_*": fix/defer-with-trigger},
-                         keys == the ledger pre-hash row ids, values ==
-                         the ledger decisions (receipt and ledger agree).
+                         the frozen R-11 proof set (never shrinks);
+                         live-row values == the ledger decisions.
 
-The 22 rows are the ledger rows mech:CKM_HASH_ML_DSA* and
+Family migration (Phase 3 pre-hash slice): served families delete
+their ledger rows by set equality, so the live-row check
+tracks only UNFLIPPED families while the frozen receipt file
+stays the immutable R-11 proof for all 22 rows. A family is
+flipped when all 11 of its spec/mechanisms.json rows carry
+support.real == "tested" and support.behavior == "tested".
+The gate then requires: the live ledger carries exactly the
+unflipped families' rows (a flipped row still present, or an
+unflipped row missing, fails); live decisions agree with the
+receipt; and the receipt still names all 22 rows with a
+complete digest table.
+
+The 22 rows are mech:CKM_HASH_ML_DSA* and
 mech:CKM_HASH_SLH_DSA* (base + 10 digest variants per family).
 
 Usage: python3 scripts/check-prehash-receipt.py [--self-test]
@@ -38,6 +50,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 RECEIPT = REPO / "spec" / "pqc-prehash-probe-receipt.json"
 LEDGER = REPO / "spec" / "findings-ledger.json"
+MECHANISMS = REPO / "spec" / "mechanisms.json"
 DOCKERFILE = REPO / "Dockerfile"
 
 SCHEMA = "pqc-prehash-probe-receipt/1"
@@ -64,15 +77,45 @@ def docker_pin():
 
 
 def ledger_prehash_rows():
-    """{id: decision} for the 22 pre-hash ledger rows."""
+    """{id: decision} for the live pre-hash ledger rows."""
     ledger = json.loads(LEDGER.read_text())
     return {r["id"]: r["decision"] for r in ledger["rows"]
             if PREHASH_RE.match(r["id"])}
 
 
-def validate(receipt, ledger_rows, pin):
+def row_family(rid):
+    """The receipt family ("ML-DSA"/"SLH-DSA") for a pre-hash row
+    id, or None when the id is not a pre-hash row."""
+    m = PREHASH_RE.match(rid)
+    if m is None:
+        return None
+    return "ML-DSA" if m.group(1) == "ML" else "SLH-DSA"
+
+
+def flipped_families():
+    """Families whose 11 spec/mechanisms.json rows are all served
+    (support.real and support.behavior both "tested"). Raises
+    KeyError/ValueError on unreadable input (the caller reports)."""
+    doc = json.loads(MECHANISMS.read_text())
+    by_name = {m["canonical_name"]: m.get("support", {})
+               for m in doc["mechanisms"]}
+    flipped = set()
+    for fam, prefix in (("ML-DSA", "CKM_HASH_ML_DSA"),
+                        ("SLH-DSA", "CKM_HASH_SLH_DSA")):
+        names = [n for n in by_name
+                 if n == prefix or n.startswith(prefix + "_")]
+        if len(names) == 11 and all(
+                by_name[n].get("real") == "tested"
+                and by_name[n].get("behavior") == "tested"
+                for n in names):
+            flipped.add(fam)
+    return flipped
+
+
+def validate(receipt, ledger_rows, pin, flipped=frozenset()):
     """Error strings (empty == valid). ledger_rows is {id: decision},
-    pin the expected Dockerfile pin."""
+    pin the expected Dockerfile pin, flipped the served families
+    whose rows were deleted by set equality."""
     errs = []
     if not isinstance(receipt, dict):
         return ["receipt is not a JSON object"]
@@ -100,10 +143,24 @@ def validate(receipt, ledger_rows, pin):
         errs.append("verdict_per_row is not an object")
         vpr = {}
     else:
-        for rid in sorted(set(vpr) - set(ledger_rows)):
-            errs.append("verdict_per_row names unknown row %s" % rid)
-        for rid in sorted(set(ledger_rows) - set(vpr)):
-            errs.append("verdict_per_row misses ledger row %s" % rid)
+        for rid in sorted(set(vpr)):
+            if row_family(rid) is None:
+                errs.append("verdict_per_row names non-pre-hash row %s" % rid)
+        n_ml = sum(1 for r in vpr if row_family(r) == "ML-DSA")
+        n_slh = sum(1 for r in vpr if row_family(r) == "SLH-DSA")
+        if len(vpr) != 22 or n_ml != 11 or n_slh != 11:
+            errs.append("verdict_per_row must name all 22 frozen rows "
+                        "(11 per family); got %d (%d ML-DSA, %d SLH-DSA)"
+                        % (len(vpr), n_ml, n_slh))
+        expected_live = {r for r in vpr if row_family(r) not in flipped}
+        for rid in sorted(set(ledger_rows) - expected_live):
+            if rid in vpr:
+                errs.append("ledger still carries flipped-family row %s "
+                            "(serve deletes it by set equality)" % rid)
+            else:
+                errs.append("ledger carries unknown pre-hash row %s" % rid)
+        for rid in sorted(expected_live - set(ledger_rows)):
+            errs.append("ledger misses live pre-hash row %s" % rid)
         for rid, v in vpr.items():
             if v not in VERDICTS:
                 errs.append("verdict_per_row[%s] verdict %r not in %s"
@@ -197,24 +254,33 @@ def run_gate():
             KeyError) as e:
         print("FAIL: cannot read ledger pre-hash rows: %s" % e)
         return 1
-    if len(ledger_rows) != 22:
-        print("FAIL: ledger carries %d pre-hash rows, want 22"
-              % len(ledger_rows))
+    try:
+        flipped = flipped_families()
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError,
+            KeyError) as e:
+        print("FAIL: cannot read mechanisms flip state: %s" % e)
+        return 1
+    want_live = 22 - 11 * len(flipped)
+    if len(ledger_rows) != want_live:
+        print("FAIL: ledger carries %d pre-hash rows, want %d "
+              "(flipped: %s)" % (len(ledger_rows), want_live,
+                                 ", ".join(sorted(flipped)) or "none"))
         return 1
     pin = docker_pin()
     if pin is None:
         print("FAIL: cannot parse ARG OPENSSL_VERSION from Dockerfile")
         return 1
-    errs = validate(receipt, ledger_rows, pin)
+    errs = validate(receipt, ledger_rows, pin, flipped)
     for e in errs:
         print("FAIL: " + e)
     if errs:
         return 1
     fams = receipt["families"]
     print("prehash-receipt: ok (OpenSSL %s; ML-DSA encoding-0 %s, "
-          "SLH-DSA encoding-0 %s; 22 rows agree)"
+          "SLH-DSA encoding-0 %s; %d live rows agree; flipped: %s)"
           % (pin, fams["ML-DSA"]["message_encoding_0"],
-             fams["SLH-DSA"]["message_encoding_0"]))
+             fams["SLH-DSA"]["message_encoding_0"], len(ledger_rows),
+             ", ".join(sorted(flipped)) or "none"))
     return 0
 
 
@@ -226,6 +292,7 @@ def self_test():
     try:
         base = json.loads(RECEIPT.read_text())
         ledger_rows = ledger_prehash_rows()
+        live_flipped = flipped_families()
     except (json.JSONDecodeError, UnicodeDecodeError, OSError,
             KeyError) as e:
         print("FAIL: self-test cannot load fixtures: %s" % e)
@@ -244,10 +311,26 @@ def self_test():
             print("FAIL control %s was accepted" % name)
             bad += 1
 
-    if validate(base, ledger_rows, pin):
-        print("FAIL: unmodified receipt does not validate")
+    def expect_ok(name, errs):
+        nonlocal bad
+        if not errs:
+            print("ok   control %s -> accepted" % name)
+        else:
+            print("FAIL control %s was rejected: %s" % (name, errs[0]))
+            bad += 1
+
+    # The frozen receipt is self-consistent against the
+    # synthesized pre-migration live set (all 22 rows live),
+    # and agrees with the ACTUAL live set under migration.
+    full22 = dict(base["verdict_per_row"])
+    if validate(base, full22, pin):
+        print("FAIL: unmodified receipt does not validate pre-migration")
         return 1
-    print("ok   baseline validates")
+    print("ok   baseline validates pre-migration")
+    if validate(base, ledger_rows, pin, live_flipped):
+        print("FAIL: unmodified receipt does not validate live")
+        return 1
+    print("ok   baseline validates live")
 
     def mutate(path, value):
         d = copy.deepcopy(base)
@@ -260,66 +343,90 @@ def self_test():
             node[path[-1]] = value
         return d
 
-    rid0 = sorted(ledger_rows)[0]
+    rid0 = sorted(full22)[0]
     expect("pin-mismatch",
-           validate(mutate(["openssl_pin"], "9.9.9"), ledger_rows, pin))
+           validate(mutate(["openssl_pin"], "9.9.9"), full22, pin))
     expect("version-line-mismatch",
            validate(mutate(["openssl_version_string"],
-                           "OpenSSL 9.9.9 1 Jan 2030"), ledger_rows, pin))
+                           "OpenSSL 9.9.9 1 Jan 2030"), full22, pin))
     expect("family-dropped",
            validate(mutate(["families"], {"ML-DSA": base["families"]["ML-DSA"]}),
-                    ledger_rows, pin))
+                    full22, pin))
     expect("answer-not-yes-no",
            validate(mutate(["families", "ML-DSA", "message_encoding_0"],
-                           "maybe"), ledger_rows, pin))
+                           "maybe"), full22, pin))
     d = copy.deepcopy(base)
     del d["digest_table"][0]["verdict"]
-    expect("digest-entry-without-verdict", validate(d, ledger_rows, pin))
+    expect("digest-entry-without-verdict", validate(d, full22, pin))
     d = copy.deepcopy(base)
     other = "defer-with-trigger" \
         if d["digest_table"][0]["verdict"] == "fix" else "fix"
     d["digest_table"][0]["verdict"] = other
-    expect("digest-verdict-disagrees", validate(d, ledger_rows, pin))
+    expect("digest-verdict-disagrees", validate(d, full22, pin))
     d = copy.deepcopy(base)
     del d["verdict_per_row"][rid0]
-    expect("row-id-missing", validate(d, ledger_rows, pin))
+    expect("row-id-missing", validate(d, full22, pin))
     d = copy.deepcopy(base)
     d["verdict_per_row"]["mech:CKM_HASH_ML_DSA_BOGUS"] = "fix"
-    expect("row-id-unknown", validate(d, ledger_rows, pin))
+    expect("row-id-unknown", validate(d, full22, pin))
     d = copy.deepcopy(base)
     d["verdict_per_row"][rid0] = other \
         if d["verdict_per_row"][rid0] == "fix" else "fix"
-    if d["verdict_per_row"][rid0] == ledger_rows[rid0]:
+    if d["verdict_per_row"][rid0] == full22[rid0]:
         d["verdict_per_row"][rid0] = "defer-with-trigger" \
-            if ledger_rows[rid0] == "fix" else "fix"
+            if full22[rid0] == "fix" else "fix"
     expect("row-verdict-disagrees-with-ledger",
-           validate(d, ledger_rows, pin))
+           validate(d, full22, pin))
     expect("kat-ids-empty", validate(mutate(["kat_ids"], []),
-                                     ledger_rows, pin))
+                                     full22, pin))
     expect("kat-id-malformed",
-           validate(mutate(["kat_ids"], ["tcId 42"]), ledger_rows, pin))
+           validate(mutate(["kat_ids"], ["tcId 42"]), full22, pin))
     expect("ckr-accept-not-ckr",
            validate(mutate(["ckr_map", "message_encoding_0_accept"], "OK"),
-                    ledger_rows, pin))
+                    full22, pin))
     expect("schema-wrong", validate(mutate(["schema"], "other/9"),
-                                    ledger_rows, pin))
+                                    full22, pin))
     d = copy.deepcopy(base)
     d["families"]["ML-DSA"]["message_encoding_0"] = "no"
-    expect("family-no-with-fix-rows", validate(d, ledger_rows, pin))
+    expect("family-no-with-fix-rows", validate(d, full22, pin))
     d = copy.deepcopy(base)
     d["verdict_per_row"][rid0] = "defer-with-trigger"
     for e in d["digest_table"]:
         if e["ledger_row"] == rid0:
             e["verdict"] = "defer-with-trigger"
-    ledger2 = dict(ledger_rows)
+    ledger2 = dict(full22)
     ledger2[rid0] = "defer-with-trigger"
     expect("family-yes-with-defer-row", validate(d, ledger2, pin))
     d = copy.deepcopy(base)
     d["digest_table"] = d["digest_table"][:1]
-    expect("digest-table-partial", validate(d, ledger_rows, pin))
+    expect("digest-table-partial", validate(d, full22, pin))
     d = copy.deepcopy(base)
     d["digest_table"][1] = copy.deepcopy(d["digest_table"][0])
-    expect("digest-row-duplicated", validate(d, ledger_rows, pin))
+    expect("digest-row-duplicated", validate(d, full22, pin))
+    # Migration controls: one family flipped (ML served, SLH
+    # live), both flipped, and the failure directions.
+    slh_live = {r: v for r, v in full22.items()
+                if row_family(r) == "SLH-DSA"}
+    ml_live = {r: v for r, v in full22.items()
+               if row_family(r) == "ML-DSA"}
+    expect_ok("migrated-ml-flip-validates",
+              validate(base, slh_live, pin, frozenset({"ML-DSA"})))
+    expect_ok("migrated-both-flipped-validates",
+              validate(base, {}, pin, frozenset({"ML-DSA", "SLH-DSA"})))
+    expect("migrated-flipped-row-present",
+           validate(base, full22, pin, frozenset({"ML-DSA"})))
+    slh_short = dict(slh_live)
+    del slh_short[sorted(slh_short)[0]]
+    expect("migrated-live-row-missing",
+           validate(base, slh_short, pin, frozenset({"ML-DSA"})))
+    slh_flipped_decision = dict(slh_live)
+    slh_flipped_decision[sorted(slh_flipped_decision)[0]] = "defer-with-trigger"
+    expect("migrated-live-decision-disagrees",
+           validate(base, slh_flipped_decision, pin, frozenset({"ML-DSA"})))
+    d = copy.deepcopy(base)
+    del d["verdict_per_row"][sorted(ml_live)[0]]
+    expect("migrated-proof-shrunk",
+           validate(d, slh_live, pin, frozenset({"ML-DSA"})))
     if bad:
         return 1
     print("prehash-receipt self-test: ok")

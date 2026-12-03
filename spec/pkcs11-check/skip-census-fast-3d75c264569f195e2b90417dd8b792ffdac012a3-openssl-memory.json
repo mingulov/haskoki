@@ -3,14 +3,14 @@
  "checker_pin": "3d75c264569f195e2b90417dd8b792ffdac012a3",
  "lane": "fast",
  "totals": {
-  "skipped": 5037,
-  "n_reasons": 2700,
+  "skipped": 5248,
+  "n_reasons": 2787,
   "n_clusters": 99,
   "n_xfailed": 645
  },
  "clusters": {
   "<MECH>: registered mechanism -- tested elsewhere": {
-   "skips": 948,
+   "skips": 981,
    "members": [
     {
      "reason": "AES_CBC: registered mechanism -- tested elsewhere",
@@ -590,6 +590,50 @@
     },
     {
      "reason": "GOST28147_KEY_GEN: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: registered mechanism -- tested elsewhere",
      "count": 3
     },
     {
@@ -1276,11 +1320,10 @@
      "reason": "XOR_BASE_AND_DATA: registered mechanism -- tested elsewhere",
      "count": 3
     }
-   ],
-   "n_reasons": 316
+   ]
   },
   "<MECH>: mechanism params are not required": {
-   "skips": 724,
+   "skips": 804,
    "members": [
     {
      "reason": "RSA_X_509: mechanism params are not required",
@@ -1468,6 +1511,46 @@
     },
     {
      "reason": "EDDSA: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: mechanism params are not required",
      "count": 8
     },
     {
@@ -1746,11 +1829,10 @@
      "reason": "SHA_1: mechanism params are not required",
      "count": 2
     }
-   ],
-   "n_reasons": 116
+   ]
   },
   "<MECH>: CKF_SIGN_RECOVER not advertised": {
-   "skips": 314,
+   "skips": 325,
    "members": [
     {
      "reason": "AES_CBC: CKF_SIGN_RECOVER not advertised",
@@ -2330,6 +2412,50 @@
     },
     {
      "reason": "GOST28147_KEY_GEN: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: CKF_SIGN_RECOVER not advertised",
      "count": 1
     },
     {
@@ -3008,11 +3134,10 @@
      "reason": "XOR_BASE_AND_DATA: CKF_SIGN_RECOVER not advertised",
      "count": 1
     }
-   ],
-   "n_reasons": 314
+   ]
   },
   "<MECH>: CKF_VERIFY_RECOVER not advertised": {
-   "skips": 314,
+   "skips": 325,
    "members": [
     {
      "reason": "AES_CBC: CKF_VERIFY_RECOVER not advertised",
@@ -3592,6 +3717,50 @@
     },
     {
      "reason": "GOST28147_KEY_GEN: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: CKF_VERIFY_RECOVER not advertised",
      "count": 1
     },
     {
@@ -4270,11 +4439,10 @@
      "reason": "XOR_BASE_AND_DATA: CKF_VERIFY_RECOVER not advertised",
      "count": 1
     }
-   ],
-   "n_reasons": 314
+   ]
   },
   "<MECH>: CKF_DIGEST not advertised": {
-   "skips": 299,
+   "skips": 310,
    "members": [
     {
      "reason": "AES_CBC: CKF_DIGEST not advertised",
@@ -4838,6 +5006,50 @@
     },
     {
      "reason": "GOST28147_KEY_GEN: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: CKF_DIGEST not advertised",
      "count": 1
     },
     {
@@ -5472,11 +5684,10 @@
      "reason": "XOR_BASE_AND_DATA: CKF_DIGEST not advertised",
      "count": 1
     }
-   ],
-   "n_reasons": 299
+   ]
   },
   "<MECH>: registry negative permission test needs secret-key keygen": {
-   "skips": 287,
+   "skips": 331,
    "members": [
     {
      "reason": "RSA_PKCS_OAEP: registry negative permission test needs secret-key keygen",
@@ -5603,6 +5814,50 @@
      "count": 4
     },
     {
+     "reason": "HASH_ML_DSA: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
      "reason": "MD5_RSA_PKCS: registry negative permission test needs secret-key keygen",
      "count": 4
     },
@@ -5710,11 +5965,10 @@
      "reason": "PUB_KEY_FROM_PRIV_KEY: registry negative permission test needs secret-key keygen",
      "count": 2
     }
-   ],
-   "n_reasons": 58
+   ]
   },
   "<MECH>: CKF_DECRYPT not advertised": {
-   "skips": 259,
+   "skips": 270,
    "members": [
     {
      "reason": "AES_CBC_ENCRYPT_DATA: CKF_DECRYPT not advertised",
@@ -6114,6 +6368,50 @@
     },
     {
      "reason": "GOST28147_KEY_GEN: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: CKF_DECRYPT not advertised",
      "count": 1
     },
     {
@@ -6752,11 +7050,10 @@
      "reason": "XOR_BASE_AND_DATA: CKF_DECRYPT not advertised",
      "count": 1
     }
-   ],
-   "n_reasons": 259
+   ]
   },
   "<MECH>: CKF_ENCRYPT not advertised": {
-   "skips": 259,
+   "skips": 270,
    "members": [
     {
      "reason": "AES_CBC_ENCRYPT_DATA: CKF_ENCRYPT not advertised",
@@ -7156,6 +7453,50 @@
     },
     {
      "reason": "GOST28147_KEY_GEN: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: CKF_ENCRYPT not advertised",
      "count": 1
     },
     {
@@ -7794,8 +8135,7 @@
      "reason": "XOR_BASE_AND_DATA: CKF_ENCRYPT not advertised",
      "count": 1
     }
-   ],
-   "n_reasons": 259
+   ]
   },
   "<MECH>: CKF_SIGN not advertised": {
    "skips": 215,
@@ -8660,8 +9000,7 @@
      "reason": "XOR_BASE_AND_DATA: CKF_SIGN not advertised",
      "count": 1
     }
-   ],
-   "n_reasons": 215
+   ]
   },
   "<MECH>: CKF_VERIFY not advertised": {
    "skips": 215,
@@ -9526,11 +9865,10 @@
      "reason": "XOR_BASE_AND_DATA: CKF_VERIFY not advertised",
      "count": 1
     }
-   ],
-   "n_reasons": 215
+   ]
   },
   "<MECH>: registry message permission test needs secret-key keygen": {
-   "skips": 200,
+   "skips": 244,
    "members": [
     {
      "reason": "RSA_X_509: registry message permission test needs secret-key keygen",
@@ -9618,6 +9956,50 @@
     },
     {
      "reason": "EDDSA: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA224: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA256: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA384: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_224: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_256: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_384: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA3_512: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHA512: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE128: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_ML_DSA_SHAKE256: registry message permission test needs secret-key keygen",
      "count": 4
     },
     {
@@ -9728,8 +10110,7 @@
      "reason": "SLH_DSA: registry message permission test needs secret-key keygen",
      "count": 4
     }
-   ],
-   "n_reasons": 49
+   ]
   },
   "<MECH>: registry derive negative needs dedicated params": {
    "skips": 144,
@@ -9898,8 +10279,7 @@
      "reason": "SEED_ECB_ENCRYPT_DATA: registry derive negative needs dedicated params",
      "count": 2
     }
-   ],
-   "n_reasons": 41
+   ]
   },
   "<MECH> not supported": {
    "skips": 138,
@@ -10100,16 +10480,11 @@
      "reason": "CKM_SHAKE_256 not supported",
      "count": 1
     }
-   ],
-   "n_reasons": 49
+   ]
   },
   "<MECH> not supported by module": {
-   "skips": 133,
+   "skips": 77,
    "members": [
-    {
-     "reason": "CKM_HASH_ML_DSA not supported by module",
-     "count": 16
-    },
     {
      "reason": "CKM_HASH_SLH_DSA not supported by module",
      "count": 13
@@ -10125,46 +10500,6 @@
     {
      "reason": "CKM_XMSS_KEY_PAIR_GEN not supported by module",
      "count": 5
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA224 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA256 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA384 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA3_224 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA3_256 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA3_384 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA3_512 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHA512 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHAKE128 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_ML_DSA_SHAKE256 not supported by module",
-     "count": 4
     },
     {
      "reason": "CKM_HASH_SLH_DSA_SHA224 not supported by module",
@@ -10218,18 +10553,16 @@
      "reason": "CKM_XMSSMT not supported by module",
      "count": 3
     }
-   ],
-   "n_reasons": 28
+   ]
   },
   "No KAT vectors for this mechanism": {
-   "skips": 90,
+   "skips": 101,
    "members": [
     {
      "reason": "No KAT vectors for this mechanism",
-     "count": 90
+     "count": 101
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: generic-secret key type may be valid": {
    "skips": 88,
@@ -10322,8 +10655,7 @@
      "reason": "SHA_1_HMAC_GENERAL: generic-secret key type may be valid",
      "count": 4
     }
-   ],
-   "n_reasons": 22
+   ]
   },
   "Destructive test (use --p<N>-destructive to enable": {
    "skips": 78,
@@ -10332,8 +10664,7 @@
      "reason": "Destructive test (use --p11-destructive to enable",
      "count": 78
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: dsa requires external domain parameters": {
    "skips": 58,
@@ -10378,8 +10709,7 @@
      "reason": "DSA: dsa requires external domain parameters",
      "count": 4
     }
-   ],
-   "n_reasons": 10
+   ]
   },
   "inapplicable: franken object correctly refused; row not exercised": {
    "skips": 23,
@@ -10388,8 +10718,7 @@
      "reason": "inapplicable: franken object correctly refused; row not exercised",
      "count": 23
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: protocol KDF (...) -- complex params, skipped here": {
    "skips": 19,
@@ -10470,8 +10799,7 @@
      "reason": "TLS_KDF: protocol KDF (TLS/SSL/IKE/SP800/Signal) -- complex params, skipped here",
      "count": 1
     }
-   ],
-   "n_reasons": 19
+   ]
   },
   "<MECH> does not advertise CKF_MESSAGE_ENCRYPT": {
    "skips": 13,
@@ -10484,8 +10812,7 @@
      "reason": "CKM_AES_CCM does not advertise CKF_MESSAGE_ENCRYPT",
      "count": 1
     }
-   ],
-   "n_reasons": 2
+   ]
   },
   "<MECH>: requires domain parameters -- skipped": {
    "skips": 12,
@@ -10502,8 +10829,7 @@
      "reason": "X9_42_DH_KEY_PAIR_GEN: requires domain parameters -- skipped",
      "count": 4
     }
-   ],
-   "n_reasons": 3
+   ]
   },
   "<MECH>: derive param construction not yet implemented in this generic test": {
    "skips": 11,
@@ -10552,8 +10878,7 @@
      "reason": "X9_42_DH_DERIVE: derive param construction not yet implemented in this generic test",
      "count": 1
     }
-   ],
-   "n_reasons": 11
+   ]
   },
   "<MECH>: no key_type defined in registry config": {
    "skips": 11,
@@ -10602,8 +10927,7 @@
      "reason": "PBE_SHA1_RC4_40: no key_type defined in registry config",
      "count": 1
     }
-   ],
-   "n_reasons": 11
+   ]
   },
   "<MECH> does not advertise CKF_MULTI_MESSAGE": {
    "skips": 10,
@@ -10612,8 +10936,7 @@
      "reason": "CKM_SHA256_RSA_PKCS does not advertise CKF_MULTI_MESSAGE",
      "count": 10
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Module exposes C_LoginUser but returns CKR_FUNCTION_NOT_SUPPORTED (stub": {
    "skips": 10,
@@ -10622,8 +10945,7 @@
      "reason": "Module exposes C_LoginUser but returns CKR_FUNCTION_NOT_SUPPORTED (stub",
      "count": 10
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: domain parameter generation -- skipped": {
    "skips": 9,
@@ -10640,8 +10962,7 @@
      "reason": "X9_42_DH_PARAMETER_GEN: domain parameter generation -- skipped",
      "count": 3
     }
-   ],
-   "n_reasons": 3
+   ]
   },
   "<MECH> does not advertise CKF_MESSAGE_DECRYPT": {
    "skips": 8,
@@ -10650,8 +10971,7 @@
      "reason": "CKM_AES_GCM does not advertise CKF_MESSAGE_DECRYPT",
      "count": 8
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: no code point known to pkcs<N>-check (pass --p<N>-vendor-mechanism KMAC_<N>=<N>x... for a vendor mecha": {
    "skips": 8,
@@ -10664,8 +10984,7 @@
      "reason": "CKM_KMAC_256: no code point known to pkcs11-check (pass --p11-vendor-mechanism KMAC_256=0x... for a vendor mechanism",
      "count": 4
     }
-   ],
-   "n_reasons": 2
+   ]
   },
   "CKA_UNIQUE_ID requires PKCS#<N> >= <N>.<N>; cryptokiVersion is <N>.<N> -- UNIQUE_ID not applicable": {
    "skips": 7,
@@ -10674,8 +10993,7 @@
      "reason": "CKA_UNIQUE_ID requires PKCS#11 >= 3.0; cryptokiVersion is 2.40 -- UNIQUE_ID not applicable",
      "count": 7
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: requires external domain parameters (DSA/DH/GOSTR/KEA -- not covered by this test": {
    "skips": 6,
@@ -10692,8 +11010,7 @@
      "reason": "X9_42_DH_KEY_PAIR_GEN: requires external domain parameters (DSA/DH/GOSTR/KEA -- not covered by this test",
      "count": 2
     }
-   ],
-   "n_reasons": 3
+   ]
   },
   "Domain parameter generation not covered by this test": {
    "skips": 6,
@@ -10702,8 +11019,7 @@
      "reason": "Domain parameter generation not covered by this test",
      "count": 6
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKO_PROFILE objects present": {
    "skips": 6,
@@ -10712,8 +11028,7 @@
      "reason": "No CKO_PROFILE objects present",
      "count": 6
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKO_VALIDATION objects present": {
    "skips": 5,
@@ -10722,8 +11037,7 @@
      "reason": "No CKO_VALIDATION objects present",
      "count": 5
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "fault-proxy not available (set P<N>TEST_FAULT_PROXY_SO or install to /usr/lib/pkcs<N>/": {
    "skips": 5,
@@ -10732,8 +11046,7 @@
      "reason": "fault-proxy not available (set P11TEST_FAULT_PROXY_SO or install to /usr/lib/pkcs11/",
      "count": 5
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "got empty parameter set for (tc": {
    "skips": 5,
@@ -10742,8 +11055,7 @@
      "reason": "got empty parameter set for (tc",
      "count": 5
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH> not advertised": {
    "skips": 4,
@@ -10756,8 +11068,7 @@
      "reason": "CKM_RSA_PKCS_KEY_PAIR_GEN not advertised",
      "count": 2
     }
-   ],
-   "n_reasons": 2
+   ]
   },
   "CKA_CHECK_VALUE is not supported": {
    "skips": 4,
@@ -10766,8 +11077,7 @@
      "reason": "CKA_CHECK_VALUE is not supported",
      "count": 4
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "C_GetOperationState is not supported": {
    "skips": 4,
@@ -10776,8 +11086,7 @@
      "reason": "C_GetOperationState is not supported",
      "count": 4
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKO_TRUST objects present": {
    "skips": 4,
@@ -10786,8 +11095,7 @@
      "reason": "No CKO_TRUST objects present",
      "count": 4
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: domain parameter generation -- no key type check": {
    "skips": 3,
@@ -10804,8 +11112,7 @@
      "reason": "X9_42_DH_PARAMETER_GEN: domain parameter generation -- no key type check",
      "count": 1
     }
-   ],
-   "n_reasons": 3
+   ]
   },
   "<MECH>: hybrid ECDH-AES wrap not covered here": {
    "skips": 3,
@@ -10822,8 +11129,7 @@
      "reason": "ECDH_X_AES_KEY_WRAP: hybrid ECDH-AES wrap not covered here",
      "count": 1
     }
-   ],
-   "n_reasons": 3
+   ]
   },
   "Mechanism <MECH> lacks required capability CKF_ENCRYPT": {
    "skips": 3,
@@ -10832,8 +11138,7 @@
      "reason": "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT",
      "count": 3
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKO_MECHANISM objects present": {
    "skips": 3,
@@ -10842,8 +11147,7 @@
      "reason": "No CKO_MECHANISM objects present",
      "count": 3
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "inapplicable: malformed object correctly refused; downstream row not exercised": {
    "skips": 3,
@@ -10852,8 +11156,7 @@
      "reason": "inapplicable: malformed object correctly refused; downstream row not exercised",
      "count": 3
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "x<N>-limbo data not found. Run scripts/fetch-optional-data.sh x<N>-limbo": {
    "skips": 3,
@@ -10862,8 +11165,7 @@
      "reason": "x509-limbo data not found. Run scripts/fetch-optional-data.sh x509-limbo",
      "count": 3
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH> does not advertise CKF_WRAP and CKF_UNWRAP": {
    "skips": 2,
@@ -10876,8 +11178,7 @@
      "reason": "CKM_AES_GCM does not advertise CKF_WRAP and CKF_UNWRAP",
      "count": 1
     }
-   ],
-   "n_reasons": 2
+   ]
   },
   "<MECH>: AES-XTS multipart not widely supported": {
    "skips": 2,
@@ -10886,8 +11187,7 @@
      "reason": "AES_XTS: AES-XTS multipart not widely supported",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "CKA_DERIVE_TEMPLATE not supported at base-key import: CKR_ATTRIBUTE_TYPE_INVALID": {
    "skips": 2,
@@ -10896,8 +11196,7 @@
      "reason": "CKA_DERIVE_TEMPLATE not supported at base-key import: CKR_ATTRIBUTE_TYPE_INVALID",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "CKA_WRAP_WITH_TRUSTED not supported: Unexpected CK_RV CKR_ATTRIBUTE_TYPE_INVALID; expected one of: CKR_OK": {
    "skips": 2,
@@ -10906,8 +11205,7 @@
      "reason": "CKA_WRAP_WITH_TRUSTED not supported: Unexpected CK_RV CKR_ATTRIBUTE_TYPE_INVALID; expected one of: CKR_OK",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "C_VerifySignatureInit listed but not operational": {
    "skips": 2,
@@ -10916,8 +11214,7 @@
      "reason": "C_VerifySignatureInit listed but not operational",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Function C_DigestXof not present in module": {
    "skips": 2,
@@ -10926,8 +11223,7 @@
      "reason": "Function C_DigestXof not present in module",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Function C_DigestXofFinal not present in module": {
    "skips": 2,
@@ -10936,8 +11232,7 @@
      "reason": "Function C_DigestXofFinal not present in module",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Module uses different ML-KEM parameter set (ct_len=<N>": {
    "skips": 2,
@@ -10946,8 +11241,7 @@
      "reason": "Module uses different ML-KEM parameter set (ct_len=1088",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKH_MONOTONIC_COUNTER objects present": {
    "skips": 2,
@@ -10956,8 +11250,7 @@
      "reason": "No CKH_MONOTONIC_COUNTER objects present",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKO_HW_FEATURE objects present": {
    "skips": 2,
@@ -10966,8 +11259,7 @@
      "reason": "No CKO_HW_FEATURE objects present",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No vendor mechanisms advertised": {
    "skips": 2,
@@ -10976,8 +11268,7 @@
      "reason": "No vendor mechanisms advertised",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Only relevant for v<N>.<N> modules": {
    "skips": 2,
@@ -10986,8 +11277,7 @@
      "reason": "Only relevant for v2.40 modules",
      "count": 2
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "RSA-<N> modulus bits: key size <N> outside advertised range for <MECH>": {
    "skips": 2,
@@ -11000,8 +11290,7 @@
      "reason": "RSA-3072 modulus bits: key size 3072 outside advertised range for RSA_PKCS_KEY_PAIR_GEN",
      "count": 1
     }
-   ],
-   "n_reasons": 2
+   ]
   },
   "<MECH> does not advertise CKF_MESSAGE_SIGN": {
    "skips": 1,
@@ -11010,8 +11299,7 @@
      "reason": "CKM_AES_GMAC does not advertise CKF_MESSAGE_SIGN",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH> does not advertise CKF_MULTI_MESSAGE for multipart message decrypt": {
    "skips": 1,
@@ -11020,8 +11308,7 @@
      "reason": "AES_CBC does not advertise CKF_MULTI_MESSAGE for multipart message decrypt",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH> does not advertise CKF_MULTI_MESSAGE for multipart message encrypt": {
    "skips": 1,
@@ -11030,8 +11317,7 @@
      "reason": "AES_CBC does not advertise CKF_MULTI_MESSAGE for multipart message encrypt",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH> provider-generated IV convention 'strict' not supported: C_EncryptInit: Unexpected CK_RV CKR_MECHANISM_": {
    "skips": 1,
@@ -11040,8 +11326,7 @@
      "reason": "CKM_AES_GCM provider-generated IV convention 'strict' not supported: C_EncryptInit: Unexpected CK_RV CKR_MECHANISM_PARAM_INVALID; expected one of: CKR_OK",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH> provider-generated IV convention 'zeroed' not supported: C_EncryptInit: Unexpected CK_RV CKR_MECHANISM_": {
    "skips": 1,
@@ -11050,8 +11335,7 @@
      "reason": "CKM_AES_GCM provider-generated IV convention 'zeroed' not supported: C_EncryptInit: Unexpected CK_RV CKR_MECHANISM_PARAM_INVALID; expected one of: CKR_OK",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: <MECH> hybrid wrap needs CK_RSA_AES_KEY_WRAP_PARAMS": {
    "skips": 1,
@@ -11060,8 +11344,7 @@
      "reason": "RSA_AES_KEY_WRAP: RSA_AES hybrid wrap needs CK_RSA_AES_KEY_WRAP_PARAMS",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "<MECH>: needs CK_AES_CBC_ENCRYPT_DATA_PARAMS struct -- covered in test_aes_kdf.py": {
    "skips": 1,
@@ -11070,8 +11353,7 @@
      "reason": "AES_CBC_ENCRYPT_DATA: needs CK_AES_CBC_ENCRYPT_DATA_PARAMS struct -- covered in test_aes_kdf.py",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "CKA_DERIVE_TEMPLATE not supported at EC keygen: CKR_ATTRIBUTE_TYPE_INVALID": {
    "skips": 1,
@@ -11080,8 +11362,7 @@
      "reason": "CKA_DERIVE_TEMPLATE not supported at EC keygen: CKR_ATTRIBUTE_TYPE_INVALID",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "CKA_UNWRAP_TEMPLATE not supported at RSA keygen: CKR_ATTRIBUTE_TYPE_INVALID": {
    "skips": 1,
@@ -11090,8 +11371,7 @@
      "reason": "CKA_UNWRAP_TEMPLATE not supported at RSA keygen: CKR_ATTRIBUTE_TYPE_INVALID",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "CKA_UNWRAP_TEMPLATE not supported at key generation: CKR_ATTRIBUTE_TYPE_INVALID": {
    "skips": 1,
@@ -11100,8 +11380,7 @@
      "reason": "CKA_UNWRAP_TEMPLATE not supported at key generation: CKR_ATTRIBUTE_TYPE_INVALID",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "CKA_WRAP_TEMPLATE not supported at key generation: CKR_ATTRIBUTE_TYPE_INVALID": {
    "skips": 1,
@@ -11110,8 +11389,7 @@
      "reason": "CKA_WRAP_TEMPLATE not supported at key generation: CKR_ATTRIBUTE_TYPE_INVALID",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "C_DecryptInit failed: CKR_MECHANISM_INVALID": {
    "skips": 1,
@@ -11120,8 +11398,7 @@
      "reason": "C_DecryptInit failed: CKR_MECHANISM_INVALID",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "C_EncryptInit failed: CKR_MECHANISM_INVALID": {
    "skips": 1,
@@ -11130,8 +11407,7 @@
      "reason": "C_EncryptInit failed: CKR_MECHANISM_INVALID",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "C_GetSessionValidationFlags returns CKR_FUNCTION_NOT_SUPPORTED": {
    "skips": 1,
@@ -11140,8 +11416,7 @@
      "reason": "C_GetSessionValidationFlags returns CKR_FUNCTION_NOT_SUPPORTED",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "C_VerifySignature: C_VerifySignature not implemented (CKR_FUNCTION_NOT_SUPPORTED": {
    "skips": 1,
@@ -11150,8 +11425,7 @@
      "reason": "C_VerifySignature: C_VerifySignature not implemented (CKR_FUNCTION_NOT_SUPPORTED",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "C_VerifySignatureInit: C_VerifySignatureInit not implemented (CKR_FUNCTION_NOT_SUPPORTED": {
    "skips": 1,
@@ -11160,8 +11434,7 @@
      "reason": "C_VerifySignatureInit: C_VerifySignatureInit not implemented (CKR_FUNCTION_NOT_SUPPORTED",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Module does not support C_SetOperationState": {
    "skips": 1,
@@ -11170,8 +11443,7 @@
      "reason": "Module does not support C_SetOperationState",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Module exposes no findable provisioned signing keys": {
    "skips": 1,
@@ -11180,8 +11452,7 @@
      "reason": "Module exposes no findable provisioned signing keys",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Module rejected CKA_UNWRAP_TEMPLATE on wrapping-key creation (...); CKA_UNWRAP_TEMPLATE is not supported \u2014 Too": {
    "skips": 1,
@@ -11190,8 +11461,7 @@
      "reason": "Module rejected CKA_UNWRAP_TEMPLATE on wrapping-key creation (rv=<CKR_ATTRIBUTE_TYPE_INVALID: 0x00000012>); CKA_UNWRAP_TEMPLATE is not supported \u2014 Tookan/Cryptosense binding test skipped (capability absent",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Module rejected import of undersized AES wrap key (itself a valid size-range enforcement": {
    "skips": 1,
@@ -11200,8 +11470,7 @@
      "reason": "Module rejected import of undersized AES wrap key (itself a valid size-range enforcement",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKH_CLOCK hardware feature objects present": {
    "skips": 1,
@@ -11210,8 +11479,7 @@
      "reason": "No CKH_CLOCK hardware feature objects present",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No CKO_DOMAIN_PARAMETERS objects present": {
    "skips": 1,
@@ -11220,8 +11488,7 @@
      "reason": "No CKO_DOMAIN_PARAMETERS objects present",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No TLS MAC mechanism": {
    "skips": 1,
@@ -11230,8 +11497,7 @@
      "reason": "No TLS MAC mechanism",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No minimum key length reported": {
    "skips": 1,
@@ -11240,8 +11506,7 @@
      "reason": "No minimum key length reported",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "No standard absent mechanism available for C_GetMechanismInfo probe": {
    "skips": 1,
@@ -11250,8 +11515,7 @@
      "reason": "No standard absent mechanism available for C_GetMechanismInfo probe",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Not a v<N>.<N> module": {
    "skips": 1,
@@ -11260,8 +11524,7 @@
      "reason": "Not a v2.40 module",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "QC<N>b session limits: opened <N> sessions with no refusal (...); boundary-untested, never a pass": {
    "skips": 1,
@@ -11270,8 +11533,7 @@
      "reason": "QC11b session limits: opened 100 sessions with no refusal (advertised max total=1024, rw=1024); boundary-untested, never a pass",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "QC<N>b: ML-<MECH> seed import refused (...); capability absent": {
    "skips": 1,
@@ -11280,8 +11542,7 @@
      "reason": "QC1b: ML-DSA seed import refused (CKR_TEMPLATE_INCONSISTENT); capability absent",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "QC<N>b: provider admitted the full safety cap (...) without refusal; saturation untestable, reopen leg vacuous": {
    "skips": 1,
@@ -11290,8 +11551,7 @@
      "reason": "QC11b: provider admitted the full safety cap (100 opens) without refusal; saturation untestable, reopen leg vacuous",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "SHA<N>_RSA_PKCS does not advertise CKF_MULTI_MESSAGE for multipart message sign": {
    "skips": 1,
@@ -11300,8 +11560,7 @@
      "reason": "SHA256_RSA_PKCS does not advertise CKF_MULTI_MESSAGE for multipart message sign",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "SHA<N>_RSA_PKCS does not advertise CKF_MULTI_MESSAGE for multipart message verify": {
    "skips": 1,
@@ -11310,8 +11569,7 @@
      "reason": "SHA256_RSA_PKCS does not advertise CKF_MULTI_MESSAGE for multipart message verify",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "SHA<N>_RSA_PKCS does not advertise CKF_MULTI_MESSAGE for multipart message verify bad signature": {
    "skips": 1,
@@ -11320,8 +11578,7 @@
      "reason": "SHA256_RSA_PKCS does not advertise CKF_MULTI_MESSAGE for multipart message verify bad signature",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "TLS<N> over-length probe not implemented: RFC <N> \u00a7<N>.<N> cap applies only to HKDF-Expand; no sound analogous": {
    "skips": 1,
@@ -11330,8 +11587,7 @@
      "reason": "TLS12 over-length probe not implemented: RFC 5869 \u00a72.3 cap applies only to HKDF-Expand; no sound analogous probe exists for CKM_TLS12_KEY_AND_MAC_DERIVE without a calibration module. See module docstring.",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "This test is specifically for v<N>.<N> modules": {
    "skips": 1,
@@ -11340,8 +11596,7 @@
      "reason": "This test is specifically for v2.40 modules",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "Token-level login prevents testing wrong PIN": {
    "skips": 1,
@@ -11350,8 +11605,7 @@
      "reason": "Token-level login prevents testing wrong PIN",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "advertised EC min=<N> bits: no known curve with field size strictly below it": {
    "skips": 1,
@@ -11360,8 +11614,7 @@
      "reason": "advertised EC min=0 bits: no known curve with field size strictly below it",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "advertised RSA max=<N>: no valid probe size above it within ceiling <N>": {
    "skips": 1,
@@ -11370,8 +11623,7 @@
      "reason": "advertised RSA max=0: no valid probe size above it within ceiling 16384",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "advertised RSA min=<N>: no valid size strictly below it": {
    "skips": 1,
@@ -11380,8 +11632,7 @@
      "reason": "advertised RSA min=0: no valid size strictly below it",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "fault-proxy not built": {
    "skips": 1,
@@ -11390,8 +11641,7 @@
      "reason": "fault-proxy not built",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   },
   "no object available to query": {
    "skips": 1,
@@ -11400,658 +11650,78 @@
      "reason": "no object available to query",
      "count": 1
     }
-   ],
-   "n_reasons": 1
+   ]
   }
  },
  "xfailed_by_file": {
-  "testcases/acvp/test_keygen_key_size_conformance.py::TestKeygenKeySizeConformance::test_ec_keygen_enforces_advertised_max": "testcases/acvp/test_keygen_key_size_conformance.py",
-  "testcases/acvp/test_keygen_key_size_conformance.py::TestKeygenKeySizeConformance::test_rsa_keygen_enforces_advertised_max": "testcases/acvp/test_keygen_key_size_conformance.py",
-  "testcases/ckr/test_ckr_decrypt.py::TestDecryptInitErrors::test_key_type_inconsistent": "testcases/ckr/test_ckr_decrypt.py",
-  "testcases/ckr/test_ckr_derive.py::TestDeriveKeyErrors::test_mechanism_invalid": "testcases/ckr/test_ckr_derive.py",
-  "testcases/ckr/test_ckr_kem.py::TestAllowedMechanismsDecapsulate::test_decapsulate_policy_leg[excluded]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestAllowedMechanismsDecapsulate::test_decapsulate_policy_leg[included]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestAllowedMechanismsEncapsulate::test_encapsulate_policy_leg[excluded]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestAllowedMechanismsEncapsulate::test_encapsulate_policy_leg[included]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestDecapsulateKeyErrors::test_decapsulation_key_handle_invalid[destroyed]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestDecapsulateKeyErrors::test_decapsulation_key_handle_invalid[never_issued]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestDecapsulateKeyErrors::test_decapsulation_key_handle_invalid[zero]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestEncapsulateKeyErrors::test_encapsulation_key_handle_invalid[destroyed]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestEncapsulateKeyErrors::test_encapsulation_key_handle_invalid[never_issued]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_kem.py::TestEncapsulateKeyErrors::test_encapsulation_key_handle_invalid[zero]": "testcases/ckr/test_ckr_kem.py",
-  "testcases/ckr/test_ckr_keygen.py::TestGenerateKeyErrors::test_bad_key_size_non_standard": "testcases/ckr/test_ckr_keygen.py",
-  "testcases/ckr/test_ckr_keygen.py::TestGenerateKeyErrors::test_bad_key_size_zero": "testcases/ckr/test_ckr_keygen.py",
-  "testcases/ckr/test_ckr_keygen.py::TestGenerateKeyPairErrors::test_bad_rsa_size_tiny": "testcases/ckr/test_ckr_keygen.py",
-  "testcases/ckr/test_ckr_keygen.py::TestGenerateKeyPairErrors::test_bad_rsa_size_zero": "testcases/ckr/test_ckr_keygen.py",
-  "testcases/ckr/test_ckr_keygen.py::TestGenerateKeyPairErrors::test_domain_params_invalid": "testcases/ckr/test_ckr_keygen.py",
-  "testcases/ckr/test_ckr_keygen.py::TestGenerateKeyPairErrors::test_ec_curve_not_supported": "testcases/ckr/test_ckr_keygen.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsUnwrap::test_unwrap_policy_leg[classic-excluded]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsUnwrap::test_unwrap_policy_leg[classic-included]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsUnwrap::test_unwrap_policy_leg[message-excluded]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsUnwrap::test_unwrap_policy_leg[message-included]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsWrap::test_wrap_policy_leg[classic-excluded]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsWrap::test_wrap_policy_leg[classic-included]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsWrap::test_wrap_policy_leg[message-excluded]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestAllowedMechanismsWrap::test_wrap_policy_leg[message-included]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectCreate::test_create_malformed_template[ec-swap_asym_class_secret_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectCreate::test_create_malformed_template[pqc-missing_params]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectCreate::test_create_malformed_template[pqc-swap_asym_class_secret_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectCreate::test_create_malformed_template[pqc-swap_secret_class_asym_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectCreate::test_create_malformed_template[rsa-swap_asym_class_secret_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectGenerate::test_generate_malformed_template[pqc-missing_params]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[ec-swap_asym_class_secret_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[ec-swap_secret_class_asym_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[pqc-swap_asym_class_secret_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[pqc-swap_secret_class_asym_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[rsa-swap_asym_class_secret_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[rsa-swap_secret_class_asym_type]": "testcases/ckr/test_ckr_object.py",
-  "testcases/ckr/test_ckr_raw_buffer.py::TestByteOutputBufferTooSmallGuards::test_ecdh_aes_wrap_compressed_public_key_buffer_too_small_preserves_guard": "testcases/ckr/test_ckr_raw_buffer.py",
-  "testcases/ckr/test_ckr_raw_buffer.py::TestByteOutputBufferTooSmallGuards::test_get_operation_state_buffer_too_small_preserves_guard": "testcases/ckr/test_ckr_raw_buffer.py",
-  "testcases/ckr/test_ckr_raw_buffer.py::TestListBufferTooSmallGuards::test_get_slot_list_buffer_too_small_preserves_guard": "testcases/ckr/test_ckr_raw_buffer.py",
-  "testcases/ckr/test_ckr_session.py::TestLoginErrors::test_wrong_pin": "testcases/ckr/test_ckr_session.py",
-  "testcases/ckr/test_ckr_sign.py::TestSignDataErrors::test_rsa_pkcs_data_too_long": "testcases/ckr/test_ckr_sign.py",
-  "testcases/ckr/test_ckr_spec_compliance.py::TestCKRTemplateCompliance::test_invalid_class_returns_attribute_value_invalid": "testcases/ckr/test_ckr_spec_compliance.py",
-  "testcases/ckr/test_ckr_spec_compliance.py::TestCKRTemplateCompliance::test_rsa_zero_size_returns_attribute_value_invalid": "testcases/ckr/test_ckr_spec_compliance.py",
-  "testcases/ckr/test_ckr_verify.py::TestVerifyErrors::test_ecdsa_signature_wrong_length": "testcases/ckr/test_ckr_verify.py",
-  "testcases/ckr/test_ckr_verify.py::TestVerifyErrors::test_hmac_signature_wrong_length": "testcases/ckr/test_ckr_verify.py",
-  "testcases/ckr/test_ckr_wrap.py::TestUnwrapKeyErrors::test_unwrapping_key_handle_invalid[destroyed]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestUnwrapKeyErrors::test_unwrapping_key_handle_invalid[never_issued]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestUnwrapKeyErrors::test_unwrapping_key_handle_invalid[zero]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestUnwrapKeyErrors::test_wrapped_key_invalid": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestWrapKeyErrors::test_wrapped_key_handle_invalid[destroyed]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestWrapKeyErrors::test_wrapped_key_handle_invalid[never_issued]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestWrapKeyErrors::test_wrapped_key_handle_invalid[zero]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestWrapKeyErrors::test_wrapping_key_handle_invalid": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestWrapKeyErrors::test_wrapping_key_handle_invalid_nonissued[never_issued]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrap.py::TestWrapKeyErrors::test_wrapping_key_handle_invalid_nonissued[zero]": "testcases/ckr/test_ckr_wrap.py",
-  "testcases/ckr/test_ckr_wrong_key_type_hardening.py::TestMalformedRsaSignDownstream::test_rsa_sign_downstream[swap_asym_class_secret_type]": "testcases/ckr/test_ckr_wrong_key_type_hardening.py",
-  "testcases/security/test_api_security.py::TestWrapDecryptOracle::test_wrap_decrypt_combination_prevented": "testcases/security/test_api_security.py",
-  "testcases/security/test_curve_oid_confusion.py::TestCurveOidConfusion::test_short_ec_params_oid_rejected[bad_der_length_secp384r1_oid-\\x06\\x06+\\x81\\x04\\x00\"]": "testcases/security/test_curve_oid_confusion.py",
-  "testcases/security/test_curve_oid_confusion.py::TestCurveOidConfusion::test_short_ec_params_oid_rejected[truncated_secp384r1_oid-\\x06\\x05+\\x81\\x04\\x00]": "testcases/security/test_curve_oid_confusion.py",
-  "testcases/security/test_cve_regression.py::TestCKATrusted::test_create_trusted_data_object": "testcases/security/test_cve_regression.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kw-offset_0]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kw-offset_16]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kw-offset_24]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kw-offset_32]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kw-offset_8]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kwp-offset_0]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kwp-offset_16]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kwp-offset_24]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kwp-offset_32]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestBitFlipUnwrap::test_bit_flip_unwrap[kwp-offset_8]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-aiv]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-all_ff]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-all_zeros]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-extend]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-length]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-padding]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-random]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kw-truncate]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-aiv]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-all_ff]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-all_zeros]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-extend]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-length]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-padding]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-random]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-truncate]": "testcases/security/test_error_path_kwp.py",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_all_ff": "testcases/security/test_error_path_rsa.py",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_all_zeros": "testcases/security/test_error_path_rsa.py",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_extended": "testcases/security/test_error_path_rsa.py",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_random_ciphertext": "testcases/security/test_error_path_rsa.py",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_truncated": "testcases/security/test_error_path_rsa.py",
-  "testcases/security/test_kdf_output_cap.py::TestHKDFOutputCap::test_hkdf_over_cap_rejected[sha256]": "testcases/security/test_kdf_output_cap.py",
-  "testcases/security/test_kdf_output_cap.py::TestHKDFOutputCap::test_hkdf_over_cap_rejected[sha512]": "testcases/security/test_kdf_output_cap.py",
-  "testcases/security/test_operation_state_uaf.py::TestAesDecryptDestroyUAF::test_decrypt_after_destroy_does_not_crash[AES-CTR-AES_CTR-CKM_AES_CTR]": "testcases/security/test_operation_state_uaf.py",
-  "testcases/security/test_operation_state_uaf.py::TestAesEncryptDestroyUAF::test_encrypt_after_destroy_does_not_crash[AES-CTR-AES_CTR-CKM_AES_CTR]": "testcases/security/test_operation_state_uaf.py",
-  "testcases/security/test_operation_state_uaf.py::TestDecryptRsaOperationStateUAF::test_rsa_decrypt_after_destroy_does_not_crash": "testcases/security/test_operation_state_uaf.py",
-  "testcases/security/test_padding_oracle.py::TestRSAPaddingOracle::test_pkcs1v15_bleichenbacher_structured_oracle": "testcases/security/test_padding_oracle.py",
-  "testcases/security/test_parameter_validation.py::TestGcmTagSize::test_gcm_weak_tag_size[tag-32-bits]": "testcases/security/test_parameter_validation.py",
-  "testcases/security/test_parameter_validation.py::TestGcmTagSize::test_gcm_weak_tag_size[tag-64-bits]": "testcases/security/test_parameter_validation.py",
-  "testcases/security/test_recover_length_boundary.py::TestRecoverInputLengthBoundary::test_sign_recover_huge_data_len_does_not_crash[isize_max]": "testcases/security/test_recover_length_boundary.py",
-  "testcases/security/test_recover_length_boundary.py::TestRecoverInputLengthBoundary::test_sign_recover_huge_data_len_does_not_crash[isize_max_plus_1]": "testcases/security/test_recover_length_boundary.py",
-  "testcases/security/test_recover_length_boundary.py::TestRecoverInputLengthBoundary::test_verify_recover_huge_signature_len_does_not_crash[isize_max]": "testcases/security/test_recover_length_boundary.py",
-  "testcases/security/test_recover_length_boundary.py::TestRecoverInputLengthBoundary::test_verify_recover_huge_signature_len_does_not_crash[isize_max_plus_1]": "testcases/security/test_recover_length_boundary.py",
-  "testcases/security/test_secret_key_value_len.py::TestDigestKeySecretKeyValueLen::test_digest_key_after_oversized_value_len_import_does_not_crash": "testcases/security/test_secret_key_value_len.py",
-  "testcases/security/test_secret_key_value_len.py::TestUnwrapSecretKeyValueLen::test_aes_ecb_unwrap_oversized_value_len_does_not_crash": "testcases/security/test_secret_key_value_len.py",
-  "testcases/security/test_tookan.py::TestKeyTypeConfusionOnUnwrap::test_unwrap_aes_as_des3_rejected": "testcases/security/test_tookan.py",
-  "testcases/test_access_control.py::TestPrivateAttribute::test_private_key_default_is_private": "testcases/test_access_control.py",
-  "testcases/test_access_levels.py::TestTrustedAttribute::test_user_cannot_setattr_trusted": "testcases/test_access_levels.py",
-  "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_decrypt_bts_preserves_grant": "testcases/test_always_authenticate.py",
-  "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_decrypt_failure_terminates_grant": "testcases/test_always_authenticate.py",
-  "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_sign_update_error_terminates_operation": "testcases/test_always_authenticate.py",
-  "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_terminal_decrypt_consumes_grant": "testcases/test_always_authenticate.py",
-  "testcases/test_attribute_defaults.py::TestKeyPairDefaults::test_private_key_private": "testcases/test_attribute_defaults.py",
-  "testcases/test_attribute_defaults.py::TestOmittedUsageFlagDefaults::test_ec_minimal_pair_recover_defaults_are_booleans": "testcases/test_attribute_defaults.py",
-  "testcases/test_attribute_defaults.py::TestOmittedUsageFlagDefaults::test_rsa_minimal_pair_recover_defaults_are_booleans": "testcases/test_attribute_defaults.py",
-  "testcases/test_attribute_defaults.py::TestSecretKeyDefaults::test_private_default": "testcases/test_attribute_defaults.py",
-  "testcases/test_attribute_enforcement.py::TestAlwaysAuthenticate::test_always_authenticate_readable": "testcases/test_attribute_enforcement.py",
-  "testcases/test_attribute_enforcement.py::TestDateAttributes::test_empty_dates_by_default": "testcases/test_attribute_enforcement.py",
-  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_aes_gcm_authenticated_wrap_generated_iv_and_tag": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_aes_gcm_wrap_unwrap": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrap::test_tampered_tag_rejected": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestAuthenticatedWrapAAD::test_aes_gcm_unwrap_with_different_aad_rejected": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_bit_flip_integrity[ECDH_AES_KEY_WRAP]": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_bit_flip_integrity[ECDH_COF_AES_KEY_WRAP]": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_bit_flip_integrity[ECDH_X_AES_KEY_WRAP]": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_roundtrip[ECDH_AES_KEY_WRAP]": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_roundtrip[ECDH_COF_AES_KEY_WRAP]": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestEcdhAesKeyWrap::test_ecdh_aes_kw_roundtrip[ECDH_X_AES_KEY_WRAP]": "testcases/test_authenticated_wrap.py",
-  "testcases/test_authenticated_wrap.py::TestWrapIntegrity::test_aes_gcm_wrap_bit_flip_detected": "testcases/test_authenticated_wrap.py",
-  "testcases/test_camellia.py::TestCamelliaCTR::test_camellia_ctr_different_nonces": "testcases/test_camellia.py",
-  "testcases/test_capability_boundary.py::TestECKeySizeBoundary::test_ec_above_max_is_refused": "testcases/test_capability_boundary.py",
-  "testcases/test_domain_params.py::TestEcDomainParameters::test_ec_domain_params_local_flag": "testcases/test_domain_params.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_eddsa_context_mismatch_does_not_verify": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_eddsa_ph_mode_does_not_cross_verify": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_eddsa_pure_and_ctx_modes_do_not_cross_verify": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_ctx_empty_bytes_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_ctx_max_length_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_ctx_null_pointer_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_ctx_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_ctx_single_byte_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_curve_name_pure_null_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_ph_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards448_ctx_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards448_ph_roundtrip": "testcases/test_eddsa.py",
-  "testcases/test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key": "testcases/test_errors.py",
-  "testcases/test_errors.py::TestInvalidOperations::test_generate_key_invalid_size": "testcases/test_errors.py",
-  "testcases/test_hkdf_data_kat.py::TestHKDFDataKAT::test_rfc5869_sha256": "testcases/test_hkdf_data_kat.py",
-  "testcases/test_hkdf_extended.py::TestHKDFData::test_hkdf_data_param_matrix[salt-key]": "testcases/test_hkdf_extended.py",
-  "testcases/test_hkdf_extended.py::TestHKDFKeyGen::test_hkdf_key_gen_basic[CKK_GENERIC_SECRET]": "testcases/test_hkdf_extended.py",
-  "testcases/test_kem.py::TestMLKEMDecapsulation::test_decapsulate_aes_key_sizes[16]": "testcases/test_kem.py",
-  "testcases/test_kem.py::TestMLKEMDecapsulation::test_decapsulate_aes_key_sizes[24]": "testcases/test_kem.py",
-  "testcases/test_kem.py::TestMLKEMKeyDerivation::test_encapsulate_produces_aes128_key": "testcases/test_kem.py",
-  "testcases/test_key_usage_policy.py::TestRSAKeyUsagePolicy::test_sign_only_rsa_cannot_encrypt": "testcases/test_key_usage_policy.py",
-  "testcases/test_keypair_consistency.py::TestRSAModulusBits::test_create_with_modulus_bits_rejected[correct]": "testcases/test_keypair_consistency.py",
-  "testcases/test_keypair_consistency.py::TestRSAModulusBits::test_create_with_modulus_bits_rejected[wrong]": "testcases/test_keypair_consistency.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_MD5_CAST3_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_MD5_CAST5_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_MD5_CAST_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_MD5_DES_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_SHA1_CAST5_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_SHA1_DES2_EDE_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_SHA1_DES3_EDE_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_SHA1_RC2_128_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_SHA1_RC2_40_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_SHA1_RC4_128]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[PBE_SHA1_RC4_40]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[SSL3_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[TLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[WTLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_key_type_matches_template[HOTP_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_key_type_matches_template[SSL3_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_key_type_matches_template[TLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_key_type_matches_template[WTLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[HOTP_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_MD5_CAST3_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_MD5_CAST5_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_MD5_CAST_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_MD5_DES_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_SHA1_CAST5_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_SHA1_DES2_EDE_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_SHA1_DES3_EDE_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_SHA1_RC2_128_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_SHA1_RC2_40_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_SHA1_RC4_128]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[PBE_SHA1_RC4_40]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[SSL3_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[TLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_local_flag_on_generated_key[WTLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[HOTP_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_MD5_CAST3_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_MD5_CAST5_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_MD5_CAST_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_MD5_DES_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_SHA1_CAST5_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_SHA1_DES2_EDE_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_SHA1_DES3_EDE_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_SHA1_RC2_128_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_SHA1_RC2_40_CBC]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_SHA1_RC4_128]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[PBE_SHA1_RC4_40]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[SSL3_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[TLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_attribute.py::TestKeyAttributes::test_token_flag_matches_template[WTLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_attribute.py",
-  "testcases/test_mech_derive.py::TestMechDerive::test_derive_produces_key[DES3_ECB_ENCRYPT_DATA]": "testcases/test_mech_derive.py",
-  "testcases/test_mech_derive.py::TestMechDerive::test_derive_produces_key[DES_ECB_ENCRYPT_DATA]": "testcases/test_mech_derive.py",
-  "testcases/test_mech_encrypt.py::TestMechEncryptRoundtrip::test_roundtrip[CAST3_CBC]": "testcases/test_mech_encrypt.py",
-  "testcases/test_mech_encrypt.py::TestMechEncryptRoundtrip::test_roundtrip[CAST3_CBC_PAD]": "testcases/test_mech_encrypt.py",
-  "testcases/test_mech_encrypt.py::TestMechEncryptRoundtrip::test_roundtrip[CAST3_ECB]": "testcases/test_mech_encrypt.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[ARIA_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[ARIA_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[ARIA_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[BLOWFISH_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[BLOWFISH_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAMELLIA_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAMELLIA_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAMELLIA_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST3_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST3_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST3_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST5_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST5_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST5_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[CAST_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[HOTP]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[IDEA_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[IDEA_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[IDEA_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RC2_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RC2_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RC2_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RSA_PKCS]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[SEED_CBC]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[SEED_CBC_PAD]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[SEED_ECB]": "testcases/test_mech_flags.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[HOTP_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_MD5_CAST3_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_MD5_CAST5_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_MD5_CAST_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_MD5_DES_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_SHA1_CAST5_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_SHA1_DES2_EDE_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_SHA1_DES3_EDE_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_SHA1_RC2_128_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_SHA1_RC2_40_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_SHA1_RC4_128]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[PBE_SHA1_RC4_40]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[SSL3_PRE_MASTER_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[TLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_generate_key[WTLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[HOTP_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_MD5_CAST3_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_MD5_CAST5_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_MD5_CAST_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_MD5_DES_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_SHA1_CAST5_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_SHA1_DES2_EDE_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_SHA1_DES3_EDE_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_SHA1_RC2_128_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_SHA1_RC2_40_CBC]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_SHA1_RC4_128]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[PBE_SHA1_RC4_40]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[SSL3_PRE_MASTER_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[TLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_keygen.py::TestMechKeygen::test_local_flag[WTLS_PRE_MASTER_KEY_GEN]": "testcases/test_mech_keygen.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_160_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_160_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_384_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_512_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_verify[BLAKE2B_512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_CFB128]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_CFB1]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_CFB8]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_CTR]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_CTS]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_KEY_WRAP]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_KEY_WRAP_KWP]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_KEY_WRAP_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_KEY_WRAP_PKCS7]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_OFB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[AES_XTS]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[ARIA_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[ARIA_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[ARIA_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[BLOWFISH_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[BLOWFISH_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAMELLIA_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAMELLIA_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAMELLIA_CTR]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAMELLIA_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST3_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST3_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST3_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST5_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST5_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST5_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CAST_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[CHACHA20]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES3_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES3_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES3_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES_CFB64]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES_CFB8]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[DES_OFB64]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[IDEA_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[IDEA_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[IDEA_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[RC2_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[RC2_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[RC2_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[RC4]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[SEED_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[SEED_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_decrypt_without_flag[SEED_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_CFB128]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_CFB1]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_CFB8]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_CTR]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_CTS]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_KEY_WRAP]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_KEY_WRAP_KWP]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_KEY_WRAP_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_KEY_WRAP_PKCS7]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_OFB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[AES_XTS]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[ARIA_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[ARIA_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[ARIA_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[BLOWFISH_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[BLOWFISH_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAMELLIA_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAMELLIA_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAMELLIA_CTR]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAMELLIA_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST3_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST3_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST3_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST5_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST5_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST5_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CAST_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[CHACHA20]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES3_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES3_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES3_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES_CFB64]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES_CFB8]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[DES_OFB64]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[IDEA_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[IDEA_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[IDEA_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[RC2_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[RC2_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[RC2_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[RC4]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[SEED_CBC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[SEED_CBC_PAD]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_encrypt_without_flag[SEED_ECB]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[AES_CMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[AES_CMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[AES_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[AES_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[AES_XCBC_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[AES_XCBC_MAC_96]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[ARIA_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[ARIA_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_160_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_160_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_384_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_512_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[BLAKE2B_512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[CAMELLIA_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[CAMELLIA_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[DES3_CMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[DES3_CMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[DES3_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[DES3_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[MD5_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[MD5_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[POLY1305]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[RIPEMD160_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[RIPEMD160_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA224_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA224_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA384_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_224_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_224_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_384_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_512_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA3_512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA512_224_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA512_224_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA512_256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA512_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA512_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA_1_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_sign_without_flag[SHA_1_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[AES_CMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[AES_CMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[AES_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[AES_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[AES_XCBC_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[AES_XCBC_MAC_96]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[ARIA_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[ARIA_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_160_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_160_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_384_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_512_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[BLAKE2B_512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[CAMELLIA_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[CAMELLIA_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[DES3_CMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[DES3_CMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[DES3_MAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[DES3_MAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[MD5_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[MD5_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[POLY1305]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[RIPEMD160_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[RIPEMD160_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA224_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA224_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA384_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_224_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_224_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_384_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_384_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_512_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA3_512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA512_224_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA512_224_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA512_256_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA512_256_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA512_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA512_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA_1_HMAC]": "testcases/test_mech_message.py",
-  "testcases/test_mech_message.py::TestRegistryMessagePermission::test_registry_message_verify_without_flag[SHA_1_HMAC_GENERAL]": "testcases/test_mech_message.py",
-  "testcases/test_mech_multipart.py::TestMultipartEncrypt::test_streaming_equals_single[CAST3_CBC]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartEncrypt::test_streaming_equals_single[CAST3_CBC_PAD]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartEncrypt::test_streaming_equals_single[CAST3_ECB]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartEncrypt::test_streaming_equals_single[RC2_CBC]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartEncrypt::test_streaming_equals_single[RC2_CBC_PAD]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartEncrypt::test_streaming_equals_single[RC2_ECB]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartSign::test_multipart_sign_verify[HOTP]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartSign::test_multipart_sign_verify[SSL3_MD5_MAC]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartSign::test_multipart_sign_verify[SSL3_SHA1_MAC]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartSign::test_streaming_equals_single[HOTP]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartSign::test_streaming_equals_single[SSL3_MD5_MAC]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_multipart.py::TestMultipartSign::test_streaming_equals_single[SSL3_SHA1_MAC]": "testcases/test_mech_multipart.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[CONCATENATE_BASE_AND_DATA]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[CONCATENATE_BASE_AND_KEY]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[CONCATENATE_DATA_AND_BASE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[EXTRACT_KEY_FROM_KEY]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[SHA3_224_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[SHA3_256_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[SHA3_384_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[SHA3_512_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[SHAKE_128_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[SHAKE_256_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_malformed_required_param[XOR_BASE_AND_DATA]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[CONCATENATE_BASE_AND_DATA]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[CONCATENATE_BASE_AND_KEY]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[CONCATENATE_DATA_AND_BASE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[EXTRACT_KEY_FROM_KEY]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[SHA3_224_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[SHA3_256_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[SHA3_384_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[SHA3_512_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[SHAKE_128_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[SHAKE_256_KEY_DERIVE]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_derive_missing_required_param[XOR_BASE_AND_DATA]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_unwrap_malformed_required_param[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_unwrap_missing_required_param[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_wrap_malformed_required_param[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestBadParameters::test_registry_wrap_missing_required_param[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestEdDSAParameters::test_eddsa_edwards448_sign_malformed_required_param": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestEdDSAParameters::test_eddsa_edwards448_sign_missing_required_param": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestEdDSAParameters::test_eddsa_edwards448_verify_malformed_required_param": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestEdDSAParameters::test_eddsa_edwards448_verify_missing_required_param": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_empty_blob[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_empty_blob[AES_KEY_WRAP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_empty_blob[AES_KEY_WRAP_KWP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_empty_blob[AES_KEY_WRAP_PAD]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_empty_blob[AES_KEY_WRAP_PKCS7]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_one_byte_blob[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_one_byte_blob[AES_KEY_WRAP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_one_byte_blob[AES_KEY_WRAP_KWP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_one_byte_blob[AES_KEY_WRAP_PAD]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_one_byte_blob[AES_KEY_WRAP_PKCS7]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_truncated_blob[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_truncated_blob[AES_KEY_WRAP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_truncated_blob[AES_KEY_WRAP_KWP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_truncated_blob[AES_KEY_WRAP_PAD]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMalformedWrappedBlob::test_registry_unwrap_rejects_truncated_blob[AES_KEY_WRAP_PKCS7]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_derive_without_flag[CONCATENATE_BASE_AND_KEY]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_sign_without_flag[HOTP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_sign_without_flag[SSL3_MD5_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_sign_without_flag[SSL3_SHA1_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_verify_without_flag[HOTP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_verify_without_flag[SSL3_MD5_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_verify_without_flag[SSL3_SHA1_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_wrap_without_flag[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_wrap_without_flag[AES_KEY_WRAP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_wrap_without_flag[AES_KEY_WRAP_KWP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_wrap_without_flag[AES_KEY_WRAP_PAD]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestMissingPermission::test_registry_wrap_without_flag[AES_KEY_WRAP_PKCS7]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_derive_wrong_key_type[CONCATENATE_BASE_AND_KEY]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_sign_wrong_key_type[HOTP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_sign_wrong_key_type[SSL3_MD5_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_sign_wrong_key_type[SSL3_SHA1_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_unwrap_wrong_key_type[AES_CBC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_unwrap_wrong_key_type[AES_KEY_WRAP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_unwrap_wrong_key_type[AES_KEY_WRAP_KWP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_unwrap_wrong_key_type[AES_KEY_WRAP_PAD]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_unwrap_wrong_key_type[AES_KEY_WRAP_PKCS7]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_verify_wrong_key_type[HOTP]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_verify_wrong_key_type[SSL3_MD5_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_negative.py::TestWrongKeyType::test_registry_verify_wrong_key_type[SSL3_SHA1_MAC]": "testcases/test_mech_negative.py",
-  "testcases/test_mech_sign.py::TestMechSignKAT::test_kat_vector[SHA256_RSA_PKCS_PSS]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_roundtrip[HOTP]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_roundtrip[RSA_X9_31]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_roundtrip[SSL3_MD5_MAC]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_roundtrip[SSL3_SHA1_MAC]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_tampered_data_fails_verify[HOTP]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_tampered_data_fails_verify[RSA_X9_31]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_tampered_data_fails_verify[SSL3_MD5_MAC]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_sign.py::TestMechSignRoundtrip::test_tampered_data_fails_verify[SSL3_SHA1_MAC]": "testcases/test_mech_sign.py",
-  "testcases/test_mech_wrap.py::TestMechWrapRoundtrip::test_aes_key_wrap_explicit_iv_roundtrip": "testcases/test_mech_wrap.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-both-downgrade]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-both-matching]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-both-omitted]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-sensitive_only-downgrade]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-sensitive_only-matching]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-sensitive_only-omitted]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-unextractable_only-downgrade]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-unextractable_only-matching]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfInheritance::test_inheritance_single_source[CKM_EXTRACT_KEY_FROM_KEY-unextractable_only-omitted]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestByteKdfShortChild::test_extract_single_byte_sealed_base_keeps_protection": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_BLAKE2B_160_KEY_DERIVE-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_BLAKE2B_256_KEY_DERIVE-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_BLAKE2B_384_KEY_DERIVE-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_BLAKE2B_512_KEY_DERIVE-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA224_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA256_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA384_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA3_224_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA3_256_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA3_384_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA3_512_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA512_224_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA512_256_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHA512_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHAKE_128_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_digest_derive_des_parity[CKM_SHAKE_256_KEY_DERIVATION-DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestDerivedDesParity::test_sha1_derive_des_parity[DES2]": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestExtractKeyFromKey::test_extract_at_byte_boundary_offset": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestExtractKeyFromKey::test_extract_different_offsets_yield_different_keys": "testcases/test_misc_kdf.py",
-  "testcases/test_misc_kdf.py::TestExtractKeyFromKey::test_extract_from_offset_zero": "testcases/test_misc_kdf.py",
-  "testcases/test_oaep_parameter_fidelity.py::TestOaepParamMismatch::test_oaep_source_param_self_contradiction": "testcases/test_oaep_parameter_fidelity.py",
-  "testcases/test_object_size.py::TestObjectSize::test_aes_key_has_size": "testcases/test_object_size.py",
-  "testcases/test_object_size.py::TestObjectSize::test_data_object_size_scales": "testcases/test_object_size.py",
-  "testcases/test_object_size.py::TestObjectSize::test_rsa_key_larger_than_aes": "testcases/test_object_size.py",
-  "testcases/test_object_visibility.py::TestCrossSessionModification::test_modify_value_cross_session": "testcases/test_object_visibility.py",
-  "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[CAST3_CBC]": "testcases/test_operation_termination.py",
-  "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[CAST3_CBC_PAD]": "testcases/test_operation_termination.py",
-  "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[CAST3_ECB]": "testcases/test_operation_termination.py",
-  "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[RC2_CBC]": "testcases/test_operation_termination.py",
-  "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[RC2_CBC_PAD]": "testcases/test_operation_termination.py",
-  "testcases/test_operation_termination.py::test_c_encrypt_terminates_after_multipart[RC2_ECB]": "testcases/test_operation_termination.py",
-  "testcases/test_operation_termination.py::test_digest_init_null_mechanism_cancels_active_digest": "testcases/test_operation_termination.py",
-  "testcases/test_otp.py::TestHOTP::test_hotp_generate_otp": "testcases/test_otp.py",
-  "testcases/test_otp.py::TestHOTP::test_hotp_key_gen": "testcases/test_otp.py",
-  "testcases/test_otp.py::TestHOTP::test_hotp_two_otps_differ": "testcases/test_otp.py",
-  "testcases/test_pss_parameter_fidelity.py::TestPssParamMismatch::test_pss_hash_mismatch": "testcases/test_pss_parameter_fidelity.py",
-  "testcases/test_remaining_gaps.py::TestOtpKeyAttributes::test_otp_key_format_attribute": "testcases/test_remaining_gaps.py",
-  "testcases/test_remaining_gaps.py::TestTemplateConstraintAttributes::test_derive_template_attribute_readable": "testcases/test_remaining_gaps.py",
-  "testcases/test_remaining_gaps.py::TestTemplateConstraintAttributes::test_unwrap_template_attribute_readable": "testcases/test_remaining_gaps.py",
-  "testcases/test_remaining_gaps.py::TestTemplateConstraintAttributes::test_wrap_template_attribute_readable": "testcases/test_remaining_gaps.py",
-  "testcases/test_ro_session_restrictions.py::TestROWrapUnwrapRestrictions::test_unwrap_to_session_object_in_ro_succeeds": "testcases/test_ro_session_restrictions.py",
-  "testcases/test_ro_session_restrictions.py::TestROWrapUnwrapRestrictions::test_unwrap_to_token_object_in_ro_fails": "testcases/test_ro_session_restrictions.py",
-  "testcases/test_rsa_extended.py::TestRSAX931::test_sign_verify_sha1": "testcases/test_rsa_extended.py",
-  "testcases/test_rsa_extended.py::TestRSAX931::test_sign_verify_sha256": "testcases/test_rsa_extended.py",
-  "testcases/test_rsa_extended.py::TestRSAX931::test_tampered_signature_fails": "testcases/test_rsa_extended.py",
-  "testcases/test_rsa_extended.py::TestRSAX931::test_wrong_digest_fails": "testcases/test_rsa_extended.py",
-  "testcases/test_rsa_key_wrapping.py::TestNonExtractableWrapRefusal::test_aes_cbc_pad": "testcases/test_rsa_key_wrapping.py",
-  "testcases/test_session_edge_cases.py::TestSessionEdgeRegressions::test_rsa_keygen_minimum_size": "testcases/test_session_edge_cases.py",
-  "testcases/test_session_state_machine.py::TestROvsRWSessionState::test_so_login_requires_rw_session": "testcases/test_session_state_machine.py",
-  "testcases/test_set_attribute.py::TestSetAttributeNegative::test_cannot_set_value_on_sensitive_key": "testcases/test_set_attribute.py",
-  "testcases/test_ssl3.py::TestSSL3PreMasterKeyGen::test_generate_pre_master_key": "testcases/test_ssl3.py",
-  "testcases/test_ssl3.py::TestSSL3PreMasterKeyGen::test_generate_produces_random_output": "testcases/test_ssl3.py",
-  "testcases/test_surface_audit.py::TestMechanismFlagsConsistency::test_key_size_range_respected": "testcases/test_surface_audit.py",
-  "testcases/test_tls12.py::TestTLS10PreMasterKeyGen::test_pre_master_key_gen": "testcases/test_tls12.py",
-  "testcases/test_verify_signature.py::TestVerifySignatureRoundtrip::test_verify_signature_wrong_key": "testcases/test_verify_signature.py",
-  "testcases/test_x942_dh.py::TestX942DHDerive::test_x942_dh_derive_asn1_other_info": "testcases/test_x942_dh.py",
-  "testcases/test_x942_dh.py::TestX942DHDerive::test_x942_dh_derive_concatenate_other_info": "testcases/test_x942_dh.py"
+  "testcases/acvp/test_keygen_key_size_conformance.py": 2,
+  "testcases/ckr/test_ckr_decrypt.py": 1,
+  "testcases/ckr/test_ckr_derive.py": 1,
+  "testcases/ckr/test_ckr_kem.py": 10,
+  "testcases/ckr/test_ckr_keygen.py": 6,
+  "testcases/ckr/test_ckr_object.py": 20,
+  "testcases/ckr/test_ckr_raw_buffer.py": 3,
+  "testcases/ckr/test_ckr_session.py": 1,
+  "testcases/ckr/test_ckr_sign.py": 1,
+  "testcases/ckr/test_ckr_spec_compliance.py": 2,
+  "testcases/ckr/test_ckr_verify.py": 2,
+  "testcases/ckr/test_ckr_wrap.py": 10,
+  "testcases/ckr/test_ckr_wrong_key_type_hardening.py": 1,
+  "testcases/security/test_api_security.py": 1,
+  "testcases/security/test_curve_oid_confusion.py": 2,
+  "testcases/security/test_cve_regression.py": 1,
+  "testcases/security/test_error_path_kwp.py": 26,
+  "testcases/security/test_error_path_rsa.py": 5,
+  "testcases/security/test_kdf_output_cap.py": 2,
+  "testcases/security/test_operation_state_uaf.py": 3,
+  "testcases/security/test_padding_oracle.py": 1,
+  "testcases/security/test_parameter_validation.py": 2,
+  "testcases/security/test_recover_length_boundary.py": 4,
+  "testcases/security/test_secret_key_value_len.py": 2,
+  "testcases/security/test_tookan.py": 1,
+  "testcases/test_access_control.py": 1,
+  "testcases/test_access_levels.py": 1,
+  "testcases/test_always_authenticate.py": 4,
+  "testcases/test_attribute_defaults.py": 4,
+  "testcases/test_attribute_enforcement.py": 2,
+  "testcases/test_authenticated_wrap.py": 11,
+  "testcases/test_camellia.py": 1,
+  "testcases/test_capability_boundary.py": 1,
+  "testcases/test_domain_params.py": 1,
+  "testcases/test_eddsa.py": 12,
+  "testcases/test_errors.py": 2,
+  "testcases/test_hkdf_data_kat.py": 1,
+  "testcases/test_hkdf_extended.py": 2,
+  "testcases/test_kem.py": 3,
+  "testcases/test_key_usage_policy.py": 1,
+  "testcases/test_keypair_consistency.py": 2,
+  "testcases/test_mech_attribute.py": 49,
+  "testcases/test_mech_derive.py": 2,
+  "testcases/test_mech_encrypt.py": 3,
+  "testcases/test_mech_flags.py": 28,
+  "testcases/test_mech_keygen.py": 30,
+  "testcases/test_mech_message.py": 214,
+  "testcases/test_mech_multipart.py": 12,
+  "testcases/test_mech_negative.py": 69,
+  "testcases/test_mech_sign.py": 9,
+  "testcases/test_mech_wrap.py": 1,
+  "testcases/test_misc_kdf.py": 35,
+  "testcases/test_oaep_parameter_fidelity.py": 1,
+  "testcases/test_object_visibility.py": 1,
+  "testcases/test_operation_termination.py": 7,
+  "testcases/test_otp.py": 3,
+  "testcases/test_pss_parameter_fidelity.py": 1,
+  "testcases/test_remaining_gaps.py": 4,
+  "testcases/test_ro_session_restrictions.py": 2,
+  "testcases/test_rsa_extended.py": 4,
+  "testcases/test_rsa_key_wrapping.py": 1,
+  "testcases/test_session_edge_cases.py": 1,
+  "testcases/test_session_state_machine.py": 1,
+  "testcases/test_set_attribute.py": 1,
+  "testcases/test_ssl3.py": 2,
+  "testcases/test_surface_audit.py": 1,
+  "testcases/test_tls12.py": 1,
+  "testcases/test_verify_signature.py": 1,
+  "testcases/test_x942_dh.py": 2
  }
 }

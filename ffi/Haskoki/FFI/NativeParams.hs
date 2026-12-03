@@ -59,6 +59,10 @@ Covered structs (caller-native layout, offsets derived from
   (anything else passes through); the context chases under
   'maxInputBytes' with the same null conventions, and the pair
   re-encodes with 'encodeMldsaParams' (overlong contexts refuse
+  downstream at the recipe). The generic pre-hash row takes
+  @CK_HASH_SIGN_ADDITIONAL_CONTEXT@ (the same three words plus
+  the hash @CK_MECHANISM_TYPE@ word) and re-encodes with
+  'encodeMldsaPrehashParams' (off-table hash ids refuse
   downstream at the recipe).
 * ChaCha20 (@CK_CHACHA20_PARAMS@: counter pointer, counter bits,
   nonce pointer, nonce bits): the counter chases
@@ -209,6 +213,7 @@ module Haskoki.FFI.NativeParams
   , rc2StructToCanonical
   , eddsaStructToCanonical
   , mldsaStructToCanonical
+  , mldsaPrehashStructToCanonical
   , slhdsaStructToCanonical
   , chachaStreamStructToCanonical
   , chachaPolyStructToCanonical
@@ -229,6 +234,7 @@ module Haskoki.FFI.NativeParams
   , rc2CbcNativeSize
   , eddsaNativeSize
   , mldsaNativeSize
+  , mldsaPrehashNativeSize
   , slhdsaNativeSize
   , chachaStreamNativeSize
   , chachaPolyNativeSize
@@ -266,7 +272,14 @@ import Haskoki.Recipe.Eddsa (eddsaRecipeFor, encodeEddsaParams)
 import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Otp (encodeHotpParams, hotpRecipeFor)
-import Haskoki.Recipe.MlDsa (encodeMldsaParams, hedgeOfWord, mldsaRecipeFor)
+import Haskoki.Recipe.MlDsa
+  ( MldsaMode (..)
+  , MldsaRecipe (..)
+  , encodeMldsaParams
+  , encodeMldsaPrehashParams
+  , hedgeOfWord
+  , mldsaRecipeFor
+  )
 import Haskoki.Recipe.SlhDsa (encodeSlhdsaParams, slhdsaRecipeFor)
 import qualified Haskoki.Recipe.SlhDsa as SlhDsa
 import Haskoki.Recipe.Sp800108
@@ -519,6 +532,13 @@ eddsaNativeSize = eddsaLenOff + wordSize + ptrSize
 -- length).
 mldsaNativeSize :: Int
 mldsaNativeSize = 2 * wordSize + ptrSize
+
+-- | Native @CK_HASH_SIGN_ADDITIONAL_CONTEXT@ image size: the
+-- hedge word, one pointer, one length word, one hash-id word -
+-- 32 bytes on LP64 (the header order is hedge, pointer,
+-- length, hash).
+mldsaPrehashNativeSize :: Int
+mldsaPrehashNativeSize = 3 * wordSize + ptrSize
 
 -- | Native @CK_SIGN_ADDITIONAL_CONTEXT@ size for CKM_SLH_DSA:
 -- same struct shape as ML-DSA (the header order is hedge,
@@ -918,6 +938,19 @@ mldsaStructToCanonical hedge ctx
   | hedge > 2 = Nothing
   | otherwise = case hedgeOfWord (fromIntegral hedge) of
       Just h -> Just (encodeMldsaParams h ctx)
+      Nothing -> Nothing
+
+-- | Generic pre-hash translation: the native @CK_HEDGE_TYPE@
+-- word, the chased context, and the hash @CK_MECHANISM_TYPE@
+-- word onto the canonical @mldsa-prehash-params/1@ image. Only
+-- hedge words 0/1/2 translate (bound-checked before
+-- narrowing); the hash id rides through verbatim and refuses
+-- downstream at the recipe when off-table.
+mldsaPrehashStructToCanonical :: Word64 -> ByteString -> Word64 -> Maybe ByteString
+mldsaPrehashStructToCanonical hedge ctx hashId
+  | hedge > 2 = Nothing
+  | otherwise = case hedgeOfWord (fromIntegral hedge) of
+      Just h -> Just (encodeMldsaPrehashParams h ctx hashId)
       Nothing -> Nothing
 
 -- | SLH-DSA translation: the native @CK_HEDGE_TYPE@ word plus the
@@ -1883,7 +1916,7 @@ normalizeMechParams mid pParams paramsLen raw
   | isJust (ctrRecipeFor mid) = fromMaybe raw <$> decodeCtrNative
   | isJust (rc2RecipeFor mid) = fromMaybe raw <$> decodeRc2Native
   | isJust (eddsaRecipeFor mid) = fromMaybe raw <$> decodeEddsaNative
-  | isJust (mldsaRecipeFor mid) = fromMaybe raw <$> decodeMldsaNative
+  | Just r <- mldsaRecipeFor mid = fromMaybe raw <$> decodeMldsaNative r
   | isJust (slhdsaRecipeFor mid) = fromMaybe raw <$> decodeSlhdsaNative
   | Just r <- chachaRecipeFor mid, chachaName r == "CKM_CHACHA20" =
       fromMaybe raw <$> decodeChachaStreamNative
@@ -1995,8 +2028,9 @@ normalizeMechParams mid pParams paramsLen raw
           pCtx <- peekByteOff pParams (eddsaLenOff + wordSize)
           mCtx <- chaseBytes pCtx ctxLen
           pure (mCtx >>= eddsaStructToCanonical flag)
-    decodeMldsaNative :: IO (Maybe ByteString)
-    decodeMldsaNative
+    decodeMldsaNative :: MldsaRecipe -> IO (Maybe ByteString)
+    decodeMldsaNative r
+      | rmlMode r == MlDsaGeneric = decodeMldsaPrehashNative
       | paramsLen /= fromIntegral mldsaNativeSize = pure Nothing
       | otherwise = do
           CULong hedge <- peekByteOff pParams 0
@@ -2004,6 +2038,16 @@ normalizeMechParams mid pParams paramsLen raw
           CULong ctxLen <- peekByteOff pParams (wordSize + ptrSize)
           mCtx <- chaseBytes pCtx ctxLen
           pure (mCtx >>= mldsaStructToCanonical hedge)
+    decodeMldsaPrehashNative :: IO (Maybe ByteString)
+    decodeMldsaPrehashNative
+      | paramsLen /= fromIntegral mldsaPrehashNativeSize = pure Nothing
+      | otherwise = do
+          CULong hedge <- peekByteOff pParams 0
+          pCtx <- peekByteOff pParams wordSize
+          CULong ctxLen <- peekByteOff pParams (wordSize + ptrSize)
+          CULong hashId <- peekByteOff pParams (2 * wordSize + ptrSize)
+          mCtx <- chaseBytes pCtx ctxLen
+          pure (mCtx >>= \ctx -> mldsaPrehashStructToCanonical hedge ctx hashId)
     decodeSlhdsaNative :: IO (Maybe ByteString)
     decodeSlhdsaNative
       | paramsLen /= fromIntegral slhdsaNativeSize = pure Nothing

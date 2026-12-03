@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Phase 3 pre-hash slice, ML lane: HashML-DSA mechanisms served
+  — the generic `CKM_HASH_ML_DSA` (single-part only, caller
+  digests) plus the 10 Table 284 hash-specific variants
+  (single- and multiple-part, token hashes). 327
+  behavior-tested rows, up from 316. The token forms the
+  external `M'` encoding and signs/verifies it with provider
+  encoding disabled (message-encoding 0, R-11 probe receipt
+  `spec/pqc-prehash-probe-receipt.json`); ACVP preHash KAT legs
+  in `tests/engine/OpenSSL/Pqc.hs` (`caseMldsa`), recipe and
+  driver pins in `tests/recipes/RecipeMlDsaSpec.hs`. The 11
+  `mech:CKM_HASH_ML_DSA*` ledger rows retire by set equality;
+  the Q1 breadth freeze re-freezes with 56 fast-lane
+  conversions banked (`spec/q1-breadth-freeze.md`).
+
 ## [0.6.5.0] - 2026-11-28
 
 Maintainability release. No behavior change: the Registry table

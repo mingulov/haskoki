@@ -2993,7 +2993,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "ML-DSA recipe (core/Haskoki/Recipe/MlDsa.hs): any hedge variant (preferred/required ride the provider default, proven hedged; deterministic sets the provider deterministic param) with a 0..255-byte context (FIPS 204 bound; longer refuses at the recipe); mldsa-params/1 carries the hedge word plus the length-prefixed context (empty defaults preferred+empty: NULL params serve pure). Served levels ML-DSA-44/65/87 (key widths 1312/1952/2592 public, 2560/4032/4896 expanded private, sig widths 2420/3309/4627); keys carry the level OID (DER SPKI/PKCS#8 storage; seed-only import refuses: haskoki's import path requires the expanded key). Real execution pinned (OpenSSLSpec caseMldsa against the pinned libcrypto: Wycheproof verify legs + deterministic pins + roundtrips all levels); synthetic per-level constructions pinned (SyntheticSpec caseMldsa); init enforces params (RecipeMlDsaSpec). CKM_HASH_ML_DSA* stay catalog-only (haskoki does not implement the documented external-prehash plus unencoded-sign path).",
+      "notes": "ML-DSA recipe (core/Haskoki/Recipe/MlDsa.hs): any hedge variant (preferred/required ride the provider default, proven hedged; deterministic sets the provider deterministic param) with a 0..255-byte context (FIPS 204 bound; longer refuses at the recipe); mldsa-params/1 carries the hedge word plus the length-prefixed context (empty defaults preferred+empty: NULL params serve pure). Served levels ML-DSA-44/65/87 (key widths 1312/1952/2592 public, 2560/4032/4896 expanded private, sig widths 2420/3309/4627); keys carry the level OID (DER SPKI/PKCS#8 storage; seed-only import refuses: haskoki's import path requires the expanded key). Real execution pinned (OpenSSLSpec caseMldsa against the pinned libcrypto: Wycheproof verify legs + deterministic pins + roundtrips all levels); synthetic per-level constructions pinned (SyntheticSpec caseMldsa); init enforces params (RecipeMlDsaSpec). Pre-hash members served alongside: the generic CKM_HASH_ML_DSA plus the 10 Table 284 hash-specific variants (external M-prime under message-encoding 0; per-row notes above).",
       "numeric_id": "0x0000001d",
       "routes": [
         {
@@ -3096,14 +3096,68 @@
       "canonical_name": "CKM_HASH_ML_DSA",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA generic row (PKCS #11 v3.2 section HashML-DSA Signature; recipe core/Haskoki/Recipe/MlDsa.hs, MlDsaGeneric): the input is an already-hashed PH(M); the REQUIRED CK_HASH_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes per FIPS 204, hash id naming one of spec Table 284's ten digests: SHA-224/256/384/512, SHA3-224/256/384/512, SHAKE128/256 with SHAKE named via the CKM_SHAKE_*_KEY_DERIVATION ids - off-table ids refuse CKR_MECHANISM_PARAM_INVALID at init). Sign input must be exactly the digest width (CKR_DATA_LEN_RANGE); single-part only (multipart updates refuse CKR_MECHANISM_INVALID); verify takes any length per Table 283 and mismatches. Execution forms M-prime = 0x01||len(ctx)||ctx||DER-OID(PH)||PH externally and signs/verifies it with provider encoding disabled (message-encoding 0 per the R-11 probe receipt spec/pqc-prehash-probe-receipt.json; never the pure-encoding shortcut). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000001f",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-prehash-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-prehash-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-prehash-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-prehash-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA",
@@ -3112,12 +3166,43 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
@@ -3273,14 +3358,68 @@
       "canonical_name": "CKM_HASH_ML_DSA_SHA224",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA-224 row (spec Table 284; recipe MlDsaHash PH_SHA224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000023",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA224",
@@ -3289,26 +3428,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHA256",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA-256 row (spec Table 284; recipe MlDsaHash PH_SHA256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000024",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA256",
@@ -3317,26 +3541,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHA384",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA-384 row (spec Table 284; recipe MlDsaHash PH_SHA384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000025",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA384",
@@ -3345,26 +3654,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHA512",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA-512 row (spec Table 284; recipe MlDsaHash PH_SHA512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000026",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA512",
@@ -3373,26 +3767,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHA3_224",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA3-224 row (spec Table 284; recipe MlDsaHash PH_SHA3_224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000027",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA3_224",
@@ -3401,26 +3880,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHA3_256",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA3-256 row (spec Table 284; recipe MlDsaHash PH_SHA3_256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000028",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA3_256",
@@ -3429,26 +3993,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHA3_384",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA3-384 row (spec Table 284; recipe MlDsaHash PH_SHA3_384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000029",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA3_384",
@@ -3457,26 +4106,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHA3_512",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHA3-512 row (spec Table 284; recipe MlDsaHash PH_SHA3_512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000002a",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHA3_512",
@@ -3485,26 +4219,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHAKE128",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHAKE128 (32-byte PH) row (spec Table 284; recipe MlDsaHash PH_SHAKE128): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000002b",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHAKE128",
@@ -3513,26 +4332,111 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],
       "canonical_name": "CKM_HASH_ML_DSA_SHAKE256",
       "family": "pqc",
       "mechanism_info": {
-        "flags": [],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY",
+          "CKF_MESSAGE_SIGN",
+          "CKF_MESSAGE_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
       },
-      "notes": "Catalog-only: ML-DSA prehash (HashML-DSA) has no haskoki route \u2014 OpenSSL 4.1 documents external prehash encoding followed by provider signing with internal encoding disabled (message-encoding 0), but haskoki does not implement that path, so no behavior, synthetic, or real route is offered. Pure ML-DSA (CKM_ML_DSA) is served; behavior/synthetic stay planned.",
+      "notes": "HashML-DSA with hashing, SHAKE256 (64-byte PH) row (spec Table 284; recipe MlDsaHash PH_SHAKE256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0 (R-11 probe receipt spec/pqc-prehash-probe-receipt.json); the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000002c",
-      "routes": [],
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "message-sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "message-verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_HASH_ML_DSA_SHAKE256",
@@ -3541,12 +4445,43 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "planned",
-        "synthetic": "planned",
-        "real": "unsupported-with-reason",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
         "recovery": "not-applicable"
       },
-      "test_evidence": []
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
     },
     {
       "aliases": [],

@@ -7,6 +7,7 @@ module Haskoki.Engine.Synthetic.PureOps
   , sigEncoding
   , dsaFloor
   , x931Floor
+  , prehashFloor
   , genCurveOk
   , genSymBytes
   , genPair
@@ -88,6 +89,7 @@ import Haskoki.Der
   , rsaPrivateDer
   , rsaPublicDer
   )
+import Haskoki.Operation.Prehash (prehashOutLen)
 import Haskoki.Recipe.RsaX509 (x509PadBlock)
 
 
@@ -147,6 +149,19 @@ x931Floor (SigRSA_X931 (Just alg)) _
   | alg `elem` [D_SHA1, D_SHA256, D_SHA384, D_SHA512] = Nothing
   | otherwise = Just "X9.31 digest outside the SHA-1/256/384/512 hash-id set"
 x931Floor _ _ = Nothing
+
+-- | Pre-hash floor: generic rows sign caller digests of exactly
+-- the digest width (spec Table 283); hash-specific variants
+-- hash arbitrary input (empty included), and verify takes any
+-- length (applied on the sign path only, like the planner
+-- check and the real shim floor - the OpenSSL4 engine refuses
+-- identically).
+prehashFloor :: SigSpec -> ByteString -> Maybe String
+prehashFloor (SigMLDSA_PH _ digest True _ _) msg
+  | BS.length msg /= prehashOutLen digest =
+      Just ("ML-DSA generic pre-hash input is not the digest width: "
+        ++ show (BS.length msg) ++ " bytes")
+prehashFloor _ _ = Nothing
 
 -- | Synthetic keygen admits every covered curve: pairs are opaque
 -- tagged bytes (see 'genPair'), so no per-curve material applies.
@@ -358,7 +373,8 @@ classSign enc identity input = prfBytes
 -- parameters (curve, encoding, and digest, raw included); DSA
 -- specs tag with their full parameters (encoding and digest, raw
 -- included); EdDSA and ML-DSA specs tag with their full
--- parameters (level, context, and hedge included); RSA rows tag
+-- parameters (level, context, and hedge included; pre-hash
+-- specs add the digest and the hashed-input bit); RSA rows tag
 -- with their capability name (PSS tags with its full parameters,
 -- salt included) - so curves, digests, encodings, levels,
 -- contexts, and families never share a test signature over one
@@ -373,6 +389,8 @@ classSignFor spec@(SigDSA _ _) identity input =
 classSignFor spec@(SigEdDSA _ _) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigMLDSA {}) identity input =
+  classSign (BC8.pack (show spec)) identity input
+classSignFor spec@(SigMLDSA_PH {}) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigSLHDSA {}) identity input =
   classSign (BC8.pack (show spec)) identity input

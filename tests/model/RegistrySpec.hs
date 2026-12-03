@@ -73,6 +73,7 @@ spec = testGroup "descriptor registry"
   , testCase "byte-op mechs promoted to behavior" caseByteOpsPromoted
   , testCase "key-material mechs promoted to behavior" caseKeyMatPromoted
   , testCase "PBE mechs promoted to behavior" casePbePromoted
+  , testCase "ML-DSA pre-hash mechs promoted to behavior" caseMldsaPrehashPromoted
   , testCase "Catalog-only rows never execute" caseCatalogOnlyNeverExecutes
   , testCase "Specials stay catalog-only" caseSpecialsCatalogOnly
   ]
@@ -197,8 +198,19 @@ caseCurated = do
     , MechanismId Gen.ckm_DSA_SHA3_512
     , MechanismId Gen.ckm_ML_DSA_KEY_PAIR_GEN
     , MechanismId Gen.ckm_ML_DSA
+    , MechanismId Gen.ckm_HASH_ML_DSA
     , MechanismId Gen.ckm_DH_PKCS_KEY_PAIR_GEN
     , MechanismId Gen.ckm_DH_PKCS_DERIVE
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA224
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA256
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA384
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA512
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA3_224
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA3_256
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA3_384
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHA3_512
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHAKE128
+    , MechanismId Gen.ckm_HASH_ML_DSA_SHAKE256
     , MechanismId Gen.ckm_SLH_DSA_KEY_PAIR_GEN
     , MechanismId Gen.ckm_SLH_DSA
     , MechanismId Gen.ckm_X9_42_DH_KEY_PAIR_GEN
@@ -528,11 +540,11 @@ caseJsonProjection = do
   -- verbatim (the AES-CBC pin extends to the promoted routes).
   mapM_ (\line -> assertBool ("reviewed line present: " ++ T.unpack line)
     (line `elem` dumpLines)) expectedHead
-  -- schema + 316 behavior + 148 catalog-only + catalog line.
+  -- schema + 327 behavior + 137 catalog-only + catalog line.
   assertEqual "dump line count" 466 (length dumpLines)
-  assertEqual "behavior line count" 316
+  assertEqual "behavior line count" 327
     (length (filter ("mech|" `T.isPrefixOf`) dumpLines))
-  assertEqual "catalog-only line count" 148
+  assertEqual "catalog-only line count" 137
     (length (filter ("inv|" `T.isPrefixOf`) dumpLines))
   catalogLine <- case reverse dumpLines of
     (c : _) -> pure c
@@ -996,6 +1008,29 @@ caseKeyMatPromoted = do
         (isExecutable reg (mkCapabilities [(mid, op)]) mid op))
         ops
 
+caseMldsaPrehashPromoted :: IO ()
+caseMldsaPrehashPromoted = do
+  -- The 11 ML-DSA pre-hash behaviors (generic 0x1f plus the 10
+  -- Table 284 variants) resolve with the sign/verify routes
+  -- and execute under caps.
+  let mids = map MechanismId
+        [0x1f, 0x23, 0x24, 0x25, 0x26, 0x27
+        , 0x28, 0x29, 0x2a, 0x2b, 0x2c
+        ]
+  mapM_ checkOne mids
+  where
+    checkOne mid = do
+      let reg = curatedRegistry
+      assertEqual ("supported " ++ show mid) StatusSupported (describeStatus reg mid)
+      case lookupBehavior reg mid of
+        Nothing -> assertFailure ("behavior must resolve " ++ show mid)
+        Just d -> assertEqual ("mldsa-prehash routes " ++ show mid)
+          [OpSign, OpVerify, OpMessageSign, OpMessageVerify]
+          (map routeOperation (descRoutes d))
+      mapM_ (\op -> assertBool ("executable " ++ show mid ++ " " ++ show op)
+        (isExecutable reg (mkCapabilities [(mid, op)]) mid op))
+        [OpSign, OpVerify, OpMessageSign, OpMessageVerify]
+
 caseCatalogOnlyNeverExecutes :: IO ()
 caseCatalogOnlyNeverExecutes = do
   -- S15 honesty guard: every catalog-only id from the canonical
@@ -1013,7 +1048,7 @@ caseCatalogOnlyNeverExecutes = do
         ]
       allOps = [minBound .. maxBound] :: [Operation]
       reg = curatedRegistry
-  assertEqual "guard covers every catalog row" 148 (length invIds)
+  assertEqual "guard covers every catalog row" 137 (length invIds)
   mapM_ (checkOne reg allOps) invIds
   where
     parseHex w = case reads (T.unpack w) :: [(Word, String)] of
@@ -1057,7 +1092,6 @@ caseSpecialsCatalogOnly = do
         , ("CKM_DES_OFB8", OpEncrypt)
         , ("CKM_SALSA20", OpEncrypt)
         , ("CKM_DSA_PROBABILISTIC_PARAMETER_GEN", OpGenerateKey)
-        , ("CKM_HASH_ML_DSA", OpSign)
         , ("CKM_RSA_X9_31_KEY_PAIR_GEN", OpGenerateKeyPair)
         , ("CKM_SHA512_T", OpDigest)
         , ("CKM_NULL", OpDigest)

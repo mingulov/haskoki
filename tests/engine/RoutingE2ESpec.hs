@@ -40,6 +40,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
+  , PqcSigAlg (..)
   , ResourceSaveability (..)
   , UnsaveableReason (..)
   )
@@ -62,6 +63,7 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Codec (decodeInitInput, encodeInitInput, encodeVerifyInput)
 import Haskoki.Operation.Derive (maxXofTotal)
+import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
 import Haskoki.Operation.KeyManagement
   (GenArgs (..), decodeKeyPair, encodeGenArgs, hotpKeyGenMech)
 import Haskoki.Outcome
@@ -85,6 +87,7 @@ import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
+import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams)
 import Haskoki.Recipe.Pbe (encodePbeParams)
 import Haskoki.Recipe.Sp800108 (encodeSp800Params, maxSp800Total)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
@@ -126,6 +129,7 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: gcm roundtrip + tamper fails closed" caseDriverGcm
   , testCase "driver: ccm roundtrip + datalen + tamper" caseDriverCcm
   , testCase "driver: ecdsa roundtrip both encodings" caseDriverEcdsa
+  , testCase "driver: mldsa pre-hash roundtrip + generic" caseDriverMldsaPrehash
   , testCase "driver: ecdh agree + truncate + refuse" caseDriverEcdh
   , testCase "driver: dh agree + truncate + refuse" caseDriverDh
   , testCase "driver: cmac KATs + truncate + refuse" caseDriverCmac
@@ -218,6 +222,10 @@ ecdsaMech = MechanismId 0x1041
 ecdhMech, ecdhCofMech :: MechanismId
 ecdhMech = MechanismId 0x1050
 ecdhCofMech = MechanismId 0x1051
+
+mldsaPhMech, mldsaGenMech :: MechanismId
+mldsaPhMech = MechanismId 0x24
+mldsaGenMech = MechanismId 0x1f
 
 dhMech, dhX942Mech :: MechanismId
 dhMech = MechanismId 0x21
@@ -1223,6 +1231,63 @@ caseDriverEcdsa = withBackend $ \env -> do
     >>= expectBytes
   vLong <- runEffect env res (FxVerify ecdsaMech (Just pubOid) "DER" long sigLong)
   assertEqual "truncated verifies" (GotValid True) vLong
+
+-- | ML-DSA pre-hash through the driver: the SHA-256 variant
+-- roundtrips (empty and context params), the generic row
+-- roundtrips over a backend digest, the message path serves
+-- the variant and refuses wrong-length generic input, and
+-- generic param faults refuse typed.
+caseDriverMldsaPrehash :: IO ()
+caseDriverMldsaPrehash = withBackend $ \env -> do
+  gen <- generateKey env (GenMLDSA ML_DSA_44)
+  (priv, pub) <- case gen of
+    EngineOk (p, Just q) -> pure (p, q)
+    other -> assertFailure ("keygen failed: " ++ show other)
+  let privOid = ObjectId 41
+      pubOid = ObjectId 42
+      res oid
+        | oid == privOid = Just priv
+        | oid == pubOid = Just pub
+        | otherwise = Nothing
+      msg = "mldsa prehash driver roundtrip" :: ByteString
+      ctxParams = encodeMldsaParams HedgePreferred "CTX"
+      genParams = encodeMldsaPrehashParams HedgePreferred "CTX" (prehashCkm PH_SHA256)
+  sig <- runEffect env res (FxSign mldsaPhMech (Just privOid) BS.empty msg)
+    >>= expectBytes
+  vGood <- runEffect env res (FxVerify mldsaPhMech (Just pubOid) BS.empty msg sig)
+  assertEqual "variant verifies" (GotValid True) vGood
+  sigC <- runEffect env res (FxSign mldsaPhMech (Just privOid) ctxParams msg)
+    >>= expectBytes
+  vCtx <- runEffect env res (FxVerify mldsaPhMech (Just pubOid) ctxParams msg sigC)
+  assertEqual "variant ctx verifies" (GotValid True) vCtx
+  vBad <- runEffect env res
+    (FxVerify mldsaPhMech (Just pubOid) ctxParams msg (BS.map (255 -) sigC))
+  assertEqual "variant tamper rejects" (GotValid False) vBad
+  dig <- digestOneShot env D_SHA256 msg >>= \r -> case r of
+    EngineOk d -> pure d
+    other -> assertFailure ("digest failed: " ++ show other)
+  sigG <- runEffect env res (FxSign mldsaGenMech (Just privOid) genParams dig)
+    >>= expectBytes
+  vGen <- runEffect env res (FxVerify mldsaGenMech (Just pubOid) genParams dig sigG)
+  assertEqual "generic verifies" (GotValid True) vGen
+  sigM <- runEffect env res (FxMessageSign mldsaPhMech (Just privOid) ctxParams msg)
+    >>= expectBytes
+  vMsg <- runEffect env res (FxMessageVerify mldsaPhMech (Just pubOid) ctxParams msg sigM)
+  assertEqual "message variant verifies" (GotValid True) vMsg
+  badLen <- runEffect env res (FxMessageSign mldsaGenMech (Just privOid) genParams "short")
+  case badLen of
+    GotCryptoError (CryptoBadParam _ _) -> pure ()
+    other -> assertFailure ("expected BadParam, got: " ++ show other)
+  empty <- runEffect env res (FxSign mldsaGenMech (Just privOid) BS.empty dig)
+  case empty of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed, got: " ++ show other)
+  bogus <- runEffect env res
+    (FxSign mldsaGenMech (Just privOid)
+      (encodeMldsaPrehashParams HedgePreferred BS.empty 0x4712) dig)
+  case bogus of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed, got: " ++ show other)
 
 -- | ECDH through the driver - full-width agreement equals
 -- the direct backend call, truncation drops leading bytes

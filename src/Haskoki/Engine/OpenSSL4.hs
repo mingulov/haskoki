@@ -99,6 +99,7 @@ import Foreign.Ptr (Ptr, nullPtr)
 import qualified Haskoki.FFI.OpenSSL4.Raw as Raw
 import Haskoki.Der (coveredCurveNames, edwardsCurveNames, integerToBE, montgomeryCurveNames)
 import Haskoki.Engine.Backend
+import Haskoki.Engine.OpenSSL4.Pqc (mldsaContext, mldsaNativeAlg, osslMldsaNotes, osslMldsaSpecNames, prehashSignMessage, prehashVerifyMessage, t16MldsaLevels)
 import Haskoki.Recipe.Dh (dhPrimeWidthOfDer)
 import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhPeerWidth, xdhSecretWidth)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
@@ -447,6 +448,30 @@ instance CryptoBackend OpenSSL4 where
                 | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
                 | otherwise -> nativeFail "sign" code
               Right sig -> pure (EngineOk sig)
+        -- Pre-hash ML-DSA (HashML-DSA): 'prehashSignMessage'
+        -- hashes the message for hash-specific variants
+        -- (generic rows take caller-hashed input,
+        -- length-checked) and forms the external M', which
+        -- signs with provider encoding disabled (never the
+        -- pure-encoding shortcut). Same level/key rules as
+        -- pure (mu never applies to pre-hash specs).
+        SigMLDSA_PH alg digest prehashed ctx hedged -> case mldsaNativeAlg alg False of
+          Nothing -> pure (EngineFail (BackendUnsupported "sign"
+            ("no provider name: " ++ show spec)))
+          Just algname -> do
+            mPh <- withForeignPtr (osslEnv env) $ \_ ->
+              prehashSignMessage (osslCtx env) (osslPropQ env) digest prehashed ctx msg
+            case mPh of
+              EngineFail err -> pure (EngineFail err)
+              EngineOk mPrime -> do
+                r <- withForeignPtr (osslEnv env) $ \_ ->
+                  Raw.mldsaSignPh (osslCtx env) algname (osslPropQ env) kb mPrime
+                    (not hedged)
+                case r of
+                  Left code
+                    | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
+                    | otherwise -> nativeFail "sign" code
+                  Right sig -> pure (EngineOk sig)
         -- Same contract as ML-DSA (the shim checks the key's actual
         -- keymgmt type name against the set; empty context is pure
         -- mode; deterministic hedge sets the provider deterministic
@@ -542,6 +567,24 @@ instance CryptoBackend OpenSSL4 where
               Raw.mldsaVerify (osslCtx env) algname (osslPropQ env) kb msg
                 (mldsaContext ctx) sig
             verifyRc "verify" "signature is not a raw ML-DSA signature" rc
+        -- Pre-hash verify over the caller-formed M' (same
+        -- encoding-0 path as pre-hash sign). Generic input of
+        -- any length mismatches rather than refuses: spec
+        -- Table 283 constrains sign input to the hash length
+        -- while verify takes any length, so a wrong-length
+        -- digest simply never verifies.
+        SigMLDSA_PH alg digest prehashed ctx _ -> case mldsaNativeAlg alg False of
+          Nothing -> pure (EngineFail (BackendUnsupported "verify"
+            ("no provider name: " ++ show spec)))
+          Just algname -> do
+            mPh <- withForeignPtr (osslEnv env) $ \_ ->
+              prehashVerifyMessage (osslCtx env) (osslPropQ env) digest prehashed ctx msg
+            case mPh of
+              EngineFail err -> pure (EngineFail err)
+              EngineOk mPrime -> do
+                rc <- withForeignPtr (osslEnv env) $ \_ ->
+                  Raw.mldsaVerifyPh (osslCtx env) algname (osslPropQ env) kb mPrime sig
+                verifyRc "verify" "signature is not a raw ML-DSA signature" rc
         SigSLHDSA alg ctx _ -> case slhdsaNativeAlg alg of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no provider name: " ++ show spec)))
@@ -1230,28 +1273,6 @@ osslEddsaNotes curves =
   , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") BS.empty)]
   ]
 
--- | The ML-DSA level set: all three FIPS 204 levels.
-t16MldsaLevels :: [PqcSigAlg]
-t16MldsaLevels = [ML_DSA_44, ML_DSA_65, ML_DSA_87]
-
--- | ML-DSA capability names: one pure-sign name per level. The
--- pre-probe caps cover 't16MldsaLevels'; 'probeCaps' keeps each
--- level under its own pkey gate.
-osslMldsaSpecNames :: [PqcSigAlg] -> [String]
-osslMldsaSpecNames levels =
-  [ name
-  | alg <- levels
-  , Just name <- [mldsaSigCap (SigMLDSA alg False BS.empty True)]
-  ]
-
--- | Per-name ML-DSA parameter notes for the capability report.
-osslMldsaNotes :: [PqcSigAlg] -> [(String, String)]
-osslMldsaNotes levels =
-  [ (name, "pure ML-DSA plus 0..255-byte contexts, hedged or deterministic, one-shot; raw fixed-width signatures (2420/3309/4627 bytes)")
-  | alg <- levels
-  , Just name <- [mldsaSigCap (SigMLDSA alg False BS.empty True)]
-  ]
-
 -- | The SLH-DSA set list: all twelve FIPS 205 sets.
 t16SlhdsaSets :: [PqcSigAlg]
 t16SlhdsaSets = slhdsaSets
@@ -1690,27 +1711,6 @@ eddsaFetchName name = case BC8.unpack name of
   "Ed25519" -> "ED25519"
   "Ed448" -> "ED448"
   other -> other
-
--- | Native level selection for one ML-DSA spec: the provider fetch
--- name, pure/context mode only. 'Nothing' means unservable
--- (external-mu mode or a non-ML-DSA level - SLH-DSA rows are
--- never ML-DSA specs).
-mldsaNativeAlg :: PqcSigAlg -> Bool -> Maybe String
-mldsaNativeAlg alg mu
-  | mu = Nothing
-  | otherwise = case alg of
-      ML_DSA_44 -> Just "ML-DSA-44"
-      ML_DSA_65 -> Just "ML-DSA-65"
-      ML_DSA_87 -> Just "ML-DSA-87"
-      _ -> Nothing
-
--- | Spec context bytes onto the optional native context: empty is
--- pure mode ('Nothing'), anything else rides the
--- @context-string@ param.
-mldsaContext :: ByteString -> Maybe ByteString
-mldsaContext ctx
-  | BS.null ctx = Nothing
-  | otherwise = Just ctx
 
 -- | Native set selection for one SLH-DSA spec: the provider fetch
 -- name, pure/context mode only. 'Nothing' means unservable (a

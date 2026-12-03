@@ -167,7 +167,7 @@ synthMldsaSpecNames =
 -- | Per-name ML-DSA parameter notes for the capability report.
 synthMldsaNotes :: [(String, String)]
 synthMldsaNotes =
-  [ (name, "deterministic test construction; level, context, and hedge in domain")
+  [ (name, "deterministic test construction; level, context, hedge, and pre-hash mode in domain")
   | alg <- [ML_DSA_44, ML_DSA_65, ML_DSA_87]
   , Just name <- [mldsaSigCap (SigMLDSA alg False "" True)]
   ]

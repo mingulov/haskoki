@@ -80,6 +80,7 @@ import Haskoki.Engine.Synthetic
   , synthSigLength
   )
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoError (..), CryptoResult (..), cryptoCode)
+import Haskoki.Operation.Prehash (PrehashDigest (..), prehashOutLen)
 import Haskoki.Operation.KeyManagement
   (GenArgs (..), decodeKeyPair, encodeGenArgs, hotpKeyGenMech)
 import Haskoki.Operation.State (CipherDir (..))
@@ -2005,6 +2006,25 @@ caseMldsaRoundtrip = withSynth "11" $ \env -> do
     sign env (SigMLDSA ML_DSA_44 False (BS.replicate 256 0) True) key32 "msg"
   expectUnsupported "SLH level refused" =<<
     sign env (SigMLDSA SLH_DSA_SHA2_128s False "" True) key32 "msg"
+  -- Pre-hash specs roundtrip (variants over messages, generic
+  -- rows over width-exact digests); pre-hash never shares a
+  -- test signature with pure, and variants never with generic.
+  mapM_ (roundtripPh env) mldsaPhSpecs
+  sph <- expectOk "sign prehash" =<< sign env mldsa44ph key32 "msg"
+  assertBool "prehash separated from pure" (sph /= s44)
+  sgen <- expectOk "sign generic" =<<
+    sign env mldsa44gen key32 (BS.replicate 32 0x41)
+  assertBool "generic separated from variant" (sgen /= sph)
+  expectAuthFailed "variant sig under generic rejected" =<<
+    verify env mldsa44gen key32 (BS.replicate 32 0x41) sph
+  expectBadParam "generic short digest refused" =<<
+    sign env mldsa44gen key32 "msg"
+  expectBadParam "generic long digest refused" =<<
+    sign env mldsa44gen key32 (BS.replicate 33 0x41)
+  -- Generic verify takes any length (spec Table 283): short
+  -- input mismatches, never refuses.
+  expectAuthFailed "generic short verify mismatches" =<<
+    verify env mldsa44gen key32 "msg" sgen
   -- Keygen: opaque pairs roundtrip across halves.
   (priv, Just pub) <- expectOk "keygen" =<< generateKey env (GenMLDSA ML_DSA_65)
   sig <- expectOk "genkey sign" =<< sign env mldsa65 priv "msg"
@@ -2023,6 +2043,26 @@ caseMldsaRoundtrip = withSynth "11" $ \env -> do
       , ctx <- ["", "CTX"]
       , hedged <- [True, False]
       ]
+    mldsa44ph = SigMLDSA_PH ML_DSA_44 PH_SHA256 False "" True
+    mldsa44gen = SigMLDSA_PH ML_DSA_44 PH_SHA256 True "" True
+    mldsaPhSpecs :: [SigSpec]
+    mldsaPhSpecs =
+      [ SigMLDSA_PH alg digest prehashed ctx hedged
+      | alg <- [ML_DSA_44, ML_DSA_65, ML_DSA_87]
+      , digest <- [minBound .. maxBound]
+      , (prehashed, ctx, hedged) <- [(False, "", True), (False, "CTX", False), (True, "", True)]
+      ]
+    roundtripPh env sspec@(SigMLDSA_PH _ digest True _ _) = do
+      let label = show sspec
+          dig = BS.replicate (prehashOutLen digest) 0x41
+      sig <- expectOk ("sign " ++ label) =<< sign env sspec key32 dig
+      assertEqual ("sig length " ++ label) synthSigLength (BS.length sig)
+      expectOk ("verify " ++ label) =<< verify env sspec key32 dig sig
+      expectAuthFailed ("tampered " ++ label) =<<
+        verify env sspec key32 dig (BS.map complement sig)
+      expectAuthFailed ("wrong key " ++ label) =<<
+        verify env sspec otherKey32 dig sig
+    roundtripPh env sspec = roundtrip env sspec
     roundtrip env sspec = do
       let label = show sspec
       sig <- expectOk ("sign " ++ label) =<< sign env sspec key32 "msg"

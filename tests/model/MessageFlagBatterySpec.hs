@@ -142,7 +142,8 @@ import Haskoki.Recipe.Eddsa (eddsaRecipeFor, encodeEddsaParams)
 import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Hmac (encodeMacGeneral, hmacRecipeFor)
-import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, mldsaRecipeFor)
+import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
+import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams, mldsaRecipeFor)
 import Haskoki.Recipe.Otp (encodeHotpParams)
 import Haskoki.Recipe.Poly1305 (poly1305RecipeFor)
 import Haskoki.Recipe.RsaOaep (encodeOaepParams, rsaOaepRecipeFor)
@@ -364,6 +365,8 @@ paramsFor codec mid = case codec of
   "sig-encoding/1" -> Right BS.empty
   "eddsa-params/1" -> Right (encodeEddsaParams False BS.empty)
   "mldsa-params/1" -> Right (encodeMldsaParams HedgePreferred BS.empty)
+  "mldsa-prehash-params/1" -> Right
+    (encodeMldsaPrehashParams HedgePreferred BS.empty (prehashCkm PH_SHA256))
   "slhdsa-params/1" -> Right (encodeSlhdsaParams SlhPreferred BS.empty)
   "mac-general/1" -> Right (encodeMacGeneral 8)
   "pss-params/1" -> case rsaPssRecipeFor mid of
@@ -641,10 +644,10 @@ checkFlags mechs flagMap =
   coverage ++ concatMap checkOne mechs
   where
     coverage =
-      ["flag coverage: want 316 mech rows, got " ++ show (length mechs)
-      | length mechs /= 316]
-      ++ ["flag coverage: want 316 inc rows, got " ++ show (Map.size flagMap)
-         | Map.size flagMap /= 316]
+      ["flag coverage: want 327 mech rows, got " ++ show (length mechs)
+      | length mechs /= 327]
+      ++ ["flag coverage: want 327 inc rows, got " ++ show (Map.size flagMap)
+         | Map.size flagMap /= 327]
       ++ ["flag coverage: inc ids differ from catalog ids"
          | sort (map mrId mechs) /= sort (Map.keys flagMap)]
     checkOne row = concatMap (checkFam row) [minBound .. maxBound]

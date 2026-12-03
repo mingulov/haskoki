@@ -70,6 +70,8 @@ module Haskoki.FFI.OpenSSL4.Raw
   , mldsaSign
   , mldsaVerify
   , mldsaGen
+  , mldsaSignPh
+  , mldsaVerifyPh
   , slhdsaSign
   , slhdsaVerify
   , slhdsaGen
@@ -288,6 +290,12 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mldsa_verify"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mldsa_gen"
   c_mldsa_gen :: Ptr OsslLibCtx -> CString -> CString -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mldsa_sign_ph"
+  c_mldsa_sign_ph :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mldsa_verify_ph"
+  c_mldsa_verify_ph :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_slhdsa_sign"
   c_slhdsa_sign :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
@@ -1081,6 +1089,30 @@ mldsaGen ctx propq algname =
         if rc /= 0
           then pure (Left (fromIntegral rc))
           else collectPair ppriv npriv ppub npub
+
+-- | Pre-hash ML-DSA sign: the raw signature for (level name,
+-- PKCS#8, caller-formed M', deterministic flag); the context
+-- rides inside M' only (encoding 0 takes no context-string
+-- param). @True@ selects deterministic signing; @False@ is
+-- the provider default (proven hedged).
+mldsaSignPh :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Bool -> IO (Either Int ByteString)
+mldsaSignPh ctx algname propq privDer msg deterministic =
+  withCString algname $ \calg ->
+    withCString propq $ \cpq ->
+      withBytes privDer $ \(ppriv, npriv) ->
+        withBytes msg $ \(pmsg, nmsg) ->
+          withOut (c_mldsa_sign_ph ctx calg cpq ppriv npriv pmsg nmsg (if deterministic then 1 else 0))
+
+-- | Pre-hash ML-DSA verify: 1 valid, 0 mismatch, negative shim
+-- code. The message is the caller-formed M'.
+mldsaVerifyPh :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> IO Int
+mldsaVerifyPh ctx algname propq pubDer msg sig =
+  withCString algname $ \calg ->
+    withCString propq $ \cpq ->
+      withBytes pubDer $ \(ppub, npub) ->
+        withBytes msg $ \(pmsg, nmsg) ->
+          withBytes sig $ \(psig, nsig) ->
+            fromIntegral <$> c_mldsa_verify_ph ctx calg cpq ppub npub pmsg nmsg psig nsig
 
 -- | SLH-DSA sign: the raw signature for (set name, PKCS#8,
 -- message, optional context, deterministic flag); @Nothing@

@@ -246,7 +246,7 @@ instance CryptoBackend Synthetic where
           else pure (B.EngineFail (BackendAuthFailed "macVerify"))
 
   sign be spec key msg = runGuarded be "sign" (sigSupported be spec) $ \env ->
-    case dsaFloor spec msg <|> x931Floor spec msg of
+    case dsaFloor spec msg <|> x931Floor spec msg <|> prehashFloor spec msg of
       Just why -> pure (B.EngineFail (BackendBadParam "sign" why))
       Nothing -> do
         mkey <- resolveKeyBytes env key

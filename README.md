@@ -93,7 +93,7 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | Load it in my own application | [Native reference](docs/demo-walkthrough.md) and [host requirements](SUPPORTED-HOSTS.md) |
 | Investigate support or build the project | [Coverage](docs/coverage.md), [results](docs/release-results.md), [developer toolchain](docs/toolchain.md) |
 
-Haskoki exposes PKCS#11 2.40-3.2 interfaces, with 316 behavior-tested
+Haskoki exposes PKCS#11 2.40-3.2 interfaces, with 327 behavior-tested
 mechanisms out of 464 catalog entries. The published v0.5.0.0 image
 reports 21 documented findings on the full checker profile (v0.4.0.0
 reported 22); the short smoke profile expects zero. Neither

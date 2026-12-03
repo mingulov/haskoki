@@ -170,6 +170,7 @@ library haskoki-core
     Haskoki.Operation.KeyManagement.Wrap
     Haskoki.Operation.KeyManagement.WrapComp
     Haskoki.Operation.Message
+    Haskoki.Operation.Prehash
     Haskoki.Operation.Signature
     Haskoki.Operation.State
     Haskoki.Transition
@@ -269,6 +270,7 @@ library haskoki-internal
     Haskoki.Engine.Driver.Wrap
     Haskoki.Engine.Driver.Xcbc
     Haskoki.Engine.OpenSSL4
+    Haskoki.Engine.OpenSSL4.Pqc
     Haskoki.Engine.Synthetic
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
@@ -461,6 +463,7 @@ foreign-library haskoki
     Haskoki.Engine.Driver.Wrap
     Haskoki.Engine.Driver.Xcbc
     Haskoki.Engine.OpenSSL4
+    Haskoki.Engine.OpenSSL4.Pqc
     Haskoki.FFI.Async
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
