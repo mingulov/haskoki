@@ -42,9 +42,10 @@ PKCS11_CHECK_DATA_DIR="$PWD/vectors" \
 Use a directory owned by this vector download: fetching replaces its
 per-source subdirectories. Check the corpus and collected counts so missing
 data does not turn the run into mostly skips. CI's fast/vector framework
-default and the image checker both resolve to `3d75c264` (checker 0.3.2);
-the selections differ (lane markers vs the image's smoke/full profiles),
-so keep their counters separate.
+default and the image checker both resolve to `3d75c264` (checker 0.3.2).
+Demo full uses the CI fast marker verbatim, so those two counters are
+comparable; smoke adds a category match filter and the vector lane uses
+its own selection over fetched data — compare counters within each mode.
 
 ## Current demo findings
 
