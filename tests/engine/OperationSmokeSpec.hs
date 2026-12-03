@@ -41,7 +41,7 @@ import Haskoki.Engine.Backend
   , SigSpec (..)
   , UnsaveableReason (..)
   )
-import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
+import Haskoki.Engine.Driver (KeyResolver, authWrapLengthsOk, drainReleases, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.Engine.Synthetic (Synthetic)
 import Haskoki.Model
@@ -156,6 +156,8 @@ spec = testGroup "operations over the real backend"
   , testCase "recover refuses non-pair mechanisms at the driver" caseRecoverRefusesNonPair
   , testCase "sign-recover empty input pins the pair verdicts" caseRecoverEmptyInput
   , testCase "auth-wrap tag binds the IV at the driver" caseAuthWrapIvBinds
+  , testCase "auth-wrap length guard bounds the u32 frame" caseAuthWrapLengthGuard
+  , testCase "auth-wrap ordinary sizes pass the guard" caseAuthWrapOrdinarySizesPass
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1475,3 +1477,49 @@ caseAuthWrapIvBinds = do
       case noAad of
         GotCryptoError (CryptoAuthFailed _) -> pure ()
         other -> assertFailure (tag ++ ": wrong-AAD unwrap must fail closed, got: " ++ show other)
+
+-- | The tag-input length guard ('authWrapLengthsOk') keeps every
+-- field below 2^32, the first length the u32 frame cannot
+-- represent. Lengths only — no 4 GiB buffer: each position is
+-- probed at the boundary (just under passes, at the bound
+-- refuses) and far past it.
+caseAuthWrapLengthGuard :: IO ()
+caseAuthWrapLengthGuard = do
+  let below = 4294967295 -- 2^32 - 1
+      bound = 4294967296 -- 2^32
+  assertBool "ordinary sizes pass" (authWrapLengthsOk 16 10 32)
+  assertBool "empty fields pass" (authWrapLengthsOk 0 0 0)
+  assertBool "iv just under passes" (authWrapLengthsOk below 0 0)
+  assertBool "aad just under passes" (authWrapLengthsOk 0 below 0)
+  assertBool "body just under passes" (authWrapLengthsOk 0 0 below)
+  assertBool "iv at bound refuses" (not (authWrapLengthsOk bound 0 0))
+  assertBool "aad at bound refuses" (not (authWrapLengthsOk 0 bound 0))
+  assertBool "body at bound refuses" (not (authWrapLengthsOk 0 0 bound))
+  assertBool "huge iv refuses" (not (authWrapLengthsOk maxBound 0 0))
+  assertBool "huge aad refuses" (not (authWrapLengthsOk 0 maxBound 0))
+  assertBool "huge body refuses" (not (authWrapLengthsOk 0 0 maxBound))
+
+-- | Ordinary sizes pass the guarded boundary end to end: wrap
+-- then unwrap through the production driver ('runEffect')
+-- round-trips on the synthetic backend (either leg refusing
+-- with the bad-param cell would answer 'GotCryptoError'
+-- instead of bytes).
+caseAuthWrapOrdinarySizesPass :: IO ()
+caseAuthWrapOrdinarySizesPass = withSynth "7" $ \env -> do
+  let run = runEffect env keyFor
+      iv = BS.replicate 16 0x1B
+      aad = "engine-aad"
+      padded = "0123456789abcdef0123456789abcdef"
+  blob <- do
+    res <- run (FxAuthWrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) padded)
+    case res of
+      GotBytes b -> pure b
+      other -> assertFailure ("wrap must answer bytes, got: " ++ show other)
+        >> undefined
+  back <- do
+    res <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) blob)
+    case res of
+      GotBytes b -> pure b
+      other -> assertFailure ("unwrap must answer bytes, got: " ++ show other)
+        >> undefined
+  assertEqual "ordinary sizes round-trip" padded back

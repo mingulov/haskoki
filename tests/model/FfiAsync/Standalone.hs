@@ -10,6 +10,7 @@ module FfiAsync.Standalone
   , caseBoxKilledDuringTokenLoad
   , caseBoxSeedAbsentRefuses
   , caseBoxSeedDemoPinsWarns
+  , caseBoxSeedStderrFailsClosed
   , caseSqliteBoxKilledAfterTokenSetup
   , caseCtxKilledAfterBackendOpen
   , caseCtxKilledAfterSessionOpen
@@ -62,9 +63,11 @@ import System.IO
   , hClose
   , hFlush
   , hGetBuffering
+  , hPutStr
   , hSetBuffering
   , openFile
   , stderr
+  , withFile
   )
 import System.Timeout (timeout)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
@@ -293,6 +296,61 @@ caseBoxSeedDemoPinsWarns = withPrivateDir $ \dir -> do
   assertBool "seed warns" ("demo-pins:" `isInfixOf` warned)
   assertBool "no SO PIN bytes" (not ("5678" `isInfixOf` warned))
   assertBool "no user PIN bytes" (not ("1234" `isInfixOf` warned))
+
+-- | Redirect stderr onto @/dev/full@ for the duration of an
+-- action: every write fails, so the seed warning throws. The
+-- sink's write refusal is probed first — a platform where
+-- @/dev/full@ unexpectedly accepts writes fails loudly here,
+-- never as a silent pass. Buffering is off while redirected
+-- so the failing write throws at once, and the release flush
+-- is failure-tolerant (the descriptor still points at the
+-- sink until it is restored).
+withStderrUnwritable :: IO a -> IO a
+withStderrUnwritable act = do
+  probe <- try (withFile "/dev/full" WriteMode (\h -> hPutStr h "x" >> hFlush h))
+    :: IO (Either SomeException ())
+  case probe of
+    Right _ -> assertFailure "/dev/full unexpectedly accepts writes"
+    Left _ -> bracket acquire release (const act)
+  where
+    acquire = do
+      hFlush stderr
+      mode <- hGetBuffering stderr
+      backup <- hDuplicate stderr
+      h <- openFile "/dev/full" WriteMode
+      hDuplicateTo h stderr
+      hSetBuffering stderr NoBuffering
+      pure (backup, h, mode)
+    release (backup, h, mode) = do
+      _ <- try (hFlush stderr) :: IO (Either SomeException ())
+      hDuplicateTo backup stderr
+      hSetBuffering stderr mode
+      hClose backup
+      hClose h
+
+-- | A stderr write failure fails the fresh standalone open
+-- closed: the warning throws before the seed commit, so the
+-- typed open reports 'AcquireThrew', the export reports NULL,
+-- and no seed rows land.
+caseBoxSeedStderrFailsClosed :: IO ()
+caseBoxSeedStderrFailsClosed = withPrivateDir $ \dir -> do
+  let path = dir </> "seed-nowarn.sqlite"
+  eBox <- withStderrUnwritable $
+    withCString path (openStoreBoxWith asyncAcquisition)
+  case eBox of
+    Left (AcquireThrew _) -> pure ()
+    Left AcquireRefused -> assertFailure "broken-stderr open threw, not refused"
+    Left _ -> assertFailure "broken-stderr open threw, leaving no residue"
+    Right _ -> assertFailure "seed with broken stderr must not open"
+  nullBox <- withStderrUnwritable $
+    withCString path (haskokiAsyncStoreOpenWith asyncAcquisition)
+  assertBool "broken-stderr export is NULL" (isNull nullBox)
+  eRaw <- openSQLiteStore path
+  raw <- either (assertFailure . show) pure eRaw
+  eLoaded <- storeLoadTokens raw
+  loaded <- either (assertFailure . show) pure eLoaded
+  storeClose raw
+  assertEqual "no seed rows land" [] [trId t | (t, _) <- loaded]
 
 caseSqliteBoxKilledAfterTokenSetup :: IO ()
 caseSqliteBoxKilledAfterTokenSetup = withPrivateDir $ \dir -> do

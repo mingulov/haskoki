@@ -143,6 +143,7 @@ module Haskoki.Engine.Driver
   , hmacSpecFor
   , cipherSpecFor
   , aeadSpecFor
+  , authWrapLengthsOk
   , rsaPkcs1SpecFor
   , rsaPssSpecFor
   , rsaOaepParamsFor
@@ -209,7 +210,7 @@ import Haskoki.Engine.Driver.Aead
   , runAead
   , runAeadMessage
   )
-import Haskoki.Engine.Driver.AuthWrap (runAuthWrap)
+import Haskoki.Engine.Driver.AuthWrap (authWrapLengthsOk, runAuthWrap)
 import Haskoki.Engine.Driver.ByteOps
   ( ByteOpsExec (..)
   , byteOpsNeedsAux

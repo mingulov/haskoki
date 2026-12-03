@@ -267,7 +267,9 @@ caseDoctorUnknown = do
 -- | The invalid-state leg names the backends' two reasons (a
 -- closed backend, a nested key reference), never the
 -- one-operation-per-session claim the model refutes (per-session
--- op slots plus dual operations).
+-- op slots plus dual operations). The nested-key advice says
+-- what the reason identifies (the failure class, not the
+-- entry: the reason carries no entry id).
 caseDoctorInvalidState :: IO ()
 caseDoctorInvalidState = do
   r <- runCtl ["doctor", "invalid-state"]
@@ -275,6 +277,8 @@ caseDoctorInvalidState = do
   assertBool "names the closed backend" ("closed backend" `isInfixOf` ceOut r)
   assertBool "names the nested key reference" ("nested key reference" `isInfixOf` ceOut r)
   assertBool "drops the one-op claim" (not ("one active" `isInfixOf` ceOut r))
+  assertBool "says the reason carries no entry id" ("carries no entry id" `isInfixOf` ceOut r)
+  assertBool "drops the names-the-entry promise" (not ("names the key-registry entry" `isInfixOf` ceOut r))
 
 -- | The null-output leg qualifies by call shape: a size query
 -- where the output is optional, a refusal where the entry

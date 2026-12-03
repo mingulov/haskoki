@@ -66,8 +66,10 @@ diagnose symptom = case symptom of
       \nested key reference (a key-registry entry holding a reference \
       \instead of material)"
     , "read the trace row's kept cause (function plus typed reason): a \
-      \closed backend needs a fresh open; a nested key reference names \
-      \the key-registry entry to re-examine"
+      \closed backend needs a fresh open; a nested key reference \
+      \identifies the failure class, not the entry (the reason \
+      \carries no entry id): find the failing call's key and \
+      \re-examine its registry entry"
     )
   "native-failure" -> Just
     ( "a native failure the adapters could not classify (CryptoNative); \
