@@ -42,9 +42,11 @@ Usage: python3 scripts/check-prehash-receipt.py [--self-test]
 """
 
 import copy
+import io
 import json
 import re
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -93,10 +95,19 @@ def row_family(rid):
 
 
 def flipped_families():
-    """Families whose 11 spec/mechanisms.json rows are all served
-    (support.real and support.behavior both "tested"). Raises
-    KeyError/ValueError on unreadable input (the caller reports)."""
+    """Families whose served spec/mechanisms.json rows are all
+    served (support.real and support.behavior both "tested") AND
+    equal the frozen receipt verdict_per_row ID set for that
+    family (a substituted name unflips even at the same count).
+    Raises KeyError/ValueError on unreadable input (the caller
+    reports); a missing verdict table flips nothing (the schema
+    check fails the gate separately)."""
     doc = json.loads(MECHANISMS.read_text())
+    receipt = json.loads(RECEIPT.read_text())
+    vpr = receipt.get("verdict_per_row") \
+        if isinstance(receipt, dict) else None
+    if not isinstance(vpr, dict):
+        vpr = {}
     by_name = {m["canonical_name"]: m.get("support", {})
                for m in doc["mechanisms"]}
     flipped = set()
@@ -104,7 +115,8 @@ def flipped_families():
                         ("SLH-DSA", "CKM_HASH_SLH_DSA")):
         names = [n for n in by_name
                  if n == prefix or n.startswith(prefix + "_")]
-        if len(names) == 11 and all(
+        want = {r[len("mech:"):] for r in vpr if row_family(r) == fam}
+        if set(names) == want and len(names) == 11 and all(
                 by_name[n].get("real") == "tested"
                 and by_name[n].get("behavior") == "tested"
                 for n in names):
@@ -284,7 +296,21 @@ def run_gate():
     return 0
 
 
+class _MemFile:
+    """An in-memory stand-in for a JSON repo file (self-test fixtures)."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def read_text(self):
+        return json.dumps(self.value)
+
+    def exists(self):
+        return True
+
+
 def self_test():
+    global MECHANISMS
     if not RECEIPT.exists():
         print("FAIL: self-test needs %s (run the R-11 probe first)"
               % RECEIPT.relative_to(REPO))
@@ -427,6 +453,37 @@ def self_test():
     del d["verdict_per_row"][sorted(ml_live)[0]]
     expect("migrated-proof-shrunk",
            validate(d, slh_live, pin, frozenset({"ML-DSA"})))
+    # Substitution controls: the served registry set must EQUAL
+    # the frozen receipt IDs per family, not merely count 11
+    # tested names by prefix. Swapping one served SLH name for a
+    # bogus one (same count, wrong set) must unflip SLH-DSA and
+    # fail the gate.
+    saved_mech = MECHANISMS
+    try:
+        mechs = json.loads(saved_mech.read_text())
+        swapped = [r for r in mechs["mechanisms"]
+                   if r["canonical_name"] == "CKM_HASH_SLH_DSA_SHAKE256"]
+        if not swapped:
+            print("FAIL control flipped-substituted-name-unflips needs "
+                  "the served CKM_HASH_SLH_DSA_SHAKE256 row")
+            return 1
+        swapped[0]["canonical_name"] = "CKM_HASH_SLH_DSA_BOGUS"
+        MECHANISMS = _MemFile(mechs)
+        if "SLH-DSA" in flipped_families():
+            print("FAIL control flipped-substituted-name-unflips was accepted")
+            bad += 1
+        else:
+            print("ok   control flipped-substituted-name-unflips -> rejected")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            gate_rc = run_gate()
+        if gate_rc == 0:
+            print("FAIL control gate-substituted-name-fails was accepted")
+            bad += 1
+        else:
+            print("ok   control gate-substituted-name-fails -> rejected")
+    finally:
+        MECHANISMS = saved_mech
     if bad:
         return 1
     print("prehash-receipt self-test: ok")

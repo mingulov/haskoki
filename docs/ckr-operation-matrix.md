@@ -196,7 +196,7 @@ tree, not carried-over figures.
 | `RecipeHmacSpec.hs` | HMAC-shape recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 22 |
 | `RecipeIkeSpec.hs` | IKE recipe pins (slice 11j). | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_PARAM_INVALID` | 48 |
 | `RecipeKdfSpec.hs` | KDF recipe tests. | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` | 47 |
-| `RecipeMlDsaSpec.hs` | ML-DSA recipe tests. | `CKR_DATA_LEN_RANGE` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_NOT_INITIALIZED` | 60 |
+| `RecipeMlDsaSpec.hs` | ML-DSA recipe tests. | `CKR_BUFFER_TOO_SMALL` `CKR_DATA_LEN_RANGE` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_NOT_INITIALIZED` | 66 |
 | `RecipeOaepSpec.hs` | RSA-OAEP recipe tests. | `CKR_ARGUMENTS_BAD` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 16 |
 | `RecipeOtpSpec.hs` | OTP recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` | 49 |
 | `RecipePbeSpec.hs` | PBE recipe pins (slice 11m, stage 1: codec/table/parity). | — | 5 |
@@ -205,7 +205,7 @@ tree, not carried-over figures.
 | `RecipePubPrivSpec.hs` | Pub-from-priv recipe tests. | — | 10 |
 | `RecipeRsaSpec.hs` | RSA PKCS#1 v1.5 recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 23 |
 | `RecipeRsaX931Spec.hs` | RSA-X9.31 recipe tests (slice 11o, stage 1). | — | 9 |
-| `RecipeSlhDsaSpec.hs` | SLH-DSA recipe tests. | `CKR_DATA_LEN_RANGE` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_NOT_INITIALIZED` | 60 |
+| `RecipeSlhDsaSpec.hs` | SLH-DSA recipe tests. | `CKR_BUFFER_TOO_SMALL` `CKR_DATA_LEN_RANGE` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_NOT_INITIALIZED` | 66 |
 | `RecipeSp800108Spec.hs` | SP 800-108 recipe tests. | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_SIZE_RANGE` | 44 |
 | `RecipeSsl3Spec.hs` | SSL3 recipe pins (slice 11n, stage 1: codec/table/validation). | — | 14 |
 | `RecipeTlsKdfSpec.hs` | TLS-KDF recipe pins (slice 11i). | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` | 30 |
@@ -309,14 +309,14 @@ call sites above); the rest serve the code at the edge.
 | `core/Haskoki/Operation/KeyManagement/Currency.hs:44` | export | `, interpretError` |
 | `core/Haskoki/Operation/KeyManagement/Currency.hs:401` | call site (serving) | `let code = interpretError (workFunction w) (TyCrypto e)` |
 | `core/Haskoki/Operation/Message.hs:61` | export | `, interpretError` |
-| `core/Haskoki/Operation/Message.hs:757` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Message.hs:820` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Message.hs:873` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:53` | export | `, interpretError` |
-| `core/Haskoki/Operation/Signature.hs:377` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:498` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:601` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:713` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Message.hs:883` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Message.hs:936` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:54` | export | `, interpretError` |
+| `core/Haskoki/Operation/Signature.hs:403` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:534` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:637` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:749` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `src/Haskoki/Runtime/Async/Operations.hs:50` | import | `import Haskoki.Operation (TypedError (..), interpretError, keptCause)` |
 | `src/Haskoki/Runtime/Async/Operations.hs:354` | call site (serving) | `code = interpretError fid (TyCrypto err)` |
 | `src/Haskoki/Runtime/Async/Operations.hs:434` | call site (tag-only) | `heldTag fid (GotCryptoError e) = show (interpretError fid (TyCrypto e))` |
@@ -342,15 +342,15 @@ Direct-code denials choose their code at construction; `TyDeny`
 projects it unchanged (`sdCode`), so the funnel pin cannot see
 them. Shapes mined live, per file:
 
-#### `mkDeny` literals (228 sites)
+#### `mkDeny` literals (233 sites)
 
 | File | Sites | Codes |
 | --- | --- | --- |
 | `core/Haskoki/Operation/Cipher.hs` | 30 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_DATA_LEN_RANGE` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` |
 | `core/Haskoki/Operation/Digest.hs` | 28 | `CKR_ARGUMENTS_BAD` `CKR_GENERAL_ERROR` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` |
 | `core/Haskoki/Operation/Dual.hs` | 14 | `CKR_DATA_LEN_RANGE` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_OPERATION_NOT_INITIALIZED` |
-| `core/Haskoki/Operation/Message.hs` | 58 | `CKR_ARGUMENTS_BAD` `CKR_DATA_LEN_RANGE` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` |
-| `core/Haskoki/Operation/Signature.hs` | 43 | `CKR_ARGUMENTS_BAD` `CKR_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_MECHANISM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_SIGNATURE_LEN_RANGE` |
+| `core/Haskoki/Operation/Message.hs` | 60 | `CKR_ARGUMENTS_BAD` `CKR_DATA_LEN_RANGE` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` |
+| `core/Haskoki/Operation/Signature.hs` | 46 | `CKR_ARGUMENTS_BAD` `CKR_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_MECHANISM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_SIGNATURE_LEN_RANGE` |
 | `core/Haskoki/Operation.hs` | 55 | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_USER_NOT_LOGGED_IN` |
 
 #### `KeyDeny` literals (367 sites)
@@ -377,11 +377,11 @@ them. Shapes mined live, per file:
 | `core/Haskoki/Operation/Signature.hs` | 9 | `CKR_BUFFER_TOO_SMALL` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` |
 | `core/Haskoki/Operation.hs` | 1 | `CKR_BUFFER_TOO_SMALL` |
 
-Grand per-code histogram across all four denial shapes (643):
+Grand per-code histogram across all four denial shapes (648):
 
 | Code | Occurrences |
 | --- | --- | --- |
-| `CKR_ARGUMENTS_BAD` | 98 |
+| `CKR_ARGUMENTS_BAD` | 100 |
 | `CKR_ATTRIBUTE_READ_ONLY` | 2 |
 | `CKR_BUFFER_TOO_SMALL` | 13 |
 | `CKR_DATA_LEN_RANGE` | 22 |
@@ -395,7 +395,7 @@ Grand per-code histogram across all four denial shapes (643):
 | `CKR_KEY_SIZE_RANGE` | 4 |
 | `CKR_KEY_TYPE_INCONSISTENT` | 25 |
 | `CKR_KEY_UNEXTRACTABLE` | 1 |
-| `CKR_MECHANISM_INVALID` | 25 |
+| `CKR_MECHANISM_INVALID` | 28 |
 | `CKR_MECHANISM_PARAM_INVALID` | 47 |
 | `CKR_OBJECT_HANDLE_INVALID` | 13 |
 | `CKR_OPERATION_ACTIVE` | 20 |
@@ -464,9 +464,9 @@ at generation time; a dead pointer fails the generator by name.
 | `interpretError` | `core/Haskoki/Operation/Effect.hs:231`, `core/Haskoki/Operation/Effect.hs:232` | 31 |
 | `cryptoCode` | `core/Haskoki/Operation/Effect.hs:69`, `core/Haskoki/Operation/Effect.hs:70` | 4 |
 | `denyCode` | `core/Haskoki/Operation.hs:742`, `core/Haskoki/Operation.hs:743`, `core/Haskoki/Session.hs:187`, `core/Haskoki/Session.hs:188`, `src/Haskoki/Runtime/Detached/Join.hs:162`, `src/Haskoki/Runtime/Detached/Join.hs:163`, `src/Haskoki/Runtime/Detached/Join.hs:164`, `src/Haskoki/Runtime/Detached/Join.hs:165`, `src/Haskoki/Runtime/Detached/Join.hs:166`, `ffi/Haskoki/FFI/Async.hs:1805`, `ffi/Haskoki/FFI/Async.hs:1806`, `ffi/Haskoki/FFI/Async.hs:1807`, `ffi/Haskoki/FFI/Async.hs:1808`, `ffi/Haskoki/FFI/Async.hs:1809` | 21 |
-| `denyOutcome` | `core/Haskoki/Operation.hs:747`, `core/Haskoki/Operation.hs:748` | 230 |
+| `denyOutcome` | `core/Haskoki/Operation.hs:747`, `core/Haskoki/Operation.hs:748` | 238 |
 | `denyOutcomeR` | `core/Haskoki/Operation.hs:754`, `core/Haskoki/Operation.hs:755` | 13 |
-| `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 256 |
+| `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 261 |
 | `rejectDeny` | `core/Haskoki/Operation.hs:638`, `core/Haskoki/Operation.hs:670`, `core/Haskoki/Operation.hs:708` | 11 |
 | `admitCode` | `core/Haskoki/Session.hs:331`, `core/Haskoki/Session.hs:332` | 37 |
 | `saveCode` | `core/Haskoki/Snapshot.hs:258`, `core/Haskoki/Snapshot.hs:259` | 3 |

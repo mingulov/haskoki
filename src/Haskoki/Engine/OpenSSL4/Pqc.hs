@@ -170,12 +170,17 @@ prehashSignMessage ctx propq digest prehashed ctxStr msg
   | otherwise = prehashRun ctx propq "sign" digest prehashed ctxStr msg
 
 -- | The pre-hash M' for one verify call: same
--- construction as sign, but generic input takes any length
--- (spec Tables 283/293 constrain sign input only) and
--- mismatches naturally at the provider.
+-- construction as sign, and the same generic width check: an
+-- off-width caller digest is a malformed M' and mismatches
+-- ('BackendAuthFailed', never a provider call - the provider
+-- accepts any digest width at encoding 0, so an unchecked
+-- off-width input could verify). Hash-specific variants hash
+-- arbitrary messages, like sign.
 prehashVerifyMessage :: Ptr OsslLibCtx -> String -> PrehashDigest -> Bool -> ByteString -> ByteString -> IO (EngineResult ByteString)
-prehashVerifyMessage ctx propq digest prehashed ctxStr msg =
-  prehashRun ctx propq "verify" digest prehashed ctxStr msg
+prehashVerifyMessage ctx propq digest prehashed ctxStr msg
+  | prehashed && BS.length msg /= prehashOutLen digest =
+      pure (EngineFail (BackendAuthFailed "verify"))
+  | otherwise = prehashRun ctx propq "verify" digest prehashed ctxStr msg
 
 -- | Hash (variants) or pass through (generic rows) plus the
 -- external M' encoding. Fixed digests hash via 'Raw.digest',

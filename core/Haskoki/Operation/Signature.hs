@@ -22,6 +22,7 @@ module Haskoki.Operation.Signature
   , planSignOneShot
   , planSignFinal
   , finishSign
+  , retrySignFinal
   , planVerifyUpdate
   , planVerifyOneShot
   , planVerifyFinal
@@ -57,6 +58,7 @@ import Haskoki.Operation
   , insertOp
   , lookupSingle
   , removeSingle
+  , retryStaged
   , setStaged
   , stageBytes
   , stagedOf
@@ -135,9 +137,10 @@ rawFloorDeny sc len = case dsaRawFloorFor (commonMech sc) of
 -- 283/293): the generic row signs a caller-hashed @PH(M)@ of
 -- exactly the named digest's width; anything else refuses
 -- @CKR_DATA_LEN_RANGE@ (the callers terminate the slot).
--- Applies to sign one-shots and finals only: verify takes any
--- length (Tables 283/293), and hash-specific variants hash
--- arbitrary messages. Non-generic mechanisms pass ('Nothing').
+-- Applies to sign one-shots only (finals refuse as multipart
+-- before any length check): verify takes any length (Tables
+-- 283/293), and hash-specific variants hash arbitrary
+-- messages. Non-generic mechanisms pass ('Nothing').
 prehashLenDeny :: SlotCommon -> Int -> Maybe StepDeny
 prehashLenDeny sc len = case genericHashId (commonMech sc) (commonParams sc) of
   Just hashId -> case prehashOfCkm hashId of
@@ -313,28 +316,51 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
                   )
 
 -- | Plan a sign final: one effect over the concatenation.
+-- Generic pre-hash rows take no multipart calls (single-part
+-- mechanisms): finals refuse @CKR_MECHANISM_INVALID@ like updates
+-- and terminate the slot.
 planSignFinal
   :: SessionOps -> SessionState -> String
   -> (SessionOps, SessionState, StepOutcome)
 planSignFinal ops st _name = case withPlainSlot ops SlotSign of
   Left d -> (ops, st, denyOutcome d)
-  Right sc -> case stagedOf sc of
-    Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "operation is finalized; retry the staged output instead"))
-    Nothing -> case gateDataCall st sc of
-      GateDeny d term ->
-        (if term then removeSingle SlotSign ops else ops, st, denyOutcome d)
-      GateOk st' sc' -> case signLenDeny sc' (BS.length (bufferedOf sc')) of
-        Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
-        Nothing ->
-          ( insertOp (mkActiveSign sc') ops
-          , st'
-          , StepOutcome CKR_OK
-              [FxSign (commonMech sc') (commonKey sc') (commonParams sc') (bufferedOf sc')]
-              Nothing
-              ["sign final planned over "
-                ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
-          )
+  Right sc
+    | isGenericPrehashMech (commonMech sc) ->
+        ( removeSingle SlotSign ops
+        , st
+        , denyOutcome (mkDeny CKR_MECHANISM_INVALID
+            "generic pre-hash takes no multipart calls")
+        )
+    | otherwise -> case stagedOf sc of
+        Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+          "operation is finalized; retry the staged output instead"))
+        Nothing -> case gateDataCall st sc of
+          GateDeny d term ->
+            (if term then removeSingle SlotSign ops else ops, st, denyOutcome d)
+          GateOk st' sc' -> case signLenDeny sc' (BS.length (bufferedOf sc')) of
+            Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
+            Nothing ->
+              ( insertOp (mkActiveSign sc') ops
+              , st'
+              , StepOutcome CKR_OK
+                  [FxSign (commonMech sc') (commonKey sc') (commonParams sc') (bufferedOf sc')]
+                  Nothing
+                  ["sign final planned over "
+                    ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+              )
+
+-- | A sign-final-pinned staged retry ('planRetryable'):
+-- generic pre-hash rows are single-part only, so a final recall
+-- refuses @CKR_MECHANISM_INVALID@ (the update code) WITHOUT
+-- consuming the legitimately staged one-shot output (the proper
+-- one-shot retry still drains it); every other slot retries
+-- through 'retryStaged' exactly as before.
+retrySignFinal :: SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
+retrySignFinal ops intent = case withPlainSlot ops SlotSign of
+  Right sc | isGenericPrehashMech (commonMech sc) ->
+    (ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
+      "generic pre-hash takes no multipart calls"))
+  _ -> retryStaged ops SlotSign intent
 
 -- | Finish a planned sign final or one-shot: stage the signature, or
 -- terminate on any failure or driver-protocol violation.
@@ -429,34 +455,44 @@ planVerifyOneShot ops st _name input sig = case withPlainSlot ops SlotVerify of
 
 -- | Plan a verify final: one effect over the concatenation plus the
 -- witness. An empty witness is invalid without an effect.
+-- Generic pre-hash rows take no multipart calls (single-part
+-- mechanisms): finals refuse @CKR_MECHANISM_INVALID@ like updates
+-- and terminate the slot.
 planVerifyFinal
   :: SessionOps -> SessionState -> String -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
 planVerifyFinal ops st _name sig = case withPlainSlot ops SlotVerify of
   Left d -> (ops, st, denyOutcome d)
-  Right sc -> case stagedOf sc of
-    Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "operation is finalized"))
-    Nothing
-      | BS.null sig ->
-          ( removeSingle SlotVerify ops
-          , st
-          , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
-      | otherwise -> case gateDataCall st sc of
-          GateDeny d term ->
-            (if term then removeSingle SlotVerify ops else ops, st, denyOutcome d)
-          GateOk st' sc' -> case rawFloorDeny sc' (BS.length (bufferedOf sc')) of
-            Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
-            Nothing ->
-              ( insertOp (mkActiveVerify sc') ops
-              , st'
-              , StepOutcome CKR_OK
-                  [FxVerify (commonMech sc') (commonKey sc') (commonParams sc')
-                    (bufferedOf sc') sig]
-                  Nothing
-                  ["verify final planned over "
-                    ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
-              )
+  Right sc
+    | isGenericPrehashMech (commonMech sc) ->
+        ( removeSingle SlotVerify ops
+        , st
+        , denyOutcome (mkDeny CKR_MECHANISM_INVALID
+            "generic pre-hash takes no multipart calls")
+        )
+    | otherwise -> case stagedOf sc of
+        Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+          "operation is finalized"))
+        Nothing
+          | BS.null sig ->
+              ( removeSingle SlotVerify ops
+              , st
+              , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
+          | otherwise -> case gateDataCall st sc of
+              GateDeny d term ->
+                (if term then removeSingle SlotVerify ops else ops, st, denyOutcome d)
+              GateOk st' sc' -> case rawFloorDeny sc' (BS.length (bufferedOf sc')) of
+                Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
+                Nothing ->
+                  ( insertOp (mkActiveVerify sc') ops
+                  , st'
+                  , StepOutcome CKR_OK
+                      [FxVerify (commonMech sc') (commonKey sc') (commonParams sc')
+                        (bufferedOf sc') sig]
+                      Nothing
+                      ["verify final planned over "
+                        ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                  )
 
 -- | Finish a planned verify final or one-shot. A valid witness
 -- completes, a mismatch reports 'CKR_SIGNATURE_INVALID', and bytes

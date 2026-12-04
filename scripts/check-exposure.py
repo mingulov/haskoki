@@ -629,7 +629,7 @@ MODSIZE_SKIP_PARTS = ("dist-newstyle",)
 # never pinned.
 MODSIZE_ALLOW = {
     "src/Haskoki/Engine/OpenSSL4.hs":
-        (2393, "owner-call skip: FFI-adjacent, weak seams"),
+        (2389, "owner-call skip: FFI-adjacent, weak seams"),
     "core/Haskoki/Transition.hs":
         (1624, "owner-call skip: weak seams; publish leg split to Transition/Publish.hs, label leaf to Transition/OpName.hs, init-pin planner leaf to Transition/InitPin.hs"),
 }

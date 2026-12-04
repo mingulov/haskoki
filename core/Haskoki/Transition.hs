@@ -151,6 +151,7 @@ import Haskoki.Operation.Signature
   , planVerifyOneShot
   , planVerifyRecoverOneShot
   , planVerifyUpdate
+  , retrySignFinal
   )
 import Haskoki.Output (OutputPlan (..), TypedWrite (..), typedWriteBytes)
 import Haskoki.Registry (MechanismId, Operation (..))
@@ -243,8 +244,7 @@ planCall rules model req = case reqFunction req of
   F_SignUpdate -> withSession $ planData req SlotSign $ \ops st ->
     planSignUpdate ops st (reqInput req)
   F_SignFinal -> withSession $ planRetryable req SlotSign
-    (\ops st -> planSignFinal ops st "")
-    (retryFor SlotSign)
+    (\ops st -> planSignFinal ops st "") retrySignFinal
   F_VerifyInit -> withSession $ planInitCompat rules model req InitVerify
   F_Verify -> withSession $ \st -> case decodeVerifyInput (reqInput req) of
     Nothing -> badArgs "malformed verify input"

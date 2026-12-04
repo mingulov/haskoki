@@ -72,14 +72,17 @@ import Haskoki.Model
   , emptyModel
   )
 import Haskoki.Operation
-  ( InitArgs (..)
+  ( CryptoResult (..)
+  , InitArgs (..)
   , InitOutcome (..)
   , KeyPolicy (..)
   , OpEnv (..)
+  , SlotKind (..)
   , StepOutcome (..)
   , activeSlots
   , emptySessionOps
   , initOperation
+  , retryStaged
   )
 import Haskoki.Operation.Prehash
   ( PrehashDigest (..)
@@ -90,12 +93,14 @@ import Haskoki.Operation.Prehash
   , prehashOutLen
   )
 import Haskoki.Operation.Signature
-  ( planSignFinal
+  ( finishSign
+  , planSignFinal
   , planSignOneShot
   , planSignUpdate
   , planVerifyFinal
   , planVerifyOneShot
   , planVerifyUpdate
+  , retrySignFinal
   )
 import Haskoki.Recipe.MlDsa
   ( MldsaHedge (..)
@@ -126,6 +131,7 @@ import Haskoki.Registry.Generated
   , ckm_EDDSA
   , ckm_ML_DSA
   )
+import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Types
   ( ExternalHandle (..)
   , Generation (..)
@@ -148,6 +154,7 @@ spec = testGroup "ML-DSA recipe"
   , testCase "driver maps pre-hash rows to PH specs" caseDriverPrehash
   , testCase "pre-hash encoding matches its oracle" casePrehashEncoding
   , testCase "generic sign: digest length plus single-part" caseGenericLength
+  , testCase "generic finals refuse as multipart" caseGenericFinals
   , testCase "level sniff reads the SPKI OID" caseLevelSniff
   ]
 
@@ -657,6 +664,51 @@ caseGenericLength = do
       (ops19, _, _) = planVerifyUpdate ops18 testSession (BS.replicate 7 0)
       (_, _, o11) = planVerifyFinal ops19 testSession "verify" "sig-witness"
   assertEqual "variant verify multipart joins" 1 (length (soEffects o11))
+
+caseGenericFinals :: IO ()
+caseGenericFinals = do
+  let sha256 = prehashCkm PH_SHA256
+      genArgs op = InitArgs op genericMech
+        (encodeMldsaPrehashParams HedgePreferred "CTX" sha256)
+        (Just signKey) Nothing Nothing
+      varArgs op = InitArgs op variantMech BS.empty (Just signKey) Nothing Nothing
+  -- A final directly after init refuses the mechanism shape
+  -- (single-part only, the update code) and terminates the slot.
+  let (opsS, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
+      (opsS', _, oS) = planSignFinal opsS testSession "signature"
+  assertEqual "sign final code" CKR_MECHANISM_INVALID (soCode oS)
+  assertEqual "sign final plans nothing" [] (soEffects oS)
+  assertEqual "sign final frees" [] (activeSlots opsS')
+  let (opsV, _) = initOperation planEnv emptySessionOps testSession (genArgs OpVerify)
+      (opsV', _, oV) = planVerifyFinal opsV testSession "verify" "sig-witness"
+  assertEqual "verify final code" CKR_MECHANISM_INVALID (soCode oV)
+  assertEqual "verify final plans nothing" [] (soEffects oV)
+  assertEqual "verify final frees" [] (activeSlots opsV')
+  -- A final recall against staged one-shot output refuses the
+  -- same code WITHOUT consuming the staged signature: the
+  -- proper one-shot retry still drains it.
+  let (ops0, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
+      (ops1, _, o1) = planSignOneShot ops0 testSession "signature" (BS.replicate 32 0)
+  assertEqual "exact digest plans" 1 (length (soEffects o1))
+  let sig = BS.replicate 2420 0xAB
+      (ops2, fin) = finishSign F_Sign ops1 SlotSign "signature"
+        (GotBytes sig) (IntentBuffer 2)
+  assertEqual "short buffer stages" CKR_BUFFER_TOO_SMALL (soCode fin)
+  let (ops3, retry) = retrySignFinal ops2 (IntentBuffer 2420)
+  assertEqual "staged final code" CKR_MECHANISM_INVALID (soCode retry)
+  assertEqual "staged final keeps the slot" [SlotSign] (activeSlots ops3)
+  let (ops4, drain) = retryStaged ops3 SlotSign (IntentBuffer 2420)
+  assertEqual "one-shot retry still drains" CKR_OK (soCode drain)
+  assertEqual "drain frees" [] (activeSlots ops4)
+  -- Non-generic rows keep the classic recall: a staged variant
+  -- final drains through the final retry.
+  let (ops5, _) = initOperation planEnv emptySessionOps testSession (varArgs OpSign)
+      (ops6, _, _) = planSignOneShot ops5 testSession "signature" "hello"
+      (ops7, _) = finishSign F_Sign ops6 SlotSign "signature"
+        (GotBytes sig) (IntentBuffer 2)
+      (ops8, drainV) = retrySignFinal ops7 (IntentBuffer 2420)
+  assertEqual "variant staged final drains" CKR_OK (soCode drainV)
+  assertEqual "variant drain frees" [] (activeSlots ops8)
 
 caseLevelSniff :: IO ()
 caseLevelSniff = do

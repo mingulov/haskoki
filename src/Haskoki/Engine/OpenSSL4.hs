@@ -597,11 +597,9 @@ instance CryptoBackend OpenSSL4 where
                 (mldsaContext ctx) sig
             verifyRc "verify" "signature is not a raw ML-DSA signature" rc
         -- Pre-hash verify over the caller-formed M' (same
-        -- encoding-0 path as pre-hash sign). Generic input of
-        -- any length mismatches rather than refuses: spec
-        -- Table 283 constrains sign input to the hash length
-        -- while verify takes any length, so a wrong-length
-        -- digest simply never verifies.
+        -- encoding-0 path as pre-hash sign, including the
+        -- generic width check: an off-width caller digest is a
+        -- malformed M' and mismatches without a provider call).
         SigMLDSA_PH alg digest prehashed ctx _ -> case mldsaNativeAlg alg False of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no provider name: " ++ show spec)))
@@ -623,13 +621,11 @@ instance CryptoBackend OpenSSL4 where
                 (slhdsaContext ctx) sig
             verifyRc "verify" "signature is not a raw SLH-DSA signature" rc
         -- Pre-hash verify over the caller-formed M' (same
-        -- encoding-0 path as pre-hash sign). Generic input of
-        -- any length mismatches rather than refuses: spec
-        -- Table 293 constrains sign input to the hash length
-        -- while verify takes any length, so a wrong-length
-        -- digest simply never verifies. Off-width witnesses
-        -- keep the fixed-width SIGLEN short-circuit, without
-        -- calling the provider.
+        -- encoding-0 path as pre-hash sign, including the
+        -- generic width check: an off-width caller digest is a
+        -- malformed M' and mismatches without a provider call).
+        -- Off-width witnesses keep the fixed-width SIGLEN
+        -- short-circuit, without calling the provider.
         SigSLHDSA_PH alg digest prehashed ctx _ -> case slhdsaNativeAlg alg of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no provider name: " ++ show spec)))

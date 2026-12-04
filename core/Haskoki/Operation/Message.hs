@@ -76,6 +76,7 @@ import Haskoki.Operation
   , activeMessage
   , commonKey
   , commonMech
+  , commonParams
   , mkActiveMessage
   , resetToBuffered
   , validateOperationIn
@@ -83,6 +84,16 @@ import Haskoki.Operation
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Output (OutputPlan (..), planOneShot, verdictPlan)
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
+import Haskoki.Recipe.MlDsa
+  ( MldsaMode (..)
+  , MldsaRecipe (..)
+  , mldsaRecipeFor
+  )
+import Haskoki.Recipe.SlhDsa
+  ( SlhdsaMode (..)
+  , SlhdsaRecipe (..)
+  , slhdsaRecipeFor
+  )
 import Haskoki.Registry.Types (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Types (ReturnCode (..))
@@ -240,6 +251,35 @@ nextParams stored incoming
   | BS.null incoming = stored
   | otherwise = incoming
 
+-- | Pre-hash rows, both families and both cases (the generic row
+-- plus the ten hash-specific variants): pure rows excluded.
+isPrehashMech :: MechanismId -> Bool
+isPrehashMech mech = mlPre || slhPre
+  where
+    mlPre = case mldsaRecipeFor mech of
+      Just r -> rmlMode r /= MlDsaPure
+      Nothing -> False
+    slhPre = case slhdsaRecipeFor mech of
+      Just r -> rslMode r /= SlhDsaPure
+      Nothing -> False
+
+-- | Resolve the effect parameters for one sign/verify message
+-- step. Pre-hash rows run on the validated init parameters
+-- exactly like the classic calls (the context, hedge, and
+-- generic hash id ride the init): any per-message bytes refuse
+-- 'CKR_ARGUMENTS_BAD' (pre-hash rows take no per-message
+-- parameters; the native images are not canonical and would
+-- fail in the driver). The stored block is ignored for
+-- pre-hash rows ('planMessageBegin' refuses nonempty blocks,
+-- so it is always empty). Every other row keeps the
+-- 'nextParams' merge.
+msgEffectParams :: MechanismId -> ByteString -> ByteString -> ByteString -> Either StepDeny ByteString
+msgEffectParams mech initPa stored incoming
+  | isPrehashMech mech, BS.null incoming = Right initPa
+  | isPrehashMech mech = Left (mkDeny CKR_ARGUMENTS_BAD
+      "pre-hash rows take no per-message parameters")
+  | otherwise = Right (nextParams stored incoming)
+
 -- | Length preflight for message accumulation: the monomorphic
 -- message entry over the open message's buffered bytes plus the
 -- incoming part, decided from the two lengths alone through
@@ -296,6 +336,14 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
           , Left d <- checkMsgCipherParams
               (commonMech (msCommon ms)) (mbParams begin) ->
               (ops, st, denyOutcome d)
+          -- Pre-hash rows take no per-message parameters (their
+          -- context rides the init): refuse here so stored bytes
+          -- can never shadow the init parameters (see
+          -- 'msgEffectParams'). Inert for cipher families.
+          | isPrehashMech (commonMech (msCommon ms))
+          , not (BS.null (mbParams begin)) ->
+              (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
+                "pre-hash rows take no per-message parameters"))
           | otherwise -> case gateMessage ops st ms of
               Left denied -> denied
               Right (o, s, ms') ->
@@ -469,25 +517,29 @@ runSignNext ops st fam params part end = case withMessageSlot ops fam of
       MsgOpen storedPa _ buf -> case gateMessage ops st ms of
         Left denied -> denied
         Right (o, s, ms') ->
-          let pa = nextParams storedPa params
-              sc = msCommon ms'
-          in case validateMessageIn buf part of
+          let sc = msCommon ms'
+              merged = nextParams storedPa params
+          in case msgEffectParams (commonMech sc) (commonParams sc) storedPa params of
             Left d -> ( storeMessage o (abortMessage ms')
                       , s
                       , denyOutcome d)
-            Right buf' ->
-              ( storeMessage o (ms' { msInner = MsgOpen pa BS.empty buf' })
-              , s
-              , if end
-                then StepOutcome CKR_OK
-                  [FxMessageSign (commonMech sc) (commonKey sc) pa buf']
-                  Nothing
-                  ["message end planned over "
-                    ++ show (BS.length buf') ++ " bytes"] [] Nothing
-                else StepOutcome CKR_OK [] Nothing
-                  ["buffered " ++ show (BS.length part)
-                    ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
-              )
+            Right pa -> case validateMessageIn buf part of
+              Left d -> ( storeMessage o (abortMessage ms')
+                        , s
+                        , denyOutcome d)
+              Right buf' ->
+                ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
+                , s
+                , if end
+                  then StepOutcome CKR_OK
+                    [FxMessageSign (commonMech sc) (commonKey sc) pa buf']
+                    Nothing
+                    ["message end planned over "
+                      ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                  else StepOutcome CKR_OK [] Nothing
+                    ["buffered " ++ show (BS.length part)
+                      ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
+                )
 
 -- | Verify next: buffer the part, or plan the single end effect
 -- over the concatenation plus the supplied witness. An empty
@@ -513,29 +565,34 @@ runVerifyNext ops st fam params part witness = case withMessageSlot ops fam of
         _ -> case gateMessage ops st ms of
           Left denied -> denied
           Right (o, s, ms') ->
-            let pa = nextParams storedPa params
-            in case validateMessageIn buf part of
+            let sc = msCommon ms'
+                merged = nextParams storedPa params
+            in case msgEffectParams (commonMech sc) (commonParams sc) storedPa params of
               Left d -> ( storeMessage o (abortMessage ms')
                         , s
                         , denyOutcome d)
-              Right buf' -> case witness of
-                Nothing ->
-                  ( storeMessage o (ms' { msInner = MsgOpen pa BS.empty buf' })
-                  , s
-                  , StepOutcome CKR_OK [] Nothing
-                      ["buffered " ++ show (BS.length part)
-                        ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
-                  )
-                Just wit ->
-                  ( storeMessage o (ms' { msInner = MsgOpen pa BS.empty buf' })
-                  , s
-                  , StepOutcome CKR_OK
-                      [FxMessageVerify (commonMech (msCommon ms')) (commonKey (msCommon ms'))
-                        pa buf' wit]
-                      Nothing
-                      ["message end planned over "
-                        ++ show (BS.length buf') ++ " bytes"] [] Nothing
-                  )
+              Right pa -> case validateMessageIn buf part of
+                Left d -> ( storeMessage o (abortMessage ms')
+                          , s
+                          , denyOutcome d)
+                Right buf' -> case witness of
+                  Nothing ->
+                    ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
+                    , s
+                    , StepOutcome CKR_OK [] Nothing
+                        ["buffered " ++ show (BS.length part)
+                          ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
+                    )
+                  Just wit ->
+                    ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
+                    , s
+                    , StepOutcome CKR_OK
+                        [FxMessageVerify (commonMech sc) (commonKey sc)
+                          pa buf' wit]
+                        Nothing
+                        ["message end planned over "
+                          ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                    )
 
 -- ---------------------------------------------------------------------------
 -- One-shot
@@ -648,14 +705,17 @@ runSignOneShot ops st fam params input = case withMessageSlot ops fam of
             Left denied -> denied
             Right (o, s, ms') ->
               let sc = msCommon ms'
-              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
-                 , s
-                 , StepOutcome CKR_OK
-                     [FxMessageSign (commonMech sc) (commonKey sc) params input]
-                     Nothing
-                     ["message one-shot planned over "
-                       ++ show (BS.length input) ++ " bytes"] [] Nothing
-                 )
+              in case msgEffectParams (commonMech sc) (commonParams sc) BS.empty params of
+                Left d -> (o, s, denyOutcome d)
+                Right pa ->
+                  ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
+                  , s
+                  , StepOutcome CKR_OK
+                      [FxMessageSign (commonMech sc) (commonKey sc) pa input]
+                      Nothing
+                      ["message one-shot planned over "
+                        ++ show (BS.length input) ++ " bytes"] [] Nothing
+                  )
 
 -- | Verify one-shot: the single effect over the input plus the
 -- witness. An empty witness is invalid without an effect, before
@@ -684,14 +744,17 @@ runVerifyOneShot ops st fam params input witness = case withMessageSlot ops fam 
             Left denied -> denied
             Right (o, s, ms') ->
               let sc = msCommon ms'
-              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
-                 , s
-                 , StepOutcome CKR_OK
-                     [FxMessageVerify (commonMech sc) (commonKey sc) params input witness]
-                     Nothing
-                     ["message one-shot planned over "
-                       ++ show (BS.length input) ++ " bytes"] [] Nothing
-                 )
+              in case msgEffectParams (commonMech sc) (commonParams sc) BS.empty params of
+                Left d -> (o, s, denyOutcome d)
+                Right pa ->
+                  ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
+                  , s
+                  , StepOutcome CKR_OK
+                      [FxMessageVerify (commonMech sc) (commonKey sc) pa input witness]
+                      Nothing
+                      ["message one-shot planned over "
+                        ++ show (BS.length input) ++ " bytes"] [] Nothing
+                  )
 
 -- ---------------------------------------------------------------------------
 -- Finish and retry
