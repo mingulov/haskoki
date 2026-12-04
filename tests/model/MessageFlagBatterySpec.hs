@@ -2,7 +2,7 @@
 
 DG1: a tested row gains a @message-*@ route iff (a) its classic
 counterpart route is tested, (b) the driver @FxMessage*@ arm serves
-the mechanism (@src/Haskoki/Engine/Driver.hs:616-740@, never the
+the mechanism (@src/Haskoki/Engine/Driver.hs:625-755@, never the
 @unsupported fx@ fallthrough), and (c) 'initMessageOperation'
 returns @CKR_OK@ under full caps with valid parameters. The
 @CKF_MESSAGE_*@ flags match the routes; @CKF_MULTI_MESSAGE@ stays
@@ -121,6 +121,7 @@ import Haskoki.Operation
   , emptySessionOps
   , initMessageOperation
   , initOperation
+  , isRsaPkcsCipherMech
   , msgFamilyOp
   , msgOperation
   , recoverRoleOf
@@ -418,6 +419,7 @@ argsFor op mid params = InitArgs
       Just _
         | isJust (rsaOaepRecipeFor mid) -> Just (CipherSpec 16 False)
         | isJust (rsaX509RecipeFor mid) -> Just (CipherSpec 16 False)
+        | isRsaPkcsCipherMech mid -> Just (CipherSpec 16 False)
         | isJust (gcmRecipeFor mid) -> Just (CipherSpec 1 False)
         | isJust (ccmRecipeFor mid) -> Just (CipherSpec 1 False)
         | isJust (chachaRecipeFor mid) -> Just (CipherSpec 1 False)
@@ -432,11 +434,13 @@ argsFor op mid params = InitArgs
 -- ---------------------------------------------------------------------------
 
 -- | Message-cipher service: the exact @FxMessageCipher@ mechanism
--- dispatch (@Driver.hs:616-628@) through the same recipe tables
--- the driver's predicates wrap. GCM takes the AEAD arm; block
--- ciphers, the raw ChaCha20 stream row, RSA-OAEP and RSA-X.509 take
--- the cipher arms; CCM and ChaCha20-Poly1305 have no message arm
--- and fall through to @unsupported fx@.
+-- dispatch (@Driver.hs:628-643@) through the same recipe tables
+-- the driver's predicates wrap (plus the raw-v1.5 production
+-- predicate, which has no recipe table: the digest rows never
+-- serve cipher). GCM takes the AEAD arm; block ciphers, the raw
+-- ChaCha20 stream row, RSA-OAEP, RSA-X.509 and raw RSA PKCS#1 v1.5
+-- take the cipher arms; CCM and ChaCha20-Poly1305 have no message
+-- arm and fall through to @unsupported fx@.
 msgCipherServed :: MechanismId -> Bool
 msgCipherServed mid =
   isJust (gcmRecipeFor mid)
@@ -444,13 +448,14 @@ msgCipherServed mid =
   || isChachaStreamMech mid
   || isJust (rsaOaepRecipeFor mid)
   || isJust (rsaX509RecipeFor mid)
+  || isRsaPkcsCipherMech mid
   where
     isChachaStreamMech m = case chachaRecipeFor m of
       Just r -> chachaName r == "CKM_CHACHA20"
       Nothing -> False
 
 -- | Message-sign/verify service: the exact @FxMessageSign@ /
--- @FxMessageVerify@ mechanism dispatch (@Driver.hs:629-740@)
+-- @FxMessageVerify@ mechanism dispatch (@Driver.hs:641-755@)
 -- through the same recipe tables. The classic SSL3-MAC and HOTP
 -- arms have no message counterpart: those rows fall through to
 -- @unsupported fx@ (HOTP since v0.5: PKCS#11 v3.2 defines no

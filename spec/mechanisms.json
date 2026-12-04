@@ -78,10 +78,14 @@
         "flags": [
           "CKF_SIGN",
           "CKF_VERIFY",
+          "CKF_ENCRYPT",
+          "CKF_DECRYPT",
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MESSAGE_ENCRYPT",
+          "CKF_MESSAGE_DECRYPT",
           "CKF_SIGN_RECOVER",
           "CKF_VERIFY_RECOVER"
         ],
@@ -89,7 +93,7 @@
         "max_key_size": 4096,
         "min_key_size": 512
       },
-      "notes": "RSA PKCS#1 v1.5 recipe (core/Haskoki/Recipe/RsaPkcs1.hs): raw block-type-1 operation over the input (no hashing), empty mechanism parameters. Real execution pinned (OpenSSLSpec caseRsaKats against the pinned libcrypto: fixed RSA-2048 CLI vector, raw block-type-1 KAT (pkeyutl vector)); synthetic per-digest constructions pinned (SyntheticSpec caseRsaRoundtrip); init enforces empty params (RecipeRsaSpec). Wrap/unwrap (block-type-2 cipher, empty parameters, typed input bound k-11, modulus-wide blobs, padding failures are verdicts): planner pinned (KeyManagementSpec caseRsaWrapRoundtrip/caseRsaWrapMismatch), synthetic envelopes pinned (SyntheticSpec casePkcs1Roundtrip), real execution pinned (OpenSSLSpec caseRsaPkcs1Vectors CLI interop + RoutingE2ESpec caseDriverRsaWrap). Sign-recover/verify-recover served over the raw arms with block-type-1 framing (routes plus flags as on the X.509 row; RecipeRsaSpec recover cases, OperationSmokeSpec recover round-trips).",
+      "notes": "RSA PKCS#1 v1.5 recipe (core/Haskoki/Recipe/RsaPkcs1.hs): raw block-type-1 operation over the input (no hashing), empty mechanism parameters. Real execution pinned (OpenSSLSpec caseRsaKats against the pinned libcrypto: fixed RSA-2048 CLI vector, raw block-type-1 KAT (pkeyutl vector)); synthetic per-digest constructions pinned (SyntheticSpec caseRsaRoundtrip); init enforces empty params (RecipeRsaSpec). Wrap/unwrap (block-type-2 cipher, empty parameters, typed input bound k-11, modulus-wide blobs, padding failures are verdicts): planner pinned (KeyManagementSpec caseRsaWrapRoundtrip/caseRsaWrapMismatch), synthetic envelopes pinned (SyntheticSpec casePkcs1Roundtrip), real execution pinned (OpenSSLSpec caseRsaPkcs1Vectors CLI interop + RoutingE2ESpec caseDriverRsaWrap). Sign-recover/verify-recover served over the raw arms with block-type-1 framing (routes plus flags as on the X.509 row; RecipeRsaSpec recover cases, OperationSmokeSpec recover round-trips). Single-part encrypt/decrypt (block-type-2 cipher, empty parameters, typed input bound k-11, modulus-wide blobs, padding failures are ENCRYPTED_DATA_INVALID verdicts; multipart updates, finals, message begins and dual admission refuse CKR_MECHANISM_INVALID): planner pinned (OperationSpec caseRsaPkcsCipher, MessageSpec caseRsaPkcsMessage), init/shape/driver-map pinned (RecipeRsaSpec cipher cases), real execution pinned (OperationSmokeSpec casePkcsCipherOpenssl CLI interop + RoutingE2ESpec caseDriverPkcsCipher), synthetic round-trip pinned (OperationSmokeSpec casePkcsCipherSynthetic), C surface pinned (consumer_rsa_pkcs_cipher).",
       "numeric_id": "0x00000001",
       "routes": [
         {
@@ -138,6 +142,54 @@
           ],
           "operation": "message-verify",
           "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "no-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "encryption-key"
+          ],
+          "operation": "encrypt",
+          "output_rule": "synthetic-pkcs1/v1",
+          "parameter_codec": "no-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "decryption-key"
+          ],
+          "operation": "decrypt",
+          "output_rule": "synthetic-pkcs1/v1",
+          "parameter_codec": "no-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "encryption-key"
+          ],
+          "operation": "message-encrypt",
+          "output_rule": "synthetic-pkcs1/v1",
+          "parameter_codec": "no-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "decryption-key"
+          ],
+          "operation": "message-decrypt",
+          "output_rule": "synthetic-pkcs1/v1",
           "parameter_codec": "no-params/1"
         },
         {

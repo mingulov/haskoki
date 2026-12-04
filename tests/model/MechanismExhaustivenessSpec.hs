@@ -76,6 +76,7 @@ import Haskoki.Operation
   , cipherDirOf
   , emptySessionOps
   , initOperation
+  , isRsaPkcsCipherMech
   , recoverRoleOf
   , slotOf
   )
@@ -363,9 +364,9 @@ isKeyed OpDigest = False
 isKeyed _ = True
 
 -- | Init arguments for one cataloged route: the fixture key for
--- keyed ops, an unpadded cipher spec on OAEP/X.509/AEAD/stream
--- rows (the planner forbids padded specs there) and a padded one
--- elsewhere, and a recover spec on recovery ops.
+-- keyed ops, an unpadded cipher spec on OAEP/X.509/raw-v1.5/AEAD/
+-- stream rows (the planner forbids padded specs there) and a
+-- padded one elsewhere, and a recover spec on recovery ops.
 argsFor :: Operation -> MechanismId -> ByteString -> InitArgs
 argsFor op mid params = InitArgs
   { iaOp = op
@@ -377,6 +378,7 @@ argsFor op mid params = InitArgs
       Just _
         | isJust (rsaOaepRecipeFor mid) -> Just (CipherSpec 16 False)
         | isJust (rsaX509RecipeFor mid) -> Just (CipherSpec 16 False)
+        | isRsaPkcsCipherMech mid -> Just (CipherSpec 16 False)
         | isJust (gcmRecipeFor mid) -> Just (CipherSpec 1 False)
         | isJust (ccmRecipeFor mid) -> Just (CipherSpec 1 False)
         | isJust (chachaRecipeFor mid) -> Just (CipherSpec 1 False)

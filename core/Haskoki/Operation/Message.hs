@@ -64,6 +64,7 @@ import Haskoki.Operation
   , denyOutcome
   , isAesStreamMech
   , isCtsMech
+  , isRsaPkcsCipherMech
   , isUnframedCipher
   , mkDeny
   , gateDataCall
@@ -313,6 +314,10 @@ gateMessage ops st ms =
 -- | Begin one multipart message. The outer context must be idle
 -- (no open message, no staged output); argument checks run before
 -- the auth gate so a doomed call consumes no grant.
+-- Single-part-only cipher rows (raw PKCS#1 v1.5) refuse multipart
+-- begins outright ('CKR_MECHANISM_INVALID'): one-shot messages
+-- still run, and the outer context survives for them. Sign/verify
+-- families are unaffected.
 planMessageBegin
   :: SessionOps -> SessionState -> MsgFamily -> MsgBegin
   -> (SessionOps, SessionState, StepOutcome)
@@ -327,6 +332,10 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
       MsgIdle -> case checkAad fam (mbAad begin) of
         Left d -> (ops, st, denyOutcome d)
         Right ()
+          | (fam == MsgEncrypt || fam == MsgDecrypt)
+          , isRsaPkcsCipherMech (commonMech (msCommon ms)) ->
+              (ops, st, denyOutcome (mkDeny CKR_MECHANISM_INVALID
+                "single-part cipher mechanism takes no multipart messages"))
           | BS.length (mbParams begin) > maxBuffered
               || BS.length (mbAad begin) > maxBuffered ->
               (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD

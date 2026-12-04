@@ -63,6 +63,7 @@ module Haskoki.Operation
   , stageBytes
   , retryStaged
   , isUnframedCipher
+  , isRsaPkcsCipherMech
   , isCtsMech
   , isAesStreamMech
   , isDesStreamMech
@@ -86,7 +87,7 @@ import Haskoki.Model (Model, ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Operation.Effect
-import Haskoki.Operation.KeyManagement (keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject)
+import Haskoki.Operation.KeyManagement (keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsMech)
 import Haskoki.Operation.State
 import Haskoki.Output
   ( OutputPlan (..)
@@ -248,6 +249,9 @@ checkShape args = case (cipherDirOf (iaOp args), iaCipher args) of
     | csPad spec && isJust (rsaX509RecipeFor (iaMech args)) ->
         Left (mkDeny CKR_ARGUMENTS_BAD
           "asymmetric cipher operation takes no padding spec")
+    | csPad spec && isRsaPkcsCipherMech (iaMech args) ->
+        Left (mkDeny CKR_ARGUMENTS_BAD
+          "asymmetric cipher operation takes no padding spec")
     | csPad spec && isJust (gcmRecipeFor (iaMech args)) ->
         Left (mkDeny CKR_ARGUMENTS_BAD
           "AEAD cipher operation takes no padding spec")
@@ -269,16 +273,23 @@ cipherSpecWhy spec
   | csBlock spec < 1 || csBlock spec > 1024 = "cipher block width out of range"
   | otherwise = "padded cipher block escapes the PKCS#7 byte range"
 
+-- | The raw PKCS#1 v1.5 row: the only v1.5 mechanism that
+-- serves cipher (the digest rows are signature-only). Single-part
+-- only: one-shots plan one raw effect, multipart updates, finals,
+-- message begins and dual admission refuse
+-- 'CKR_MECHANISM_INVALID' (see 'Haskoki.Operation.Cipher',
+-- 'Haskoki.Operation.Message' and 'initDualOperation').
+isRsaPkcsCipherMech :: MechanismId -> Bool
+isRsaPkcsCipherMech m = m == rsaPkcsMech
+
 -- | Asymmetric cipher rows skip block framing: an OAEP input is
 -- length-bounded by the backend (@k-2*hLen-2@), an X.509 input by
--- the modulus width (@k@), never block-aligned, and answers stage
--- raw. 'checkShape' already refuses padded specs for these rows;
--- the planners and finishers consult this so the vestigial cipher
--- width never gates bytes. (@CKM_RSA_PKCS@ joins when it gets a
--- cipher shape; today OAEP and X.509 are the only asymmetric rows
--- that can hold a cipher slot.)
+-- the modulus width (@k@), a raw v1.5 input by @k-11@, never
+-- block-aligned, and answers stage raw. 'checkShape' already
+-- refuses padded specs for these rows; the planners and finishers
+-- consult this so the vestigial cipher width never gates bytes.
 isUnframedCipher :: MechanismId -> Bool
-isUnframedCipher m = isJust (rsaOaepRecipeFor m) || isJust (rsaX509RecipeFor m) || isJust (gcmRecipeFor m) || isJust (ccmRecipeFor m) || isJust (chachaRecipeFor m)
+isUnframedCipher m = isJust (rsaOaepRecipeFor m) || isJust (rsaX509RecipeFor m) || isRsaPkcsCipherMech m || isJust (gcmRecipeFor m) || isJust (ccmRecipeFor m) || isJust (chachaRecipeFor m)
 
 -- | Ciphertext-stealing rows: @CKM_AES_CTS@ keeps the 16-byte shape
 -- but replaces block alignment with a length floor (input must
@@ -640,7 +651,9 @@ initOperation env ops st args =
 -- | Initialize a dual digest+cipher operation: the digest side must
 -- be a digest, the cipher side encrypt or decrypt. Both sides pass
 -- the shared validation; the dual occupies both slots and conflicts
--- with any single or dual already there.
+-- with any single or dual already there. A dual is multipart by
+-- construction, so a single-part-only cipher mechanism (the raw
+-- PKCS#1 v1.5 row) cannot join one ('CKR_MECHANISM_INVALID').
 initDualOperation
   :: OpEnv -> SessionOps -> SessionState -> InitArgs -> InitArgs
   -> (SessionOps, InitOutcome)
@@ -657,6 +670,8 @@ initDualOperation env ops st dArgs cArgs =
           "digest slot is already active"
       | kindOccupied ops (dirKind dir) -> reject CKR_OPERATION_ACTIVE
           "cipher slot is already active"
+      | isRsaPkcsCipherMech (iaMech cArgs) -> reject CKR_MECHANISM_INVALID
+          "single-part cipher mechanism takes no dual operation"
       | otherwise -> case validateInit env st dArgs of
           Left deny -> rejectDeny deny
           Right vd -> case validateInit env st cArgs of

@@ -30,12 +30,14 @@ import Haskoki.Engine.Backend (DigestAlg (..), RsaCipherParams (..), SigSpec (..
 import Haskoki.Engine.Driver
   ( recoverType1Pad
   , recoverType1Strip
+  , rsaPkcs1CipherFor
   , rsaPkcs1SpecFor
   , rsaRecoverCipherFor
   )
 import Haskoki.Model (emptyModel)
 import Haskoki.Operation
-  ( InitArgs (..)
+  ( CipherSpec (..)
+  , InitArgs (..)
   , InitOutcome (..)
   , KeyPolicy (..)
   , OpEnv (..)
@@ -43,6 +45,7 @@ import Haskoki.Operation
   , emptySessionOps
   , initOperation
   )
+import Haskoki.Operation.Codec (cipherShapeFor)
 import Haskoki.Recipe.RsaPkcs1
   ( RsaPkcs1Recipe (..)
   , rsaPkcs1Codec
@@ -83,6 +86,9 @@ spec = testGroup "RSA PKCS#1 v1.5 recipe"
   , testCase "recover init accepts the raw row, refuses digest rows" caseRecoverInit
   , testCase "recover driver maps the raw row onto raw RSA" caseRecoverDriver
   , testCase "recover type-1 framing round-trips" caseRecoverFraming
+  , testCase "cipher shape: raw row unpadded, digest rows shapeless" caseCipherShape
+  , testCase "cipher init accepts the raw row, refuses digest rows" caseCipherInit
+  , testCase "cipher driver maps the raw row onto v1.5" caseCipherDriverMap
   ]
 
 -- | (Name suffix, digest stem or Nothing for the raw row, backend alg).
@@ -270,6 +276,79 @@ caseRecoverDriver = do
     (rsaRecoverCipherFor pss BS.empty)
   assertEqual "oaep unmapped" Nothing
     (rsaRecoverCipherFor oaep BS.empty)
+
+-- | The raw row carries the unpadded vestigial cipher width (the
+-- OAEP/X.509 convention: the length bound lives in the backend, so
+-- the width never frames bytes); the eleven digest rows are
+-- signature-only and carry no cipher shape.
+caseCipherShape :: IO ()
+caseCipherShape = do
+  assertEqual "raw row shape" (Just (CipherSpec 16 False))
+    (cipherShapeFor rawMech)
+  assertEqual "digest row shapeless" Nothing
+    (cipherShapeFor rsaMech)
+
+cipherEnv :: OpEnv
+cipherEnv = testEnv
+  { oeCaps = mkCapabilities
+      [ (rawMech, OpEncrypt), (rawMech, OpDecrypt)
+      , (rsaMech, OpEncrypt), (rsaMech, OpDecrypt)
+      ]
+  }
+
+runCipherInit :: InitArgs -> ReturnCode
+runCipherInit args =
+  ioCode (snd (initOperation cipherEnv emptySessionOps testSession args))
+
+-- | Cipher init on the v1.5 group: the raw row enforces
+-- empty parameters and refuses padded cipher specs (the
+-- asymmetric vestigial-width rule); the digest rows carry no
+-- cipher routes, so they refuse MECHANISM_INVALID even under
+-- granted caps.
+caseCipherInit :: IO ()
+caseCipherInit = do
+  let ghost op = Just (KeyPolicy (ExternalHandle 999) [op] False)
+      shape = Just (CipherSpec 16 False)
+  assertEqual "raw encrypt non-empty refused" CKR_MECHANISM_PARAM_INVALID
+    (runCipherInit (InitArgs OpEncrypt rawMech "x"
+      (ghost OpEncrypt) shape Nothing))
+  assertEqual "raw encrypt empty passes params" CKR_KEY_HANDLE_INVALID
+    (runCipherInit (InitArgs OpEncrypt rawMech BS.empty
+      (ghost OpEncrypt) shape Nothing))
+  assertEqual "raw decrypt non-empty refused" CKR_MECHANISM_PARAM_INVALID
+    (runCipherInit (InitArgs OpDecrypt rawMech "x"
+      (ghost OpDecrypt) shape Nothing))
+  assertEqual "raw decrypt empty passes params" CKR_KEY_HANDLE_INVALID
+    (runCipherInit (InitArgs OpDecrypt rawMech BS.empty
+      (ghost OpDecrypt) shape Nothing))
+  assertEqual "raw encrypt padded spec refused" CKR_ARGUMENTS_BAD
+    (runCipherInit (InitArgs OpEncrypt rawMech BS.empty
+      (ghost OpEncrypt) (Just (CipherSpec 16 True)) Nothing))
+  assertEqual "digest encrypt route miss" CKR_MECHANISM_INVALID
+    (runCipherInit (InitArgs OpEncrypt rsaMech BS.empty
+      (ghost OpEncrypt) shape Nothing))
+  assertEqual "digest decrypt route miss" CKR_MECHANISM_INVALID
+    (runCipherInit (InitArgs OpDecrypt rsaMech BS.empty
+      (ghost OpDecrypt) shape Nothing))
+
+-- | Cipher dispatch pins the raw row against the recipe table: the
+-- raw row with empty parameters maps to 'RsaPkcs1'; the digest
+-- rows, the neighboring RSA rows and malformed parameters map to
+-- 'Nothing'.
+caseCipherDriverMap :: IO ()
+caseCipherDriverMap = do
+  let oaep = MechanismId ckm_RSA_PKCS_OAEP
+      pss = MechanismId ckm_RSA_PKCS_PSS
+  assertEqual "raw maps" (Just RsaPkcs1)
+    (rsaPkcs1CipherFor rawMech BS.empty)
+  assertEqual "raw rejects params" Nothing
+    (rsaPkcs1CipherFor rawMech "x")
+  assertEqual "digest row unmapped" Nothing
+    (rsaPkcs1CipherFor rsaMech BS.empty)
+  assertEqual "oaep unmapped" Nothing
+    (rsaPkcs1CipherFor oaep BS.empty)
+  assertEqual "pss unmapped" Nothing
+    (rsaPkcs1CipherFor pss BS.empty)
 
 caseRecoverFraming :: IO ()
 caseRecoverFraming = do

@@ -108,6 +108,7 @@ import Haskoki.Registry.Generated
   , ckm_SEED_CBC_PAD
   , ckm_BLOWFISH_CBC
   , ckm_BLOWFISH_CBC_PAD
+  , ckm_RSA_PKCS
   , ckm_RSA_PKCS_OAEP
   , ckm_RSA_X_509
   , ckm_CHACHA20
@@ -219,7 +220,11 @@ decodeInitInput bs = do
 -- and the length bound lives in the backend, so the width never
 -- frames bytes (the 'allocateSingle' ShapePlain fallback convention).
 -- RSA-X.509 shares the unpadded vestigial width (same rationale:
--- modulus-width bound, backend-owned).
+-- modulus-width bound, backend-owned). The raw PKCS#1 v1.5 row
+-- (@CKM_RSA_PKCS@) joins them for single-part cipher: the k-11
+-- bound lives in the backend, 'Haskoki.Operation.checkShape'
+-- refuses padded specs, and multipart entries refuse outright
+-- (the digest v1.5 rows stay signature-only and shapeless).
 -- The legacy block ciphers follow the same contract at their own
 -- widths: single-DES/RC2/CAST128/IDEA/Blowfish take the unpadded
 -- 8-byte block (PAD rows share the CBC block with planner-side
@@ -253,6 +258,7 @@ cipherShapeFor (MechanismId m)
   | m == ckm_CAMELLIA_ECB = Just (CipherSpec 16 False)
   | m == ckm_CAMELLIA_CBC_PAD = Just (CipherSpec 16 True)
   | m == ckm_CAMELLIA_CTR = Just (CipherSpec 1 False)
+  | m == ckm_RSA_PKCS = Just (CipherSpec 16 False)
   | m == ckm_RSA_PKCS_OAEP = Just (CipherSpec 16 False)
   | m == ckm_RSA_X_509 = Just (CipherSpec 16 False)
   | m == ckm_AES_GCM = Just (CipherSpec 1 False)

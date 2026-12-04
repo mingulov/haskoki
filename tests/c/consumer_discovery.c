@@ -518,6 +518,14 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 0 && mi.ulMaxKeySize == 0 &&
             mi.flags == CKF_GENERATE_KEY_PAIR,
         "RSA_KEY_PAIR_GEN info: generate-pair-only, 0/0 bounds");
+  rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_RSA_PKCS, &mi);
+  CHECK(rv == CKR_OK && mi.ulMinKeySize == 512 && mi.ulMaxKeySize == 4096 &&
+            mi.flags == (CKF_SIGN | CKF_VERIFY | CKF_ENCRYPT | CKF_DECRYPT |
+                         CKF_WRAP | CKF_UNWRAP | CKF_MESSAGE_SIGN |
+                         CKF_MESSAGE_VERIFY | CKF_MESSAGE_ENCRYPT |
+                         CKF_MESSAGE_DECRYPT | CKF_SIGN_RECOVER |
+                         CKF_VERIFY_RECOVER),
+        "RSA_PKCS info: 512..4096, sign/verify/encrypt/decrypt/wrap/message/recover");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_ML_KEM_KEY_PAIR_GEN, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 800 && mi.ulMaxKeySize == 1568 &&
             mi.flags == CKF_GENERATE_KEY_PAIR,

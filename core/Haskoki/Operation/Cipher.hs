@@ -3,14 +3,16 @@
 Multipart sequencing over one encrypt or decrypt slot: updates
 stream every block the padding rules release through one
 'FxCipher' effect and retain the suffix (framed block ciphers
-only; AEAD and asymmetric updates still buffer); the final plans
-a single 'FxCipher' effect over the retained bytes, chained from
-the running IV. A short update buffer refuses
-'CKR_BUFFER_TOO_SMALL' with no state change. Padding is decided
-in the pure layer with real PKCS#7 framing: an encrypt final pads
-before the effect input is fixed, a decrypt final strips after
-the driver answers. Every plan-time deny (ragged one-shot/final,
-one-shot over buffered or streamed input) terminates the slot -
+only; AEAD and OAEP/X.509 asymmetric updates still buffer, while
+raw PKCS#1 v1.5 updates refuse outright - that row is
+single-part only); the final plans a single 'FxCipher' effect
+over the retained bytes, chained from the running IV. A short
+update buffer refuses 'CKR_BUFFER_TOO_SMALL' with no state
+change. Padding is decided in the pure layer with real PKCS#7
+framing: an encrypt final pads before the effect input is fixed,
+a decrypt final strips after the driver answers. Every plan-time
+deny (ragged one-shot/final, one-shot over buffered or streamed
+input, single-part multipart entries) terminates the slot -
 spec: every error other than BUFFER_TOO_SMALL terminates - as do
 a corrupt pad and a ragged driver answer at finish time.
 -}
@@ -54,6 +56,7 @@ import Haskoki.Operation
   , isKwPkcs7Mech
   , isOfbMech
   , isRc4Mech
+  , isRsaPkcsCipherMech
   , isUnframedCipher
   , isXtsMech
   , mkDeny
@@ -256,20 +259,32 @@ effectParamsFor sc = fromMaybe (commonParams sc) (chainIvOf sc)
 -- successful update drops the slot's combined link (a separate
 -- cipher call feeds no peer, so the peer missed these bytes; the
 -- combined path re-establishes its link after success).
+-- Single-part-only rows (raw PKCS#1 v1.5) refuse multipart
+-- updates outright ('CKR_MECHANISM_INVALID', the operation-shape
+-- mismatch code): the refusal precedes length preflight and the
+-- auth gate (a doomed call consumes no grant) and terminates the
+-- slot. Staged slots keep their retry refusal (a stray update
+-- never drains staged output).
 planCipherUpdate
   :: SessionOps -> SessionState -> SlotKind -> ByteString
   -> Maybe OutputIntent
   -> (SessionOps, SessionState, StepOutcome)
 planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
   Left d -> (ops, st, denyOutcome d)
-  Right (dir, sc, spec) -> case stagedOf sc of
-    Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+  Right (dir, sc, spec) -> case (stagedOf sc, isRsaPkcsCipherMech (commonMech sc)) of
+    (Just _, _) -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "cipher operation is finalized; retry the staged output instead"))
+    (Nothing, True) ->
+      ( removeSingle kind ops
+      , st
+      , denyOutcome (mkDeny CKR_MECHANISM_INVALID
+          "single-part cipher mechanism takes no multipart updates")
+      )
     -- Length preflight first (unchanged check order: the bound
     -- refusal terminates before the short-buffer and gate checks):
     -- an over-limit pair rejects without building the joined
     -- buffer. The admitted bytes below are exactly the old 'full'.
-    Nothing -> case validateCipherIn sc part of
+    (Nothing, False) -> case validateCipherIn sc part of
       Left d -> (removeSingle kind ops, st, denyOutcome d)
       Right full ->
         let (streamable, _) =
@@ -386,15 +401,25 @@ planCipherOneShot ops st kind _name input = case withCipherSlot ops kind of
 
 -- | Plan a cipher final: one effect over the buffered input (padded
 -- first for encrypt). The buffer is retained until the finisher runs.
+-- Single-part-only rows (raw PKCS#1 v1.5) refuse multipart finals
+-- outright ('CKR_MECHANISM_INVALID', like updates): the refusal
+-- precedes the auth gate and terminates the slot, while staged
+-- slots keep their retry refusal.
 planCipherFinal
   :: SessionOps -> SessionState -> SlotKind -> String
   -> (SessionOps, SessionState, StepOutcome)
 planCipherFinal ops st kind _name = case withCipherSlot ops kind of
   Left d -> (ops, st, denyOutcome d)
-  Right (dir, sc, spec) -> case stagedOf sc of
-    Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+  Right (dir, sc, spec) -> case (stagedOf sc, isRsaPkcsCipherMech (commonMech sc)) of
+    (Just _, _) -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "cipher operation is finalized; retry the staged output instead"))
-    Nothing -> case gateDataCall st sc of
+    (Nothing, True) ->
+      ( removeSingle kind ops
+      , st
+      , denyOutcome (mkDeny CKR_MECHANISM_INVALID
+          "single-part cipher mechanism takes no multipart final")
+      )
+    (Nothing, False) -> case gateDataCall st sc of
       GateDeny d term ->
         (if term then removeSingle kind ops else ops, st, denyOutcome d)
       GateOk st' sc' -> case dir of

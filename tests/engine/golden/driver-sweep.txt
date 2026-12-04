@@ -150,22 +150,22 @@ CKM_RSA_PKCS|digest-init|empty|keyless|CryptoUnsupported<=fx>
 CKM_RSA_PKCS|digest-init|malformed|keyless|CryptoUnsupported<=fx>
 CKM_RSA_PKCS|generate-key|empty|keyless|GotCryptoError CryptoFailed "driver: malformed keygen args"
 CKM_RSA_PKCS|generate-key|malformed|keyless|GotCryptoError CryptoFailed "driver: keygen takes no mechanism params"
-CKM_RSA_PKCS|cipher-enc|empty|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-enc|empty|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-enc|empty|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-enc|empty|present-der|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-enc|malformed|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-enc|malformed|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-enc|malformed|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-enc|malformed|present-der|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|empty|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|empty|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|empty|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|empty|present-der|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|malformed|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
+CKM_RSA_PKCS|cipher-enc|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_RSA_PKCS|cipher-enc|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_RSA_PKCS|cipher-enc|empty|present|GotBytes len=33 fnv=5d48f1c011af84ff
+CKM_RSA_PKCS|cipher-enc|empty|present-der|GotBytes len=33 fnv=79bdf9b1bd5ed64f
+CKM_RSA_PKCS|cipher-enc|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_RSA_PKCS|cipher-enc|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_RSA_PKCS|cipher-enc|malformed|present|GotCryptoError CryptoFailed "driver: v1.5 cipher takes no mechanism parameters"
+CKM_RSA_PKCS|cipher-enc|malformed|present-der|GotCryptoError CryptoFailed "driver: v1.5 cipher takes no mechanism parameters"
+CKM_RSA_PKCS|cipher-dec|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_RSA_PKCS|cipher-dec|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_RSA_PKCS|cipher-dec|empty|present|GotCryptoError CryptoAuthFailed "pkeyDecrypt"
+CKM_RSA_PKCS|cipher-dec|empty|present-der|GotCryptoError CryptoAuthFailed "pkeyDecrypt"
+CKM_RSA_PKCS|cipher-dec|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_RSA_PKCS|cipher-dec|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_RSA_PKCS|cipher-dec|malformed|present|GotCryptoError CryptoFailed "driver: v1.5 cipher takes no mechanism parameters"
+CKM_RSA_PKCS|cipher-dec|malformed|present-der|GotCryptoError CryptoFailed "driver: v1.5 cipher takes no mechanism parameters"
 CKM_RSA_PKCS|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_RSA_PKCS|sign|empty|present|GotBytes len=64 fnv=4e2d309c744e9ede
@@ -198,22 +198,22 @@ CKM_RSA_PKCS|verify-recover|malformed|nokey|CryptoUnsupported<=fx>
 CKM_RSA_PKCS|verify-recover|malformed|missing|CryptoUnsupported<=fx>
 CKM_RSA_PKCS|verify-recover|malformed|present|CryptoUnsupported<=fx>
 CKM_RSA_PKCS|verify-recover|malformed|present-der|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|empty|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|empty|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|empty|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|empty|present-der|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|malformed|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|malformed|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|malformed|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-enc|malformed|present-der|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|empty|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|empty|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|empty|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|empty|present-der|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
-CKM_RSA_PKCS|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
+CKM_RSA_PKCS|msg-cipher-enc|empty|nokey|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-enc|empty|missing|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-enc|empty|present|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-enc|empty|present-der|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-enc|malformed|nokey|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-enc|malformed|missing|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-enc|malformed|present|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-enc|malformed|present-der|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|empty|nokey|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|empty|missing|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|empty|present|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|empty|present-der|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|malformed|nokey|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|malformed|missing|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|malformed|present|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
+CKM_RSA_PKCS|msg-cipher-dec|malformed|present-der|GotCryptoError CryptoUnsupported "driver" "non-AEAD backend takes no AAD"
 CKM_RSA_PKCS|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_RSA_PKCS|msg-sign|empty|present|GotBytes len=64 fnv=4e2d309c744e9ede
@@ -290,6 +290,7 @@ CKM_RSA_PKCS|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_RSA_PKCS|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_RSA_PKCS|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_RSA_PKCS|verify-chained|empty|present|GotValid True
+CKM_RSA_PKCS|cipher-dec-chained|empty|present|GotBytes len=17 fnv=1cbee95015ce5620
 CKM_RSA_PKCS|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_RSA_9796|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_RSA_9796|digest|malformed|keyless|CryptoUnsupported<=fx>

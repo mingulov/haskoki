@@ -242,6 +242,7 @@ spec = testGroup "operation lifecycles"
   , testCase "preflight rejects oversized verify one-shot" casePreflightVerifyOneShot
   , testCase "preflight bounds message parts; outer survives" casePreflightMessageNext
   , testCase "preflight rejects oversized dual update" casePreflightDualUpdate
+  , testCase "rsa-pkcs cipher: one-shot plans, multipart refuses" caseRsaPkcsCipher
   ]
 
 -- ---------------------------------------------------------------------------
@@ -2788,3 +2789,87 @@ casePreflightDualUpdate = do
   assertEqual "oversize dual code" CKR_ARGUMENTS_BAD (soCode over)
   assertEqual "oversize dual frees" [] (activeSlots ops3)
   assertEqual "no dual buffered" Nothing (dualBuffered ops3)
+
+-- ---------------------------------------------------------------------------
+-- RSA PKCS#1 v1.5 single-part cipher
+-- ---------------------------------------------------------------------------
+
+pkcsMech :: MechanismId
+pkcsMech = MechanismId 0x1
+
+pkcsEnv :: OpEnv
+pkcsEnv = testEnv
+  { oeCaps = mkCapabilities
+      [ (sha256Mech, OpDigest)
+      , (pkcsMech, OpEncrypt)
+      , (pkcsMech, OpDecrypt)
+      ]
+  }
+
+pkcsKey :: KeyPolicy
+pkcsKey = KeyPolicy
+  { kpHandle = ExternalHandle 3
+  , kpPermits = [OpEncrypt, OpDecrypt]
+  , kpAlwaysAuth = False
+  }
+
+pkcsEncArgs, pkcsDecArgs :: InitArgs
+pkcsEncArgs = InitArgs
+  { iaOp = OpEncrypt
+  , iaMech = pkcsMech
+  , iaParams = BS.empty
+  , iaKey = Just pkcsKey
+  , iaCipher = Just (CipherSpec 16 False)
+  , iaRecover = Nothing
+  }
+pkcsDecArgs = pkcsEncArgs { iaOp = OpDecrypt }
+
+-- | The raw v1.5 row serves single-part cipher only: inits admit
+-- the unpadded vestigial shape, one-shots plan one raw effect over
+-- the input (no framing: the backend owns the k-11 bound), and
+-- every multipart entry - updates, finals, and dual admission -
+-- refuses CKR_MECHANISM_INVALID (the operation-shape mismatch
+-- code, the generic pre-hash precedent) and frees the slot.
+caseRsaPkcsCipher :: IO ()
+caseRsaPkcsCipher = do
+  let (opsE, iE) = initOperation pkcsEnv emptySessionOps testSession pkcsEncArgs
+  assertEqual "pkcs encrypt init ok" CKR_OK (ioCode iE)
+  let (_, iD) = initOperation pkcsEnv emptySessionOps testSession pkcsDecArgs
+  assertEqual "pkcs decrypt init ok" CKR_OK (ioCode iD)
+  -- One-shot encrypt plans one raw effect over the input.
+  let (ops1, _, one) = planCipherOneShot opsE testSession SlotEncrypt
+        "cipher" "hello-v15"
+  assertEqual "pkcs one-shot plans" CKR_OK (soCode one)
+  case soEffects one of
+    [FxCipher DirEncrypt mech (Just (ObjectId 9)) params input] -> do
+      assertEqual "one-shot mech" pkcsMech mech
+      assertEqual "one-shot params" BS.empty params
+      assertEqual "one-shot input unframed" "hello-v15" input
+    other -> assertFailure ("one cipher effect, got " ++ show other)
+  assertEqual "one-shot holds the slot" [SlotEncrypt] (activeSlots ops1)
+  -- Multipart update refuses and frees the slot.
+  let (ops2, _) = initOperation pkcsEnv emptySessionOps testSession pkcsEncArgs
+      (ops3, _, upd) = planCipherUpdate ops2 testSession SlotEncrypt
+        "hello-v15" (Just (IntentBuffer 512))
+  assertEqual "pkcs update code" CKR_MECHANISM_INVALID (soCode upd)
+  assertEqual "pkcs update frees" [] (activeSlots ops3)
+  -- Multipart final refuses and frees the slot.
+  let (ops4, _) = initOperation pkcsEnv emptySessionOps testSession pkcsEncArgs
+      (ops5, _, fin) = planCipherFinal ops4 testSession SlotEncrypt "cipher"
+  assertEqual "pkcs final code" CKR_MECHANISM_INVALID (soCode fin)
+  assertEqual "pkcs final frees" [] (activeSlots ops5)
+  -- Decrypt side likewise: updates and finals refuse.
+  let (ops6, _) = initOperation pkcsEnv emptySessionOps testSession pkcsDecArgs
+      (ops7, _, updD) = planCipherUpdate ops6 testSession SlotDecrypt
+        "ciphertext" (Just (IntentBuffer 512))
+  assertEqual "pkcs decrypt update code" CKR_MECHANISM_INVALID (soCode updD)
+  assertEqual "pkcs decrypt update frees" [] (activeSlots ops7)
+  let (ops8, _) = initOperation pkcsEnv emptySessionOps testSession pkcsDecArgs
+      (ops9, _, finD) = planCipherFinal ops8 testSession SlotDecrypt "cipher"
+  assertEqual "pkcs decrypt final code" CKR_MECHANISM_INVALID (soCode finD)
+  assertEqual "pkcs decrypt final frees" [] (activeSlots ops9)
+  -- A dual operation is multipart by construction: the raw row
+  -- cannot join one.
+  let (_, iDual) = initDualOperation pkcsEnv emptySessionOps testSession
+        digestArgs pkcsEncArgs
+  assertEqual "pkcs dual init code" CKR_MECHANISM_INVALID (ioCode iDual)

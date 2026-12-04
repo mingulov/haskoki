@@ -720,7 +720,9 @@ caseRsaPromoted :: IO ()
 caseRsaPromoted = do
   -- The 12 RSA v1.5 behaviors resolve with the sign/verify
   -- routes and execute under caps; the raw row additionally
-  -- serves wrap/unwrap (the digest rows are signature-only).
+  -- serves single-part cipher (encrypt/decrypt plus the message
+  -- pair), wrap/unwrap and recover (the digest rows are
+  -- signature-only).
   mapM_ (checkOne [OpSign, OpVerify, OpMessageSign, OpMessageVerify])
     [ MechanismId 0x05
     , MechanismId 0x06, MechanismId 0x08
@@ -730,6 +732,7 @@ caseRsaPromoted = do
     , MechanismId 0x62, MechanismId 0x66
     ]
   checkOne [OpSign, OpVerify, OpMessageSign, OpMessageVerify
+           , OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt
            , OpWrap, OpUnwrap
            , OpSignRecover, OpVerifyRecover] (MechanismId 0x01)
   where

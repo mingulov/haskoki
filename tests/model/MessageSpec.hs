@@ -163,6 +163,7 @@ spec = testGroup "message operations"
   , testCase "message boundary decode bounds" caseMessageDecodeBounds
   , testCase "message boundary owned frames" caseMessageOwnedFrames
   , testCase "message boundary request regions" caseMessageRequestRegions
+  , testCase "rsa-pkcs message: one-shot plans, begin refuses" caseRsaPkcsMessage
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1591,3 +1592,76 @@ caseMessageRequestRegions = withInputBytes [0..15] $ \iv ivn ->
     checkAccepted (request F_VerifyMessageNext verifyNext [RegionBytes "message-verify" (IntentBuffer 0)]) verifyOpen
     verifyDone <- commitFrame verifyIdle (request F_MessageVerifyFinal BS.empty [])
     assertEqual "Verify final removes idle context" [] (activeSlots (ssOps ((mSessions verifyDone) Map.! SessionId 1)))
+
+-- ---------------------------------------------------------------------------
+-- RSA PKCS#1 v1.5 single-part message cipher
+-- ---------------------------------------------------------------------------
+
+pkcsMech :: MechanismId
+pkcsMech = MechanismId 0x1
+
+pkcsEnv :: OpEnv
+pkcsEnv = testEnv
+  { oeCaps = mkCapabilities
+      [ (pkcsMech, OpEncrypt)
+      , (pkcsMech, OpDecrypt)
+      ]
+  }
+
+pkcsKey :: KeyPolicy
+pkcsKey = KeyPolicy
+  { kpHandle = ExternalHandle 3
+  , kpPermits = [OpEncrypt, OpDecrypt]
+  , kpAlwaysAuth = False
+  }
+
+pkcsEncArgs, pkcsDecArgs :: InitArgs
+pkcsEncArgs = InitArgs
+  { iaOp = OpEncrypt
+  , iaMech = pkcsMech
+  , iaParams = BS.empty
+  , iaKey = Just pkcsKey
+  , iaCipher = Just (CipherSpec 16 False)
+  , iaRecover = Nothing
+  }
+pkcsDecArgs = pkcsEncArgs { iaOp = OpDecrypt }
+
+-- | The raw v1.5 row serves single-part message cipher only: outer
+-- inits admit the unpadded vestigial shape, one-shot messages plan
+-- one raw effect over the input, and multipart begins refuse
+-- CKR_MECHANISM_INVALID (the operation-shape mismatch code) while
+-- the outer context survives for one-shot messages.
+caseRsaPkcsMessage :: IO ()
+caseRsaPkcsMessage = do
+  let (ops0, i0) =
+        initMessageOperation MsgEncrypt pkcsEnv emptySessionOps testSession pkcsEncArgs
+  assertEqual "pkcs message init ok" CKR_OK (ioCode i0)
+  assertEqual "message init takes the encrypt slot" [SlotEncrypt] (activeSlots ops0)
+  -- Multipart begin refuses; the outer context survives.
+  let begin1 = MsgBegin { mbParams = BS.empty, mbAad = BS.empty }
+      (ops1, _, b1) = planMessageBegin ops0 testSession MsgEncrypt begin1
+  assertEqual "pkcs begin code" CKR_MECHANISM_INVALID (soCode b1)
+  assertEqual "outer survives begin refusal" [SlotEncrypt] (activeSlots ops1)
+  -- One-shot message plans one raw effect over the input.
+  let one = MsgOneShotCipher
+        { moParams = BS.empty, moAad = BS.empty, moInput = "hello-v15" }
+      (ops2, _, o1) = planMessageOneShot ops1 testSession MsgEncrypt "ct" one
+  assertEqual "pkcs one-shot plans" CKR_OK (soCode o1)
+  case soEffects o1 of
+    [fx@(FxMessageCipher DirEncrypt mech _ params aad input)] -> do
+      assertEqual "one-shot mech" pkcsMech mech
+      assertEqual "one-shot params" BS.empty params
+      assertEqual "one-shot aad" BS.empty aad
+      assertEqual "one-shot input unframed" "hello-v15" input
+      let (ops3, fin) = finishMessage F_EncryptMessage MsgEncrypt ops2 SlotEncrypt "ct"
+            (runMessageEffect fx) (IntentBuffer 64)
+      assertEqual "pkcs one-shot finish ok" CKR_OK (soCode fin)
+      assertEqual "outer survives message end" [SlotEncrypt] (activeSlots ops3)
+    other -> assertFailure ("one message-cipher effect, got " ++ show other)
+  -- Decrypt side likewise: init admits, begin refuses.
+  let (opsD, iD) =
+        initMessageOperation MsgDecrypt pkcsEnv emptySessionOps testSession pkcsDecArgs
+  assertEqual "pkcs message decrypt init ok" CKR_OK (ioCode iD)
+  let (opsD1, _, bD) = planMessageBegin opsD testSession MsgDecrypt begin1
+  assertEqual "pkcs decrypt begin code" CKR_MECHANISM_INVALID (soCode bD)
+  assertEqual "decrypt outer survives" [SlotDecrypt] (activeSlots opsD1)

@@ -3,10 +3,10 @@
  "checker_pin": "3d75c264569f195e2b90417dd8b792ffdac012a3",
  "lane": "fast",
  "totals": {
-  "skipped": 5462,
-  "n_reasons": 2874,
-  "n_clusters": 99,
-  "n_xfailed": 645
+  "skipped": 5472,
+  "n_reasons": 2869,
+  "n_clusters": 96,
+  "n_xfailed": 631
  },
  "clusters": {
   "<MECH>: registered mechanism -- tested elsewhere": {
@@ -1367,7 +1367,7 @@
    ]
   },
   "<MECH>: mechanism params are not required": {
-   "skips": 884,
+   "skips": 892,
    "members": [
     {
      "reason": "RSA_X_509: mechanism params are not required",
@@ -1375,7 +1375,7 @@
     },
     {
      "reason": "RSA_PKCS: mechanism params are not required",
-     "count": 12
+     "count": 20
     },
     {
      "reason": "AES_CMAC: mechanism params are not required",
@@ -5903,7 +5903,7 @@
    ]
   },
   "<MECH>: registry negative permission test needs secret-key keygen": {
-   "skips": 375,
+   "skips": 379,
    "members": [
     {
      "reason": "RSA_PKCS_OAEP: registry negative permission test needs secret-key keygen",
@@ -5931,7 +5931,7 @@
     },
     {
      "reason": "RSA_PKCS: registry negative permission test needs secret-key keygen",
-     "count": 11
+     "count": 15
     },
     {
      "reason": "DH_PKCS_DERIVE: registry negative permission test needs secret-key keygen",
@@ -6228,7 +6228,7 @@
    ]
   },
   "<MECH>: CKF_DECRYPT not advertised": {
-   "skips": 281,
+   "skips": 280,
    "members": [
     {
      "reason": "AES_CBC_ENCRYPT_DATA: CKF_DECRYPT not advertised",
@@ -6891,10 +6891,6 @@
      "count": 1
     },
     {
-     "reason": "RSA_PKCS: CKF_DECRYPT not advertised",
-     "count": 1
-    },
-    {
      "reason": "RSA_PKCS_KEY_PAIR_GEN: CKF_DECRYPT not advertised",
      "count": 1
     },
@@ -7357,7 +7353,7 @@
    ]
   },
   "<MECH>: CKF_ENCRYPT not advertised": {
-   "skips": 281,
+   "skips": 280,
    "members": [
     {
      "reason": "AES_CBC_ENCRYPT_DATA: CKF_ENCRYPT not advertised",
@@ -8017,10 +8013,6 @@
     },
     {
      "reason": "RSA_AES_KEY_WRAP: CKF_ENCRYPT not advertised",
-     "count": 1
-    },
-    {
-     "reason": "RSA_PKCS: CKF_ENCRYPT not advertised",
      "count": 1
     },
     {
@@ -10216,7 +10208,7 @@
    ]
   },
   "<MECH>: registry message permission test needs secret-key keygen": {
-   "skips": 288,
+   "skips": 292,
    "members": [
     {
      "reason": "RSA_X_509: registry message permission test needs secret-key keygen",
@@ -10408,7 +10400,7 @@
     },
     {
      "reason": "RSA_PKCS: registry message permission test needs secret-key keygen",
-     "count": 4
+     "count": 8
     },
     {
      "reason": "RSA_PKCS_OAEP: registry message permission test needs secret-key keygen",
@@ -10904,11 +10896,11 @@
    ]
   },
   "No KAT vectors for this mechanism": {
-   "skips": 112,
+   "skips": 113,
    "members": [
     {
      "reason": "No KAT vectors for this mechanism",
-     "count": 112
+     "count": 113
     }
    ]
   },
@@ -11479,15 +11471,6 @@
     }
    ]
   },
-  "Mechanism <MECH> lacks required capability CKF_ENCRYPT": {
-   "skips": 3,
-   "members": [
-    {
-     "reason": "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT",
-     "count": 3
-    }
-   ]
-  },
   "No CKO_MECHANISM objects present": {
    "skips": 3,
    "members": [
@@ -11739,24 +11722,6 @@
     }
    ]
   },
-  "C_DecryptInit failed: CKR_MECHANISM_INVALID": {
-   "skips": 1,
-   "members": [
-    {
-     "reason": "C_DecryptInit failed: CKR_MECHANISM_INVALID",
-     "count": 1
-    }
-   ]
-  },
-  "C_EncryptInit failed: CKR_MECHANISM_INVALID": {
-   "skips": 1,
-   "members": [
-    {
-     "reason": "C_EncryptInit failed: CKR_MECHANISM_INVALID",
-     "count": 1
-    }
-   ]
-  },
   "C_GetSessionValidationFlags returns CKR_FUNCTION_NOT_SUPPORTED": {
    "skips": 1,
    "members": [
@@ -12003,7 +11968,6 @@
  },
  "xfailed_by_file": {
   "testcases/acvp/test_keygen_key_size_conformance.py": 2,
-  "testcases/ckr/test_ckr_decrypt.py": 1,
   "testcases/ckr/test_ckr_derive.py": 1,
   "testcases/ckr/test_ckr_kem.py": 10,
   "testcases/ckr/test_ckr_keygen.py": 6,
@@ -12019,17 +11983,15 @@
   "testcases/security/test_curve_oid_confusion.py": 2,
   "testcases/security/test_cve_regression.py": 1,
   "testcases/security/test_error_path_kwp.py": 26,
-  "testcases/security/test_error_path_rsa.py": 5,
   "testcases/security/test_kdf_output_cap.py": 2,
-  "testcases/security/test_operation_state_uaf.py": 3,
-  "testcases/security/test_padding_oracle.py": 1,
+  "testcases/security/test_operation_state_uaf.py": 2,
   "testcases/security/test_parameter_validation.py": 2,
   "testcases/security/test_recover_length_boundary.py": 4,
   "testcases/security/test_secret_key_value_len.py": 2,
   "testcases/security/test_tookan.py": 1,
   "testcases/test_access_control.py": 1,
   "testcases/test_access_levels.py": 1,
-  "testcases/test_always_authenticate.py": 4,
+  "testcases/test_always_authenticate.py": 1,
   "testcases/test_attribute_defaults.py": 4,
   "testcases/test_attribute_enforcement.py": 2,
   "testcases/test_authenticated_wrap.py": 11,
@@ -12037,16 +11999,15 @@
   "testcases/test_capability_boundary.py": 1,
   "testcases/test_domain_params.py": 1,
   "testcases/test_eddsa.py": 12,
-  "testcases/test_errors.py": 2,
+  "testcases/test_errors.py": 1,
   "testcases/test_hkdf_data_kat.py": 1,
   "testcases/test_hkdf_extended.py": 2,
   "testcases/test_kem.py": 3,
-  "testcases/test_key_usage_policy.py": 1,
   "testcases/test_keypair_consistency.py": 2,
   "testcases/test_mech_attribute.py": 49,
   "testcases/test_mech_derive.py": 2,
   "testcases/test_mech_encrypt.py": 3,
-  "testcases/test_mech_flags.py": 28,
+  "testcases/test_mech_flags.py": 27,
   "testcases/test_mech_keygen.py": 30,
   "testcases/test_mech_message.py": 214,
   "testcases/test_mech_multipart.py": 12,

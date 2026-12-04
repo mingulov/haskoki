@@ -127,6 +127,7 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: aes KAT + size errors" caseDriverAes
   , testCase "driver: RSA wrap/unwrap roundtrip, modulus-wide" caseDriverRsaWrap
   , testCase "driver: RSA-X.509 wrap/unwrap, trailing key bytes" caseDriverRsaX509Wrap
+  , testCase "driver: RSA v1.5 cipher FxCipher/FxMessageCipher" caseDriverPkcsCipher
   , testCase "driver: gcm roundtrip + tamper fails closed" caseDriverGcm
   , testCase "driver: ccm roundtrip + datalen + tamper" caseDriverCcm
   , testCase "driver: ecdsa roundtrip both encodings" caseDriverEcdsa
@@ -1194,6 +1195,64 @@ caseDriverRsaX509Wrap = withBackend $ \env -> do
   case badParams of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
+
+caseDriverPkcsCipher :: IO ()
+caseDriverPkcsCipher = withBackend $ \env -> do
+  gen <- generateKey env (GenRSA 2048 65537)
+  (priv, pub) <- case gen of
+    EngineOk (p, Just q) -> pure (p, q)
+    other -> assertFailure ("keygen failed: " ++ show other)
+  let pubOid = ObjectId 41
+      privOid = ObjectId 42
+      res oid
+        | oid == pubOid = Just pub
+        | oid == privOid = Just priv
+        | otherwise = Nothing
+      target = "cipher-target-bytes"
+  -- FxCipher: modulus-wide, randomized, reversible.
+  c1 <- runEffect env res
+      (FxCipher DirEncrypt rsaPkcsWrapMech (Just pubOid) BS.empty target)
+    >>= expectBytes
+  assertEqual "v1.5 cipher modulus-wide" 256 (BS.length c1)
+  c2 <- runEffect env res
+      (FxCipher DirEncrypt rsaPkcsWrapMech (Just pubOid) BS.empty target)
+    >>= expectBytes
+  assertBool "v1.5 cipher randomized" (c1 /= c2)
+  p1 <- runEffect env res
+      (FxCipher DirDecrypt rsaPkcsWrapMech (Just privOid) BS.empty c1)
+    >>= expectBytes
+  assertEqual "v1.5 cipher reversible" target p1
+  -- FxMessageCipher: likewise with empty AAD.
+  m1 <- runEffect env res
+      (FxMessageCipher DirEncrypt rsaPkcsWrapMech (Just pubOid) BS.empty BS.empty target)
+    >>= expectBytes
+  assertEqual "v1.5 message modulus-wide" 256 (BS.length m1)
+  mp <- runEffect env res
+      (FxMessageCipher DirDecrypt rsaPkcsWrapMech (Just privOid) BS.empty BS.empty m1)
+    >>= expectBytes
+  assertEqual "v1.5 message reversible" target mp
+  -- v1.5 cipher takes no parameters and no AAD; the digest v1.5
+  -- rows never serve cipher.
+  badParams <- runEffect env res
+    (FxCipher DirEncrypt rsaPkcsWrapMech (Just pubOid) "nope" target)
+  case badParams of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed, got: " ++ show other)
+  badAad <- runEffect env res
+    (FxMessageCipher DirEncrypt rsaPkcsWrapMech (Just pubOid) BS.empty "aad" target)
+  case badAad of
+    GotCryptoError (CryptoUnsupported "driver" "non-AEAD backend takes no AAD") -> pure ()
+    other -> assertFailure ("expected AAD refusal, got: " ++ show other)
+  digestRow <- runEffect env res
+    (FxCipher DirEncrypt sha256RsaMech (Just pubOid) BS.empty target)
+  case digestRow of
+    GotCryptoError (CryptoUnsupported _ _) -> pure ()
+    other -> assertFailure ("expected Unsupported, got: " ++ show other)
+  digestMsg <- runEffect env res
+    (FxMessageCipher DirEncrypt sha256RsaMech (Just pubOid) BS.empty BS.empty target)
+  case digestMsg of
+    GotCryptoError (CryptoUnsupported _ _) -> pure ()
+    other -> assertFailure ("expected Unsupported, got: " ++ show other)
 
 caseDriverEcdsa :: IO ()
 caseDriverEcdsa = withBackend $ \env -> do

@@ -153,6 +153,8 @@ spec = testGroup "operations over the real backend"
   , testCase "rsa-x509 sign-recover round-trip through slots (synthetic)" caseX509RecoverSynthetic
   , testCase "rsa-pkcs sign-recover round-trip through slots (openssl)" casePkcsRecoverOpenssl
   , testCase "rsa-pkcs sign-recover round-trip through slots (synthetic)" casePkcsRecoverSynthetic
+  , testCase "rsa-pkcs cipher round-trip + vectors through slots (openssl)" casePkcsCipherOpenssl
+  , testCase "rsa-pkcs cipher round-trip through slots (synthetic)" casePkcsCipherSynthetic
   , testCase "recover refuses non-pair mechanisms at the driver" caseRecoverRefusesNonPair
   , testCase "sign-recover empty input pins the pair verdicts" caseRecoverEmptyInput
   , testCase "auth-wrap tag binds the IV at the driver" caseAuthWrapIvBinds
@@ -1391,6 +1393,177 @@ casePkcsRecoverSynthetic = withSynth "11" $ \env -> do
         | otherwise = keyFor oid
   (_sig, rec) <- roundRecover env resolve pkcsMech "abc"
   assertEqual "pkcs recovers the input" "abc" rec
+
+-- ---------------------------------------------------------------------------
+-- RSA PKCS#1 v1.5 single-part cipher through the production driver
+-- ---------------------------------------------------------------------------
+
+-- | Independent CLI vectors over the fixed recover fixture key
+-- (host OpenSSL 3.5.9 pkeyutl, verified before embedding; raw RSA
+-- is deterministic, so the bytes are provider-independent):
+-- @v15cliCt@ is @pkeyutl -encrypt -pkeyopt rsa_padding_mode:pkcs1@
+-- over 'v15cliMsg' (CLI roundtripped), @v15cliType1@ is @pkeyutl
+-- -sign@ (block-type-1) output whose raw private-op image fails
+-- the type-2 check, so the decrypt path must refuse it.
+v15cliMsg :: ByteString
+v15cliMsg = "op-level-v15-secret"
+
+v15cliCt :: ByteString
+v15cliCt = hex (concat
+  [ "948557915ee476224a0895a2d26431cfab8f6ff63735704f2569f83c7da014ec"
+  , "9b7a12773447c789bb779c312bf7330f078c9392578626c0b08c37d7680de098"
+  , "911d7ffea1ba91bf1ff40698f67c34e1b8a79ed01a0848caf504757a18c8d8a8"
+  , "094e80451c8a91481f5a4f7b69a02a751e6f6fd630f2708fa6494f5039837d55"
+  , "db42914c0703d5befa0119be36cd63c1e0e840612db746d2e8eaedb7d9575f94"
+  , "4faf5f9ad5b968b9452372551a8fb71e970ba5130a9a0edf08b1d4e5263015aa"
+  , "5a13936de5d081f92d184b1cc13f59c149714490720c8e5930bcf79aa3317052"
+  , "6c901b245eeb34c2f39778e8cf15151bec16e408e23c4ec1c09da811ab6c211a"
+  ])
+
+v15cliType1 :: ByteString
+v15cliType1 = hex (concat
+  [ "395787f3d66a5f50cfd7399249fa0a6d935179b35fb43715802a3eef4876d5fb"
+  , "fb40e02c8d6ccf8bb9e468349a4cc802622c45f2ccaded703b0fe4f3fb433869"
+  , "a685686947b42748b4e694dd01ccc68a47e3feaa4e44925f7488353a2b812869"
+  , "9b96da52fa0a552cc87383a2c6ecd23bb38f82f0af9775f107209487a8cfcc65"
+  , "f35f397bcb0bfc59f3e94e95f2585fec5312e5324aac715fcd8b0fa2e75887f6"
+  , "64b16f32545361caae492e0ac58f88e7232bcf14be4d5a756e7e6ce44c57bd7b"
+  , "b19733208d4a413e0689acd38ec5a6519cd62e18cfc59d3b7001cb8fa7d605cf"
+  , "4a6581f56f759484a6a9b174ab54a8d0310848d12b4b777af2cd3561dea0f3ba"
+  ])
+
+pkcsCipherEnv :: OpEnv
+pkcsCipherEnv = recEnv
+  { oeCaps = mkCapabilities
+      [ (pkcsMech, OpEncrypt)
+      , (pkcsMech, OpDecrypt)
+      ]
+  }
+
+pkcsEncKeyP, pkcsDecKeyP :: KeyPolicy
+pkcsEncKeyP = KeyPolicy (ExternalHandle 107) [OpEncrypt] False
+pkcsDecKeyP = KeyPolicy (ExternalHandle 106) [OpDecrypt] False
+
+-- | One cipher one-shot through slots: init, plan, run the planned
+-- effect through the production driver, finish. Returns the
+-- finished outcome and its staged bytes, if any. (The unpadded
+-- vestigial shape inlines: the @CipherSpec@ type name is shared
+-- with the backend cipher spec, only the planner constructor is
+-- in scope unqualified.)
+runCipherOneShot
+  :: CryptoBackend b
+  => BackendEnv b -> KeyResolver -> FunctionId -> SlotKind
+  -> Operation -> KeyPolicy -> ByteString
+  -> IO (SessionOps, StepOutcome, Maybe ByteString)
+runCipherOneShot env resolve fid kind op kp input = do
+  let (ops0, i0) = initOperation pkcsCipherEnv emptySessionOps smokeSession
+        (InitArgs op pkcsMech BS.empty (Just kp)
+          (Just (CipherSpec 16 False)) Nothing)
+  assertEqual "cipher init ok" CKR_OK (ioCode i0)
+  let (ops1, _, u1) = planCipherOneShot ops0 smokeSession kind "cipher" input
+  assertEqual "cipher one-shot plans" CKR_OK (soCode u1)
+  case soEffects u1 of
+    [fx] -> do
+      res <- runEffect env resolve fx
+      let (ops2, fin) = finishCipher fid ops1 kind "cipher" res (IntentBuffer 512)
+      pure (ops2, fin, stagedBytes fin)
+    other -> assertFailure ("one cipher effect, got " ++ show other)
+
+-- | One cipher round-trip through slots: encrypt over the public
+-- key, decrypt over the private key. Returns the ciphertext and
+-- the recovered plaintext.
+roundPkcsCipher
+  :: CryptoBackend b
+  => BackendEnv b -> KeyResolver -> ByteString
+  -> IO (ByteString, ByteString)
+roundPkcsCipher env resolve input = do
+  (_, encFin, mct) <- runCipherOneShot env resolve F_Encrypt SlotEncrypt
+    OpEncrypt pkcsEncKeyP input
+  assertEqual "encrypt finish ok" CKR_OK (soCode encFin)
+  ct <- case mct of
+    Just b -> pure b
+    Nothing -> assertFailure "expected staged ciphertext"
+  (_, decFin, mpt) <- runCipherOneShot env resolve F_Decrypt SlotDecrypt
+    OpDecrypt pkcsDecKeyP ct
+  assertEqual "decrypt finish ok" CKR_OK (soCode decFin)
+  case mpt of
+    Just pt -> pure (ct, pt)
+    Nothing -> assertFailure "expected staged plaintext"
+
+casePkcsCipherOpenssl :: IO ()
+casePkcsCipherOpenssl = withBackend $ \env -> do
+  -- Round-trip: decrypt(encrypt(x)) == x, modulus-wide randomized
+  -- ciphertext.
+  (ct1, pt1) <- roundPkcsCipher env keyFor "hello-rsa-pkcs-cipher"
+  assertEqual "round-trip recovers" "hello-rsa-pkcs-cipher" pt1
+  assertEqual "ciphertext modulus-wide" 256 (BS.length ct1)
+  (ct2, _) <- roundPkcsCipher env keyFor "hello-rsa-pkcs-cipher"
+  assertBool "ciphertext randomized" (ct1 /= ct2)
+  -- Independent CLI vector: the token opens the CLI's bytes.
+  (_, cliFin, mcli) <- runCipherOneShot env keyFor F_Decrypt SlotDecrypt
+    OpDecrypt pkcsDecKeyP v15cliCt
+  assertEqual "cli vector finish ok" CKR_OK (soCode cliFin)
+  assertEqual "cli vector opens" (Just v15cliMsg) mcli
+  -- Malformed padding is ENCRYPTED_DATA_INVALID and frees the
+  -- slot: the all-zero block, the reversed CLI vector, the
+  -- 0x00 0x02 prefix probe, a genuine block-type-1 signature
+  -- (type separation: signature blocks never decrypt), and the
+  -- range-busting tamper. Every blob's raw image fails the
+  -- type-2 check (inspected before embedding).
+  let badBlobs =
+        [ ("zeros", BS.replicate 256 0x00)
+        , ("reversed", BS.reverse v15cliCt)
+        , ("prefix-probe", BS.pack [0x00, 0x02] <> BS.replicate 254 0x00)
+        , ("type-1", v15cliType1)
+        , ("range-tamper", BS.pack [0xFF, 0xFF] <> BS.drop 2 v15cliCt)
+        ]
+  mapM_ (\(label, bad) -> do
+    (opsB, finB, mB) <- runCipherOneShot env keyFor F_Decrypt SlotDecrypt
+      OpDecrypt pkcsDecKeyP bad
+    assertEqual ("bad padding " ++ label) CKR_ENCRYPTED_DATA_INVALID (soCode finB)
+    assertEqual ("bad padding frees " ++ label) [] (activeSlots opsB)
+    assertEqual ("bad padding stages nothing " ++ label) Nothing mB
+    ) badBlobs
+  -- Wrong-length ciphertext is ENCRYPTED_DATA_LEN_RANGE.
+  (opsS, finS, _) <- runCipherOneShot env keyFor F_Decrypt SlotDecrypt
+    OpDecrypt pkcsDecKeyP "short"
+  assertEqual "short decrypt code" CKR_ENCRYPTED_DATA_LEN_RANGE (soCode finS)
+  assertEqual "short decrypt frees" [] (activeSlots opsS)
+  -- The k-11 input bound (245 on this key): the boundary seals
+  -- and opens, the 246th byte is DATA_LEN_RANGE.
+  (ct245, pt245) <- roundPkcsCipher env keyFor (BS.replicate 245 0x41)
+  assertEqual "boundary reversible" (BS.replicate 245 0x41) pt245
+  assertEqual "boundary modulus-wide" 256 (BS.length ct245)
+  (opsO, finO, _) <- runCipherOneShot env keyFor F_Encrypt SlotEncrypt
+    OpEncrypt pkcsEncKeyP (BS.replicate 246 0x41)
+  assertEqual "overlong encrypt code" CKR_DATA_LEN_RANGE (soCode finO)
+  assertEqual "overlong encrypt frees" [] (activeSlots opsO)
+
+casePkcsCipherSynthetic :: IO ()
+casePkcsCipherSynthetic = withSynth "11" $ \env -> do
+  eKeys <- generateKey env (GenRSA 2048 65537)
+  (priv, mPub) <- case eKeys of
+    EngineOk pair -> pure pair
+    EngineFail err -> assertFailure ("gen rsa failed: " ++ show err)
+  pub <- case mPub of
+    Just p -> pure p
+    Nothing -> assertFailure "rsa gen must return a pair"
+  let resolve oid
+        | oid == rsaPrivOid = Just priv
+        | oid == rsaPubOid = Just pub
+        | otherwise = keyFor oid
+  (ct, pt) <- roundPkcsCipher env resolve "hello-synth-v15"
+  assertEqual "synthetic round-trip recovers" "hello-synth-v15" pt
+  -- Synthetic envelopes bind (identity, body): foreign blobs fail
+  -- the open and surface ENCRYPTED_DATA_INVALID.
+  (opsZ, finZ, _) <- runCipherOneShot env resolve F_Decrypt SlotDecrypt
+    OpDecrypt pkcsDecKeyP (BS.replicate 256 0x00)
+  assertEqual "synthetic zeros code" CKR_ENCRYPTED_DATA_INVALID (soCode finZ)
+  assertEqual "synthetic zeros frees" [] (activeSlots opsZ)
+  (opsR, finR, _) <- runCipherOneShot env resolve F_Decrypt SlotDecrypt
+    OpDecrypt pkcsDecKeyP (BS.reverse ct)
+  assertEqual "synthetic reversed code" CKR_ENCRYPTED_DATA_INVALID (soCode finR)
+  assertEqual "synthetic reversed frees" [] (activeSlots opsR)
 
 caseRecoverRefusesNonPair :: IO ()
 caseRecoverRefusesNonPair = withBackend $ \env -> do

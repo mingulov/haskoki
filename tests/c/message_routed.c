@@ -1460,6 +1460,7 @@ static void sweep_legs(MessageApi *a) {
     CK_MECHANISM mXcbc={CKM_AES_XCBC_MAC,NULL,0}, mDes3Mac={CKM_DES3_MAC,NULL,0};
     CK_MECHANISM mPoly={CKM_POLY1305,NULL,0};
     CK_MECHANISM mRsaPkcs={CKM_SHA256_RSA_PKCS,NULL,0}, mX509={CKM_RSA_X_509,NULL,0};
+    CK_MECHANISM mRsaPkcsRaw={CKM_RSA_PKCS,NULL,0};
     CK_MECHANISM mX931={CKM_RSA_X9_31,NULL,0};
     CK_MECHANISM mPss={CKM_SHA256_RSA_PKCS_PSS,(CK_VOID_PTR)&pss,sizeof(pss)};
     CK_MECHANISM mOaep={CKM_RSA_PKCS_OAEP,(CK_VOID_PTR)&oaep,sizeof(oaep)};
@@ -1547,6 +1548,14 @@ static void sweep_legs(MessageApi *a) {
     sweep_sign(a,s,"poly1305",&mPoly,poly,poly);
     sweep_flags(a,CKM_SHA256_RSA_PKCS,"rsa-pkcs",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"rsa-pkcs",&mRsaPkcs,rsaPriv,rsaPub);
+    sweep_flags(a,CKM_RSA_PKCS,"rsa-pkcs-raw",SWEEP_MSG_MASK);
+    sweep_sign(a,s,"rsa-pkcs-raw",&mRsaPkcsRaw,rsaPriv,rsaPub);
+    sweep_cipher(a,s,"rsa-pkcs-raw",&mRsaPkcsRaw,rsaPub,rsaPriv);
+    /* Raw v1.5 cipher is single-part only: a multipart begin
+     * refuses while the outer context survives for one-shots. */
+    rv("sweep","rsa-pkcs-raw-begin-init",a->C_MessageEncryptInit(s,&mRsaPkcsRaw,rsaPub),CKR_OK);
+    rv("sweep","rsa-pkcs-raw-begin-refuses",a->C_EncryptMessageBegin(s,NULL,0,NULL,0),CKR_MECHANISM_INVALID);
+    rv("sweep","rsa-pkcs-raw-begin-final",a->C_MessageEncryptFinal(s),CKR_OK);
     sweep_flags(a,CKM_RSA_X_509,"rsa-x509",SWEEP_MSG_MASK);
     sweep_sign(a,s,"rsa-x509",&mX509,rsaPriv,rsaPub);
     sweep_cipher(a,s,"rsa-x509",&mX509,rsaPub,rsaPriv);

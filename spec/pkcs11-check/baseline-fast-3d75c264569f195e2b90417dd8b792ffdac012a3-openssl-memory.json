@@ -5,15 +5,16 @@
  "backend": "openssl-memory",
  "mode": "direct",
  "summary": {
-  "total": 12233,
-  "passed": 6102,
-  "failed": 24,
+  "total": 12253,
+  "passed": 6125,
+  "failed": 25,
   "crashed": 0,
   "timeout": 0,
-  "xfailed": 645,
-  "skipped": 5462
+  "xfailed": 631,
+  "skipped": 5472
  },
  "failed_ids": [
+  "testcases/test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key",
   "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]",
   "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC]",
   "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_384_HMAC]",
@@ -42,7 +43,6 @@
  "xfailed_ids": [
   "testcases/acvp/test_keygen_key_size_conformance.py::TestKeygenKeySizeConformance::test_ec_keygen_enforces_advertised_max",
   "testcases/acvp/test_keygen_key_size_conformance.py::TestKeygenKeySizeConformance::test_rsa_keygen_enforces_advertised_max",
-  "testcases/ckr/test_ckr_decrypt.py::TestDecryptInitErrors::test_key_type_inconsistent",
   "testcases/ckr/test_ckr_derive.py::TestDeriveKeyErrors::test_mechanism_invalid",
   "testcases/ckr/test_ckr_kem.py::TestAllowedMechanismsDecapsulate::test_decapsulate_policy_leg[excluded]",
   "testcases/ckr/test_ckr_kem.py::TestAllowedMechanismsDecapsulate::test_decapsulate_policy_leg[included]",
@@ -130,17 +130,10 @@
   "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-padding]",
   "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-random]",
   "testcases/security/test_error_path_kwp.py::TestCorruptedUnwrap::test_corrupted_unwrap[unwrap-kwp-truncate]",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_all_ff",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_all_zeros",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_extended",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_random_ciphertext",
-  "testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_truncated",
   "testcases/security/test_kdf_output_cap.py::TestHKDFOutputCap::test_hkdf_over_cap_rejected[sha256]",
   "testcases/security/test_kdf_output_cap.py::TestHKDFOutputCap::test_hkdf_over_cap_rejected[sha512]",
   "testcases/security/test_operation_state_uaf.py::TestAesDecryptDestroyUAF::test_decrypt_after_destroy_does_not_crash[AES-CTR-AES_CTR-CKM_AES_CTR]",
   "testcases/security/test_operation_state_uaf.py::TestAesEncryptDestroyUAF::test_encrypt_after_destroy_does_not_crash[AES-CTR-AES_CTR-CKM_AES_CTR]",
-  "testcases/security/test_operation_state_uaf.py::TestDecryptRsaOperationStateUAF::test_rsa_decrypt_after_destroy_does_not_crash",
-  "testcases/security/test_padding_oracle.py::TestRSAPaddingOracle::test_pkcs1v15_bleichenbacher_structured_oracle",
   "testcases/security/test_parameter_validation.py::TestGcmTagSize::test_gcm_weak_tag_size[tag-32-bits]",
   "testcases/security/test_parameter_validation.py::TestGcmTagSize::test_gcm_weak_tag_size[tag-64-bits]",
   "testcases/security/test_recover_length_boundary.py::TestRecoverInputLengthBoundary::test_sign_recover_huge_data_len_does_not_crash[isize_max]",
@@ -152,10 +145,7 @@
   "testcases/security/test_tookan.py::TestKeyTypeConfusionOnUnwrap::test_unwrap_aes_as_des3_rejected",
   "testcases/test_access_control.py::TestPrivateAttribute::test_private_key_default_is_private",
   "testcases/test_access_levels.py::TestTrustedAttribute::test_user_cannot_setattr_trusted",
-  "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_decrypt_bts_preserves_grant",
-  "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_decrypt_failure_terminates_grant",
   "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_sign_update_error_terminates_operation",
-  "testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_terminal_decrypt_consumes_grant",
   "testcases/test_attribute_defaults.py::TestKeyPairDefaults::test_private_key_private",
   "testcases/test_attribute_defaults.py::TestOmittedUsageFlagDefaults::test_ec_minimal_pair_recover_defaults_are_booleans",
   "testcases/test_attribute_defaults.py::TestOmittedUsageFlagDefaults::test_rsa_minimal_pair_recover_defaults_are_booleans",
@@ -188,7 +178,6 @@
   "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards25519_ph_roundtrip",
   "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards448_ctx_roundtrip",
   "testcases/test_eddsa.py::TestEdDSAParametrizedModes::test_edwards448_ph_roundtrip",
-  "testcases/test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key",
   "testcases/test_errors.py::TestInvalidOperations::test_generate_key_invalid_size",
   "testcases/test_hkdf_data_kat.py::TestHKDFDataKAT::test_rfc5869_sha256",
   "testcases/test_hkdf_extended.py::TestHKDFData::test_hkdf_data_param_matrix[salt-key]",
@@ -196,7 +185,6 @@
   "testcases/test_kem.py::TestMLKEMDecapsulation::test_decapsulate_aes_key_sizes[16]",
   "testcases/test_kem.py::TestMLKEMDecapsulation::test_decapsulate_aes_key_sizes[24]",
   "testcases/test_kem.py::TestMLKEMKeyDerivation::test_encapsulate_produces_aes128_key",
-  "testcases/test_key_usage_policy.py::TestRSAKeyUsagePolicy::test_sign_only_rsa_cannot_encrypt",
   "testcases/test_keypair_consistency.py::TestRSAModulusBits::test_create_with_modulus_bits_rejected[correct]",
   "testcases/test_keypair_consistency.py::TestRSAModulusBits::test_create_with_modulus_bits_rejected[wrong]",
   "testcases/test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]",
@@ -277,7 +265,6 @@
   "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RC2_CBC]",
   "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RC2_CBC_PAD]",
   "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RC2_ECB]",
-  "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RSA_PKCS]",
   "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[SEED_CBC]",
   "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[SEED_CBC_PAD]",
   "testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[SEED_ECB]",
@@ -690,9 +677,7 @@
  "timeout_ids": [],
  "skip_reasons": {
   "Token-level login prevents testing wrong PIN": 1,
-  "C_DecryptInit failed: CKR_MECHANISM_INVALID": 1,
   "Destructive test (use --p11-destructive to enable": 78,
-  "C_EncryptInit failed: CKR_MECHANISM_INVALID": 1,
   "fault-proxy not available (set P11TEST_FAULT_PROXY_SO or install to /usr/lib/pkcs11/": 5,
   "No standard absent mechanism available for C_GetMechanismInfo probe": 1,
   "fault-proxy not built": 1,
@@ -701,7 +686,6 @@
   "Module rejected import of undersized AES wrap key (itself a valid size-range enforcement": 1,
   "inapplicable: malformed object correctly refused; downstream row not exercised": 3,
   "inapplicable: franken object correctly refused; row not exercised": 23,
-  "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT": 3,
   "CKM_AES_GCM does not advertise CKF_MESSAGE_ENCRYPT": 12,
   "CKM_AES_GCM does not advertise CKF_MESSAGE_DECRYPT": 8,
   "CKM_SHA256_RSA_PKCS does not advertise CKF_MULTI_MESSAGE": 10,
@@ -802,7 +786,7 @@
   "TLS_MASTER_KEY_DERIVE_DH: derive param construction not yet implemented in this generic test": 1,
   "TLS_PRF: derive param construction not yet implemented in this generic test": 1,
   "X9_42_DH_DERIVE: derive param construction not yet implemented in this generic test": 1,
-  "No KAT vectors for this mechanism": 112,
+  "No KAT vectors for this mechanism": 113,
   "AES_CBC_ENCRYPT_DATA: CKF_ENCRYPT not advertised": 1,
   "AES_CMAC: CKF_ENCRYPT not advertised": 1,
   "AES_CMAC_GENERAL: CKF_ENCRYPT not advertised": 1,
@@ -968,7 +952,6 @@
   "RIPEMD160_HMAC_GENERAL: CKF_ENCRYPT not advertised": 1,
   "RIPEMD160_RSA_PKCS: CKF_ENCRYPT not advertised": 1,
   "RSA_AES_KEY_WRAP: CKF_ENCRYPT not advertised": 1,
-  "RSA_PKCS: CKF_ENCRYPT not advertised": 1,
   "RSA_PKCS_KEY_PAIR_GEN: CKF_ENCRYPT not advertised": 1,
   "RSA_PKCS_PSS: CKF_ENCRYPT not advertised": 1,
   "RSA_X9_31: CKF_ENCRYPT not advertised": 1,
@@ -1249,7 +1232,6 @@
   "RIPEMD160_HMAC_GENERAL: CKF_DECRYPT not advertised": 1,
   "RIPEMD160_RSA_PKCS: CKF_DECRYPT not advertised": 1,
   "RSA_AES_KEY_WRAP: CKF_DECRYPT not advertised": 1,
-  "RSA_PKCS: CKF_DECRYPT not advertised": 1,
   "RSA_PKCS_KEY_PAIR_GEN: CKF_DECRYPT not advertised": 1,
   "RSA_PKCS_PSS: CKF_DECRYPT not advertised": 1,
   "RSA_X9_31: CKF_DECRYPT not advertised": 1,
@@ -2850,7 +2832,7 @@
   "MD5_RSA_PKCS: registry message permission test needs secret-key keygen": 4,
   "ML_DSA: registry message permission test needs secret-key keygen": 4,
   "RIPEMD160_RSA_PKCS: registry message permission test needs secret-key keygen": 4,
-  "RSA_PKCS: registry message permission test needs secret-key keygen": 4,
+  "RSA_PKCS: registry message permission test needs secret-key keygen": 8,
   "RSA_PKCS_PSS: registry message permission test needs secret-key keygen": 4,
   "RSA_X9_31: registry message permission test needs secret-key keygen": 4,
   "SHA1_RSA_PKCS: registry message permission test needs secret-key keygen": 4,
@@ -2970,7 +2952,7 @@
   "POLY1305: mechanism params are not required": 8,
   "RIPEMD160_HMAC: mechanism params are not required": 8,
   "RIPEMD160_RSA_PKCS: mechanism params are not required": 8,
-  "RSA_PKCS: mechanism params are not required": 12,
+  "RSA_PKCS: mechanism params are not required": 20,
   "RSA_X9_31: mechanism params are not required": 8,
   "SHA1_RSA_PKCS: mechanism params are not required": 8,
   "SHA1_RSA_X9_31: mechanism params are not required": 8,
@@ -3045,7 +3027,7 @@
   "MD5_RSA_PKCS: registry negative permission test needs secret-key keygen": 4,
   "ML_DSA: registry negative permission test needs secret-key keygen": 4,
   "RIPEMD160_RSA_PKCS: registry negative permission test needs secret-key keygen": 4,
-  "RSA_PKCS: registry negative permission test needs secret-key keygen": 11,
+  "RSA_PKCS: registry negative permission test needs secret-key keygen": 15,
   "RSA_PKCS_PSS: registry negative permission test needs secret-key keygen": 4,
   "RSA_X9_31: registry negative permission test needs secret-key keygen": 4,
   "SHA1_RSA_PKCS: registry negative permission test needs secret-key keygen": 4,
@@ -3566,9 +3548,7 @@
  },
  "skipped_by_target": {
   "testcases/ckr/test_ckr_codes.py": 1,
-  "testcases/ckr/test_ckr_decrypt.py": 1,
   "testcases/ckr/test_ckr_destructive.py": 7,
-  "testcases/ckr/test_ckr_encrypt.py": 1,
   "testcases/ckr/test_ckr_fault_inject.py": 5,
   "testcases/ckr/test_ckr_slot_token.py": 1,
   "testcases/ckr/test_ckr_universal.py": 1,
@@ -3576,11 +3556,9 @@
   "testcases/ckr/test_ckr_wrap.py": 1,
   "testcases/ckr/test_ckr_wrong_key_type_hardening.py": 26,
   "testcases/security/test_crypto_weakness.py": 1,
-  "testcases/security/test_cve_regression.py": 1,
   "testcases/security/test_ffi_length_boundary.py": 30,
   "testcases/security/test_ffi_null_pointer.py": 5,
   "testcases/security/test_kdf_output_cap.py": 1,
-  "testcases/security/test_padding_oracle.py": 1,
   "testcases/security/test_public_session_private_creation.py": 5,
   "testcases/security/test_scalar_attr_length_extended.py": 4,
   "testcases/security/test_template_count_edges.py": 1,
@@ -3597,7 +3575,6 @@
   "testcases/test_domain_params.py": 1,
   "testcases/test_double_ratchet.py": 18,
   "testcases/test_ecdh_extended.py": 4,
-  "testcases/test_encrypt.py": 1,
   "testcases/test_extended_mechanisms.py": 12,
   "testcases/test_gost.py": 13,
   "testcases/test_hw_features.py": 5,
@@ -3608,12 +3585,12 @@
   "testcases/test_mech_attribute.py": 35,
   "testcases/test_mech_derive.py": 31,
   "testcases/test_mech_digest.py": 6,
-  "testcases/test_mech_encrypt.py": 9,
-  "testcases/test_mech_flags.py": 1985,
+  "testcases/test_mech_encrypt.py": 10,
+  "testcases/test_mech_flags.py": 1983,
   "testcases/test_mech_keygen.py": 12,
-  "testcases/test_mech_message.py": 758,
+  "testcases/test_mech_message.py": 766,
   "testcases/test_mech_multipart.py": 19,
-  "testcases/test_mech_negative.py": 1047,
+  "testcases/test_mech_negative.py": 1055,
   "testcases/test_mech_probe.py": 1014,
   "testcases/test_mech_sign.py": 117,
   "testcases/test_mech_wrap.py": 4,
@@ -3798,14 +3775,14 @@
   "testcases/test_mech_coverage.py": 1,
   "testcases/test_mech_derive.py": 67,
   "testcases/test_mech_digest.py": 68,
-  "testcases/test_mech_encrypt.py": 106,
+  "testcases/test_mech_encrypt.py": 108,
   "testcases/test_mech_flags.py": 3042,
   "testcases/test_mech_kem.py": 2,
   "testcases/test_mech_keygen.py": 146,
   "testcases/test_mech_lifecycle.py": 10,
-  "testcases/test_mech_message.py": 1752,
+  "testcases/test_mech_message.py": 1762,
   "testcases/test_mech_multipart.py": 312,
-  "testcases/test_mech_negative.py": 1849,
+  "testcases/test_mech_negative.py": 1857,
   "testcases/test_mech_probe.py": 1014,
   "testcases/test_mech_sign.py": 369,
   "testcases/test_mech_sign_recover.py": 2,
@@ -3895,14 +3872,8 @@
   "testcases/ckr/test_ckr_codes.py": {
    "Token-level login prevents testing wrong PIN": 1
   },
-  "testcases/ckr/test_ckr_decrypt.py": {
-   "C_DecryptInit failed: CKR_MECHANISM_INVALID": 1
-  },
   "testcases/ckr/test_ckr_destructive.py": {
    "Destructive test (use --p11-destructive to enable": 7
-  },
-  "testcases/ckr/test_ckr_encrypt.py": {
-   "C_EncryptInit failed: CKR_MECHANISM_INVALID": 1
   },
   "testcases/ckr/test_ckr_fault_inject.py": {
    "fault-proxy not available (set P11TEST_FAULT_PROXY_SO or install to /usr/lib/pkcs11/": 5
@@ -3927,9 +3898,6 @@
   "testcases/security/test_crypto_weakness.py": {
    "Destructive test (use --p11-destructive to enable": 1
   },
-  "testcases/security/test_cve_regression.py": {
-   "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT": 1
-  },
   "testcases/security/test_ffi_length_boundary.py": {
    "CKM_AES_GCM does not advertise CKF_MESSAGE_DECRYPT": 8,
    "CKM_AES_GCM does not advertise CKF_MESSAGE_ENCRYPT": 8,
@@ -3941,9 +3909,6 @@
   },
   "testcases/security/test_kdf_output_cap.py": {
    "TLS12 over-length probe not implemented: RFC 5869 \u00a72.3 cap applies only to HKDF-Expand; no sound analogous probe exists for CKM_TLS12_KEY_AND_MAC_DERIVE without a calibration module. See module docstring.": 1
-  },
-  "testcases/security/test_padding_oracle.py": {
-   "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT": 1
   },
   "testcases/security/test_public_session_private_creation.py": {
    "Destructive test (use --p11-destructive to enable": 5
@@ -4003,9 +3968,6 @@
   "testcases/test_ecdh_extended.py": {
    "CKM_ECMQV_DERIVE not supported": 2,
    "CKM_XEDDSA not supported": 2
-  },
-  "testcases/test_encrypt.py": {
-   "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT": 1
   },
   "testcases/test_extended_mechanisms.py": {
    "CKM_KMAC_128: no code point known to pkcs11-check (pass --p11-vendor-mechanism KMAC_128=0x... for a vendor mechanism": 3,
@@ -4101,7 +4063,7 @@
    "No KAT vectors for this mechanism": 6
   },
   "testcases/test_mech_encrypt.py": {
-   "No KAT vectors for this mechanism": 9
+   "No KAT vectors for this mechanism": 10
   },
   "testcases/test_mech_flags.py": {
    "AES_CBC: CKF_DIGEST not advertised": 1,
@@ -5363,9 +5325,7 @@
    "RSA_AES_KEY_WRAP: CKF_SIGN_RECOVER not advertised": 1,
    "RSA_AES_KEY_WRAP: CKF_VERIFY not advertised": 1,
    "RSA_AES_KEY_WRAP: CKF_VERIFY_RECOVER not advertised": 1,
-   "RSA_PKCS: CKF_DECRYPT not advertised": 1,
    "RSA_PKCS: CKF_DIGEST not advertised": 1,
-   "RSA_PKCS: CKF_ENCRYPT not advertised": 1,
    "RSA_PKCS_KEY_PAIR_GEN: CKF_DECRYPT not advertised": 1,
    "RSA_PKCS_KEY_PAIR_GEN: CKF_DIGEST not advertised": 1,
    "RSA_PKCS_KEY_PAIR_GEN: CKF_ENCRYPT not advertised": 1,
@@ -6229,8 +6189,8 @@
    "RIPEMD160_HMAC: mechanism params are not required": 4,
    "RIPEMD160_RSA_PKCS: mechanism params are not required": 4,
    "RIPEMD160_RSA_PKCS: registry message permission test needs secret-key keygen": 4,
-   "RSA_PKCS: mechanism params are not required": 4,
-   "RSA_PKCS: registry message permission test needs secret-key keygen": 4,
+   "RSA_PKCS: mechanism params are not required": 8,
+   "RSA_PKCS: registry message permission test needs secret-key keygen": 8,
    "RSA_PKCS_OAEP: registry message permission test needs secret-key keygen": 4,
    "RSA_PKCS_PSS: registry message permission test needs secret-key keygen": 4,
    "RSA_X9_31: mechanism params are not required": 4,
@@ -6482,8 +6442,8 @@
    "RIPEMD160_RSA_PKCS: mechanism params are not required": 4,
    "RIPEMD160_RSA_PKCS: registry negative permission test needs secret-key keygen": 4,
    "RSA_AES_KEY_WRAP: registry negative permission test needs secret-key keygen": 11,
-   "RSA_PKCS: mechanism params are not required": 8,
-   "RSA_PKCS: registry negative permission test needs secret-key keygen": 11,
+   "RSA_PKCS: mechanism params are not required": 12,
+   "RSA_PKCS: registry negative permission test needs secret-key keygen": 15,
    "RSA_PKCS_OAEP: registry negative permission test needs secret-key keygen": 15,
    "RSA_PKCS_PSS: registry negative permission test needs secret-key keygen": 4,
    "RSA_X9_31: mechanism params are not required": 4,

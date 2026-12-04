@@ -48,6 +48,9 @@ table by @CKM_*@ name; no hand-typed numerics):
 * RSA-OAEP cipher effects route to the asymmetric backend entry
   points ('rsaOaepParamsFor'): the effect parameters carry the
   @oaep-params\/1@ encoding (hash, MGF1 hash, label).
+* Raw RSA PKCS#1 v1.5 cipher effects route to the asymmetric
+  backend entry points ('rsaPkcs1CipherFor'): the raw row takes
+  empty parameters (the digest rows never serve cipher).
 * ECDSA runs the recipe 'SigSpec' ('ecdsaSpecFor'): the mechanism
   binds the digest (@CKM_ECDSA@ is the raw row - the input is signed
   directly, no hashing), the parameters select the signature
@@ -145,6 +148,7 @@ module Haskoki.Engine.Driver
   , aeadSpecFor
   , authWrapLengthsOk
   , rsaPkcs1SpecFor
+  , rsaPkcs1CipherFor
   , rsaPssSpecFor
   , rsaOaepParamsFor
   , rsaX509SigFor
@@ -314,12 +318,14 @@ import Haskoki.Engine.Driver.Poly1305 (isPoly1305Mech, poly1305MacFor)
 import Haskoki.Engine.Driver.Rsa
   ( isRsaOaepMech
   , isRsaPkcs1Mech
+  , isRsaPkcsCipherMech
   , isRsaPssMech
   , isRsaX509Mech
   , isRsaX931Mech
   , recoverType1Pad
   , recoverType1Strip
   , rsaOaepParamsFor
+  , rsaPkcs1CipherFor
   , rsaPkcs1SpecFor
   , rsaPssSpecFor
   , rsaRecoverCipherFor
@@ -328,6 +334,7 @@ import Haskoki.Engine.Driver.Rsa
   , rsaX931SigFor
   , runOaep
   , runPkcs1
+  , runPkcs1Cipher
   , runX509
   )
 import Haskoki.Engine.Driver.SlhDsa
@@ -615,11 +622,14 @@ runEffect env resolve fx = case fx of
         runOaep env dir mech key params input
     | isRsaX509Mech mech -> withKey resolve mkey $ \key ->
         runX509 env dir mech key params input
+    | isRsaPkcsCipherMech mech -> withKey resolve mkey $ \key ->
+        runPkcs1Cipher env dir mech key params input
     | otherwise -> pure (unsupported fx)
   FxMessageCipher dir mech mkey params aad input
     | isGcmMech mech -> withKey resolve mkey $ \key ->
         runAeadMessage env dir mech key params aad input
-    | not (isCipherMech mech) && not (isRsaOaepMech mech) && not (isRsaX509Mech mech) ->
+    | not (isCipherMech mech) && not (isRsaOaepMech mech) && not (isRsaX509Mech mech)
+        && not (isRsaPkcsCipherMech mech) ->
         pure (unsupported fx)
     | not (BS.null aad) -> pure (GotCryptoError (CryptoUnsupported "driver"
         "non-AEAD backend takes no AAD"))
@@ -627,6 +637,8 @@ runEffect env resolve fx = case fx of
         runOaep env dir mech key params input
     | isRsaX509Mech mech -> withKey resolve mkey $ \key ->
         runX509 env dir mech key params input
+    | isRsaPkcsCipherMech mech -> withKey resolve mkey $ \key ->
+        runPkcs1Cipher env dir mech key params input
     | otherwise -> withKey resolve mkey $ \key ->
         runCipher env dir mech key params input
   FxMessageSign mech mkey params input

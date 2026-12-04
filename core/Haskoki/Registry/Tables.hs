@@ -277,9 +277,11 @@ rsaPkcs1Baselines name
 -- one descriptor per recipe row, codec from 'rsaPkcs1CodecFor',
 -- sign and verify routes citing synthetic A37 and real-KAT A39 (no
 -- A16: the backends offer one-shot sign only, no multipart sign
--- entry). The raw row additionally serves wrap/unwrap (block-type-2
--- cipher; the digest rows are signature-only). Key bounds are the
--- de-facto vendor range 512..4096 bits.
+-- entry). The raw row additionally serves single-part cipher
+-- (encrypt/decrypt plus the message pair, citing A37 and A39 with
+-- no A16: multipart refuses outright) and wrap/unwrap
+-- (block-type-2 cipher; the digest rows are signature-only). Key
+-- bounds are the de-facto vendor range 512..4096 bits.
 rsaPkcs1Descs :: [Descriptor]
 rsaPkcs1Descs =
   [ promotedDesc (rrName r) (rsaPkcs1Baselines (rrName r)) FamilyRsa
@@ -288,12 +290,20 @@ rsaPkcs1Descs =
         , mechRoute OpVerify (rrName r) ["A37", "A39"]
         , mechRoute OpMessageSign (rrName r) ["A37", "A39"]
         , mechRoute OpMessageVerify (rrName r) ["A37", "A39"]
-        ] ++ wrapRoutes (rrName r) ++ recoverRoutes (rrName r)
+        ] ++ cipherRoutes (rrName r) ++ wrapRoutes (rrName r) ++ recoverRoutes (rrName r)
       )
       KeyBits 512 4096
   | r <- rsaPkcs1Recipes
   ]
   where
+    cipherRoutes name
+      | name == "CKM_RSA_PKCS" =
+          [ mechRoute OpEncrypt "CKM_RSA_PKCS" ["A37", "A39"]
+          , mechRoute OpDecrypt "CKM_RSA_PKCS" ["A37", "A39"]
+          , mechRoute OpMessageEncrypt "CKM_RSA_PKCS" ["A37", "A39"]
+          , mechRoute OpMessageDecrypt "CKM_RSA_PKCS" ["A37", "A39"]
+          ]
+      | otherwise = []
     wrapRoutes name
       | name == "CKM_RSA_PKCS" =
           [ mechRoute OpWrap "CKM_RSA_PKCS" ["A20", "A37", "A39"]

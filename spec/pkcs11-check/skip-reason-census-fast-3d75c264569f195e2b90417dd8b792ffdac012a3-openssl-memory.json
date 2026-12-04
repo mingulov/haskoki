@@ -12,13 +12,13 @@
   "return_codes": "spec/return-codes.json"
  },
  "totals": {
-  "skipped": 5462,
+  "skipped": 5472,
   "mapped": 153,
-  "unmapped": 5309,
-  "n_targets": 93,
-  "n_reasons": 2874,
-  "n_clusters": 99,
-  "retained_xfailed": 645
+  "unmapped": 5319,
+  "n_targets": 88,
+  "n_reasons": 2869,
+  "n_clusters": 96,
+  "retained_xfailed": 631
  },
  "node_id_status": "per-skip node IDs unavailable: recording them needs a checker/lane change per Rule 5, so no checker run was performed; this map is keyed by (target, reason) only.",
  "map_rule": "A reason whose leading mechanism token names a findings-ledger mech row id maps to that id. Function-shaped reasons stay unmapped: the former function-token mapping (C_WrapKeyAuthenticated) converted to executed tests and its ledger rows are gone. Reasons whose token names no ledger row (served mechanisms and harness-shape skips, e.g. 'registered mechanism -- tested elsewhere') and reasons with no mechanism token go to the explicit 'unmapped' bucket; nothing is dropped.",
@@ -32,26 +32,10 @@
    "rule": "unmapped:no-mechanism-token"
   },
   {
-   "target": "testcases/ckr/test_ckr_decrypt.py",
-   "reason": "C_DecryptInit failed: CKR_MECHANISM_INVALID",
-   "count": 1,
-   "cluster": "C_DecryptInit failed: CKR_MECHANISM_INVALID",
-   "ledger": "unmapped",
-   "rule": "unmapped:no-mechanism-token"
-  },
-  {
    "target": "testcases/ckr/test_ckr_destructive.py",
    "reason": "Destructive test (use --p11-destructive to enable",
    "count": 7,
    "cluster": "Destructive test (use --p<N>-destructive to enable",
-   "ledger": "unmapped",
-   "rule": "unmapped:no-mechanism-token"
-  },
-  {
-   "target": "testcases/ckr/test_ckr_encrypt.py",
-   "reason": "C_EncryptInit failed: CKR_MECHANISM_INVALID",
-   "count": 1,
-   "cluster": "C_EncryptInit failed: CKR_MECHANISM_INVALID",
    "ledger": "unmapped",
    "rule": "unmapped:no-mechanism-token"
   },
@@ -128,14 +112,6 @@
    "rule": "unmapped:no-mechanism-token"
   },
   {
-   "target": "testcases/security/test_cve_regression.py",
-   "reason": "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT",
-   "count": 1,
-   "cluster": "Mechanism <MECH> lacks required capability CKF_ENCRYPT",
-   "ledger": "unmapped",
-   "rule": "unmapped:no-mechanism-token"
-  },
-  {
    "target": "testcases/security/test_ffi_length_boundary.py",
    "reason": "CKM_AES_GCM does not advertise CKF_MESSAGE_DECRYPT",
    "count": 8,
@@ -182,14 +158,6 @@
    "cluster": "TLS<N> over-length probe not implemented: RFC <N> \u00a7<N>.<N> cap applies only to HKDF-Expand; no sound analogous",
    "ledger": "unmapped",
    "rule": "unmapped:token-without-ledger-row"
-  },
-  {
-   "target": "testcases/security/test_padding_oracle.py",
-   "reason": "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT",
-   "count": 1,
-   "cluster": "Mechanism <MECH> lacks required capability CKF_ENCRYPT",
-   "ledger": "unmapped",
-   "rule": "unmapped:no-mechanism-token"
   },
   {
    "target": "testcases/security/test_public_session_private_creation.py",
@@ -406,14 +374,6 @@
    "cluster": "<MECH> not supported",
    "ledger": "mech:CKM_XEDDSA",
    "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_encrypt.py",
-   "reason": "Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT",
-   "count": 1,
-   "cluster": "Mechanism <MECH> lacks required capability CKF_ENCRYPT",
-   "ledger": "unmapped",
-   "rule": "unmapped:no-mechanism-token"
   },
   {
    "target": "testcases/test_extended_mechanisms.py",
@@ -1002,7 +962,7 @@
   {
    "target": "testcases/test_mech_encrypt.py",
    "reason": "No KAT vectors for this mechanism",
-   "count": 9,
+   "count": 10,
    "cluster": "No KAT vectors for this mechanism",
    "ledger": "unmapped",
    "rule": "unmapped:no-mechanism-token"
@@ -11081,25 +11041,9 @@
   },
   {
    "target": "testcases/test_mech_flags.py",
-   "reason": "RSA_PKCS: CKF_DECRYPT not advertised",
-   "count": 1,
-   "cluster": "<MECH>: CKF_DECRYPT not advertised",
-   "ledger": "unmapped",
-   "rule": "unmapped:token-without-ledger-row"
-  },
-  {
-   "target": "testcases/test_mech_flags.py",
    "reason": "RSA_PKCS: CKF_DIGEST not advertised",
    "count": 1,
    "cluster": "<MECH>: CKF_DIGEST not advertised",
-   "ledger": "unmapped",
-   "rule": "unmapped:token-without-ledger-row"
-  },
-  {
-   "target": "testcases/test_mech_flags.py",
-   "reason": "RSA_PKCS: CKF_ENCRYPT not advertised",
-   "count": 1,
-   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
    "ledger": "unmapped",
    "rule": "unmapped:token-without-ledger-row"
   },
@@ -17978,7 +17922,7 @@
   {
    "target": "testcases/test_mech_message.py",
    "reason": "RSA_PKCS: mechanism params are not required",
-   "count": 4,
+   "count": 8,
    "cluster": "<MECH>: mechanism params are not required",
    "ledger": "unmapped",
    "rule": "unmapped:token-without-ledger-row"
@@ -17986,7 +17930,7 @@
   {
    "target": "testcases/test_mech_message.py",
    "reason": "RSA_PKCS: registry message permission test needs secret-key keygen",
-   "count": 4,
+   "count": 8,
    "cluster": "<MECH>: registry message permission test needs secret-key keygen",
    "ledger": "unmapped",
    "rule": "unmapped:token-without-ledger-row"
@@ -19970,7 +19914,7 @@
   {
    "target": "testcases/test_mech_negative.py",
    "reason": "RSA_PKCS: mechanism params are not required",
-   "count": 8,
+   "count": 12,
    "cluster": "<MECH>: mechanism params are not required",
    "ledger": "unmapped",
    "rule": "unmapped:token-without-ledger-row"
@@ -19978,7 +19922,7 @@
   {
    "target": "testcases/test_mech_negative.py",
    "reason": "RSA_PKCS: registry negative permission test needs secret-key keygen",
-   "count": 11,
+   "count": 15,
    "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
    "ledger": "unmapped",
    "rule": "unmapped:token-without-ledger-row"
@@ -24380,7 +24324,7 @@
   "mode": "by-reference",
   "source": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
   "field": "xfailed_ids",
-  "count": 645
+  "count": 631
  },
  "recount": {
   "signal": 7,
@@ -24418,7 +24362,7 @@
     "CKR_KEY_FUNCTION_NOT_PERMITTED": 1,
     "CKR_KEY_SIZE_RANGE": 7,
     "CKR_KEY_TYPE_INCONSISTENT": 2,
-    "CKR_MECHANISM_INVALID": 11,
+    "CKR_MECHANISM_INVALID": 12,
     "CKR_MECHANISM_PARAM_INVALID": 13,
     "CKR_OK": 1,
     "CKR_TEMPLATE_INCOMPLETE": 1,

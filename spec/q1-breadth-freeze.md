@@ -27,22 +27,22 @@ baseline's `checker_pin`.
 
 Quoted totals (equal to the baseline `summary` section, checked by gate):
 
-- total=12233: `summary.total` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- passed=6102: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- failed=24: `summary.failed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- total=12253: `summary.total` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- passed=6125: `summary.passed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- failed=25: `summary.failed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - crashed=0: `summary.crashed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 - timeout=0: `summary.timeout` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- xfailed=645: `summary.xfailed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
-- skipped=5462: `summary.skipped` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- xfailed=631: `summary.xfailed` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
+- skipped=5472: `summary.skipped` from `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json` at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`
 
 ## Conversion accounting
 
 Conversions at `3d75c26` are credited as the measured skip/xfail
-delta against this freeze: 5462 skipped / 645 xfailed today. A
+delta against this freeze: 5472 skipped / 631 xfailed today. A
 conversion banks when a later run at the same checker pin shows the
 delta and the frozen baseline is re-frozen after review. Same-pin
 before/after evidence is required; a pin move re-baselines the
-freeze instead of crediting conversions. The 5462 skipped / 645
+freeze instead of crediting conversions. The 5472 skipped / 631
 xfailed tallies are the Quoted totals `summary.skipped` and
 `summary.xfailed` from the same baseline artifact at the same
 envelope SHA.
@@ -247,6 +247,78 @@ them apart.
   producing lane results
   sha256:`65a3defedb242c0369b42143fd61d1d702b6283412b358db558ef6c2b59ff115`
   (12233 tests; checker exit 1, the findings-expected code)
+
+### 2026-12-04 rsa-pkcs-cipher
+
+- before: total=12233, passed=6102, failed=24, xfailed=645,
+  skipped=5462 (`summary.*` from
+  `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at envelope SHA `3d75c264569f195e2b90417dd8b792ffdac012a3`)
+- after: total=12253, passed=6125, failed=25, xfailed=631,
+  skipped=5472 (same binding)
+- converted skips, 7 (per-id skip records do not exist in any
+  artifact, so targets with reasons and counts key the rows;
+  collection grows by 20 with the newly advertised
+  CKF_ENCRYPT|DECRYPT flags, so converted reasons key the credit,
+  not the skipped total, which rises by 10 on 17 newly collected
+  honest skips):
+  - `testcases/security/test_cve_regression.py`:
+    `Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT`,
+    count 1
+  - `testcases/security/test_padding_oracle.py`:
+    `Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT`,
+    count 1
+  - `testcases/test_encrypt.py`:
+    `Mechanism RSA_PKCS lacks required capability CKF_ENCRYPT`,
+    count 1
+  - `testcases/test_mech_flags.py`:
+    `RSA_PKCS: CKF_ENCRYPT not advertised`, count 1
+  - `testcases/test_mech_flags.py`:
+    `RSA_PKCS: CKF_DECRYPT not advertised`, count 1
+  - `testcases/ckr/test_ckr_encrypt.py`:
+    `C_EncryptInit failed: CKR_MECHANISM_INVALID`, count 1
+  - `testcases/ckr/test_ckr_decrypt.py`:
+    `C_DecryptInit failed: CKR_MECHANISM_INVALID`, count 1
+- converted xfails, 13 (all land as passes):
+  - `testcases/ckr/test_ckr_decrypt.py::TestDecryptInitErrors::test_key_type_inconsistent`
+  - `testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_all_ff`
+  - `testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_all_zeros`
+  - `testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_extended`
+  - `testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_random_ciphertext`
+  - `testcases/security/test_error_path_rsa.py::TestRsaPkcsDecryptErrorPaths::test_rsa_pkcs_decrypt_truncated`
+  - `testcases/security/test_operation_state_uaf.py::TestDecryptRsaOperationStateUAF::test_rsa_decrypt_after_destroy_does_not_crash`
+  - `testcases/security/test_padding_oracle.py::TestRSAPaddingOracle::test_pkcs1v15_bleichenbacher_structured_oracle`
+  - `testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_decrypt_bts_preserves_grant`
+  - `testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_decrypt_failure_terminates_grant`
+  - `testcases/test_always_authenticate.py::TestContextAuthTransitions::test_context_terminal_decrypt_consumes_grant`
+  - `testcases/test_key_usage_policy.py::TestRSAKeyUsagePolicy::test_sign_only_rsa_cannot_encrypt`
+  - `testcases/test_mech_flags.py::TestMechFlags::test_expected_flags_present[RSA_PKCS]`
+- landing: all 7 skips and all 13 xfails as passes (passed
+  6102 -> 6125; the remaining 3 passes are newly collected
+  tests). The prior 24 failed ids are retained identically.
+- new known failure, 1 (no zero-fail landing available: serving
+  encrypt exposes it, and the frozen P-04 row mandates serving
+  encrypt; Tier-1 review routes it):
+  - `testcases/test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key`
+    (xfail -> failed): root-caused to the reviewed keygen
+    default-true usage semantics
+    (`core/Haskoki/Operation/KeyManagement/Template.hs`
+    `defaultUsage`: absent operation flags default TRUE on the
+    generation path), which the checker test's absent-means-false
+    expectation contradicts. Mechanism-independent (CKM_RSA_X_509
+    accepts identically on the long-served path) and pre-existing
+    (previously masked as an xfail by the missing encrypt route);
+    the usage gate itself is sound (explicit CKA_ENCRYPT=FALSE
+    refuses CKR_KEY_FUNCTION_NOT_PERMITTED, and the sibling
+    `test_sign_only_rsa_cannot_encrypt` flips xfail -> pass).
+- evidence-before: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at `b1689c0a` (the HashSLH-DSA re-freeze commit)
+- evidence-after: `spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json`
+  at the re-freeze commit carrying this entry (`feat(phase3):
+  P-04 RSA_PKCS single-part cipher` on `feat/070-phase3`);
+  producing lane results
+  sha256:`83cc3289ee4c6375717d7124d43b815908df3777c5311e8c8794ac1fb165355a`
+  (12253 tests; checker exit 1, the findings-expected code)
 
 ## First conversion target
 

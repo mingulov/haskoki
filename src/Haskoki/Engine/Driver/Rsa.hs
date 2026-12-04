@@ -4,6 +4,8 @@
 module Haskoki.Engine.Driver.Rsa
   ( rsaPkcs1SpecFor
   , isRsaPkcs1Mech
+  , rsaPkcs1CipherFor
+  , isRsaPkcsCipherMech
   , rsaPssSpecFor
   , isRsaPssMech
   , rsaOaepParamsFor
@@ -18,6 +20,7 @@ module Haskoki.Engine.Driver.Rsa
   , isRsaX931Mech
   , runOaep
   , runPkcs1
+  , runPkcs1Cipher
   , runX509
   ) where
 import qualified Data.ByteString as BS
@@ -75,6 +78,25 @@ rsaPkcs1SpecFor mech params = do
 -- 'CryptoFailed', never 'CryptoUnsupported').
 isRsaPkcs1Mech :: MechanismId -> Bool
 isRsaPkcs1Mech mech = isJust (rsaPkcs1RecipeFor mech)
+
+-- | RSA v1.5 cipher dispatch: the raw row with empty parameters to
+-- its cipher backend params (pinned against
+-- 'Haskoki.Recipe.RsaPkcs1' by RecipeRsaSpec, so the table and the
+-- recipe can never drift silently). 'Nothing' means uncovered (a
+-- digest row or a non-v1.5 mechanism) or malformed parameters.
+rsaPkcs1CipherFor :: MechanismId -> ByteString -> Maybe RsaCipherParams
+rsaPkcs1CipherFor mech params
+  | mech == MechanismId ckm_RSA_PKCS
+  , Just r <- rsaPkcs1RecipeFor mech
+  , rsaPkcs1ParamsValid r params = Just RsaPkcs1
+  | otherwise = Nothing
+
+-- | The raw RSA v1.5 row: the only v1.5 mechanism that serves
+-- cipher (the digest rows are signature-only). Drives the cipher
+-- arms: a covered row with malformed parameters is a
+-- 'CryptoFailed' parameter refusal, never 'CryptoUnsupported'.
+isRsaPkcsCipherMech :: MechanismId -> Bool
+isRsaPkcsCipherMech mech = mech == MechanismId ckm_RSA_PKCS
 
 -- | RSA-PSS dispatch: covered (mechanism, params) pairs to
 -- backend specs (pinned against
@@ -232,6 +254,21 @@ runPkcs1 env dir _mech key params input
   | otherwise = case dir of
       DirEncrypt -> toBytes <$> pkeyEncrypt env RsaPkcs1 key input
       DirDecrypt -> toBytes <$> pkeyDecrypt env RsaPkcs1 key input
+
+-- | RSA v1.5 cipher effects (single-part encrypt/decrypt): the
+-- covered (mechanism, params) pair straight to the asymmetric
+-- backend entry points (encrypt takes the public half, decrypt
+-- the private half; both travel as DER key material). The
+-- wrap/unwrap entry is 'runPkcs1' (separate refusal text, same
+-- backend params).
+runPkcs1Cipher :: CryptoBackend b => BackendEnv b -> CipherDir -> MechanismId -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
+runPkcs1Cipher env dir mech key params input =
+  case rsaPkcs1CipherFor mech params of
+    Nothing -> pure (GotCryptoError (CryptoFailed
+      "driver: v1.5 cipher takes no mechanism parameters"))
+    Just cparams -> case dir of
+      DirEncrypt -> toBytes <$> pkeyEncrypt env cparams key input
+      DirDecrypt -> toBytes <$> pkeyDecrypt env cparams key input
 
 -- | RSA-X.509 cipher effects: empty parameters straight to the
 -- asymmetric backend entry points (encrypt takes the public
