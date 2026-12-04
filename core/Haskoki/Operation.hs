@@ -87,7 +87,7 @@ import Haskoki.Model (Model, ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Operation.Effect
-import Haskoki.Operation.KeyManagement (keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsMech)
+import Haskoki.Operation.KeyManagement (keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsKeyRoleOk, rsaPkcsMech)
 import Haskoki.Operation.State
 import Haskoki.Output
   ( OutputPlan (..)
@@ -565,10 +565,21 @@ grantAdmitsPending st =
 -- refusal). The class check ('keyClassCompatible') rides with it:
 -- on a reviewed row the class must fit the operation (a
 -- secret-class object for an asymmetric mechanism, or the
--- reverse, is incoherent). The allowed-mechanism check
+-- reverse, is incoherent). The P-04 key-role check
+-- ('rsaPkcsKeyRoleOk') rides with the class check: RSA PKCS
+-- encryption takes a public key and decryption a private key, so
+-- a role-swapped init refuses @KEY_TYPE_INCONSISTENT@ even when
+-- the usage flags would permit it. The allowed-mechanism check
 -- ('mechAllowed') sits between them: a key that names its
 -- mechanisms refuses unlisted ones with
 -- @KEY_FUNCTION_NOT_PERMITTED@.
+-- | Why the P-04 key-role check refused: encryption takes the
+-- public half, decryption the private half. Total: the role
+-- check only fails on encrypt/decrypt.
+rsaPkcsRoleWhy :: Operation -> String
+rsaPkcsRoleWhy OpEncrypt = "RSA PKCS encryption takes a public key"
+rsaPkcsRoleWhy _ = "RSA PKCS decryption takes a private key"
+
 checkKeyBinding
   :: OpEnv -> SessionState -> InitArgs -> Either StepDeny (Maybe ObjectId, OpAuth)
 checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
@@ -587,6 +598,9 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (keyClassCompatible (iaMech args) (iaOp args) ost) ->
           Left (mkDeny CKR_KEY_TYPE_INCONSISTENT
             "key class does not fit this mechanism")
+      | not (rsaPkcsKeyRoleOk (iaMech args) (iaOp args) ost) ->
+          Left (mkDeny CKR_KEY_TYPE_INCONSISTENT
+            (rsaPkcsRoleWhy (iaOp args)))
       | not (mechAllowed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
             "mechanism is not in the key's allowed list")

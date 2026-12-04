@@ -3,21 +3,6 @@
  "scope": "WP12 case ledger: checker findings, frozen exclusions, C hard refusals, planner-unsupported functions, planned/unsupported/n-a mechanism rows, old TODO categories",
  "rows": [
   {
-   "id": "finding:test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key",
-   "kind": "finding",
-   "dimension": "checker",
-   "source": "examples/release/compare-classify/frozen-shared.txt (P-04 rsa-pkcs-cipher re-freeze)",
-   "input": "test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key",
-   "expected": "C_EncryptInit refused on a sign-only RSA private key (checker assumes an absent CKA_ENCRYPT means false).",
-   "observed": "CKR_OK in the direct and proxy lanes: the checker generates with CKA_SIGN only and Haskoki defaults absent operation flags TRUE on the generation path (reviewed SoftHSM/NSS-compatible semantics, core/Haskoki/Operation/KeyManagement/Template.hs defaultUsage). Mechanism-independent (CKM_RSA_X_509 accepts identically) and pre-existing (previously masked as an xfail by the missing CKM_RSA_PKCS encrypt route); the usage gate itself is sound (explicit CKA_ENCRYPT=FALSE refuses CKR_KEY_FUNCTION_NOT_PERMITTED).",
-   "owner": "checker",
-   "decision": "checker-fix",
-   "target": "checker relies on absent-means-false usage defaults for generated key pairs; Haskoki defaults absent operation flags TRUE (reviewed semantics matching SoftHSM/NSS and the oracle minimal-template legs); stays in the frozen shared set while the pin is unchanged",
-   "test": "tests/c/consumer_rsa_pkcs_cipher.c::explicit CKA_ENCRYPT=FALSE refusal leg",
-   "receipt": "examples/release/compare-classify/frozen-shared.txt",
-   "checker_pin": "pkcs11-check 0.3.2 (demo image); framework v0.3.2 (CI lanes)"
-  },
-  {
    "id": "finding:test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]",
    "kind": "finding",
    "dimension": "checker",

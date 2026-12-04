@@ -112,6 +112,7 @@ import Haskoki.Operation.Cipher
   , planCipherFinal
   , planCipherOneShot
   , planCipherUpdate
+  , retryCipherFinal
   )
 import Haskoki.Operation.Codec
   ( cipherShapeFor
@@ -270,7 +271,7 @@ planCall rules model req = case reqFunction req of
     planCipherUpdate ops st SlotEncrypt (reqInput req) (updateIntent req)
   F_EncryptFinal -> withSession $ planRetryable req SlotEncrypt
     (\ops st -> planCipherFinal ops st SlotEncrypt "")
-    (retryFor SlotEncrypt)
+    (retryCipherFinal SlotEncrypt)
   F_DecryptInit -> withSession $ planInitCompat rules model req InitDecrypt
   F_Decrypt -> withSession $ planRetryable req SlotDecrypt
     (\ops st -> planCipherOneShot ops st SlotDecrypt "" (reqInput req))
@@ -279,7 +280,7 @@ planCall rules model req = case reqFunction req of
     planCipherUpdate ops st SlotDecrypt (reqInput req) (updateIntent req)
   F_DecryptFinal -> withSession $ planRetryable req SlotDecrypt
     (\ops st -> planCipherFinal ops st SlotDecrypt "")
-    (retryFor SlotDecrypt)
+    (retryCipherFinal SlotDecrypt)
   F_MessageEncryptInit -> withSession $ planMessageInit rules model req MsgEncrypt
   F_MessageDecryptInit -> withSession $ planMessageInit rules model req MsgDecrypt
   F_MessageSignInit -> withSession $ planMessageInit rules model req MsgSign

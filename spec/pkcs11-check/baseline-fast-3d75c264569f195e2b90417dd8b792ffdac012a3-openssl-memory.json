@@ -6,15 +6,14 @@
  "mode": "direct",
  "summary": {
   "total": 12253,
-  "passed": 6125,
-  "failed": 25,
+  "passed": 6126,
+  "failed": 24,
   "crashed": 0,
   "timeout": 0,
   "xfailed": 631,
   "skipped": 5472
  },
  "failed_ids": [
-  "testcases/test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key",
   "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]",
   "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC]",
   "testcases/test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_384_HMAC]",

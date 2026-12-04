@@ -58,6 +58,7 @@ module Haskoki.Operation.KeyManagement
   , policyFromObject
   , keyTypeCompatible
   , keyClassCompatible
+  , rsaPkcsKeyRoleOk
   , mechAllowed
     -- * Class and key-type codes (spec\/vendor\/pkcs11.h)
   , ckoData

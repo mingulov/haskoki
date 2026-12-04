@@ -27,6 +27,7 @@ module Haskoki.Operation.KeyManagement.Template
   , policyFromObject
   , keyTypeCompatible
   , keyClassCompatible
+  , rsaPkcsKeyRoleOk
   , mechAllowed
   , rejectOf
   , internal
@@ -591,6 +592,28 @@ keyClassCompatible mech op ost = case matrixKeyTypes mech op of
       | c == ckoPublicKey || c == ckoPrivateKey -> isAsymmetricKeyType k
       | otherwise -> True
     _ -> True
+
+-- | Key-role compatibility for the raw PKCS#1 v1.5 cipher route
+-- only: RSA PKCS encryption takes a public key and decryption
+-- takes a private key (PKCS#11 assigns the operation to the key
+-- half), so a role-swapped init is incoherent even when the usage
+-- flags would permit it (the sign-key case: a private key with a
+-- generation-time default-true @CKA_ENCRYPT@). 'False' only on
+-- the (@CKM_RSA_PKCS@, encrypt\/decrypt) route when a present
+-- class and a present asymmetric key type contradict the role;
+-- every other mechanism (including the dual-function X.509 row),
+-- every other operation (sign\/verify\/wrap\/unwrap keep their
+-- own checks), and class- or type-less objects (the
+-- 'keyClassCompatible' legacy seam) pass.
+rsaPkcsKeyRoleOk :: MechanismId -> Operation -> ObjectState -> Bool
+rsaPkcsKeyRoleOk mech op ost
+  | mech /= rsaPkcsMech = True
+  | otherwise = case (op, Map.lookup AttrClass (osAttrs ost), Map.lookup AttrKeyType (osAttrs ost)) of
+      (OpEncrypt, Just (ValULong c), Just (ValULong k))
+        | isAsymmetricKeyType k -> c == ckoPublicKey
+      (OpDecrypt, Just (ValULong c), Just (ValULong k))
+        | isAsymmetricKeyType k -> c == ckoPrivateKey
+      _ -> True
 
 -- | Allowed-mechanism compatibility for a @(mechanism, key)@: keys
 -- without @CKA_ALLOWED_MECHANISMS@ serve every mechanism; keys

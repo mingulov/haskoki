@@ -34,18 +34,22 @@
   advertised. One-shots round-trip through the native
   block-type-2 padding (k-11 bound, `ENCRYPTED_DATA_INVALID` on
   padding failure) while multipart updates, finals, message
-  begins and dual admission refuse `CKR_MECHANISM_INVALID`.
-  Independent CLI interop vector plus malformed-padding vectors
-  at op level (`tests/engine/OperationSmokeSpec.hs`
+  begins and dual admission refuse `CKR_MECHANISM_INVALID`
+  (finals refuse even against staged one-shot output, which the
+  original one-shot retry still drains). Init enforces the
+  public/private key roles (`CKR_KEY_TYPE_INCONSISTENT` on a
+  role-swapped init). Independent CLI interop vectors plus
+  malformed-padding vectors reaching the padding-length and
+  separator checks at op level
+  (`tests/engine/OperationSmokeSpec.hs`
   `casePkcsCipherOpenssl`/`casePkcsCipherSynthetic`); planner,
   recipe, driver and C-surface pins (`OperationSpec`,
   `MessageSpec`, `RecipeRsaSpec`, `RoutingE2ESpec`,
   `consumer_rsa_pkcs_cipher`). The Q1 breadth freeze re-freezes
-  with 20 fast-lane conversions banked (7 skips + 13 xfails;
-  `spec/q1-breadth-freeze.md`), plus one newly exposed known
-  failure (`test_encrypt_with_sign_key`, root-caused to the
-  reviewed keygen default-true usage semantics and routed to
-  Tier-1 review).
+  with 21 fast-lane conversions banked (7 skips + 14 xfails;
+  `spec/q1-breadth-freeze.md`), including the briefly exposed
+  `test_encrypt_with_sign_key`, converted by the fix-round
+  key-role validation.
 
 ## [0.6.5.0] - 2026-11-28
 

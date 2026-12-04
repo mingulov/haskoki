@@ -20,6 +20,7 @@ module Haskoki.Operation.Cipher
   ( planCipherUpdate
   , planCipherOneShot
   , planCipherFinal
+  , retryCipherFinal
   , finishCipher
   , finishCipherUpdate
   , cipherUpdateSplit
@@ -78,6 +79,7 @@ import Haskoki.Operation
   , commonParams
   , mkActiveCipher
   , setBuffered
+  , retryStaged
   , validateOperationIn
   )
 import Haskoki.Outcome (ResourceRelease)
@@ -443,6 +445,20 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
               ["cipher final planned over "
                 ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
           )
+
+-- | A cipher-final-pinned staged retry ('planRetryable'):
+-- single-part-only rows (raw PKCS#1 v1.5) refuse a final recall
+-- with 'CKR_MECHANISM_INVALID' (the update/final code) WITHOUT
+-- consuming the legitimately staged one-shot output (the proper
+-- one-shot retry still drains it); every other slot retries
+-- through 'retryStaged' exactly as before. (The generic pre-hash
+-- 'retrySignFinal' precedent.)
+retryCipherFinal :: SlotKind -> SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
+retryCipherFinal kind ops intent = case withCipherSlot ops kind of
+  Right (_, sc, _) | isRsaPkcsCipherMech (commonMech sc) ->
+    (ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
+      "single-part cipher mechanism takes no multipart final"))
+  _ -> retryStaged ops kind intent
 
 -- | Drop a decrypt final's link to its combined peer (digest or
 -- verify) WITHOUT feeding the peer. PKCS #11 v3.0 section 5.17.2

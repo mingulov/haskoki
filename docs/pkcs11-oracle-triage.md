@@ -49,7 +49,7 @@ its own selection over fetched data — compare counters within each mode.
 
 ## Current demo findings
 
-The frozen full profile has 25 findings shared by direct and proxy modes (0.3.1 re-freeze with the DES-parity provider fix: 44 carried from the 0.3.0 set plus 51 new parity ids, minus all 71 parity ids fixed — provider fix verified by re-run; the 0.3.0 history — 4 ECDSA subgroup-width ids fixed in 0.6.0.0, rows retired; the 21 v0.5 ids all passing at 0.3.0 — stays retired; P-04 rsa-pkcs-cipher re-freeze: serving CKM_RSA_PKCS encrypt exposes test_encrypt_with_sign_key, a checker-side absent-means-false usage-default assumption vs the reviewed generation-time default-true semantics, ledgered as checker-fix):
+The frozen full profile has 24 findings shared by direct and proxy modes (0.3.1 re-freeze with the DES-parity provider fix: 44 carried from the 0.3.0 set plus 51 new parity ids, minus all 71 parity ids fixed — provider fix verified by re-run; the 0.3.0 history — 4 ECDSA subgroup-width ids fixed in 0.6.0.0, rows retired; the 21 v0.5 ids all passing at 0.3.0 — stays retired):
 
 | Family | Count | Interpretation |
 | --- | ---: | --- |
@@ -59,7 +59,6 @@ The frozen full profile has 25 findings shared by direct and proxy modes (0.3.1 
 | Sealed-component reads | 8 | Provider gap, probably DER-family: unsealed import reads report impossible lengths (size/bytes mismatch) |
 | ECDSA subgroup width | 0 (was 4, retired) | Provider fixed in 0.6.0.0: the checker was right (SEC 2 orders are 161/225-bit, nLen is order width); sign halves are order bytes now (42/58), scalars order-bounded |
 | BLAKE2 generic-secret KAT | 4 | Provider-side, import path: 85 sibling BLAKE2 tests pass, so the primitive is sound; only generic-secret-keyed message KATs mismatch |
-| Keygen usage defaults | 1 | Checker-side assumption: the checker generates a sign-only pair (absent CKA_ENCRYPT) and expects encrypt refused; Haskoki defaults absent operation flags TRUE on the generation path (reviewed SoftHSM/NSS-compatible semantics); explicit FALSE refuses |
 
 The AES-GCM and AES-GMAC message flags were withdrawn because those routes
 have no normative message-parameter shape. HOTP also advertises no message

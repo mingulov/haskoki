@@ -92,6 +92,7 @@ import Haskoki.Operation.Cipher
   , planCipherFinal
   , planCipherOneShot
   , planCipherUpdate
+  , retryCipherFinal
   , validateCipherIn
   )
 import Haskoki.Operation.Dual
@@ -108,6 +109,7 @@ import Haskoki.Operation.Digest
   , planDigestOneShot
   , planDigestUpdate
   )
+import Haskoki.Operation.KeyManagement (ckkRsa, ckoPrivateKey, ckoPublicKey)
 import Haskoki.Operation.Message
   ( MsgBegin (..)
   , MsgNext (..)
@@ -243,6 +245,8 @@ spec = testGroup "operation lifecycles"
   , testCase "preflight bounds message parts; outer survives" casePreflightMessageNext
   , testCase "preflight rejects oversized dual update" casePreflightDualUpdate
   , testCase "rsa-pkcs cipher: one-shot plans, multipart refuses" caseRsaPkcsCipher
+  , testCase "rsa-pkcs cipher: final retry refuses, staged output survives" caseRsaPkcsCipherFinalRetry
+  , testCase "rsa-pkcs cipher: init enforces the public/private key roles" caseRsaPkcsCipherKeyRoles
   ]
 
 -- ---------------------------------------------------------------------------
@@ -2873,3 +2877,146 @@ caseRsaPkcsCipher = do
   let (_, iDual) = initDualOperation pkcsEnv emptySessionOps testSession
         digestArgs pkcsEncArgs
   assertEqual "pkcs dual init code" CKR_MECHANISM_INVALID (ioCode iDual)
+
+-- | A final recall against staged one-shot output on the raw v1.5
+-- row refuses the single-part shape code WITHOUT consuming the
+-- staged bytes: a size query stages through 'IntentNull' and a
+-- short buffer through a small 'IntentBuffer', and in both cases
+-- the proper one-shot retry still drains the output (the generic
+-- pre-hash 'retrySignFinal' precedent). Non-P-04 rows keep the
+-- classic recall: a staged AES final drains through the final
+-- retry.
+caseRsaPkcsCipherFinalRetry :: IO ()
+caseRsaPkcsCipherFinalRetry = do
+  -- Encrypt side after a one-shot size query: the final refuses,
+  -- the slot and its staged bytes survive, and the original
+  -- one-shot retry drains them.
+  let (opsE, _) = initOperation pkcsEnv emptySessionOps testSession pkcsEncArgs
+      (ops1, _, o1) = planCipherOneShot opsE testSession SlotEncrypt
+        "cipher" "hello-v15"
+  assertEqual "pkcs one-shot plans" CKR_OK (soCode o1)
+  let ct = BS.replicate 256 0xAB
+      (ops2, fin) = finishCipher F_Encrypt ops1 SlotEncrypt "cipher"
+        (GotBytes ct) IntentNull
+  assertEqual "size query stages" CKR_BUFFER_TOO_SMALL (soCode fin)
+  let (ops3, retry) = retryCipherFinal SlotEncrypt ops2 (IntentBuffer 512)
+  assertEqual "staged final code" CKR_MECHANISM_INVALID (soCode retry)
+  assertEqual "staged final keeps the slot" [SlotEncrypt] (activeSlots ops3)
+  let (ops4, drain) = retryStaged ops3 SlotEncrypt (IntentBuffer 512)
+  assertEqual "one-shot retry still drains" CKR_OK (soCode drain)
+  assertEqual "drained bytes" (Just ct) (stagedBytes drain)
+  assertEqual "drain frees" [] (activeSlots ops4)
+  -- Decrypt side after a short buffer: the same refusal, the same
+  -- survival, the same one-shot drain.
+  let (opsD, _) = initOperation pkcsEnv emptySessionOps testSession pkcsDecArgs
+      (ops5, _, o5) = planCipherOneShot opsD testSession SlotDecrypt
+        "cipher" ct
+  assertEqual "pkcs decrypt one-shot plans" CKR_OK (soCode o5)
+  let pt = "hello-v15"
+      (ops6, finD) = finishCipher F_Decrypt ops5 SlotDecrypt "cipher"
+        (GotBytes pt) (IntentBuffer 2)
+  assertEqual "short buffer stages" CKR_BUFFER_TOO_SMALL (soCode finD)
+  let (ops7, retryD) = retryCipherFinal SlotDecrypt ops6 (IntentBuffer 512)
+  assertEqual "staged decrypt final code" CKR_MECHANISM_INVALID (soCode retryD)
+  assertEqual "staged decrypt final keeps the slot" [SlotDecrypt] (activeSlots ops7)
+  let (ops8, drainD) = retryStaged ops7 SlotDecrypt (IntentBuffer 512)
+  assertEqual "decrypt one-shot retry still drains" CKR_OK (soCode drainD)
+  assertEqual "decrypt drained bytes" (Just pt) (stagedBytes drainD)
+  assertEqual "decrypt drain frees" [] (activeSlots ops8)
+  -- Non-P-04 rows keep the classic recall: a staged AES final
+  -- drains through the final retry.
+  let (opsA, _) = initOperation testEnv emptySessionOps testSession encryptArgs
+      (opsB, _, _) = planCipherOneShot opsA testSession SlotEncrypt
+        "cipher" "0123456789abcdef"
+      (opsC, _) = finishCipher F_Encrypt opsB SlotEncrypt "cipher"
+        (GotBytes (BS.replicate 32 0xCD)) (IntentBuffer 2)
+      (opsF, drainA) = retryCipherFinal SlotEncrypt opsC (IntentBuffer 128)
+  assertEqual "aes staged final drains" CKR_OK (soCode drainA)
+  assertEqual "aes drain frees" [] (activeSlots opsF)
+
+-- | A typed RSA pair for the P-04 key-role check: the public half
+-- (handle 21) and the private half (handle 22) both carry class,
+-- key type and usage flags, so the object policy - not the
+-- caller-derived 'KeyPolicy' - decides. Both halves carry the
+-- generation-time default-true encrypt flag the oracle omits
+-- (isolating the role check from the usage gate); both stay
+-- session-visible so the logged-out fixture session sees them
+-- (visibility is orthogonal to the role check).
+pkcsRoleModel :: Model
+pkcsRoleModel =
+  let mkOst oid attrs = ObjectState
+        { osId = oid
+        , osRevision = Revision 1
+        , osGeneration = Generation 1
+        , osAttrs = Map.fromList attrs
+        , osOwner = Nothing
+        , osSlot = testSlot
+        }
+      pubOst = mkOst (ObjectId 31)
+        [ (AttrClass, ValULong ckoPublicKey)
+        , (AttrKeyType, ValULong ckkRsa)
+        , (AttrPrivate, ValBool False)
+        , (AttrEncrypt, ValBool True)
+        , (AttrDecrypt, ValBool True)
+        , (AttrVerify, ValBool True)
+        ]
+      privOst = mkOst (ObjectId 32)
+        [ (AttrClass, ValULong ckoPrivateKey)
+        , (AttrKeyType, ValULong ckkRsa)
+        , (AttrPrivate, ValBool False)
+        , (AttrEncrypt, ValBool True)
+        , (AttrDecrypt, ValBool True)
+        , (AttrSign, ValBool True)
+        ]
+  in emptyModel
+    { mObjects = Map.fromList [(ObjectId 31, pubOst), (ObjectId 32, privOst)]
+    , mHandles = Map.fromList
+        [ (ExternalHandle 21, HandleBinding (ObjectId 31) (Generation 1))
+        , (ExternalHandle 22, HandleBinding (ObjectId 32) (Generation 1))
+        ]
+    }
+
+pkcsRoleEnv :: OpEnv
+pkcsRoleEnv = pkcsEnv
+  { oeCaps = mkCapabilities
+      [ (pkcsMech, OpEncrypt)
+      , (pkcsMech, OpDecrypt)
+      , (x509RoleMech, OpEncrypt)
+      ]
+  , oeModel = pkcsRoleModel
+  }
+
+x509RoleMech :: MechanismId
+x509RoleMech = MechanismId 0x3
+
+pkcsPubKeyP, pkcsPrivKeyP :: KeyPolicy
+pkcsPubKeyP = KeyPolicy (ExternalHandle 21) [OpEncrypt] False
+pkcsPrivKeyP = KeyPolicy (ExternalHandle 22) [OpDecrypt, OpSign] False
+
+-- | P-04 key-role validation at init: RSA PKCS encryption takes a
+-- public key and decryption takes a private key (PKCS#11 assigns
+-- the operation to the key half), so a role-swapped init refuses
+-- 'CKR_KEY_TYPE_INCONSISTENT' (the KEM peer-key precedent) even
+-- when the usage flags would permit the operation. Correct roles
+-- proceed; the dual-function X.509 row keeps accepting a private
+-- key (the role check is scoped to the new P-04 route, never the
+-- shared keygen defaults).
+caseRsaPkcsCipherKeyRoles :: IO ()
+caseRsaPkcsCipherKeyRoles = do
+  let shape = Just (CipherSpec 16 False)
+      encArgs kp = InitArgs OpEncrypt pkcsMech BS.empty (Just kp) shape Nothing
+      decArgs kp = InitArgs OpDecrypt pkcsMech BS.empty (Just kp) shape Nothing
+      runInit args = ioCode (snd (initOperation pkcsRoleEnv emptySessionOps testSession args))
+  assertEqual "encrypt with public proceeds" CKR_OK
+    (runInit (encArgs pkcsPubKeyP))
+  assertEqual "decrypt with private proceeds" CKR_OK
+    (runInit (decArgs pkcsPrivKeyP))
+  assertEqual "encrypt with private refuses" CKR_KEY_TYPE_INCONSISTENT
+    (runInit (encArgs pkcsPrivKeyP))
+  assertEqual "decrypt with public refuses" CKR_KEY_TYPE_INCONSISTENT
+    (runInit (decArgs pkcsPubKeyP))
+  -- The X.509 dual-function row is out of scope: a private key
+  -- still inits encrypt there.
+  assertEqual "x509 private encrypt proceeds" CKR_OK
+    (runInit (InitArgs OpEncrypt x509RoleMech BS.empty
+      (Just pkcsPrivKeyP) shape Nothing))

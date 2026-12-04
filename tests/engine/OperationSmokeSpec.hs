@@ -83,7 +83,12 @@ import Haskoki.Operation
 import Haskoki.Operation.Cipher (finishCipher, planCipherOneShot)
 import Haskoki.Operation.Digest (finishDigest, planDigestFinal, planDigestUpdate)
 import Haskoki.Operation.Dual (finishDual, planDualFinal, planDualUpdate)
-import Haskoki.Operation.KeyManagement (encodeWrapParams)
+import Haskoki.Operation.KeyManagement
+  ( ckkRsa
+  , ckoPrivateKey
+  , ckoPublicKey
+  , encodeWrapParams
+  )
 import Haskoki.Operation.Message
   ( MsgBegin (..)
   , MsgNext (..)
@@ -155,6 +160,7 @@ spec = testGroup "operations over the real backend"
   , testCase "rsa-pkcs sign-recover round-trip through slots (synthetic)" casePkcsRecoverSynthetic
   , testCase "rsa-pkcs cipher round-trip + vectors through slots (openssl)" casePkcsCipherOpenssl
   , testCase "rsa-pkcs cipher round-trip through slots (synthetic)" casePkcsCipherSynthetic
+  , testCase "rsa-pkcs cipher key roles through slots (openssl)" casePkcsCipherKeyRoles
   , testCase "recover refuses non-pair mechanisms at the driver" caseRecoverRefusesNonPair
   , testCase "sign-recover empty input pins the pair verdicts" caseRecoverEmptyInput
   , testCase "auth-wrap tag binds the IV at the driver" caseAuthWrapIvBinds
@@ -1432,6 +1438,74 @@ v15cliType1 = hex (concat
   , "4a6581f56f759484a6a9b174ab54a8d0310848d12b4b777af2cd3561dea0f3ba"
   ])
 
+-- | Second independent CLI vector over the fixed recover fixture
+-- key (host OpenSSL 3.5.9 pkeyutl, verified before embedding):
+-- @v15cliCt2@ is @pkeyutl -encrypt -pkeyopt
+-- rsa_padding_mode:pkcs1@ over 'v15cliMsg2' (CLI roundtripped;
+-- raw image @00 02 ...@, vetted unpad opens 21 bytes).
+v15cliMsg2 :: ByteString
+v15cliMsg2 = "second-v15-cli-secret"
+
+v15cliCt2 :: ByteString
+v15cliCt2 = hex (concat
+  [ "9fae2289c55e7814d1b6b14a7c455f514a8331248a87e23117a6e1750e29cc76"
+  , "611a45058366c93561a744c5013827d0dac1e2a95396856ea1175fe079bd7300"
+  , "2d5ae89ea90572de4e14720ece08b940419e93f903488872361d7f2d36d3bea4"
+  , "c6c5b11b08ab51e72ffcc76939f52c7f6d6274b654248087df8f7755ee22dff2"
+  , "e22febddb423dbe3c0dab3ac0273d23f524296bea1712ad1661d52ecab7d1eb8"
+  , "12f7b440a9136ee706f607d079f60de49961f6ff260747764188040daf9f2f7e"
+  , "b178cda3b443230027994b6e5bf019243fd4a3841517344470c6328b8f126558"
+  , "9f3e6a48db1eae3fc088614b5fc583d4f4f506425ade9448b3c43558028115a3"
+  ])
+
+-- | Malformed type-02 blocks over the fixed recover fixture key,
+-- independently produced with host OpenSSL 3.5.9 pkeyutl (never
+-- the implementation under test): hand-built 256-byte padding
+-- images (@00 02 01 02 03 04 05 00 ...@ with a 5-byte PS,
+-- @00 02 00 ...@ with an empty PS, @00 02 55 ...@ with no 00
+-- separator at all), sealed with the raw public operation
+-- (@pkeyutl -encrypt -pkeyopt rsa_padding_mode:none@). Verified
+-- before embedding: the raw private-op image is exactly the
+-- crafted block (the 00 02 header and the range check pass), and
+-- the vetted @RSA_padding_check_PKCS1_type_2@ primitive refuses
+-- each (-1) - so the decrypt path must refuse them at the
+-- padding-length and separator checks.
+v15badShortPs :: ByteString
+v15badShortPs = hex (concat
+  [ "32f572793c084558c9cba2f9d96258f86f8c4b3c24725ff6abef4d1db6f3c07a"
+  , "afdc0eab84e00254ee38862e9b271cd014139e51f2e3ff41ae84a93a2ce96770"
+  , "4d9db5d2e8115536fdaebaec70960f7de802070f89e0b63c9021df945f0abe73"
+  , "aadc6eee70de8ded407a741ba827d8d682a21895c0826c5e085a852e4b6664e7"
+  , "bab959c3b901fdc4f502c8e37790255d08767b3a4c32584a90a0c3d1a10178f4"
+  , "f0856649f5470e41b52154e112b3a05da0ecd4c5e976aba377fab09c70ba3839"
+  , "c470f2d4dd7bc1a1f64588b5100b07d2236182318fc31e09e007a41ea0c83352"
+  , "960fd6a8e28f0734f6f5b7ec782135cbee675d34f34648b70531601fb5c1aaa9"
+  ])
+
+v15badEmptyPs :: ByteString
+v15badEmptyPs = hex (concat
+  [ "4740f35efd0ebbaabfab5ae66a2c21da1fc5ef53f8d098a455e4af213f7aef92"
+  , "37d7028d82e2263d45fad3e6b7ae8c7c2cdff53c82ac31cff767d938fcf2f920"
+  , "0cf481426a849aca0298c02f5afdf9384a664d0973a4b08a399855047ec7157a"
+  , "5e9ee70b4f0be10e066577594dc18983b287f12f4f0dbdf88016a6cc8806d48b"
+  , "4eb97093004506d6ac0e7a80e81e65dd963666314109198ea63609d74af5547c"
+  , "3fa4181be5739050dc7d1ca13d9da08f32df1f18cb3af8b1ba5132c27949b9a6"
+  , "5bcea757e570227f6e9c5f3ec1dd90b26aced689336ad52962228b89236150e2"
+  , "63db2d4c086cba32ab80270b5f0ea18d6332b4597720eb1a08283c049897e4ce"
+  ])
+
+v15badNoSep :: ByteString
+v15badNoSep = hex (concat
+  [ "3a6a5af740042f6e6a80c4c139249904a1054a5bedf1f4c52d5e2476223a3a34"
+  , "81c35fe43bc52d74030928af5dcb907bf493208c135a221ff07f61710211b048"
+  , "7f6bf1b761f643bf401c7b14386b292439e987cffef0beb99895a21a9ce57323"
+  , "fcac03473b7da29b03b8d4eae6ac49f61ac61158ed18b25c42b4dbc290c4413d"
+  , "4f5c44052a33ee6bfc9476de742d32b4e27c97a572b3e674d17a1c2c7ee7a06f"
+  , "9ec1bfc64895e8e7a4c04967b940e0c82415edeece634e1157e857001656a5c0"
+  , "8a6b0164b1bdf721852fa4e00a17ba70b1602ada8f68a95800f5e37842725ab9"
+  , "af1d38358b8996cbe7c66b0e5c7776920b6516fe7ed488c0f8a8d1b1a9a462f2"
+  ])
+
 pkcsCipherEnv :: OpEnv
 pkcsCipherEnv = recEnv
   { oeCaps = mkCapabilities
@@ -1504,11 +1578,20 @@ casePkcsCipherOpenssl = withBackend $ \env -> do
     OpDecrypt pkcsDecKeyP v15cliCt
   assertEqual "cli vector finish ok" CKR_OK (soCode cliFin)
   assertEqual "cli vector opens" (Just v15cliMsg) mcli
+  -- Second independent CLI vector over a different message: the
+  -- token opens the CLI's bytes.
+  (_, cliFin2, mcli2) <- runCipherOneShot env keyFor F_Decrypt SlotDecrypt
+    OpDecrypt pkcsDecKeyP v15cliCt2
+  assertEqual "cli vector 2 finish ok" CKR_OK (soCode cliFin2)
+  assertEqual "cli vector 2 opens" (Just v15cliMsg2) mcli2
   -- Malformed padding is ENCRYPTED_DATA_INVALID and frees the
   -- slot: the all-zero block, the reversed CLI vector, the
   -- 0x00 0x02 prefix probe, a genuine block-type-1 signature
-  -- (type separation: signature blocks never decrypt), and the
-  -- range-busting tamper. Every blob's raw image fails the
+  -- (type separation: signature blocks never decrypt), the
+  -- range-busting tamper, and three malformed type-02 blocks
+  -- whose raw images pass the 00 02 header and the range check
+  -- but fail the padding-length (short/empty PS) and separator
+  -- (no 00 byte) checks. Every blob's raw image fails the
   -- type-2 check (inspected before embedding).
   let badBlobs =
         [ ("zeros", BS.replicate 256 0x00)
@@ -1516,6 +1599,9 @@ casePkcsCipherOpenssl = withBackend $ \env -> do
         , ("prefix-probe", BS.pack [0x00, 0x02] <> BS.replicate 254 0x00)
         , ("type-1", v15cliType1)
         , ("range-tamper", BS.pack [0xFF, 0xFF] <> BS.drop 2 v15cliCt)
+        , ("short-ps", v15badShortPs)
+        , ("empty-ps", v15badEmptyPs)
+        , ("no-separator", v15badNoSep)
         ]
   mapM_ (\(label, bad) -> do
     (opsB, finB, mB) <- runCipherOneShot env keyFor F_Decrypt SlotDecrypt
@@ -1564,6 +1650,89 @@ casePkcsCipherSynthetic = withSynth "11" $ \env -> do
     OpDecrypt pkcsDecKeyP (BS.reverse ct)
   assertEqual "synthetic reversed code" CKR_ENCRYPTED_DATA_INVALID (soCode finR)
   assertEqual "synthetic reversed frees" [] (activeSlots opsR)
+
+-- | The recover fixture pair with class, key type and usage flags:
+-- the object policy - not the caller-derived 'KeyPolicy' -
+-- decides, so init enforces the P-04 key roles (mirrors the
+-- model-suite 'pkcsRoleModel'; both halves carry the
+-- generation-time default-true encrypt flag the oracle omits).
+pkcsRoleModelE :: Model
+pkcsRoleModelE =
+  let typed oid cls extra = ObjectState
+        { osId = oid
+        , osRevision = Revision 1
+        , osGeneration = Generation 1
+        , osAttrs = Map.fromList
+            ( [ (AttrClass, ValULong cls)
+              , (AttrKeyType, ValULong ckkRsa)
+              , (AttrPrivate, ValBool False)
+              ] ++ extra
+            )
+        , osOwner = Nothing
+        , osSlot = SlotId 7
+        }
+  in recModel
+    { mObjects = Map.insert rsaPrivOid
+        (typed rsaPrivOid ckoPrivateKey
+          [ (AttrEncrypt, ValBool True)
+          , (AttrDecrypt, ValBool True)
+          , (AttrSign, ValBool True)
+          ])
+        (Map.insert rsaPubOid
+          (typed rsaPubOid ckoPublicKey
+            [ (AttrEncrypt, ValBool True)
+            , (AttrDecrypt, ValBool True)
+            , (AttrVerify, ValBool True)
+            ])
+          (mObjects recModel))
+    }
+
+pkcsRoleEnvE :: OpEnv
+pkcsRoleEnvE = pkcsCipherEnv { oeModel = pkcsRoleModelE }
+
+-- | P-04 key roles against the production driver: role-swapped
+-- inits refuse 'CKR_KEY_TYPE_INCONSISTENT' before any effect is
+-- planned, and role-correct typed keys round-trip through the
+-- real backend.
+casePkcsCipherKeyRoles :: IO ()
+casePkcsCipherKeyRoles = withBackend $ \env -> do
+  let shape = Just (CipherSpec 16 False)
+      pubP = KeyPolicy (ExternalHandle 107) [OpEncrypt] False
+      privP = KeyPolicy (ExternalHandle 106) [OpDecrypt] False
+      runInit op kp = ioCode (snd (initOperation pkcsRoleEnvE
+        emptySessionOps smokeSession
+        (InitArgs op pkcsMech BS.empty (Just kp) shape Nothing)))
+  assertEqual "typed encrypt with public proceeds" CKR_OK
+    (runInit OpEncrypt pubP)
+  assertEqual "typed decrypt with private proceeds" CKR_OK
+    (runInit OpDecrypt privP)
+  assertEqual "typed encrypt with private refuses" CKR_KEY_TYPE_INCONSISTENT
+    (runInit OpEncrypt privP)
+  assertEqual "typed decrypt with public refuses" CKR_KEY_TYPE_INCONSISTENT
+    (runInit OpDecrypt pubP)
+  -- Role-correct typed keys serve end to end: encrypt over the
+  -- public half, decrypt over the private half.
+  let oneShot op kp input = do
+        let (ops0, i0) = initOperation pkcsRoleEnvE emptySessionOps
+              smokeSession (InitArgs op pkcsMech BS.empty (Just kp) shape Nothing)
+        assertEqual "typed cipher init ok" CKR_OK (ioCode i0)
+        let kind = case op of
+              OpEncrypt -> SlotEncrypt
+              _ -> SlotDecrypt
+            (ops1, _, u1) = planCipherOneShot ops0 smokeSession kind "cipher" input
+        assertEqual "typed cipher one-shot plans" CKR_OK (soCode u1)
+        case soEffects u1 of
+          [fx] -> do
+            res <- runEffect env keyFor fx
+            let (_, fin) = finishCipher F_Encrypt ops1 kind "cipher" res (IntentBuffer 512)
+            case stagedBytes fin of
+              Just b -> pure b
+              Nothing -> assertFailure "expected staged typed bytes"
+          other -> assertFailure ("one cipher effect, got " ++ show other)
+  ct <- oneShot OpEncrypt pubP "typed-role-secret"
+  assertEqual "typed ciphertext modulus-wide" 256 (BS.length ct)
+  pt <- oneShot OpDecrypt privP ct
+  assertEqual "typed round-trip recovers" "typed-role-secret" pt
 
 caseRecoverRefusesNonPair :: IO ()
 caseRecoverRefusesNonPair = withBackend $ \env -> do

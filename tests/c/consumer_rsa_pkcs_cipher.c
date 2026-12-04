@@ -181,6 +181,17 @@ int main(int argc, char **argv) {
         "Decrypt recovers (rv=0x%lx len=%lu)", (unsigned long)rv,
         (unsigned long)ptLen);
 
+  /* Key-role validation on the P-04 route: RSA PKCS encryption
+   * takes a public key, decryption a private key. The private
+   * half carries defaulted-true CKA_ENCRYPT (generation-time
+   * default), yet encrypt init still refuses at init. */
+  rv = f->C_EncryptInit(sess, &m, priv);
+  CHECK(rv == CKR_KEY_TYPE_INCONSISTENT,
+        "private-key encrypt init refuses (rv=0x%lx)", (unsigned long)rv);
+  rv = f->C_DecryptInit(sess, &m, pub);
+  CHECK(rv == CKR_KEY_TYPE_INCONSISTENT,
+        "public-key decrypt init refuses (rv=0x%lx)", (unsigned long)rv);
+
   /* Multipart updates refuse and terminate the slot. */
   rv = f->C_EncryptInit(sess, &m, pub);
   CHECK(rv == CKR_OK, "EncryptInit ok (rv=0x%lx)", (unsigned long)rv);
@@ -213,6 +224,44 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_MECHANISM_INVALID, "DecryptFinal refuses (rv=0x%lx)",
         (unsigned long)rv);
 
+  /* A final after a one-shot size query refuses WITHOUT consuming
+   * the staged output: the original one-shot retry still drains
+   * it (single-part-only row; the generic pre-hash precedent). */
+  rv = f->C_EncryptInit(sess, &m, pub);
+  CHECK(rv == CKR_OK, "EncryptInit ok (rv=0x%lx)", (unsigned long)rv);
+  ctLen = 0;
+  rv = f->C_Encrypt(sess, msg, sizeof(msg) - 1, NULL_PTR, &ctLen);
+  CHECK(rv == CKR_OK && ctLen == 256, "encrypt size query reports 256 (rv=0x%lx len=%lu)",
+        (unsigned long)rv, (unsigned long)ctLen);
+  badLen = sizeof(bad);
+  rv = f->C_EncryptFinal(sess, bad, &badLen);
+  CHECK(rv == CKR_MECHANISM_INVALID, "Final after size query refuses (rv=0x%lx)",
+        (unsigned long)rv);
+  ctLen = sizeof(ct);
+  rv = f->C_Encrypt(sess, msg, sizeof(msg) - 1, ct, &ctLen);
+  CHECK(rv == CKR_OK && ctLen == 256, "one-shot retry after refused Final drains (rv=0x%lx len=%lu)",
+        (unsigned long)rv, (unsigned long)ctLen);
+
+  /* Same on the decrypt side after a short buffer: the final
+   * refuses, the staged plaintext survives for the one-shot. */
+  rv = f->C_DecryptInit(sess, &m, priv);
+  CHECK(rv == CKR_OK, "DecryptInit ok (rv=0x%lx)", (unsigned long)rv);
+  ptLen = 2;
+  rv = f->C_Decrypt(sess, ct, ctLen, pt, &ptLen);
+  CHECK(rv == CKR_BUFFER_TOO_SMALL && ptLen == sizeof(msg) - 1,
+        "short decrypt buffer stages (rv=0x%lx len=%lu)", (unsigned long)rv,
+        (unsigned long)ptLen);
+  badLen = sizeof(bad);
+  rv = f->C_DecryptFinal(sess, bad, &badLen);
+  CHECK(rv == CKR_MECHANISM_INVALID, "DecryptFinal after short buffer refuses (rv=0x%lx)",
+        (unsigned long)rv);
+  ptLen = sizeof(pt);
+  rv = f->C_Decrypt(sess, ct, ctLen, pt, &ptLen);
+  CHECK(rv == CKR_OK && ptLen == sizeof(msg) - 1 &&
+            memcmp(pt, msg, ptLen) == 0,
+        "decrypt one-shot retry after refused Final recovers (rv=0x%lx len=%lu)",
+        (unsigned long)rv, (unsigned long)ptLen);
+
   /* The k-11 input bound (245 on a 2048-bit key): the 246th byte
    * is DATA_LEN_RANGE. */
   for (i = 0; i < 246; i++) {
@@ -244,10 +293,21 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_ENCRYPTED_DATA_INVALID, "tampered block refused (rv=0x%lx)",
         (unsigned long)rv);
 
-  /* Explicit usage denial still refuses: a private key minted
-   * with CKA_ENCRYPT=FALSE cannot init encrypt. */
+  /* Explicit usage denial still refuses on a role-correct key:
+   * a public key minted with CKA_ENCRYPT=FALSE cannot init
+   * encrypt. The role check precedes the usage gate: a private
+   * key refuses with the role code even when explicitly
+   * encrypt-denied. */
   {
     CK_OBJECT_HANDLE pub2 = 0, priv2 = 0;
+    CK_ATTRIBUTE pubT2[] = {
+      { CKA_CLASS, &pubcls, sizeof(pubcls) },
+      { CKA_KEY_TYPE, &rkt, sizeof(rkt) },
+      { CKA_MODULUS_BITS, &bits2048, sizeof(bits2048) },
+      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+      { CKA_ENCRYPT, &bFalse, sizeof(bFalse) },
+      { CKA_VERIFY, &bTrue, sizeof(bTrue) }
+    };
     CK_ATTRIBUTE privT2[] = {
       { CKA_CLASS, &privcls, sizeof(privcls) },
       { CKA_KEY_TYPE, &rkt, sizeof(rkt) },
@@ -256,12 +316,15 @@ int main(int argc, char **argv) {
       { CKA_SIGN, &bTrue, sizeof(bTrue) },
       { CKA_ENCRYPT, &bFalse, sizeof(bFalse) }
     };
-    rv = f->C_GenerateKeyPair(sess, &gen, pubT, 6, privT2, 6, &pub2, &priv2);
+    rv = f->C_GenerateKeyPair(sess, &gen, pubT2, 6, privT2, 6, &pub2, &priv2);
     CHECK(rv == CKR_OK && pub2 != 0 && priv2 != 0,
           "second pair mints (rv=0x%lx)", (unsigned long)rv);
-    rv = f->C_EncryptInit(sess, &m, priv2);
+    rv = f->C_EncryptInit(sess, &m, pub2);
     CHECK(rv == CKR_KEY_FUNCTION_NOT_PERMITTED,
           "explicit encrypt-false refuses (rv=0x%lx)", (unsigned long)rv);
+    rv = f->C_EncryptInit(sess, &m, priv2);
+    CHECK(rv == CKR_KEY_TYPE_INCONSISTENT,
+          "role precedes usage (rv=0x%lx)", (unsigned long)rv);
     f->C_DestroyObject(sess, pub2);
     f->C_DestroyObject(sess, priv2);
   }

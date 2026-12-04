@@ -323,7 +323,7 @@ if [ "$PHASE" = all ] || [ "$PHASE" = full ]; then
 # withdrawn; derive-default re-freeze: 21/21, see below; 0.3.0
 # re-freeze: 45/45; 0.3.1 + parity re-freeze: 24/24, see below).
 # Direct is byte-exact (deterministic across runs).
-# Proxy asserts a stable 25-line core exactly (strict, codex I4 -
+# Proxy asserts a stable 24-line core exactly (strict, codex I4 -
 # the failed pair's historical {pass, fail} bound is NOT suppressed);
 # any other line fails loudly. R9 delta vs R5: +2 GMAC message-init
 # lines (init params now forward; the backend's native 0x7 refusal
@@ -361,17 +361,12 @@ if [ "$PHASE" = all ] || [ "$PHASE" = full ]; then
 # v0.3.2 tag 1744dff3 peels to that commit). The exact-24 findings
 # and the 65-line compare core below hold unchanged: the 0.3.2
 # fast-lane failed set equals this expected 24 id-for-id.
-# P-04 rsa-pkcs-cipher re-freeze (2026-12-04): exact 24 -> 25 in
-# both lanes. Serving CKM_RSA_PKCS encrypt exposes
-# test_encrypt_with_sign_key (checker-side absent-means-false
-# usage-default assumption vs the reviewed generation-time
-# default-true semantics; mechanism-independent, pre-existing,
-# ledgered as checker-fix). The shared set grows 24 -> 25 with
-# the same id; the 65-line exclusion core is byte-identical.
+# P-04 rsa-pkcs-cipher (2026-12-04): serving CKM_RSA_PKCS encrypt
+# briefly exposed test_encrypt_with_sign_key; the fix-round
+# key-role validation converts it, so the set stays at exact 24.
 run_check direct full 1
 RUN_DIR=$(latest_run "check-direct-full")
 cat > "$OUT/exp-full-direct.txt" <<'EOF'
-failed test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC]
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_384_HMAC]
@@ -397,16 +392,15 @@ failed test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_componen
 failed test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[slhdsa-import-unsealed]
 failed test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[x942-import-unsealed]
 EOF
-[ "$(wc -l < "$OUT/exp-full-direct.txt")" -eq 25 ] || fail "driver: want 25 expected direct findings"
+[ "$(wc -l < "$OUT/exp-full-direct.txt")" -eq 24 ] || fail "driver: want 24 expected direct findings"
 if ! diff -u "$OUT/exp-full-direct.txt" "$RUN_DIR/findings.txt"; then
-  fail "check direct/full findings differ from the exact expected 25"
+  fail "check direct/full findings differ from the exact expected 24"
 fi
-echo "check direct/full: exact 25 findings match"
+echo "check direct/full: exact 24 findings match"
 
 run_check proxy full 1
 RUN_DIR=$(latest_run "check-proxy-full")
 cat > "$OUT/exp-full-proxy.txt" <<'EOF'
-failed test_errors.py::TestInvalidOperations::test_encrypt_with_sign_key
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC]
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_384_HMAC]
@@ -432,7 +426,7 @@ failed test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_componen
 failed test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[slhdsa-import-unsealed]
 failed test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[x942-import-unsealed]
 EOF
-[ "$(wc -l < "$OUT/exp-full-proxy.txt")" -eq 25 ] || fail "driver: want 25 stable-core proxy findings"
+[ "$(wc -l < "$OUT/exp-full-proxy.txt")" -eq 24 ] || fail "driver: want 24 stable-core proxy findings"
 # R5 strict (codex I4): the failed pair's {pass, fail} bound is
 # historical (older pin) - v0.2.0 never demonstrated the flip, so
 # no failure form is suppressed here; any variance fails loud and
@@ -572,7 +566,7 @@ timeout -s KILL 300 docker run --rm --network none -v "$OUT:/out" \
   "/out/$CC_RUN" > "$OUT/classify.log" 2>&1
 rc=$?
 [ "$rc" -eq 0 ] || fail "in-image compare-classify exited $rc, want 0"
-grep -q 'compare-classify-ok: 65 known-difference + shared 25/25 exact' \
+grep -q 'compare-classify-ok: 65 known-difference + shared 24/24 exact' \
   "$OUT/classify.log" || fail "compare-classify ok marker missing"
 [ -f "$RUN_DIR/classification.json" ] || fail "classification.json missing"
 python3 - "$RUN_DIR/classification.json" <<'PY' || fail "classification.json counts drifted"
@@ -581,8 +575,8 @@ c = json.load(open(sys.argv[1]))["counts"]
 assert c.pop("flaky_accepted") in (0, 1), c
 assert c == {"known_difference": 65, "direct_only": 0, "flaky": 0,
              "unexpected_difference": 0, "missing_known": 0,
-             "duplicate_diff_lines": 0, "shared_expected": 25,
-             "shared_actual": 25, "shared_exact": True}, c
+             "duplicate_diff_lines": 0, "shared_expected": 24,
+             "shared_actual": 24, "shared_exact": True}, c
 PY
 # Drift controls on run-dir copies (the raw run dir is untouched):
 # an injected line must surface as unexpected=1, a removed frozen
