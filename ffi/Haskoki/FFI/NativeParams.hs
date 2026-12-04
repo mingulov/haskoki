@@ -215,6 +215,7 @@ module Haskoki.FFI.NativeParams
   , mldsaStructToCanonical
   , mldsaPrehashStructToCanonical
   , slhdsaStructToCanonical
+  , slhdsaPrehashStructToCanonical
   , chachaStreamStructToCanonical
   , chachaPolyStructToCanonical
   , pbkd2Params2StructToCanonical
@@ -236,6 +237,7 @@ module Haskoki.FFI.NativeParams
   , mldsaNativeSize
   , mldsaPrehashNativeSize
   , slhdsaNativeSize
+  , slhdsaPrehashNativeSize
   , chachaStreamNativeSize
   , chachaPolyNativeSize
   ) where
@@ -545,6 +547,11 @@ mldsaPrehashNativeSize = 3 * wordSize + ptrSize
 -- pointer, length).
 slhdsaNativeSize :: Int
 slhdsaNativeSize = 2 * wordSize + ptrSize
+
+-- | Native @CK_HASH_SIGN_ADDITIONAL_CONTEXT@ image size for the
+-- generic SLH-DSA row: same 4-word shape as ML-DSA pre-hash.
+slhdsaPrehashNativeSize :: Int
+slhdsaPrehashNativeSize = 3 * wordSize + ptrSize
 
 -- | Native @CKM_*@ hash ids onto recipe digest stems. Ids come from
 -- the generated vocabulary, so a header drift breaks the build
@@ -963,6 +970,19 @@ slhdsaStructToCanonical hedge ctx
   | hedge > 2 = Nothing
   | otherwise = case SlhDsa.hedgeOfWord (fromIntegral hedge) of
       Just h -> Just (encodeSlhdsaParams h ctx)
+      Nothing -> Nothing
+
+-- | Generic pre-hash translation: the native @CK_HEDGE_TYPE@
+-- word, the chased context, and the hash @CK_MECHANISM_TYPE@
+-- word onto the canonical @slhdsa-prehash-params/1@ image. Only
+-- hedge words 0/1/2 translate (bound-checked before
+-- narrowing); the hash id rides through verbatim and refuses
+-- downstream at the recipe when off-table.
+slhdsaPrehashStructToCanonical :: Word64 -> ByteString -> Word64 -> Maybe ByteString
+slhdsaPrehashStructToCanonical hedge ctx hashId
+  | hedge > 2 = Nothing
+  | otherwise = case SlhDsa.hedgeOfWord (fromIntegral hedge) of
+      Just h -> Just (SlhDsa.encodeSlhdsaPrehashParams h ctx hashId)
       Nothing -> Nothing
 
 -- | One chased SP 800-108 data parameter: the iteration
@@ -1917,7 +1937,7 @@ normalizeMechParams mid pParams paramsLen raw
   | isJust (rc2RecipeFor mid) = fromMaybe raw <$> decodeRc2Native
   | isJust (eddsaRecipeFor mid) = fromMaybe raw <$> decodeEddsaNative
   | Just r <- mldsaRecipeFor mid = fromMaybe raw <$> decodeMldsaNative r
-  | isJust (slhdsaRecipeFor mid) = fromMaybe raw <$> decodeSlhdsaNative
+  | Just r <- slhdsaRecipeFor mid = fromMaybe raw <$> decodeSlhdsaNative r
   | Just r <- chachaRecipeFor mid, chachaName r == "CKM_CHACHA20" =
       fromMaybe raw <$> decodeChachaStreamNative
   | Just r <- chachaRecipeFor mid, chachaName r == "CKM_CHACHA20_POLY1305" =
@@ -2048,8 +2068,9 @@ normalizeMechParams mid pParams paramsLen raw
           CULong hashId <- peekByteOff pParams (2 * wordSize + ptrSize)
           mCtx <- chaseBytes pCtx ctxLen
           pure (mCtx >>= \ctx -> mldsaPrehashStructToCanonical hedge ctx hashId)
-    decodeSlhdsaNative :: IO (Maybe ByteString)
-    decodeSlhdsaNative
+    decodeSlhdsaNative :: SlhDsa.SlhdsaRecipe -> IO (Maybe ByteString)
+    decodeSlhdsaNative r
+      | SlhDsa.rslMode r == SlhDsa.SlhDsaGeneric = decodeSlhdsaPrehashNative
       | paramsLen /= fromIntegral slhdsaNativeSize = pure Nothing
       | otherwise = do
           CULong hedge <- peekByteOff pParams 0
@@ -2057,6 +2078,16 @@ normalizeMechParams mid pParams paramsLen raw
           CULong ctxLen <- peekByteOff pParams (wordSize + ptrSize)
           mCtx <- chaseBytes pCtx ctxLen
           pure (mCtx >>= slhdsaStructToCanonical hedge)
+    decodeSlhdsaPrehashNative :: IO (Maybe ByteString)
+    decodeSlhdsaPrehashNative
+      | paramsLen /= fromIntegral slhdsaPrehashNativeSize = pure Nothing
+      | otherwise = do
+          CULong hedge <- peekByteOff pParams 0
+          pCtx <- peekByteOff pParams wordSize
+          CULong ctxLen <- peekByteOff pParams (wordSize + ptrSize)
+          CULong hashId <- peekByteOff pParams (2 * wordSize + ptrSize)
+          mCtx <- chaseBytes pCtx ctxLen
+          pure (mCtx >>= \ctx -> slhdsaPrehashStructToCanonical hedge ctx hashId)
     decodeChachaStreamNative :: IO (Maybe ByteString)
     decodeChachaStreamNative
       | paramsLen /= fromIntegral chachaStreamNativeSize = pure Nothing

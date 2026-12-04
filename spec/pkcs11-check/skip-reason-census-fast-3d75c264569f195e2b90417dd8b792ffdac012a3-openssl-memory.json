@@ -12,11 +12,11 @@
   "return_codes": "spec/return-codes.json"
  },
  "totals": {
-  "skipped": 5248,
-  "mapped": 206,
-  "unmapped": 5042,
-  "n_targets": 95,
-  "n_reasons": 2787,
+  "skipped": 5462,
+  "mapped": 153,
+  "unmapped": 5309,
+  "n_targets": 93,
+  "n_reasons": 2874,
   "n_clusters": 99,
   "retained_xfailed": 645
  },
@@ -509,102 +509,6 @@
    "count": 1,
    "cluster": "<MECH> not supported",
    "ledger": "mech:CKM_GOSTR3411_HMAC",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_pqc_generic_contract.py",
-   "reason": "CKM_HASH_SLH_DSA not supported by module",
-   "count": 8,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA not supported by module",
-   "count": 5,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA224 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA224",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA256 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA256",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA384 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA384",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA3_224 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA3_224",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA3_256 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA3_256",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA3_384 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA3_384",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA3_512 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA3_512",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHA512 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHA512",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHAKE128 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHAKE128",
-   "rule": "mech-token"
-  },
-  {
-   "target": "testcases/test_hash_slh_dsa.py",
-   "reason": "CKM_HASH_SLH_DSA_SHAKE256 not supported by module",
-   "count": 4,
-   "cluster": "<MECH> not supported by module",
-   "ledger": "mech:CKM_HASH_SLH_DSA_SHAKE256",
    "rule": "mech-token"
   },
   {
@@ -8202,6 +8106,446 @@
   {
    "target": "testcases/test_mech_flags.py",
    "reason": "HASH_ML_DSA_SHAKE256: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA224: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA224: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA224: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA224: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA224: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA256: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA256: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA256: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA256: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA256: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA384: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA384: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA384: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA384: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA384: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA512: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA512: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA512: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA512: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHA512: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: CKF_VERIFY_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: CKF_DECRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DECRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: CKF_DIGEST not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_DIGEST not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: CKF_ENCRYPT not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_ENCRYPT not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: CKF_SIGN_RECOVER not advertised",
+   "count": 1,
+   "cluster": "<MECH>: CKF_SIGN_RECOVER not advertised",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_flags.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: CKF_VERIFY_RECOVER not advertised",
    "count": 1,
    "cluster": "<MECH>: CKF_VERIFY_RECOVER not advertised",
    "ledger": "unmapped",
@@ -17377,6 +17721,174 @@
   },
   {
    "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA224: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA224: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA256: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA256: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA384: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA384: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA512: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHA512: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: registry message permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry message permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_message.py",
    "reason": "IDEA_ECB: mechanism params are not required",
    "count": 4,
    "cluster": "<MECH>: mechanism params are not required",
@@ -19074,6 +19586,174 @@
   {
    "target": "testcases/test_mech_negative.py",
    "reason": "HASH_ML_DSA_SHAKE256: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA224: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA224: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA256: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA256: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA384: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA384: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA512: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHA512: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: registry negative permission test needs secret-key keygen",
+   "count": 4,
+   "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: mechanism params are not required",
+   "count": 4,
+   "cluster": "<MECH>: mechanism params are not required",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_negative.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: registry negative permission test needs secret-key keygen",
    "count": 4,
    "cluster": "<MECH>: registry negative permission test needs secret-key keygen",
    "ledger": "unmapped",
@@ -21441,6 +22121,94 @@
   },
   {
    "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA224: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA256: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA384: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA3_224: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA3_256: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA3_384: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA3_512: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHA512: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHAKE128: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
+   "reason": "HASH_SLH_DSA_SHAKE256: registered mechanism -- tested elsewhere",
+   "count": 3,
+   "cluster": "<MECH>: registered mechanism -- tested elsewhere",
+   "ledger": "unmapped",
+   "rule": "unmapped:token-without-ledger-row"
+  },
+  {
+   "target": "testcases/test_mech_probe.py",
    "reason": "HKDF_DATA: registered mechanism -- tested elsewhere",
    "count": 3,
    "cluster": "<MECH>: registered mechanism -- tested elsewhere",
@@ -22890,7 +23658,7 @@
   {
    "target": "testcases/test_mech_sign.py",
    "reason": "No KAT vectors for this mechanism",
-   "count": 86,
+   "count": 97,
    "cluster": "No KAT vectors for this mechanism",
    "ledger": "unmapped",
    "rule": "unmapped:no-mechanism-token"
@@ -23646,12 +24414,12 @@
    "note_mentions": {
     "CKR_ARGUMENTS_BAD": 4,
     "CKR_ATTRIBUTE_VALUE_INVALID": 1,
-    "CKR_DATA_LEN_RANGE": 2,
+    "CKR_DATA_LEN_RANGE": 3,
     "CKR_KEY_FUNCTION_NOT_PERMITTED": 1,
     "CKR_KEY_SIZE_RANGE": 7,
     "CKR_KEY_TYPE_INCONSISTENT": 2,
-    "CKR_MECHANISM_INVALID": 10,
-    "CKR_MECHANISM_PARAM_INVALID": 12,
+    "CKR_MECHANISM_INVALID": 11,
+    "CKR_MECHANISM_PARAM_INVALID": 13,
     "CKR_OK": 1,
     "CKR_TEMPLATE_INCOMPLETE": 1,
     "CKR_TEMPLATE_INCONSISTENT": 8

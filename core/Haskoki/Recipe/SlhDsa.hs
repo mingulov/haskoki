@@ -22,7 +22,21 @@ algorithm OID in the DER), and keygen
 comes from the public-key template (PKCS #11 v3.2
 section SLH-DSA key pair generation).
 
-This module owns the group's canonical codec, parameter
+Pre-hash members (PKCS #11 v3.2 sections HashSLH-DSA
+Signature + HashSLH-DSA Signature with hashing): the generic
+@CKM_HASH_SLH_DSA@ (single-part only; the input is an
+already-hashed @PH(M)@; the REQUIRED
+@CK_HASH_SIGN_ADDITIONAL_CONTEXT@ parameter carries the hedge
+word, the context, and the hash function id -
+@slhdsa-prehash-params\/1@) plus the 10 hash-specific
+variants (the token hashes the message itself, single- and
+multiple-part; the OPTIONAL @CK_SIGN_ADDITIONAL_CONTEXT@
+parameter rides @slhdsa-params\/1@ like pure). Execution
+forms the external encoding M' and signs/verifies it with
+provider encoding disabled (message-encoding 0 -
+'Haskoki.Operation.Prehash').
+
+This module owns the group's canonical codecs, parameter
 validation, and mechanism table. Pure core only.
 
 Consumers:
@@ -30,9 +44,14 @@ Consumers:
 * 'Haskoki.Registry' builds the group's behavior descriptors from
   'slhdsaCodecFor' (never a re-typed codec literal);
 * 'Haskoki.Operation.validateInit' enforces SLH-DSA parameters via
-  'slhdsaRecipeFor' + 'slhdsaParamsValid' (empty passes);
+  'slhdsaRecipeFor' + 'slhdsaParamsValid' (empty passes on pure
+  and hash-specific rows; the generic row requires its struct);
+* 'Haskoki.Operation.Signature' enforces the generic
+  digest-length check (sign input must be the hash width);
 * 'Haskoki.FFI.NativeParams' translates caller-native
-  @CK_SIGN_ADDITIONAL_CONTEXT@ images onto 'encodeSlhdsaParams';
+  @CK_SIGN_ADDITIONAL_CONTEXT@ images onto 'encodeSlhdsaParams'
+  and @CK_HASH_SIGN_ADDITIONAL_CONTEXT@ images onto
+  'encodeSlhdsaPrehashParams';
 * 'Haskoki.Engine.Driver.slhdsaSpecFor' maps the covered
   (mechanism, params, key) triple to its backend
   'Haskoki.Engine.Backend.SigSpec' (the set label comes
@@ -42,22 +61,21 @@ Consumers:
 * the synthetic backend's per-set constructions and the
   libcrypto interop vectors execute the bindings pinned here
   (SyntheticSpec, OpenSSLSpec).
-
-Deferred family members (not recipes, named gaps):
-@CKM_HASH_SLH_DSA@ plus the 10 hash-specific variants (haskoki
-does not implement the documented external-prehash plus
-unencoded-sign path; see mechanisms.json honesty notes).
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Recipe.SlhDsa
   ( SlhdsaHedge (..)
+  , SlhdsaMode (..)
   , SlhdsaRecipe (..)
   , slhdsaRecipes
   , slhdsaRecipeFor
   , slhdsaCodec
+  , slhdsaPrehashCodec
   , slhdsaCodecFor
   , encodeSlhdsaParams
   , decodeSlhdsaParams
+  , encodeSlhdsaPrehashParams
+  , decodeSlhdsaPrehashParams
   , slhdsaParamsValid
   , slhdsaLevelOfDer
   , hedgeOfWord
@@ -67,11 +85,17 @@ module Haskoki.Recipe.SlhDsa
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.List (find)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
+import Data.Word (Word64)
 
 import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Der (slhdsaTable)
+import Haskoki.Operation.Prehash
+  ( PrehashDigest (..)
+  , prehashOfCkm
+  )
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -83,20 +107,40 @@ data SlhdsaHedge
   | SlhDeterministic
   deriving (Eq, Ord, Show, Enum, Bounded)
 
--- | One SLH-DSA recipe: the mechanism name (pure SLH-DSA binds no
--- digest - the set implies the parameters).
+-- | The SLH-DSA mechanism modes: pure (no pre-hash), the
+-- generic pre-hash row (caller-hashed input, hash id in the
+-- parameters), or one hash-specific variant (the token hashes;
+-- the digest rides the mechanism name).
+data SlhdsaMode
+  = SlhDsaPure
+  | SlhDsaGeneric
+  | SlhDsaHash !PrehashDigest
+  deriving (Eq, Show)
+
+-- | One SLH-DSA recipe: the mechanism name plus its mode (pure
+-- SLH-DSA binds no digest - the set implies the parameters).
 data SlhdsaRecipe = SlhdsaRecipe
   { rslName :: !MechanismName
+  , rslMode :: !SlhdsaMode
   } deriving (Eq, Show)
 
 -- | The group's canonical parameter codec: the hedge word plus
--- the context string.
+-- the context string (pure + hash-specific rows).
 slhdsaCodec :: ParameterCodec
 slhdsaCodec = ParameterCodec "slhdsa-params" 1
 
--- | The codec for one recipe row (uniform across the group).
+-- | The generic pre-hash parameter codec: the hedge word, the
+-- context string, plus the hash-function CKM id
+-- (@CK_HASH_SIGN_ADDITIONAL_CONTEXT.hash@).
+slhdsaPrehashCodec :: ParameterCodec
+slhdsaPrehashCodec = ParameterCodec "slhdsa-prehash-params" 1
+
+-- | The codec for one recipe row (generic rows carry the hash
+-- word; pure and hash-specific rows share 'slhdsaCodec').
 slhdsaCodecFor :: SlhdsaRecipe -> ParameterCodec
-slhdsaCodecFor _ = slhdsaCodec
+slhdsaCodecFor r = case rslMode r of
+  SlhDsaGeneric -> slhdsaPrehashCodec
+  _ -> slhdsaCodec
 
 -- | Encode one 8-byte big-endian word.
 encodeWord64 :: Int -> ByteString
@@ -148,20 +192,71 @@ decodeSlhdsaParams bs
         then Nothing
         else pure (hedge, ctx)
 
--- | SLH-DSA parameter validation: any hedge variant with a
--- context of at most 255 bytes (the FIPS 205 bound). Missing
--- parameters validate (empty decodes to the default);
--- overlong contexts and unmapped hedge words are honest
--- refusals -- validated here, never reaching the provider.
-slhdsaParamsValid :: SlhdsaRecipe -> ByteString -> Bool
-slhdsaParamsValid _ params = case decodeSlhdsaParams params of
-  Just (_, ctx) -> BS.length ctx <= 255
-  Nothing -> False
+-- | Encode generic pre-hash parameters (total; validation is
+-- strict): the hedge word (0/1/2), the length-prefixed context
+-- string, plus the hash-function CKM id word. The CKM ids are
+-- small (< 0x400), so the 'Word64'/'Int' word conversion is
+-- lossless.
+encodeSlhdsaPrehashParams :: SlhdsaHedge -> ByteString -> Word64 -> ByteString
+encodeSlhdsaPrehashParams hedge ctx hashId =
+  encodeSlhdsaParams hedge ctx <> encodeWord64 (fromIntegral hashId)
 
--- | The single covered mechanism.
+-- | Decode generic pre-hash parameters: the struct is REQUIRED
+-- (no parameter means no hash function, so empty never
+-- decodes); truncation, overrun lengths, non-0/1/2 hedge
+-- words, and trailing bytes all fail (never a crash, never a
+-- partial read). Unknown hash ids decode structurally (the
+-- 'Word64' rides through) and refuse at 'slhdsaParamsValid',
+-- so the decoder stays total over well-formed images.
+decodeSlhdsaPrehashParams :: ByteString -> Maybe (SlhdsaHedge, ByteString, Word64)
+decodeSlhdsaPrehashParams bs
+  | BS.length bs < 24 = Nothing
+  | otherwise = do
+      let (w0, r0) = BS.splitAt 8 bs
+          (w1, r1) = BS.splitAt 8 r0
+      hw <- decodeWord64 w0
+      cLen <- decodeWord64 w1
+      hedge <- hedgeOfWord hw
+      let (ctx, r2) = BS.splitAt cLen r1
+      if BS.length ctx /= cLen || BS.length r2 /= 8
+        then Nothing
+        else do
+          hashId <- decodeWord64 r2
+          pure (hedge, ctx, fromIntegral hashId)
+
+-- | SLH-DSA parameter validation: any hedge variant with a
+-- context of at most 255 bytes (the FIPS 205 bound). Pure and
+-- hash-specific rows accept missing parameters (empty decodes
+-- to the default); the generic row requires its struct and a
+-- hash id naming one of the ten pre-hash digests. Overlong
+-- contexts, unmapped hedge words, and off-table hash ids are
+-- honest refusals -- validated here, never reaching the provider.
+slhdsaParamsValid :: SlhdsaRecipe -> ByteString -> Bool
+slhdsaParamsValid r params = case rslMode r of
+  SlhDsaGeneric -> case decodeSlhdsaPrehashParams params of
+    Just (_, ctx, hashId) ->
+      BS.length ctx <= 255 && isJust (prehashOfCkm hashId)
+    Nothing -> False
+  _ -> case decodeSlhdsaParams params of
+    Just (_, ctx) -> BS.length ctx <= 255
+    Nothing -> False
+
+-- | The covered mechanisms: pure, the generic pre-hash row,
+-- and the 10 hash-specific variants (spec Table 294 order).
 slhdsaRecipes :: [SlhdsaRecipe]
 slhdsaRecipes =
-  [ SlhdsaRecipe "CKM_SLH_DSA"
+  [ SlhdsaRecipe "CKM_SLH_DSA" SlhDsaPure
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA" SlhDsaGeneric
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA224" (SlhDsaHash PH_SHA224)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA256" (SlhDsaHash PH_SHA256)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA384" (SlhDsaHash PH_SHA384)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA512" (SlhDsaHash PH_SHA512)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA3_224" (SlhDsaHash PH_SHA3_224)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA3_256" (SlhDsaHash PH_SHA3_256)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA3_384" (SlhDsaHash PH_SHA3_384)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHA3_512" (SlhDsaHash PH_SHA3_512)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHAKE128" (SlhDsaHash PH_SHAKE128)
+  , SlhdsaRecipe "CKM_HASH_SLH_DSA_SHAKE256" (SlhDsaHash PH_SHAKE256)
   ]
 
 -- | Resolve a mechanism id to its SLH-DSA recipe, if covered.

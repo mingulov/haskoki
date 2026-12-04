@@ -5,7 +5,7 @@ A42: every catalog id in @spec/mechanisms-canonical.txt@ (the
 source of truth) routes through 'initOperation' - the classic-init
 planning funnel - to its cataloged disposition:
 
-* allowed ids (the 327 @mech|@ rows): the curated descriptor
+* allowed ids (the 338 @mech|@ rows): the curated descriptor
   matches the cataloged name and routes exactly, every cataloged
   classic route initializes to @CKR_OK@ under full caps with
   valid parameters, and every cataloged NON-classic route
@@ -17,7 +17,7 @@ planning funnel - to its cataloged disposition:
   the derive\/KEM paths for derive\/encapsulate), pinned by
   @KeyManagementSpec@ (A20\/A22\/A23) and the engine suites,
   not through classic init;
-* refused ids (the 137 @inv|@ rows): @StatusCatalogOnly@, no
+* refused ids (the 126 @inv|@ rows): @StatusCatalogOnly@, no
   behavior descriptor, and init refuses with the exact
   @(CKR_MECHANISM_INVALID, "unknown mechanism")@ even under
   fully granted caps (the refusal is registry-driven, never a
@@ -89,7 +89,7 @@ import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, encodeCtr
 import Haskoki.Recipe.Eddsa (encodeEddsaParams)
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
 import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams)
-import Haskoki.Recipe.SlhDsa (SlhdsaHedge (..), encodeSlhdsaParams)
+import Haskoki.Recipe.SlhDsa (SlhdsaHedge (..), encodeSlhdsaParams, encodeSlhdsaPrehashParams)
 import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Hmac (encodeMacGeneral)
 import Haskoki.Recipe.Otp (encodeHotpParams)
@@ -127,7 +127,7 @@ import Haskoki.Types
 
 spec :: TestTree
 spec = testGroup "mechanism exhaustiveness (A42)"
-  [ testCase "catalog coverage: 464 ids, 327 allowed + 137 refused" caseCoverage
+  [ testCase "catalog coverage: 464 ids, 338 allowed + 126 refused" caseCoverage
   , testCase "allowed ids: descriptors match catalog routes" caseDescriptors
   , testCase "allowed routes: classic init OK, non-classic exact refusal" caseInitRouting
   , testCase "allowed classic routes: caps miss refuses exactly" caseCapsStage
@@ -322,6 +322,8 @@ paramsFor codec mid = case codec of
   "mldsa-prehash-params/1" -> Right
     (encodeMldsaPrehashParams HedgePreferred BS.empty (prehashCkm PH_SHA256))
   "slhdsa-params/1" -> Right (encodeSlhdsaParams SlhPreferred BS.empty)
+  "slhdsa-prehash-params/1" -> Right
+    (encodeSlhdsaPrehashParams SlhPreferred BS.empty (prehashCkm PH_SHA256))
   "mac-general/1" -> Right (encodeMacGeneral 8)
   "pss-params/1" -> case rsaPssRecipeFor mid of
     Just r ->
@@ -417,10 +419,10 @@ caseCoverage = guarded "coverage" $ do
       allIds = sort (mechIds ++ invIds)
       mm =
         parseBad
-        ++ ["allowed count: want 327, got " ++ show (length mechs)
-           | length mechs /= 327]
-        ++ ["refused count: want 137, got " ++ show (length invs)
-           | length invs /= 137]
+        ++ ["allowed count: want 338, got " ++ show (length mechs)
+           | length mechs /= 338]
+        ++ ["refused count: want 126, got " ++ show (length invs)
+           | length invs /= 126]
         ++ ["catalog count: want 464, got " ++ show (length catIds)
            | length catIds /= 464]
         ++ ["mech/inv overlap: "

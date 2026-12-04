@@ -34,6 +34,7 @@ module Haskoki.Operation.Signature
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Word (Word64)
 
 import Haskoki.Model (SessionState)
 import Haskoki.Operation
@@ -80,6 +81,12 @@ import Haskoki.Recipe.MlDsa
   , decodeMldsaPrehashParams
   , mldsaRecipeFor
   )
+import Haskoki.Recipe.SlhDsa
+  ( SlhdsaMode (..)
+  , SlhdsaRecipe (..)
+  , decodeSlhdsaPrehashParams
+  , slhdsaRecipeFor
+  )
 import Haskoki.Operation.Prehash (prehashOfCkm, prehashOutLen)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_RSA_PKCS, ckm_RSA_X_509)
@@ -124,25 +131,39 @@ rawFloorDeny sc len = case dsaRawFloorFor (commonMech sc) of
         ("raw DSA digest is shorter than " ++ show fl ++ " bytes"))
   _ -> Nothing
 
--- | Generic pre-hash digest-length denial (spec Table 283): the
--- generic row signs a caller-hashed @PH(M)@ of exactly the
--- named digest's width; anything else refuses
+-- | Generic pre-hash digest-length denial (spec Tables
+-- 283/293): the generic row signs a caller-hashed @PH(M)@ of
+-- exactly the named digest's width; anything else refuses
 -- @CKR_DATA_LEN_RANGE@ (the callers terminate the slot).
 -- Applies to sign one-shots and finals only: verify takes any
--- length (Table 283), and hash-specific variants hash
+-- length (Tables 283/293), and hash-specific variants hash
 -- arbitrary messages. Non-generic mechanisms pass ('Nothing').
 prehashLenDeny :: SlotCommon -> Int -> Maybe StepDeny
-prehashLenDeny sc len = case mldsaRecipeFor (commonMech sc) of
+prehashLenDeny sc len = case genericHashId (commonMech sc) (commonParams sc) of
+  Just hashId -> case prehashOfCkm hashId of
+    Just digest
+      | len /= prehashOutLen digest -> Just (mkDeny CKR_DATA_LEN_RANGE
+          ("generic pre-hash input has " ++ show len ++ " bytes, want "
+            ++ show (prehashOutLen digest)))
+    _ -> Nothing
+  Nothing -> Nothing
+
+-- | The generic hash id for a slot's (mechanism, params), if the
+-- mechanism is a generic pre-hash row with a well-formed
+-- struct ('Nothing' otherwise - params validated at init, so
+-- malformed images pass through to the driver's refusal).
+genericHashId :: MechanismId -> ByteString -> Maybe Word64
+genericHashId mech params = case mldsaRecipeFor mech of
   Just r | rmlMode r == MlDsaGeneric ->
-    case decodeMldsaPrehashParams (commonParams sc) of
-      Just (_, _, hashId) -> case prehashOfCkm hashId of
-        Just digest
-          | len /= prehashOutLen digest -> Just (mkDeny CKR_DATA_LEN_RANGE
-              ("generic pre-hash input has " ++ show len ++ " bytes, want "
-                ++ show (prehashOutLen digest)))
-        _ -> Nothing
+    case decodeMldsaPrehashParams params of
+      Just (_, _, hashId) -> Just hashId
       Nothing -> Nothing
-  _ -> Nothing
+  _ -> case slhdsaRecipeFor mech of
+    Just r | rslMode r == SlhDsaGeneric ->
+      case decodeSlhdsaPrehashParams params of
+        Just (_, _, hashId) -> Just hashId
+        Nothing -> Nothing
+    _ -> Nothing
 
 -- | Sign input-length denials: the raw-DSA floor plus the
 -- generic pre-hash width (mutually exclusive by mechanism, so
@@ -152,13 +173,18 @@ signLenDeny sc len = case rawFloorDeny sc len of
   Just d -> Just d
   Nothing -> prehashLenDeny sc len
 
--- | Generic ML-DSA pre-hash mechanism (single-part only per
--- spec Table 283 prose): multipart updates refuse. (The SLH
--- lane generalizes this predicate to both families.)
-isMlGenericPrehash :: MechanismId -> Bool
-isMlGenericPrehash mech = case mldsaRecipeFor mech of
-  Just r -> rmlMode r == MlDsaGeneric
-  Nothing -> False
+-- | Generic pre-hash mechanisms, both families (single-part
+-- only per spec Tables 283/293 prose): multipart updates
+-- refuse.
+isGenericPrehashMech :: MechanismId -> Bool
+isGenericPrehashMech mech = mlGeneric || slhGeneric
+  where
+    mlGeneric = case mldsaRecipeFor mech of
+      Just r -> rmlMode r == MlDsaGeneric
+      Nothing -> False
+    slhGeneric = case slhdsaRecipeFor mech of
+      Just r -> rslMode r == SlhDsaGeneric
+      Nothing -> False
 
 -- | The active plain (non-recovery) operation in a sign/verify slot.
 withPlainSlot :: SessionOps -> SlotKind -> Either StepDeny SlotCommon
@@ -229,7 +255,7 @@ runBuffer
   -> (SlotCommon -> ActiveOp) -> SlotCommon -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
 runBuffer ops st kind wrap sc part
-  | isMlGenericPrehash (commonMech sc) =
+  | isGenericPrehashMech (commonMech sc) =
       ( removeSingle kind ops
       , st
       , denyOutcome (mkDeny CKR_MECHANISM_INVALID

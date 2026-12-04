@@ -17,6 +17,17 @@
   `mech:CKM_HASH_ML_DSA*` ledger rows retire by set equality;
   the Q1 breadth freeze re-freezes with 56 fast-lane
   conversions banked (`spec/q1-breadth-freeze.md`).
+- Phase 3 pre-hash slice, SLH lane: HashSLH-DSA mechanisms
+  served — the generic `CKM_HASH_SLH_DSA` (single-part only)
+  plus the 10 Table 294 hash-specific variants. 338
+  behavior-tested rows, up from 327; the pre-hash slice is
+  complete (22 rows, no live pre-hash ledger rows remain; the
+  R-11 receipt stands as the immutable proof). ACVP preHash
+  KAT legs in `tests/engine/OpenSSL/Pqc.hs` (`caseSlhdsa`),
+  recipe and driver pins in
+  `tests/recipes/RecipeSlhDsaSpec.hs`; the Q1 breadth freeze
+  re-freezes with 53 fast-lane conversions banked against the
+  ML freeze (`spec/q1-breadth-freeze.md`).
 
 ## [0.6.5.0] - 2026-11-28
 

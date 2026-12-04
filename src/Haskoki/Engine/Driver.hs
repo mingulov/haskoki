@@ -333,7 +333,7 @@ import Haskoki.Engine.Driver.Rsa
 import Haskoki.Engine.Driver.SlhDsa
   ( isSlhdsaMech
   , slhdsaLevelOfKey
-  , slhdsaRefusal
+  , slhdsaRefusalFor
   , slhdsaSpecFor
   )
 import Haskoki.Engine.Driver.Sp800
@@ -538,7 +538,7 @@ runEffect env resolve fx = case fx of
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure slhdsaRefusal
+          Nothing -> pure (slhdsaRefusalFor mech)
     | otherwise -> pure (unsupported fx)
   FxVerify mech mkey params input sig
     | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
@@ -600,7 +600,7 @@ runEffect env resolve fx = case fx of
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure slhdsaRefusal
+          Nothing -> pure (slhdsaRefusalFor mech)
     | otherwise -> pure (unsupported fx)
   FxCipher dir mech mkey params input
     | isCipherMech mech -> withKey resolve mkey $ \key ->
@@ -683,7 +683,7 @@ runEffect env resolve fx = case fx of
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure slhdsaRefusal
+          Nothing -> pure (slhdsaRefusalFor mech)
     | otherwise -> pure (unsupported fx)
   FxMessageVerify mech mkey params input sig
     | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
@@ -739,7 +739,7 @@ runEffect env resolve fx = case fx of
     | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
         case slhdsaSpecFor mech params key of
           Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure slhdsaRefusal
+          Nothing -> pure (slhdsaRefusalFor mech)
     | otherwise -> pure (unsupported fx)
   -- Sign-recover over the raw private op: the crossed
   -- 'pkeyDecrypt' entry (raw RSA has no sign/verify backend

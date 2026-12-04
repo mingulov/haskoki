@@ -526,6 +526,29 @@ int hsk_ossl4_slhdsa_gen(OSSL_LIB_CTX *ctx, const char *propq,
                          const char *algname, unsigned char **priv_der,
                          size_t *priv_len, unsigned char **pub_der,
                          size_t *pub_len);
+/* Pre-hash SLH-DSA sign (FIPS 205 HashSLH-DSA): msg is the
+ * caller-formed external encoding M' (0x01 || len(ctx) || ctx
+ * || DER-OID(PH) || PH(message)), signed with internal
+ * encoding disabled (message-encoding 0); no context-string
+ * param (the context rides inside M' only). deterministic:
+ * nonzero selects deterministic signing, zero is the provider
+ * default (proven hedged). Same set names, key rules,
+ * widths, and error codes as hsk_ossl4_slhdsa_sign. */
+long hsk_ossl4_slhdsa_sign_ph(OSSL_LIB_CTX *ctx, const char *algname,
+                              const char *propq, const unsigned char *priv_der,
+                              size_t priv_len, const unsigned char *msg,
+                              size_t msglen, int deterministic,
+                              unsigned char **out);
+/* Pre-hash SLH-DSA verify over the caller-formed M' (same
+ * encoding-0 path as pre-hash sign). Returns 1 (valid), 0
+ * (bad signature), HSK_OSSL4_ERR_SIGLEN (off-width
+ * signature), HSK_OSSL4_ERR_BADKEY (bad DER key), or
+ * HSK_OSSL4_ERR_* on other failures. */
+int hsk_ossl4_slhdsa_verify_ph(OSSL_LIB_CTX *ctx, const char *algname,
+                               const char *propq, const unsigned char *pub_der,
+                               size_t pub_len, const unsigned char *msg,
+                               size_t msglen, const unsigned char *sig,
+                               size_t siglen);
 
 /* --- ML-KEM encapsulate/decapsulate/keygen ------------------- */
 

@@ -14,6 +14,11 @@ module Haskoki.Engine.OpenSSL4.Pqc
   , osslMldsaNotes
   , mldsaNativeAlg
   , mldsaContext
+  , t16SlhdsaSets
+  , osslSlhdsaSpecNames
+  , osslSlhdsaNotes
+  , slhdsaNativeAlg
+  , slhdsaContext
   , prehashFetch
   , prehashSignMessage
   , prehashVerifyMessage
@@ -31,6 +36,8 @@ import Haskoki.Engine.Backend
   , PqcSigAlg (..)
   , SigSpec (..)
   , mldsaSigCap
+  , slhdsaSets
+  , slhdsaSigCap
   )
 import Haskoki.Operation.Prehash
   ( PrehashDigest (..)
@@ -82,6 +89,56 @@ mldsaContext ctx
   | BS.null ctx = Nothing
   | otherwise = Just ctx
 
+-- | The SLH-DSA set list: all twelve FIPS 205 sets.
+t16SlhdsaSets :: [PqcSigAlg]
+t16SlhdsaSets = slhdsaSets
+
+-- | SLH-DSA capability names: one pure-sign name per set. The
+-- pre-probe caps cover 't16SlhdsaSets'; 'probeCaps' keeps each
+-- set under its own pkey gate. Pre-hash specs ride the same
+-- set names (message-encoding 0 needs no per-digest cap).
+osslSlhdsaSpecNames :: [PqcSigAlg] -> [String]
+osslSlhdsaSpecNames sets =
+  [ name
+  | alg <- sets
+  , Just name <- [slhdsaSigCap (SigSLHDSA alg BS.empty True)]
+  ]
+
+-- | Per-name SLH-DSA parameter notes for the capability report.
+osslSlhdsaNotes :: [PqcSigAlg] -> [(String, String)]
+osslSlhdsaNotes sets =
+  [ (name, "pure SLH-DSA plus 0..255-byte contexts, hedged or deterministic, one-shot; HashSLH-DSA pre-hash (generic row plus 10 hash variants) under message-encoding 0; raw fixed-width signatures")
+  | alg <- sets
+  , Just name <- [slhdsaSigCap (SigSLHDSA alg BS.empty True)]
+  ]
+
+-- | Native set selection for one SLH-DSA spec: the provider fetch
+-- name, pure/context mode only. 'Nothing' means unservable (a
+-- non-SLH-DSA set - ML-DSA levels are never SLH-DSA specs).
+slhdsaNativeAlg :: PqcSigAlg -> Maybe String
+slhdsaNativeAlg alg = case alg of
+  SLH_DSA_SHA2_128s -> Just "SLH-DSA-SHA2-128s"
+  SLH_DSA_SHA2_128f -> Just "SLH-DSA-SHA2-128f"
+  SLH_DSA_SHA2_192s -> Just "SLH-DSA-SHA2-192s"
+  SLH_DSA_SHA2_192f -> Just "SLH-DSA-SHA2-192f"
+  SLH_DSA_SHA2_256s -> Just "SLH-DSA-SHA2-256s"
+  SLH_DSA_SHA2_256f -> Just "SLH-DSA-SHA2-256f"
+  SLH_DSA_SHAKE_128s -> Just "SLH-DSA-SHAKE-128s"
+  SLH_DSA_SHAKE_128f -> Just "SLH-DSA-SHAKE-128f"
+  SLH_DSA_SHAKE_192s -> Just "SLH-DSA-SHAKE-192s"
+  SLH_DSA_SHAKE_192f -> Just "SLH-DSA-SHAKE-192f"
+  SLH_DSA_SHAKE_256s -> Just "SLH-DSA-SHAKE-256s"
+  SLH_DSA_SHAKE_256f -> Just "SLH-DSA-SHAKE-256f"
+  _ -> Nothing
+
+-- | Spec context bytes onto the optional native context: empty is
+-- pure mode ('Nothing'), anything else rides the
+-- @context-string@ param.
+slhdsaContext :: ByteString -> Maybe ByteString
+slhdsaContext ctx
+  | BS.null ctx = Nothing
+  | otherwise = Just ctx
+
 -- | Provider fetch name and XOF flag for one pre-hash digest.
 -- (The fetch spellings twin 'digestFetchName'/'xofFetchName';
 -- the pre-hash KATs pin them behaviorally - a wrong name
@@ -99,7 +156,7 @@ prehashFetch d = case d of
   PH_SHAKE128 -> ("SHAKE-128", True)
   PH_SHAKE256 -> ("SHAKE-256", True)
 
--- | The pre-hash M' for one ML-DSA sign call: hash-specific
+-- | The pre-hash M' for one sign call: hash-specific
 -- variants hash the message through the provider; generic rows
 -- take caller-hashed input, length-checked against the digest
 -- width (the planner refuses first - this is defense in depth
@@ -112,10 +169,10 @@ prehashSignMessage ctx propq digest prehashed ctxStr msg
           ++ show (prehashOutLen digest) ++ " for " ++ show digest)))
   | otherwise = prehashRun ctx propq "sign" digest prehashed ctxStr msg
 
--- | The pre-hash M' for one ML-DSA verify call: same
+-- | The pre-hash M' for one verify call: same
 -- construction as sign, but generic input takes any length
--- (spec Table 283 constrains sign input only) and mismatches
--- naturally at the provider.
+-- (spec Tables 283/293 constrain sign input only) and
+-- mismatches naturally at the provider.
 prehashVerifyMessage :: Ptr OsslLibCtx -> String -> PrehashDigest -> Bool -> ByteString -> ByteString -> IO (EngineResult ByteString)
 prehashVerifyMessage ctx propq digest prehashed ctxStr msg =
   prehashRun ctx propq "verify" digest prehashed ctxStr msg

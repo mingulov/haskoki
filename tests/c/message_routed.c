@@ -1144,10 +1144,10 @@ static void oversize_legs(MessageApi *a) {
  * advertises must round-trip into a successful message init, and
  * rows the DG1 rule excludes (CCM, ChaCha20-Poly1305, the SSL3
  * MACs) must carry no message flag. The list count is pinned to
- * the HASKOKI_MECH_COUNT value (327), independently enforced by
+ * the HASKOKI_MECH_COUNT value (338), independently enforced by
  * scripts/check-mechanisms.py and the evidence invariants; the
  * literal keeps this consumer on the pinned headers only. */
-#define SWEEP_MECH_COUNT 327UL
+#define SWEEP_MECH_COUNT 338UL
 #define SWEEP_MSG_MASK (CKF_MESSAGE_ENCRYPT|CKF_MESSAGE_DECRYPT|CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY)
 
 static unsigned sweepSwept, sweepAbsent;
@@ -1420,14 +1420,14 @@ static void sweep_legs(MessageApi *a) {
   CK_ULONG count=0;
   CK_RV result=a->C_GetMechanismList(tokenSlot,NULL,&count);
   rv("sweep","list-count",result,CKR_OK);
-  printf("sweep:list count=%lu expected=327\n",(unsigned long)count);
-  check("sweep","list-count-327",count == SWEEP_MECH_COUNT);
+  printf("sweep:list count=%lu expected=338\n",(unsigned long)count);
+  check("sweep","list-count-338",count == SWEEP_MECH_COUNT);
   {
     CK_MECHANISM_TYPE mechs[512];
     CK_ULONG n=512;
     result=a->C_GetMechanismList(tokenSlot,mechs,&n);
     rv("sweep","list-fetch",result,CKR_OK);
-    check("sweep","list-fetch-327",n == SWEEP_MECH_COUNT);
+    check("sweep","list-fetch-338",n == SWEEP_MECH_COUNT);
   }
   sweepSwept=0;
   sweepAbsent=0;

@@ -197,9 +197,9 @@ it is not the full parity matrix.
 
 ## Coverage and buffering
 
-The [inventory](coverage.md) has 464 mechanisms: 327 behavior-tested,
-89 unsupported with reasons, 2 not applicable, and 46 planned. The native
-surface serves the 327 `support.real == "tested"` rows; a listed mechanism
+The [inventory](coverage.md) has 464 mechanisms: 338 behavior-tested,
+89 unsupported with reasons, 2 not applicable, and 35 planned. The native
+surface serves the 338 `support.real == "tested"` rows; a listed mechanism
 does not mean every parameter shape has been exercised through C.
 
 Classic multipart digest streams through backend contexts. Resource cleanup

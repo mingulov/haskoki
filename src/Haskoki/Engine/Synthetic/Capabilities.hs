@@ -185,7 +185,7 @@ synthSlhdsaSpecNames =
 -- | Per-name SLH-DSA parameter notes for the capability report.
 synthSlhdsaNotes :: [(String, String)]
 synthSlhdsaNotes =
-  [ (name, "deterministic test construction; set, context, and hedge in domain")
+  [ (name, "deterministic test construction; set, context, hedge, and pre-hash mode in domain")
   | alg <- slhdsaSets
   , Just name <- [slhdsaSigCap (SigSLHDSA alg "" True)]
   ]

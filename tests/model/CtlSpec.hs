@@ -92,12 +92,12 @@ caseCapabilities = do
   r2 <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
   assertBool "demo-maximal labeled as target" ("target-profile" `isInfixOf` ceOut r2)
   -- The catalogs derive from the registry (no stale gaps,
-  -- no phantom routes). Both engines serve all 327 tested
+  -- no phantom routes). Both engines serve all 338 tested
   -- behaviors (OpenSSL included: every behavior runs on real
   -- libcrypto since the KEM pair went real); both cover the
   -- 464-mechanism baseline exactly once.
-  checkCatalog (ceOut r2) 327 137 "synthetic"
-  checkCatalog out 327 137 "openssl"
+  checkCatalog (ceOut r2) 338 126 "synthetic"
+  checkCatalog out 338 126 "openssl"
   where
     reportLine prefix text =
       case [drop (length prefix) ln | ln <- lines text, prefix `isInfixOf` ln] of

@@ -2102,6 +2102,25 @@ caseSlhdsaRoundtrip = withSynth "11" $ \env -> do
     sign env (SigSLHDSA ML_DSA_44 "" True) key32 "msg"
   expectUnsupported "overlong context refused" =<<
     sign env (SigSLHDSA SLH_DSA_SHA2_128s (BS.replicate 256 0) True) key32 "msg"
+  -- Pre-hash specs roundtrip (variants over messages, generic
+  -- rows over width-exact digests); pre-hash never shares a
+  -- test signature with pure, and variants never with generic.
+  mapM_ (roundtripPh env) slhdsaPhSpecs
+  sph <- expectOk "sign prehash" =<< sign env slh128sPh key32 "msg"
+  assertBool "prehash separated from pure" (sph /= ss)
+  sgen <- expectOk "sign generic" =<<
+    sign env slh128sGen key32 (BS.replicate 32 0x41)
+  assertBool "generic separated from variant" (sgen /= sph)
+  expectAuthFailed "variant sig under generic rejected" =<<
+    verify env slh128sGen key32 (BS.replicate 32 0x41) sph
+  expectBadParam "generic short digest refused" =<<
+    sign env slh128sGen key32 "msg"
+  expectBadParam "generic long digest refused" =<<
+    sign env slh128sGen key32 (BS.replicate 33 0x41)
+  -- Generic verify takes any length (spec Table 293): short
+  -- input mismatches, never refuses.
+  expectAuthFailed "generic short verify mismatches" =<<
+    verify env slh128sGen key32 "msg" sgen
   -- Keygen: opaque pairs roundtrip across halves.
   (priv, Just pub) <- expectOk "keygen" =<< generateKey env (GenSLHDSA SLH_DSA_SHAKE_256f)
   sig <- expectOk "genkey sign" =<< sign env slhShake256f priv "msg"
@@ -2121,6 +2140,26 @@ caseSlhdsaRoundtrip = withSynth "11" $ \env -> do
       , ctx <- ["", "CTX"]
       , hedged <- [True, False]
       ]
+    slh128sPh = SigSLHDSA_PH SLH_DSA_SHA2_128s PH_SHA256 False "" True
+    slh128sGen = SigSLHDSA_PH SLH_DSA_SHA2_128s PH_SHA256 True "" True
+    slhdsaPhSpecs :: [SigSpec]
+    slhdsaPhSpecs =
+      [ SigSLHDSA_PH alg digest prehashed ctx hedged
+      | alg <- [SLH_DSA_SHA2_128s, SLH_DSA_SHA2_256f, SLH_DSA_SHAKE_256s]
+      , digest <- [minBound .. maxBound]
+      , (prehashed, ctx, hedged) <- [(False, "", True), (False, "CTX", False), (True, "", True)]
+      ]
+    roundtripPh env sspec@(SigSLHDSA_PH _ digest True _ _) = do
+      let label = show sspec
+          dig = BS.replicate (prehashOutLen digest) 0x41
+      sig <- expectOk ("sign " ++ label) =<< sign env sspec key32 dig
+      assertEqual ("sig length " ++ label) synthSigLength (BS.length sig)
+      expectOk ("verify " ++ label) =<< verify env sspec key32 dig sig
+      expectAuthFailed ("tampered " ++ label) =<<
+        verify env sspec key32 dig (BS.map complement sig)
+      expectAuthFailed ("wrong key " ++ label) =<<
+        verify env sspec otherKey32 dig sig
+    roundtripPh env sspec = roundtrip env sspec
     roundtrip env sspec = do
       let label = show sspec
       sig <- expectOk ("sign " ++ label) =<< sign env sspec key32 "msg"

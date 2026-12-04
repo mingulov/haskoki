@@ -3,14 +3,14 @@
  "checker_pin": "3d75c264569f195e2b90417dd8b792ffdac012a3",
  "lane": "fast",
  "totals": {
-  "skipped": 5248,
-  "n_reasons": 2787,
+  "skipped": 5462,
+  "n_reasons": 2874,
   "n_clusters": 99,
   "n_xfailed": 645
  },
  "clusters": {
   "<MECH>: registered mechanism -- tested elsewhere": {
-   "skips": 981,
+   "skips": 1014,
    "members": [
     {
      "reason": "AES_CBC: registered mechanism -- tested elsewhere",
@@ -634,6 +634,50 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: registered mechanism -- tested elsewhere",
+     "count": 3
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: registered mechanism -- tested elsewhere",
      "count": 3
     },
     {
@@ -1323,7 +1367,7 @@
    ]
   },
   "<MECH>: mechanism params are not required": {
-   "skips": 804,
+   "skips": 884,
    "members": [
     {
      "reason": "RSA_X_509: mechanism params are not required",
@@ -1551,6 +1595,46 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: mechanism params are not required",
+     "count": 8
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: mechanism params are not required",
      "count": 8
     },
     {
@@ -1832,7 +1916,7 @@
    ]
   },
   "<MECH>: CKF_SIGN_RECOVER not advertised": {
-   "skips": 325,
+   "skips": 336,
    "members": [
     {
      "reason": "AES_CBC: CKF_SIGN_RECOVER not advertised",
@@ -2456,6 +2540,50 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: CKF_SIGN_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: CKF_SIGN_RECOVER not advertised",
      "count": 1
     },
     {
@@ -3137,7 +3265,7 @@
    ]
   },
   "<MECH>: CKF_VERIFY_RECOVER not advertised": {
-   "skips": 325,
+   "skips": 336,
    "members": [
     {
      "reason": "AES_CBC: CKF_VERIFY_RECOVER not advertised",
@@ -3761,6 +3889,50 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: CKF_VERIFY_RECOVER not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: CKF_VERIFY_RECOVER not advertised",
      "count": 1
     },
     {
@@ -4442,7 +4614,7 @@
    ]
   },
   "<MECH>: CKF_DIGEST not advertised": {
-   "skips": 310,
+   "skips": 321,
    "members": [
     {
      "reason": "AES_CBC: CKF_DIGEST not advertised",
@@ -5050,6 +5222,50 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: CKF_DIGEST not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: CKF_DIGEST not advertised",
      "count": 1
     },
     {
@@ -5687,7 +5903,7 @@
    ]
   },
   "<MECH>: registry negative permission test needs secret-key keygen": {
-   "skips": 331,
+   "skips": 375,
    "members": [
     {
      "reason": "RSA_PKCS_OAEP: registry negative permission test needs secret-key keygen",
@@ -5858,6 +6074,50 @@
      "count": 4
     },
     {
+     "reason": "HASH_SLH_DSA: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: registry negative permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
      "reason": "MD5_RSA_PKCS: registry negative permission test needs secret-key keygen",
      "count": 4
     },
@@ -5968,7 +6228,7 @@
    ]
   },
   "<MECH>: CKF_DECRYPT not advertised": {
-   "skips": 270,
+   "skips": 281,
    "members": [
     {
      "reason": "AES_CBC_ENCRYPT_DATA: CKF_DECRYPT not advertised",
@@ -6412,6 +6672,50 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: CKF_DECRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: CKF_DECRYPT not advertised",
      "count": 1
     },
     {
@@ -7053,7 +7357,7 @@
    ]
   },
   "<MECH>: CKF_ENCRYPT not advertised": {
-   "skips": 270,
+   "skips": 281,
    "members": [
     {
      "reason": "AES_CBC_ENCRYPT_DATA: CKF_ENCRYPT not advertised",
@@ -7497,6 +7801,50 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: CKF_ENCRYPT not advertised",
+     "count": 1
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: CKF_ENCRYPT not advertised",
      "count": 1
     },
     {
@@ -9868,7 +10216,7 @@
    ]
   },
   "<MECH>: registry message permission test needs secret-key keygen": {
-   "skips": 244,
+   "skips": 288,
    "members": [
     {
      "reason": "RSA_X_509: registry message permission test needs secret-key keygen",
@@ -10000,6 +10348,50 @@
     },
     {
      "reason": "HASH_ML_DSA_SHAKE256: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA224: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA256: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA384: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_224: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_256: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_384: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA3_512: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHA512: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE128: registry message permission test needs secret-key keygen",
+     "count": 4
+    },
+    {
+     "reason": "HASH_SLH_DSA_SHAKE256: registry message permission test needs secret-key keygen",
      "count": 4
     },
     {
@@ -10483,12 +10875,8 @@
    ]
   },
   "<MECH> not supported by module": {
-   "skips": 77,
+   "skips": 24,
    "members": [
-    {
-     "reason": "CKM_HASH_SLH_DSA not supported by module",
-     "count": 13
-    },
     {
      "reason": "CKM_HSS_KEY_PAIR_GEN not supported by module",
      "count": 5
@@ -10500,46 +10888,6 @@
     {
      "reason": "CKM_XMSS_KEY_PAIR_GEN not supported by module",
      "count": 5
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA224 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA256 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA384 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA3_224 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA3_256 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA3_384 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA3_512 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHA512 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHAKE128 not supported by module",
-     "count": 4
-    },
-    {
-     "reason": "CKM_HASH_SLH_DSA_SHAKE256 not supported by module",
-     "count": 4
     },
     {
      "reason": "CKM_HSS not supported by module",
@@ -10556,11 +10904,11 @@
    ]
   },
   "No KAT vectors for this mechanism": {
-   "skips": 101,
+   "skips": 112,
    "members": [
     {
      "reason": "No KAT vectors for this mechanism",
-     "count": 101
+     "count": 112
     }
    ]
   },

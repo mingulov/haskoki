@@ -437,11 +437,23 @@ slhdsaSets =
 
 -- | Capability string required by one SLH-DSA spec: the engine
 -- set name (@SLH-DSA-SHA2-128s@, ...), either hedge, contexts to
--- 255 bytes (the FIPS 205 bound). 'Nothing' means the spec is
+-- 255 bytes (the FIPS 205 bound). Pre-hash specs ride the same
+-- set names (the R-11 probe proved message-encoding 0 for
+-- every digest, so no per-digest cap dimension exists; the
+-- spec carries the 'PrehashDigest' itself, so off-table
+-- digests are unrepresentable). 'Nothing' means the spec is
 -- never servable (non-SLH-DSA family or an overlong context).
 slhdsaSigCap :: SigSpec -> Maybe String
-slhdsaSigCap (SigSLHDSA alg ctx _)
+slhdsaSigCap (SigSLHDSA alg ctx _) = slhdsaSetCap alg ctx
+slhdsaSigCap (SigSLHDSA_PH alg _ _ ctx _) = slhdsaSetCap alg ctx
+slhdsaSigCap _ = Nothing
+
+-- | The set capability name for one SLH-DSA set + context
+-- ('Nothing' for off-family sets or overlong contexts).
+slhdsaSetCap :: PqcSigAlg -> ByteString -> Maybe String
+slhdsaSetCap alg ctx
   | BS.length ctx <= 255 = slhName alg
+  | otherwise = Nothing
   where
     slhName SLH_DSA_SHA2_128s = Just "SLH-DSA-SHA2-128s"
     slhName SLH_DSA_SHA2_128f = Just "SLH-DSA-SHA2-128f"
@@ -456,7 +468,6 @@ slhdsaSigCap (SigSLHDSA alg ctx _)
     slhName SLH_DSA_SHAKE_256s = Just "SLH-DSA-SHAKE-256s"
     slhName SLH_DSA_SHAKE_256f = Just "SLH-DSA-SHAKE-256f"
     slhName _ = Nothing
-slhdsaSigCap _ = Nothing
 
 -- | Capability string required by one ECDH spec: @ECDH@ for plain
 -- agreement, @ECDH-COFACTOR@ for cofactor-multiplied.
@@ -819,6 +830,14 @@ data SigSpec
       { sigPqcAlg :: !PqcSigAlg
       , sigContext :: !ByteString
       , sigHedge :: !Bool
+      }
+  | SigSLHDSA_PH
+      { sigPqcAlg :: !PqcSigAlg
+      , sigPhDigest :: !PrehashDigest -- ^ the pre-hash function (one of the ten)
+      , sigPhPrehashed :: !Bool -- ^ True: the input is PH(M) (generic row);
+                                -- False: hash the message first (variants)
+      , sigContext :: !ByteString
+      , sigHedge :: !Bool -- ^ hedged vs deterministic
       }
   deriving (Eq, Show)
 

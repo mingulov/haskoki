@@ -205,7 +205,7 @@ tree, not carried-over figures.
 | `RecipePubPrivSpec.hs` | Pub-from-priv recipe tests. | — | 10 |
 | `RecipeRsaSpec.hs` | RSA PKCS#1 v1.5 recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 23 |
 | `RecipeRsaX931Spec.hs` | RSA-X9.31 recipe tests (slice 11o, stage 1). | — | 9 |
-| `RecipeSlhDsaSpec.hs` | SLH-DSA recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 21 |
+| `RecipeSlhDsaSpec.hs` | SLH-DSA recipe tests. | `CKR_DATA_LEN_RANGE` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_NOT_INITIALIZED` | 60 |
 | `RecipeSp800108Spec.hs` | SP 800-108 recipe tests. | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_SIZE_RANGE` | 44 |
 | `RecipeSsl3Spec.hs` | SSL3 recipe pins (slice 11n, stage 1: codec/table/validation). | — | 14 |
 | `RecipeTlsKdfSpec.hs` | TLS-KDF recipe pins (slice 11i). | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` | 30 |
@@ -312,11 +312,11 @@ call sites above); the rest serve the code at the edge.
 | `core/Haskoki/Operation/Message.hs:757` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Message.hs:820` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Message.hs:873` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:52` | export | `, interpretError` |
-| `core/Haskoki/Operation/Signature.hs:351` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:472` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:575` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Signature.hs:687` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:53` | export | `, interpretError` |
+| `core/Haskoki/Operation/Signature.hs:377` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:498` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:601` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Signature.hs:713` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `src/Haskoki/Runtime/Async/Operations.hs:50` | import | `import Haskoki.Operation (TypedError (..), interpretError, keptCause)` |
 | `src/Haskoki/Runtime/Async/Operations.hs:354` | call site (serving) | `code = interpretError fid (TyCrypto err)` |
 | `src/Haskoki/Runtime/Async/Operations.hs:434` | call site (tag-only) | `heldTag fid (GotCryptoError e) = show (interpretError fid (TyCrypto e))` |

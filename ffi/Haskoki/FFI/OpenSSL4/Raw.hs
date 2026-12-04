@@ -75,6 +75,8 @@ module Haskoki.FFI.OpenSSL4.Raw
   , slhdsaSign
   , slhdsaVerify
   , slhdsaGen
+  , slhdsaSignPh
+  , slhdsaVerifyPh
   , mlkemEncaps
   , mlkemDecaps
   , mlkemGen
@@ -305,6 +307,12 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_slhdsa_verify"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_slhdsa_gen"
   c_slhdsa_gen :: Ptr OsslLibCtx -> CString -> CString -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_slhdsa_sign_ph"
+  c_slhdsa_sign_ph :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_slhdsa_verify_ph"
+  c_slhdsa_verify_ph :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mlkem_encaps"
   c_mlkem_encaps :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
@@ -1150,6 +1158,30 @@ slhdsaGen ctx propq algname =
         if rc /= 0
           then pure (Left (fromIntegral rc))
           else collectPair ppriv npriv ppub npub
+
+-- | Pre-hash SLH-DSA sign: the raw signature for (set name,
+-- PKCS#8, caller-formed M', deterministic flag); the context
+-- rides inside M' only (encoding 0 takes no context-string
+-- param). @True@ selects deterministic signing; @False@ is
+-- the provider default (proven hedged).
+slhdsaSignPh :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Bool -> IO (Either Int ByteString)
+slhdsaSignPh ctx algname propq privDer msg deterministic =
+  withCString algname $ \calg ->
+    withCString propq $ \cpq ->
+      withBytes privDer $ \(ppriv, npriv) ->
+        withBytes msg $ \(pmsg, nmsg) ->
+          withOut (c_slhdsa_sign_ph ctx calg cpq ppriv npriv pmsg nmsg (if deterministic then 1 else 0))
+
+-- | Pre-hash SLH-DSA verify: 1 valid, 0 mismatch, negative shim
+-- code. The message is the caller-formed M'.
+slhdsaVerifyPh :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> IO Int
+slhdsaVerifyPh ctx algname propq pubDer msg sig =
+  withCString algname $ \calg ->
+    withCString propq $ \cpq ->
+      withBytes pubDer $ \(ppub, npub) ->
+        withBytes msg $ \(pmsg, nmsg) ->
+          withBytes sig $ \(psig, nsig) ->
+            fromIntegral <$> c_slhdsa_verify_ph ctx calg cpq ppub npub pmsg nmsg psig nsig
 
 -- | ML-KEM encapsulate: ct||ss for (set name, SPKI DER or raw
 -- ek); the shim splits nothing - the caller frames by the

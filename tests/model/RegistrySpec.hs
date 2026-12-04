@@ -74,6 +74,7 @@ spec = testGroup "descriptor registry"
   , testCase "key-material mechs promoted to behavior" caseKeyMatPromoted
   , testCase "PBE mechs promoted to behavior" casePbePromoted
   , testCase "ML-DSA pre-hash mechs promoted to behavior" caseMldsaPrehashPromoted
+  , testCase "SLH-DSA pre-hash mechs promoted to behavior" caseSlhdsaPrehashPromoted
   , testCase "Catalog-only rows never execute" caseCatalogOnlyNeverExecutes
   , testCase "Specials stay catalog-only" caseSpecialsCatalogOnly
   ]
@@ -215,6 +216,17 @@ caseCurated = do
     , MechanismId Gen.ckm_SLH_DSA
     , MechanismId Gen.ckm_X9_42_DH_KEY_PAIR_GEN
     , MechanismId Gen.ckm_X9_42_DH_DERIVE
+    , MechanismId Gen.ckm_HASH_SLH_DSA
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA224
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA256
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA384
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA512
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA3_224
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA3_256
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA3_384
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHA3_512
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHAKE128
+    , MechanismId Gen.ckm_HASH_SLH_DSA_SHAKE256
     , MechanismId Gen.ckm_SHA256_RSA_PKCS
     , MechanismId Gen.ckm_SHA384_RSA_PKCS
     , MechanismId Gen.ckm_SHA512_RSA_PKCS
@@ -540,11 +552,11 @@ caseJsonProjection = do
   -- verbatim (the AES-CBC pin extends to the promoted routes).
   mapM_ (\line -> assertBool ("reviewed line present: " ++ T.unpack line)
     (line `elem` dumpLines)) expectedHead
-  -- schema + 327 behavior + 137 catalog-only + catalog line.
+  -- schema + 338 behavior + 126 catalog-only + catalog line.
   assertEqual "dump line count" 466 (length dumpLines)
-  assertEqual "behavior line count" 327
+  assertEqual "behavior line count" 338
     (length (filter ("mech|" `T.isPrefixOf`) dumpLines))
-  assertEqual "catalog-only line count" 137
+  assertEqual "catalog-only line count" 126
     (length (filter ("inv|" `T.isPrefixOf`) dumpLines))
   catalogLine <- case reverse dumpLines of
     (c : _) -> pure c
@@ -1031,6 +1043,29 @@ caseMldsaPrehashPromoted = do
         (isExecutable reg (mkCapabilities [(mid, op)]) mid op))
         [OpSign, OpVerify, OpMessageSign, OpMessageVerify]
 
+caseSlhdsaPrehashPromoted :: IO ()
+caseSlhdsaPrehashPromoted = do
+  -- The 11 SLH-DSA pre-hash behaviors (generic 0x34 plus the 10
+  -- Table 294 variants) resolve with the sign/verify routes
+  -- and execute under caps.
+  let mids = map MechanismId
+        [0x34, 0x36, 0x37, 0x38, 0x39, 0x3a
+        , 0x3b, 0x3c, 0x3d, 0x3e, 0x3f
+        ]
+  mapM_ checkOne mids
+  where
+    checkOne mid = do
+      let reg = curatedRegistry
+      assertEqual ("supported " ++ show mid) StatusSupported (describeStatus reg mid)
+      case lookupBehavior reg mid of
+        Nothing -> assertFailure ("behavior must resolve " ++ show mid)
+        Just d -> assertEqual ("slhdsa-prehash routes " ++ show mid)
+          [OpSign, OpVerify, OpMessageSign, OpMessageVerify]
+          (map routeOperation (descRoutes d))
+      mapM_ (\op -> assertBool ("executable " ++ show mid ++ " " ++ show op)
+        (isExecutable reg (mkCapabilities [(mid, op)]) mid op))
+        [OpSign, OpVerify, OpMessageSign, OpMessageVerify]
+
 caseCatalogOnlyNeverExecutes :: IO ()
 caseCatalogOnlyNeverExecutes = do
   -- S15 honesty guard: every catalog-only id from the canonical
@@ -1048,7 +1083,7 @@ caseCatalogOnlyNeverExecutes = do
         ]
       allOps = [minBound .. maxBound] :: [Operation]
       reg = curatedRegistry
-  assertEqual "guard covers every catalog row" 137 (length invIds)
+  assertEqual "guard covers every catalog row" 126 (length invIds)
   mapM_ (checkOne reg allOps) invIds
   where
     parseHex w = case reads (T.unpack w) :: [(Word, String)] of

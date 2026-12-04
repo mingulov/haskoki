@@ -99,7 +99,7 @@ import Foreign.Ptr (Ptr, nullPtr)
 import qualified Haskoki.FFI.OpenSSL4.Raw as Raw
 import Haskoki.Der (coveredCurveNames, edwardsCurveNames, integerToBE, montgomeryCurveNames)
 import Haskoki.Engine.Backend
-import Haskoki.Engine.OpenSSL4.Pqc (mldsaContext, mldsaNativeAlg, osslMldsaNotes, osslMldsaSpecNames, prehashSignMessage, prehashVerifyMessage, t16MldsaLevels)
+import Haskoki.Engine.OpenSSL4.Pqc (mldsaContext, mldsaNativeAlg, osslMldsaNotes, osslMldsaSpecNames, prehashSignMessage, prehashVerifyMessage, slhdsaContext, slhdsaNativeAlg, osslSlhdsaNotes, osslSlhdsaSpecNames, t16MldsaLevels, t16SlhdsaSets)
 import Haskoki.Recipe.Dh (dhPrimeWidthOfDer)
 import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhPeerWidth, xdhSecretWidth)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
@@ -488,6 +488,35 @@ instance CryptoBackend OpenSSL4 where
                 | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
                 | otherwise -> nativeFail "sign" code
               Right sig -> pure (EngineOk sig)
+        -- Pre-hash SLH-DSA (HashSLH-DSA): 'prehashSignMessage'
+        -- hashes the message for hash-specific variants
+        -- (generic rows take caller-hashed input,
+        -- length-checked) and forms the external M', which
+        -- signs with provider encoding disabled (never the
+        -- pure-encoding shortcut). Same set/key rules as
+        -- pure: the shim checks the key's actual keymgmt
+        -- type name against the set (provider SLH-DSA keys
+        -- report base_id 0, so NIDs cannot work), garbage
+        -- and cross-set keys refuse typed, deterministic
+        -- hedge selects FIPS 205 deterministic signing,
+        -- and the context rides inside M' only.
+        SigSLHDSA_PH alg digest prehashed ctx hedged -> case slhdsaNativeAlg alg of
+          Nothing -> pure (EngineFail (BackendUnsupported "sign"
+            ("no provider name: " ++ show spec)))
+          Just algname -> do
+            mPh <- withForeignPtr (osslEnv env) $ \_ ->
+              prehashSignMessage (osslCtx env) (osslPropQ env) digest prehashed ctx msg
+            case mPh of
+              EngineFail err -> pure (EngineFail err)
+              EngineOk mPrime -> do
+                r <- withForeignPtr (osslEnv env) $ \_ ->
+                  Raw.slhdsaSignPh (osslCtx env) algname (osslPropQ env) kb mPrime
+                    (not hedged)
+                case r of
+                  Left code
+                    | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
+                    | otherwise -> nativeFail "sign" code
+                  Right sig -> pure (EngineOk sig)
         SigRSA_PKCS1v15 alg -> case digestFetchName alg of
           -- Unreachable post-guard (the guard only admits probed
           -- fixed-width digests); typed, never a crash.
@@ -593,6 +622,26 @@ instance CryptoBackend OpenSSL4 where
               Raw.slhdsaVerify (osslCtx env) algname (osslPropQ env) kb msg
                 (slhdsaContext ctx) sig
             verifyRc "verify" "signature is not a raw SLH-DSA signature" rc
+        -- Pre-hash verify over the caller-formed M' (same
+        -- encoding-0 path as pre-hash sign). Generic input of
+        -- any length mismatches rather than refuses: spec
+        -- Table 293 constrains sign input to the hash length
+        -- while verify takes any length, so a wrong-length
+        -- digest simply never verifies. Off-width witnesses
+        -- keep the fixed-width SIGLEN short-circuit, without
+        -- calling the provider.
+        SigSLHDSA_PH alg digest prehashed ctx _ -> case slhdsaNativeAlg alg of
+          Nothing -> pure (EngineFail (BackendUnsupported "verify"
+            ("no provider name: " ++ show spec)))
+          Just algname -> do
+            mPh <- withForeignPtr (osslEnv env) $ \_ ->
+              prehashVerifyMessage (osslCtx env) (osslPropQ env) digest prehashed ctx msg
+            case mPh of
+              EngineFail err -> pure (EngineFail err)
+              EngineOk mPrime -> do
+                rc <- withForeignPtr (osslEnv env) $ \_ ->
+                  Raw.slhdsaVerifyPh (osslCtx env) algname (osslPropQ env) kb mPrime sig
+                verifyRc "verify" "signature is not a raw SLH-DSA signature" rc
         SigRSA_PKCS1v15 alg -> case digestFetchName alg of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no fetch name: " ++ show alg)))
@@ -1273,28 +1322,6 @@ osslEddsaNotes curves =
   , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") BS.empty)]
   ]
 
--- | The SLH-DSA set list: all twelve FIPS 205 sets.
-t16SlhdsaSets :: [PqcSigAlg]
-t16SlhdsaSets = slhdsaSets
-
--- | SLH-DSA capability names: one pure-sign name per set. The
--- pre-probe caps cover 't16SlhdsaSets'; 'probeCaps' keeps each
--- set under its own pkey gate.
-osslSlhdsaSpecNames :: [PqcSigAlg] -> [String]
-osslSlhdsaSpecNames sets =
-  [ name
-  | alg <- sets
-  , Just name <- [slhdsaSigCap (SigSLHDSA alg BS.empty True)]
-  ]
-
--- | Per-name SLH-DSA parameter notes for the capability report.
-osslSlhdsaNotes :: [PqcSigAlg] -> [(String, String)]
-osslSlhdsaNotes sets =
-  [ (name, "pure SLH-DSA plus 0..255-byte contexts, hedged or deterministic, one-shot; raw fixed-width signatures")
-  | alg <- sets
-  , Just name <- [slhdsaSigCap (SigSLHDSA alg BS.empty True)]
-  ]
-
 -- | The ML-KEM set list: all three FIPS 203 sets.
 t16MlkemSets :: [PqcKemAlg]
 t16MlkemSets = [ML_KEM_512, ML_KEM_768, ML_KEM_1024]
@@ -1711,33 +1738,6 @@ eddsaFetchName name = case BC8.unpack name of
   "Ed25519" -> "ED25519"
   "Ed448" -> "ED448"
   other -> other
-
--- | Native set selection for one SLH-DSA spec: the provider fetch
--- name, pure/context mode only. 'Nothing' means unservable (a
--- non-SLH-DSA set - ML-DSA levels are never SLH-DSA specs).
-slhdsaNativeAlg :: PqcSigAlg -> Maybe String
-slhdsaNativeAlg alg = case alg of
-  SLH_DSA_SHA2_128s -> Just "SLH-DSA-SHA2-128s"
-  SLH_DSA_SHA2_128f -> Just "SLH-DSA-SHA2-128f"
-  SLH_DSA_SHA2_192s -> Just "SLH-DSA-SHA2-192s"
-  SLH_DSA_SHA2_192f -> Just "SLH-DSA-SHA2-192f"
-  SLH_DSA_SHA2_256s -> Just "SLH-DSA-SHA2-256s"
-  SLH_DSA_SHA2_256f -> Just "SLH-DSA-SHA2-256f"
-  SLH_DSA_SHAKE_128s -> Just "SLH-DSA-SHAKE-128s"
-  SLH_DSA_SHAKE_128f -> Just "SLH-DSA-SHAKE-128f"
-  SLH_DSA_SHAKE_192s -> Just "SLH-DSA-SHAKE-192s"
-  SLH_DSA_SHAKE_192f -> Just "SLH-DSA-SHAKE-192f"
-  SLH_DSA_SHAKE_256s -> Just "SLH-DSA-SHAKE-256s"
-  SLH_DSA_SHAKE_256f -> Just "SLH-DSA-SHAKE-256f"
-  _ -> Nothing
-
--- | Spec context bytes onto the optional native context: empty is
--- pure mode ('Nothing'), anything else rides the
--- @context-string@ param.
-slhdsaContext :: ByteString -> Maybe ByteString
-slhdsaContext ctx
-  | BS.null ctx = Nothing
-  | otherwise = Just ctx
 
 -- | OAEP availability: the RSA pkey gate (witnessed by the
 -- probe-narrowed RSA signature set) plus per-digest fetch probes

@@ -3850,6 +3850,158 @@ end:
     return rc;
 }
 
+/* Pre-hash SLH-DSA (FIPS 205 HashSLH-DSA): msg is the
+ * caller-formed external encoding M' = 0x01 || len(ctx) || ctx
+ * || DER-OID(PH) || PH(message), signed with internal encoding
+ * disabled (message-encoding 0 - the R-11 probe path, never the
+ * pure-encoding shortcut). The context rides inside M' only
+ * (calibrated ctx_mode=embed: no context-string param here).
+ * deterministic selects FIPS 205 deterministic signing
+ * (CKH_DETERMINISTIC_REQUIRED); zero is the provider default
+ * (proven hedged). Key rules, signature widths, and error codes
+ * match hsk_ossl4_slhdsa_sign. */
+long hsk_ossl4_slhdsa_sign_ph(OSSL_LIB_CTX *ctx, const char *algname,
+                              const char *propq, const unsigned char *priv_der,
+                              size_t priv_len, const unsigned char *msg,
+                              size_t msglen, int deterministic,
+                              unsigned char **out)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_PKEY *pkey = NULL;
+    EVP_PKEY_CTX *sctx = NULL;
+    EVP_SIGNATURE *sigalg = NULL;
+    unsigned char *sig = NULL;
+    size_t siglen = 0;
+    size_t alloc = 0;
+    long rc = HSK_OSSL4_ERR_NATIVE;
+    int encoding = 0;
+
+    if (ctx == NULL || propq == NULL || out == NULL ||
+        (msg == NULL && msglen > 0))
+        return HSK_OSSL4_ERR_BADPARAM;
+    if (hsk_ossl4_slhdsa_name(algname) == NULL)
+        return HSK_OSSL4_ERR_BADPARAM;
+
+    pkey = hsk_ossl4_load_priv(ctx, propq, priv_der, priv_len);
+    if (pkey == NULL)
+        return HSK_OSSL4_ERR_BADKEY;
+    /* Same set-match rule as pure sign: the key's actual
+     * algorithm must match the requested set. */
+    if (!hsk_ossl4_slhdsa_key_matches(pkey, algname)) {
+        EVP_PKEY_free(pkey);
+        return HSK_OSSL4_ERR_BADKEY;
+    }
+    sctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
+    sigalg = EVP_SIGNATURE_fetch(ctx, algname, propq);
+    if (sctx == NULL || sigalg == NULL)
+        goto end;
+    {
+        OSSL_PARAM params[3];
+        size_t n = 0;
+
+        params[n++] = OSSL_PARAM_construct_int(
+            OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING, &encoding);
+        if (deterministic)
+            params[n++] = OSSL_PARAM_construct_int(
+                OSSL_SIGNATURE_PARAM_DETERMINISTIC, &deterministic);
+        params[n] = OSSL_PARAM_construct_end();
+        if (EVP_PKEY_sign_message_init(sctx, sigalg, params) <= 0)
+            goto end;
+    }
+    if (EVP_PKEY_sign(sctx, NULL, &siglen, msg, msglen) <= 0)
+        goto end;
+    alloc = siglen;
+    sig = OPENSSL_malloc(alloc);
+    if (sig == NULL) {
+        rc = HSK_OSSL4_ERR_NOMEM;
+        goto end;
+    }
+    HSK_SEAM_NOTE(HSK_OSSL4_SEAM_PKEY_SIGN, sig, alloc);
+    if (HSK_PKEY_SIGN_OUT(sctx, sig, &siglen, msg, msglen) <= 0) {
+        OPENSSL_clear_free(sig, alloc);
+        sig = NULL;
+        goto end;
+    }
+    *out = sig;
+    rc = (long)siglen;
+    sig = NULL;
+
+end:
+    if (sig != NULL)
+        OPENSSL_clear_free(sig, alloc);
+    EVP_SIGNATURE_free(sigalg);
+    EVP_PKEY_CTX_free(sctx);
+    EVP_PKEY_free(pkey);
+    return rc;
+}
+
+/* Pre-hash verify over the caller-formed M' (same encoding-0
+ * path as pre-hash sign). Fixed widths
+ * (7856/17088/16224/35664/29792/49856): anything else is
+ * disproved by length alone (SIGLEN) without calling the
+ * provider; right-length bad signatures still answer mismatch
+ * (0). */
+int hsk_ossl4_slhdsa_verify_ph(OSSL_LIB_CTX *ctx, const char *algname,
+                               const char *propq, const unsigned char *pub_der,
+                               size_t pub_len, const unsigned char *msg,
+                               size_t msglen, const unsigned char *sig,
+                               size_t siglen)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_PKEY *pkey = NULL;
+    EVP_PKEY_CTX *vctx = NULL;
+    EVP_SIGNATURE *sigalg = NULL;
+    int rc = HSK_OSSL4_ERR_NATIVE;
+    size_t expect;
+    int encoding = 0;
+
+    if (ctx == NULL || propq == NULL || sig == NULL ||
+        (msg == NULL && msglen > 0))
+        return HSK_OSSL4_ERR_BADPARAM;
+    expect = hsk_ossl4_slhdsa_siglen(algname);
+    if (expect == 0)
+        return HSK_OSSL4_ERR_BADPARAM;
+
+    pkey = hsk_ossl4_load_pub(ctx, propq, pub_der, pub_len);
+    if (pkey == NULL)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (!hsk_ossl4_slhdsa_key_matches(pkey, algname)) {
+        EVP_PKEY_free(pkey);
+        return HSK_OSSL4_ERR_BADKEY;
+    }
+    if (siglen != expect) {
+        EVP_PKEY_free(pkey);
+        ERR_clear_error();
+        return HSK_OSSL4_ERR_SIGLEN;
+    }
+    vctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
+    sigalg = EVP_SIGNATURE_fetch(ctx, algname, propq);
+    if (vctx == NULL || sigalg == NULL)
+        goto end;
+    {
+        OSSL_PARAM params[2];
+
+        params[0] = OSSL_PARAM_construct_int(
+            OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING, &encoding);
+        params[1] = OSSL_PARAM_construct_end();
+        if (EVP_PKEY_verify_message_init(vctx, sigalg, params) <= 0)
+            goto end;
+    }
+    rc = EVP_PKEY_verify(vctx, sig, siglen, msg, msglen);
+    /* 1 (valid) or 0 (bad signature); provider-internal failures
+     * stay native. */
+    if (rc < 0)
+        rc = HSK_OSSL4_ERR_NATIVE;
+    else
+        ERR_clear_error();
+
+end:
+    EVP_SIGNATURE_free(sigalg);
+    EVP_PKEY_CTX_free(vctx);
+    EVP_PKEY_free(pkey);
+    return rc;
+}
+
 /* --- ML-KEM encapsulate/decapsulate/keygen (FIPS 203) --------- */
 
 /* Canonical set name ("ML-KEM-512"/"ML-KEM-768"/"ML-KEM-1024",

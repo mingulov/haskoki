@@ -151,15 +151,19 @@ x931Floor (SigRSA_X931 (Just alg)) _
 x931Floor _ _ = Nothing
 
 -- | Pre-hash floor: generic rows sign caller digests of exactly
--- the digest width (spec Table 283); hash-specific variants
--- hash arbitrary input (empty included), and verify takes any
--- length (applied on the sign path only, like the planner
--- check and the real shim floor - the OpenSSL4 engine refuses
--- identically).
+-- the digest width (spec Tables 283/293); hash-specific
+-- variants hash arbitrary input (empty included), and verify
+-- takes any length (applied on the sign path only, like the
+-- planner check and the real shim floor - the OpenSSL4 engine
+-- refuses identically).
 prehashFloor :: SigSpec -> ByteString -> Maybe String
 prehashFloor (SigMLDSA_PH _ digest True _ _) msg
   | BS.length msg /= prehashOutLen digest =
       Just ("ML-DSA generic pre-hash input is not the digest width: "
+        ++ show (BS.length msg) ++ " bytes")
+prehashFloor (SigSLHDSA_PH _ digest True _ _) msg
+  | BS.length msg /= prehashOutLen digest =
+      Just ("SLH-DSA generic pre-hash input is not the digest width: "
         ++ show (BS.length msg) ++ " bytes")
 prehashFloor _ _ = Nothing
 
@@ -393,6 +397,8 @@ classSignFor spec@(SigMLDSA {}) identity input =
 classSignFor spec@(SigMLDSA_PH {}) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigSLHDSA {}) identity input =
+  classSign (BC8.pack (show spec)) identity input
+classSignFor spec@(SigSLHDSA_PH {}) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigRSA_PSS _) identity input =
   classSign (BC8.pack (show spec)) identity input

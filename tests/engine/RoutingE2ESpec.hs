@@ -88,6 +88,7 @@ import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
 import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams)
+import Haskoki.Recipe.SlhDsa (SlhdsaHedge (..), encodeSlhdsaParams, encodeSlhdsaPrehashParams)
 import Haskoki.Recipe.Pbe (encodePbeParams)
 import Haskoki.Recipe.Sp800108 (encodeSp800Params, maxSp800Total)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
@@ -130,6 +131,7 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: ccm roundtrip + datalen + tamper" caseDriverCcm
   , testCase "driver: ecdsa roundtrip both encodings" caseDriverEcdsa
   , testCase "driver: mldsa pre-hash roundtrip + generic" caseDriverMldsaPrehash
+  , testCase "driver: slhdsa pre-hash roundtrip + generic" caseDriverSlhdsaPrehash
   , testCase "driver: ecdh agree + truncate + refuse" caseDriverEcdh
   , testCase "driver: dh agree + truncate + refuse" caseDriverDh
   , testCase "driver: cmac KATs + truncate + refuse" caseDriverCmac
@@ -226,6 +228,10 @@ ecdhCofMech = MechanismId 0x1051
 mldsaPhMech, mldsaGenMech :: MechanismId
 mldsaPhMech = MechanismId 0x24
 mldsaGenMech = MechanismId 0x1f
+
+slhdsaPhMech, slhdsaGenMech :: MechanismId
+slhdsaPhMech = MechanismId 0x37
+slhdsaGenMech = MechanismId 0x34
 
 dhMech, dhX942Mech :: MechanismId
 dhMech = MechanismId 0x21
@@ -1285,6 +1291,63 @@ caseDriverMldsaPrehash = withBackend $ \env -> do
   bogus <- runEffect env res
     (FxSign mldsaGenMech (Just privOid)
       (encodeMldsaPrehashParams HedgePreferred BS.empty 0x4712) dig)
+  case bogus of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed, got: " ++ show other)
+
+-- | SLH-DSA pre-hash through the driver: the SHA-256 variant
+-- roundtrips (empty and context params), the generic row
+-- roundtrips over a backend digest, the message path serves
+-- the variant and refuses wrong-length generic input, and
+-- generic param faults refuse typed.
+caseDriverSlhdsaPrehash :: IO ()
+caseDriverSlhdsaPrehash = withBackend $ \env -> do
+  gen <- generateKey env (GenSLHDSA SLH_DSA_SHA2_128s)
+  (priv, pub) <- case gen of
+    EngineOk (p, Just q) -> pure (p, q)
+    other -> assertFailure ("keygen failed: " ++ show other)
+  let privOid = ObjectId 43
+      pubOid = ObjectId 44
+      res oid
+        | oid == privOid = Just priv
+        | oid == pubOid = Just pub
+        | otherwise = Nothing
+      msg = "slhdsa prehash driver roundtrip" :: ByteString
+      ctxParams = encodeSlhdsaParams SlhPreferred "CTX"
+      genParams = encodeSlhdsaPrehashParams SlhPreferred "CTX" (prehashCkm PH_SHA256)
+  sig <- runEffect env res (FxSign slhdsaPhMech (Just privOid) BS.empty msg)
+    >>= expectBytes
+  vGood <- runEffect env res (FxVerify slhdsaPhMech (Just pubOid) BS.empty msg sig)
+  assertEqual "variant verifies" (GotValid True) vGood
+  sigC <- runEffect env res (FxSign slhdsaPhMech (Just privOid) ctxParams msg)
+    >>= expectBytes
+  vCtx <- runEffect env res (FxVerify slhdsaPhMech (Just pubOid) ctxParams msg sigC)
+  assertEqual "variant ctx verifies" (GotValid True) vCtx
+  vBad <- runEffect env res
+    (FxVerify slhdsaPhMech (Just pubOid) ctxParams msg (BS.map (255 -) sigC))
+  assertEqual "variant tamper rejects" (GotValid False) vBad
+  dig <- digestOneShot env D_SHA256 msg >>= \r -> case r of
+    EngineOk d -> pure d
+    other -> assertFailure ("digest failed: " ++ show other)
+  sigG <- runEffect env res (FxSign slhdsaGenMech (Just privOid) genParams dig)
+    >>= expectBytes
+  vGen <- runEffect env res (FxVerify slhdsaGenMech (Just pubOid) genParams dig sigG)
+  assertEqual "generic verifies" (GotValid True) vGen
+  sigM <- runEffect env res (FxMessageSign slhdsaPhMech (Just privOid) ctxParams msg)
+    >>= expectBytes
+  vMsg <- runEffect env res (FxMessageVerify slhdsaPhMech (Just pubOid) ctxParams msg sigM)
+  assertEqual "message variant verifies" (GotValid True) vMsg
+  badLen <- runEffect env res (FxMessageSign slhdsaGenMech (Just privOid) genParams "short")
+  case badLen of
+    GotCryptoError (CryptoBadParam _ _) -> pure ()
+    other -> assertFailure ("expected BadParam, got: " ++ show other)
+  empty <- runEffect env res (FxSign slhdsaGenMech (Just privOid) BS.empty dig)
+  case empty of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed, got: " ++ show other)
+  bogus <- runEffect env res
+    (FxSign slhdsaGenMech (Just privOid)
+      (encodeSlhdsaPrehashParams SlhPreferred BS.empty 0x4712) dig)
   case bogus of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
