@@ -631,7 +631,7 @@ MODSIZE_ALLOW = {
     "src/Haskoki/Engine/OpenSSL4.hs":
         (2389, "owner-call skip: FFI-adjacent, weak seams"),
     "core/Haskoki/Transition.hs":
-        (1624, "owner-call skip: weak seams; publish leg split to Transition/Publish.hs, label leaf to Transition/OpName.hs, init-pin planner leaf to Transition/InitPin.hs"),
+        (1621, "owner-call skip: weak seams; publish leg split to Transition/Publish.hs, label leaf to Transition/OpName.hs, init-pin planner leaf to Transition/InitPin.hs"),
 }
 
 # Split-family import confinement (0.6.4 guardrail): a split child's

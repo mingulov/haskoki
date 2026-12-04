@@ -136,7 +136,8 @@ import Haskoki.Operation.Message
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
-  , retryMessageStaged
+  , retryMsgNextFor
+  , retryMsgOneShotFor
   )
 import Haskoki.Operation.Signature
   ( finishSign
@@ -1177,10 +1178,6 @@ slotStaged ops kind = case lookupSingle ops kind of
 retryFor :: SlotKind -> SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
 retryFor kind ops intent = retryStaged ops kind intent
 
--- | A family-pinned message retry for 'planRetryable'.
-retryMsgFor :: MsgFamily -> SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
-retryMsgFor fam ops intent = retryMessageStaged fam ops (msgFamilyKind fam) intent
-
 -- | Pack one planner step into a plan. See 'planData'.
 packStep
   :: Request -> SessionState -> SlotKind -> SessionOps -> SessionState
@@ -1348,7 +1345,7 @@ planMsgNext :: Request -> MsgFamily -> SessionState -> PlanResult
 planMsgNext req fam st = case decodeMsgNext fam (reqInput req) of
   Nothing -> rejectArgs "malformed message-next arguments"
   Just n -> planRetryable req (msgFamilyKind fam)
-    (\ops s -> planMessageNext ops s fam n) (retryMsgFor fam) st
+    (\ops s -> planMessageNext ops s fam n) (retryMsgNextFor fam n) st
 
 -- | Plan a one-shot message: decode and run the whole message,
 -- executing its single effect.
@@ -1356,7 +1353,7 @@ planMsgOneShot :: Request -> MsgFamily -> SessionState -> PlanResult
 planMsgOneShot req fam st = case decodeMsgOneShot fam (reqInput req) of
   Nothing -> rejectArgs "malformed one-shot message arguments"
   Just o -> planRetryable req (msgFamilyKind fam)
-    (\ops s -> planMessageOneShot ops s fam "" o) (retryMsgFor fam) st
+    (\ops s -> planMessageOneShot ops s fam "" o) (retryMsgOneShotFor fam o) st
 
 -- | Plan a message final: conclude the outer context and free its slot.
 planMsgFinal :: Request -> MsgFamily -> SessionState -> PlanResult

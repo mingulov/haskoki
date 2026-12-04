@@ -36,6 +36,8 @@ module Haskoki.Operation.Message
   , planMessageOneShot
   , finishMessage
   , retryMessageStaged
+  , retryMsgNextFor
+  , retryMsgOneShotFor
   , finalizeMessage
   ) where
 
@@ -979,6 +981,43 @@ retryMessageStaged fam ops kind intent
               , StepOutcome (opCode plan) [] (Just plan)
                   ["retry still short; staged output retained"] [] Nothing
               )
+
+-- | A staged message retry pinned to the recall's per-message
+-- parameters. Pre-hash rows take no per-message parameters, so a
+-- staged retry carrying any refuses 'CKR_ARGUMENTS_BAD' WITHOUT
+-- consuming the staged output (a retry with empty parameters still
+-- drains it); every other recall retries through
+-- 'retryMessageStaged' exactly as before.
+retryMessageStagedFor
+  :: MsgFamily -> ByteString -> SessionOps -> SlotKind -> OutputIntent
+  -> (SessionOps, StepOutcome)
+retryMessageStagedFor fam params ops kind intent
+  | kind /= msgFamilyKind fam = retryMessageStaged fam ops kind intent
+  | not (BS.null params)
+  , Right ms <- withMessageSlot ops fam
+  , Just _ <- stagedOf (msCommon ms)
+  , isPrehashMech (commonMech (msCommon ms)) =
+      (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
+        "pre-hash rows take no per-message parameters"))
+  | otherwise = retryMessageStaged fam ops kind intent
+
+-- | A staged message retry for a decoded next recall: the recall's
+-- per-message parameters gate the retry (see
+-- 'retryMessageStagedFor'), then the family's slot replays.
+retryMsgNextFor
+  :: MsgFamily -> MsgNext -> SessionOps -> OutputIntent
+  -> (SessionOps, StepOutcome)
+retryMsgNextFor fam next ops intent =
+  retryMessageStagedFor fam (mnParams next) ops (msgFamilyKind fam) intent
+
+-- | A staged message retry for a decoded one-shot recall: the
+-- recall's per-message parameters gate the retry (see
+-- 'retryMessageStagedFor'), then the family's slot replays.
+retryMsgOneShotFor
+  :: MsgFamily -> MsgOneShot -> SessionOps -> OutputIntent
+  -> (SessionOps, StepOutcome)
+retryMsgOneShotFor fam one ops intent =
+  retryMessageStagedFor fam (moParams one) ops (msgFamilyKind fam) intent
 
 -- ---------------------------------------------------------------------------
 -- Outer final

@@ -71,8 +71,21 @@ import Haskoki.FFI.MessageParams
   , splitTag
   )
 import Haskoki.Operation.Cipher (finishCipher, planCipherOneShot, planCipherUpdate)
-import Haskoki.Operation.Codec (decodeInitInput, decodeMsgBegin, decodeMsgNext, decodeMsgOneShot)
-import Haskoki.Outcome (PlanResult (..), PreparedCommit (..), Rejection (..))
+import Haskoki.Operation.Codec
+  ( decodeInitInput
+  , decodeMsgBegin
+  , decodeMsgNext
+  , decodeMsgOneShot
+  , encodeMsgNext
+  , encodeMsgOneShot
+  )
+import Haskoki.Outcome
+  ( NativeOutput (..)
+  , PlanResult (..)
+  , PreparedCommit (..)
+  , Rejection (..)
+  , StateDelta (..)
+  )
 import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
 import Haskoki.Operation.Message
   ( MsgBegin (..)
@@ -1055,6 +1068,55 @@ prehashRowLegs tag mech initPa input = do
       (opsR3, _, r3) = planMessageNext opsR2 stR2 MsgSign (MsgNextSign "junk" partA True)
   assertEqual (tag ++ ": next params refused") CKR_ARGUMENTS_BAD (soCode r3)
   assertEqual (tag ++ ": refused next keeps the slot") [SlotSign] (activeSlots opsR3)
+  -- A staged retry carrying per-message bytes refuses WITHOUT
+  -- consuming the staged output: the C_SignMessage and
+  -- C_SignMessageNext recall paths gate the recall's parameters
+  -- exactly like the fresh calls above. A retry with empty
+  -- parameters still drains the preserved signature.
+  let stagedModel opsS = modelWithKey
+        { mSessions = Map.singleton (SessionId 1) (testSession { ssOps = opsS }) }
+      retryReq fid frame = Request Pkcs11_3_2 fid (Just (SessionId 1)) Nothing frame
+        [RegionBytes "message-sign" (IntentBuffer 64)]
+      checkStagedRetry label fid badFrame goodFrame opsS = do
+        case planCall defaultRules (stagedModel opsS) (retryReq fid badFrame) of
+          Reject r -> do
+            assertEqual (label ++ " params refused") CKR_ARGUMENTS_BAD (rejCode r)
+            assertEqual (label ++ " refusal carries no delta") (StateDelta []) (rejDelta r)
+          other -> assertFailure (label ++ " expected refusal, got " ++ show other)
+        case planCall defaultRules (stagedModel opsS) (retryReq fid goodFrame) of
+          Immediate pc -> do
+            assertEqual (label ++ " empty retry drains") CKR_OK (pcCode pc)
+            assertEqual (label ++ " drained bytes are the staged signature")
+              [toyTag input] (map outBytes (pcOutputs pc))
+          other -> assertFailure (label ++ " expected drain, got " ++ show other)
+  -- One-shot leg: stage with a short buffer, then retry.
+  let (opsO, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
+      (opsP, _, oP) = planMessageOneShot opsO testSession MsgSign "sig"
+        (MsgOneShotSign BS.empty input)
+  case soEffects oP of
+    [fx] -> do
+      let (opsS, short) = finishMessage F_SignMessage MsgSign opsP SlotSign "sig"
+            (runMessageSignEffect fx) (IntentBuffer 2)
+      assertEqual (tag ++ ": one-shot short stages") CKR_BUFFER_TOO_SMALL (soCode short)
+      checkStagedRetry (tag ++ ": staged one-shot") F_SignMessage
+        (encodeMsgOneShot (MsgOneShotSign "junk" input))
+        (encodeMsgOneShot (MsgOneShotSign BS.empty input))
+        opsS
+    other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
+  -- Next leg: a multipart end stages, then the same retry contract.
+  let (opsN0, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
+      (opsN1, stN1, _) = planMessageBegin opsN0 testSession MsgSign (MsgBegin BS.empty BS.empty)
+      (opsN2, _, nN) = planMessageNext opsN1 stN1 MsgSign (MsgNextSign BS.empty input True)
+  case soEffects nN of
+    [fx] -> do
+      let (opsNS, shortN) = finishMessage F_SignMessageNext MsgSign opsN2 SlotSign "sig"
+            (runMessageSignEffect fx) (IntentBuffer 2)
+      assertEqual (tag ++ ": next short stages") CKR_BUFFER_TOO_SMALL (soCode shortN)
+      checkStagedRetry (tag ++ ": staged next") F_SignMessageNext
+        (encodeMsgNext (MsgNextSign "junk" input True))
+        (encodeMsgNext (MsgNextSign BS.empty input True))
+        opsNS
+    other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
 
 -- ---------------------------------------------------------------------------
 -- Part B: family and codec mismatch
