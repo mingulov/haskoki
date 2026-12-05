@@ -30,15 +30,17 @@
 #     image id - the CI sharding, fanned out locally with at most N
 #     in flight per scripts/gate-concurrency.sh): it rebuilds the
 #     demo image and drives the entrypoint lanes itself. Each phase
-#     runs in its own process group under its own kill guard with a
+#     runs in its own session under its own kill guard (group plus
+#     session kill, so nested timeout subtrees cannot escape) with a
 #     fresh out dir, log and rc file under
 #     $EVIDENCE_DIR/demo-image/<phase>; the freeze reads the build's
 #     own image.id output (the mutable tag is never re-inspected);
 #     the join waits for all, requires all to pass, and checks each
 #     log is fresh, phase-matching and closed; recorded as ONE
-#     manifest step whose command replays the executed topology, whose
-#     phaselogs field carries all four rehashed log digests, and whose
-#     log names every phase, exit, duration and log;
+#     manifest step whose command replays the executed topology (test
+#     phases reread the rebuilt image id), whose phaselogs field
+#     carries all four rehashed log digests (not-run for unexecuted
+#     phases), and whose log names every phase, exit, duration and log;
 #   * role=nested drivers (test-demo-onboarding.sh, under
 #     test-demo-image.sh) run ONLY inside their parent and are never
 #     executed standalone here, so the parent pipeline runs once.
@@ -206,12 +208,14 @@ record_blocked() {
 # so the caller records ONE manifest step.
 run_demo_guarded() {
   # $1=log $2=seconds $3..=command. Runs the command with stdout+stderr
-  # to the log in its own process group (setsid): after the wait, SIGKILLs
-  # any surviving group members - timeout(1) kills only its direct child,
-  # so orphaned grandchildren (the driver's nested timeout subtree) would
-  # otherwise outlive the guard while still holding the log open - and
-  # reaps the group before returning. A guard timeout propagates
-  # timeout(1)'s status (137 with -s KILL: the phase died of SIGKILL).
+  # to the log in its own session (setsid): after the wait, SIGKILLs the
+  # whole process group and then the whole session - timeout(1) kills
+  # only its direct child, and the driver's nested timeout(1) subtree
+  # leaves the guard's process group for its own (same session, later
+  # reparented to init once the leader dies), so orphaned grandchildren
+  # would otherwise outlive the guard while still holding the log open -
+  # and reaps before returning. A guard timeout propagates timeout(1)'s
+  # status (137 with -s KILL: the phase died of SIGKILL).
   # Sets DEMO_GUARD_RC.
   _RG_LOG="$1"; _RG_SECS="$2"; shift 2
   setsid timeout -s KILL "$_RG_SECS" "$@" >"$_RG_LOG" 2>&1 &
@@ -219,11 +223,98 @@ run_demo_guarded() {
   wait "$_RG_PID"
   DEMO_GUARD_RC=$?
   kill -KILL "-$_RG_PID" 2>/dev/null
+  demo_kill_session "$_RG_PID"
   _RG_N=0
   while kill -0 "-$_RG_PID" 2>/dev/null && [ "$_RG_N" -lt 50 ]; do
     sleep 0.1
     _RG_N=$((_RG_N + 1))
   done
+}
+
+demo_session_members() {
+  # $1 = session id. Prints the pids in that session (space-separated,
+  # one line): via ps when present, else a /proc stat walk (the session
+  # is the field after state/ppid/pgrp past the comm). Empty when
+  # neither source exists.
+  _SM_SID="$1"
+  if command -v ps >/dev/null 2>&1; then
+    _SM_TABLE=$(ps -eo pid=,sid= 2>/dev/null) || _SM_TABLE=""
+    if [ -n "$_SM_TABLE" ]; then
+      _SM_OUT=""
+      while read -r _SM_PID _SM_PS_SID _SM_REST; do
+        case "$_SM_PID" in ''|*[!0-9]*) continue;; esac
+        if [ "${_SM_PS_SID:-}" = "$_SM_SID" ]; then
+          _SM_OUT="${_SM_OUT:+$_SM_OUT }$_SM_PID"
+        fi
+      done <<EOF_SM_TABLE
+$_SM_TABLE
+EOF_SM_TABLE
+      printf '%s' "$_SM_OUT"
+      return 0
+    fi
+  fi
+  [ -d /proc/self/fd ] || return 0
+  _SM_OUT=""
+  for _SM_S in /proc/[0-9]*/stat; do
+    [ -r "$_SM_S" ] || continue
+    _SM_PID=${_SM_S#/proc/}; _SM_PID=${_SM_PID%/stat}
+    case "$_SM_PID" in ''|*[!0-9]*) continue;; esac
+    IFS= read -r _SM_LINE <"$_SM_S" 2>/dev/null || continue
+    _SM_R=${_SM_LINE##*)}
+    _SM_R=${_SM_R# }; _SM_R=${_SM_R#* }; _SM_R=${_SM_R#* }; _SM_R=${_SM_R#* }
+    if [ "${_SM_R%% *}" = "$_SM_SID" ]; then
+      _SM_OUT="${_SM_OUT:+$_SM_OUT }$_SM_PID"
+    fi
+  done
+  printf '%s' "$_SM_OUT"
+}
+
+demo_pid_sid() {
+  # $1 = pid. Prints its session id, else nothing.
+  if command -v ps >/dev/null 2>&1; then
+    _PS_SID=$(ps -o sid= -p "$1" 2>/dev/null) || _PS_SID=""
+    printf '%s' "${_PS_SID##* }"
+    return 0
+  fi
+  if [ -r "/proc/$1/stat" ]; then
+    IFS= read -r _PS_LINE <"/proc/$1/stat" 2>/dev/null || return 0
+    _PS_R=${_PS_LINE##*)}
+    _PS_R=${_PS_R# }; _PS_R=${_PS_R#* }; _PS_R=${_PS_R#* }; _PS_R=${_PS_R#* }
+    printf '%s' "${_PS_R%% *}"
+  fi
+  return 0
+}
+
+demo_kill_session() {
+  # $1 = session id (the guard leader's pid: setsid founds a session
+  # with the leader's pid as its id). SIGKILLs every surviving member:
+  # the driver's nested timeout(1) subtree leaves the guard's process
+  # group but stays in its session (reparenting never changes it, not
+  # even to init after the leader dies), so a group kill alone cannot
+  # see it. Each pid is re-verified in-session immediately before the
+  # kill (a reused pid must never aim the SIGKILL elsewhere); repeats
+  # until the session is empty. Members can only be phase residue: the
+  # session was founded fresh by the guard, and only a setsid escapee
+  # (the join's open check still guards those) ever leaves it. Best
+  # effort when neither ps nor /proc exists (the group kill above
+  # still ran first).
+  _KS_SID="$1"
+  case "$_KS_SID" in ''|*[!0-9]*) return 0;; esac
+  _KS_ROUND=0
+  while [ "$_KS_ROUND" -lt 50 ]; do
+    _KS_ROUND=$((_KS_ROUND + 1))
+    _KS_MEMBERS=$(demo_session_members "$_KS_SID")
+    [ -n "$_KS_MEMBERS" ] || return 0
+    for _KS_PID in $_KS_MEMBERS; do
+      case "$_KS_PID" in ''|*[!0-9]*) continue;; esac
+      _KS_ACTUAL=$(demo_pid_sid "$_KS_PID")
+      if [ -n "$_KS_ACTUAL" ] && [ "$_KS_ACTUAL" = "$_KS_SID" ]; then
+        kill -KILL "$_KS_PID" 2>/dev/null
+      fi
+    done
+    sleep 0.1
+  done
+  return 0
 }
 
 demo_log_held_open() {
@@ -303,7 +394,9 @@ join_demo_phase() {
   # a log that exists, is fresher than the run start, carries THIS
   # phase's marker and is no longer held open, plus the out dir.
   # Sets DEMO_JOIN_RC to the phase exit status, or 1 with a marker
-  # line when anything is missing, stale, mismatched or still open.
+  # line when anything is missing, stale, mismatched or still open -
+  # except a guard kill (rc 137) with a straggler-held log, which keeps
+  # the kill's 137 with its own marker line (still a miss, distinctly).
   _JN_NAME="$1"; _JN_OUT="$2"; _JN_LOG="$3"; _JN_RCFILE="$4"; _JN_MARK="$5"
   DEMO_JOIN_RC=1
   _JN_VAL=$(cat "$_JN_RCFILE" 2>/dev/null) || _JN_VAL=""
@@ -328,7 +421,12 @@ join_demo_phase() {
     return
   fi
   if demo_log_held_open "$_JN_LOG"; then
-    echo "phase $_JN_NAME: LOG STILL OPEN (fail closed)" >>"$DEMO_LOG"
+    if [ "$_JN_VAL" = "137" ]; then
+      echo "phase $_JN_NAME: LOG STILL OPEN after guard kill rc=137 (fail closed)" >>"$DEMO_LOG"
+      DEMO_JOIN_RC=137
+    else
+      echo "phase $_JN_NAME: LOG STILL OPEN (fail closed)" >>"$DEMO_LOG"
+    fi
     return
   fi
   if [ ! -d "$_JN_OUT" ]; then
@@ -339,13 +437,22 @@ join_demo_phase() {
 }
 
 hash_demo_logs() {
-  # Rehashes every phase log at join time into DEMO_LOGSUMS
-  # ("build=<sha> contracts=<sha> ...", "missing" for absent logs) and
-  # appends one receipt line per phase to the combined DEMO_LOG.
+  # Rehashes each EXECUTED phase log at join time into DEMO_LOGSUMS
+  # ("build=<sha> contracts=<sha> ...", "missing" for an executed
+  # phase whose log is absent, "not-run" for phases this run never
+  # executed): a phase with no rc file fresher than the run start ($1,
+  # default the run's .run-start marker) contributes no hash, so stale
+  # prior-run logs can never pass as phase evidence. Appends one
+  # receipt line per phase to the combined DEMO_LOG.
+  _HM_MARK="${1:-$_DI_DIR/.run-start}"
   DEMO_LOGSUMS=""
   for _HL_P in build contracts full compare; do
-    _HL_SUM=$(sha256sum "$_DI_DIR/$_HL_P.log" 2>/dev/null | awk '{print $1}')
-    [ -n "$_HL_SUM" ] || _HL_SUM="missing"
+    if [ -z "$(find "$_DI_DIR/$_HL_P.rc" -newer "$_HM_MARK" 2>/dev/null)" ]; then
+      _HL_SUM="not-run"
+    else
+      _HL_SUM=$(sha256sum "$_DI_DIR/$_HL_P.log" 2>/dev/null | awk '{print $1}')
+      [ -n "$_HL_SUM" ] || _HL_SUM="missing"
+    fi
     DEMO_LOGSUMS="${DEMO_LOGSUMS:+$DEMO_LOGSUMS }$_HL_P=$_HL_SUM"
     echo "phase $_HL_P: log-sha256=$_HL_SUM" >>"$DEMO_LOG"
   done
@@ -358,7 +465,7 @@ run_demo_image_phases() {
   # then run the contracts/full/compare test phases against that id with
   # at most N in flight (N from gate-concurrency.sh, capped to the three
   # phases; the CI sharding, fanned out locally). Each phase runs in its
-  # own process group under its own kill guard (HASKOKI_DEMO_GUARD_SECS,
+  # own session under its own kill guard (HASKOKI_DEMO_GUARD_SECS,
   # default 5400). A failed build, build evidence that fails the join,
   # or an unresolvable image id still gates every test phase (NOT RUN);
   # the join then waits for all launched phases and requires all to pass
@@ -381,8 +488,14 @@ run_demo_image_phases() {
   fi
   _DI_VER=$(grep -m1 '^version:' haskoki.cabal 2>/dev/null | awk '{print $2}')
   _DI_TAG="${HASKOKI_DEMO_IMAGE:-haskoki-demo:${_DI_VER:-unknown}}"
-  DEMO_CMD="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build && { HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts & p1=\$!; HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full & p2=\$!; HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; [ \$r1 -eq 0 ] && [ \$r2 -eq 0 ] && [ \$r3 -eq 0 ]; }"
+  DEMO_CMD="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build && { HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts & p1=\$!; HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full & p2=\$!; HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; [ \$r1 -eq 0 ] && [ \$r2 -eq 0 ] && [ \$r3 -eq 0 ]; }"
   mkdir -p "$_DI_DIR" || return 0
+  # A retry over a reused evidence dir must not see prior-run phase
+  # evidence: clear every phase out dir, log and rc file up front, so a
+  # blocked path (NOT RUN) leaves nothing behind to hash.
+  for _DI_P in build contracts full compare; do
+    rm -rf "$_DI_DIR/$_DI_P" "$_DI_DIR/$_DI_P.log" "$_DI_DIR/$_DI_P.rc"
+  done
   : >"$DEMO_LOG" || return 0
   _DI_MARK="$_DI_DIR/.run-start"
   touch "$_DI_MARK" 2>/dev/null || _DI_MARK="/nonexistent-run-start"
@@ -407,12 +520,16 @@ run_demo_image_phases() {
     return 0
   fi
   DEMO_IMAGE_ID=$(cat "$_DI_DIR/build/image.id" 2>/dev/null) || DEMO_IMAGE_ID=""
+  # Strict whole-value validation (no line-oriented match): exactly
+  # sha256:<64 lowercase hex and nothing else (any second line or
+  # stray byte fails the charset), else fail closed.
+  _DI_HEX=""
   case "$DEMO_IMAGE_ID" in
-    sha256:*)
-      if ! printf '%s' "$DEMO_IMAGE_ID" | grep -qE '^sha256:[0-9a-f]{64}$'; then
-        DEMO_IMAGE_ID=""
-      fi ;;
-    *) DEMO_IMAGE_ID="" ;;
+    sha256:*) _DI_HEX=${DEMO_IMAGE_ID#sha256:} ;;
+  esac
+  case "$_DI_HEX" in
+    ''|*[!0-9a-f]*) DEMO_IMAGE_ID="" ;;
+    *) [ "${#_DI_HEX}" -eq 64 ] || DEMO_IMAGE_ID="" ;;
   esac
   if [ -z "$DEMO_IMAGE_ID" ]; then
     echo "image id: cannot resolve from the build output ($_DI_DIR/build/image.id) (fail closed)" >>"$DEMO_LOG"
@@ -434,9 +551,13 @@ run_demo_image_phases() {
   fi
   echo "slots: $_DI_SLOTS in flight (decision: gate-concurrency.log)" >>"$DEMO_LOG"
   _DI_B="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build"
-  _DI_C="HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts"
-  _DI_F="HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full"
-  _DI_K="HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare"
+  # The recorded test phases read the REBUILT image id back from the
+  # replay build's own output: baking this run's id in would test the
+  # previous image on replay.
+  _DI_FRESH="\$(cat \"$_DI_DIR/build/image.id\")"
+  _DI_C="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts"
+  _DI_F="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full"
+  _DI_K="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare"
   _DI_PROP='[ $r1 -eq 0 ] && [ $r2 -eq 0 ] && [ $r3 -eq 0 ]'
   if [ "$_DI_SLOTS" -ge 3 ]; then
     DEMO_CMD="$_DI_B && { $_DI_C & p1=\$!; $_DI_F & p2=\$!; $_DI_K & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; $_DI_PROP; }"

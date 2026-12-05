@@ -209,8 +209,17 @@ else
   IMGID=$(docker inspect --format '{{.Id}}' "$TAG" 2>/dev/null) \
     || fail "cannot inspect $TAG"
 fi
-echo "$IMGID" | grep -qE '^sha256:[0-9a-f]{64}$' \
-  || fail "image id has unexpected shape: $IMGID"
+# Strict whole-value validation (no line-oriented match): exactly
+# sha256:<64 lowercase hex and nothing else (any second line or stray
+# byte fails the charset), else fail closed.
+_IMGID_HEX=""
+case "$IMGID" in
+  sha256:*) _IMGID_HEX=${IMGID#sha256:} ;;
+esac
+case "$_IMGID_HEX" in
+  ''|*[!0-9a-f]*) fail "image id has unexpected shape: $IMGID" ;;
+  *) [ "${#_IMGID_HEX}" -eq 64 ] || fail "image id has unexpected shape: $IMGID" ;;
+esac
 IMGSIZE=$(docker inspect --format '{{.Size}}' "$IMGID")
 echo "image id: $IMGID"
 echo "image size: $IMGSIZE bytes"

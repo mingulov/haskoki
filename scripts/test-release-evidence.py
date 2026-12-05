@@ -150,10 +150,16 @@ exit 0
 # (the build's own output the freeze must read, never a tag re-inspect);
 # FAKE_DEMO_NOID_PHASE=build deletes it (unresolvable image id).
 # Subtree knobs: FAKE_DEMO_STRAY_HOLD spawns a sleep grandchild holding
-# the phase log open past stub exit (the group guard must reap it);
-# FAKE_DEMO_STRAY_ESCAPE spawns one in a NEW session holding the log
-# (only the join's open check can see it). Both record the sleep pid in
-# $OUT/stray.pid for the no-survivor assertions.
+# the phase log open past stub exit (the guard must reap it);
+# FAKE_DEMO_STRAY_ESCAPE spawns one in a NEW session holding the log (a
+# session escape: no guard kill can see it, only the join's open check).
+# FAKE_DEMO_NESTED_TIMEOUT spawns a real nested timeout(1) subtree
+# holding the log (the production driver shape: its own process group
+# but the SAME session - the group guard misses it, the session guard
+# must reap it); the inner timeout pid goes to $OUT/nested-timeout.pid
+# and its child pid to $OUT/nested-child.pid. FAKE_DEMO_STRAY_ESCAPE=1
+# fires in every phase, otherwise only in the named phase. Hold/escape
+# knobs record the sleep pid in $OUT/stray.pid for the survivor asserts.
 STUB_DEMO_IMAGE = """#!/bin/sh
 _LOG="$(dirname "${HASKOKI_DEMO_TEST_OUT:-/none}")/${1-}.log"
 _LOG_PHASE="${1-}"
@@ -172,13 +178,17 @@ fi
 if [ -n "${FAKE_DEMO_STRAY_HOLD:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   sleep 60 >>"$_LOG" 2>&1 & echo $! > "$HASKOKI_DEMO_TEST_OUT/stray.pid"
 fi
-if [ -n "${FAKE_DEMO_STRAY_ESCAPE:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+if { [ "${FAKE_DEMO_STRAY_ESCAPE:-__none__}" = "1" ] || [ "${FAKE_DEMO_STRAY_ESCAPE:-__none__}" = "${1-}" ]; } && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$HASKOKI_DEMO_TEST_OUT/stray.pid" >>"$_LOG" 2>&1 &
   _ESC_N=0
   while [ ! -f "$HASKOKI_DEMO_TEST_OUT/stray.pid" ] && [ "$_ESC_N" -lt 50 ]; do
     sleep 0.1
     _ESC_N=$((_ESC_N + 1))
   done
+fi
+if [ -n "${FAKE_DEMO_NESTED_TIMEOUT:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+  timeout -s KILL 60 sh -c 'echo $$ > "$1"; exec sleep 60' _ "$HASKOKI_DEMO_TEST_OUT/nested-child.pid" >>"$_LOG" 2>&1 &
+  echo $! > "$HASKOKI_DEMO_TEST_OUT/nested-timeout.pid"
 fi
 if [ -n "${FAKE_DEMO_SLEEP:-}" ] && [ "${1-}" != "build" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   date +%s > "$HASKOKI_DEMO_TEST_OUT/started-$1"
@@ -518,7 +528,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("rc=0", line)
         for phase in ("build", "contracts", "full", "compare"):
             self.assertIn(f"bash scripts/test-demo-image.sh {phase}", line)
-        self.assertIn(f"HASKOKI_DEMO_IMAGE={FAKE_IMAGE_ID}", line)
+        self.assertIn(
+            f'HASKOKI_DEMO_IMAGE=$(cat "{ev}/demo-image/build/image.id")', line)
+        self.assertNotIn(f"HASKOKI_DEMO_IMAGE={FAKE_IMAGE_ID}", line,
+                         "replay must read the rebuilt id, not the recorded one")
         self.assertIn("timeout -s KILL 5400", line)
 
     # A caller-provided build tag (the runbook's unique-tag convention)
@@ -705,6 +718,33 @@ class ReleaseEvidenceTests(unittest.TestCase):
             self.assertFalse(
                 (fix.root / "evidence" / "demo-image" / f"{phase}.log").exists())
 
+    # Fail closed: a valid digest plus a second invalid line is not a
+    # usable image id (a line-oriented shape check must not bless the
+    # whole value); no test phase runs.
+    def test_multiline_image_id_with_trailing_garbage_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_BUILD_ID":
+                             f"{FAKE_IMAGE_ID}\nsecond-invalid-line"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("cannot resolve", combined)
+        for phase in ("contracts", "full", "compare"):
+            self.assertIn(f"phase {phase}: NOT RUN", combined)
+
+    # Fail closed: two valid-looking lines are still not one image id
+    # (exactly one line, else no test phase runs).
+    def test_two_line_image_id_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_BUILD_ID":
+                             f"{FAKE_IMAGE_ID}\n{FAKE_RETAG_BUILD_ID}"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("cannot resolve", combined)
+        for phase in ("contracts", "full", "compare"):
+            self.assertIn(f"phase {phase}: NOT RUN", combined)
+
     # Fresh per-run phase dirs: prior-run out dirs, logs and rc files
     # are never reused; a planted stale tree is wiped and rebuilt.
     def test_prior_run_dirs_are_not_reused(self):
@@ -724,6 +764,43 @@ class ReleaseEvidenceTests(unittest.TestCase):
                          "prior-run out dir must not be reused")
         self.assertIn("stub driver test-demo-image.sh ok (phase=full ",
                       (ev / "full.log").read_text())
+
+    # A failed retry over a reused evidence dir records no prior-run
+    # phase evidence: NOT RUN phases contribute no log hashes (the
+    # stale bytes are cleared at run start and never hashed).
+    def test_failed_build_retry_records_no_stale_phase_evidence(self):
+        import hashlib
+        import re
+        import time
+        fix = self.make(env={"FAKE_DEMO_FAIL_PHASE": "build"})
+        ev = fix.root / "evidence" / "demo-image"
+        stale = {}
+        for phase in ("contracts", "full", "compare"):
+            (ev / phase).mkdir(parents=True)
+            (ev / phase / "stale-junk").write_text("prior run bytes")
+            blob = f"prior run log for {phase}".encode()
+            (ev / f"{phase}.log").write_bytes(blob)
+            (ev / f"{phase}.rc").write_text("0")
+            stale[phase] = hashlib.sha256(blob).hexdigest()
+            old = time.time() - 7200
+            os.utime(ev / f"{phase}.log", (old, old))
+            os.utime(ev / f"{phase}.rc", (old, old))
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        for phase in ("contracts", "full", "compare"):
+            self.assertIn(f"phase {phase}: NOT RUN", combined)
+            self.assertFalse((ev / phase / "stale-junk").exists(),
+                             f"prior-run {phase} dir must be cleared at run start")
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        found = re.search(r"phaselogs='([^']*)'", line)
+        self.assertIsNotNone(found, line)
+        sums = dict(part.split("=", 1) for part in found.group(1).split())
+        self.assertRegex(line, r"build=[0-9a-f]{64}")
+        for phase in ("contracts", "full", "compare"):
+            self.assertEqual(sums[phase], "not-run", line)
+            self.assertNotIn(stale[phase], line)
 
     # Fail closed: a phase log carrying another phase's marker
     # (cross-phase evidence swap) fails the step, not just any log.
@@ -815,6 +892,38 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("wait $p1", cmd)
         self.assertLess(cmd.index("wait $p1"), cmd.rindex(" & "), cmd)
 
+    # The recorded command replays against the REBUILT image: replaying
+    # with a changed build id must send the new id (read back from the
+    # replay build's own output), never the recorded run's id.
+    def test_replay_uses_rebuilt_image_id(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "3",
+                             "FAKE_DEMO_BUILD_ID": FAKE_IMAGE_ID})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cmd = self.replay_cmd(fix)
+        replay = subprocess.run(
+            ["sh", "-c", cmd], cwd=fix.root,
+            env=dict(fix.env, FAKE_DEMO_BUILD_ID=FAKE_RETAG_BUILD_ID),
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(replay.returncode, 0,
+                         f"replay must pass with the rebuilt id:\n{cmd}\n"
+                         f"{replay.stdout}\n{replay.stderr}")
+        for phase in ("contracts", "full", "compare"):
+            self.assertIn(f"(phase={phase} image={FAKE_RETAG_BUILD_ID} ",
+                          replay.stdout)
+        self.assertNotIn(f"image={FAKE_IMAGE_ID} ", replay.stdout)
+
+    # The early-failure receipt (no frozen id: the build never produced
+    # one) must quote the <frozen-id> placeholder: bare it parses as
+    # shell input redirection, not an image reference.
+    def test_early_failure_receipt_quotes_frozen_placeholder(self):
+        fix = self.make(env={"FAKE_DEMO_FAIL_PHASE": "build"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        cmd = self.replay_cmd(fix)
+        self.assertIn("HASKOKI_DEMO_IMAGE='<frozen-id>'", cmd)
+        self.assertNotIn("=<frozen-id>", cmd)
+
     # The freeze follows the build's own output: when the mutable tag
     # was retagged between build and freeze (inspect returns a different
     # id), all phases still run against the built image, and the mutable
@@ -865,6 +974,15 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 pass
         return alive
 
+    def nested_pids(self, fix, phases=("build", "contracts", "full", "compare")):
+        pids = {}
+        for phase in phases:
+            for kind in ("nested-timeout", "nested-child"):
+                pidfile = fix.root / "evidence" / "demo-image" / phase / f"{kind}.pid"
+                if pidfile.exists():
+                    pids[f"{phase}/{kind}"] = int(pidfile.read_text().strip())
+        return pids
+
     # The kill guard terminates the whole phase subtree: with a short
     # guard every test phase times out (rc=137, the -s KILL report,
     # surfaced by the join) and no log-holding grandchild survives.
@@ -886,6 +1004,56 @@ class ReleaseEvidenceTests(unittest.TestCase):
         combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
         self.assertIn("phase contracts: rc=137", combined)
         self.assertEqual(alive, {}, f"guard survivors: {alive}")
+
+    # The kill guard reaps the production nested-timeout shape: a real
+    # nested timeout(1) subtree sits in its own process group (same
+    # session), so the group kill misses it. With a short guard every
+    # phase times out (rc=137 surfaced by the join) and zero nested
+    # processes of any group survive.
+    def test_guard_timeout_kills_nested_separate_group_and_reports_kill(self):
+        fix = self.make(use_real_timeout=True,
+                        env={"HASKOKI_DEMO_GUARD_SECS": "2",
+                             "FAKE_DEMO_SLEEP": "30",
+                             "FAKE_DEMO_NESTED_TIMEOUT": "1",
+                             "HASKOKI_MAX_SLOTS": "3"})
+        proc = fix.run_runner()
+        pids = self.nested_pids(fix)
+        # The inner timeout argv carries its sleep script, so the sleep
+        # liveness check sees both pids.
+        alive = self.reap_strays(pids)
+        self.assertNotEqual(proc.returncode, 0)
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        self.assertIn("MISS", line)
+        self.assertIn("rc=137", line)
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase contracts: rc=137", combined)
+        self.assertEqual(alive, {}, f"nested guard survivors: {alive}")
+
+    # The join reports the guard kill distinctly even when a straggler
+    # held the log: a session escapee (a new session the guard cannot
+    # see) plus a guard timeout must surface rc=137, not the generic
+    # still-open rc=1.
+    def test_guard_kill_with_log_straggler_reports_kill_distinctly(self):
+        fix = self.make(use_real_timeout=True,
+                        env={"HASKOKI_DEMO_GUARD_SECS": "2",
+                             "FAKE_DEMO_SLEEP": "30",
+                             "FAKE_DEMO_STRAY_ESCAPE": "contracts",
+                             "HASKOKI_MAX_SLOTS": "3"})
+        proc = fix.run_runner()
+        pids = self.stray_pids(fix)
+        self.assertEqual(set(pids), {"contracts"})
+        alive = self.reap_strays(pids)
+        self.assertEqual(set(alive), {"contracts"},
+                         "the session escapee must survive the guard (the join's check tests it)")
+        self.assertNotEqual(proc.returncode, 0)
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        self.assertIn("MISS", line)
+        self.assertIn("rc=137", line)
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase contracts: LOG STILL OPEN after guard kill rc=137",
+                      combined)
 
     # A grandchild holding the phase log past stub exit is reaped by the
     # group guard: the step passes with no survivors.
