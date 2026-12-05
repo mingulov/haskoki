@@ -198,28 +198,55 @@ tail -3 "$OUT/build.log"
 
 fi
 
+# $1 = image-id file path. Prints the validated image id, else
+# nothing (always returns 0: emptiness is the verdict). The file must
+# be EXACTLY one digest line (sha256:<64 lowercase hex) with at most
+# one trailing newline: command substitution strips trailing newlines
+# and NULs, so a $(cat) value alone would bless a digest plus a blank
+# line (or NUL bytes). The byte size (71, or 72 with a trailing
+# newline) plus the value shape closes that: any extra byte fails the
+# size, a 72nd byte that is not a newline fails the last-byte check,
+# and anything else fails the shape.
+demo_valid_image_id_file() {
+  _VI_F="$1"
+  _VI_CAND=$(cat "$_VI_F" 2>/dev/null) || _VI_CAND=""
+  _VI_HEX=""
+  case "$_VI_CAND" in
+    sha256:*) _VI_HEX=${_VI_CAND#sha256:} ;;
+  esac
+  case "$_VI_HEX" in
+    ''|*[!0-9a-f]*) return 0 ;;
+    *) [ "${#_VI_HEX}" -eq 64 ] || return 0 ;;
+  esac
+  _VI_SIZE=$(wc -c <"$_VI_F" 2>/dev/null) || return 0
+  _VI_SIZE=${_VI_SIZE##* }
+  case "$_VI_SIZE" in
+    71) ;;
+    72)
+      _VI_LAST=$(tail -c 1 "$_VI_F" 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
+      [ "$_VI_LAST" = "0a" ] || return 0
+      ;;
+    *) return 0 ;;
+  esac
+  printf '%s' "sha256:$_VI_HEX"
+}
+
 # The freeze follows the build's own output (--iidfile above): the shared
 # mutable tag is never re-inspected, so a concurrent build retagging it
 # cannot redirect this run. Test-only phases inspect the id they were
-# given (already immutable).
+# given (already immutable). Both paths validate the RAW bytes (the
+# inspect output lands in a file first): a digest plus a blank line or
+# NULs must fail closed, never validate through stripped substitution.
 if [ "$PHASE" = all ] || [ "$PHASE" = build ]; then
-  IMGID=$(cat "$OUT/image.id" 2>/dev/null) || IMGID=""
-  [ -n "$IMGID" ] || fail "build produced no image id ($OUT/image.id)"
+  [ -s "$OUT/image.id" ] || fail "build produced no image id ($OUT/image.id)"
+  IMGID=$(demo_valid_image_id_file "$OUT/image.id")
+  [ -n "$IMGID" ] || fail "image id has unexpected shape (see $OUT/image.id)"
 else
-  IMGID=$(docker inspect --format '{{.Id}}' "$TAG" 2>/dev/null) \
+  docker inspect --format '{{.Id}}' "$TAG" >"$OUT/.inspect-id.raw" 2>/dev/null \
     || fail "cannot inspect $TAG"
+  IMGID=$(demo_valid_image_id_file "$OUT/.inspect-id.raw")
+  [ -n "$IMGID" ] || fail "image id has unexpected shape (see $OUT/.inspect-id.raw)"
 fi
-# Strict whole-value validation (no line-oriented match): exactly
-# sha256:<64 lowercase hex and nothing else (any second line or stray
-# byte fails the charset), else fail closed.
-_IMGID_HEX=""
-case "$IMGID" in
-  sha256:*) _IMGID_HEX=${IMGID#sha256:} ;;
-esac
-case "$_IMGID_HEX" in
-  ''|*[!0-9a-f]*) fail "image id has unexpected shape: $IMGID" ;;
-  *) [ "${#_IMGID_HEX}" -eq 64 ] || fail "image id has unexpected shape: $IMGID" ;;
-esac
 IMGSIZE=$(docker inspect --format '{{.Size}}' "$IMGID")
 echo "image id: $IMGID"
 echo "image size: $IMGSIZE bytes"

@@ -233,24 +233,32 @@ run_demo_guarded() {
 
 demo_session_members() {
   # $1 = session id. Prints the pids in that session (space-separated,
-  # one line): via ps when present, else a /proc stat walk (the session
+  # one line): via ps when it works, else a /proc stat walk (the session
   # is the field after state/ppid/pgrp past the comm). Empty when
-  # neither source exists.
+  # neither source exists. A ps that exists yet rejects the options (or
+  # prints nothing usable - our own pid must be listed) falls through
+  # to /proc, never returns a false-empty set.
   _SM_SID="$1"
   if command -v ps >/dev/null 2>&1; then
     _SM_TABLE=$(ps -eo pid=,sid= 2>/dev/null) || _SM_TABLE=""
     if [ -n "$_SM_TABLE" ]; then
       _SM_OUT=""
+      _SM_SELF=0
       while read -r _SM_PID _SM_PS_SID _SM_REST; do
         case "$_SM_PID" in ''|*[!0-9]*) continue;; esac
+        if [ "$_SM_PID" = "$$" ]; then
+          _SM_SELF=1
+        fi
         if [ "${_SM_PS_SID:-}" = "$_SM_SID" ]; then
           _SM_OUT="${_SM_OUT:+$_SM_OUT }$_SM_PID"
         fi
       done <<EOF_SM_TABLE
 $_SM_TABLE
 EOF_SM_TABLE
-      printf '%s' "$_SM_OUT"
-      return 0
+      if [ "$_SM_SELF" = "1" ]; then
+        printf '%s' "$_SM_OUT"
+        return 0
+      fi
     fi
   fi
   [ -d /proc/self/fd ] || return 0
@@ -270,11 +278,18 @@ EOF_SM_TABLE
 }
 
 demo_pid_sid() {
-  # $1 = pid. Prints its session id, else nothing.
+  # $1 = pid. Prints its session id, else nothing: ps when it answers
+  # with a numeric sid, else a /proc stat read. A ps that exists yet
+  # rejects the options must fall through to /proc, never return empty
+  # (an empty answer would skip the kill and leak the session).
   if command -v ps >/dev/null 2>&1; then
     _PS_SID=$(ps -o sid= -p "$1" 2>/dev/null) || _PS_SID=""
-    printf '%s' "${_PS_SID##* }"
-    return 0
+    _PS_SID=${_PS_SID##* }
+    _PS_SID=${_PS_SID%% *}
+    case "$_PS_SID" in
+      ''|*[!0-9]*) ;;
+      *) printf '%s' "$_PS_SID"; return 0 ;;
+    esac
   fi
   if [ -r "/proc/$1/stat" ]; then
     IFS= read -r _PS_LINE <"/proc/$1/stat" 2>/dev/null || return 0
@@ -315,6 +330,40 @@ demo_kill_session() {
     sleep 0.1
   done
   return 0
+}
+
+demo_valid_image_id_file() {
+  # $1 = image-id file path. Prints the validated image id, else
+  # nothing (always returns 0: emptiness is the verdict). The file must
+  # be EXACTLY one digest line (sha256:<64 lowercase hex) with at most
+  # one trailing newline: command substitution strips trailing newlines
+  # and NULs, so the $(cat) value alone would bless a digest plus a
+  # blank line (or NUL bytes). The byte size (71, or 72 with a trailing
+  # newline - od ships with the already-required sha256sum coreutils)
+  # plus the value shape closes that: any extra byte fails the size, a
+  # 72nd byte that is not a newline fails the last-byte check, and
+  # anything else fails the shape.
+  _VI_F="$1"
+  _VI_CAND=$(cat "$_VI_F" 2>/dev/null) || _VI_CAND=""
+  _VI_HEX=""
+  case "$_VI_CAND" in
+    sha256:*) _VI_HEX=${_VI_CAND#sha256:} ;;
+  esac
+  case "$_VI_HEX" in
+    ''|*[!0-9a-f]*) return 0 ;;
+    *) [ "${#_VI_HEX}" -eq 64 ] || return 0 ;;
+  esac
+  _VI_SIZE=$(wc -c <"$_VI_F" 2>/dev/null) || return 0
+  _VI_SIZE=${_VI_SIZE##* }
+  case "$_VI_SIZE" in
+    71) ;;
+    72)
+      _VI_LAST=$(tail -c 1 "$_VI_F" 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
+      [ "$_VI_LAST" = "0a" ] || return 0
+      ;;
+    *) return 0 ;;
+  esac
+  printf '%s' "sha256:$_VI_HEX"
 }
 
 demo_log_held_open() {
@@ -519,18 +568,10 @@ run_demo_image_phases() {
     hash_demo_logs
     return 0
   fi
-  DEMO_IMAGE_ID=$(cat "$_DI_DIR/build/image.id" 2>/dev/null) || DEMO_IMAGE_ID=""
-  # Strict whole-value validation (no line-oriented match): exactly
-  # sha256:<64 lowercase hex and nothing else (any second line or
-  # stray byte fails the charset), else fail closed.
-  _DI_HEX=""
-  case "$DEMO_IMAGE_ID" in
-    sha256:*) _DI_HEX=${DEMO_IMAGE_ID#sha256:} ;;
-  esac
-  case "$_DI_HEX" in
-    ''|*[!0-9a-f]*) DEMO_IMAGE_ID="" ;;
-    *) [ "${#_DI_HEX}" -eq 64 ] || DEMO_IMAGE_ID="" ;;
-  esac
+  # Raw-byte validation: the file must be exactly the digest plus at
+  # most one trailing newline - a $(cat) value check alone would bless
+  # a digest plus a blank line or NULs (stripped before validation).
+  DEMO_IMAGE_ID=$(demo_valid_image_id_file "$_DI_DIR/build/image.id")
   if [ -z "$DEMO_IMAGE_ID" ]; then
     echo "image id: cannot resolve from the build output ($_DI_DIR/build/image.id) (fail closed)" >>"$DEMO_LOG"
     for _DI_P in contracts full compare; do

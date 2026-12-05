@@ -44,7 +44,27 @@ case "$sub" in
       echo "fake docker: injected inspect failure" >&2
       exit 1
     fi
-    echo "__FAKE_IMAGE_ID__"
+    case "${FAKE_INSPECT_MODE:-valid}" in
+      trailing-blank) printf '%s\\n\\n' "__FAKE_IMAGE_ID__"; exit 0;;
+      nul) printf '%s\\0\\n' "__FAKE_IMAGE_ID__"; exit 0;;
+      *) echo "__FAKE_IMAGE_ID__"; exit 0;;
+    esac
+    ;;
+  build)
+    iidfile=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --iidfile) iidfile="${2:-}"; shift 2;;
+        *) shift;;
+      esac
+    done
+    [ -n "$iidfile" ] || { echo "fake docker: build without --iidfile" >&2; exit 99; }
+    case "${FAKE_BUILD_IID_MODE:-valid}" in
+      trailing-blank) printf '%s\\n\\n' "__FAKE_IMAGE_ID__" > "$iidfile";;
+      nul) printf '%s\\0\\n' "__FAKE_IMAGE_ID__" > "$iidfile";;
+      *) printf '%s\\n' "__FAKE_IMAGE_ID__" > "$iidfile";;
+    esac
+    echo "fake docker: build ok (iidfile $iidfile)"
     exit 0
     ;;
   run)
@@ -148,7 +168,10 @@ exit 0
 # stays fast so guard tests time out only the test phases).
 # Freeze knobs: the build writes FAKE_DEMO_BUILD_ID to $OUT/image.id
 # (the build's own output the freeze must read, never a tag re-inspect);
-# FAKE_DEMO_NOID_PHASE=build deletes it (unresolvable image id).
+# a trailing newline in FAKE_DEMO_BUILD_ID plants a digest-plus-blank-line
+# (echo adds its own newline); FAKE_DEMO_BUILD_ID_NUL=1 embeds a raw NUL
+# between the digest and the newline instead (bytes the env cannot
+# carry); FAKE_DEMO_NOID_PHASE=build deletes it (unresolvable image id).
 # Subtree knobs: FAKE_DEMO_STRAY_HOLD spawns a sleep grandchild holding
 # the phase log open past stub exit (the guard must reap it);
 # FAKE_DEMO_STRAY_ESCAPE spawns one in a NEW session holding the log (a
@@ -170,6 +193,9 @@ fi
 echo "stub driver test-demo-image.sh ok (phase=$_LOG_PHASE image=${HASKOKI_DEMO_IMAGE:-unset} out=${HASKOKI_DEMO_TEST_OUT:-unset})"
 if [ "${1-}" = "build" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   echo "${FAKE_DEMO_BUILD_ID:-missing}" > "$HASKOKI_DEMO_TEST_OUT/image.id"
+  if [ -n "${FAKE_DEMO_BUILD_ID_NUL:-}" ]; then
+    printf '%s\\0\\n' "${FAKE_DEMO_BUILD_ID:-missing}" > "$HASKOKI_DEMO_TEST_OUT/image.id"
+  fi
   if [ "${1-}" = "${FAKE_DEMO_NOID_PHASE:-__none__}" ]; then
     echo "stub driver test-demo-image.sh deleting image.id for phase $1" >&2
     rm -f "$HASKOKI_DEMO_TEST_OUT/image.id"
@@ -189,6 +215,11 @@ fi
 if [ -n "${FAKE_DEMO_NESTED_TIMEOUT:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   timeout -s KILL 60 sh -c 'echo $$ > "$1"; exec sleep 60' _ "$HASKOKI_DEMO_TEST_OUT/nested-child.pid" >>"$_LOG" 2>&1 &
   echo $! > "$HASKOKI_DEMO_TEST_OUT/nested-timeout.pid"
+  _NT_N=0
+  while [ ! -f "$HASKOKI_DEMO_TEST_OUT/nested-child.pid" ] && [ "$_NT_N" -lt 50 ]; do
+    sleep 0.1
+    _NT_N=$((_NT_N + 1))
+  done
 fi
 if [ -n "${FAKE_DEMO_SLEEP:-}" ] && [ "${1-}" != "build" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   date +%s > "$HASKOKI_DEMO_TEST_OUT/started-$1"
@@ -745,6 +776,104 @@ class ReleaseEvidenceTests(unittest.TestCase):
         for phase in ("contracts", "full", "compare"):
             self.assertIn(f"phase {phase}: NOT RUN", combined)
 
+    # Fail closed: a valid digest plus a trailing blank line is not one
+    # image id. Command substitution strips the blank line, so only a
+    # raw-byte gate on the file sees it; no test phase runs.
+    def test_trailing_blank_image_id_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_BUILD_ID": f"{FAKE_IMAGE_ID}\n"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("cannot resolve", combined)
+        for phase in ("contracts", "full", "compare"):
+            self.assertIn(f"phase {phase}: NOT RUN", combined)
+
+    # Fail closed: a digest with an embedded NUL is not one image id.
+    # Command substitution strips the NUL, so only a raw-byte gate on
+    # the file sees it; no test phase runs.
+    def test_nul_image_id_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_BUILD_ID_NUL": "1"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("cannot resolve", combined)
+        for phase in ("contracts", "full", "compare"):
+            self.assertIn(f"phase {phase}: NOT RUN", combined)
+
+    def run_real_driver(self, phase, env_extra, staged=False):
+        # Runs the REAL test-demo-image.sh (not the fixture stub) with
+        # fake docker, so the driver's own image-id read paths are under
+        # test. Build phases get a planted staged bundle (no rebuild).
+        fix = self.make(env=dict(env_extra))
+        shutil.copy(REPO / "scripts" / "test-demo-image.sh",
+                    fix.root / "scripts" / "test-demo-image.sh")
+        fix.env["HASKOKI_DEMO_TEST_OUT"] = str(fix.root / "driver-out")
+        if phase != "build":
+            fix.env["HASKOKI_DEMO_IMAGE"] = "fake-candidate:test"
+        if staged:
+            tree = fix.root / "dist-release" / f"haskoki-{VER}"
+            (tree / "lib").mkdir(parents=True)
+            (tree / "lib" / "libhaskoki.so").write_text("fake lib bytes")
+            (tree / "bin").mkdir(parents=True)
+            ctl = tree / "bin" / "haskoki-ctl"
+            ctl.write_text("#!/bin/sh\nexit 0\n")
+            ctl.chmod(0o755)
+            (tree / "toolchain-record.txt").write_text("fake toolchain\n")
+            fix.env["HASKOKI_DEMO_USE_STAGED"] = "1"
+        proc = subprocess.run(
+            ["sh", "scripts/test-demo-image.sh", phase], cwd=fix.root,
+            env=fix.env, capture_output=True, text=True, timeout=120)
+        return fix, proc
+
+    # The driver's build read path (image.id from its own build output)
+    # rejects a digest plus a trailing blank line: raw bytes, real path.
+    def test_driver_build_rejects_trailing_blank_image_id(self):
+        _, proc = self.run_real_driver(
+            "build", {"FAKE_BUILD_IID_MODE": "trailing-blank"}, staged=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("unexpected shape", proc.stdout + proc.stderr)
+
+    # The driver's build read path rejects a digest with an embedded NUL.
+    def test_driver_build_rejects_nul_image_id(self):
+        _, proc = self.run_real_driver(
+            "build", {"FAKE_BUILD_IID_MODE": "nul"}, staged=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("unexpected shape", proc.stdout + proc.stderr)
+
+    # Positive control: the driver's build read path accepts a
+    # well-formed iidfile (the raw-byte gate must not reject clean ids).
+    def test_driver_build_accepts_clean_image_id(self):
+        _, proc = self.run_real_driver("build", {}, staged=True)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertIn(f"image id: {FAKE_IMAGE_ID}", out)
+
+    # The driver's inspect read path (test phases) rejects a digest plus
+    # a trailing blank line: raw bytes, real path.
+    def test_driver_inspect_rejects_trailing_blank_image_id(self):
+        _, proc = self.run_real_driver(
+            "contracts", {"FAKE_INSPECT_MODE": "trailing-blank"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("unexpected shape", proc.stdout + proc.stderr)
+
+    # The driver's inspect read path rejects a digest with an embedded NUL.
+    def test_driver_inspect_rejects_nul_image_id(self):
+        _, proc = self.run_real_driver(
+            "contracts", {"FAKE_INSPECT_MODE": "nul"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("unexpected shape", proc.stdout + proc.stderr)
+
+    # Positive control: a well-formed inspect id passes validation (the
+    # phase then fails later at the demo run: fake docker has no
+    # entrypoint to execute).
+    def test_driver_inspect_accepts_clean_image_id(self):
+        _, proc = self.run_real_driver("contracts", {})
+        out = proc.stdout + proc.stderr
+        self.assertIn(f"image id: {FAKE_IMAGE_ID}", out)
+        self.assertNotIn("unexpected shape", out)
+
     # Fresh per-run phase dirs: prior-run out dirs, logs and rc files
     # are never reused; a planted stale tree is wiped and rebuilt.
     def test_prior_run_dirs_are_not_reused(self):
@@ -1018,6 +1147,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
                              "HASKOKI_MAX_SLOTS": "3"})
         proc = fix.run_runner()
         pids = self.nested_pids(fix)
+        expected = {f"{phase}/{kind}" for phase in ("build", "contracts", "full", "compare")
+                    for kind in ("nested-timeout", "nested-child")}
+        self.assertEqual(set(pids), expected,
+                         "the nested-timeout repro shape must be recorded before asserting cleanup")
         # The inner timeout argv carries its sleep script, so the sleep
         # liveness check sees both pids.
         alive = self.reap_strays(pids)
@@ -1029,6 +1162,32 @@ class ReleaseEvidenceTests(unittest.TestCase):
         combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
         self.assertIn("phase contracts: rc=137", combined)
         self.assertEqual(alive, {}, f"nested guard survivors: {alive}")
+
+    # ps exists but rejects the guard's options: session enumeration AND
+    # the per-PID session check must both fall back to /proc, else the
+    # nested timeout subtree survives the guard (rc=137 with strays).
+    def test_guard_timeout_kills_nested_when_ps_rejects_options(self):
+        fix = self.make(use_real_timeout=True,
+                        env={"HASKOKI_DEMO_GUARD_SECS": "2",
+                             "FAKE_DEMO_SLEEP": "30",
+                             "FAKE_DEMO_NESTED_TIMEOUT": "1",
+                             "HASKOKI_MAX_SLOTS": "3"})
+        broken = fix.root / "bin" / "ps"
+        broken.write_text("#!/bin/sh\necho 'ps: unrecognized option' >&2\nexit 1\n")
+        broken.chmod(0o755)
+        proc = fix.run_runner()
+        pids = self.nested_pids(fix)
+        self.assertTrue(pids,
+                        "the nested-timeout repro shape must be recorded before asserting cleanup")
+        alive = self.reap_strays(pids)
+        self.assertEqual(alive, {}, f"nested guard survivors with broken ps: {alive}")
+        self.assertNotEqual(proc.returncode, 0)
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        self.assertIn("MISS", line)
+        self.assertIn("rc=137", line)
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase contracts: rc=137", combined)
 
     # The join reports the guard kill distinctly even when a straggler
     # held the log: a session escapee (a new session the guard cannot
