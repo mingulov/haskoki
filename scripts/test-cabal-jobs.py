@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Integration tests for adaptive cabal jobs (Phase 3 Task 2c).
+"""Integration tests for adaptive cabal jobs (Phase 3 Task 2c + fix round).
 
-Verifies the run-gates.sh wiring (the helper's own policy is
-covered by Task 2b's scripts/test-gate-concurrency.py and is NOT
-duplicated here):
+Verifies the run-gates.sh wiring:
   (a) plan flags: the build, hook list-bin and test cabal
       invocations in run-gates.sh carry identical
       --enable-tests --enable-benchmarks configure flags, so the
       test run reuses the build's plan (check-cabal-plan.py
       asserts the zero-reconfigure outcome on the log);
   (b) jobs: the CABAL-JOBS block below is extracted VERBATIM from
-      run-gates.sh and executed with fake load inputs: the
+      run-gates.sh and executed with fake inputs: the
       HASKOKI_JOBS value selects (HASKOKI_MAX_SLOTS never leaks
       in), both cabal docker lines interpolate the selected
       value as --jobs=, and the evidence log records the value
       plus the inputs.
+
+Cabal policy (scripts/cabal-jobs.sh, NOT the shared 2/3 fan-out
+policy in gate-concurrency.sh): jobs = min(nproc,
+floor(memavail_kb / 1 GiB)), floor min(2, nproc), no upper clamp
+below nproc; HASKOKI_JOBS override honored exactly; load never
+reduces cabal jobs (CPU-bound batch work; oversubscription is
+harmless — measured build+test wall 442s at cabal's parallel
+default vs 530s at jobs=3).
 
 Run: python3 scripts/test-cabal-jobs.py
 """
@@ -111,8 +117,9 @@ class CabalJobsTests(unittest.TestCase):
 
     def run_jobs_block(self, **env):
         block = self.extract_jobs_block()
-        (self.work / "scripts").symlink_to(REPO / "scripts",
-                                           target_is_directory=True)
+        link = self.work / "scripts"
+        if not link.exists():
+            link.symlink_to(REPO / "scripts", target_is_directory=True)
         script = block + 'echo "SELECTED=$CABAL_JOBS"\n'
         proc = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", script],
@@ -147,22 +154,54 @@ class CabalJobsTests(unittest.TestCase):
         self.assertIn("slots=7", log)
         self.assertIn("reason=override", log)
 
-    def test_jobs_idle_band_selects_and_records_inputs(self):
+    def test_jobs_nproc_selected_when_memory_ample(self):
         proc = self.run_jobs_block(HASKOKI_FAKE_NPROC="8",
                                    HASKOKI_FAKE_LOADAVG="0.50",
                                    HASKOKI_FAKE_MEMAVAIL_KB=str(16 * GB))
-        self.assertEqual(self.selected(proc), 3)
+        self.assertEqual(self.selected(proc), 8)
         log = self.log_text()
-        for field in ("slots=3", "nproc=8", "load1=0.50",
-                      "memavail_kb=%d" % (16 * GB), "reason=idle"):
+        for field in ("slots=8", "nproc=8",
+                      "memavail_kb=%d" % (16 * GB), "reason=nproc"):
             self.assertIn(field, log)
 
-    def test_jobs_loaded_band_selects_two(self):
+    def test_jobs_load_does_not_throttle(self):
+        kw = dict(HASKOKI_FAKE_NPROC="8",
+                  HASKOKI_FAKE_MEMAVAIL_KB=str(16 * GB))
+        idle = self.run_jobs_block(HASKOKI_FAKE_LOADAVG="0.50", **kw)
+        loaded = self.run_jobs_block(HASKOKI_FAKE_LOADAVG="15.90", **kw)
+        self.assertEqual(self.selected(idle), 8)
+        self.assertEqual(self.selected(loaded), 8,
+                         "load must not reduce cabal jobs below nproc")
+
+    def test_jobs_memory_cap_binds(self):
         proc = self.run_jobs_block(HASKOKI_FAKE_NPROC="8",
+                                   HASKOKI_FAKE_LOADAVG="0.50",
+                                   HASKOKI_FAKE_MEMAVAIL_KB=str(3 * GB))
+        jobs = self.selected(proc)
+        self.assertLessEqual(jobs, 3)
+        self.assertEqual(jobs, 3)
+        log = self.log_text()
+        self.assertIn("slots=3", log)
+        self.assertIn("reason=mem", log)
+
+    def test_jobs_floor_on_small_host_and_tight_memory(self):
+        proc = self.run_jobs_block(HASKOKI_FAKE_NPROC="1",
+                                   HASKOKI_FAKE_LOADAVG="0.10",
+                                   HASKOKI_FAKE_MEMAVAIL_KB=str(20 * GB))
+        self.assertEqual(self.selected(proc), 1)
+        proc = self.run_jobs_block(HASKOKI_FAKE_NPROC="8",
+                                   HASKOKI_FAKE_LOADAVG="0.50",
+                                   HASKOKI_FAKE_MEMAVAIL_KB=str(GB // 2))
+        self.assertEqual(self.selected(proc), 2)
+        self.assertIn("clamped-floor", self.log_text())
+
+    def test_jobs_invalid_override_falls_through_to_policy(self):
+        proc = self.run_jobs_block(HASKOKI_JOBS="banana",
+                                   HASKOKI_FAKE_NPROC="8",
                                    HASKOKI_FAKE_LOADAVG="7.90",
                                    HASKOKI_FAKE_MEMAVAIL_KB=str(16 * GB))
-        self.assertEqual(self.selected(proc), 2)
-        self.assertIn("slots=2", self.log_text())
+        self.assertEqual(self.selected(proc), 8)
+        self.assertIn("override-invalid", self.log_text())
 
     def test_jobs_value_reaches_both_cabal_invocations(self):
         build_lines = [ln for ln in self.invocation_lines()

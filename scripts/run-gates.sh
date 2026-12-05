@@ -173,13 +173,14 @@ echo "=== forced clean build + warnings norm (pinned container) ==="
 # CABAL-JOBS-BEGIN -- extractable block: the integration test
 # (scripts/test-cabal-jobs.py) executes these lines verbatim with
 # fake load inputs. Selects one cabal jobs value for the build AND
-# test invocations below via scripts/gate-concurrency.sh
-# (HASKOKI_JOBS override; HASKOKI_MAX_SLOTS never applies here)
+# test invocations below via scripts/cabal-jobs.sh
+# (HASKOKI_JOBS override; HASKOKI_MAX_SLOTS never applies here;
+# load never throttles: min(nproc, memavail/1GiB), floor 2)
 # and records the value + inputs in gate-concurrency.log. Keep
 # POSIX and free of run-gates-only state: $PWD is the repo root
 # in the gate and a scratch dir in the test.
 CABAL_JOBS=""
-CABAL_JOBS=$(sh scripts/gate-concurrency.sh HASKOKI_JOBS "$PWD") || CABAL_JOBS=""
+CABAL_JOBS=$(sh scripts/cabal-jobs.sh "$PWD") || CABAL_JOBS=""
 case "$CABAL_JOBS" in
   "" | *[!0-9]* | 0) echo "GATES: cabal jobs selection failed" >&2; exit 2 ;;
 esac
