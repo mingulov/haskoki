@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -207,7 +208,7 @@ fi
 if { [ "${FAKE_DEMO_STRAY_ESCAPE:-__none__}" = "1" ] || [ "${FAKE_DEMO_STRAY_ESCAPE:-__none__}" = "${1-}" ]; } && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$HASKOKI_DEMO_TEST_OUT/stray.pid" >>"$_LOG" 2>&1 &
   _ESC_N=0
-  while [ ! -f "$HASKOKI_DEMO_TEST_OUT/stray.pid" ] && [ "$_ESC_N" -lt 50 ]; do
+  while [ ! -s "$HASKOKI_DEMO_TEST_OUT/stray.pid" ] && [ "$_ESC_N" -lt 50 ]; do
     sleep 0.1
     _ESC_N=$((_ESC_N + 1))
   done
@@ -216,7 +217,7 @@ if [ -n "${FAKE_DEMO_NESTED_TIMEOUT:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]
   timeout -s KILL 60 sh -c 'echo $$ > "$1"; exec sleep 60' _ "$HASKOKI_DEMO_TEST_OUT/nested-child.pid" >>"$_LOG" 2>&1 &
   echo $! > "$HASKOKI_DEMO_TEST_OUT/nested-timeout.pid"
   _NT_N=0
-  while [ ! -f "$HASKOKI_DEMO_TEST_OUT/nested-child.pid" ] && [ "$_NT_N" -lt 50 ]; do
+  while [ ! -s "$HASKOKI_DEMO_TEST_OUT/nested-child.pid" ] && [ "$_NT_N" -lt 50 ]; do
     sleep 0.1
     _NT_N=$((_NT_N + 1))
   done
@@ -1071,12 +1072,36 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertNotIn("haskoki-demo", docker_log,
                          "freeze must not re-inspect the mutable tag")
 
+    def read_pidfile(self, pidfile, timeout_secs=5.0):
+        # Pidfiles are opened before their content lands (the child
+        # writes its pid after spawning): wait bounded for NON-EMPTY
+        # content, then answer the pid, or None when the file never
+        # carries one. A missing record fails the shape asserts; an
+        # empty read must never crash the parse or aim a kill.
+        deadline = time.monotonic() + timeout_secs
+        while time.monotonic() < deadline:
+            try:
+                if pidfile.stat().st_size > 0:
+                    break
+            except OSError:
+                return None
+            time.sleep(0.05)
+        try:
+            text = pidfile.read_text().strip()
+        except OSError:
+            return None
+        try:
+            return int(text)
+        except ValueError:
+            return None
+
     def stray_pids(self, fix, phases=("build", "contracts", "full", "compare")):
         pids = {}
         for phase in phases:
-            pidfile = fix.root / "evidence" / "demo-image" / phase / "stray.pid"
-            if pidfile.exists():
-                pids[phase] = int(pidfile.read_text().strip())
+            pid = self.read_pidfile(
+                fix.root / "evidence" / "demo-image" / phase / "stray.pid")
+            if pid is not None:
+                pids[phase] = pid
         return pids
 
     def stray_alive(self, pid):
@@ -1107,9 +1132,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
         pids = {}
         for phase in phases:
             for kind in ("nested-timeout", "nested-child"):
-                pidfile = fix.root / "evidence" / "demo-image" / phase / f"{kind}.pid"
-                if pidfile.exists():
-                    pids[f"{phase}/{kind}"] = int(pidfile.read_text().strip())
+                pid = self.read_pidfile(
+                    fix.root / "evidence" / "demo-image" / phase / f"{kind}.pid")
+                if pid is not None:
+                    pids[f"{phase}/{kind}"] = pid
         return pids
 
     # The kill guard terminates the whole phase subtree: with a short
@@ -1177,8 +1203,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
         broken.chmod(0o755)
         proc = fix.run_runner()
         pids = self.nested_pids(fix)
-        self.assertTrue(pids,
-                        "the nested-timeout repro shape must be recorded before asserting cleanup")
+        expected = {f"{phase}/{kind}" for phase in ("build", "contracts", "full", "compare")
+                    for kind in ("nested-timeout", "nested-child")}
+        self.assertEqual(set(pids), expected,
+                         "the nested-timeout repro shape must be recorded before asserting cleanup")
         alive = self.reap_strays(pids)
         self.assertEqual(alive, {}, f"nested guard survivors with broken ps: {alive}")
         self.assertNotEqual(proc.returncode, 0)
@@ -1188,6 +1216,88 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("rc=137", line)
         combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
         self.assertIn("phase contracts: rc=137", combined)
+
+    # ps succeeds but answers PID-only (no SID column): the session
+    # table must be distrusted unless our own pid is listed WITH a
+    # numeric SID, else the guard trusts a false-empty member set
+    # (rc=137 with the nested subtree alive). The per-PID query
+    # answers empty so it falls through to /proc like any SID-less ps.
+    def test_guard_timeout_kills_nested_when_ps_lists_pid_without_sid(self):
+        fix = self.make(use_real_timeout=True,
+                        env={"HASKOKI_DEMO_GUARD_SECS": "2",
+                             "FAKE_DEMO_SLEEP": "30",
+                             "FAKE_DEMO_NESTED_TIMEOUT": "1",
+                             "HASKOKI_MAX_SLOTS": "3"})
+        pidonly = fix.root / "bin" / "ps"
+        pidonly.write_text(
+            "#!/bin/sh\n"
+            "# PID-only ps probe: the table form exits 0 but lists pids\n"
+            "# WITHOUT sids; the per-pid sid query answers empty.\n"
+            "case \"$*\" in\n"
+            "  *-p\\ *) echo ''; exit 0;;\n"
+            "esac\n"
+            "for _d in /proc/[0-9]*; do\n"
+            "  _p=${_d#/proc/}\n"
+            "  case \"$_p\" in ''|*[!0-9]*) continue;; esac\n"
+            "  echo \" $_p\"\n"
+            "done\n"
+            "exit 0\n")
+        pidonly.chmod(0o755)
+        proc = fix.run_runner()
+        pids = self.nested_pids(fix)
+        expected = {f"{phase}/{kind}" for phase in ("build", "contracts", "full", "compare")
+                    for kind in ("nested-timeout", "nested-child")}
+        self.assertEqual(set(pids), expected,
+                         "the nested-timeout repro shape must be recorded before asserting cleanup")
+        alive = self.reap_strays(pids)
+        self.assertEqual(alive, {}, f"nested guard survivors with PID-only ps: {alive}")
+        self.assertNotEqual(proc.returncode, 0)
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        self.assertIn("MISS", line)
+        self.assertIn("rc=137", line)
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase contracts: rc=137", combined)
+
+    # The nested stub waits for child-pid CONTENT, not mere existence:
+    # a child that opens the pidfile but writes its pid late (after a
+    # probe delay) must still be recorded - an existence wait lets the
+    # stub proceed with an empty pidfile while the pid is still in
+    # flight (the guard behind it then kills an unrecorded child).
+    def test_nested_stub_waits_for_child_pid_content(self):
+        fix = self.make()
+        probe = fix.root / "bin" / "timeout"
+        probe.write_text(
+            "#!/bin/sh\n"
+            "# Delayed-write probe: open the pidfile now (exists, empty),\n"
+            "# write the pid only after a delay, then hold as sleep.\n"
+            "_pidfile=\"\"; for _a in \"$@\"; do _pidfile=\"$_a\"; done\n"
+            ": > \"$_pidfile\"\n"
+            "sleep 2\n"
+            "echo $$ > \"$_pidfile\"\n"
+            "exec sleep 30\n")
+        probe.chmod(0o755)
+        out = fix.root / "stub-out"
+        out.mkdir()
+        env = dict(fix.env)
+        env["HASKOKI_DEMO_TEST_OUT"] = str(out)
+        env["FAKE_DEMO_NESTED_TIMEOUT"] = "1"
+        proc = subprocess.run(
+            ["sh", "scripts/test-demo-image.sh", "contracts"], cwd=fix.root,
+            env=env, capture_output=True, text=True, timeout=120)
+        try:
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            content = (out / "nested-child.pid").read_text().strip()
+            self.assertRegex(content, r"^[0-9]+$",
+                             "nested-child.pid must hold the child pid, not an empty file")
+        finally:
+            # Reap the delayed sleep the probe timeout left behind.
+            tpp = out / "nested-timeout.pid"
+            if tpp.exists() and tpp.read_text().strip().isdigit():
+                try:
+                    os.kill(int(tpp.read_text().strip()), 9)
+                except OSError:
+                    pass
 
     # The join reports the guard kill distinctly even when a straggler
     # held the log: a session escapee (a new session the guard cannot

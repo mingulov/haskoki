@@ -236,8 +236,9 @@ demo_session_members() {
   # one line): via ps when it works, else a /proc stat walk (the session
   # is the field after state/ppid/pgrp past the comm). Empty when
   # neither source exists. A ps that exists yet rejects the options (or
-  # prints nothing usable - our own pid must be listed) falls through
-  # to /proc, never returns a false-empty set.
+  # prints nothing usable - our own pid must be listed WITH a numeric
+  # sid: a PID-only row proves the sid column is missing and falls
+  # through to /proc like a missing row) never returns a false-empty set.
   _SM_SID="$1"
   if command -v ps >/dev/null 2>&1; then
     _SM_TABLE=$(ps -eo pid=,sid= 2>/dev/null) || _SM_TABLE=""
@@ -247,7 +248,10 @@ demo_session_members() {
       while read -r _SM_PID _SM_PS_SID _SM_REST; do
         case "$_SM_PID" in ''|*[!0-9]*) continue;; esac
         if [ "$_SM_PID" = "$$" ]; then
-          _SM_SELF=1
+          case "${_SM_PS_SID:-}" in
+            ''|*[!0-9]*) ;;
+            *) _SM_SELF=1 ;;
+          esac
         fi
         if [ "${_SM_PS_SID:-}" = "$_SM_SID" ]; then
           _SM_OUT="${_SM_OUT:+$_SM_OUT }$_SM_PID"
