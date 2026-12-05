@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -1138,6 +1139,29 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     pids[f"{phase}/{kind}"] = pid
         return pids
 
+    # read_pidfile waits for pid CONTENT, not mere existence: a pidfile
+    # opened empty whose pid lands late must still answer the pid (an
+    # immediate read crashes the parse on the empty file); a pidfile
+    # that never carries a pid answers None instead of aiming a kill.
+    def test_read_pidfile_waits_for_delayed_pid_content(self):
+        fix = self.make()
+        pidfile = fix.root / "stray.pid"
+        pidfile.write_text("")
+        timer = threading.Timer(1.0, lambda: pidfile.write_text("424242\n"))
+        timer.start()
+        try:
+            self.assertEqual(self.read_pidfile(pidfile), 424242)
+        finally:
+            timer.join()
+        self.assertIsNone(self.read_pidfile(fix.root / "no-such.pid",
+                                            timeout_secs=0.5))
+        blank = fix.root / "blank.pid"
+        blank.write_text("")
+        self.assertIsNone(self.read_pidfile(blank, timeout_secs=0.5))
+        garbage = fix.root / "garbage.pid"
+        garbage.write_text("not-a-pid\n")
+        self.assertIsNone(self.read_pidfile(garbage, timeout_secs=0.5))
+
     # The kill guard terminates the whole phase subtree: with a short
     # guard every test phase times out (rc=137, the -s KILL report,
     # surfaced by the join) and no log-holding grandchild survives.
@@ -1299,6 +1323,49 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 except OSError:
                     pass
 
+    # The escape stub waits for stray-pid CONTENT, not mere existence:
+    # a stray that opens the pidfile but writes its pid late (after a
+    # probe delay) must still be recorded - an existence wait lets the
+    # stub proceed with an empty pidfile while the pid is still in
+    # flight (the join behind it then fails on an unrecorded escapee).
+    # The pid is read back through read_pidfile, the waiter the escape
+    # survivor asserts use.
+    def test_escape_stub_waits_for_stray_pid_content(self):
+        fix = self.make()
+        probe = fix.root / "bin" / "setsid"
+        probe.write_text(
+            "#!/bin/sh\n"
+            "# Delayed-write probe: open the pidfile now (exists, empty),\n"
+            "# write the pid only after a delay, then hold as sleep.\n"
+            "_pidfile=\"\"; for _a in \"$@\"; do _pidfile=\"$_a\"; done\n"
+            ": > \"$_pidfile\"\n"
+            "sleep 2\n"
+            "echo $$ > \"$_pidfile\"\n"
+            "exec sleep 30\n")
+        probe.chmod(0o755)
+        out = fix.root / "stub-out"
+        out.mkdir()
+        env = dict(fix.env)
+        env["HASKOKI_DEMO_TEST_OUT"] = str(out)
+        env["FAKE_DEMO_STRAY_ESCAPE"] = "contracts"
+        proc = subprocess.run(
+            ["sh", "scripts/test-demo-image.sh", "contracts"], cwd=fix.root,
+            env=env, capture_output=True, text=True, timeout=120)
+        try:
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            content = (out / "stray.pid").read_text().strip()
+            self.assertRegex(content, r"^[0-9]+$",
+                             "stray.pid must hold the stray pid, not an empty file")
+            self.assertEqual(self.read_pidfile(out / "stray.pid"), int(content))
+        finally:
+            # Reap the delayed sleep the probe setsid left behind.
+            pid = self.read_pidfile(out / "stray.pid", timeout_secs=5.0)
+            if pid is not None:
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+
     # The join reports the guard kill distinctly even when a straggler
     # held the log: a session escapee (a new session the guard cannot
     # see) plus a guard timeout must surface rc=137, not the generic
@@ -1342,11 +1409,17 @@ class ReleaseEvidenceTests(unittest.TestCase):
         proc = fix.run_runner()
         pids = self.stray_pids(fix)
         self.reap_strays(pids)
-        self.assertTrue(pids, "escapees must have been spawned")
+        # The build escapee holds the build log open, so the build join
+        # fails closed and gates every test phase (NOT RUN): build is
+        # the ONLY recorded escapee - a missing build record, or any
+        # unexpected record, fails the shape.
+        self.assertEqual(set(pids), {"build"},
+                         "the build escapee must be recorded before asserting the open join")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("test-demo-image.sh MISS", fix.manifest())
         combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
         self.assertIn("STILL OPEN", combined)
+        self.assertIn("phase contracts: NOT RUN (build evidence rc=1)", combined)
 
     # Install argument contract (real script, build-free: both cases fail
     # before any docker use).
