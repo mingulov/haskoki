@@ -26,7 +26,10 @@ INSTALL = REPO / "scripts" / "test-release-install.sh"
 
 VER = "9.9.9-v1"
 FAKE_IMAGE = "fake-toolchain:test"
-FAKE_IMAGE_ID = "sha256:fake-image-id-v1"
+FAKE_IMAGE_ID = "sha256:" + "ab12" * 16
+# A build output id that differs from what the mutable tag inspects to
+# (the retag-between-build-and-freeze race): the freeze must follow this.
+FAKE_RETAG_BUILD_ID = "sha256:" + "cd34" * 16
 FRESH_MARKER = "fresh-bundle-v1"
 STALE_BYTES = b"stale-archive-bytes"
 
@@ -37,13 +40,6 @@ echo "docker $*" >> "$FAKE_DOCKER_LOG"
 sub="$1"; shift
 case "$sub" in
   inspect)
-    case "$*" in
-      *haskoki-demo*)
-        if [ "${FAKE_DEMO_INSPECT_RC:-0}" -ne 0 ]; then
-          echo "fake docker: injected demo inspect failure" >&2
-          exit 1
-        fi;;
-    esac
     if [ "${FAKE_INSPECT_RC:-0}" -ne 0 ]; then
       echo "fake docker: injected inspect failure" >&2
       exit 1
@@ -142,25 +138,60 @@ exit 0
 # and fails the injected phase (FAKE_DEMO_FAIL_PHASE) with exit 3.
 # Join-harness knobs (each exits 0 unless it is also the fail phase):
 # FAKE_DEMO_NOLOG_PHASE deletes the phase log mid-run (missing log);
-# FAKE_DEMO_STALE_PHASE backdates it to 1999 (stale log); FAKE_DEMO_NOOUT_PHASE
-# removes the phase out dir (log/out-dir mismatch). FAKE_DEMO_SLEEP=N sleeps
-# N seconds while holding start/end epoch markers in the out dir, so the
-# overlap tests observe serial vs concurrent execution.
+# FAKE_DEMO_STALE_PHASE backdates it one hour (ordinary prior-run
+# evidence: older than the run start, newer than any fixed epoch);
+# FAKE_DEMO_NOOUT_PHASE removes the phase out dir (log/out-dir
+# mismatch); FAKE_DEMO_MISMATCH_PHASE logs under a DIFFERENT phase's
+# marker (cross-phase evidence swap). FAKE_DEMO_SLEEP=N sleeps N seconds
+# in test phases while holding start/end epoch markers in the out dir,
+# so the overlap tests observe serial vs concurrent execution (the build
+# stays fast so guard tests time out only the test phases).
+# Freeze knobs: the build writes FAKE_DEMO_BUILD_ID to $OUT/image.id
+# (the build's own output the freeze must read, never a tag re-inspect);
+# FAKE_DEMO_NOID_PHASE=build deletes it (unresolvable image id).
+# Subtree knobs: FAKE_DEMO_STRAY_HOLD spawns a sleep grandchild holding
+# the phase log open past stub exit (the group guard must reap it);
+# FAKE_DEMO_STRAY_ESCAPE spawns one in a NEW session holding the log
+# (only the join's open check can see it). Both record the sleep pid in
+# $OUT/stray.pid for the no-survivor assertions.
 STUB_DEMO_IMAGE = """#!/bin/sh
-echo "stub driver test-demo-image.sh ok (phase=${1-} image=${HASKOKI_DEMO_IMAGE:-unset} out=${HASKOKI_DEMO_TEST_OUT:-unset})"
-if [ -n "${FAKE_DEMO_SLEEP:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+_LOG="$(dirname "${HASKOKI_DEMO_TEST_OUT:-/none}")/${1-}.log"
+_LOG_PHASE="${1-}"
+if [ "${1-}" = "${FAKE_DEMO_MISMATCH_PHASE:-__none__}" ]; then
+  _LOG_PHASE="full"
+  [ "${1-}" = "full" ] && _LOG_PHASE="contracts"
+fi
+echo "stub driver test-demo-image.sh ok (phase=$_LOG_PHASE image=${HASKOKI_DEMO_IMAGE:-unset} out=${HASKOKI_DEMO_TEST_OUT:-unset})"
+if [ "${1-}" = "build" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+  echo "${FAKE_DEMO_BUILD_ID:-missing}" > "$HASKOKI_DEMO_TEST_OUT/image.id"
+  if [ "${1-}" = "${FAKE_DEMO_NOID_PHASE:-__none__}" ]; then
+    echo "stub driver test-demo-image.sh deleting image.id for phase $1" >&2
+    rm -f "$HASKOKI_DEMO_TEST_OUT/image.id"
+  fi
+fi
+if [ -n "${FAKE_DEMO_STRAY_HOLD:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+  sleep 60 >>"$_LOG" 2>&1 & echo $! > "$HASKOKI_DEMO_TEST_OUT/stray.pid"
+fi
+if [ -n "${FAKE_DEMO_STRAY_ESCAPE:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+  setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$HASKOKI_DEMO_TEST_OUT/stray.pid" >>"$_LOG" 2>&1 &
+  _ESC_N=0
+  while [ ! -f "$HASKOKI_DEMO_TEST_OUT/stray.pid" ] && [ "$_ESC_N" -lt 50 ]; do
+    sleep 0.1
+    _ESC_N=$((_ESC_N + 1))
+  done
+fi
+if [ -n "${FAKE_DEMO_SLEEP:-}" ] && [ "${1-}" != "build" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   date +%s > "$HASKOKI_DEMO_TEST_OUT/started-$1"
   sleep "$FAKE_DEMO_SLEEP"
   date +%s > "$HASKOKI_DEMO_TEST_OUT/ended-$1"
 fi
-_LOG="$(dirname "${HASKOKI_DEMO_TEST_OUT:-/none}")/${1-}.log"
 if [ "${1-}" = "${FAKE_DEMO_NOLOG_PHASE:-__none__}" ]; then
   echo "stub driver test-demo-image.sh deleting log for phase $1" >&2
   rm -f "$_LOG"
 fi
 if [ "${1-}" = "${FAKE_DEMO_STALE_PHASE:-__none__}" ]; then
   echo "stub driver test-demo-image.sh backdating log for phase $1" >&2
-  touch -t 199901010000 "$_LOG"
+  touch -d "@$(($(date +%s) - 3600))" "$_LOG"
 fi
 if [ "${1-}" = "${FAKE_DEMO_NOOUT_PHASE:-__none__}" ]; then
   echo "stub driver test-demo-image.sh removing out dir for phase $1" >&2
@@ -179,7 +210,7 @@ class Fixture:
 
     def __init__(self, test, inventory=None, stubs="inventory",
                  extra_stubs=(), drop_stubs=(), env=None,
-                 plant_stale=False):
+                 plant_stale=False, use_real_timeout=False):
         self.test = test
         self.tmp = Path(tempfile.mkdtemp(prefix="release-evidence-"))
         self.root = self.tmp / "repo"
@@ -197,9 +228,13 @@ class Fixture:
         (self.root / "scripts" / "test-release-install.sh").write_text(FAKE_INSTALL)
         (self.root / "bin" / "docker").write_text(
             FAKE_DOCKER.replace("__FAKE_IMAGE_ID__", FAKE_IMAGE_ID))
-        (self.root / "bin" / "timeout").write_text(FAKE_TIMEOUT)
+        # Guard tests need a timeout that really fires; every other test
+        # keeps the instant fake.
+        if not use_real_timeout:
+            (self.root / "bin" / "timeout").write_text(FAKE_TIMEOUT)
         for name in ("docker", "timeout"):
-            (self.root / "bin" / name).chmod(0o755)
+            if (self.root / "bin" / name).exists():
+                (self.root / "bin" / name).chmod(0o755)
         if stubs == "inventory":
             names = [d["name"] for d in inv["drivers"]]
         else:
@@ -229,6 +264,10 @@ class Fixture:
             "FAKE_DOCKER_LOG": str(self.root / "docker.log"),
             "FAKE_INSTALL_ARGS": str(self.root / "install.args"),
             "FAKE_FRESH_MARKER": FRESH_MARKER,
+            # What the stub build reports as its own image id; the fake
+            # tag inspect returns FAKE_IMAGE_ID, so overriding this one
+            # simulates a retag between build and freeze.
+            "FAKE_DEMO_BUILD_ID": FAKE_IMAGE_ID,
         })
         self.env.pop("HASKOKI_PROXY_DIR", None)
         # The runbook exports demo-image settings (e.g. a unique
@@ -569,7 +608,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("phase compare: rc=0", combined)
         self.assertIn("phase compare: MISSING LOG (fail closed)", combined)
 
-    # Fail closed: a phase log older than the run start fails the step.
+    # Fail closed: an ordinary prior-run log (one hour old, not a 1999
+    # relic) fails the step: the run-start marker is the actual run start.
     def test_stale_phase_log_fails_closed(self):
         fix = self.make(env={"FAKE_DEMO_STALE_PHASE": "full"})
         proc = fix.run_runner()
@@ -649,9 +689,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertNotIn("haskoki-demo", docker_log,
                          "no image id is resolved when the build fails")
 
-    # An unresolvable image id fails the step and runs no test phase.
+    # An unresolvable image id (the build produced no image.id) fails
+    # the step and runs no test phase.
     def test_missing_demo_image_id_fails_step(self):
-        fix = self.make(env={"FAKE_DEMO_INSPECT_RC": "1"})
+        fix = self.make(env={"FAKE_DEMO_NOID_PHASE": "build"})
         proc = fix.run_runner()
         self.assertNotEqual(proc.returncode, 0)
         manifest = fix.manifest()
@@ -663,6 +704,212 @@ class ReleaseEvidenceTests(unittest.TestCase):
             self.assertIn(f"phase {phase}: NOT RUN", combined)
             self.assertFalse(
                 (fix.root / "evidence" / "demo-image" / f"{phase}.log").exists())
+
+    # Fresh per-run phase dirs: prior-run out dirs, logs and rc files
+    # are never reused; a planted stale tree is wiped and rebuilt.
+    def test_prior_run_dirs_are_not_reused(self):
+        import time
+        fix = self.make()
+        ev = fix.root / "evidence" / "demo-image"
+        (ev / "full").mkdir(parents=True)
+        (ev / "full" / "stale-junk").write_text("prior run bytes")
+        (ev / "full.log").write_text("prior run log")
+        (ev / "full.rc").write_text("0")
+        old = time.time() - 7200
+        os.utime(ev / "full.log", (old, old))
+        os.utime(ev / "full.rc", (old, old))
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse((ev / "full" / "stale-junk").exists(),
+                         "prior-run out dir must not be reused")
+        self.assertIn("stub driver test-demo-image.sh ok (phase=full ",
+                      (ev / "full.log").read_text())
+
+    # Fail closed: a phase log carrying another phase's marker
+    # (cross-phase evidence swap) fails the step, not just any log.
+    def test_cross_phase_log_swap_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_MISMATCH_PHASE": "contracts"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase contracts: MISMATCH", combined)
+
+    # Fail closed: the build log goes through the same evidence checks;
+    # a stale build log gates every test phase, like a build failure.
+    def test_stale_build_log_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_STALE_PHASE": "build"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase build: STALE LOG (fail closed)", combined)
+        for phase in ("contracts", "full", "compare"):
+            self.assertIn(f"phase {phase}: NOT RUN", combined)
+
+    # The manifest authenticates every phase log, not just the combined
+    # receipt: build/contracts/full/compare hashes, rehashed at join.
+    def test_demo_manifest_records_phase_log_hashes(self):
+        import hashlib
+        import re
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "3"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        found = re.search(r"phaselogs='([^']*)'", line)
+        self.assertIsNotNone(found, line)
+        sums = dict(part.split("=", 1) for part in found.group(1).split())
+        self.assertEqual(set(sums), {"build", "contracts", "full", "compare"})
+        ev = fix.root / "evidence" / "demo-image"
+        for phase, want in sums.items():
+            self.assertEqual(want, hashlib.sha256(
+                (ev / f"{phase}.log").read_bytes()).hexdigest(), phase)
+
+    def replay_cmd(self, fix):
+        import re
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        found = re.search(r"cmd='((?:[^']|'\\'')*)'", line)
+        self.assertIsNotNone(found, line)
+        return found.group(1).replace("'\\''", "'")
+
+    # The recorded command reproduces the executed 3-wide topology with
+    # failure propagation: replaying it against the same stubs fails.
+    def test_recorded_command_replay_propagates_failure(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "3",
+                             "FAKE_DEMO_FAIL_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        cmd = self.replay_cmd(fix)
+        self.assertIn("wait $p1", cmd)
+        self.assertLess(cmd.rindex(" & "), cmd.index("wait $p1"), cmd)
+        replay = subprocess.run(["sh", "-c", cmd], cwd=fix.root, env=fix.env,
+                                capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(replay.returncode, 0,
+                            f"replayed command must propagate the phase failure:\n{cmd}")
+
+    # The serial fallback records a serial command (no background jobs)
+    # that still runs every phase and propagates a failure.
+    def test_recorded_command_serial_fallback_shape(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "1"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cmd = self.replay_cmd(fix)
+        self.assertNotIn(" & ", cmd)
+        for phase in ("build", "contracts", "full", "compare"):
+            self.assertIn(f"bash scripts/test-demo-image.sh {phase}", cmd)
+        replay = subprocess.run(
+            ["sh", "-c", cmd], cwd=fix.root,
+            env=dict(fix.env, FAKE_DEMO_FAIL_PHASE="full"),
+            capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(replay.returncode, 0, cmd)
+
+    # The 2-wide topology records its own shape: the third phase
+    # launches only after the first completes (not three at once).
+    def test_recorded_command_two_slot_shape(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "2"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cmd = self.replay_cmd(fix)
+        self.assertIn("wait $p1", cmd)
+        self.assertLess(cmd.index("wait $p1"), cmd.rindex(" & "), cmd)
+
+    # The freeze follows the build's own output: when the mutable tag
+    # was retagged between build and freeze (inspect returns a different
+    # id), all phases still run against the built image, and the mutable
+    # tag is never re-inspected.
+    def test_demo_freeze_uses_build_output_not_tag_inspect(self):
+        fix = self.make(env={"FAKE_DEMO_BUILD_ID": FAKE_RETAG_BUILD_ID})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ev = fix.root / "evidence"
+        combined = (ev / "test-demo-image.sh.log").read_text()
+        self.assertIn(f"image id: {FAKE_RETAG_BUILD_ID}", combined)
+        for phase in ("contracts", "full", "compare"):
+            text = (ev / "demo-image" / f"{phase}.log").read_text()
+            self.assertIn(f"(phase={phase} image={FAKE_RETAG_BUILD_ID} ", text)
+        docker_log = (fix.root / "docker.log").read_text()
+        self.assertNotIn("haskoki-demo", docker_log,
+                         "freeze must not re-inspect the mutable tag")
+
+    def stray_pids(self, fix, phases=("build", "contracts", "full", "compare")):
+        pids = {}
+        for phase in phases:
+            pidfile = fix.root / "evidence" / "demo-image" / phase / "stray.pid"
+            if pidfile.exists():
+                pids[phase] = int(pidfile.read_text().strip())
+        return pids
+
+    def stray_alive(self, pid):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                return b"sleep" in fh.read()
+        except OSError:
+            pass
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    def reap_strays(self, pids):
+        # Liveness first, then SIGKILL every survivor so no test ever
+        # leaks a sleep; returns the pids that were still alive.
+        alive = {phase: pid for phase, pid in pids.items()
+                 if self.stray_alive(pid)}
+        for pid in alive.values():
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+        return alive
+
+    # The kill guard terminates the whole phase subtree: with a short
+    # guard every test phase times out (rc=137, the -s KILL report,
+    # surfaced by the join) and no log-holding grandchild survives.
+    def test_guard_timeout_kills_subtree_and_join_reports_kill(self):
+        fix = self.make(use_real_timeout=True,
+                        env={"HASKOKI_DEMO_GUARD_SECS": "2",
+                             "FAKE_DEMO_SLEEP": "30",
+                             "FAKE_DEMO_STRAY_HOLD": "1",
+                             "HASKOKI_MAX_SLOTS": "3"})
+        proc = fix.run_runner()
+        pids = self.stray_pids(fix)
+        self.assertEqual(set(pids), {"build", "contracts", "full", "compare"})
+        alive = self.reap_strays(pids)
+        self.assertNotEqual(proc.returncode, 0)
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        self.assertIn("MISS", line)
+        self.assertIn("rc=137", line)
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase contracts: rc=137", combined)
+        self.assertEqual(alive, {}, f"guard survivors: {alive}")
+
+    # A grandchild holding the phase log past stub exit is reaped by the
+    # group guard: the step passes with no survivors.
+    def test_stray_holding_log_is_reaped_by_group_guard(self):
+        fix = self.make(env={"FAKE_DEMO_STRAY_HOLD": "1"})
+        proc = fix.run_runner()
+        pids = self.stray_pids(fix)
+        self.assertEqual(set(pids), {"build", "contracts", "full", "compare"})
+        alive = self.reap_strays(pids)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(alive, {}, f"phase strays must not survive: {alive}")
+
+    # A stray that escapes the process group holding the log open still
+    # fails the join closed: the join never completes on an open log.
+    def test_escaped_stray_holding_log_fails_join_closed(self):
+        fix = self.make(env={"FAKE_DEMO_STRAY_ESCAPE": "1"})
+        proc = fix.run_runner()
+        pids = self.stray_pids(fix)
+        self.reap_strays(pids)
+        self.assertTrue(pids, "escapees must have been spawned")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("STILL OPEN", combined)
 
     # Install argument contract (real script, build-free: both cases fail
     # before any docker use).

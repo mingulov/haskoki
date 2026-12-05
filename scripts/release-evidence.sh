@@ -30,10 +30,15 @@
 #     image id - the CI sharding, fanned out locally with at most N
 #     in flight per scripts/gate-concurrency.sh): it rebuilds the
 #     demo image and drives the entrypoint lanes itself. Each phase
-#     runs under its own `timeout -s KILL 5400` with its own out dir
-#     and log under $EVIDENCE_DIR/demo-image/<phase>; the join waits
-#     for all and requires all to pass, recorded as ONE manifest
-#     step whose log names every phase, exit, duration and log;
+#     runs in its own process group under its own kill guard with a
+#     fresh out dir, log and rc file under
+#     $EVIDENCE_DIR/demo-image/<phase>; the freeze reads the build's
+#     own image.id output (the mutable tag is never re-inspected);
+#     the join waits for all, requires all to pass, and checks each
+#     log is fresh, phase-matching and closed; recorded as ONE
+#     manifest step whose command replays the executed topology, whose
+#     phaselogs field carries all four rehashed log digests, and whose
+#     log names every phase, exit, duration and log;
 #   * role=nested drivers (test-demo-onboarding.sh, under
 #     test-demo-image.sh) run ONLY inside their parent and are never
 #     executed standalone here, so the parent pipeline runs once.
@@ -74,6 +79,7 @@ fail() {
 
 command -v docker >/dev/null 2>&1 || fail "docker required (host invocation)"
 command -v timeout >/dev/null 2>&1 || fail "timeout required (host invocation)"
+command -v setsid >/dev/null 2>&1 || fail "setsid required (host invocation)"
 command -v python3 >/dev/null 2>&1 || fail "python3 required (inventory validation)"
 [ -f "$INVENTORY" ] || fail "driver inventory missing: $INVENTORY"
 
@@ -163,18 +169,20 @@ sq() {
 }
 
 record() {
-  # $1 = name, $2 = rc, $3 = log path, $4 = command
+  # $1 = name, $2 = rc, $3 = log path, $4 = command, $5 = extra fields (optional)
   SUM=$(sha256sum "$3" 2>/dev/null | awk '{print $1}')
   CMD_ESC=$(sq "$4")
+  EXTRA_FIELDS=""
+  [ $# -ge 5 ] && EXTRA_FIELDS=" $5"
   if [ "$2" -eq 0 ]; then
     echo "PASS: $1 (log: $3)"
     PASS=$((PASS + 1))
-    RESULTS="$RESULTS$1 PASS rc=$2 cmd='$CMD_ESC' log=$SUM
+    RESULTS="$RESULTS$1 PASS rc=$2 cmd='$CMD_ESC' log=$SUM$EXTRA_FIELDS
 "
   else
     echo "MISS: $1 rc=$2 (log: $3)"
     MISS=$((MISS + 1))
-    RESULTS="$RESULTS$1 MISS rc=$2 cmd='$CMD_ESC' log=$SUM
+    RESULTS="$RESULTS$1 MISS rc=$2 cmd='$CMD_ESC' log=$SUM$EXTRA_FIELDS
 "
   fi
 }
@@ -196,45 +204,94 @@ record_blocked() {
 # standalone against an evidence dir. Keep them free of record/fail
 # calls: results come back in DEMO_RC/DEMO_CMD/DEMO_LOG/DEMO_IMAGE_ID
 # so the caller records ONE manifest step.
+run_demo_guarded() {
+  # $1=log $2=seconds $3..=command. Runs the command with stdout+stderr
+  # to the log in its own process group (setsid): after the wait, SIGKILLs
+  # any surviving group members - timeout(1) kills only its direct child,
+  # so orphaned grandchildren (the driver's nested timeout subtree) would
+  # otherwise outlive the guard while still holding the log open - and
+  # reaps the group before returning. A guard timeout propagates
+  # timeout(1)'s status (137 with -s KILL: the phase died of SIGKILL).
+  # Sets DEMO_GUARD_RC.
+  _RG_LOG="$1"; _RG_SECS="$2"; shift 2
+  setsid timeout -s KILL "$_RG_SECS" "$@" >"$_RG_LOG" 2>&1 &
+  _RG_PID=$!
+  wait "$_RG_PID"
+  DEMO_GUARD_RC=$?
+  kill -KILL "-$_RG_PID" 2>/dev/null
+  _RG_N=0
+  while kill -0 "-$_RG_PID" 2>/dev/null && [ "$_RG_N" -lt 50 ]; do
+    sleep 0.1
+    _RG_N=$((_RG_N + 1))
+  done
+}
+
+demo_log_held_open() {
+  # $1=log path. True (0) when a live process still holds the log open.
+  # fuser when present, else a /proc scan; when neither is available the
+  # check is skipped with a warning (the group guard above stays the
+  # primary reaper).
+  _HO_LOG="$1"
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -s "$_HO_LOG" >/dev/null 2>&1
+    return $?
+  fi
+  if [ -d /proc/self/fd ]; then
+    for _HO_FD in /proc/[0-9]*/fd/*; do
+      [ -e "$_HO_FD" ] || continue
+      _HO_TGT=$(readlink "$_HO_FD" 2>/dev/null) || continue
+      if [ "$_HO_TGT" = "$_HO_LOG" ]; then
+        return 0
+      fi
+    done
+    return 1
+  fi
+  echo "log-open check unavailable for $_HO_LOG (no fuser or /proc)" >>"$DEMO_LOG"
+  return 1
+}
+
 run_demo_phase() {
-  # $1=name $2=out-dir $3=log $4=image $5=driver-phase. Runs one
-  # demo-image phase under its own 5400s kill guard and appends one
-  # receipt line (exit, duration, log) to the combined DEMO_LOG.
+  # $1=name $2=out-dir $3=log $4=image $5=driver-phase $6=rc-file. Runs
+  # one demo-image phase in the foreground under the kill guard and
+  # appends one receipt line (exit, duration, log) to the combined
+  # DEMO_LOG. The out dir, log and rc file are always recreated, never
+  # reused, so no prior-run evidence can satisfy the join.
   # Sets DEMO_PHASE_RC to the phase exit status.
-  _DP_NAME="$1"; _DP_OUT="$2"; _DP_LOG="$3"; _DP_IMAGE="$4"; _DP_PHASE="$5"
-  if ! mkdir -p "$_DP_OUT"; then
-    echo "phase $_DP_NAME: cannot create $_DP_OUT" >>"$DEMO_LOG"
+  _DP_NAME="$1"; _DP_OUT="$2"; _DP_LOG="$3"; _DP_IMAGE="$4"; _DP_PHASE="$5"; _DP_RCFILE="$6"
+  if ! rm -rf "$_DP_OUT" || ! mkdir -p "$_DP_OUT"; then
+    echo "phase $_DP_NAME: cannot recreate $_DP_OUT" >>"$DEMO_LOG"
     DEMO_PHASE_RC=1
     return
   fi
+  rm -f "$_DP_LOG" "$_DP_RCFILE"
   _DP_START=$(date +%s)
-  HASKOKI_DEMO_IMAGE="$_DP_IMAGE" HASKOKI_DEMO_TEST_OUT="$_DP_OUT" \
-    timeout -s KILL 5400 bash scripts/test-demo-image.sh "$_DP_PHASE" \
-    >"$_DP_LOG" 2>&1
-  DEMO_PHASE_RC=$?
+  run_demo_guarded "$_DP_LOG" "${DEMO_GUARD_SECS:-5400}" env \
+    "HASKOKI_DEMO_IMAGE=$_DP_IMAGE" "HASKOKI_DEMO_TEST_OUT=$_DP_OUT" \
+    bash scripts/test-demo-image.sh "$_DP_PHASE"
+  DEMO_PHASE_RC=$DEMO_GUARD_RC
+  echo "$DEMO_PHASE_RC" >"$_DP_RCFILE"
   _DP_DUR=$(($(date +%s) - _DP_START))
   echo "phase $_DP_NAME: rc=$DEMO_PHASE_RC duration=${_DP_DUR}s log=$_DP_LOG" >>"$DEMO_LOG"
 }
 
 run_demo_phase_bg() {
   # $1=name $2=out-dir $3=log $4=image $5=driver-phase $6=rc-file.
-  # Background worker: runs one phase under its own 5400s kill guard,
-  # records the exit status in the rc file, and appends one receipt
-  # line (exit, duration, log) to the combined DEMO_LOG. Each phase
-  # gets a fresh log: any pre-existing output is removed first so no
-  # stale bytes can satisfy the join. Single appends are atomic.
+  # Background worker: fresh out dir, log and rc file (never reused),
+  # one phase under the kill guard, the exit status in the rc file, and
+  # one receipt line (exit, duration, log) appended to the combined
+  # DEMO_LOG. Single appends are atomic.
   _BG_NAME="$1"; _BG_OUT="$2"; _BG_LOG="$3"; _BG_IMAGE="$4"; _BG_PHASE="$5"; _BG_RCFILE="$6"
-  if ! mkdir -p "$_BG_OUT"; then
-    echo "phase $_BG_NAME: cannot create $_BG_OUT" >>"$DEMO_LOG"
+  if ! rm -rf "$_BG_OUT" || ! mkdir -p "$_BG_OUT"; then
+    echo "phase $_BG_NAME: cannot recreate $_BG_OUT" >>"$DEMO_LOG"
     echo 1 >"$_BG_RCFILE"
     return
   fi
-  rm -f "$_BG_LOG"
+  rm -f "$_BG_LOG" "$_BG_RCFILE"
   _BG_START=$(date +%s)
-  HASKOKI_DEMO_IMAGE="$_BG_IMAGE" HASKOKI_DEMO_TEST_OUT="$_BG_OUT" \
-    timeout -s KILL 5400 bash scripts/test-demo-image.sh "$_BG_PHASE" \
-    >"$_BG_LOG" 2>&1
-  _BG_RC_VAL=$?
+  run_demo_guarded "$_BG_LOG" "${DEMO_GUARD_SECS:-5400}" env \
+    "HASKOKI_DEMO_IMAGE=$_BG_IMAGE" "HASKOKI_DEMO_TEST_OUT=$_BG_OUT" \
+    bash scripts/test-demo-image.sh "$_BG_PHASE"
+  _BG_RC_VAL=$DEMO_GUARD_RC
   echo "$_BG_RC_VAL" >"$_BG_RCFILE"
   _BG_DUR=$(($(date +%s) - _BG_START))
   echo "phase $_BG_NAME: rc=$_BG_RC_VAL duration=${_BG_DUR}s log=$_BG_LOG" >>"$DEMO_LOG"
@@ -242,10 +299,11 @@ run_demo_phase_bg() {
 
 join_demo_phase() {
   # $1=name $2=out-dir $3=log $4=rc-file $5=start-marker. Fail-closed
-  # join for one finished phase: the evidence triple (numeric rc, a
-  # log newer than the run start, the out dir) must be complete.
+  # join for one finished phase: a numeric rc fresher than the run start,
+  # a log that exists, is fresher than the run start, carries THIS
+  # phase's marker and is no longer held open, plus the out dir.
   # Sets DEMO_JOIN_RC to the phase exit status, or 1 with a marker
-  # line when anything is missing or stale.
+  # line when anything is missing, stale, mismatched or still open.
   _JN_NAME="$1"; _JN_OUT="$2"; _JN_LOG="$3"; _JN_RCFILE="$4"; _JN_MARK="$5"
   DEMO_JOIN_RC=1
   _JN_VAL=$(cat "$_JN_RCFILE" 2>/dev/null) || _JN_VAL=""
@@ -253,12 +311,24 @@ join_demo_phase() {
     echo "phase $_JN_NAME: MISSING RC (fail closed)" >>"$DEMO_LOG"
     return ;;
   esac
+  if [ -z "$(find "$_JN_RCFILE" -newer "$_JN_MARK" 2>/dev/null)" ]; then
+    echo "phase $_JN_NAME: STALE RC (fail closed)" >>"$DEMO_LOG"
+    return
+  fi
   if [ ! -f "$_JN_LOG" ]; then
     echo "phase $_JN_NAME: MISSING LOG (fail closed)" >>"$DEMO_LOG"
     return
   fi
   if [ -z "$(find "$_JN_LOG" -newer "$_JN_MARK" 2>/dev/null)" ]; then
     echo "phase $_JN_NAME: STALE LOG (fail closed)" >>"$DEMO_LOG"
+    return
+  fi
+  if ! grep -q "(phase[ =]$_JN_NAME[ )]" "$_JN_LOG" 2>/dev/null; then
+    echo "phase $_JN_NAME: MISMATCH LOG (fail closed)" >>"$DEMO_LOG"
+    return
+  fi
+  if demo_log_held_open "$_JN_LOG"; then
+    echo "phase $_JN_NAME: LOG STILL OPEN (fail closed)" >>"$DEMO_LOG"
     return
   fi
   if [ ! -d "$_JN_OUT" ]; then
@@ -268,57 +338,92 @@ join_demo_phase() {
   DEMO_JOIN_RC="$_JN_VAL"
 }
 
+hash_demo_logs() {
+  # Rehashes every phase log at join time into DEMO_LOGSUMS
+  # ("build=<sha> contracts=<sha> ...", "missing" for absent logs) and
+  # appends one receipt line per phase to the combined DEMO_LOG.
+  DEMO_LOGSUMS=""
+  for _HL_P in build contracts full compare; do
+    _HL_SUM=$(sha256sum "$_DI_DIR/$_HL_P.log" 2>/dev/null | awk '{print $1}')
+    [ -n "$_HL_SUM" ] || _HL_SUM="missing"
+    DEMO_LOGSUMS="${DEMO_LOGSUMS:+$DEMO_LOGSUMS }$_HL_P=$_HL_SUM"
+    echo "phase $_HL_P: log-sha256=$_HL_SUM" >>"$DEMO_LOG"
+  done
+}
+
 run_demo_image_phases() {
-  # $1=evidence dir. Build the demo image once, freeze its immutable
-  # id (the same `docker inspect .Id` the driver itself freezes to),
-  # then run the contracts/full/compare test phases against that id
-  # with at most N in flight (N from gate-concurrency.sh, capped to
-  # the three phases; the CI sharding, fanned out locally). A failed
-  # build or an unresolvable image id still gates every test phase
-  # (NOT RUN); the join then waits for all launched phases and
-  # requires all to pass (CI fail-fast:false semantics). Concurrency
-  # affects wall time only, never verdicts.
-  # Sets DEMO_RC (0 iff build + all three phases exit 0), DEMO_CMD
-  # (all four phase commands: build, then the concurrent group),
-  # DEMO_LOG (combined log) and DEMO_IMAGE_ID.
+  # $1=evidence dir. Build the demo image once, freeze the id from the
+  # build's own output (its image.id file - the shared mutable tag is
+  # never re-inspected, so a concurrent retag cannot redirect this run),
+  # then run the contracts/full/compare test phases against that id with
+  # at most N in flight (N from gate-concurrency.sh, capped to the three
+  # phases; the CI sharding, fanned out locally). Each phase runs in its
+  # own process group under its own kill guard (HASKOKI_DEMO_GUARD_SECS,
+  # default 5400). A failed build, build evidence that fails the join,
+  # or an unresolvable image id still gates every test phase (NOT RUN);
+  # the join then waits for all launched phases and requires all to pass
+  # (CI fail-fast:false semantics). Concurrency affects wall time only,
+  # never verdicts.
+  # Sets DEMO_RC (0 iff build + all three phases exit 0), DEMO_CMD (the
+  # executed topology: build, then the width-specific concurrent group
+  # with failure propagation), DEMO_LOG (combined log), DEMO_IMAGE_ID
+  # and DEMO_LOGSUMS (the four rehashed phase log digests).
   _DI_EV="$1"
   _DI_DIR="$_DI_EV/demo-image"
   DEMO_LOG="$_DI_EV/test-demo-image.sh.log"
   DEMO_RC=1
   DEMO_IMAGE_ID=""
+  DEMO_LOGSUMS=""
+  DEMO_GUARD_SECS="${HASKOKI_DEMO_GUARD_SECS:-5400}"
+  case "$DEMO_GUARD_SECS" in ''|*[!0-9]*) DEMO_GUARD_SECS=5400;; esac
+  if [ "$DEMO_GUARD_SECS" -lt 1 ]; then
+    DEMO_GUARD_SECS=5400
+  fi
   _DI_VER=$(grep -m1 '^version:' haskoki.cabal 2>/dev/null | awk '{print $2}')
   _DI_TAG="${HASKOKI_DEMO_IMAGE:-haskoki-demo:${_DI_VER:-unknown}}"
-  DEMO_CMD="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL 5400 bash scripts/test-demo-image.sh build && { HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL 5400 bash scripts/test-demo-image.sh contracts & HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL 5400 bash scripts/test-demo-image.sh full & HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL 5400 bash scripts/test-demo-image.sh compare & wait; }"
+  DEMO_CMD="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build && { HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts & p1=\$!; HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full & p2=\$!; HASKOKI_DEMO_IMAGE=<frozen-id> HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; [ \$r1 -eq 0 ] && [ \$r2 -eq 0 ] && [ \$r3 -eq 0 ]; }"
   mkdir -p "$_DI_DIR" || return 0
   : >"$DEMO_LOG" || return 0
-  echo "demo-image phases: build, then contracts/full/compare fanned out (each timeout -s KILL 5400)" >>"$DEMO_LOG"
+  _DI_MARK="$_DI_DIR/.run-start"
+  touch "$_DI_MARK" 2>/dev/null || _DI_MARK="/nonexistent-run-start"
+  echo "demo-image phases: build, then contracts/full/compare fanned out (each timeout -s KILL $DEMO_GUARD_SECS)" >>"$DEMO_LOG"
   if [ -z "$_DI_VER" ]; then
     echo "image tag: cannot parse version from haskoki.cabal" >>"$DEMO_LOG"
     for _DI_P in build contracts full compare; do
       echo "phase $_DI_P: NOT RUN (no version)" >>"$DEMO_LOG"
     done
+    hash_demo_logs
     return 0
   fi
   echo "build tag: $_DI_TAG" >>"$DEMO_LOG"
-  run_demo_phase build "$_DI_DIR/build" "$_DI_DIR/build.log" "$_DI_TAG" build
-  if [ "$DEMO_PHASE_RC" -ne 0 ]; then
+  run_demo_phase build "$_DI_DIR/build" "$_DI_DIR/build.log" "$_DI_TAG" build "$_DI_DIR/build.rc"
+  join_demo_phase build "$_DI_DIR/build" "$_DI_DIR/build.log" "$_DI_DIR/build.rc" "$_DI_MARK"
+  if [ "$DEMO_JOIN_RC" -ne 0 ]; then
     for _DI_P in contracts full compare; do
-      echo "phase $_DI_P: NOT RUN (build rc=$DEMO_PHASE_RC)" >>"$DEMO_LOG"
+      echo "phase $_DI_P: NOT RUN (build evidence rc=$DEMO_JOIN_RC)" >>"$DEMO_LOG"
     done
-    DEMO_RC=$DEMO_PHASE_RC
+    DEMO_RC=$DEMO_JOIN_RC
+    hash_demo_logs
     return 0
   fi
-  DEMO_IMAGE_ID=$(timeout -s KILL 60 docker inspect --format '{{.Id}}' "$_DI_TAG" 2>/dev/null) || DEMO_IMAGE_ID=""
+  DEMO_IMAGE_ID=$(cat "$_DI_DIR/build/image.id" 2>/dev/null) || DEMO_IMAGE_ID=""
+  case "$DEMO_IMAGE_ID" in
+    sha256:*)
+      if ! printf '%s' "$DEMO_IMAGE_ID" | grep -qE '^sha256:[0-9a-f]{64}$'; then
+        DEMO_IMAGE_ID=""
+      fi ;;
+    *) DEMO_IMAGE_ID="" ;;
+  esac
   if [ -z "$DEMO_IMAGE_ID" ]; then
-    echo "image id: cannot resolve $_DI_TAG (fail closed)" >>"$DEMO_LOG"
+    echo "image id: cannot resolve from the build output ($_DI_DIR/build/image.id) (fail closed)" >>"$DEMO_LOG"
     for _DI_P in contracts full compare; do
       echo "phase $_DI_P: NOT RUN (no image id)" >>"$DEMO_LOG"
     done
     DEMO_RC=1
+    hash_demo_logs
     return 0
   fi
   echo "image id: $DEMO_IMAGE_ID ($_DI_TAG)" >>"$DEMO_LOG"
-  DEMO_CMD="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL 5400 bash scripts/test-demo-image.sh build && { HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL 5400 bash scripts/test-demo-image.sh contracts & HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL 5400 bash scripts/test-demo-image.sh full & HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL 5400 bash scripts/test-demo-image.sh compare & wait; }"
   _DI_SLOTS=$(sh scripts/gate-concurrency.sh HASKOKI_MAX_SLOTS "$_DI_EV" 2>>"$DEMO_LOG") || _DI_SLOTS=""
   case "$_DI_SLOTS" in ''|*[!0-9]*) _DI_SLOTS="0";; esac
   if [ "$_DI_SLOTS" -lt 1 ]; then
@@ -328,8 +433,18 @@ run_demo_image_phases() {
     _DI_SLOTS=3
   fi
   echo "slots: $_DI_SLOTS in flight (decision: gate-concurrency.log)" >>"$DEMO_LOG"
-  _DI_MARK="$_DI_DIR/.run-start"
-  touch -t 200001010000 "$_DI_MARK" 2>/dev/null || _DI_MARK="/nonexistent-run-start"
+  _DI_B="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build"
+  _DI_C="HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts"
+  _DI_F="HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full"
+  _DI_K="HASKOKI_DEMO_IMAGE=$DEMO_IMAGE_ID HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare"
+  _DI_PROP='[ $r1 -eq 0 ] && [ $r2 -eq 0 ] && [ $r3 -eq 0 ]'
+  if [ "$_DI_SLOTS" -ge 3 ]; then
+    DEMO_CMD="$_DI_B && { $_DI_C & p1=\$!; $_DI_F & p2=\$!; $_DI_K & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; $_DI_PROP; }"
+  elif [ "$_DI_SLOTS" -eq 2 ]; then
+    DEMO_CMD="$_DI_B && { $_DI_C & p1=\$!; $_DI_F & p2=\$!; wait \$p1; r1=\$?; $_DI_K & p3=\$!; wait \$p2; r2=\$?; wait \$p3; r3=\$?; $_DI_PROP; }"
+  else
+    DEMO_CMD="$_DI_B && { $_DI_C; r1=\$?; $_DI_F; r2=\$?; $_DI_K; r3=\$?; $_DI_PROP; }"
+  fi
   _DI_RUNNING=""
   _DI_COUNT=0
   for _DI_P in contracts full compare; do
@@ -356,6 +471,7 @@ run_demo_image_phases() {
       DEMO_RC="$DEMO_JOIN_RC"
     fi
   done
+  hash_demo_logs
   echo "demo-image step: rc=$DEMO_RC" >>"$DEMO_LOG"
   return 0
 }
@@ -476,7 +592,7 @@ for h in $HOST_DRIVERS; do
     test-demo-image.sh)
       echo "--- host demo-image driver: test-demo-image.sh (build + contracts/full/compare)"
       run_demo_image_phases "$EVIDENCE_DIR"
-      record "test-demo-image.sh" "$DEMO_RC" "$DEMO_LOG" "$DEMO_CMD"
+      record "test-demo-image.sh" "$DEMO_RC" "$DEMO_LOG" "$DEMO_CMD" "phaselogs='$DEMO_LOGSUMS'"
       ;;
     *)
       echo "--- host driver: $h"

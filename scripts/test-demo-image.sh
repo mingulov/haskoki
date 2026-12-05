@@ -179,30 +179,39 @@ if [ -n "${HASKOKI_DEMO_REVISION:-}" ]; then
   DEMO_CREATED=$(git show -s --format=%cI "$HASKOKI_DEMO_REVISION" 2>/dev/null) \
     && [ -n "$DEMO_CREATED" ] \
     || fail "cannot read the commit time of revision $HASKOKI_DEMO_REVISION"
-  BUILD_CMD="docker build -f docker/Dockerfile.demo --build-arg VERSION=$VER --build-arg REVISION=$HASKOKI_DEMO_REVISION --build-arg CREATED=$DEMO_CREATED -t $TAG ."
+  BUILD_CMD="docker build -f docker/Dockerfile.demo --build-arg VERSION=$VER --build-arg REVISION=$HASKOKI_DEMO_REVISION --build-arg CREATED=$DEMO_CREATED --iidfile OUT/image.id -t $TAG ."
 else
-  BUILD_CMD="docker build -f docker/Dockerfile.demo --build-arg VERSION=$VER -t $TAG ."
+  BUILD_CMD="docker build -f docker/Dockerfile.demo --build-arg VERSION=$VER --iidfile OUT/image.id -t $TAG ."
 fi
 echo "build command: $BUILD_CMD"
 if [ -n "${HASKOKI_DEMO_REVISION:-}" ]; then
   docker build -f docker/Dockerfile.demo \
     --build-arg "VERSION=$VER" --build-arg "REVISION=$HASKOKI_DEMO_REVISION" \
-    --build-arg "CREATED=$DEMO_CREATED" -t "$TAG" . \
+    --build-arg "CREATED=$DEMO_CREATED" --iidfile "$OUT/image.id" -t "$TAG" . \
     > "$OUT/build.log" 2>&1 \
     || fail "image build failed (see $OUT/build.log)"
 else
-  docker build -f docker/Dockerfile.demo --build-arg "VERSION=$VER" -t "$TAG" . > "$OUT/build.log" 2>&1 \
+  docker build -f docker/Dockerfile.demo --build-arg "VERSION=$VER" --iidfile "$OUT/image.id" -t "$TAG" . > "$OUT/build.log" 2>&1 \
     || fail "image build failed (see $OUT/build.log)"
 fi
 tail -3 "$OUT/build.log"
 
 fi
 
-IMGID=$(docker inspect --format '{{.Id}}' "$TAG" 2>/dev/null) \
-  || fail "cannot inspect $TAG"
+# The freeze follows the build's own output (--iidfile above): the shared
+# mutable tag is never re-inspected, so a concurrent build retagging it
+# cannot redirect this run. Test-only phases inspect the id they were
+# given (already immutable).
+if [ "$PHASE" = all ] || [ "$PHASE" = build ]; then
+  IMGID=$(cat "$OUT/image.id" 2>/dev/null) || IMGID=""
+  [ -n "$IMGID" ] || fail "build produced no image id ($OUT/image.id)"
+else
+  IMGID=$(docker inspect --format '{{.Id}}' "$TAG" 2>/dev/null) \
+    || fail "cannot inspect $TAG"
+fi
 echo "$IMGID" | grep -qE '^sha256:[0-9a-f]{64}$' \
   || fail "image id has unexpected shape: $IMGID"
-IMGSIZE=$(docker inspect --format '{{.Size}}' "$TAG")
+IMGSIZE=$(docker inspect --format '{{.Size}}' "$IMGID")
 echo "image id: $IMGID"
 echo "image size: $IMGSIZE bytes"
 # The image holds the staged bytes now; remove the context copy so a
@@ -212,7 +221,7 @@ if [ "$PHASE" = all ] || [ "$PHASE" = build ]; then
   rm -rf staged-bundle
   echo "staged-bundle/ context copy removed"
 fi
-REPO_DIGESTS=$(docker inspect --format '{{.RepoDigests}}' "$TAG")
+REPO_DIGESTS=$(docker inspect --format '{{.RepoDigests}}' "$IMGID")
 echo "repo digests: $REPO_DIGESTS (local build; nothing pushed)"
 # Freeze the reference before any tests; a mutable local tag cannot redirect
 # later legs to different bytes. Test-only phases never stage or build.
