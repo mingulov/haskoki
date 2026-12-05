@@ -150,6 +150,9 @@ python3 scripts/check-actions-pinned.py --self-test
 python3 scripts/test-release-evidence.py
 # Gate-concurrency helper units (fake load inputs only, no containers).
 python3 scripts/test-gate-concurrency.py
+# Cabal plan probe self-test + adaptive-jobs wiring tests (fake inputs only).
+python3 scripts/check-cabal-plan.py --self-test
+python3 scripts/test-cabal-jobs.py
 # Release nm gate: the hook check refuses a hooked tree and fails closed.
 python3 scripts/test-release-nm-gate.py
 # Shell-helper config: the generated backend.toml names the real path.
@@ -167,10 +170,25 @@ if [ "${1:-}" = "--static-only" ]; then
   exit 0
 fi
 echo "=== forced clean build + warnings norm (pinned container) ==="
+# CABAL-JOBS-BEGIN -- extractable block: the integration test
+# (scripts/test-cabal-jobs.py) executes these lines verbatim with
+# fake load inputs. Selects one cabal jobs value for the build AND
+# test invocations below via scripts/gate-concurrency.sh
+# (HASKOKI_JOBS override; HASKOKI_MAX_SLOTS never applies here)
+# and records the value + inputs in gate-concurrency.log. Keep
+# POSIX and free of run-gates-only state: $PWD is the repo root
+# in the gate and a scratch dir in the test.
+CABAL_JOBS=""
+CABAL_JOBS=$(sh scripts/gate-concurrency.sh HASKOKI_JOBS "$PWD") || CABAL_JOBS=""
+case "$CABAL_JOBS" in
+  "" | *[!0-9]* | 0) echo "GATES: cabal jobs selection failed" >&2; exit 2 ;;
+esac
+echo "cabal jobs: $CABAL_JOBS (inputs + decision: gate-concurrency.log)"
+# CABAL-JOBS-END
 # Clean-checkout semantics mirror CI (dist-newstyle never cached):
 # warnings cannot hide behind a skipped rebuild.
 set +e
-timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal update && cabal clean && cabal build all --enable-tests --enable-benchmarks" 2>&1 | tee haskell-build.log
+timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal update && cabal clean && cabal build all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS" 2>&1 | tee haskell-build.log
 rc=("${PIPESTATUS[@]}")
 set -e
 test "${rc[0]}" -eq 0 || { echo "GATES: clean build failed (see haskell-build.log)"; exit 1; }
@@ -181,14 +199,15 @@ rc=0
 grep -F 'warning: [GHC-' haskell-build.log || rc=$?
 if [ "$rc" -eq 0 ]; then echo "GATES: GHC warnings in the clean build (norm is zero)"; exit 1; elif [ "$rc" -ne 1 ]; then echo "GATES: warning scan failed (grep exit $rc)"; exit "$rc"; fi
 echo "=== hook gate + cabal test all (pinned container) ==="
-timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "scripts/make-release.sh --check-hooks-only \"\$(cabal list-bin haskoki-ctl)\" 'main|hs_main'"
+timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "scripts/make-release.sh --check-hooks-only \"\$(cabal list-bin --enable-tests --enable-benchmarks haskoki-ctl)\" 'main|hs_main'"
 set +e
-timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" cabal test all --test-show-details=direct 2>&1 | tee haskell-test.log
+timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" cabal test all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS --test-show-details=direct 2>&1 | tee haskell-test.log
 rc=("${PIPESTATUS[@]}")
 set -e
 test "${rc[0]}" -eq 0 || { echo "GATES: cabal test failed (see haskell-test.log)"; exit 1; }
 test "${rc[1]}" -eq 0 || { echo "GATES: test log write failed"; exit 1; }
 python3 scripts/check-test-execution.py --scan-log haskell-test.log
+python3 scripts/check-cabal-plan.py --scan-log haskell-test.log
 echo "=== out-of-tree consumer check (pinned container) ==="
 timeout -s KILL 1200 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" bash scripts/check-consumer.sh
 echo "=== benchmark self-test + sdist build (exact build above) ==="
