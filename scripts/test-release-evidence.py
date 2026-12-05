@@ -140,8 +140,32 @@ exit 0
 # Phase-aware demo-image stub: records the phase plus the freeze env the
 # runner threaded (image id for test phases, build tag for the build),
 # and fails the injected phase (FAKE_DEMO_FAIL_PHASE) with exit 3.
+# Join-harness knobs (each exits 0 unless it is also the fail phase):
+# FAKE_DEMO_NOLOG_PHASE deletes the phase log mid-run (missing log);
+# FAKE_DEMO_STALE_PHASE backdates it to 1999 (stale log); FAKE_DEMO_NOOUT_PHASE
+# removes the phase out dir (log/out-dir mismatch). FAKE_DEMO_SLEEP=N sleeps
+# N seconds while holding start/end epoch markers in the out dir, so the
+# overlap tests observe serial vs concurrent execution.
 STUB_DEMO_IMAGE = """#!/bin/sh
 echo "stub driver test-demo-image.sh ok (phase=${1-} image=${HASKOKI_DEMO_IMAGE:-unset} out=${HASKOKI_DEMO_TEST_OUT:-unset})"
+if [ -n "${FAKE_DEMO_SLEEP:-}" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+  date +%s > "$HASKOKI_DEMO_TEST_OUT/started-$1"
+  sleep "$FAKE_DEMO_SLEEP"
+  date +%s > "$HASKOKI_DEMO_TEST_OUT/ended-$1"
+fi
+_LOG="$(dirname "${HASKOKI_DEMO_TEST_OUT:-/none}")/${1-}.log"
+if [ "${1-}" = "${FAKE_DEMO_NOLOG_PHASE:-__none__}" ]; then
+  echo "stub driver test-demo-image.sh deleting log for phase $1" >&2
+  rm -f "$_LOG"
+fi
+if [ "${1-}" = "${FAKE_DEMO_STALE_PHASE:-__none__}" ]; then
+  echo "stub driver test-demo-image.sh backdating log for phase $1" >&2
+  touch -t 199901010000 "$_LOG"
+fi
+if [ "${1-}" = "${FAKE_DEMO_NOOUT_PHASE:-__none__}" ]; then
+  echo "stub driver test-demo-image.sh removing out dir for phase $1" >&2
+  rm -rf "${HASKOKI_DEMO_TEST_OUT:-/none/nonexistent}"
+fi
 if [ "${1-}" = "${FAKE_DEMO_FAIL_PHASE:-__none__}" ]; then
   echo "stub driver test-demo-image.sh injected failure for phase $1" >&2
   exit 3
@@ -164,6 +188,8 @@ class Fixture:
         (self.root / "haskoki.cabal").write_text(
             f"cabal-version: 2.4\nname: haskoki-fixture\nversion: {VER}\n")
         shutil.copy(RUNNER, self.root / "scripts" / "release-evidence.sh")
+        shutil.copy(REPO / "scripts" / "gate-concurrency.sh",
+                    self.root / "scripts" / "gate-concurrency.sh")
         inv = inventory if inventory is not None else json.loads(INVENTORY.read_text())
         (self.root / "scripts" / "driver-inventory.json").write_text(json.dumps(inv))
         self.inventory = inv
@@ -208,7 +234,11 @@ class Fixture:
         # The runbook exports demo-image settings (e.g. a unique
         # HASKOKI_DEMO_IMAGE tag) for the real run; the fixture must not
         # inherit them, or the default-tag assertions see the caller's tag.
-        for name in [k for k in self.env if k.startswith("HASKOKI_DEMO_")]:
+        # Concurrency overrides and fakes are scrubbed for the same reason:
+        # an ambient HASKOKI_MAX_SLOTS would change the fan-out width.
+        for name in [k for k in self.env
+                     if k.startswith("HASKOKI_DEMO_") or k.startswith("HASKOKI_FAKE_")
+                     or k in ("HASKOKI_MAX_SLOTS", "HASKOKI_JOBS")]:
             del self.env[name]
         if env:
             self.env.update(env)
@@ -466,8 +496,47 @@ class ReleaseEvidenceTests(unittest.TestCase):
             text = (ev / "demo-image" / f"{phase}.log").read_text()
             self.assertIn(f"image={FAKE_IMAGE_ID} ", text)
 
-    # A failing middle phase fails the step and later phases are not run.
-    def test_failing_middle_phase_fails_step_and_skips_later(self):
+    def phase_markers(self, ev):
+        marks = {}
+        for phase in ("contracts", "full", "compare"):
+            out = ev / "demo-image" / phase
+            marks[phase] = (int((out / f"started-{phase}").read_text()),
+                            int((out / f"ended-{phase}").read_text()))
+        return marks
+
+    # Fan-out: with three slots the stub phases overlap in time and the
+    # step still passes with one manifest line covering all four phases.
+    def test_demo_phases_run_concurrently(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "3", "FAKE_DEMO_SLEEP": "2"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        marks = self.phase_markers(fix.root / "evidence")
+        starts = [s for s, _ in marks.values()]
+        ends = [e for _, e in marks.values()]
+        self.assertLess(max(starts), min(ends),
+                        f"phases must overlap, got: {marks}")
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        self.assertIn("PASS", line)
+        for phase in ("build", "contracts", "full", "compare"):
+            self.assertIn(f"bash scripts/test-demo-image.sh {phase}", line)
+
+    # The slots=1 override runs the phases strictly one at a time (the
+    # serial baseline mode): no overlap, same passing verdict.
+    def test_demo_max_slots_one_runs_serially(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "1", "FAKE_DEMO_SLEEP": "1"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        marks = self.phase_markers(fix.root / "evidence")
+        ordered = sorted(marks.values())
+        for (_, prev_end), (start, _) in zip(ordered, ordered[1:]):
+            self.assertGreaterEqual(start, prev_end,
+                                    f"serial phases must not overlap: {marks}")
+
+    # The join waits for every phase and requires all to pass: a failing
+    # middle phase fails the step but the later phase still runs (CI
+    # fail-fast:false join semantics, not the old stop-after-first-failure).
+    def test_failing_phase_fails_step_but_all_phases_run(self):
         fix = self.make(env={"FAKE_DEMO_FAIL_PHASE": "full"})
         proc = fix.run_runner()
         self.assertNotEqual(proc.returncode, 0)
@@ -483,10 +552,86 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("phase build: rc=0", combined)
         self.assertIn("phase contracts: rc=0", combined)
         self.assertIn("phase full: rc=3", combined)
-        self.assertIn("phase compare: NOT RUN", combined)
-        self.assertFalse((ev / "demo-image" / "compare.log").exists(),
-                         "later phases are not run after a failure")
+        self.assertIn("phase compare: rc=0", combined)
+        self.assertNotIn("NOT RUN", combined)
+        self.assertIn("stub driver test-demo-image.sh ok (phase=compare ",
+                      (ev / "demo-image" / "compare.log").read_text())
         self.assertIn("pass: 20 miss: 1 blocked: 0", manifest)
+
+    # Fail closed: a phase that exits 0 but leaves no log fails the step.
+    def test_missing_phase_log_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_NOLOG_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        manifest = fix.manifest()
+        self.assertIn("test-demo-image.sh MISS", manifest)
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase compare: rc=0", combined)
+        self.assertIn("phase compare: MISSING LOG (fail closed)", combined)
+
+    # Fail closed: a phase log older than the run start fails the step.
+    def test_stale_phase_log_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_STALE_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase full: rc=0", combined)
+        self.assertIn("phase full: STALE LOG (fail closed)", combined)
+
+    # Fail closed: a phase log without its out dir (mismatched evidence
+    # pair) fails the step even though the phase exited 0.
+    def test_missing_out_dir_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_NOOUT_PHASE": "contracts"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("phase contracts: MISSING OUT DIR (fail closed)", combined)
+
+    # The manifest keeps every counted step in inventory order (container
+    # drivers, ABI leg, build, install, host drivers) with freshly
+    # rehashed log digests; nested children stay informational at the end.
+    def test_manifest_steps_follow_inventory_order_with_rehashed_digests(self):
+        import hashlib
+        import re
+        fix = self.make()
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        inv = json.loads(INVENTORY.read_text())
+        container = [d["name"] for d in inv["drivers"] if d["role"] == "container"]
+        host = [d["name"] for d in inv["drivers"] if d["role"] == "host"]
+        expected = [*container, "test-c-abi.sh --negative", "make-release.sh",
+                    "test-release-install.sh",
+                    *[h for h in host if h != "test-release-install.sh"]]
+        lines = fix.manifest().splitlines()
+        step_lines = [ln for ln in lines
+                      if re.match(r"^[A-Za-z0-9].* (PASS|MISS|BLOCKED) rc=", ln)]
+        names = [ln.split(" PASS rc=")[0].split(" MISS rc=")[0].split(" BLOCKED rc=")[0]
+                 for ln in step_lines]
+        self.assertEqual(names, expected)
+        ev = fix.root / "evidence"
+        for ln in step_lines:
+            logged = re.search(r"log=([0-9a-f]{64})", ln)
+            self.assertIsNotNone(logged, ln)
+            name = ln.split(" PASS rc=")[0].split(" MISS rc=")[0].split(" BLOCKED rc=")[0]
+            if name == "test-c-abi.sh --negative":
+                log = ev / "test-c-abi-negative.log"
+            else:
+                log = ev / f"{name}.log"
+            self.assertEqual(logged.group(1),
+                             hashlib.sha256(log.read_bytes()).hexdigest(), name)
+
+    # The slot decision is recorded: inputs, chosen width and reason.
+    def test_concurrency_decision_logged(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "3"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        log_path = fix.root / "evidence" / "gate-concurrency.log"
+        self.assertTrue(log_path.exists(), "slot decision must be logged")
+        log = log_path.read_text()
+        self.assertIn("slots=3", log)
+        self.assertIn("reason=override", log)
 
     # A failed build runs no test phase and resolves no image id.
     def test_failing_build_phase_skips_tests_and_inspect(self):

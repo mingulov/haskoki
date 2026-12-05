@@ -148,6 +148,8 @@ python3 scripts/check-actions-pinned.py .github/workflows/haskell-reference.yml
 python3 scripts/check-actions-pinned.py --self-test
 # V1: release-evidence runner fixtures (fake docker/timeout/build only).
 python3 scripts/test-release-evidence.py
+# Gate-concurrency helper units (fake load inputs only, no containers).
+python3 scripts/test-gate-concurrency.py
 # Release nm gate: the hook check refuses a hooked tree and fails closed.
 python3 scripts/test-release-nm-gate.py
 # Shell-helper config: the generated backend.toml names the real path.
