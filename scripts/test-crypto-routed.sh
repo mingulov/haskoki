@@ -22,7 +22,14 @@ fail() {
   exit 1
 }
 
-cabal build all || fail "cabal build all failed"
+# Wave builds: under the release-evidence driver wave the coordinator
+# pre-builds once and verifies the artifacts, so concurrent units skip
+# their entry build and only read the tree (nothing writes it mid-wave).
+if [ "${HASKOKI_DRIVER_SKIP_BUILD:-0}" = "1" ]; then
+  echo "build skipped by coordinator (HASKOKI_DRIVER_SKIP_BUILD=1)"
+else
+  cabal build all || fail "cabal build all failed"
+fi
 
 SO_LIST=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)

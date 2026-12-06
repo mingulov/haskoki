@@ -14,9 +14,21 @@
 #     (timeout -s KILL + --network host); test-proxy-parity.sh
 #     additionally bind-mounts $HASKOKI_PROXY_DIR at
 #     /opt/pkcs11-proxy-ng:ro (its default; see its header);
+#     container drivers run as one coordinated wave schedule (see the
+#     DRIVER-WAVE block): wave P (tiers A+B plus the ABI leg below) at
+#     the gate-concurrency.sh width over frozen inputs (one coordinator
+#     pre-build + verified artifacts; wave units skip their entry
+#     build; private-tree units build in a digest-verified snapshot;
+#     each port user gets a unique recorded HASKOKI_PROXY_PORT), then
+#     the width-1 serial tail (tier C: the quiet bench). Every wave
+#     unit runs in its own session under its own kill guard with a
+#     fresh log + rc + cmd files; the join waits for all, requires
+#     fresh joined evidence per unit, and records one manifest line
+#     per driver in inventory order with rehashed digests;
 #   * the ABI sensitivity leg (`test-c-abi.sh --negative`) runs
-#     INSIDE the container right after the driver loop and is
-#     recorded as its own manifest line (a leg, not a 16th driver);
+#     INSIDE the container as the last wave-P unit and is recorded as
+#     its own manifest line in its serial position (a leg, not a 16th
+#     driver);
 #   * scripts/make-release.sh rebuilds the artifact in-container;
 #   * the runner then stages ONE fresh tarball from that just-built
 #     bundle tree into the evidence dir and passes its exact path
@@ -54,7 +66,10 @@
 # without its file (or with a bad role/parent/cycle) fails too. Env:
 #   HASKOKI_EVIDENCE_DIR  evidence root (default ./dist-release-evidence/<utc-stamp>)
 #   HASKOKI_PROXY_DIR     host dir holding the canonical proxy pair (for proxy-parity)
-#   HASKOKI_PROXY_PORT    loopback listener port for the parity leg (default 17512)
+#   HASKOKI_PROXY_PORT    loopback listener port base for wave port users
+#                         (default 17512; user i gets base+i, recorded)
+#   HASKOKI_DRIVER_GUARD_SECS
+#                         per-unit kill-guard backstop seconds (default 2100)
 #   HASKOKI_IMAGE         toolchain image (default haskoki-dev:ghc-9.10.3)
 #   HASKOKI_INSTALL_IMAGE bare install image (default ubuntu:26.04)
 #
@@ -88,6 +103,8 @@ command -v python3 >/dev/null 2>&1 || fail "python3 required (inventory validati
 # Validate the inventory and cover every test-*.sh exactly once. Prints
 # shell assignments (names are charset-restricted, so eval is safe);
 # any drift/invalid entry fails the manifest before anything runs.
+# INVENTORY-PARSE-BEGIN -- extractable with DRIVER-WAVE for standalone
+# wave runs (needs INVENTORY + fail() from the caller).
 INV_OUT=$(python3 - "$INVENTORY" "scripts" <<'PYEOF'
 import json, os, re, sys
 inv_path, scripts_dir = sys.argv[1], sys.argv[2]
@@ -103,10 +120,13 @@ if not isinstance(drivers, list) or not drivers:
     die("missing non-empty 'drivers' array")
 seen = {}
 order = []
+tiers = {}
+ports = []
 for i, d in enumerate(drivers):
     if not isinstance(d, dict):
         die(f"entry {i} is not an object")
     name, role, parent = d.get("name"), d.get("role"), d.get("parent")
+    tier, port = d.get("tier"), d.get("needs_proxy_port", False)
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.sh", name):
         die(f"entry {i} has bad name: {name!r}")
     if name in seen:
@@ -118,6 +138,23 @@ for i, d in enumerate(drivers):
             die(f"{name}: top-level {role} driver must have null parent")
     elif not isinstance(parent, str) or parent == name:
         die(f"{name}: bad nested parent: {parent!r}")
+    if port is None:
+        port = False
+    if port is not True and port is not False:
+        die(f"{name}: bad needs_proxy_port: {port!r}")
+    if role == "container":
+        if tier not in ("A", "B", "C"):
+            die(f"{name}: container driver needs tier A/B/C, got {tier!r}")
+        tiers[name] = tier
+        if port is True:
+            if tier == "C":
+                die(f"{name}: serial-tier driver cannot take a wave port")
+            ports.append(name)
+    else:
+        if tier is not None:
+            die(f"{name}: non-container driver must not carry a tier")
+        if port is True:
+            die(f"{name}: non-container driver must not take a wave port")
     seen[name] = (role, parent)
     order.append(name)
 on_disk = sorted(f for f in os.listdir(scripts_dir)
@@ -146,9 +183,14 @@ nested = [f"{n}:{seen[n][1]}" for n in order if seen[n][0] == "nested"]
 print(f"CONTAINER_DRIVERS='{' '.join(container)}'")
 print(f"HOST_DRIVERS='{' '.join(host)}'")
 print(f"NESTED_DRIVERS='{' '.join(nested)}'")
+for tier in ("A", "B", "C"):
+    members = [n for n in order if tiers.get(n) == tier]
+    print(f"TIER_{tier}='{' '.join(members)}'")
+print(f"PORT_USERS='{' '.join(ports)}'")
 PYEOF
 ) || fail "driver inventory invalid (see above)"
 eval "$INV_OUT"
+# INVENTORY-PARSE-END
 
 mkdir -p "$EVIDENCE_DIR" || fail "cannot create $EVIDENCE_DIR"
 
@@ -643,38 +685,442 @@ run_demo_image_phases() {
 }
 # DEMO-PHASES-END
 
+# DRIVER-WAVE-BEGIN -- extractable block: the verification runbook
+# copies this block plus the DEMO-PHASES kill-guard functions above
+# (run_demo_guarded/demo_kill_session/demo_session_members/
+# demo_pid_sid/demo_log_held_open) plus the INVENTORY-PARSE region
+# verbatim to run the container-driver waves standalone against an
+# evidence dir. Prerequisites the caller provides: IMAGE,
+# DRIVER_TIMEOUT, EVIDENCE_DIR, INVENTORY, the tier lists
+# (TIER_A/TIER_B/TIER_C) + PORT_USERS (both from the validated
+# inventory), HASKOKI_PROXY_DIR/HASKOKI_PROXY_PORT passthrough, and
+# fail(). Keep free of record() calls: per-unit results come back in
+# joined rc + cmd files under the wave dir, and the caller records
+# every manifest step in inventory order.
+#
+# Schedule: wave P (tiers A+B plus the c-abi sensitivity leg) at the
+# helper width, then the width-1 serial tail (tier C). Wave P runs on
+# frozen inputs: the coordinator builds once (the run-gates plan
+# flags, a no-op in the gate) and verifies the artifacts (exactly one
+# shared module, client CLI, lifecycle probe, digests recorded), wave
+# units skip their entry build (HASKOKI_DRIVER_SKIP_BUILD=1) and only
+# read the tree, mid-wave writers are isolated (private-tree units
+# build in a digest-verified snapshot shadowed at
+# /work/dist-newstyle), and each port user gets a unique recorded
+# HASKOKI_PROXY_PORT (base+i in inventory order). The serial tail runs
+# the legacy shape (normal builds, no skip env) under the same
+# worker+join machinery at width 1, so the quiet bench keeps quiet.
+# Concurrency affects wall time only, never verdicts.
+#
+# Units that rebuild mid-run (validated wave members; anything else
+# here fails the manifest before launch).
+WAVE_PRIVATE_TREES="test-ossl4-bounds.sh test-usdt-live.sh"
+
+wave_log() {
+  # $1.. = line. Appends to WAVE_LOG and echoes to stdout.
+  echo "$*"
+  echo "$*" >>"$WAVE_LOG"
+}
+
+wave_unit_key() {
+  # $1 = unit ("test-x.sh" or "test-c-abi.sh --negative"). Prints the
+  # wave-dir file key ("test-x.sh" or "test-c-abi-negative").
+  if [ "$1" = "test-c-abi.sh --negative" ]; then
+    printf '%s' "test-c-abi-negative"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+wave_unit_log() {
+  # $1 = unit. Prints the unit log path (the serial log paths: the
+  # manifest hashes these same files).
+  if [ "$1" = "test-c-abi.sh --negative" ]; then
+    printf '%s' "$EVIDENCE_DIR/test-c-abi-negative.log"
+  else
+    printf '%s' "$EVIDENCE_DIR/$1.log"
+  fi
+}
+
+wave_port_for() {
+  # $1 = unit. Prints the assigned proxy port for a port user from
+  # WAVE_PORTS ("unit=port ...", inventory order), else nothing.
+  _WPF_U="$1"
+  for _WPF_A in $WAVE_PORTS; do
+    case "$_WPF_A" in
+      "$_WPF_U="*) printf '%s' "${_WPF_A#*=}"; return 0 ;;
+    esac
+  done
+  return 0
+}
+
+assign_wave_ports() {
+  # Assigns base+i ports (inventory order) to PORT_USERS into
+  # WAVE_PORTS and returns 0; with no port users there is nothing to
+  # assign. The base is HASKOKI_PROXY_PORT (default 17512); a
+  # non-numeric or out-of-range base fails closed (WAVE_ERROR +
+  # return 1, the caller fails the manifest before any unit launches).
+  WAVE_PORTS=""
+  [ -n "$PORT_USERS" ] || return 0
+  _AW_BASE="${HASKOKI_PROXY_PORT:-17512}"
+  case "$_AW_BASE" in ''|*[!0-9]*)
+    WAVE_ERROR="proxy port base is not a positive integer: [$_AW_BASE]"
+    return 1 ;;
+  esac
+  if [ "$_AW_BASE" -lt 1 ] || [ "$_AW_BASE" -gt 65535 ]; then
+    WAVE_ERROR="proxy port base out of range 1..65535: [$_AW_BASE]"
+    return 1
+  fi
+  _AW_I=0
+  for _AW_U in $PORT_USERS; do
+    _AW_P=$((_AW_BASE + _AW_I))
+    if [ "$_AW_P" -gt 65535 ]; then
+      WAVE_ERROR="proxy port out of range for $_AW_U (base $_AW_BASE + $_AW_I)"
+      return 1
+    fi
+    WAVE_PORTS="${WAVE_PORTS:+$WAVE_PORTS }$_AW_U=$_AW_P"
+    _AW_I=$((_AW_I + 1))
+  done
+  return 0
+}
+
+wave_prebuild() {
+  # One coordinator build covering every unit's needs (the run-gates
+  # plan flags, so this is a no-op there) plus a host-side artifact
+  # verification: exactly one shared module, the client CLI and the
+  # lifecycle probe, with digests into the receipt. Fails closed
+  # (WAVE_ERROR + return 1) before any unit launches.
+  # Sets WAVE_SO_DIGEST.
+  _WP_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE cabal build all --enable-tests --enable-benchmarks"
+  wave_log "pre-build: $_WP_CMD"
+  if ! timeout -s KILL "$DRIVER_TIMEOUT" docker run --rm --network host \
+      -v "$PWD:/work" -w /work \
+      "$IMAGE" cabal build all --enable-tests --enable-benchmarks \
+      >>"$WAVE_LOG" 2>&1; then
+    WAVE_ERROR="coordinator pre-build failed (see driver-wave.log)"
+    return 1
+  fi
+  wave_log "pre-build: rc=0"
+  _WP_SO=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+  _WP_N=$(printf '%s' "$_WP_SO" | grep -c . || true)
+  if [ -z "$_WP_SO" ]; then
+    WAVE_ERROR="pre-verify: no loadable module found (run: cabal build all)"
+    return 1
+  fi
+  if [ "$_WP_N" -ne 1 ]; then
+    WAVE_ERROR="pre-verify: expected exactly one libhaskoki*.so, found $_WP_N"
+    return 1
+  fi
+  _WP_CLI=$(find dist-newstyle -path '*haskoki-client/haskoki-client' -type f 2>/dev/null | sort | head -1)
+  if [ -z "$_WP_CLI" ]; then
+    WAVE_ERROR="pre-verify: haskoki-client binary not found (run: cabal build all)"
+    return 1
+  fi
+  _WP_PROBE=$(find dist-newstyle -name 'lifecycle-probe' -type f 2>/dev/null | sort | head -1)
+  if [ -z "$_WP_PROBE" ]; then
+    WAVE_ERROR="pre-verify: lifecycle-probe binary not found (run: cabal build all)"
+    return 1
+  fi
+  WAVE_SO_DIGEST=$(sha256sum "$_WP_SO" | awk '{print $1}')
+  if [ -z "$WAVE_SO_DIGEST" ]; then
+    WAVE_ERROR="pre-verify: cannot hash $_WP_SO"
+    return 1
+  fi
+  wave_log "pre-verify: module=$_WP_SO module-sha256=$WAVE_SO_DIGEST"
+  wave_log "pre-verify: client=$_WP_CLI probe=$_WP_PROBE"
+  return 0
+}
+
+wave_snapshot_tree() {
+  # $1 = unit (a WAVE_PRIVATE_TREES member). Copies dist-newstyle to
+  # a private snapshot under the evidence dir and verifies the
+  # snapshot carries the pre-verified module digest (a partial/stale
+  # copy fails closed). Sets WAVE_SNAP_DIR to the snapshot path.
+  _WS_U="$1"
+  _WS_DST="$EVIDENCE_DIR/driver-trees/$_WS_U"
+  rm -rf "$_WS_DST"
+  if ! mkdir -p "$_WS_DST"; then
+    WAVE_ERROR="snapshot $_WS_U: cannot create $_WS_DST"
+    return 1
+  fi
+  if ! cp -a dist-newstyle "$_WS_DST/dist-newstyle"; then
+    WAVE_ERROR="snapshot $_WS_U: copy failed"
+    return 1
+  fi
+  _WS_SO=$(find "$_WS_DST/dist-newstyle" -name 'libhaskoki*.so' 2>/dev/null | sort)
+  _WS_N=$(printf '%s' "$_WS_SO" | grep -c . || true)
+  if [ "$_WS_N" -ne 1 ]; then
+    WAVE_ERROR="snapshot $_WS_U: expected exactly one module in copy, found $_WS_N"
+    return 1
+  fi
+  _WS_SUM=$(sha256sum "$_WS_SO" | awk '{print $1}')
+  if [ -z "$_WS_SUM" ] || [ "$_WS_SUM" != "$WAVE_SO_DIGEST" ]; then
+    WAVE_ERROR="snapshot $_WS_U: module digest mismatch (copy fidelity)"
+    return 1
+  fi
+  _WS_FILES=$(find "$_WS_DST/dist-newstyle" -type f 2>/dev/null | wc -l)
+  wave_log "snapshot $_WS_U: $_WS_DST/dist-newstyle (files=${_WS_FILES##* } module-sha256=$_WS_SUM)"
+  WAVE_SNAP_DIR="$_WS_DST/dist-newstyle"
+  return 0
+}
+
+run_driver_unit_bg() {
+  # $1=unit $2=key $3=log $4=skip(0/1) $5=snapshot-dir-or-empty
+  # $6=port-or-empty. Background worker: fresh log, rc and cmd files
+  # (never reused), one unit under the kill guard, the exit status in
+  # the rc file, the exact command in the cmd file, and one receipt
+  # line appended. The docker argv and the recorded command are built
+  # from the same conditionals (serial argv shape plus the wave
+  # options); the replay test executes the recorded command.
+  _WU_U="$1"; _WU_KEY="$2"; _WU_LOG="$3"; _WU_SKIP="$4"; _WU_SNAP="$5"; _WU_PORT="$6"
+  _WU_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work"
+  set -- run --rm --network host -v "$PWD:/work" -w /work
+  if [ -n "$_WU_SNAP" ]; then
+    _WU_CMD="$_WU_CMD -v $_WU_SNAP:/work/dist-newstyle"
+    set -- "$@" -v "$_WU_SNAP:/work/dist-newstyle"
+  fi
+  if [ "$_WU_U" = "test-proxy-parity.sh" ] && [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
+    _WU_CMD="$_WU_CMD -v $HASKOKI_PROXY_DIR:/opt/pkcs11-proxy-ng:ro"
+    set -- "$@" -v "$HASKOKI_PROXY_DIR:/opt/pkcs11-proxy-ng:ro"
+  fi
+  if [ "$_WU_SKIP" = "1" ]; then
+    _WU_CMD="$_WU_CMD --env HASKOKI_DRIVER_SKIP_BUILD=1"
+    set -- "$@" --env HASKOKI_DRIVER_SKIP_BUILD=1
+  fi
+  if [ -n "$_WU_PORT" ]; then
+    _WU_CMD="$_WU_CMD --env HASKOKI_PROXY_PORT=$_WU_PORT"
+    set -- "$@" --env "HASKOKI_PROXY_PORT=$_WU_PORT"
+  fi
+  if [ "$_WU_U" = "test-c-abi.sh --negative" ]; then
+    _WU_CMD="$_WU_CMD $IMAGE scripts/test-c-abi.sh --negative"
+    set -- "$@" "$IMAGE" scripts/test-c-abi.sh --negative
+  else
+    _WU_CMD="$_WU_CMD $IMAGE scripts/$_WU_U"
+    set -- "$@" "$IMAGE" "scripts/$_WU_U"
+  fi
+  rm -f "$_WU_LOG" "$WAVE_RC/$_WU_KEY.rc" "$WAVE_RC/$_WU_KEY.cmd"
+  printf '%s' "$_WU_CMD" >"$WAVE_RC/$_WU_KEY.cmd"
+  _WU_START=$(date +%s)
+  run_demo_guarded "$_WU_LOG" "$WAVE_GUARD_SECS" \
+    timeout -s KILL "$DRIVER_TIMEOUT" docker "$@"
+  _WU_RC=$DEMO_GUARD_RC
+  echo "$_WU_RC" >"$WAVE_RC/$_WU_KEY.rc"
+  _WU_DUR=$(($(date +%s) - _WU_START))
+  echo "unit $_WU_U: rc=$_WU_RC duration=${_WU_DUR}s log=$_WU_LOG" >>"$WAVE_LOG"
+}
+
+join_driver_unit() {
+  # $1=unit $2=key $3=log. Fail-closed join for one finished unit: a
+  # numeric rc fresher than the run start, a log that exists, is
+  # fresher than the run start, carries THIS unit's marker and is no
+  # longer held open. Sets JOIN_RC to the unit exit status and writes
+  # it to the key's .joined file, or 1 with a marker line when
+  # anything is missing, stale, mismatched or still open - except a
+  # guard kill (rc 137) with a straggler-held log, which keeps 137
+  # with its own marker line (still a miss, distinctly).
+  _WJ_U="$1"; _WJ_KEY="$2"; _WJ_LOG="$3"
+  JOIN_RC=1
+  _WJ_VAL=$(cat "$WAVE_RC/$_WJ_KEY.rc" 2>/dev/null) || _WJ_VAL=""
+  case "$_WJ_VAL" in ''|*[!0-9]*)
+    echo "unit $_WJ_U: MISSING RC (fail closed)" >>"$WAVE_LOG"
+    echo 1 >"$WAVE_RC/$_WJ_KEY.joined"
+    return ;;
+  esac
+  if [ -z "$(find "$WAVE_RC/$_WJ_KEY.rc" -newer "$WAVE_MARK" 2>/dev/null)" ]; then
+    echo "unit $_WJ_U: STALE RC (fail closed)" >>"$WAVE_LOG"
+    echo 1 >"$WAVE_RC/$_WJ_KEY.joined"
+    return
+  fi
+  if [ ! -f "$_WJ_LOG" ]; then
+    echo "unit $_WJ_U: MISSING LOG (fail closed)" >>"$WAVE_LOG"
+    echo 1 >"$WAVE_RC/$_WJ_KEY.joined"
+    return
+  fi
+  if [ -z "$(find "$_WJ_LOG" -newer "$WAVE_MARK" 2>/dev/null)" ]; then
+    echo "unit $_WJ_U: STALE LOG (fail closed)" >>"$WAVE_LOG"
+    echo 1 >"$WAVE_RC/$_WJ_KEY.joined"
+    return
+  fi
+  if ! grep -F -q "$_WJ_U" "$_WJ_LOG" 2>/dev/null; then
+    echo "unit $_WJ_U: MISMATCH LOG (fail closed)" >>"$WAVE_LOG"
+    echo 1 >"$WAVE_RC/$_WJ_KEY.joined"
+    return
+  fi
+  if demo_log_held_open "$_WJ_LOG"; then
+    if [ "$_WJ_VAL" = "137" ]; then
+      echo "unit $_WJ_U: LOG STILL OPEN after guard kill rc=137 (fail closed)" >>"$WAVE_LOG"
+      echo 137 >"$WAVE_RC/$_WJ_KEY.joined"
+      JOIN_RC=137
+    else
+      echo "unit $_WJ_U: LOG STILL OPEN (fail closed)" >>"$WAVE_LOG"
+      echo 1 >"$WAVE_RC/$_WJ_KEY.joined"
+    fi
+    return
+  fi
+  echo "$_WJ_VAL" >"$WAVE_RC/$_WJ_KEY.joined"
+  JOIN_RC="$_WJ_VAL"
+}
+
+run_driver_wave() {
+  # $1=wave-name ("P" or "C") $2=width $3=skip(0/1) $4...=units
+  # ("test-x.sh" or "test-c-abi.sh --negative", the leg quoted by the
+  # caller). Runs one wave with at most $2 units in flight, then joins
+  # every unit (fail-fast:false: a miss never stops the wave).
+  _RW_NAME="$1"; _RW_WIDTH="$2"; _RW_SKIP="$3"; shift 3
+  wave_log "wave $_RW_NAME start (width=$_RW_WIDTH skip=$_RW_SKIP)"
+  _RW_RUNNING=""
+  _RW_COUNT=0
+  for _RW_U in "$@"; do
+    if [ "$_RW_COUNT" -ge "$_RW_WIDTH" ]; then
+      _RW_OLDEST=${_RW_RUNNING%% *}
+      wait "$_RW_OLDEST" 2>/dev/null
+      case "$_RW_RUNNING" in
+        *" "*) _RW_RUNNING=${_RW_RUNNING#* } ;;
+        *) _RW_RUNNING="" ;;
+      esac
+      _RW_COUNT=$((_RW_COUNT - 1))
+    fi
+    _RW_KEY=$(wave_unit_key "$_RW_U")
+    _RW_LOG=$(wave_unit_log "$_RW_U")
+    _RW_PORT=$(wave_port_for "$_RW_U")
+    _RW_SNAP=""
+    case " $WAVE_PRIVATE_TREES " in
+      *" $_RW_U "*) _RW_SNAP="$EVIDENCE_DIR/driver-trees/$_RW_U/dist-newstyle" ;;
+    esac
+    echo "--- wave unit: $_RW_U"
+    run_driver_unit_bg "$_RW_U" "$_RW_KEY" "$_RW_LOG" "$_RW_SKIP" "$_RW_SNAP" "$_RW_PORT" &
+    _RW_RUNNING="${_RW_RUNNING:+$_RW_RUNNING }$!"
+    _RW_COUNT=$((_RW_COUNT + 1))
+  done
+  for _RW_PID in $_RW_RUNNING; do
+    wait "$_RW_PID" 2>/dev/null
+  done
+  for _RW_U in "$@"; do
+    join_driver_unit "$_RW_U" "$(wave_unit_key "$_RW_U")" "$(wave_unit_log "$_RW_U")"
+  done
+  wave_log "wave $_RW_NAME joined"
+  return 0
+}
+
+run_driver_waves() {
+  # $1=evidence dir. The coordinator: frozen inputs (pre-build +
+  # pre-verify), port assignment, private-tree snapshots, wave P at
+  # the helper width, then the width-1 serial tail, snapshot removal.
+  # Per-unit results land in joined rc + cmd files; the caller records
+  # the manifest in inventory order. Setup failures return 1
+  # (WAVE_ERROR set, no unit launched); a unit miss never stops the
+  # waves (fail-fast:false join, like the serial runner).
+  WAVE_ERROR=""
+  _RWS_EV="$1"
+  WAVE_LOG="$_RWS_EV/driver-wave.log"
+  WAVE_RC="$_RWS_EV/driver-wave"
+  # The held-open check's fallback line when neither fuser nor /proc
+  # exists names DEMO_LOG; point it at this receipt (the demo leg
+  # re-points it later).
+  DEMO_LOG="$WAVE_LOG"
+  : >"$WAVE_LOG" || { WAVE_ERROR="cannot write $WAVE_LOG"; return 1; }
+  rm -rf "$WAVE_RC" "$_RWS_EV/driver-trees"
+  mkdir -p "$WAVE_RC" || { WAVE_ERROR="cannot create $WAVE_RC"; return 1; }
+  WAVE_MARK="$WAVE_RC/.run-start"
+  touch "$WAVE_MARK" 2>/dev/null || WAVE_MARK="/nonexistent-run-start"
+  WAVE_GUARD_SECS="${HASKOKI_DRIVER_GUARD_SECS:-2100}"
+  case "$WAVE_GUARD_SECS" in ''|*[!0-9]*) WAVE_GUARD_SECS=2100;; esac
+  if [ "$WAVE_GUARD_SECS" -lt 1 ]; then
+    WAVE_GUARD_SECS=2100
+  fi
+  wave_log "driver waves: pre-build + pre-verify, then wave P (helper width), then serial tail C (width 1)"
+  wave_log "guard: $WAVE_GUARD_SECS s backstop around each timeout -s KILL $DRIVER_TIMEOUT unit"
+  if ! wave_prebuild; then
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  if ! assign_wave_ports; then
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  if [ -n "$WAVE_PORTS" ]; then
+    wave_log "wave ports: $WAVE_PORTS"
+  else
+    wave_log "wave ports: <none>"
+  fi
+  for _RWS_PT in $WAVE_PRIVATE_TREES; do
+    _RWS_KNOWN=0
+    for _RWS_W in $TIER_A $TIER_B; do
+      if [ "$_RWS_PT" = "$_RWS_W" ]; then
+        _RWS_KNOWN=1
+      fi
+    done
+    if [ "$_RWS_KNOWN" -ne 1 ]; then
+      WAVE_ERROR="private-tree member is not a wave unit: $_RWS_PT"
+      wave_log "FAIL: $WAVE_ERROR"
+      return 1
+    fi
+  done
+  for _RWS_PT in $WAVE_PRIVATE_TREES; do
+    if ! wave_snapshot_tree "$_RWS_PT"; then
+      wave_log "FAIL: $WAVE_ERROR"
+      return 1
+    fi
+  done
+  _RWS_SLOTS=$(sh scripts/gate-concurrency.sh HASKOKI_MAX_SLOTS "$_RWS_EV" 2>>"$WAVE_LOG") || _RWS_SLOTS=""
+  case "$_RWS_SLOTS" in ''|*[!0-9]*) _RWS_SLOTS="0";; esac
+  _RWS_P_COUNT=1
+  for _RWS_U in $TIER_A $TIER_B; do
+    _RWS_P_COUNT=$((_RWS_P_COUNT + 1))
+  done
+  if [ "$_RWS_SLOTS" -lt 1 ]; then
+    wave_log "slots: helper output unusable, serial fallback (1 in flight)"
+    _RWS_SLOTS=1
+  elif [ "$_RWS_SLOTS" -gt "$_RWS_P_COUNT" ]; then
+    _RWS_SLOTS="$_RWS_P_COUNT"
+  fi
+  wave_log "slots: $_RWS_SLOTS in flight (decision: gate-concurrency.log)"
+  wave_log "wave units: $TIER_A $TIER_B test-c-abi.sh --negative"
+  run_driver_wave P "$_RWS_SLOTS" 1 $TIER_A $TIER_B "test-c-abi.sh --negative"
+  wave_log "serial tail units: $TIER_C"
+  run_driver_wave C 1 0 $TIER_C
+  for _RWS_PT in $WAVE_PRIVATE_TREES; do
+    if rm -rf "$EVIDENCE_DIR/driver-trees/$_RWS_PT"; then
+      wave_log "removed $_RWS_PT tree ($EVIDENCE_DIR/driver-trees/$_RWS_PT)"
+    else
+      wave_log "remove $_RWS_PT tree FAILED ($EVIDENCE_DIR/driver-trees/$_RWS_PT)"
+    fi
+  done
+  wave_log "driver waves: joins complete"
+  return 0
+}
+# DRIVER-WAVE-END
+
+# Container drivers run as one coordinated wave schedule (wave P at the
+# helper width, then the width-1 serial tail); the manifest below still
+# records every step in inventory order with rehashed digests.
+if [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
+  [ -f "$HASKOKI_PROXY_DIR/pkcs11-proxy-ng" ] || fail "proxy dir lacks daemon: $HASKOKI_PROXY_DIR"
+fi
+run_driver_waves "$EVIDENCE_DIR" || fail "driver waves: $WAVE_ERROR"
 for d in $CONTAINER_DRIVERS; do
   LOG="$EVIDENCE_DIR/$d.log"
-  echo "--- driver: $d"
-  if [ "$d" = "test-proxy-parity.sh" ] && [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
-    [ -f "$HASKOKI_PROXY_DIR/pkcs11-proxy-ng" ] || fail "proxy dir lacks daemon: $HASKOKI_PROXY_DIR"
-    CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work -v $HASKOKI_PROXY_DIR:/opt/pkcs11-proxy-ng:ro --env HASKOKI_PROXY_PORT=${HASKOKI_PROXY_PORT:-17512} $IMAGE scripts/$d"
-    timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host \
-      -v "$PWD:/work" -w /work \
-      -v "$HASKOKI_PROXY_DIR:/opt/pkcs11-proxy-ng:ro" \
-      --env HASKOKI_PROXY_PORT="${HASKOKI_PROXY_PORT:-17512}" \
-      "$IMAGE" "scripts/$d" >"$LOG" 2>&1
-    RC=$?
-  else
-    CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE scripts/$d"
-    timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host \
-      -v "$PWD:/work" -w /work \
-      "$IMAGE" "scripts/$d" >"$LOG" 2>&1
-    RC=$?
-  fi
-  record "$d" "$RC" "$LOG" "$CMD"
+  JRC=$(cat "$EVIDENCE_DIR/driver-wave/$d.joined" 2>/dev/null) || JRC=""
+  JCMD=$(cat "$EVIDENCE_DIR/driver-wave/$d.cmd" 2>/dev/null) || JCMD=""
+  case "$JRC" in ''|*[!0-9]*)
+    fail "driver waves: missing join record for $d" ;;
+  esac
+  [ -n "$JCMD" ] || fail "driver waves: missing command record for $d"
+  record "$d" "$JRC" "$LOG" "$JCMD"
 done
 
 # ABI sensitivity control (T-1): the layout probes' headline property
 # (hardcoded independent expectations) is proven, not just asserted.
 # A leg of test-c-abi.sh, not a 16th driver: the inventory above is
-# unaffected (no new test-*.sh).
-echo "--- sensitivity leg: test-c-abi.sh --negative"
-ABI_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE scripts/test-c-abi.sh --negative"
-timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host \
-  -v "$PWD:/work" -w /work \
-  "$IMAGE" scripts/test-c-abi.sh --negative >"$EVIDENCE_DIR/test-c-abi-negative.log" 2>&1
-record "test-c-abi.sh --negative" "$?" "$EVIDENCE_DIR/test-c-abi-negative.log" "$ABI_CMD"
+# unaffected (no new test-*.sh). It ran as the last wave-P unit;
+# recorded here in its serial manifest position.
+ABI_JRC=$(cat "$EVIDENCE_DIR/driver-wave/test-c-abi-negative.joined" 2>/dev/null) || ABI_JRC=""
+ABI_JCMD=$(cat "$EVIDENCE_DIR/driver-wave/test-c-abi-negative.cmd" 2>/dev/null) || ABI_JCMD=""
+case "$ABI_JRC" in ''|*[!0-9]*)
+  fail "driver waves: missing join record for test-c-abi.sh --negative" ;;
+esac
+[ -n "$ABI_JCMD" ] || fail "driver waves: missing command record for test-c-abi.sh --negative"
+record "test-c-abi.sh --negative" "$ABI_JRC" "$EVIDENCE_DIR/test-c-abi-negative.log" "$ABI_JCMD"
 
 echo "--- release build: make-release.sh"
 BUILD_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE scripts/make-release.sh"

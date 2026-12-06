@@ -33,7 +33,14 @@ fail() {
   exit 1
 }
 
-cabal build all || fail "cabal build all failed"
+# Wave builds: under the release-evidence driver wave the coordinator
+# pre-builds once and verifies the artifacts, so concurrent units skip
+# their entry build and only read the tree (nothing writes it mid-wave).
+if [ "${HASKOKI_DRIVER_SKIP_BUILD:-0}" = "1" ]; then
+  echo "build skipped by coordinator (HASKOKI_DRIVER_SKIP_BUILD=1)"
+else
+  cabal build all || fail "cabal build all failed"
+fi
 
 # 0. Independence guard: the probes must never consume
 #    provider-generated orderings; they use pinned vendor headers only.

@@ -2053,7 +2053,7 @@ def self_test():
         _drop_lines(root / INVENTORY, '"name": "test-loader.sh"')
         controls.expect_fail("drop an inventory entry", root, "QW-INV-UNOWNED")
         root = fresh()
-        anchor = '{"name": "test-loader.sh", "role": "container", "parent": null}'
+        anchor = '{"name": "test-loader.sh", "role": "container", "parent": null, "tier": "B"}'
         _rewrite(root / INVENTORY, anchor, anchor + ",\n    " + anchor)
         controls.expect_fail("duplicate an inventory entry", root, "QW-INV-DUPLICATE")
         root = fresh()

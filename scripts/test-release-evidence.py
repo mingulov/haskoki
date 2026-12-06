@@ -73,11 +73,15 @@ case "$sub" in
     script=""
     while [ $# -gt 0 ]; do
       case "$1" in
+        --env) shift; case "${1:-}" in *=*) export "$1";; esac; shift;;
         scripts/*) script="$1"; shift; break;;
         *) shift;;
       esac
     done
-    [ -n "$script" ] || { echo "fake docker: no scripts/ command" >&2; exit 99; }
+    if [ -z "$script" ]; then
+      echo "fake docker: non-scripts run emulated (rc=${FAKE_PREBUILD_RC:-0})" >&2
+      exit ${FAKE_PREBUILD_RC:-0}
+    fi
     base=$(basename "$script")
     case " ${FAKE_FAIL_DRIVERS:-} " in
       *" $base "*) echo "fake docker: injected failure for $base" >&2; exit 3;;
@@ -142,7 +146,61 @@ exit ${FAKE_INSTALL_RC:-0}
 """
 
 STUB_DRIVER = """#!/bin/sh
-echo "stub driver $(basename "$0") ok (args: $*)"
+# Fixture stub for release-evidence driver units (one per scripts/test-*.sh
+# plus the c-abi --negative leg, which runs test-c-abi.sh --negative).
+# The ONLY line carrying a driver name is the marker line: the wave join
+# requires each unit log to contain its own unit name, and the mismatch
+# knob below proves a swapped log fails closed.
+_UNIT="$(basename "$0")${1:+ $*}"
+_SAFE=$(printf '%s' "$_UNIT" | tr -c 'A-Za-z0-9' '_')
+_EVD="${HASKOKI_EVIDENCE_DIR:-/none}"
+_MARKERS="$_EVD/driver-wave/markers"
+if [ "$_UNIT" = "${FAKE_DRIVER_MISMATCH_DRIVER:-__none__}" ]; then
+  _MARKER_UNIT="test-loader.sh"
+  [ "$(basename "$0")" = "test-loader.sh" ] && _MARKER_UNIT="test-client.sh"
+else
+  _MARKER_UNIT="$_UNIT"
+fi
+echo "stub driver $_MARKER_UNIT ok (args: $*)"
+echo "seen-port: ${HASKOKI_PROXY_PORT:-unset}"
+if [ "${HASKOKI_DRIVER_SKIP_BUILD:-0}" = "1" ]; then
+  echo "build skipped by coordinator (HASKOKI_DRIVER_SKIP_BUILD=1)"
+else
+  echo "build ran (HASKOKI_DRIVER_SKIP_BUILD unset)"
+fi
+_LOG="$_EVD/$(basename "$0").log"
+[ "${1:-}" = "--negative" ] && _LOG="$_EVD/test-c-abi-negative.log"
+# Join-harness knobs (each exits 0 unless it is also the fail unit):
+# FAKE_DRIVER_SLEEP=N sleeps N seconds while holding start/end epoch
+# markers, so the overlap tests observe serial vs concurrent execution;
+# FAKE_DRIVER_FAIL_DRIVER exits 3; FAKE_DRIVER_NOLOG_DRIVER deletes the
+# unit log mid-run (missing log); FAKE_DRIVER_STALE_DRIVER backdates it
+# one hour (ordinary prior-run evidence); FAKE_DRIVER_MISMATCH_DRIVER
+# logs under a DIFFERENT unit's marker (cross-unit evidence swap);
+# FAKE_DRIVER_STRAY_HOLD spawns a sleep grandchild holding the unit log
+# open past stub exit (the guard must reap it; pid in markers/stray-*).
+if [ -n "${FAKE_DRIVER_STRAY_HOLD:-}" ]; then
+  mkdir -p "$_MARKERS" 2>/dev/null
+  sleep 60 >>"$_LOG" 2>&1 & echo $! > "$_MARKERS/stray-$_SAFE.pid"
+fi
+if [ -n "${FAKE_DRIVER_SLEEP:-}" ]; then
+  mkdir -p "$_MARKERS" 2>/dev/null
+  date +%s > "$_MARKERS/started-$_SAFE"
+  sleep "$FAKE_DRIVER_SLEEP"
+  date +%s > "$_MARKERS/ended-$_SAFE"
+fi
+if [ "$_UNIT" = "${FAKE_DRIVER_NOLOG_DRIVER:-__none__}" ]; then
+  echo "stub driver deleting log" >&2
+  rm -f "$_LOG"
+fi
+if [ "$_UNIT" = "${FAKE_DRIVER_STALE_DRIVER:-__none__}" ]; then
+  echo "stub driver backdating log" >&2
+  touch -d "@$(($(date +%s) - 3600))" "$_LOG"
+fi
+if [ "$_UNIT" = "${FAKE_DRIVER_FAIL_DRIVER:-__none__}" ]; then
+  echo "stub driver injected failure" >&2
+  exit 3
+fi
 exit 0
 """
 
@@ -253,7 +311,8 @@ class Fixture:
 
     def __init__(self, test, inventory=None, stubs="inventory",
                  extra_stubs=(), drop_stubs=(), env=None,
-                 plant_stale=False, use_real_timeout=False):
+                 plant_stale=False, use_real_timeout=False,
+                 plant_tree=True):
         self.test = test
         self.tmp = Path(tempfile.mkdtemp(prefix="release-evidence-"))
         self.root = self.tmp / "repo"
@@ -298,6 +357,20 @@ class Fixture:
             tree = self.root / "dist-release"
             tree.mkdir(parents=True)
             (tree / f"haskoki-{VER}-linux-x86_64.tar.gz").write_bytes(STALE_BYTES)
+        if plant_tree:
+            # Minimal built tree for the coordinator pre-verify: exactly
+            # one shared module, the client CLI and the lifecycle probe.
+            # plant_tree=False leaves the tree unbuilt (pre-verify must
+            # fail closed before any wave unit launches).
+            so_dir = self.root / "dist-newstyle" / "fake-unit"
+            so_dir.mkdir(parents=True)
+            (so_dir / "libhaskoki-fixture.so").write_bytes(b"fake-module-bytes")
+            cli_dir = self.root / "dist-newstyle" / "fake-exe" / "haskoki-client"
+            cli_dir.mkdir(parents=True)
+            (cli_dir / "haskoki-client").write_bytes(b"fake-client")
+            probe_dir = self.root / "dist-newstyle" / "fake-test"
+            probe_dir.mkdir(parents=True)
+            (probe_dir / "lifecycle-probe").write_bytes(b"fake-probe")
         self.env = dict(os.environ)
         self.env.update({
             "PATH": str(self.root / "bin") + os.pathsep + os.environ.get("PATH", ""),
@@ -320,6 +393,7 @@ class Fixture:
         # an ambient HASKOKI_MAX_SLOTS would change the fan-out width.
         for name in [k for k in self.env
                      if k.startswith("HASKOKI_DEMO_") or k.startswith("HASKOKI_FAKE_")
+                     or k.startswith("HASKOKI_DRIVER_")
                      or k in ("HASKOKI_MAX_SLOTS", "HASKOKI_JOBS")]:
             del self.env[name]
         if env:
@@ -1465,6 +1539,486 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         out = proc.stdout + proc.stderr
         self.assertIn(f"artifact missing: {REPO}/custom-tree", out)
+
+    # --- Task 2d: driver fan-out ---
+
+    # Static tier classification (initial; race membership revisits in
+    # Step 3 after loaded repeats): A = container-local scratch only,
+    # B = shared-tree readers (skip-build) + private-tree builders +
+    # the port user, C = quiet serial tail.
+    TIER_A = ("test-c-output.sh", "test-c-mutexes.sh")
+    TIER_B = ("test-loader.sh", "test-c-abi.sh", "test-consumers.sh",
+              "test-client.sh", "test-crypto-routed.sh",
+              "test-ossl4-bounds.sh", "test-sim-threaded.sh",
+              "test-finalize-race.sh", "test-async-attached.sh",
+              "test-async-detached.sh", "test-control-events.sh",
+              "test-lifecycle.sh", "test-proxy-parity.sh",
+              "test-usdt-live.sh")
+    TIER_C = ("test-usdt-bench.sh",)
+    PORT_USERS = ("test-proxy-parity.sh",)
+    # The c-abi sensitivity leg runs as its own wave unit, last in wave
+    # order (its serial position: after every container driver).
+    WAVE_LEG = "test-c-abi.sh --negative"
+    SKIP_GUARD_DRIVERS = ("test-loader.sh", "test-c-abi.sh",
+                          "test-consumers.sh", "test-client.sh",
+                          "test-crypto-routed.sh", "test-sim-threaded.sh",
+                          "test-finalize-race.sh", "test-async-attached.sh",
+                          "test-async-detached.sh", "test-control-events.sh",
+                          "test-lifecycle.sh", "test-proxy-parity.sh")
+    # Scripts that must NEVER skip their build: tier A has no build
+    # lines at all; ossl4/live/bench/make-release rebuild deliberately
+    # (private tree or serial tail) and self-normalize flavor.
+    NO_SKIP_DRIVERS = ("test-c-output.sh", "test-c-mutexes.sh",
+                       "test-ossl4-bounds.sh", "test-usdt-bench.sh",
+                       "test-usdt-live.sh", "make-release.sh")
+
+    def tiered_inventory(self):
+        inv = self.real_inventory()
+        for d in inv["drivers"]:
+            if d["role"] != "container":
+                continue
+            if d["name"] in self.TIER_A:
+                d["tier"] = "A"
+            elif d["name"] in self.TIER_C:
+                d["tier"] = "C"
+            else:
+                d["tier"] = "B"
+            if d["name"] in self.PORT_USERS:
+                d["needs_proxy_port"] = True
+        return inv
+
+    def driver_markers(self, ev):
+        import re
+        marks = {}
+        mdir = ev / "driver-wave" / "markers"
+        for started in mdir.glob("started-*"):
+            unit = started.name.removeprefix("started-")
+            ended = mdir / f"ended-{unit}"
+            marks[unit] = (int(started.read_text()), int(ended.read_text()))
+        return marks
+
+    def safe_unit(self, unit):
+        import re
+        return re.sub(r"[^A-Za-z0-9]", "_", unit)
+
+    def wave_receipt(self, fix):
+        return (fix.root / "evidence" / "driver-wave.log").read_text()
+
+    # Tier membership: every inventory driver is classified exactly
+    # once — container drivers carry exactly one valid tier, every
+    # other role carries none (role-determined, never tiered).
+    def test_tier_membership_every_inventory_driver_classified_exactly_once(self):
+        inv = json.loads(INVENTORY.read_text())
+        got = {"A": set(), "B": set(), "C": set()}
+        for d in inv["drivers"]:
+            if d["role"] == "container":
+                self.assertIn(d.get("tier"), ("A", "B", "C"), d["name"])
+                got[d["tier"]].add(d["name"])
+            else:
+                self.assertNotIn("tier", d, d["name"])
+                self.assertNotIn("needs_proxy_port", d, d["name"])
+        self.assertEqual(got["A"], set(self.TIER_A))
+        self.assertEqual(got["B"], set(self.TIER_B))
+        self.assertEqual(got["C"], set(self.TIER_C))
+        ports = sorted(n for n in
+                       (d["name"] for d in inv["drivers"])
+                       if next(d for d in inv["drivers"]
+                               if d["name"] == n).get("needs_proxy_port") is True)
+        self.assertEqual(ports, sorted(self.PORT_USERS))
+
+    def test_container_driver_without_tier_fails_closed(self):
+        inv = self.tiered_inventory()
+        for d in inv["drivers"]:
+            if d["name"] == "test-loader.sh":
+                del d["tier"]
+        fix = self.make(inventory=inv)
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("tier", (proc.stdout + proc.stderr).lower())
+
+    def test_container_driver_with_bad_tier_fails_closed(self):
+        inv = self.tiered_inventory()
+        for d in inv["drivers"]:
+            if d["name"] == "test-loader.sh":
+                d["tier"] = "Z"
+        fix = self.make(inventory=inv)
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("tier", (proc.stdout + proc.stderr).lower())
+
+    def test_noncontainer_driver_with_tier_fails_closed(self):
+        inv = self.tiered_inventory()
+        for d in inv["drivers"]:
+            if d["name"] == "test-demo-image.sh":
+                d["tier"] = "B"
+        fix = self.make(inventory=inv)
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("tier", (proc.stdout + proc.stderr).lower())
+
+    def test_proxy_port_on_serial_tier_fails_closed(self):
+        inv = self.tiered_inventory()
+        for d in inv["drivers"]:
+            if d["name"] == "test-usdt-bench.sh":
+                d["needs_proxy_port"] = True
+        fix = self.make(inventory=inv)
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("port", (proc.stdout + proc.stderr).lower())
+
+    def test_proxy_port_on_noncontainer_fails_closed(self):
+        inv = self.tiered_inventory()
+        for d in inv["drivers"]:
+            if d["name"] == "test-demo-image.sh":
+                d["needs_proxy_port"] = True
+        fix = self.make(inventory=inv)
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("port", (proc.stdout + proc.stderr).lower())
+
+    # Wave semantics: with three slots the stub units overlap in time
+    # (three in flight at once) and the step set still passes.
+    def test_wave_units_overlap_with_width(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_MAX_SLOTS": "3", "FAKE_DRIVER_SLEEP": "2"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        marks = self.driver_markers(fix.root / "evidence")
+        wave = {self.safe_unit(u) for u in
+                (*self.TIER_A, *self.TIER_B, self.WAVE_LEG)}
+        self.assertTrue(wave <= set(marks), f"wave units must all run: {marks}")
+        starts = sorted(marks[u][0] for u in wave)
+        ends = sorted(marks[u][1] for u in wave)
+        self.assertLess(starts[2], ends[0],
+                        f"three wave units must overlap, got: {marks}")
+
+    # The slots=1 override runs the wave strictly one unit at a time
+    # (the serial baseline mode): no overlap, same passing verdict,
+    # and the width is recorded in the wave receipt.
+    def test_wave_serial_with_slots_one(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_MAX_SLOTS": "1", "FAKE_DRIVER_SLEEP": "1"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        marks = self.driver_markers(fix.root / "evidence")
+        self.assertEqual(len(marks), len(self.TIER_A) + len(self.TIER_B)
+                         + len(self.TIER_C) + 1)
+        ordered = sorted(marks.values())
+        for (_, prev_end), (start, _) in zip(ordered, ordered[1:]):
+            self.assertGreaterEqual(start, prev_end,
+                                    f"serial wave units must not overlap: {marks}")
+        receipt = self.wave_receipt(fix)
+        self.assertIn("slots: 1", receipt)
+
+    # Quiet-bench exclusion: the bench runs after every wave unit ends
+    # and never appears in the wave unit list.
+    def test_bench_excluded_from_wave(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_MAX_SLOTS": "3", "FAKE_DRIVER_SLEEP": "2"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        marks = self.driver_markers(fix.root / "evidence")
+        wave = {self.safe_unit(u) for u in
+                (*self.TIER_A, *self.TIER_B, self.WAVE_LEG)}
+        bench_start = marks[self.safe_unit("test-usdt-bench.sh")][0]
+        for u in wave:
+            self.assertGreaterEqual(
+                bench_start, marks[u][1],
+                f"bench must start after wave unit {u} ends: {marks}")
+        units_line = next(line for line in self.wave_receipt(fix).splitlines()
+                          if line.startswith("wave units:"))
+        self.assertNotIn("test-usdt-bench.sh", units_line)
+        self.assertIn("test-proxy-parity.sh", units_line)
+
+    # Unique-port assignment: concurrent proxy users get distinct
+    # recorded ports (base+i), visible to the units and in the receipt.
+    def test_proxy_ports_unique_across_concurrent_users(self):
+        inv = self.tiered_inventory()
+        for d in inv["drivers"]:
+            if d["name"] == "test-crypto-routed.sh":
+                d["needs_proxy_port"] = True
+        fix = self.make(inventory=inv, env={"HASKOKI_MAX_SLOTS": "3"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ev = fix.root / "evidence"
+        parity = (ev / "test-proxy-parity.sh.log").read_text()
+        crypto = (ev / "test-crypto-routed.sh.log").read_text()
+        # Inventory order: crypto-routed precedes proxy-parity.
+        self.assertIn("seen-port: 17512", crypto)
+        self.assertIn("seen-port: 17513", parity)
+        receipt = self.wave_receipt(fix)
+        self.assertIn("test-crypto-routed.sh=17512", receipt)
+        self.assertIn("test-proxy-parity.sh=17513", receipt)
+        docker_log = (fix.root / "docker.log").read_text()
+        self.assertIn("--env HASKOKI_PROXY_PORT=17512", docker_log)
+        self.assertIn("--env HASKOKI_PROXY_PORT=17513", docker_log)
+
+    def test_proxy_port_default_recorded(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        parity = (fix.root / "evidence" / "test-proxy-parity.sh.log").read_text()
+        self.assertIn("seen-port: 17512", parity)
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith("test-proxy-parity.sh "))
+        self.assertIn("HASKOKI_PROXY_PORT=17512", line)
+
+    def test_proxy_port_override_honored(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "18001"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        parity = (fix.root / "evidence" / "test-proxy-parity.sh.log").read_text()
+        self.assertIn("seen-port: 18001", parity)
+        self.assertIn("test-proxy-parity.sh=18001", self.wave_receipt(fix))
+
+    def test_proxy_port_invalid_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "garbage"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("port", (proc.stdout + proc.stderr).lower())
+
+    def test_proxy_port_out_of_range_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "70000"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("port", (proc.stdout + proc.stderr).lower())
+
+    # Fail closed: a unit that exits 0 but leaves no log misses its
+    # step (the serial runner would record PASS rc=0 with an empty
+    # hash; the join requires the evidence).
+    def test_wave_missing_unit_log_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_DRIVER_NOLOG_DRIVER": "test-client.sh"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-client.sh MISS", fix.manifest())
+        self.assertIn("test-client.sh: MISSING LOG (fail closed)",
+                      self.wave_receipt(fix))
+
+    def test_wave_stale_unit_log_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_DRIVER_STALE_DRIVER": "test-client.sh"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-client.sh MISS", fix.manifest())
+        self.assertIn("test-client.sh: STALE LOG (fail closed)",
+                      self.wave_receipt(fix))
+
+    def test_wave_mismatched_unit_log_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_DRIVER_MISMATCH_DRIVER": "test-client.sh"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-client.sh MISS", fix.manifest())
+        self.assertIn("test-client.sh: MISMATCH LOG (fail closed)",
+                      self.wave_receipt(fix))
+
+    # Join semantics: a failing unit misses its step but every unit
+    # still runs and every step is still recorded in inventory order.
+    def test_wave_failure_misses_step_but_all_recorded(self):
+        import re
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_DRIVER_FAIL_DRIVER": "test-client.sh"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        manifest = fix.manifest()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-client.sh "))
+        self.assertIn("MISS", line)
+        self.assertIn("rc=3", line)
+        self.assertIn("pass: 20 miss: 1 blocked: 0", manifest)
+        step_lines = [ln for ln in manifest.splitlines()
+                      if re.match(r"^[A-Za-z0-9].* (PASS|MISS|BLOCKED) rc=", ln)]
+        self.assertEqual(len(step_lines), 21)
+
+    # Private build trees: ossl4 and usdt-live run against shadowed
+    # snapshots of the built tree (verified against the pre-verify
+    # digest), and the snapshots are removed after the join.
+    def test_private_trees_snapshot_shadow_and_removed(self):
+        import hashlib
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        docker_log = (fix.root / "docker.log").read_text()
+        shadows = [line for line in docker_log.splitlines()
+                   if ":/work/dist-newstyle" in line]
+        self.assertEqual(len(shadows), 2, docker_log)
+        hosts = sorted(line.split(":/work/dist-newstyle")[0].rsplit(" ", 1)[1]
+                       for line in shadows)
+        self.assertNotEqual(hosts[0], hosts[1])
+        for host in hosts:
+            self.assertTrue(host.startswith(
+                str(fix.root / "evidence" / "driver-trees")), host)
+        receipt = self.wave_receipt(fix)
+        want = hashlib.sha256(b"fake-module-bytes").hexdigest()
+        self.assertIn(f"module-sha256={want}", receipt)
+        self.assertIn("snapshot test-ossl4-bounds.sh", receipt)
+        self.assertIn("snapshot test-usdt-live.sh", receipt)
+        self.assertIn("removed test-ossl4-bounds.sh tree", receipt)
+        self.assertIn("removed test-usdt-live.sh tree", receipt)
+        self.assertFalse((fix.root / "evidence" / "driver-trees"
+                          / "test-ossl4-bounds.sh").exists())
+        self.assertFalse((fix.root / "evidence" / "driver-trees"
+                          / "test-usdt-live.sh").exists())
+
+    # Skip-build: wave units run with the coordinator env (their own
+    # `cabal build all` is already done + verified); the serial tail
+    # builds normally.
+    def test_skip_build_passed_to_wave_units_only(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ev = fix.root / "evidence"
+        for name in ("test-loader.sh", "test-proxy-parity.sh",
+                     "test-c-abi-negative.log"):
+            self.assertIn("build skipped by coordinator",
+                          (ev / (name if name.endswith(".log")
+                                 else f"{name}.log")).read_text(), name)
+        self.assertIn("build ran",
+                      (ev / "test-usdt-bench.sh.log").read_text())
+        manifest = fix.manifest()
+        loader_line = next(line for line in manifest.splitlines()
+                           if line.startswith("test-loader.sh "))
+        self.assertIn("HASKOKI_DRIVER_SKIP_BUILD=1", loader_line)
+        bench_line = next(line for line in manifest.splitlines()
+                          if line.startswith("test-usdt-bench.sh "))
+        self.assertNotIn("HASKOKI_DRIVER_SKIP_BUILD", bench_line)
+
+    # Frozen inputs: the coordinator builds once and verifies the
+    # artifacts before any unit launches; an unbuilt tree fails closed
+    # with no unit launched.
+    def test_preverify_fails_closed_without_tree(self):
+        fix = self.make(inventory=self.tiered_inventory(), plant_tree=False)
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        out = proc.stdout + proc.stderr
+        self.assertTrue("no loadable module" in out or "pre-verify" in out, out)
+        ev = fix.root / "evidence"
+        self.assertFalse((ev / "test-loader.sh.log").exists())
+        self.assertFalse((ev / "driver-wave" / "markers").exists())
+
+    def test_prebuild_failure_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_PREBUILD_RC": "1"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse((fix.root / "evidence" / "test-loader.sh.log").exists())
+
+    def test_prebuild_runs_through_docker(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("cabal build all --enable-tests --enable-benchmarks",
+                      (fix.root / "docker.log").read_text())
+
+    # Guard pins: the 12 shared-tree scripts skip their entry build
+    # under the coordinator env; the no-skip set keeps building.
+    def test_driver_skip_guards_present(self):
+        for name in self.SKIP_GUARD_DRIVERS:
+            text = (REPO / "scripts" / name).read_text()
+            self.assertIn("HASKOKI_DRIVER_SKIP_BUILD", text, name)
+            self.assertIn("cabal build all", text, name)
+        for name in self.NO_SKIP_DRIVERS:
+            text = (REPO / "scripts" / name).read_text()
+            self.assertNotIn("HASKOKI_DRIVER_SKIP_BUILD", text, name)
+
+    # Behavioral guard proof on the real loader script: with the env
+    # set no cabal invocation happens (the skip line prints); unset,
+    # the entry build runs (the guard wraps a live build line).
+    def test_loader_skip_build_behavioral(self):
+        import stat
+        fix = self.make()
+        shutil.copy(REPO / "scripts" / "test-loader.sh",
+                    fix.root / "scripts" / "test-loader.sh")
+        loader_c = fix.root / "tests" / "c"
+        loader_c.mkdir(parents=True)
+        shutil.copy(REPO / "tests" / "c" / "loader.c", loader_c / "loader.c")
+        cabal = fix.root / "bin" / "cabal"
+        cabal.write_text("#!/bin/sh\necho \"cabal $*\" >> \"$FAKE_CABAL_LOG\"\nexit 0\n")
+        cabal.chmod(cabal.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP
+                    | stat.S_IXOTH)
+
+        def run_loader(extra):
+            log = fix.root / f"cabal-{len(extra)}.log"
+            if log.exists():
+                log.unlink()
+            env = dict(fix.env, FAKE_CABAL_LOG=str(log))
+            env.update(extra)
+            proc = subprocess.run(
+                ["sh", "scripts/test-loader.sh"], cwd=fix.root,
+                env=env, capture_output=True, text=True, timeout=120)
+            calls = log.read_text() if log.exists() else ""
+            return proc, calls
+
+        proc, calls = run_loader({"HASKOKI_DRIVER_SKIP_BUILD": "1"})
+        out = proc.stdout + proc.stderr
+        self.assertIn("build skipped by coordinator", out)
+        self.assertEqual(calls, "", "skipped build must not invoke cabal")
+        proc, calls = run_loader({})
+        self.assertIn("cabal build", calls,
+                      "unset guard must run the live entry build")
+
+    # Serial parity: a proxy dir without the daemon fails the manifest
+    # before any unit launches.
+    def test_proxy_dir_without_daemon_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proxydir = fix.root / "empty-proxy"
+        proxydir.mkdir()
+        fix.env["HASKOKI_PROXY_DIR"] = str(proxydir)
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("proxy dir lacks daemon", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-loader.sh.log").exists())
+
+    def driver_replay_cmd(self, fix, name):
+        import re
+        line = next(line for line in fix.manifest().splitlines()
+                    if line.startswith(name + " "))
+        found = re.search(r"cmd='((?:[^']|'\\'')*)'", line)
+        self.assertIsNotNone(found, line)
+        return found.group(1).replace("'\\''", "'")
+
+    # The recorded unit command replays: the manifest cmd= is the
+    # executed argv (serial shape plus wave options), so replaying it
+    # reproduces the unit outcome.
+    def test_recorded_unit_command_replays(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_DRIVER_FAIL_DRIVER": "test-client.sh"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        loader_cmd = self.driver_replay_cmd(fix, "test-loader.sh")
+        self.assertIn("HASKOKI_DRIVER_SKIP_BUILD=1", loader_cmd)
+        replay = subprocess.run(["sh", "-c", loader_cmd], cwd=fix.root,
+                                env=fix.env, capture_output=True, text=True,
+                                timeout=120)
+        self.assertEqual(replay.returncode, 0,
+                         f"recorded loader command must replay rc=0:\n{loader_cmd}")
+        client_cmd = self.driver_replay_cmd(fix, "test-client.sh")
+        replay = subprocess.run(["sh", "-c", client_cmd], cwd=fix.root,
+                                env=fix.env, capture_output=True, text=True,
+                                timeout=120)
+        self.assertEqual(replay.returncode, 3,
+                         f"recorded client command must replay the failure:\n{client_cmd}")
+
+    # The kill guard reaps a log-holding grandchild: the step passes
+    # with no survivors.
+    def test_stray_holding_driver_log_reaped_by_guard(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_DRIVER_STRAY_HOLD": "1"})
+        proc = fix.run_runner()
+        pids = {}
+        mdir = fix.root / "evidence" / "driver-wave" / "markers"
+        for pidfile in sorted(mdir.glob("stray-*.pid")):
+            pid = self.read_pidfile(pidfile)
+            if pid is not None:
+                pids[pidfile.name] = pid
+        alive = self.reap_strays(pids)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(pids, "stray pids must be recorded before asserting cleanup")
+        self.assertEqual(alive, {}, f"wave strays must not survive: {alive}")
 
 
 if __name__ == "__main__":
