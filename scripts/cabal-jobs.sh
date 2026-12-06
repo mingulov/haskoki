@@ -37,6 +37,8 @@
 # Test-only fakes (logged as fake-inputs, never used in gates):
 # HASKOKI_FAKE_NPROC, HASKOKI_FAKE_LOADAVG, HASKOKI_FAKE_MEMAVAIL_KB.
 # An invalid fake falls back to the live read for that input.
+# Accepted integers normalize to decimal (leading zeros stripped)
+# before any arithmetic, so shell octal never misreads them.
 set -u
 
 usage() {
@@ -52,6 +54,14 @@ is_pos_int() {
     "" | *[!0-9]*) return 1 ;;
     *) [ "$1" -gt 0 ] 2>/dev/null ;;
   esac
+}
+
+# Strip leading zeros so shell arithmetic never reads an accepted
+# value as octal (04194304 is valid decimal input, not octal).
+to_decimal() {
+  _dec="${1#"${1%%[!0]*}"}"
+  [ -n "$_dec" ] || _dec=0
+  echo "$_dec"
 }
 
 # --- inputs (fakes first, then live reads, then fail-closed defaults) ---
@@ -70,6 +80,7 @@ if [ -z "${NPROC:-}" ] && [ -r /proc/cpuinfo ]; then
   is_pos_int "$NPROC" || NPROC=""
 fi
 [ -n "${NPROC:-}" ] || NPROC=1
+NPROC=$(to_decimal "$NPROC")
 
 LOAD1="${HASKOKI_FAKE_LOADAVG:-}"
 if [ -n "$LOAD1" ]; then
@@ -102,13 +113,14 @@ if [ -z "${MEM_KB:-}" ] && [ -r /proc/meminfo ]; then
 fi
 # Unreadable memory fails closed: the floor (never above it).
 [ -n "${MEM_KB:-}" ] || MEM_KB=0
+MEM_KB=$(to_decimal "$MEM_KB")
 
 # --- decision ---
 OVERRIDE="${HASKOKI_JOBS:-}"
 OVERRIDE_SET="${HASKOKI_JOBS+x}"
 REASON=""
 if [ -n "$OVERRIDE" ] && is_pos_int "$OVERRIDE"; then
-  SLOTS="$OVERRIDE"
+  SLOTS=$(to_decimal "$OVERRIDE")
   REASON="override"
 elif [ -n "$OVERRIDE_SET" ]; then
   OVERRIDE_INVALID=1

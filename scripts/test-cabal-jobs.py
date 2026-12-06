@@ -203,6 +203,28 @@ class CabalJobsTests(unittest.TestCase):
         self.assertEqual(self.selected(proc), 8)
         self.assertIn("override-invalid", self.log_text())
 
+    def test_jobs_leading_zero_inputs_are_decimal(self):
+        # Octal trap: shell arithmetic reads a leading 0 as octal,
+        # so 04194304 (valid decimal input, 4 GiB) aborted the
+        # helper and failed the gate before cabal started. Accepted
+        # inputs normalize to decimal before any arithmetic.
+        proc = self.run_jobs_block(HASKOKI_FAKE_NPROC="8",
+                                   HASKOKI_FAKE_LOADAVG="0.50",
+                                   HASKOKI_FAKE_MEMAVAIL_KB="04194304")
+        self.assertEqual(self.selected(proc), 4)
+        log = self.log_text()
+        self.assertIn("slots=4", log)
+        self.assertIn("reason=mem", log)
+        self.assertIn("memavail_kb=4194304", log)
+        proc = self.run_jobs_block(HASKOKI_FAKE_NPROC="08",
+                                   HASKOKI_FAKE_LOADAVG="0.50",
+                                   HASKOKI_FAKE_MEMAVAIL_KB="0" + str(16 * GB))
+        self.assertEqual(self.selected(proc), 8)
+        self.assertIn("nproc=8", self.log_text())
+        proc = self.run_jobs_block(HASKOKI_JOBS="07")
+        self.assertEqual(self.selected(proc), 7)
+        self.assertIn("slots=7", self.log_text())
+
     def test_jobs_value_reaches_both_cabal_invocations(self):
         build_lines = [ln for ln in self.invocation_lines()
                        if "cabal build" in ln]
