@@ -918,6 +918,13 @@ assign_wave_ports() {
     return 1 ;;
   esac
   _AW_BASE=$(wave_to_decimal "$_AW_BASE")
+  # Reject absurd magnitudes BEFORE any shell arithmetic: [ -gt ] and
+  # $(( )) wrap or error-but-fall-through on huge values (2^64+8000
+  # allocates wrapped port 8000). Any 6+-digit value exceeds 65535.
+  if [ "${#_AW_BASE}" -gt 5 ]; then
+    WAVE_ERROR="proxy port base out of range 1..65535: [$_AW_BASE]"
+    return 1
+  fi
   if [ "$_AW_BASE" -lt 1 ] || [ "$_AW_BASE" -gt 65535 ]; then
     WAVE_ERROR="proxy port base out of range 1..65535: [$_AW_BASE]"
     return 1
@@ -945,7 +952,10 @@ wave_prebuild() {
   # Sets WAVE_SO_DIGEST/WAVE_CLI_DIGEST/WAVE_PROBE_DIGEST and the
   # matching WAVE_*_PATHs.
   _WP_CIDFILE="$WAVE_RC/prebuild.cid"
-  _WP_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \"\$PWD:/work\" -w /work --cidfile '$(wave_sq "$_WP_CIDFILE")' $WAVE_IMAGE cabal build all --enable-tests --enable-benchmarks"
+  # The recorded command clears the stale cidfile first (same as the
+  # unit commands: retained evidence, docker refuses existing
+  # --cidfiles with rc=125), keeping verbatim replay passing.
+  _WP_CMD="rm -f '$(wave_sq "$_WP_CIDFILE")' && timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \"\$PWD:/work\" -w /work --cidfile '$(wave_sq "$_WP_CIDFILE")' $WAVE_IMAGE cabal build all --enable-tests --enable-benchmarks"
   wave_log "pre-build: $_WP_CMD"
   rm -f "$_WP_CIDFILE"
   if ! timeout -s KILL "$DRIVER_TIMEOUT" docker run --rm --network host \
@@ -1137,7 +1147,10 @@ run_driver_unit_bg() {
   _WU_U="$1"; _WU_KEY="$2"; _WU_LOG="$3"; _WU_SKIP="$4"; _WU_SNAP="$5"; _WU_PORT="$6"
   _WU_CIDFILE="$WAVE_RC/$_WU_KEY.cid"
   _WU_CNAME="haskoki-wave-$WAVE_RUN_ID-$_WU_KEY"
-  _WU_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \"\$PWD:/work\" -w /work --cidfile '$(wave_sq "$_WU_CIDFILE")' --name $_WU_CNAME"
+  # The recorded command clears the stale cidfile first: the cid file
+  # is retained evidence, and docker refuses an existing --cidfile
+  # (rc=125), so a verbatim replay would fail without this prefix.
+  _WU_CMD="rm -f '$(wave_sq "$_WU_CIDFILE")' && timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \"\$PWD:/work\" -w /work --cidfile '$(wave_sq "$_WU_CIDFILE")' --name $_WU_CNAME"
   set -- run --rm --network host -v "$PWD:/work" -w /work \
     --cidfile "$_WU_CIDFILE" --name "$_WU_CNAME"
   if [ -n "$_WU_SNAP" ]; then
@@ -1396,6 +1409,13 @@ run_driver_waves() {
   _RWS_MEM="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo unknown)"
   wave_log "bench gate: load1=$_RWS_LOAD nproc=$_RWS_NPROC memavail_kb=$_RWS_MEM (zero wave containers verified)"
   wave_log "serial tail units: $TIER_C"
+  # No wave-vs-serial bench timing comparison here: the plan's
+  # +/-15% band was dropped per owner ruling — on this shared
+  # host wave-free serials alone differed +22/+24% per leg, so
+  # the noise floor swamps the band and any cross-run timing
+  # comparison is meaningless. The bench's own 2x
+  # off/unattached criterion stays the per-run sanity check.
+  # To reinstate: a quiet host plus a re-measured noise floor.
   run_driver_wave C 1 0 $TIER_C
   if [ -n "$WAVE_SWEEP_FAILED" ]; then
     return 1

@@ -127,6 +127,13 @@ case "$sub" in
     # survivor (FAKE_SURVIVOR_UNITS, space-separated unit keys).
     _CID=""
     if [ -n "$_cidfile" ]; then
+      # Docker parity: the daemon refuses a pre-existing cidfile
+      # (rc=125), so replaying a recorded command against retained
+      # evidence must fail unless the command clears it first.
+      if [ -e "$_cidfile" ]; then
+        echo "fake docker: container ID file found, make sure the other container isn't running or delete $_cidfile" >&2
+        exit 125
+      fi
       mkdir -p "$_DSTATE"
       if [ -n "$script" ]; then
         _CID="fakecid-$(basename "$script")"
@@ -1916,6 +1923,57 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("port", (proc.stdout + proc.stderr).lower())
 
+    # Huge bases must fail closed BEFORE shell arithmetic: 2^64+8000
+    # wraps to 8000 in $(( )) while the [ -gt ] checks error out yet
+    # fall through, allocating a wrapped in-range port.
+    def test_proxy_port_huge_base_rejected_before_arithmetic(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "18446744073709559616"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("port", (proc.stdout + proc.stderr).lower())
+        self.assertNotIn("test-proxy-parity.sh=8000", proc.stdout + proc.stderr)
+
+    def test_proxy_port_max_base_ok(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "65535"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        parity = (fix.root / "evidence" / "test-proxy-parity.sh.log").read_text()
+        self.assertIn("seen-port: 65535", parity)
+
+    def test_proxy_port_just_over_max_rejected(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "65536"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("port", (proc.stdout + proc.stderr).lower())
+
+    # The magnitude check runs on the zero-stripped value: leading
+    # zeros are octal-safe input (fix-1), not magnitude, so a 6-char
+    # "008000" still allocates port 8000.
+    def test_proxy_port_leading_zero_long_base_ok(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "008000"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        parity = (fix.root / "evidence" / "test-proxy-parity.sh.log").read_text()
+        self.assertIn("seen-port: 8000", parity)
+
+    # base+i overflow: with two port users, base 65535 assigns the
+    # second user 65536 and must fail closed before any unit launches.
+    def test_proxy_port_base_plus_index_overflow_rejected(self):
+        inv = self.tiered_inventory()
+        for d in inv["drivers"]:
+            if d["name"] == "test-crypto-routed.sh":
+                d["needs_proxy_port"] = True
+        fix = self.make(inventory=inv,
+                        env={"HASKOKI_PROXY_PORT": "65535"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("port", (proc.stdout + proc.stderr).lower())
+        self.assertFalse((fix.root / "evidence" / "test-loader.sh.log").exists())
+
     # Fail closed: a unit that exits 0 but leaves no log misses its
     # step (the serial runner would record PASS rc=0 with an empty
     # hash; the join requires the evidence).
@@ -2239,6 +2297,51 @@ class ReleaseEvidenceTests(unittest.TestCase):
                                 timeout=120)
         self.assertEqual(replay.returncode, 3,
                          f"recorded client command must replay the failure:\n{client_cmd}")
+
+    # Fixture/docker parity: the fake refuses a pre-existing cidfile
+    # with docker's rc=125 (never silently overwrites), so a recorded
+    # command that replays against retained evidence without clearing
+    # the cidfile first fails here exactly as it does against docker.
+    def test_fake_docker_refuses_preexisting_cidfile_like_docker(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        cid = fix.root / "stale.cid"
+        cid.write_text("stale-id")
+        proc = subprocess.run(
+            ["docker", "run", "--rm", "--cidfile", str(cid),
+             FAKE_IMAGE, "scripts/test-loader.sh"],
+            cwd=fix.root, env=fix.env,
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 125, proc.stdout + proc.stderr)
+        self.assertIn("container ID file found", proc.stderr)
+        self.assertEqual(cid.read_text(), "stale-id")
+
+    # The recorded unit command clears the retained cidfile first
+    # (docker rejects existing cidfiles), keeping verbatim replay passing.
+    def test_recorded_unit_command_clears_cidfile_first(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cmd = self.driver_replay_cmd(fix, "test-loader.sh")
+        self.assertTrue(cmd.startswith("rm -f "), cmd)
+        self.assertIn("test-loader.sh.cid' && timeout -s KILL", cmd)
+
+    # The logged pre-build command replays verbatim too: its cidfile
+    # is retained evidence and docker refuses existing cidfiles, so
+    # the recorded line clears it first like the unit commands.
+    def test_recorded_prebuild_command_replays(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        log = (fix.root / "evidence" / "driver-wave.log").read_text()
+        line = next(ln for ln in log.splitlines()
+                    if ln.startswith("pre-build: ") and "docker run" in ln)
+        cmd = line[len("pre-build: "):]
+        self.assertTrue(cmd.startswith("rm -f "), cmd)
+        replay = subprocess.run(["sh", "-c", cmd], cwd=fix.root,
+                                env=fix.env, capture_output=True, text=True,
+                                timeout=120)
+        self.assertEqual(replay.returncode, 0,
+                         f"recorded pre-build command must replay rc=0:\n{cmd}")
 
     # The recorded private-tree commands replay verbatim: the bound
     # snapshots are retained as evidence, so re-running the manifest
