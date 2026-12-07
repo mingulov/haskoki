@@ -208,16 +208,26 @@ exit 47
         self.assertNotIn('boundary:', result.stdout)
 
     def test_test_phases_enter_their_actual_first_command_and_propagate_failure(self):
-        for phase, command in [('contracts', 'demo'), ('full', 'check --mode direct --profile full'),
-                               ('compare', 'compare')]:
+        # Full overlaps its two lanes, so it enters two first commands
+        # (one log each); every log is unlinked per iteration so no
+        # phase reads another's evidence.
+        wants = {'contracts': ('demo',),
+                 'full': ('check --mode direct --profile full',
+                          'check --mode proxy --profile full'),
+                 'compare': ('compare',)}
+        for phase, commands in wants.items():
             with self.subTest(phase=phase):
                 result = self.driver(phase)
                 self.assertNotEqual(result.returncode, 0)
-                log = next((self.work / 'out').glob('*.log'))
-                self.assertIn(f'{IMAGE} {command}', log.read_text())
+                logs = list((self.work / 'out').glob('*.log'))
+                self.assertTrue(logs, "phase must reach its first docker command")
+                text = "".join(log.read_text() for log in logs)
+                for command in commands:
+                    self.assertIn(f'{IMAGE} {command}', text)
                 self.assertNotIn('staging bundle', result.stdout)
                 self.assertFalse((self.work / 'out/phase-receipt.json').exists())
-                log.unlink()
+                for log in logs:
+                    log.unlink()
 
     def test_test_phase_needs_explicit_image(self):
         result = self.driver('full', HASKOKI_DEMO_IMAGE='')

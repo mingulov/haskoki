@@ -162,6 +162,8 @@ python3 scripts/test-ownership-matrix-controls.py
 python3 scripts/test-release-request.py
 python3 scripts/test-release-workflow.py
 python3 scripts/test-demo-shards.py
+# Demo direct/proxy subrun overlap (fake lanes only, no containers).
+python3 scripts/test-demo-subruns.py
 # Client journeys: leg-table aggregate controls (build-free).
 python3 -I tests/journeys/journeys.py --self-test
 sh scripts/test-client-journeys.sh --self-test

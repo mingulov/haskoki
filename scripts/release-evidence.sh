@@ -56,6 +56,11 @@
 #     phases reread the rebuilt image id), whose phaselogs field
 #     carries all four rehashed log digests (not-run for unexecuted
 #     phases), and whose log names every phase, exit, duration and log;
+#     full/compare additionally contribute one SUBRUN manifest line per
+#     direct/proxy lane (command, exit, findings, rehashed lane-log
+#     digest) from the phase subrun receipt - informational, like the
+#     NESTED lines (the 21-step inventory is unchanged); a passed phase
+#     with an unusable receipt fails the step closed;
 #   * role=nested drivers (test-demo-onboarding.sh, under
 #     test-demo-image.sh) run ONLY inside their parent and are never
 #     executed standalone here, so the parent pipeline runs once.
@@ -576,6 +581,91 @@ hash_demo_logs() {
   done
 }
 
+join_subrun_receipts() {
+  # No args (uses _DI_DIR/_DI_MARK/DEMO_LOG/DEMO_RC plus the stashed
+  # _DI_JRC_full/_DI_JRC_compare join verdicts). For full/compare:
+  # validates $phase/subrun-receipts.tsv (fresh, exactly the
+  # direct+proxy lanes, numeric rc/findings, a log relpath resolving
+  # under the phase OUT dir and fresher than the run start, non-empty
+  # command) and rehashes each lane log into DEMO_SUBRUN_RESULTS (one
+  # SUBRUN manifest line per lane: command, exit, findings, rehashed
+  # lane-log digest). A passed phase with an unusable receipt fails the
+  # step closed; a missed phase keeps its verdict (lines are emitted
+  # when the receipt is usable, as lane evidence); a phase that never
+  # ran contributes nothing. Free of record/fail calls like the other
+  # join helpers: verdicts flow through DEMO_RC + DEMO_LOG marker lines.
+  DEMO_SUBRUN_RESULTS=""
+  for _SR_P in full compare; do
+    _SR_OUT="$_DI_DIR/$_SR_P"
+    _SR_RCF="$_DI_DIR/$_SR_P.rc"
+    if [ -z "$(find "$_SR_RCF" -newer "$_DI_MARK" 2>/dev/null)" ]; then
+      continue
+    fi
+    case "$_SR_P" in
+      full) _SR_JRC="${_DI_JRC_full:-1}";;
+      compare) _SR_JRC="${_DI_JRC_compare:-1}";;
+    esac
+    _SR_FILE="$_SR_OUT/subrun-receipts.tsv"
+    _SR_BAD=""
+    if [ ! -f "$_SR_FILE" ]; then
+      _SR_BAD="MISSING RECEIPT"
+    elif [ -z "$(find "$_SR_FILE" -newer "$_DI_MARK" 2>/dev/null)" ]; then
+      _SR_BAD="STALE RECEIPT"
+    else
+      _SR_SEEN=""
+      _SR_TMP=""
+      _SR_OK=1
+      while IFS= read -r _SR_LINE || [ -n "${_SR_LINE:-}" ]; do
+        case "$_SR_LINE" in '') _SR_OK=0; break;; esac
+        _SR_WORDS=$(printf '%s' "$_SR_LINE" | wc -w)
+        if [ "$_SR_WORDS" -lt 5 ]; then _SR_OK=0; break; fi
+        _SR_LANE=${_SR_LINE%% *}; _SR_REST=${_SR_LINE#* }
+        _SR_RCV=${_SR_REST%% *}; _SR_REST=${_SR_REST#* }
+        _SR_FIND=${_SR_REST%% *}; _SR_REST=${_SR_REST#* }
+        _SR_LREL=${_SR_REST%% *}; _SR_CMD=${_SR_REST#* }
+        case "$_SR_LANE" in direct|proxy) ;; *) _SR_OK=0; break;; esac
+        case "$_SR_RCV" in ''|*[!0-9]*) _SR_OK=0; break;; esac
+        case "$_SR_FIND" in ''|*[!0-9]*) _SR_OK=0; break;; esac
+        case "$_SR_LREL" in
+          ''|*..*|/*|*[' ']*|*\\*) _SR_OK=0; break;;
+        esac
+        case "$_SR_CMD" in '') _SR_OK=0; break;; esac
+        case " $_SR_SEEN " in *" $_SR_LANE "*) _SR_OK=0; break;; esac
+        _SR_SEEN="${_SR_SEEN:+$_SR_SEEN }$_SR_LANE"
+        _SR_PATH="$_SR_OUT/$_SR_LREL"
+        if [ ! -f "$_SR_PATH" ]; then _SR_BAD="MISSING LOG"; _SR_OK=0; break; fi
+        if [ -z "$(find "$_SR_PATH" -newer "$_DI_MARK" 2>/dev/null)" ]; then
+          _SR_BAD="STALE LOG"; _SR_OK=0; break
+        fi
+        _SR_SUM=$(sha256sum "$_SR_PATH" 2>/dev/null | awk '{print $1}')
+        if [ -z "$_SR_SUM" ]; then _SR_OK=0; break; fi
+        _SR_CESC=$(printf '%s' "$_SR_CMD" | sed "s/'/'\\\\''/g")
+        _SR_TMP="$_SR_TMP$_SR_P-$_SR_LANE SUBRUN rc=$_SR_RCV findings=$_SR_FIND cmd='$_SR_CESC' log=$_SR_SUM logpath=$_SR_LREL
+"
+      done <"$_SR_FILE"
+      if [ "$_SR_OK" = "1" ]; then
+        case "$_SR_SEEN" in
+          "direct proxy"|"proxy direct") ;;
+          *) _SR_OK=0 ;;
+        esac
+      fi
+      if [ "$_SR_OK" = "1" ]; then
+        DEMO_SUBRUN_RESULTS="$DEMO_SUBRUN_RESULTS$_SR_TMP"
+      elif [ -z "$_SR_BAD" ]; then
+        _SR_BAD="BAD RECEIPT"
+      fi
+    fi
+    if [ -n "$_SR_BAD" ]; then
+      if [ "$_SR_JRC" -eq 0 ]; then
+        echo "subruns $_SR_P: $_SR_BAD (fail closed)" >>"$DEMO_LOG"
+        DEMO_RC=1
+      else
+        echo "subruns $_SR_P: receipt unusable ($_SR_BAD; phase already missed)" >>"$DEMO_LOG"
+      fi
+    fi
+  done
+}
+
 run_demo_image_phases() {
   # $1=evidence dir. Build the demo image once, freeze the id from the
   # build's own output (its image.id file - the shared mutable tag is
@@ -589,16 +679,21 @@ run_demo_image_phases() {
   # the join then waits for all launched phases and requires all to pass
   # (CI fail-fast:false semantics). Concurrency affects wall time only,
   # never verdicts.
-  # Sets DEMO_RC (0 iff build + all three phases exit 0), DEMO_CMD (the
+  # Sets DEMO_RC (0 iff build + all three phases exit 0 AND every passed
+  # full/compare phase carries a usable subrun receipt), DEMO_CMD (the
   # executed topology: build, then the width-specific concurrent group
-  # with failure propagation), DEMO_LOG (combined log), DEMO_IMAGE_ID
-  # and DEMO_LOGSUMS (the four rehashed phase log digests).
+  # with failure propagation), DEMO_LOG (combined log), DEMO_IMAGE_ID,
+  # DEMO_LOGSUMS (the four rehashed phase log digests) and
+  # DEMO_SUBRUN_RESULTS (one SUBRUN manifest line per direct/proxy lane
+  # of full/compare; the caller appends these to the manifest beside
+  # the step line).
   _DI_EV="$1"
   _DI_DIR="$_DI_EV/demo-image"
   DEMO_LOG="$_DI_EV/test-demo-image.sh.log"
   DEMO_RC=1
   DEMO_IMAGE_ID=""
   DEMO_LOGSUMS=""
+  DEMO_SUBRUN_RESULTS=""
   DEMO_GUARD_SECS="${HASKOKI_DEMO_GUARD_SECS:-5400}"
   case "$DEMO_GUARD_SECS" in ''|*[!0-9]*) DEMO_GUARD_SECS=5400;; esac
   if [ "$DEMO_GUARD_SECS" -lt 1 ]; then
@@ -698,11 +793,17 @@ run_demo_image_phases() {
   DEMO_RC=0
   for _DI_P in contracts full compare; do
     join_demo_phase "$_DI_P" "$_DI_DIR/$_DI_P" "$_DI_DIR/$_DI_P.log" "$_DI_DIR/$_DI_P.rc" "$_DI_MARK"
+    case "$_DI_P" in
+      contracts) _DI_JRC_contracts="$DEMO_JOIN_RC";;
+      full) _DI_JRC_full="$DEMO_JOIN_RC";;
+      compare) _DI_JRC_compare="$DEMO_JOIN_RC";;
+    esac
     if [ "$DEMO_JOIN_RC" -ne 0 ] && [ "$DEMO_RC" -eq 0 ]; then
       DEMO_RC="$DEMO_JOIN_RC"
     fi
   done
   hash_demo_logs
+  join_subrun_receipts
   echo "demo-image step: rc=$DEMO_RC" >>"$DEMO_LOG"
   return 0
 }
@@ -1562,6 +1663,9 @@ for h in $HOST_DRIVERS; do
       echo "--- host demo-image driver: test-demo-image.sh (build + contracts/full/compare)"
       run_demo_image_phases "$EVIDENCE_DIR"
       record "test-demo-image.sh" "$DEMO_RC" "$DEMO_LOG" "$DEMO_CMD" "phaselogs='$DEMO_LOGSUMS'"
+      # Per-lane SUBRUN lines beside their parent step: informational
+      # (outside the pass/miss counts, like NESTED lines).
+      RESULTS="$RESULTS$DEMO_SUBRUN_RESULTS"
       ;;
     *)
       echo "--- host driver: $h"

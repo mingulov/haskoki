@@ -25,8 +25,11 @@
 #                           to /out; made world-writable for the UID leg)
 #   HASKOKI_DEMO_STEP_TIMEOUT
 #                           per-step timeout seconds (default 7200; each
-#                           full lane takes tens of minutes and compare
-#                           runs two of them back to back)
+#                           full lane takes tens of minutes; full and
+#                           compare overlap their direct+proxy lanes)
+#   HASKOKI_MAX_SLOTS       subrun width via scripts/gate-concurrency.sh
+#                           (1 runs the direct+proxy subruns back to
+#                           back; anything else overlaps them)
 #   HASKOKI_DEMO_REVISION   source SHA baked into the revision label
 #                           (default unset: revision=unknown; lane
 #                           behavior identical either way)
@@ -321,6 +324,19 @@ sh scripts/test-demo-onboarding.sh "$TAG" "$OUT/onboarding" \
 # ---------------------------------------------------------------------------
 fi
 
+dump_check_tail() {
+  # $1 = mode, $2 = profile, $3 = got exit, $4 = want exit. A wrong
+  # lane exit is opaque without the lane output: dump bounded tails
+  # into the job log (the full run dirs upload as an artifact).
+  echo "--- tail of check-$1-$2.log (exit $3, want $4) ---"
+  tail -n 50 "$OUT/check-$1-$2.log" 2>/dev/null || true
+  _rd=$(latest_run "check-$1-$2")
+  if [ -n "$_rd" ] && [ -f "$_rd/checker.log" ]; then
+    echo "--- tail of $_rd/checker.log ---"
+    tail -n 50 "$_rd/checker.log" 2>/dev/null || true
+  fi
+}
+
 run_check() {
   # $1 = mode, $2 = profile, $3 = want exit
   # All lanes run with --network none (plan section 7.1: runtime
@@ -332,22 +348,121 @@ run_check() {
       check --mode "$1" --profile "$2" > "$OUT/check-$1-$2.log" 2>&1
   rc=$?
   if [ "$rc" -ne "$3" ]; then
-    # A wrong lane exit is opaque without the lane output: dump
-    # bounded tails into the job log (the full run dirs upload as
-    # an artifact) before failing.
-    echo "--- tail of check-$1-$2.log (exit $rc, want $3) ---"
-    tail -n 50 "$OUT/check-$1-$2.log" 2>/dev/null || true
-    _rd=$(latest_run "check-$1-$2")
-    if [ -n "$_rd" ] && [ -f "$_rd/checker.log" ]; then
-      echo "--- tail of $_rd/checker.log ---"
-      tail -n 50 "$_rd/checker.log" 2>/dev/null || true
-    fi
+    dump_check_tail "$1" "$2" "$rc" "$3"
     fail "check $1/$2 exited $rc, want $3"
   fi
   RUN_DIR=$(latest_run "check-$1-$2")
   [ -n "$RUN_DIR" ] && [ -f "$RUN_DIR/report.json" ] \
     || fail "check $1/$2 report.json missing"
   echo "check $1/$2: exit $rc, run at $RUN_DIR"
+}
+
+demo_sq() {
+  # Single-quote-escape for recorded subrun commands.
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+
+check_cmd_for() {
+  # $1 = mode, $2 = profile. Prints the recorded check-lane command
+  # (the executed argv with quoted paths; replayable verbatim). Pure in
+  # OUT/TAG/STEP_TIMEOUT, which never change mid-phase, so the receipt
+  # recomputes it instead of storing launch state.
+  printf "timeout -s KILL %s docker run --rm --network none -v '%s:/out' '%s' check --mode %s --profile %s" \
+    "$STEP_TIMEOUT" "$(demo_sq "$OUT")" "$(demo_sq "$TAG")" "$1" "$2"
+}
+
+compare_cmd_for() {
+  # $1 = serial env (0|1). Prints the recorded compare command (the
+  # executed argv with quoted paths; replayable verbatim).
+  printf "timeout -s KILL %s docker run --rm --network none -v '%s:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=%s '%s' compare" \
+    "$STEP_TIMEOUT" "$(demo_sq "$OUT")" "$1" "$(demo_sq "$TAG")"
+}
+
+SUBRUN_WIDTH=2
+decide_subrun_width() {
+  # Consults the shared load-aware helper (HASKOKI_MAX_SLOTS only:
+  # HASKOKI_JOBS never leaks in, the helper takes the var name) and
+  # sets SUBRUN_WIDTH: 1 runs the direct+proxy subruns back to back,
+  # 2 overlaps them. An unusable helper answer falls back to serial,
+  # never to skipped evidence. The decision is logged per phase.
+  _DS_SLOTS=$(sh scripts/gate-concurrency.sh HASKOKI_MAX_SLOTS "$OUT" 2>/dev/null) \
+    || _DS_SLOTS=""
+  case "$_DS_SLOTS" in ''|*[!0-9]*)
+    echo "slots: helper output unusable, serial fallback (subruns sequential)"
+    SUBRUN_WIDTH=1
+    return 0;;
+  esac
+  if [ "$_DS_SLOTS" -ge 2 ]; then
+    echo "slots: $_DS_SLOTS (decision: $OUT/gate-concurrency.log; subruns overlapped)"
+    SUBRUN_WIDTH=2
+  else
+    echo "slots: $_DS_SLOTS (decision: $OUT/gate-concurrency.log; subruns sequential)"
+    SUBRUN_WIDTH=1
+  fi
+  return 0
+}
+
+run_check_bg() {
+  # $1 = mode, $2 = profile. Launches one check lane in the background:
+  # the subrun log + rc file are recreated (never reused), the lane
+  # exit lands in the rc file, and the pid joins SUBRUN_PIDS for the
+  # caller to wait on.
+  _CB_MODE="$1"; _CB_PROF="$2"
+  rm -f "$OUT/check-$_CB_MODE-$_CB_PROF.log" "$OUT/check-$_CB_MODE-$_CB_PROF.rc"
+  ( timeout -s KILL "$STEP_TIMEOUT" \
+      docker run --rm --network none -v "$OUT:/out" "$TAG" \
+      check --mode "$_CB_MODE" --profile "$_CB_PROF" \
+      >"$OUT/check-$_CB_MODE-$_CB_PROF.log" 2>&1
+    echo "$?" >"$OUT/check-$_CB_MODE-$_CB_PROF.rc" ) &
+  SUBRUN_PIDS="${SUBRUN_PIDS:+$SUBRUN_PIDS }$!"
+}
+
+join_check_subrun() {
+  # $1 = mode, $2 = profile, $3 = want exit (informational: the caller
+  # verdicts after joining every subrun), $4 = start marker. Fail-closed
+  # join for one finished subrun: a numeric rc fresher than the phase
+  # start, a log that exists, is fresher than the phase start and
+  # carries THIS lane's marker, plus a fresh run dir with its report.
+  # Returns 0 with JOIN_SUBRUN_RC set to the lane exit, or 1 with a
+  # marker line when anything is missing, stale or mismatched (the lane
+  # exit alone cannot carry the verdict: full lanes want exit 1, so a
+  # bare default would pass a failed join as success).
+  _JS_MODE="$1"; _JS_PROF="$2"; _JS_WANT="$3"; _JS_MARK="$4"
+  _JS_LOG="$OUT/check-$_JS_MODE-$_JS_PROF.log"
+  _JS_RC="$OUT/check-$_JS_MODE-$_JS_PROF.rc"
+  JOIN_SUBRUN_RC=""
+  _JS_VAL=$(cat "$_JS_RC" 2>/dev/null) || _JS_VAL=""
+  case "$_JS_VAL" in ''|*[!0-9]*)
+    echo "subrun $_JS_MODE/$_JS_PROF: MISSING RC (fail closed)"
+    return 1;;
+  esac
+  if [ -z "$(find "$_JS_RC" -newer "$_JS_MARK" 2>/dev/null)" ]; then
+    echo "subrun $_JS_MODE/$_JS_PROF: STALE RC (fail closed)"
+    return 1
+  fi
+  if [ ! -f "$_JS_LOG" ]; then
+    echo "subrun $_JS_MODE/$_JS_PROF: MISSING LOG (fail closed)"
+    return 1
+  fi
+  if [ -z "$(find "$_JS_LOG" -newer "$_JS_MARK" 2>/dev/null)" ]; then
+    echo "subrun $_JS_MODE/$_JS_PROF: STALE LOG (fail closed)"
+    return 1
+  fi
+  if ! grep -q -F "[$_JS_MODE/$_JS_PROF]" "$_JS_LOG" 2>/dev/null; then
+    echo "subrun $_JS_MODE/$_JS_PROF: MISMATCH LOG (fail closed)"
+    return 1
+  fi
+  _JS_RUN=$(latest_run "check-$_JS_MODE-$_JS_PROF")
+  if [ -z "$_JS_RUN" ] || [ ! -f "$_JS_RUN/report.json" ]; then
+    echo "subrun $_JS_MODE/$_JS_PROF: MISSING REPORT (fail closed)"
+    return 1
+  fi
+  if [ -z "$(find "$_JS_RUN/report.json" -newer "$_JS_MARK" 2>/dev/null)" ]; then
+    echo "subrun $_JS_MODE/$_JS_PROF: STALE REPORT (fail closed)"
+    return 1
+  fi
+  JOIN_SUBRUN_RC="$_JS_VAL"
+  return 0
 }
 
 if [ "$PHASE" = all ] || [ "$PHASE" = contracts ]; then
@@ -409,7 +524,57 @@ if [ "$PHASE" = all ] || [ "$PHASE" = full ]; then
 # P-04 rsa-pkcs-cipher (2026-12-04): serving CKM_RSA_PKCS encrypt
 # briefly exposed test_encrypt_with_sign_key; the fix-round
 # key-role validation converts it, so the set stays at exact 24.
-run_check direct full 1
+# Subrun overlap: the direct and proxy lanes run concurrently as
+# independent processes with independent logs/run dirs (serial slots
+# run them back to back instead); both are joined before the exact
+# classifications below, and the receipt records both for the manifest.
+SUBRUN_MARK="$OUT/.subrun-start-full"
+touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
+decide_subrun_width
+note "check lanes direct/full + proxy/full (expect exit 1 each)"
+SUBRUN_PIDS=""
+run_check_bg direct full
+if [ "$SUBRUN_WIDTH" -lt 2 ]; then
+  for _SP_PID in $SUBRUN_PIDS; do
+    wait "$_SP_PID" 2>/dev/null
+  done
+  SUBRUN_PIDS=""
+fi
+run_check_bg proxy full
+for _SP_PID in $SUBRUN_PIDS; do
+  wait "$_SP_PID" 2>/dev/null
+done
+join_check_subrun direct full 1 "$SUBRUN_MARK"
+JS_DIRECT=$?
+RC_DIRECT=$JOIN_SUBRUN_RC
+join_check_subrun proxy full 1 "$SUBRUN_MARK"
+JS_PROXY=$?
+RC_PROXY=$JOIN_SUBRUN_RC
+if [ "$JS_DIRECT" -ne 0 ] || [ "$JS_PROXY" -ne 0 ]; then
+  fail "full subruns failed to join (direct=$JS_DIRECT proxy=$JS_PROXY)"
+fi
+if [ "$RC_DIRECT" -ne 1 ]; then
+  dump_check_tail direct full "$RC_DIRECT" 1
+fi
+if [ "$RC_PROXY" -ne 1 ]; then
+  dump_check_tail proxy full "$RC_PROXY" 1
+fi
+if [ "$RC_DIRECT" -ne 1 ] || [ "$RC_PROXY" -ne 1 ]; then
+  fail "full subruns exited direct=$RC_DIRECT proxy=$RC_PROXY, want 1/1"
+fi
+echo "check direct/full: exit $RC_DIRECT, joined"
+echo "check proxy/full: exit $RC_PROXY, joined"
+N_DIRECT=$(wc -l < "$(latest_run "check-direct-full")/findings.txt")
+N_DIRECT=${N_DIRECT##* }
+N_PROXY=$(wc -l < "$(latest_run "check-proxy-full")/findings.txt")
+N_PROXY=${N_PROXY##* }
+{
+  printf 'direct %s %s check-direct-full.log %s\n' \
+    "$RC_DIRECT" "$N_DIRECT" "$(check_cmd_for direct full)"
+  printf 'proxy %s %s check-proxy-full.log %s\n' \
+    "$RC_PROXY" "$N_PROXY" "$(check_cmd_for proxy full)"
+} >"$OUT/subrun-receipts.tsv"
+echo "full subruns receipt: $OUT/subrun-receipts.tsv"
 RUN_DIR=$(latest_run "check-direct-full")
 cat > "$OUT/exp-full-direct.txt" <<'EOF'
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]
@@ -443,7 +608,6 @@ if ! diff -u "$OUT/exp-full-direct.txt" "$RUN_DIR/findings.txt"; then
 fi
 echo "check direct/full: exact 24 findings match"
 
-run_check proxy full 1
 RUN_DIR=$(latest_run "check-proxy-full")
 cat > "$OUT/exp-full-proxy.txt" <<'EOF'
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]
@@ -528,13 +692,44 @@ if [ "$PHASE" = all ] || [ "$PHASE" = compare ]; then
 # mask a pin regression if suppressed).
 # ---------------------------------------------------------------------------
 note "compare (expect exit 1 with exact diff)"
-timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none -v "$OUT:/out" "$TAG" \
+SUBRUN_MARK="$OUT/.subrun-start-compare"
+touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
+decide_subrun_width
+SERIAL_ENV=0
+[ "$SUBRUN_WIDTH" -ge 2 ] || SERIAL_ENV=1
+timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none -v "$OUT:/out" \
+  -e HASKOKI_DEMO_SERIAL_SUBRUNS="$SERIAL_ENV" "$TAG" \
   compare > "$OUT/compare.log" 2>&1
 rc=$?
 [ "$rc" -eq 1 ] || fail "compare exited $rc, want 1"
 RUN_DIR=$(latest_run compare)
 [ -n "$RUN_DIR" ] && [ -f "$RUN_DIR/report.json" ] \
   || fail "compare report.json missing"
+# Join: both lane subdirs must carry fresh lane evidence before
+# classification (container exit 1 proves both lanes completed: any
+# lane infrastructure failure exits 2 instead).
+if [ -z "$(find "$RUN_DIR/report.json" -newer "$SUBRUN_MARK" 2>/dev/null)" ]; then
+  fail "compare report is stale (fail closed)"
+fi
+for _CL_LANE in direct proxy; do
+  for _CL_F in checker.log findings.txt results.json report.jsonl; do
+    [ -f "$RUN_DIR/$_CL_LANE/$_CL_F" ] \
+      || fail "compare lane evidence missing: $_CL_LANE/$_CL_F (fail closed)"
+  done
+done
+echo "compare lanes direct+proxy: evidence joined"
+CC_BASE=$(basename "$RUN_DIR")
+CN_DIRECT=$(wc -l < "$RUN_DIR/direct/findings.txt")
+CN_DIRECT=${CN_DIRECT##* }
+CN_PROXY=$(wc -l < "$RUN_DIR/proxy/findings.txt")
+CN_PROXY=${CN_PROXY##* }
+{
+  printf 'direct 0 %s %s/direct/checker.log %s\n' \
+    "$CN_DIRECT" "$CC_BASE" "$(compare_cmd_for "$SERIAL_ENV")"
+  printf 'proxy 0 %s %s/proxy/checker.log %s\n' \
+    "$CN_PROXY" "$CC_BASE" "$(compare_cmd_for "$SERIAL_ENV")"
+} >"$OUT/subrun-receipts.tsv"
+echo "compare subruns receipt: $OUT/subrun-receipts.tsv"
 # Single-source freeze data (codex I3): the shipped in-image wrapper
 # `examples/release/compare-classify` reads these same files, so the
 # driver and the classifier cannot drift apart.

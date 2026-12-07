@@ -151,9 +151,11 @@ haskoki-demo compare — direct-vs-proxied verdict diff (plumbing)
 Usage:
   haskoki-demo [--output json|text] compare
 
-Runs the full checker profile twice (direct, then via the loopback
-proxy shim) and diffs per-test verdict transcripts after normalizing
-test ids. This command is RAW plumbing: it diffs every collected id
+Runs the full checker profile twice, concurrently (direct and via
+the loopback proxy shim), and diffs per-test verdict transcripts
+after normalizing test ids. HASKOKI_DEMO_SERIAL_SUBRUNS=1 runs the
+two lanes back to back instead (same verdicts). This command is RAW
+plumbing: it diffs every collected id
 and labels every outcome mismatch (including present-in-one-side-only)
 an unexpected diff, even frozen ones. Findings shared by both modes
 are shown but are not diffs. Both sub-run reports are kept under the
@@ -884,15 +886,40 @@ cmd_compare() {
 
   trap daemon_stop EXIT
   trap 'daemon_stop; exit 143' INT TERM
-  say "--- sub-run: direct/full ---"
-  run_lane "$run/direct" direct full "$FULL_MARKER" "$FULL_MATCH"
-  rc1=$?
-  say "--- sub-run: proxy/full ---"
-  run_lane "$run/proxy" proxy full "$FULL_MARKER" "$FULL_MATCH"
-  rc2=$?
+  # Sub-run overlap: the direct and proxy lanes run concurrently as
+  # background jobs with independent out dirs ($run/direct, $run/proxy:
+  # own checker state, logs, findings) and a single owner per daemon
+  # (the proxy lane starts and stops its own; DAEMON_PID stays
+  # subshell-local). HASKOKI_DEMO_SERIAL_SUBRUNS=1 runs the same lanes
+  # back to back instead (same-rev baseline and loaded-host escape;
+  # the driver threads it from the serial-slots decision).
+  if [ "${HASKOKI_DEMO_SERIAL_SUBRUNS:-0}" = "1" ]; then
+    say "--- sub-run: direct/full (serial) ---"
+    run_lane "$run/direct" direct full "$FULL_MARKER" "$FULL_MATCH"
+    rc1=$?
+    say "--- sub-run: proxy/full (serial) ---"
+    run_lane "$run/proxy" proxy full "$FULL_MARKER" "$FULL_MATCH"
+    rc2=$?
+  else
+    say "--- sub-run: direct/full (background) ---"
+    run_lane "$run/direct" direct full "$FULL_MARKER" "$FULL_MATCH" >"$run/direct/lane.log" 2>&1 & d_pid=$!
+    say "--- sub-run: proxy/full (background) ---"
+    run_lane "$run/proxy" proxy full "$FULL_MARKER" "$FULL_MATCH" >"$run/proxy/lane.log" 2>&1 & p_pid=$!
+    wait "$d_pid"; rc1=$?
+    wait "$p_pid"; rc2=$?
+    # Deterministic host log: replay each lane's chatter in lane order
+    # (stdout in text mode; stderr in json mode, where stdout is pure JSON).
+    if [ "$outmode" = "json" ]; then
+      cat "$run/direct/lane.log" "$run/proxy/lane.log" >&2
+    else
+      cat "$run/direct/lane.log" "$run/proxy/lane.log"
+    fi
+  fi
   daemon_stop
-  if [ $rc1 -eq 2 ] || [ $rc2 -eq 2 ]; then
-    echo "haskoki-demo: compare sub-run infrastructure failure" >&2
+  # Any nonzero lane exit is infrastructure failure (run_lane returns
+  # only 0/2 today; a signaled background job surfaces 128+n).
+  if [ "$rc1" -ne 0 ] || [ "$rc2" -ne 0 ]; then
+    echo "haskoki-demo: compare sub-run infrastructure failure (direct=$rc1 proxy=$rc2)" >&2
     return 2
   fi
 

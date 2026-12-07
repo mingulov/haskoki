@@ -362,6 +362,16 @@ exit 0
 # and its child pid to $OUT/nested-child.pid. FAKE_DEMO_STRAY_ESCAPE=1
 # fires in every phase, otherwise only in the named phase. Hold/escape
 # knobs record the sleep pid in $OUT/stray.pid for the survivor asserts.
+# Subrun receipts (Task 2e): full/compare phases record their two lane
+# subruns in $OUT/subrun-receipts.tsv (lane rc findings log-relpath
+# command, one line per lane) ahead of the fail exit, so a failed
+# phase still carries lane evidence like a classification failure.
+# Knobs: FAKE_DEMO_NOSUBRUN_PHASE skips the receipt;
+# FAKE_DEMO_STALE_SUBRUN_PHASE backdates it one hour;
+# FAKE_DEMO_SUBRUN_NOLOG_PHASE deletes a referenced lane log;
+# FAKE_DEMO_SUBRUN_STALELOG_PHASE backdates a referenced lane log;
+# FAKE_DEMO_SUBRUN_GARBAGE_PHASE keeps one valid line plus a malformed
+# line (malformed line AND incomplete lane set).
 STUB_DEMO_IMAGE = """#!/bin/sh
 _LOG="$(dirname "${HASKOKI_DEMO_TEST_OUT:-/none}")/${1-}.log"
 _LOG_PHASE="${1-}"
@@ -416,6 +426,51 @@ fi
 if [ "${1-}" = "${FAKE_DEMO_NOOUT_PHASE:-__none__}" ]; then
   echo "stub driver test-demo-image.sh removing out dir for phase $1" >&2
   rm -rf "${HASKOKI_DEMO_TEST_OUT:-/none/nonexistent}"
+fi
+if { [ "${1-}" = "full" ] || [ "${1-}" = "compare" ]; } && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
+  if [ "${1-}" != "${FAKE_DEMO_NOSUBRUN_PHASE:-__none__}" ]; then
+    _SR_OUT="$HASKOKI_DEMO_TEST_OUT"
+    _SR_IMG="${HASKOKI_DEMO_IMAGE:-unset}"
+    if [ "${1-}" = "full" ]; then
+      echo "lane log direct/full (stub)" > "$_SR_OUT/check-direct-full.log"
+      echo "lane log proxy/full (stub)" > "$_SR_OUT/check-proxy-full.log"
+      {
+        echo "direct 1 24 check-direct-full.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' check --mode direct --profile full"
+        echo "proxy 1 24 check-proxy-full.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' check --mode proxy --profile full"
+      } > "$_SR_OUT/subrun-receipts.tsv"
+    else
+      mkdir -p "$_SR_OUT/compare-stub/direct" "$_SR_OUT/compare-stub/proxy"
+      echo "lane log direct (stub)" > "$_SR_OUT/compare-stub/direct/checker.log"
+      echo "lane log proxy (stub)" > "$_SR_OUT/compare-stub/proxy/checker.log"
+      {
+        echo "direct 0 24 compare-stub/direct/checker.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' compare"
+        echo "proxy 0 24 compare-stub/proxy/checker.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' compare"
+      } > "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_NOLOG_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh deleting subrun log for phase $1" >&2
+      if [ "${1-}" = "full" ]; then rm -f "$_SR_OUT/check-proxy-full.log";
+      else rm -f "$_SR_OUT/compare-stub/proxy/checker.log"; fi
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_STALELOG_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh backdating subrun log for phase $1" >&2
+      if [ "${1-}" = "full" ]; then
+        touch -d "@$(($(date +%s) - 3600))" "$_SR_OUT/check-proxy-full.log"
+      else
+        touch -d "@$(($(date +%s) - 3600))" "$_SR_OUT/compare-stub/proxy/checker.log"
+      fi
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_GARBAGE_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh garbling subrun receipt for phase $1" >&2
+      head -n 1 "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
+      echo "bogus receipt line without fields" >> "$_SR_OUT/subrun-receipts.tsv.tmp"
+      mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_STALE_SUBRUN_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh backdating subrun receipt for phase $1" >&2
+      touch -d "@$(($(date +%s) - 3600))" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+  fi
 fi
 if [ "${1-}" = "${FAKE_DEMO_FAIL_PHASE:-__none__}" ]; then
   echo "stub driver test-demo-image.sh injected failure for phase $1" >&2
@@ -1265,6 +1320,99 @@ class ReleaseEvidenceTests(unittest.TestCase):
         docker_log = (fix.root / "docker.log").read_text()
         self.assertNotIn("haskoki-demo", docker_log,
                          "freeze must not re-inspect the mutable tag")
+
+    # --- Task 2e: demo direct/proxy subrun manifest lines ---
+
+    def subrun_lines(self, fix):
+        import re
+        return [line for line in fix.manifest().splitlines()
+                if re.match(r"^(full|compare)-(direct|proxy) SUBRUN ", line)]
+
+    # Per-subrun manifest lines: full/compare each contribute their two
+    # lanes with rehashed log digests; the 21-step inventory is unchanged
+    # (SUBRUN lines are informational, like NESTED lines).
+    def test_demo_subruns_recorded_with_rehashed_digests(self):
+        import hashlib
+        import re
+        fix = self.make()
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = fix.manifest()
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+        lines = self.subrun_lines(fix)
+        self.assertEqual(len(lines), 4, manifest)
+        names = sorted(line.split(" SUBRUN ")[0] for line in lines)
+        self.assertEqual(names, ["compare-direct", "compare-proxy",
+                                 "full-direct", "full-proxy"])
+        ev = fix.root / "evidence" / "demo-image"
+        for line in lines:
+            name = line.split(" SUBRUN ")[0]
+            phase, lane = name.split("-", 1)
+            self.assertRegex(line, r"rc=\d+", line)
+            self.assertRegex(line, r"findings=\d+", line)
+            found = re.search(r"cmd='((?:[^']|'\\'')*)'", line)
+            self.assertIsNotNone(found, line)
+            cmd = found.group(1).replace("'\\''", "'")
+            if phase == "full":
+                self.assertIn(f"check --mode {lane} --profile full", cmd, line)
+            else:
+                self.assertTrue(cmd.rstrip().endswith(" compare"), line)
+            logged = re.search(r"log=([0-9a-f]{64})", line)
+            self.assertIsNotNone(logged, line)
+            path = re.search(r"logpath=(\S+)", line)
+            self.assertIsNotNone(path, line)
+            log = ev / phase / path.group(1)
+            self.assertTrue(log.exists(), line)
+            self.assertEqual(logged.group(1),
+                             hashlib.sha256(log.read_bytes()).hexdigest(), name)
+
+    # Fail closed: a passed phase without a subrun receipt misses the
+    # step; the sibling phase's lines are still recorded (fail-fast:false).
+    def test_demo_missing_subrun_receipt_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_NOSUBRUN_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns full: MISSING RECEIPT (fail closed)", combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["compare-direct", "compare-proxy"])
+
+    def test_demo_stale_subrun_receipt_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_STALE_SUBRUN_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: STALE RECEIPT (fail closed)", combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["full-direct", "full-proxy"])
+
+    # Fail closed: a receipt naming a vanished or stale lane log, or a
+    # malformed receipt (bad line and incomplete lane set), misses too.
+    def test_demo_subrun_missing_log_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_NOLOG_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns full: MISSING LOG (fail closed)", combined)
+
+    def test_demo_subrun_stale_log_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_STALELOG_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: STALE LOG (fail closed)", combined)
+
+    def test_demo_subrun_garbled_receipt_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_GARBAGE_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns full: BAD RECEIPT (fail closed)", combined)
 
     def read_pidfile(self, pidfile, timeout_secs=5.0):
         # Pidfiles are opened before their content lands (the child
