@@ -2386,6 +2386,40 @@ class ReleaseEvidenceTests(unittest.TestCase):
             self.assertEqual(replay.returncode, 0,
                              f"recorded {name} command must replay rc=0:\n{cmd}")
 
+    # Escape-expanding echo must not corrupt the logged pre-build
+    # command: under xpg_echo semantics (bash -O xpg_echo) an `echo`
+    # logger interprets the literal backslash in a path like
+    # "ev dir\cache" (`\c` truncates the line), leaving an unterminated
+    # quote that fails `sh -n` and breaks verbatim replay. No rc
+    # assertion: the run itself still fails closed later at the
+    # private-tree snapshot digest check (sha256sum backslash-escapes
+    # the copy path, a pre-existing out-of-scope quirk); the pre-build
+    # line is logged before that and must stay intact regardless.
+    def test_recorded_prebuild_command_replays_with_backslash_under_xpg_echo(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        ev = fix.root / "ev dir\\cache"
+        fix.env["HASKOKI_EVIDENCE_DIR"] = str(ev)
+        fix.env["BASHOPTS"] = "xpg_echo"
+        fix.run_runner()
+        log = (ev / "driver-wave.log").read_text()
+        line = next(ln for ln in log.splitlines()
+                    if ln.startswith("pre-build: "))
+        cmd = line[len("pre-build: "):]
+        self.assertTrue(cmd.startswith("rm -f "), cmd)
+        self.assertIn("ev dir\\cache", cmd)
+        self.assertIn("docker run", cmd)
+        syntax = subprocess.run(["sh", "-n"], input=cmd,
+                                cwd=fix.root, env=fix.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(syntax.returncode, 0,
+                         f"recorded pre-build command must parse:\n{cmd}\n"
+                         f"{syntax.stderr}")
+        replay = subprocess.run(["sh", "-c", cmd], cwd=fix.root,
+                                env=fix.env, capture_output=True, text=True,
+                                timeout=120)
+        self.assertEqual(replay.returncode, 0,
+                         f"recorded pre-build command must replay rc=0:\n{cmd}")
+
     # Wave containers never outlive the join: the guard kills the host
     # docker client, but --rm removal happens at container exit, so the
     # join verifies every wave container exited (recorded cid),

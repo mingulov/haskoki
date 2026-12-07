@@ -868,8 +868,11 @@ wave_sweep_containers() {
 
 wave_log() {
   # $1.. = line. Appends to WAVE_LOG and echoes to stdout.
-  echo "$*"
-  echo "$*" >>"$WAVE_LOG"
+  # printf, never echo: an escape-expanding echo (bash -O xpg_echo)
+  # would interpret literal backslashes in recorded commands (`\c`
+  # truncates the line), corrupting verbatim replay.
+  printf '%s\n' "$*"
+  printf '%s\n' "$*" >>"$WAVE_LOG"
 }
 
 wave_unit_key() {
