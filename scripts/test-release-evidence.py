@@ -36,20 +36,57 @@ FRESH_MARKER = "fresh-bundle-v1"
 STALE_BYTES = b"stale-archive-bytes"
 
 FAKE_DOCKER = """#!/bin/sh
-# Fake docker: log every invocation, emulate inspect/run locally.
+# Fake docker: log every invocation, emulate inspect/run/ps/rm locally.
 # Never contacts a real daemon (no docker reference below by design).
 echo "docker $*" >> "$FAKE_DOCKER_LOG"
+_DSTATE="$FIXTURE_ROOT/docker-state"
 sub="$1"; shift
 case "$sub" in
   inspect)
+    # Image identity (.Id) vs container state (.State.Running/.Name),
+    # distinguished by the --format string.
+    _fmt=""; _tgt=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --format|-f) _fmt="${2:-}"; shift 2;;
+        *) _tgt="$1"; shift;;
+      esac
+    done
+    case "$_fmt" in
+      *State.Running*)
+        if [ -f "$_DSTATE/$_tgt" ]; then
+          echo "true"; exit 0
+        fi
+        echo "fake docker: No such container: $_tgt" >&2; exit 1;;
+      *.Name*)
+        if [ -f "$_DSTATE/$_tgt" ]; then
+          echo "/$(cat "$_DSTATE/$_tgt")"; exit 0
+        fi
+        echo "fake docker: No such container: $_tgt" >&2; exit 1;;
+    esac
     if [ "${FAKE_INSPECT_RC:-0}" -ne 0 ]; then
       echo "fake docker: injected inspect failure" >&2
       exit 1
     fi
+    # FAKE_INSPECT_IDS: space-separated per-call image ids, simulating a
+    # retag between calls (call N sees id N, later calls the last id).
+    _ID="__FAKE_IMAGE_ID__"
+    if [ -n "${FAKE_INSPECT_IDS:-}" ]; then
+      mkdir -p "$_DSTATE"
+      _N=$(cat "$_DSTATE/inspect-n" 2>/dev/null) || _N=""
+      case "$_N" in ''|*[!0-9]*) _N=1;; esac
+      _I=1
+      for _CAND in $FAKE_INSPECT_IDS; do
+        _ID="$_CAND"
+        [ "$_I" -ge "$_N" ] && break
+        _I=$((_I + 1))
+      done
+      echo $((_N + 1)) > "$_DSTATE/inspect-n"
+    fi
     case "${FAKE_INSPECT_MODE:-valid}" in
-      trailing-blank) printf '%s\\n\\n' "__FAKE_IMAGE_ID__"; exit 0;;
-      nul) printf '%s\\0\\n' "__FAKE_IMAGE_ID__"; exit 0;;
-      *) echo "__FAKE_IMAGE_ID__"; exit 0;;
+      trailing-blank) printf '%s\\n\\n' "$_ID"; exit 0;;
+      nul) printf '%s\\0\\n' "$_ID"; exit 0;;
+      *) echo "$_ID"; exit 0;;
     esac
     ;;
   build)
@@ -70,25 +107,93 @@ case "$sub" in
     exit 0
     ;;
   run)
-    script=""
+    script=""; _cidfile=""; _cname=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --env) shift; case "${1:-}" in *=*) export "$1";; esac; shift;;
+        --cidfile) _cidfile="${2:-}"; shift 2;;
+        --name) _cname="${2:-}"; shift 2;;
+        -v|--volume)
+          _VOL="${2:-}"; shift 2
+          _VH="${_VOL%%:*}"
+          [ -e "$_VH" ] || { echo "fake docker: missing mount host path: $_VH" >&2; exit 99; };;
         scripts/*) script="$1"; shift; break;;
         *) shift;;
       esac
     done
+    # Container lifecycle: --cidfile records a fake id and a state file
+    # (the name, for ps filtering); _finish_run emulates --rm by
+    # deleting the state at exit unless the unit is an injected
+    # survivor (FAKE_SURVIVOR_UNITS, space-separated unit keys).
+    _CID=""
+    if [ -n "$_cidfile" ]; then
+      mkdir -p "$_DSTATE"
+      if [ -n "$script" ]; then
+        _CID="fakecid-$(basename "$script")"
+        [ "${1:-}" = "--negative" ] && _CID="$_CID-negative"
+      else
+        _CID="fakecid-prebuild"
+      fi
+      printf '%s' "$_CID" > "$_cidfile"
+      printf '%s' "${_cname:-unnamed}" > "$_DSTATE/$_CID"
+    fi
+    _finish_run() {
+      _FR_RC="$1"
+      if [ -n "$_CID" ]; then
+        case " ${FAKE_SURVIVOR_UNITS:-} " in
+          *" $2 "*) ;;
+          *) rm -f "$_DSTATE/$_CID";;
+        esac
+      fi
+      exit "$_FR_RC"
+    }
     if [ -z "$script" ]; then
       echo "fake docker: non-scripts run emulated (rc=${FAKE_PREBUILD_RC:-0})" >&2
-      exit ${FAKE_PREBUILD_RC:-0}
+      _finish_run "${FAKE_PREBUILD_RC:-0}" prebuild
     fi
     base=$(basename "$script")
+    _UKEY="$base"
+    [ "${1:-}" = "--negative" ] && _UKEY="$base --negative"
     case " ${FAKE_FAIL_DRIVERS:-} " in
-      *" $base "*) echo "fake docker: injected failure for $base" >&2; exit 3;;
+      *" $base "*) echo "fake docker: injected failure for $base" >&2; _finish_run 3 "$_UKEY";;
     esac
-    [ -f "$FIXTURE_ROOT/$script" ] || { echo "fake docker: missing $script" >&2; exit 99; }
+    [ -f "$FIXTURE_ROOT/$script" ] || { echo "fake docker: missing $script" >&2; _finish_run 99 "$_UKEY"; }
     ( cd "$FIXTURE_ROOT" && sh "$script" "$@" )
-    exit $?
+    _RUN_RC=$?
+    _finish_run "$_RUN_RC" "$_UKEY"
+    ;;
+  ps)
+    if [ "${FAKE_PS_FAIL:-0}" = "1" ]; then
+      echo "fake docker: injected ps failure" >&2; exit 1
+    fi
+    _PREF=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --filter) case "${2:-}" in name=*) _PREF="${2#name=}";; esac; shift 2;;
+        *) shift;;
+      esac
+    done
+    [ -d "$_DSTATE" ] || exit 0
+    for _SF in "$_DSTATE"/fakecid-*; do
+      [ -f "$_SF" ] || continue
+      case "$(cat "$_SF")" in *"$_PREF"*) echo "${_SF##*/}";; esac
+    done
+    exit 0
+    ;;
+  rm)
+    if [ "${FAKE_RM_FAIL:-0}" = "1" ]; then
+      echo "fake docker: injected rm failure" >&2; exit 1
+    fi
+    _RRC=0
+    for _RARG in "$@"; do
+      case "$_RARG" in -*) continue;; esac
+      if [ -f "$_DSTATE/$_RARG" ]; then
+        rm -f "$_DSTATE/$_RARG"; echo "$_RARG"
+      else
+        echo "fake docker: No such container: $_RARG" >&2; _RRC=1
+      fi
+    done
+    exit $_RRC
     ;;
   *)
     echo "fake docker: unsupported subcommand: $sub" >&2
@@ -177,6 +282,8 @@ _LOG="$_EVD/$(basename "$0").log"
 # unit log mid-run (missing log); FAKE_DRIVER_STALE_DRIVER backdates it
 # one hour (ordinary prior-run evidence); FAKE_DRIVER_MISMATCH_DRIVER
 # logs under a DIFFERENT unit's marker (cross-unit evidence swap);
+# FAKE_DRIVER_TAMPER_PATH appends a comment marker to one
+# fixture-root-relative path mid-wave (input-tamper fixture);
 # FAKE_DRIVER_STRAY_HOLD spawns a sleep grandchild holding the unit log
 # open past stub exit (the guard must reap it; pid in markers/stray-*).
 if [ -n "${FAKE_DRIVER_STRAY_HOLD:-}" ]; then
@@ -196,6 +303,11 @@ fi
 if [ "$_UNIT" = "${FAKE_DRIVER_STALE_DRIVER:-__none__}" ]; then
   echo "stub driver backdating log" >&2
   touch -d "@$(($(date +%s) - 3600))" "$_LOG"
+fi
+# FAKE_DRIVER_TAMPER_PATH (fixture-root-relative) appends a comment
+# marker mid-wave: harmless to executed scripts, fatal to digests.
+if [ -n "${FAKE_DRIVER_TAMPER_PATH:-}" ]; then
+  echo "# wave-input tamper marker by $_UNIT" >> "$FIXTURE_ROOT/$FAKE_DRIVER_TAMPER_PATH" 2>/dev/null || true
 fi
 if [ "$_UNIT" = "${FAKE_DRIVER_FAIL_DRIVER:-__none__}" ]; then
   echo "stub driver injected failure" >&2
@@ -1772,6 +1884,24 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("seen-port: 18001", parity)
         self.assertIn("test-proxy-parity.sh=18001", self.wave_receipt(fix))
 
+    def test_proxy_port_leading_zero_base_is_decimal(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "017512"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        parity = (fix.root / "evidence" / "test-proxy-parity.sh.log").read_text()
+        self.assertIn("seen-port: 17512", parity)
+        self.assertIn("test-proxy-parity.sh=17512", self.wave_receipt(fix))
+
+    def test_proxy_port_leading_zero_with_eight_is_decimal(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_PROXY_PORT": "08000"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        parity = (fix.root / "evidence" / "test-proxy-parity.sh.log").read_text()
+        self.assertIn("seen-port: 8000", parity)
+        self.assertIn("test-proxy-parity.sh=8000", self.wave_receipt(fix))
+
     def test_proxy_port_invalid_fails_closed(self):
         fix = self.make(inventory=self.tiered_inventory(),
                         env={"HASKOKI_PROXY_PORT": "garbage"})
@@ -1816,6 +1946,25 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("test-client.sh: MISMATCH LOG (fail closed)",
                       self.wave_receipt(fix))
 
+    # Record-time evidence validation: a log that disappears (or turns
+    # unreadable) between the join and the manifest record fails the
+    # manifest closed — no PASS with an empty digest, ever.
+    def test_record_time_missing_log_fails_manifest_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_FAKE_DELETE_JOINED_LOG": "test-client.sh.log"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing/unreadable", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "MANIFEST.txt").exists())
+
+    def test_record_time_unreadable_log_fails_manifest_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_FAKE_UNREADABLE_JOINED_LOG": "test-client.sh.log"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing/unreadable", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "MANIFEST.txt").exists())
+
     # Join semantics: a failing unit misses its step but every unit
     # still runs and every step is still recorded in inventory order.
     def test_wave_failure_misses_step_but_all_recorded(self):
@@ -1836,8 +1985,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
 
     # Private build trees: ossl4 and usdt-live run against shadowed
     # snapshots of the built tree (verified against the pre-verify
-    # digest), and the snapshots are removed after the join.
-    def test_private_trees_snapshot_shadow_and_removed(self):
+    # digests), and the snapshots are RETAINED as replayable evidence
+    # (the recorded manifest commands bind them; pruned with the
+    # evidence dir by the operator, never auto-deleted).
+    def test_private_trees_snapshot_shadow_and_retained(self):
         import hashlib
         fix = self.make(inventory=self.tiered_inventory())
         proc = fix.run_runner()
@@ -1854,15 +2005,19 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 str(fix.root / "evidence" / "driver-trees")), host)
         receipt = self.wave_receipt(fix)
         want = hashlib.sha256(b"fake-module-bytes").hexdigest()
+        want_cli = hashlib.sha256(b"fake-client").hexdigest()
+        want_probe = hashlib.sha256(b"fake-probe").hexdigest()
         self.assertIn(f"module-sha256={want}", receipt)
+        self.assertIn(f"client-sha256={want_cli}", receipt)
+        self.assertIn(f"probe-sha256={want_probe}", receipt)
         self.assertIn("snapshot test-ossl4-bounds.sh", receipt)
         self.assertIn("snapshot test-usdt-live.sh", receipt)
-        self.assertIn("removed test-ossl4-bounds.sh tree", receipt)
-        self.assertIn("removed test-usdt-live.sh tree", receipt)
-        self.assertFalse((fix.root / "evidence" / "driver-trees"
-                          / "test-ossl4-bounds.sh").exists())
-        self.assertFalse((fix.root / "evidence" / "driver-trees"
-                          / "test-usdt-live.sh").exists())
+        self.assertIn("retained test-ossl4-bounds.sh tree", receipt)
+        self.assertIn("retained test-usdt-live.sh tree", receipt)
+        self.assertTrue((fix.root / "evidence" / "driver-trees"
+                         / "test-ossl4-bounds.sh" / "dist-newstyle").is_dir())
+        self.assertTrue((fix.root / "evidence" / "driver-trees"
+                         / "test-usdt-live.sh" / "dist-newstyle").is_dir())
 
     # Skip-build: wave units run with the coordinator env (their own
     # `cabal build all` is already done + verified); the serial tail
@@ -1887,9 +2042,91 @@ class ReleaseEvidenceTests(unittest.TestCase):
                           if line.startswith("test-usdt-bench.sh "))
         self.assertNotIn("HASKOKI_DRIVER_SKIP_BUILD", bench_line)
 
+    # Frozen image: wave units launch by the frozen image id, never
+    # the mutable tag — a retag between the freeze and a launch cannot
+    # redirect the wave (same class as the Task 2b iidfile fix).
+    def test_wave_launches_use_frozen_image_id_not_tag(self):
+        retag_id = "sha256:" + "cd34" * 16
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_INSPECT_IDS": f"{FAKE_IMAGE_ID} {retag_id}"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        docker_log = (fix.root / "docker.log").read_text()
+        run_lines = [ln for ln in docker_log.splitlines() if "docker run" in ln]
+        self.assertTrue(run_lines)
+        for ln in run_lines:
+            if "scripts/make-release.sh" in ln:
+                continue  # serial post-wave step outside the frozen wave
+            self.assertNotIn(FAKE_IMAGE, ln, ln)
+            self.assertIn(FAKE_IMAGE_ID, ln, ln)
+        self.assertNotIn(retag_id, docker_log)
+        self.assertIn(f"image id: {FAKE_IMAGE_ID}", fix.manifest())
+
     # Frozen inputs: the coordinator builds once and verifies the
     # artifacts before any unit launches; an unbuilt tree fails closed
     # with no unit launched.
+    def test_wave_preverify_records_all_artifact_digests(self):
+        import hashlib
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = self.wave_receipt(fix)
+        self.assertIn("module-sha256="
+                      + hashlib.sha256(b"fake-module-bytes").hexdigest(), receipt)
+        self.assertIn("client-sha256="
+                      + hashlib.sha256(b"fake-client").hexdigest(), receipt)
+        self.assertIn("probe-sha256="
+                      + hashlib.sha256(b"fake-probe").hexdigest(), receipt)
+
+    def test_wave_snapshot_client_digest_mismatch_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_FAKE_CORRUPT_SNAPSHOT": "client"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("digest mismatch", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-loader.sh.log").exists())
+
+    def test_wave_snapshot_probe_digest_mismatch_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"HASKOKI_FAKE_CORRUPT_SNAPSHOT": "probe"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("digest mismatch", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-loader.sh.log").exists())
+
+    # Mid-wave tamper: shared-tree units only read the tree, so any
+    # drift in a frozen input (artifact, unit script, proxy daemon)
+    # fails closed before the bench.
+    def test_wave_midwave_artifact_tamper_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        cli = next(p for p in (fix.root / "dist-newstyle").rglob("haskoki-client")
+                   if p.is_file())
+        fix.env["FAKE_DRIVER_TAMPER_PATH"] = str(cli.relative_to(fix.root))
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("inputs changed mid-wave", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-usdt-bench.sh.log").exists())
+
+    def test_wave_midwave_script_tamper_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_DRIVER_TAMPER_PATH": "scripts/test-usdt-bench.sh"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("inputs changed mid-wave", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-usdt-bench.sh.log").exists())
+
+    def test_wave_midwave_proxy_tamper_fails_closed(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proxydir = fix.root / "proxy"
+        proxydir.mkdir()
+        (proxydir / "pkcs11-proxy-ng").write_bytes(b"fake-daemon")
+        fix.env["HASKOKI_PROXY_DIR"] = str(proxydir)
+        fix.env["FAKE_DRIVER_TAMPER_PATH"] = "proxy/pkcs11-proxy-ng"
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("inputs changed mid-wave", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-usdt-bench.sh.log").exists())
+
     def test_preverify_fails_closed_without_tree(self):
         fix = self.make(inventory=self.tiered_inventory(), plant_tree=False)
         proc = fix.run_runner()
@@ -2002,6 +2239,100 @@ class ReleaseEvidenceTests(unittest.TestCase):
                                 timeout=120)
         self.assertEqual(replay.returncode, 3,
                          f"recorded client command must replay the failure:\n{client_cmd}")
+
+    # The recorded private-tree commands replay verbatim: the bound
+    # snapshots are retained as evidence, so re-running the manifest
+    # cmd= reproduces the unit outcome.
+    def test_recorded_private_tree_commands_replay(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        for name in ("test-ossl4-bounds.sh", "test-usdt-live.sh"):
+            cmd = self.driver_replay_cmd(fix, name)
+            self.assertIn(":/work/dist-newstyle", cmd)
+            replay = subprocess.run(["sh", "-c", cmd], cwd=fix.root,
+                                    env=fix.env, capture_output=True, text=True,
+                                    timeout=120)
+            self.assertEqual(replay.returncode, 0,
+                             f"recorded {name} command must replay rc=0:\n{cmd}")
+
+    # Recorded mount args keep exact quoting: paths with spaces replay
+    # verbatim (evidence dir and proxy dir both spaced here).
+    def test_recorded_commands_replay_with_spaces_in_paths(self):
+        import re
+        fix = self.make(inventory=self.tiered_inventory())
+        ev = fix.root / "ev dir"
+        proxydir = fix.root / "proxy dir"
+        proxydir.mkdir()
+        (proxydir / "pkcs11-proxy-ng").write_bytes(b"fake-daemon")
+        fix.env["HASKOKI_EVIDENCE_DIR"] = str(ev)
+        fix.env["HASKOKI_PROXY_DIR"] = str(proxydir)
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        for name in ("test-loader.sh", "test-ossl4-bounds.sh",
+                     "test-usdt-live.sh", "test-proxy-parity.sh"):
+            line = next(ln for ln in manifest.splitlines()
+                        if ln.startswith(name + " "))
+            found = re.search(r"cmd='((?:[^']|'\\'')*)'", line)
+            self.assertIsNotNone(found, line)
+            cmd = found.group(1).replace("'\\''", "'")
+            replay = subprocess.run(["sh", "-c", cmd], cwd=fix.root,
+                                    env=fix.env, capture_output=True, text=True,
+                                    timeout=120)
+            self.assertEqual(replay.returncode, 0,
+                             f"recorded {name} command must replay rc=0:\n{cmd}")
+
+    # Wave containers never outlive the join: the guard kills the host
+    # docker client, but --rm removal happens at container exit, so the
+    # join verifies every wave container exited (recorded cid),
+    # force-removes survivors, and fails the owning unit closed. The
+    # serial tail (bench) starts only with zero wave containers left.
+    def test_wave_survivor_container_forced_miss_and_removed(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_SURVIVOR_UNITS": "test-client.sh"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        manifest = fix.manifest()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-client.sh "))
+        self.assertIn("MISS", line)
+        self.assertIn("test-client.sh: SURVIVOR", self.wave_receipt(fix))
+        docker_log = (fix.root / "docker.log").read_text()
+        self.assertIn("rm -f fakecid-test-client.sh", docker_log)
+        # Zero verified after removal: the serial tail still runs.
+        self.assertTrue((fix.root / "evidence" / "test-usdt-bench.sh.log").exists())
+        self.assertIn("pass: 20 miss: 1 blocked: 0", manifest)
+
+    # An unverifiable sweep fails closed too: when the container
+    # listing itself errors (daemon stall/timeout), "zero remaining"
+    # is unproven and the bench must not start.
+    def test_wave_unlistable_containers_abort_before_bench(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_PS_FAIL": "1"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("cannot list wave containers", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-usdt-bench.sh.log").exists())
+
+    def test_wave_unremovable_survivor_aborts_before_bench(self):
+        fix = self.make(inventory=self.tiered_inventory(),
+                        env={"FAKE_SURVIVOR_UNITS": "test-client.sh",
+                             "FAKE_RM_FAIL": "1"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("survive force-removal", proc.stdout + proc.stderr)
+        self.assertFalse((fix.root / "evidence" / "test-usdt-bench.sh.log").exists())
+
+    def test_wave_join_verifies_container_exit_on_happy_path(self):
+        fix = self.make(inventory=self.tiered_inventory())
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        docker_log = (fix.root / "docker.log").read_text()
+        self.assertIn("--cidfile", docker_log)
+        self.assertIn("--name haskoki-wave-", docker_log)
+        self.assertIn("docker ps", docker_log)
+        self.assertNotIn("SURVIVOR", self.wave_receipt(fix))
 
     # The kill guard reaps a log-holding grandchild: the step passes
     # with no survivors.

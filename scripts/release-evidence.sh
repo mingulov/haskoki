@@ -22,9 +22,12 @@
 #     each port user gets a unique recorded HASKOKI_PROXY_PORT), then
 #     the width-1 serial tail (tier C: the quiet bench). Every wave
 #     unit runs in its own session under its own kill guard with a
-#     fresh log + rc + cmd files; the join waits for all, requires
-#     fresh joined evidence per unit, and records one manifest line
-#     per driver in inventory order with rehashed digests;
+#     fresh log + rc + cmd + cid files and a unique container name per
+#     run; the join waits for all, requires fresh joined evidence per
+#     unit, verifies every container exited (survivors are force-
+#     removed and fail the unit; the bench starts only with zero wave
+#     containers left), and records one manifest line per driver in
+#     inventory order with rehashed digests;
 #   * the ABI sensitivity leg (`test-c-abi.sh --negative`) runs
 #     INSIDE the container as the last wave-P unit and is recorded as
 #     its own manifest line in its serial position (a leg, not a 16th
@@ -195,10 +198,16 @@ eval "$INV_OUT"
 mkdir -p "$EVIDENCE_DIR" || fail "cannot create $EVIDENCE_DIR"
 
 # Image identity for the manifest. Fail closed when the daemon cannot
-# answer: unidentified images must not produce a passing manifest.
+# answer: unidentified images must not produce a passing manifest. The
+# id must be exactly sha256:<64 hex>: the wave launches by this frozen
+# id, never the mutable tag, so a malformed id fails here too.
 IMAGE_ID=$(timeout -s KILL 60 docker inspect "$IMAGE" --format '{{.Id}}' 2>/dev/null) \
   || fail "cannot verify toolchain image identity: $IMAGE"
 [ -n "$IMAGE_ID" ] || fail "cannot verify toolchain image identity: $IMAGE"
+_IMAGE_HEX=${IMAGE_ID#sha256:}
+case "$IMAGE_ID" in sha256:*) ;; *) fail "toolchain image id has bad shape: $IMAGE" ;; esac
+case "$_IMAGE_HEX" in ''|*[!0-9a-f]*) fail "toolchain image id has bad shape: $IMAGE" ;; esac
+[ "${#_IMAGE_HEX}" -eq 64 ] || fail "toolchain image id has bad shape: $IMAGE"
 
 echo "evidence dir: $EVIDENCE_DIR"
 echo "image: $IMAGE ($IMAGE_ID)"
@@ -214,7 +223,21 @@ sq() {
 
 record() {
   # $1 = name, $2 = rc, $3 = log path, $4 = command, $5 = extra fields (optional)
-  SUM=$(sha256sum "$3" 2>/dev/null | awk '{print $1}')
+  # The digest is rehashed at record time. A PASS needs its evidence:
+  # a log that vanished (or turned unreadable) between the join and
+  # the record fails the manifest closed — no PASS with an empty
+  # digest, ever. A MISS records the best-effort digest (possibly
+  # empty when the unit left no log): the miss verdict is itself the
+  # fail-closed outcome and the manifest still fails overall.
+  if [ "$2" -eq 0 ]; then
+    if [ ! -f "$3" ] || [ ! -r "$3" ]; then
+      fail "evidence missing/unreadable at record time: $1 ($3)"
+    fi
+    SUM=$(sha256sum "$3" 2>/dev/null | awk '{print $1}')
+    [ -n "$SUM" ] || fail "evidence digest empty at record time: $1 ($3)"
+  else
+    SUM=$(sha256sum "$3" 2>/dev/null | awk '{print $1}')
+  fi
   CMD_ESC=$(sq "$4")
   EXTRA_FIELDS=""
   [ $# -ge 5 ] && EXTRA_FIELDS=" $5"
@@ -690,9 +713,12 @@ run_demo_image_phases() {
 # (run_demo_guarded/demo_kill_session/demo_session_members/
 # demo_pid_sid/demo_log_held_open) plus the INVENTORY-PARSE region
 # verbatim to run the container-driver waves standalone against an
-# evidence dir. Prerequisites the caller provides: IMAGE,
-# DRIVER_TIMEOUT, EVIDENCE_DIR, INVENTORY, the tier lists
-# (TIER_A/TIER_B/TIER_C) + PORT_USERS (both from the validated
+# evidence dir. Prerequisites the caller provides, from the package
+# root (relative paths below resolve there): WAVE_IMAGE (the frozen
+# toolchain image id from the caller's own inspect, validated
+# sha256:<64 hex> — the block re-validates and never launches a
+# mutable tag), DRIVER_TIMEOUT, EVIDENCE_DIR, INVENTORY, the tier
+# lists (TIER_A/TIER_B/TIER_C) + PORT_USERS (both from the validated
 # inventory), HASKOKI_PROXY_DIR/HASKOKI_PROXY_PORT passthrough, and
 # fail(). Keep free of record() calls: per-unit results come back in
 # joined rc + cmd files under the wave dir, and the caller records
@@ -701,13 +727,18 @@ run_demo_image_phases() {
 # Schedule: wave P (tiers A+B plus the c-abi sensitivity leg) at the
 # helper width, then the width-1 serial tail (tier C). Wave P runs on
 # frozen inputs: the coordinator builds once (the run-gates plan
-# flags, a no-op in the gate) and verifies the artifacts (exactly one
-# shared module, client CLI, lifecycle probe, digests recorded), wave
-# units skip their entry build (HASKOKI_DRIVER_SKIP_BUILD=1) and only
-# read the tree, mid-wave writers are isolated (private-tree units
-# build in a digest-verified snapshot shadowed at
-# /work/dist-newstyle), and each port user gets a unique recorded
-# HASKOKI_PROXY_PORT (base+i in inventory order). The serial tail runs
+# flags, a no-op in the gate) by the frozen image id and verifies the
+# artifacts (exactly one shared module, client CLI, lifecycle probe,
+# content digests recorded), freezes digests for every wave input
+# (artifacts + unit scripts + inventory + proxy daemon), wave units
+# launch by the frozen id, skip their entry build
+# (HASKOKI_DRIVER_SKIP_BUILD=1) and only read the tree, mid-wave
+# writers are isolated (private-tree units build in a digest-verified
+# snapshot shadowed at /work/dist-newstyle), and each port user gets a
+# unique recorded HASKOKI_PROXY_PORT (base+i in inventory order). The
+# join re-verifies every frozen byte plus every container exit
+# (survivors are force-removed and fail the unit; a name-filter sweep
+# backstops the per-unit cid checks) before the serial tail, which runs
 # the legacy shape (normal builds, no skip env) under the same
 # worker+join machinery at width 1, so the quiet bench keeps quiet.
 # Concurrency affects wall time only, never verdicts.
@@ -715,6 +746,125 @@ run_demo_image_phases() {
 # Units that rebuild mid-run (validated wave members; anything else
 # here fails the manifest before launch).
 WAVE_PRIVATE_TREES="test-ossl4-bounds.sh test-usdt-live.sh"
+
+wave_sq() {
+  # Single-quote-escape for the recorded command string (same shape as
+  # the manifest sq()).
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+
+wave_to_decimal() {
+  # Strip leading zeros so shell arithmetic never reads an accepted
+  # value as octal (same to_decimal pattern as scripts/cabal-jobs.sh).
+  _TD_RET="${1#"${1%%[!0]*}"}"
+  [ -n "$_TD_RET" ] || _TD_RET=0
+  printf '%s' "$_TD_RET"
+}
+
+wave_valid_image_id() {
+  # $1 = candidate wave image. Prints it when it is exactly a frozen
+  # sha256:<64 hex> id, else nothing (always returns 0: emptiness is
+  # the verdict — a mutable tag never launches a wave unit).
+  case "$1" in
+    sha256:*) _VII_HEX=${1#sha256:} ;;
+    *) return 0 ;;
+  esac
+  case "$_VII_HEX" in ''|*[!0-9a-f]*) return 0 ;; esac
+  [ "${#_VII_HEX}" -eq 64 ] || return 0
+  printf '%s' "$1"
+}
+
+wave_inspect_running() {
+  # $1 = container id. Prints the container state ("true"/"false"), or
+  # nothing when the container is gone or the daemon does not answer
+  # (always returns 0: emptiness means gone).
+  _WIR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) || _WIR_OUT=""
+  printf '%s' "$_WIR_OUT"
+}
+
+wave_remove_container() {
+  # $1 = container id. Best-effort force removal into the wave receipt
+  # (always returns 0; the caller re-verifies).
+  timeout -s KILL 60 docker rm -f "$1" >>"$WAVE_LOG" 2>&1 || true
+}
+
+wave_reap_cid() {
+  # $1 = container id, $2 = log label ("unit X" / "pre-build"). Reaps
+  # one recorded container: gone already -> 0 silent; exited-but-
+  # present (--rm lag) -> quiet rm, 0; still running -> SURVIVOR line,
+  # rm -f, re-verify: 1 when removed (caller fails the owner closed),
+  # 2 when it survives removal (caller aborts: residue persists).
+  _WR_CID="$1"; _WR_WHAT="$2"
+  _WR_STATE=$(wave_inspect_running "$_WR_CID")
+  if [ -z "$_WR_STATE" ]; then
+    return 0
+  fi
+  if [ "$_WR_STATE" != "true" ]; then
+    wave_remove_container "$_WR_CID"
+    return 0
+  fi
+  echo "$_WR_WHAT: SURVIVOR container $_WR_CID (fail closed)" >>"$WAVE_LOG"
+  wave_remove_container "$_WR_CID"
+  _WR_STATE=$(wave_inspect_running "$_WR_CID")
+  if [ "$_WR_STATE" = "true" ]; then
+    return 2
+  fi
+  return 1
+}
+
+wave_sweep_containers() {
+  # Name-filter backstop over every container of this run (the unique
+  # WAVE_RUN_ID all wave units carry in --name): force MISS on the
+  # owning units, remove the survivors, verify zero remain. Returns 0
+  # with zero VERIFIED remaining; 1 with WAVE_ERROR set when residue
+  # persists, maps to no unit, or the listing itself errors (a daemon
+  # stall/timeout proves nothing: the caller aborts, since the bench
+  # never starts over unverified wave residue).
+  _SW_LEFT=$(timeout -s KILL 60 docker ps -aq --filter "name=haskoki-wave-$WAVE_RUN_ID" 2>/dev/null)
+  _SW_RC=$?
+  if [ "$_SW_RC" -ne 0 ]; then
+    WAVE_ERROR="cannot list wave containers (fail closed)"
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  if [ -z "$_SW_LEFT" ]; then
+    return 0
+  fi
+  _SW_UNMAPPED=""
+  for _SW_CID in $_SW_LEFT; do
+    _SW_NAME=$(timeout -s KILL 60 docker inspect -f '{{.Name}}' "$_SW_CID" 2>/dev/null) || _SW_NAME=""
+    _SW_NAME=${_SW_NAME#/}
+    case "$_SW_NAME" in
+      "haskoki-wave-$WAVE_RUN_ID-"*)
+        _SW_KEY=${_SW_NAME#"haskoki-wave-$WAVE_RUN_ID-"}
+        wave_log "unit key $_SW_KEY: SURVIVOR container $_SW_CID ($_SW_NAME) force-removed (fail closed)"
+        echo 1 >"$WAVE_RC/$_SW_KEY.joined"
+        ;;
+      *)
+        _SW_UNMAPPED="${_SW_UNMAPPED:+$_SW_UNMAPPED }$_SW_CID"
+        ;;
+    esac
+    wave_remove_container "$_SW_CID"
+  done
+  _SW_LEFT=$(timeout -s KILL 60 docker ps -aq --filter "name=haskoki-wave-$WAVE_RUN_ID" 2>/dev/null)
+  _SW_RC=$?
+  if [ "$_SW_RC" -ne 0 ]; then
+    WAVE_ERROR="cannot list wave containers (fail closed)"
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  if [ -n "$_SW_LEFT" ]; then
+    WAVE_ERROR="wave containers survive force-removal: [$_SW_LEFT]"
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  if [ -n "$_SW_UNMAPPED" ]; then
+    WAVE_ERROR="unmapped survivor container(s): [$_SW_UNMAPPED]"
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  return 0
+}
 
 wave_log() {
   # $1.. = line. Appends to WAVE_LOG and echoes to stdout.
@@ -767,6 +917,7 @@ assign_wave_ports() {
     WAVE_ERROR="proxy port base is not a positive integer: [$_AW_BASE]"
     return 1 ;;
   esac
+  _AW_BASE=$(wave_to_decimal "$_AW_BASE")
   if [ "$_AW_BASE" -lt 1 ] || [ "$_AW_BASE" -gt 65535 ]; then
     WAVE_ERROR="proxy port base out of range 1..65535: [$_AW_BASE]"
     return 1
@@ -788,19 +939,36 @@ wave_prebuild() {
   # One coordinator build covering every unit's needs (the run-gates
   # plan flags, so this is a no-op there) plus a host-side artifact
   # verification: exactly one shared module, the client CLI and the
-  # lifecycle probe, with digests into the receipt. Fails closed
-  # (WAVE_ERROR + return 1) before any unit launches.
-  # Sets WAVE_SO_DIGEST.
-  _WP_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE cabal build all --enable-tests --enable-benchmarks"
+  # lifecycle probe, with content digests into the receipt. The build
+  # launches by the frozen WAVE_IMAGE id, never the mutable tag. Fails
+  # closed (WAVE_ERROR + return 1) before any unit launches.
+  # Sets WAVE_SO_DIGEST/WAVE_CLI_DIGEST/WAVE_PROBE_DIGEST and the
+  # matching WAVE_*_PATHs.
+  _WP_CIDFILE="$WAVE_RC/prebuild.cid"
+  _WP_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \"\$PWD:/work\" -w /work --cidfile '$(wave_sq "$_WP_CIDFILE")' $WAVE_IMAGE cabal build all --enable-tests --enable-benchmarks"
   wave_log "pre-build: $_WP_CMD"
+  rm -f "$_WP_CIDFILE"
   if ! timeout -s KILL "$DRIVER_TIMEOUT" docker run --rm --network host \
       -v "$PWD:/work" -w /work \
-      "$IMAGE" cabal build all --enable-tests --enable-benchmarks \
+      --cidfile "$_WP_CIDFILE" \
+      "$WAVE_IMAGE" cabal build all --enable-tests --enable-benchmarks \
       >>"$WAVE_LOG" 2>&1; then
+    _WP_CID=$(cat "$_WP_CIDFILE" 2>/dev/null) || _WP_CID=""
+    case "$_WP_CID" in ''|*[!0-9a-zA-Z_.-]*) ;; *) wave_remove_container "$_WP_CID";; esac
     WAVE_ERROR="coordinator pre-build failed (see driver-wave.log)"
     return 1
   fi
   wave_log "pre-build: rc=0"
+  _WP_CID=$(cat "$_WP_CIDFILE" 2>/dev/null) || _WP_CID=""
+  case "$_WP_CID" in
+    ''|*[!0-9a-zA-Z_.-]*) ;;
+    *)
+      if ! wave_reap_cid "$_WP_CID" "pre-build"; then
+        WAVE_ERROR="pre-build container survived (see driver-wave.log)"
+        return 1
+      fi
+      ;;
+  esac
   _WP_SO=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
   _WP_N=$(printf '%s' "$_WP_SO" | grep -c . || true)
   if [ -z "$_WP_SO" ]; then
@@ -826,16 +994,87 @@ wave_prebuild() {
     WAVE_ERROR="pre-verify: cannot hash $_WP_SO"
     return 1
   fi
+  WAVE_CLI_DIGEST=$(sha256sum "$_WP_CLI" | awk '{print $1}')
+  if [ -z "$WAVE_CLI_DIGEST" ]; then
+    WAVE_ERROR="pre-verify: cannot hash $_WP_CLI"
+    return 1
+  fi
+  WAVE_PROBE_DIGEST=$(sha256sum "$_WP_PROBE" | awk '{print $1}')
+  if [ -z "$WAVE_PROBE_DIGEST" ]; then
+    WAVE_ERROR="pre-verify: cannot hash $_WP_PROBE"
+    return 1
+  fi
+  WAVE_SO_PATH="$_WP_SO"; WAVE_CLI_PATH="$_WP_CLI"; WAVE_PROBE_PATH="$_WP_PROBE"
   wave_log "pre-verify: module=$_WP_SO module-sha256=$WAVE_SO_DIGEST"
-  wave_log "pre-verify: client=$_WP_CLI probe=$_WP_PROBE"
+  wave_log "pre-verify: client=$_WP_CLI client-sha256=$WAVE_CLI_DIGEST"
+  wave_log "pre-verify: probe=$_WP_PROBE probe-sha256=$WAVE_PROBE_DIGEST"
+  return 0
+}
+
+wave_freeze_inputs() {
+  # Records content digests for every wave input (the three verified
+  # artifacts, every container-unit script, the inventory, the proxy
+  # daemon when mounted) into the wave inputs manifest.
+  # wave_reverify_inputs re-checks every byte after wave P:
+  # shared-tree units only read the tree, so any drift is tampering
+  # (or a mid-wave rebuild, which the skip guards forbid) and fails
+  # closed before the bench.
+  _WF_LIST="$WAVE_SO_PATH
+$WAVE_CLI_PATH
+$WAVE_PROBE_PATH"
+  for _WF_U in $TIER_A $TIER_B $TIER_C; do
+    _WF_LIST="$_WF_LIST
+scripts/$_WF_U"
+  done
+  _WF_LIST="$_WF_LIST
+$INVENTORY"
+  if [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
+    _WF_LIST="$_WF_LIST
+$HASKOKI_PROXY_DIR/pkcs11-proxy-ng"
+  fi
+  printf '%s\n' "$_WF_LIST" >"$WAVE_RC/inputs.list" \
+    || { WAVE_ERROR="freeze inputs: cannot write inputs list"; return 1; }
+  : >"$WAVE_RC/inputs.manifest" \
+    || { WAVE_ERROR="freeze inputs: cannot write inputs manifest"; return 1; }
+  while IFS= read -r _WF_F; do
+    case "$_WF_F" in '') continue;; esac
+    _WF_SUM=$(sha256sum "$_WF_F" 2>/dev/null | awk '{print $1}')
+    if [ -z "$_WF_SUM" ]; then
+      WAVE_ERROR="freeze inputs: cannot hash $_WF_F"
+      return 1
+    fi
+    printf '%s  %s\n' "$_WF_SUM" "$_WF_F" >>"$WAVE_RC/inputs.manifest"
+  done <"$WAVE_RC/inputs.list"
+  _WF_N=$(wc -l <"$WAVE_RC/inputs.manifest")
+  wave_log "inputs frozen: ${_WF_N##* } files (artifacts + unit scripts + inventory${HASKOKI_PROXY_DIR:+ + proxy daemon})"
+  return 0
+}
+
+wave_reverify_inputs() {
+  # Re-checks every frozen input byte after wave P (plus the .so
+  # cardinality, which pins the pre-verify selection: a second module
+  # appearing mid-wave is a rebuild the skip guards forbid). Any drift
+  # fails closed before the bench.
+  _WRI_SO=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+  _WRI_N=$(printf '%s' "$_WRI_SO" | grep -c . || true)
+  if [ "$_WRI_N" -ne 1 ]; then
+    WAVE_ERROR="wave inputs changed mid-wave: expected exactly one libhaskoki*.so, found $_WRI_N"
+    return 1
+  fi
+  if ! sha256sum -c "$WAVE_RC/inputs.manifest" >>"$WAVE_LOG" 2>&1; then
+    WAVE_ERROR="wave inputs changed mid-wave (see driver-wave.log)"
+    return 1
+  fi
+  wave_log "inputs re-verified: unchanged after wave P"
   return 0
 }
 
 wave_snapshot_tree() {
   # $1 = unit (a WAVE_PRIVATE_TREES member). Copies dist-newstyle to
   # a private snapshot under the evidence dir and verifies the
-  # snapshot carries the pre-verified module digest (a partial/stale
-  # copy fails closed). Sets WAVE_SNAP_DIR to the snapshot path.
+  # snapshot carries the pre-verified artifact digests (module, client
+  # CLI, lifecycle probe: a partial/stale copy fails closed). Sets
+  # WAVE_SNAP_DIR to the snapshot path.
   _WS_U="$1"
   _WS_DST="$EVIDENCE_DIR/driver-trees/$_WS_U"
   rm -rf "$_WS_DST"
@@ -853,34 +1092,60 @@ wave_snapshot_tree() {
     WAVE_ERROR="snapshot $_WS_U: expected exactly one module in copy, found $_WS_N"
     return 1
   fi
+  _WS_CLI=$(find "$_WS_DST/dist-newstyle" -path '*haskoki-client/haskoki-client' -type f 2>/dev/null | sort | head -1)
+  _WS_PROBE=$(find "$_WS_DST/dist-newstyle" -name 'lifecycle-probe' -type f 2>/dev/null | sort | head -1)
+  # Test-only fault injection (HASKOKI_FAKE_* knob, never set in
+  # gates): corrupt one snapshot artifact so the digest comparison
+  # below is exercised.
+  case "${HASKOKI_FAKE_CORRUPT_SNAPSHOT:-}" in
+    so) echo "# corrupt" >>"$_WS_SO" ;;
+    client) [ -n "$_WS_CLI" ] && echo "# corrupt" >>"$_WS_CLI" ;;
+    probe) [ -n "$_WS_PROBE" ] && echo "# corrupt" >>"$_WS_PROBE" ;;
+  esac
   _WS_SUM=$(sha256sum "$_WS_SO" | awk '{print $1}')
   if [ -z "$_WS_SUM" ] || [ "$_WS_SUM" != "$WAVE_SO_DIGEST" ]; then
     WAVE_ERROR="snapshot $_WS_U: module digest mismatch (copy fidelity)"
     return 1
   fi
+  _WS_CSUM=$(sha256sum "$_WS_CLI" 2>/dev/null | awk '{print $1}')
+  if [ -z "$_WS_CLI" ] || [ -z "$_WS_CSUM" ] || [ "$_WS_CSUM" != "$WAVE_CLI_DIGEST" ]; then
+    WAVE_ERROR="snapshot $_WS_U: client digest mismatch (copy fidelity)"
+    return 1
+  fi
+  _WS_PSUM=$(sha256sum "$_WS_PROBE" 2>/dev/null | awk '{print $1}')
+  if [ -z "$_WS_PROBE" ] || [ -z "$_WS_PSUM" ] || [ "$_WS_PSUM" != "$WAVE_PROBE_DIGEST" ]; then
+    WAVE_ERROR="snapshot $_WS_U: probe digest mismatch (copy fidelity)"
+    return 1
+  fi
   _WS_FILES=$(find "$_WS_DST/dist-newstyle" -type f 2>/dev/null | wc -l)
-  wave_log "snapshot $_WS_U: $_WS_DST/dist-newstyle (files=${_WS_FILES##* } module-sha256=$_WS_SUM)"
+  wave_log "snapshot $_WS_U: $_WS_DST/dist-newstyle (files=${_WS_FILES##* } module-sha256=$_WS_SUM client-sha256=$_WS_CSUM probe-sha256=$_WS_PSUM)"
   WAVE_SNAP_DIR="$_WS_DST/dist-newstyle"
   return 0
 }
 
 run_driver_unit_bg() {
   # $1=unit $2=key $3=log $4=skip(0/1) $5=snapshot-dir-or-empty
-  # $6=port-or-empty. Background worker: fresh log, rc and cmd files
-  # (never reused), one unit under the kill guard, the exit status in
-  # the rc file, the exact command in the cmd file, and one receipt
-  # line appended. The docker argv and the recorded command are built
-  # from the same conditionals (serial argv shape plus the wave
-  # options); the replay test executes the recorded command.
+  # $6=port-or-empty. Background worker: fresh log, rc, cmd and cid
+  # files (never reused), one unit under the kill guard, the exit
+  # status in the rc file, the exact command in the cmd file, the
+  # container id in the cid file (--cidfile, plus a unique --name per
+  # run for the sweep backstop), and one receipt line appended. The
+  # docker argv and the recorded command are built from the same
+  # conditionals (serial argv shape plus the wave options), and every
+  # interpolated path in the recorded command keeps exact shell
+  # quoting; the replay test executes the recorded command verbatim.
   _WU_U="$1"; _WU_KEY="$2"; _WU_LOG="$3"; _WU_SKIP="$4"; _WU_SNAP="$5"; _WU_PORT="$6"
-  _WU_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work"
-  set -- run --rm --network host -v "$PWD:/work" -w /work
+  _WU_CIDFILE="$WAVE_RC/$_WU_KEY.cid"
+  _WU_CNAME="haskoki-wave-$WAVE_RUN_ID-$_WU_KEY"
+  _WU_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \"\$PWD:/work\" -w /work --cidfile '$(wave_sq "$_WU_CIDFILE")' --name $_WU_CNAME"
+  set -- run --rm --network host -v "$PWD:/work" -w /work \
+    --cidfile "$_WU_CIDFILE" --name "$_WU_CNAME"
   if [ -n "$_WU_SNAP" ]; then
-    _WU_CMD="$_WU_CMD -v $_WU_SNAP:/work/dist-newstyle"
+    _WU_CMD="$_WU_CMD -v '$(wave_sq "$_WU_SNAP"):/work/dist-newstyle'"
     set -- "$@" -v "$_WU_SNAP:/work/dist-newstyle"
   fi
   if [ "$_WU_U" = "test-proxy-parity.sh" ] && [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
-    _WU_CMD="$_WU_CMD -v $HASKOKI_PROXY_DIR:/opt/pkcs11-proxy-ng:ro"
+    _WU_CMD="$_WU_CMD -v '$(wave_sq "$HASKOKI_PROXY_DIR"):/opt/pkcs11-proxy-ng:ro'"
     set -- "$@" -v "$HASKOKI_PROXY_DIR:/opt/pkcs11-proxy-ng:ro"
   fi
   if [ "$_WU_SKIP" = "1" ]; then
@@ -892,13 +1157,13 @@ run_driver_unit_bg() {
     set -- "$@" --env "HASKOKI_PROXY_PORT=$_WU_PORT"
   fi
   if [ "$_WU_U" = "test-c-abi.sh --negative" ]; then
-    _WU_CMD="$_WU_CMD $IMAGE scripts/test-c-abi.sh --negative"
-    set -- "$@" "$IMAGE" scripts/test-c-abi.sh --negative
+    _WU_CMD="$_WU_CMD $WAVE_IMAGE scripts/test-c-abi.sh --negative"
+    set -- "$@" "$WAVE_IMAGE" scripts/test-c-abi.sh --negative
   else
-    _WU_CMD="$_WU_CMD $IMAGE scripts/$_WU_U"
-    set -- "$@" "$IMAGE" "scripts/$_WU_U"
+    _WU_CMD="$_WU_CMD $WAVE_IMAGE scripts/$_WU_U"
+    set -- "$@" "$WAVE_IMAGE" "scripts/$_WU_U"
   fi
-  rm -f "$_WU_LOG" "$WAVE_RC/$_WU_KEY.rc" "$WAVE_RC/$_WU_KEY.cmd"
+  rm -f "$_WU_LOG" "$WAVE_RC/$_WU_KEY.rc" "$WAVE_RC/$_WU_KEY.cmd" "$_WU_CIDFILE"
   printf '%s' "$_WU_CMD" >"$WAVE_RC/$_WU_KEY.cmd"
   _WU_START=$(date +%s)
   run_demo_guarded "$_WU_LOG" "$WAVE_GUARD_SECS" \
@@ -913,11 +1178,13 @@ join_driver_unit() {
   # $1=unit $2=key $3=log. Fail-closed join for one finished unit: a
   # numeric rc fresher than the run start, a log that exists, is
   # fresher than the run start, carries THIS unit's marker and is no
-  # longer held open. Sets JOIN_RC to the unit exit status and writes
-  # it to the key's .joined file, or 1 with a marker line when
-  # anything is missing, stale, mismatched or still open - except a
-  # guard kill (rc 137) with a straggler-held log, which keeps 137
-  # with its own marker line (still a miss, distinctly).
+  # longer held open, plus a verified-exited container (recorded cid;
+  # survivors are force-removed and fail the unit). Sets JOIN_RC to
+  # the unit exit status and writes it to the key's .joined file, or 1
+  # with a marker line when anything is missing, stale, mismatched,
+  # still open or surviving - except a guard kill (rc 137) with a
+  # straggler-held log, which keeps 137 with its own marker line
+  # (still a miss, distinctly).
   _WJ_U="$1"; _WJ_KEY="$2"; _WJ_LOG="$3"
   JOIN_RC=1
   _WJ_VAL=$(cat "$WAVE_RC/$_WJ_KEY.rc" 2>/dev/null) || _WJ_VAL=""
@@ -957,6 +1224,26 @@ join_driver_unit() {
     fi
     return
   fi
+  # The guard killed the host client, but --rm removal happens at
+  # container exit: verify this unit's container exited (recorded cid),
+  # force-remove survivors, fail the unit closed. A missing/garbled cid
+  # record (client died before create) has nothing per-unit to verify;
+  # the name-filter sweep still catches orphans.
+  _WJ_CID=$(cat "$WAVE_RC/$_WJ_KEY.cid" 2>/dev/null) || _WJ_CID=""
+  case "$_WJ_CID" in
+    ''|*[!0-9a-zA-Z_.-]*)
+      echo "unit $_WJ_U: no cid record (name sweep still applies)" >>"$WAVE_LOG"
+      ;;
+    *)
+      wave_reap_cid "$_WJ_CID" "unit $_WJ_U"
+      _WJ_REAP=$?
+      if [ "$_WJ_REAP" -ne 0 ]; then
+        echo 1 >"$WAVE_RC/$_WJ_KEY.joined"
+        JOIN_RC=1
+        return
+      fi
+      ;;
+  esac
   echo "$_WJ_VAL" >"$WAVE_RC/$_WJ_KEY.joined"
   JOIN_RC="$_WJ_VAL"
 }
@@ -998,19 +1285,26 @@ run_driver_wave() {
   for _RW_U in "$@"; do
     join_driver_unit "$_RW_U" "$(wave_unit_key "$_RW_U")" "$(wave_unit_log "$_RW_U")"
   done
+  if ! wave_sweep_containers; then
+    WAVE_SWEEP_FAILED=1
+  fi
   wave_log "wave $_RW_NAME joined"
   return 0
 }
 
 run_driver_waves() {
   # $1=evidence dir. The coordinator: frozen inputs (pre-build +
-  # pre-verify), port assignment, private-tree snapshots, wave P at
-  # the helper width, then the width-1 serial tail, snapshot removal.
+  # pre-verify + inputs manifest), port assignment, private-tree
+  # snapshots, wave P at the helper width, input/container
+  # re-verification, then the width-1 serial tail. Snapshots are
+  # retained as replayable evidence (see below).
   # Per-unit results land in joined rc + cmd files; the caller records
   # the manifest in inventory order. Setup failures return 1
   # (WAVE_ERROR set, no unit launched); a unit miss never stops the
   # waves (fail-fast:false join, like the serial runner).
   WAVE_ERROR=""
+  WAVE_SWEEP_FAILED=""
+  WAVE_RUN_ID="$$-$(date +%s)"
   _RWS_EV="$1"
   WAVE_LOG="$_RWS_EV/driver-wave.log"
   WAVE_RC="$_RWS_EV/driver-wave"
@@ -1028,9 +1322,20 @@ run_driver_waves() {
   if [ "$WAVE_GUARD_SECS" -lt 1 ]; then
     WAVE_GUARD_SECS=2100
   fi
+  WAVE_IMAGE=$(wave_valid_image_id "${WAVE_IMAGE:-}")
+  if [ -z "$WAVE_IMAGE" ]; then
+    WAVE_ERROR="wave image is not a frozen id (launch by digest, never the mutable tag)"
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
   wave_log "driver waves: pre-build + pre-verify, then wave P (helper width), then serial tail C (width 1)"
   wave_log "guard: $WAVE_GUARD_SECS s backstop around each timeout -s KILL $DRIVER_TIMEOUT unit"
+  wave_log "wave image: $WAVE_IMAGE (frozen id)"
   if ! wave_prebuild; then
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  if ! wave_freeze_inputs; then
     wave_log "FAIL: $WAVE_ERROR"
     return 1
   fi
@@ -1075,16 +1380,35 @@ run_driver_waves() {
     _RWS_SLOTS="$_RWS_P_COUNT"
   fi
   wave_log "slots: $_RWS_SLOTS in flight (decision: gate-concurrency.log)"
+  wave_log "run id: $WAVE_RUN_ID (wave container names: haskoki-wave-$WAVE_RUN_ID-<key>)"
   wave_log "wave units: $TIER_A $TIER_B test-c-abi.sh --negative"
   run_driver_wave P "$_RWS_SLOTS" 1 $TIER_A $TIER_B "test-c-abi.sh --negative"
+  if [ -n "$WAVE_SWEEP_FAILED" ]; then
+    wave_log "wave P residue persists: bench never starts (fail closed)"
+    return 1
+  fi
+  if ! wave_reverify_inputs; then
+    wave_log "FAIL: $WAVE_ERROR"
+    return 1
+  fi
+  _RWS_LOAD="$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo unknown)"
+  _RWS_NPROC="$(nproc 2>/dev/null || echo unknown)"
+  _RWS_MEM="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo unknown)"
+  wave_log "bench gate: load1=$_RWS_LOAD nproc=$_RWS_NPROC memavail_kb=$_RWS_MEM (zero wave containers verified)"
   wave_log "serial tail units: $TIER_C"
   run_driver_wave C 1 0 $TIER_C
+  if [ -n "$WAVE_SWEEP_FAILED" ]; then
+    return 1
+  fi
+  # Snapshot lifecycle: created + digest-verified before wave P (see
+  # wave_snapshot_tree), mounted by the private-tree units, then
+  # RETAINED as replayable evidence — the recorded manifest commands
+  # bind these paths, so auto-deleting them would unreplay the
+  # manifest. Pruned with the evidence dir by the operator, never by
+  # the runner. (A fresh run over a reused evidence dir clears them up
+  # front with the wave dir.)
   for _RWS_PT in $WAVE_PRIVATE_TREES; do
-    if rm -rf "$EVIDENCE_DIR/driver-trees/$_RWS_PT"; then
-      wave_log "removed $_RWS_PT tree ($EVIDENCE_DIR/driver-trees/$_RWS_PT)"
-    else
-      wave_log "remove $_RWS_PT tree FAILED ($EVIDENCE_DIR/driver-trees/$_RWS_PT)"
-    fi
+    wave_log "retained $_RWS_PT tree ($EVIDENCE_DIR/driver-trees/$_RWS_PT) as replayable evidence"
   done
   wave_log "driver waves: joins complete"
   return 0
@@ -1097,7 +1421,17 @@ run_driver_waves() {
 if [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
   [ -f "$HASKOKI_PROXY_DIR/pkcs11-proxy-ng" ] || fail "proxy dir lacks daemon: $HASKOKI_PROXY_DIR"
 fi
+WAVE_IMAGE="$IMAGE_ID"
 run_driver_waves "$EVIDENCE_DIR" || fail "driver waves: $WAVE_ERROR"
+# Test-only fault injection for the join-to-record window
+# (HASKOKI_FAKE_* knobs, never set in gates): delete or chmod-000 one
+# joined unit log so the record-time validation above is exercised.
+if [ -n "${HASKOKI_FAKE_DELETE_JOINED_LOG:-}" ]; then
+  rm -f "$EVIDENCE_DIR/$HASKOKI_FAKE_DELETE_JOINED_LOG"
+fi
+if [ -n "${HASKOKI_FAKE_UNREADABLE_JOINED_LOG:-}" ]; then
+  chmod 000 "$EVIDENCE_DIR/$HASKOKI_FAKE_UNREADABLE_JOINED_LOG" 2>/dev/null || true
+fi
 for d in $CONTAINER_DRIVERS; do
   LOG="$EVIDENCE_DIR/$d.log"
   JRC=$(cat "$EVIDENCE_DIR/driver-wave/$d.joined" 2>/dev/null) || JRC=""
