@@ -367,10 +367,18 @@ case "$sub" in
           echo "Error: No such container: $_tgt" >&2
           echo "Error: permission denied" >&2; exit 1
         fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "malformed-leading" ]; then
+          echo "WARNING: slow store; Error: No such container: $_tgt" >&2; exit 1
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "malformed-trailing" ]; then
+          echo "Error: No such container: $_tgt (note: confirm removal)" >&2; exit 1
+        fi
         if [ -f "$_DSTATE/name-$_tgt" ]; then
           cat "$_DSTATE/name-$_tgt"; exit 0
         fi
-        echo "fake docker: No such container: $_tgt" >&2; exit 1;;
+        # Byte-faithful to the real daemon: the whole-diagnostic
+        # absence match accepts only the supported refusal forms.
+        echo "Error: No such container: $_tgt" >&2; exit 1;;
       *) echo '[]';;
     esac
     exit 0;;
@@ -1132,6 +1140,62 @@ class FullSubrunTests(unittest.TestCase):
         self.assertIn("no lane started", out)
         self.assertNotIn("check --mode", fix.docker_log())
 
+    # Parent-retained identity: when the pid receipt write fails (the
+    # record path is dir-blocked), the started lane is still reaped +
+    # exit-verified from parent shell state before the phase fails —
+    # never orphaned (its end marker lands: it was waited, not cut
+    # loose) or left unverified (its lag cleanup proves the verify ran).
+    def test_full_pid_record_failure_still_drains_started_lane(self):
+        fix = self.make(env={"FAKE_CONTAINER_LAG": "check-direct-full",
+                             "FAKE_CHECK_SLEEP": "2"})
+        real_mkdir = shutil.which("mkdir")
+        self.assertIsNotNone(real_mkdir)
+        (fix.root / "bin" / "mkdir").write_text(
+            '#!/bin/sh\n'
+            'LAST=""; for A in "$@"; do case "$A" in -*) ;; *) LAST="$A";; esac; done\n'
+            f'"{real_mkdir}" "$@"\n'
+            'RC=$?\n'
+            'case "$LAST" in *.subrun-direct-full) '
+            f'"{real_mkdir}" "$LAST/pid" 2>/dev/null;; esac\n'
+            'exit $RC\n')
+        (fix.root / "bin" / "mkdir").chmod(0o755)
+        proc = fix.run_phase("full")
+        out = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("cannot record direct/full pid", out)
+        self.assertIn("every started lane drained", out)
+        self.assertIn("check --mode direct --profile full", fix.docker_log())
+        self.assertNotIn("check --mode proxy", fix.docker_log())
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-check-direct-full")
+        ended = list(fix.out.glob("ended-check-direct-full-*"))
+        self.assertEqual(len(ended), 1,
+                         sorted(p.name for p in fix.out.glob("*check-direct-full*")))
+
+    # ... and when the wait receipt write fails in serial mode, the
+    # lane's container is still exit-verified before the phase fails.
+    def test_full_serial_wait_record_failure_still_verifies_container(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "1",
+                             "FAKE_CONTAINER_LAG": "check-direct-full"})
+        real_mkdir = shutil.which("mkdir")
+        self.assertIsNotNone(real_mkdir)
+        (fix.root / "bin" / "mkdir").write_text(
+            '#!/bin/sh\n'
+            'LAST=""; for A in "$@"; do case "$A" in -*) ;; *) LAST="$A";; esac; done\n'
+            f'"{real_mkdir}" "$@"\n'
+            'RC=$?\n'
+            'case "$LAST" in *.subrun-direct-full) '
+            f'"{real_mkdir}" "$LAST/wait.rc" 2>/dev/null;; esac\n'
+            'exit $RC\n')
+        (fix.root / "bin" / "mkdir").chmod(0o755)
+        proc = fix.run_phase("full")
+        out = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("WAIT RECEIPT UNWRITABLE", out)
+        self.assertIn("full subrun direct/full: wait failed", out)
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-check-direct-full")
+
     # Overlap drain: a direct failure still reaps + verifies the
     # already-launched proxy lane before the phase fails (no orphaned
     # lane, no unverified exit).
@@ -1211,6 +1275,24 @@ class FullSubrunTests(unittest.TestCase):
     # complete diagnostic.
     def test_full_inspect_absence_plus_error_fails_closed(self):
         fix = self.make(env={"FAKE_INSPECT_MODE": "absence-plus-error"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # Whole-diagnostic absence: unrelated leading text on the same line
+    # voids the match — the diagnostic must BE one of the two supported
+    # absence forms naming this container, not merely contain the
+    # phrase while ending with the name.
+    def test_full_inspect_malformed_leading_text_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "malformed-leading"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # ... same for unrelated trailing text (the right anchor): the
+    # line must END where the supported form ends.
+    def test_full_inspect_malformed_trailing_text_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "malformed-trailing"})
         proc = fix.run_phase("full")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)

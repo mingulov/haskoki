@@ -88,6 +88,14 @@ echo "host out dir: $OUT (phase $PHASE)"
 # verdict; only parent-written state is joined.
 SUBRUN_PARENT_STATE=$(mktemp -d /tmp/haskoki-demo-subrun-state.XXXXXX) \
   || fail "mktemp subrun state failed"
+# Parent-retained background-lane identity: the background launcher
+# binds each child's pid HERE in the same step as the launch (no file
+# round-trip on the reap path), the waiter clears it once the wait
+# completes (tracked INDEPENDENT of the wait.rc receipt write), and the
+# drain path reaps + exit-verifies from THESE — a failed pid/wait
+# receipt write can never orphan a child or skip an exit verification.
+SUBRUN_PID_direct=""
+SUBRUN_PID_proxy=""
 # A failed retry cannot leave a previous success receipt behind.
 rm -f "$OUT/phase-receipt.json" || fail "cannot remove stale phase receipt"
 
@@ -509,21 +517,22 @@ demo_container_running() {
   # $1 = container name. Prints the container state ("true"/"false"),
   # or nothing when the container is affirmatively gone (returns 0).
   # Absence is proven ONLY by the daemon's own refusal: exit status 1
-  # whose output IS the complete absence diagnostic — exactly one
-  # non-empty line (the daemon prefixes its refusal with a blank line;
-  # only blank lines may surround the diagnostic) carrying an absence
-  # phrase ("no such container" / "no such object", matched
-  # case-insensitively) and naming THIS container EXACTLY (the line
-  # ends with the requested name after a separator: a refusal naming a
-  # longer container that merely starts with the requested name, or any
-  # other name, proves nothing). Anything else is UNKNOWN (nothing
-  # printed, returns 1) and the caller fails closed: an interrupted
-  # inspect (timeout SIGKILL 137/124, missing binary, signal), a mixed
-  # absence-plus-error response, an unexpected error (daemon,
-  # permission), or any output that is not exactly true/false — an
-  # exact true/false match alone cannot prove exit, and a live
-  # container the inspect cannot see must never read as gone. Bounded
-  # like the wave reap helpers.
+  # whose output IS one of the two supported absence diagnostics,
+  # whole-line — "Error: No such container: <name>" or "Error: No such
+  # object: <name>" (the daemon prefixes its refusal with a blank
+  # line; only blank lines may surround the diagnostic). The fixed
+  # text matches case-insensitively; the name is THIS container
+  # EXACTLY. A refusal naming a longer container that merely starts
+  # with the requested name, any other name, or the right name with
+  # unrelated leading/trailing text on the same line proves nothing:
+  # the phrase and the name are never matched independently. Anything
+  # else is UNKNOWN (nothing printed, returns 1) and the caller fails
+  # closed: an interrupted inspect (timeout SIGKILL 137/124, missing
+  # binary, signal), a mixed absence-plus-error response, an
+  # unexpected error (daemon, permission), or any output that is not
+  # exactly true/false — an exact true/false match alone cannot prove
+  # exit, and a live container the inspect cannot see must never read
+  # as gone. Bounded like the wave reap helpers.
   _DR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>&1)
   _DR_RC=$?
   if [ "$_DR_RC" -eq 0 ]; then
@@ -551,20 +560,21 @@ demo_container_running() {
   esac
   _DR_LINE=$(printf '%s\n' "$_DR_OUT" | grep '[^[:space:]]' 2>/dev/null)
   _DR_LOWER=$(printf '%s' "$_DR_LINE" | tr '[:upper:]' '[:lower:]')
+  _DR_WANT=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  # The diagnostic must BE one of the two supported absence forms,
+  # whole-line (full-line anchored match per form, fixed text
+  # case-insensitive): nothing before "Error", nothing after the name.
   case "$_DR_LOWER" in
-    *"no such container"*|*"no such object"*) ;;
+    "error: no such container: $_DR_WANT"|"error: no such object: $_DR_WANT") ;;
     *) printf ''; return 1 ;;
   esac
-  # ... naming THIS container exactly: the line ends with the requested
-  # name and the preceding character is a separator, never a name
-  # character (no prefix/substring acceptance).
+  # ... with the EXACT requested name: the folded match above cannot
+  # distinguish case in names, so the original line must end with the
+  # requested bytes. Folding preserves length, so the folded equality
+  # pins the total length and this suffix pins the name slot exactly.
   case "$_DR_LINE" in
     *"$1") ;;
     *) printf ''; return 1 ;;
-  esac
-  _DR_PREFIX=${_DR_LINE%"$1"}
-  case "$_DR_PREFIX" in
-    ""|*[A-Za-z0-9_.-]) printf ''; return 1 ;;
   esac
   printf ''; return 0
 }
@@ -634,17 +644,23 @@ demo_verify_checker_exit() {
 drain_started_full_lanes_and_fail() {
   # $1 = failure message. A full-phase launch failed after lanes may
   # have started: reap (wait) + exit-verify EVERY started lane (a
-  # recorded pid with no bound wait status yet) before failing, so no
-  # started lane is ever orphaned or left unverified. A lane already
-  # drained (serial mode binds direct before the proxy launch) is
-  # skipped — its wait status stays bound exactly once; lanes never
-  # started contribute nothing.
+  # parent-retained pid whose wait has not completed yet) before
+  # failing, so no started lane is ever orphaned or left unverified. A
+  # lane already drained (serial mode waits direct before the proxy
+  # launch) is skipped — its wait status stays bound exactly once;
+  # lanes never started contribute nothing. Parent shell state only:
+  # no pid/wait file is consulted here, so a failed receipt write
+  # cannot hide a started lane from the drain.
   _DL_MSG="$1"
   _DL_FAIL=""
   _DL_DRAINED=0
   for _DL_LANE in direct proxy; do
-    _DL_STATE=$(subrun_statedir "$_DL_LANE" full)
-    if [ -f "$_DL_STATE/pid" ] && [ ! -f "$_DL_STATE/wait.rc" ]; then
+    _DL_PID=""
+    case "$_DL_LANE" in
+      direct) _DL_PID="$SUBRUN_PID_direct" ;;
+      proxy) _DL_PID="$SUBRUN_PID_proxy" ;;
+    esac
+    if [ -n "$_DL_PID" ]; then
       _DL_DRAINED=1
       wait_check_subrun "$_DL_LANE" full \
         || _DL_FAIL="${_DL_FAIL:-$_DL_LANE/full wait}"
@@ -663,16 +679,20 @@ drain_started_full_lanes_and_fail() {
 
 run_check_bg() {
   # $1 = mode, $2 = profile. Launches one check lane in the background
-  # in a FRESH per-launch state dir holding the lane pid; the subrun
-  # log is recreated (never reused). The lane's deterministic
-  # checker-container name is claimed ONCE, up front (the caller claims
-  # BOTH lanes before EITHER launches): this launch never re-claims,
-  # so a claim failure always exits with zero lanes started and a
-  # second-claim failure is impossible. A launch-setup failure drains
-  # every started lane (wait + exit verification) before failing. The
-  # caller binds the wait status with wait_check_subrun, verifies the
-  # container EXIT with demo_verify_checker_exit, and joins evidence
-  # with join_check_subrun.
+  # in a FRESH per-launch state dir; the subrun log is recreated
+  # (never reused). The child's pid is retained in PARENT SHELL STATE
+  # in the same step as the launch, BEFORE the pid receipt file is
+  # written: the reap + exit-verify path never depends on that file,
+  # so a failed pid-record write still drains + verifies the started
+  # lane. The lane's deterministic checker-container name is claimed
+  # ONCE, up front (the caller claims BOTH lanes before EITHER
+  # launches): this launch never re-claims, so a claim failure always
+  # exits with zero lanes started and a second-claim failure is
+  # impossible. A launch-setup failure drains every started lane (wait
+  # + exit verification) before failing. The caller binds the wait
+  # status with wait_check_subrun, verifies the container EXIT with
+  # demo_verify_checker_exit, and joins evidence with
+  # join_check_subrun.
   _CB_MODE="$1"; _CB_PROF="$2"
   _CB_STATE=$(subrun_statedir "$_CB_MODE" "$_CB_PROF")
   rm -rf "$_CB_STATE"
@@ -684,25 +704,55 @@ run_check_bg() {
       docker run --rm --network none --name "$_CB_NAME" -v "$OUT:/out" "$TAG" \
       check --mode "$_CB_MODE" --profile "$_CB_PROF" \
       >"$OUT/check-$_CB_MODE-$_CB_PROF.log" 2>&1 ) &
-  echo "$!" >"$_CB_STATE/pid" \
+  _CB_PID=$!
+  case "$_CB_MODE/$_CB_PROF" in
+    direct/full) SUBRUN_PID_direct="$_CB_PID" ;;
+    proxy/full) SUBRUN_PID_proxy="$_CB_PID" ;;
+    *) # Unreachable (bg launches are direct/full + proxy/full only):
+      # reap + exit-verify THIS child from the local pid, then drain.
+      wait "$_CB_PID" 2>/dev/null; _CB_RC=$?
+      echo "$_CB_RC" >"$_CB_STATE/wait.rc" 2>/dev/null || true
+      demo_verify_checker_exit "check-$_CB_MODE-$_CB_PROF" "check $_CB_MODE/$_CB_PROF" || true
+      drain_started_full_lanes_and_fail "unsupported bg lane $_CB_MODE/$_CB_PROF" ;;
+  esac
+  echo "$_CB_PID" >"$_CB_STATE/pid" \
     || drain_started_full_lanes_and_fail "cannot record $_CB_MODE/$_CB_PROF pid"
 }
 
 wait_check_subrun() {
-  # $1 = mode, $2 = profile. Waits the launch recorded in the lane's
-  # fresh state dir and binds its wait status there (wait.rc): the
-  # join reads THIS status, never a file the lane run could rewrite.
+  # $1 = mode, $2 = profile. Waits the launch's parent-retained pid
+  # (bound at launch; no pid-file round-trip on this path) and binds
+  # its wait status in the lane's fresh state dir (wait.rc): the join
+  # reads THIS status, never a file the lane run could rewrite. The
+  # completed wait clears the parent pid FIRST, independent of the
+  # wait.rc receipt write; a failed receipt write still exit-verifies
+  # the lane's container before returning 1, so the container is never
+  # left unverified on this path.
   # Returns 0 with the status bound, or 1 with a marker line when the
-  # launch record itself is missing or malformed.
+  # launch record itself is missing or malformed, or when the receipt
+  # write fails (the container is already verified then).
   _WS_MODE="$1"; _WS_PROF="$2"
   _WS_STATE=$(subrun_statedir "$_WS_MODE" "$_WS_PROF")
-  _WS_PID=$(cat "$_WS_STATE/pid" 2>/dev/null) || _WS_PID=""
+  _WS_PID=""
+  case "$_WS_MODE/$_WS_PROF" in
+    direct/full) _WS_PID="$SUBRUN_PID_direct" ;;
+    proxy/full) _WS_PID="$SUBRUN_PID_proxy" ;;
+  esac
   case "$_WS_PID" in ''|*[!0-9]*)
     echo "subrun $_WS_MODE/$_WS_PROF: MISSING LAUNCH (fail closed)"
     return 1;;
   esac
   wait "$_WS_PID" 2>/dev/null
-  echo "$?" >"$_WS_STATE/wait.rc" || return 1
+  _WS_RC=$?
+  case "$_WS_MODE/$_WS_PROF" in
+    direct/full) SUBRUN_PID_direct="" ;;
+    proxy/full) SUBRUN_PID_proxy="" ;;
+  esac
+  if ! echo "$_WS_RC" >"$_WS_STATE/wait.rc"; then
+    echo "subrun $_WS_MODE/$_WS_PROF: WAIT RECEIPT UNWRITABLE (fail closed)"
+    demo_verify_checker_exit "check-$_WS_MODE-$_WS_PROF" "check $_WS_MODE/$_WS_PROF" || true
+    return 1
+  fi
   return 0
 }
 
