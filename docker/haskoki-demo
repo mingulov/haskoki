@@ -223,6 +223,18 @@ redact() {
 
 tool_versions() {
   # prints shell assignments: P11TOOL_INFO OPENSC_VER CHECKER_VER PY_VER
+  # The checker version probe is BOUNDED (timeout) and runs background
+  # + waited like every lane step: a hung checker must neither stall
+  # the report past the bound nor block cancellation (a foreground
+  # pipeline would hold the shell past TERM, since the trap only runs
+  # once the foreground child returns; the tracked pid lets the
+  # handler terminate the probe like any lane child instead).
+  # Scope note: these version probes are in-container metadata reads,
+  # not checker-lane launches — there is no container name to claim
+  # and no lane verdict to verify. They are short-lived, bounded here,
+  # and consume no lane evidence (a version string for the report's
+  # tools field only); the enclosing container's own exit is verified
+  # by its caller (driver rc asserts, onboarding set -e legs).
   P11TOOL_INFO="unknown"
   OPENSC_VER="unknown"
   CHECKER_VER="unknown"
@@ -234,7 +246,17 @@ tool_versions() {
     OPENSC_VER=$(dpkg-query -W -f='${Version}' opensc 2>/dev/null || echo unknown)
   fi
   if [ -x "$CHECKER" ]; then
-    CHECKER_VER=$("$CHECKER" version 2>/dev/null | head -1 || echo unknown)
+    _TV_OUT=$(mktemp 2>/dev/null) || _TV_OUT=""
+    if [ -n "$_TV_OUT" ]; then
+      # The step subshell execs timeout, so the waited pid IS the
+      # bound: cancellation terminates it (and its child) via
+      # lane_term_child, and the bound fires without any signal.
+      ( exec timeout -s KILL 60 "$CHECKER" version >"$_TV_OUT" 2>/dev/null ) &
+      lane_child_wait $!
+      CHECKER_VER=$(head -1 "$_TV_OUT" 2>/dev/null || echo unknown)
+      [ -n "$CHECKER_VER" ] || CHECKER_VER="unknown"
+      rm -f "$_TV_OUT"
+    fi
   fi
   if command -v python3 >/dev/null 2>&1; then
     PY_VER=$(python3 --version 2>&1 || echo unknown)

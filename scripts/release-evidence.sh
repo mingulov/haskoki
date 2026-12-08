@@ -643,8 +643,11 @@ join_subrun_receipts() {
   # retained launch/result data BEFORE hashing and emitting the
   # SUBRUN manifest line: the lane log path must equal the expected
   # relpath, the run identity must pin from the hashed lane log's own
-  # "run dir:" line (the check lane log for full, compare.log for
-  # compare), the command must equal the recomputed launch argv
+  # "run dir:" line (the check lane log for full; for compare the
+  # driver's post-exit published copy of its parent-owned capture —
+  # the lane is dead and verified gone before the driver writes it,
+  # so both run-ID checks pin from the same capture bytes), the
+  # command must equal the recomputed launch argv
   # (compare requires the phase log's retained slot-decision bit: one
   # launch means ONE command, so both rows must match that same
   # command), the status must equal the

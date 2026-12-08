@@ -305,6 +305,9 @@ echo "builder image id: $BUILDER_ID"
 # ---------------------------------------------------------------------------
 if [ "$PHASE" = all ] || [ "$PHASE" = contracts ]; then
 note "demo (expect exit 0)"
+# Unnamed orientation leg (scope: see test-demo-onboarding.sh): short-lived,
+# exit-checked + STEP_TIMEOUT-bounded, consuming no frozen-lane evidence —
+# deterministic names + survivor verification stay scoped to checker lanes.
 timeout -s KILL "$STEP_TIMEOUT" docker run --rm -v "$OUT:/out" "$TAG" demo \
   > "$OUT/demo.log" 2>&1
 rc=$?
@@ -434,6 +437,16 @@ compare_statedir() {
   printf '%s/.subrun-compare' "$SUBRUN_PARENT_STATE"
 }
 
+compare_transcript() {
+  # Prints the compare launch's AUTHORITATIVE transcript path: the
+  # host-side capture of the launch output, parent-owned (outside the
+  # writable mount the lane sees at /out for its whole run), so the
+  # lane can neither race nor rewrite the bytes the join pins from.
+  # Published post-exit to $OUT/compare.log for archival + the
+  # manifest validator; that mount copy is never read by the join.
+  printf '%s/compare.log' "$(compare_statedir)"
+}
+
 demo_lane_cname() {
   # $1 = lane tag (check-<mode>-<profile> | compare). Prints this OUT
   # dir's deterministic checker-container name for the lane: a retry
@@ -450,14 +463,17 @@ demo_lane_cname() {
 demo_container_running() {
   # $1 = container name. Prints the container state ("true"/"false"),
   # or nothing when the container is affirmatively gone (returns 0).
-  # Absence is proven ONLY by the daemon's own no-such-container
-  # refusal ("Error: No such container: ...", "error: no such
-  # object: ...", matched case-insensitively): any other inspect
-  # failure (daemon error, timeout, "no such host") or any output that
-  # is not exactly true/false is UNKNOWN (nothing printed, returns 1)
-  # and the caller fails closed — an exact true/false match alone
-  # cannot prove exit, and a live container the inspect cannot see
-  # must never read as gone. Bounded like the wave reap helpers.
+  # Absence is proven ONLY by the daemon's own refusal: exit status 1
+  # carrying a COMPLETE absence diagnostic ("Error: No such
+  # container: <name>", "error: no such object: <name>", matched
+  # case-insensitively) that names THIS container. Anything else is
+  # UNKNOWN (nothing printed, returns 1) and the caller fails closed:
+  # an interrupted inspect (timeout SIGKILL 137/124, missing binary,
+  # signal), a mixed absence-plus-daemon-error response, a refusal
+  # naming some other container, a daemon error, or any output that is
+  # not exactly true/false — an exact true/false match alone cannot
+  # prove exit, and a live container the inspect cannot see must never
+  # read as gone. Bounded like the wave reap helpers.
   _DR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>&1)
   _DR_RC=$?
   if [ "$_DR_RC" -eq 0 ]; then
@@ -466,11 +482,22 @@ demo_container_running() {
       *) printf ''; return 1 ;;
     esac
   fi
+  if [ "$_DR_RC" -ne 1 ]; then
+    printf ''; return 1
+  fi
   _DR_LOWER=$(printf '%s' "$_DR_OUT" | tr '[:upper:]' '[:lower:]')
   case "$_DR_LOWER" in
-    *"no such container"*|*"no such object"*) printf ''; return 0 ;;
-    *) printf ''; return 1 ;;
+    *"cannot connect"*|*"connection refused"*|*"connection reset"*|*"daemon"*|*"context deadline"*|*"i/o timeout"*|*"tls handshake"*)
+      printf ''; return 1 ;;
   esac
+  # At least one absence-diagnostic line must name the requested
+  # container (fixed strings: a refusal for some other name, or a bare
+  # phrase with no name, proves nothing here).
+  if printf '%s' "$_DR_OUT" | grep -i -F -e 'no such container' -e 'no such object' 2>/dev/null \
+      | grep -q -F -e "$1"; then
+    printf ''; return 0
+  fi
+  printf ''; return 1
 }
 
 demo_remove_container() {
@@ -660,18 +687,23 @@ join_check_subrun() {
 }
 
 join_compare_subrun() {
-  # $1 = start marker. Fail-closed join for the compare launch: a log
-  # that exists, is fresher than the phase start and carries the
-  # compare summary marker, plus the run dir PINNED from the log's own
-  # "run dir:" line (exactly one such line, naming a compare-* dir
-  # whose report is fresher than the phase start) with both lanes'
-  # evidence present. The pinned dir is recorded in the parent-owned
-  # compare state dir and used through classification and the receipt:
-  # no second lookup that can drift to a different run.
+  # $1 = parent-owned start marker. Fail-closed join for the compare
+  # launch: the AUTHORITATIVE transcript is the parent-owned capture
+  # (compare_transcript: outside the writable mount, so a swapped
+  # $OUT/compare.log or a forged mount marker can never reach it).
+  # The capture must exist, be fresher than the phase start and carry
+  # the compare summary marker; the run dir PINS from the capture's
+  # own "run dir:" line (exactly one such line, naming a compare-*
+  # dir whose report is fresher than the phase start) with both
+  # lanes' evidence present. The pinned dir is recorded in the
+  # parent-owned compare state dir and used through classification
+  # and the receipt: no second lookup that can drift to a different
+  # run. The run directory + evidence paths validate HERE, before
+  # classification consumes them.
   # Returns 0 with JOIN_COMPARE_DIR set to the pinned run dir, or 1
   # with a marker line when anything is missing, stale or mismatched.
   _JC_MARK="$1"
-  _JC_LOG="$OUT/compare.log"
+  _JC_LOG=$(compare_transcript)
   _JC_STATE=$(compare_statedir)
   JOIN_COMPARE_DIR=""
   if [ ! -f "$_JC_LOG" ]; then
@@ -800,6 +832,15 @@ SUBRUN_MARK="$OUT/.subrun-start-full"
 touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
 decide_subrun_width
 note "check lanes direct/full + proxy/full (expect exit 1 each)"
+# Claim-before-start: BOTH deterministic checker names are claimed
+# BEFORE either lane launches, so a proxy claim failure exits with
+# zero lanes started (no direct child to reap and verify, no orphan).
+# Each background launch re-claims its own lane (idempotent: a
+# just-claimed absence re-checks clean) as defense in depth.
+demo_claim_checker_container "check-direct-full" \
+  || fail "full subrun direct/full: cannot claim checker container (fail closed)"
+demo_claim_checker_container "check-proxy-full" \
+  || fail "full subrun proxy/full: cannot claim checker container (fail closed)"
 run_check_bg direct full
 if [ "$SUBRUN_WIDTH" -lt 2 ]; then
   wait_check_subrun direct full \
@@ -980,30 +1021,38 @@ if [ "$PHASE" = all ] || [ "$PHASE" = compare ]; then
 # mask a pin regression if suppressed).
 # ---------------------------------------------------------------------------
 note "compare (expect exit 1 with exact diff)"
-SUBRUN_MARK="$OUT/.subrun-start-compare"
-touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
 decide_subrun_width
 SERIAL_ENV=0
 [ "$SUBRUN_WIDTH" -ge 2 ] || SERIAL_ENV=1
 _CMP_STATE=$(compare_statedir)
 rm -rf "$_CMP_STATE"
 mkdir -p "$_CMP_STATE" || fail "cannot create $_CMP_STATE"
+_CMP_MARK="$_CMP_STATE/start"
+touch "$_CMP_MARK" || fail "cannot create compare start marker"
+_CMP_LOG=$(compare_transcript)
 rm -f "$OUT/compare.log"
 demo_claim_checker_container "compare" \
   || fail "compare: cannot claim checker container (fail closed)"
 timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none \
   --name "$(demo_lane_cname "compare")" -v "$OUT:/out" \
   -e HASKOKI_DEMO_SERIAL_SUBRUNS="$SERIAL_ENV" "$TAG" \
-  compare > "$OUT/compare.log" 2>&1
+  compare > "$_CMP_LOG" 2>&1
 rc=$?
 demo_verify_checker_exit "compare" "compare" \
   || fail "compare: checker container survived (fail closed)"
+# Publish the authoritative transcript into the mount for archival +
+# the manifest validator. Post-exit (the lane is dead and verified
+# gone), so no lane writer can race or pre-forge this copy: any
+# /out/compare.log the lane planted mid-run is overwritten here, and
+# both run-ID checks pin from these capture bytes.
+cp "$_CMP_LOG" "$OUT/compare.log" \
+  || fail "compare: cannot publish transcript (fail closed)"
 [ "$rc" -eq 1 ] || fail "compare exited $rc, want 1"
-# Join: the run dir pins from THIS launch's own log (fresh state, no
-# re-lookup), and both lane subdirs must carry fresh lane evidence
+# Join: the run dir pins from the PARENT-OWNED capture (fresh state,
+# no re-lookup), and both lane subdirs must carry fresh lane evidence
 # before classification (container exit 1 proves both lanes completed:
 # any lane infrastructure failure exits 2 instead).
-join_compare_subrun "$SUBRUN_MARK" \
+join_compare_subrun "$_CMP_MARK" \
   || fail "compare failed to join (see marker above)"
 RUN_DIR="$JOIN_COMPARE_DIR"
 CC_BASE=$(basename "$RUN_DIR")

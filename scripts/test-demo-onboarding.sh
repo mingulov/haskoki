@@ -4,6 +4,15 @@
 # The first run catches missing /out; hands-on catches missing tools/config and
 # lost keys between clients/containers; remoting catches a client that never
 # reaches Haskoki.
+# Launch-verification scope: every leg below is exit-checked (a nonzero
+# container exit fails the leg; the hands-on version probes fail their
+# leg via sh -ec) and short-lived under timeout. These legs stay
+# unnamed by design: deterministic names + survivor verification are
+# scoped to checker lanes (check/compare/check-smoke in
+# scripts/test-demo-image.sh) whose findings feed the frozen sets. The
+# legs here consume no lane evidence — version strings and
+# orientation markers only — so a failure fails closed and a retry is
+# a fresh container, never a collision or a redirected verdict.
 set -u
 image=${1:?usage: test-demo-onboarding.sh IMAGE [OUTPUT-DIR]}
 out=${2:-$(mktemp -d)}

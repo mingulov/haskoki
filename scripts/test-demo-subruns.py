@@ -19,6 +19,7 @@ Three fixtures, all build-free (no container is ever invoked):
 
 Run: python3 scripts/test-demo-subruns.py
 """
+import hashlib
 import json
 import os
 import re
@@ -241,7 +242,10 @@ fake_compare() {
   # (injected diff line), FAKE_COMPARE_NOLANE=<lane> (delete that lane
   # subdir: missing lane evidence must fail the driver closed),
   # FAKE_COMPARE_DECOY=1 (plant a newer compare run dir with a
-  # drifted diff after the real one).
+  # drifted diff after the real one), FAKE_COMPARE_SWAPLOG=1 (forge
+  # the MOUNT compare.log mid-run: a decoy run with a drifted diff
+  # plus a mount log naming it), FAKE_COMPARE_FORGEMARK=1 (post-date
+  # the MOUNT start marker past the launch).
   _RD="$_OUT/compare-fake$$"
   mkdir -p "$_RD/direct" "$_RD/proxy" || exit 99
   cp "$FAKE_DIFF_FILE" "$_RD/diff.txt" || exit 99
@@ -276,6 +280,25 @@ fake_compare() {
     echo "passed failed INJECTED::decoy-run-dir" >> "$_DC/diff.txt"
     touch -d "@$(($(date +%s) + 30))" "$_DC/report.json" "$_DC"
   fi
+  if [ "${FAKE_COMPARE_SWAPLOG:-0}" = "1" ]; then
+    # A forged MOUNT transcript: a decoy run dir with a drifted diff
+    # plus a mount compare.log naming it (with the summary marker).
+    # The join must pin from the parent-owned capture, never this.
+    _SW="$_OUT/compare-swapforged"
+    rm -rf "$_SW"
+    cp -r "$_RD" "$_SW" || exit 99
+    echo "passed failed INJECTED::swaplog-forgery" >> "$_SW/diff.txt"
+    {
+      echo "run dir: $_SW"
+      echo "compare summary (direct/full vs proxy/full) ($_SW):"
+      echo "compare-FINDINGS: 66 unexpected diff(s) + 24 shared finding(s); report: $_SW/report.json"
+    } > "$_OUT/compare.log"
+  fi
+  if [ "${FAKE_COMPARE_FORGEMARK:-0}" = "1" ]; then
+    # A forged MOUNT freshness marker (post-dated past the launch):
+    # the join must use the parent-owned marker, never this.
+    touch -d "@$(($(date +%s) + 3600))" "$_OUT/.subrun-start-compare"
+  fi
   if [ -n "${_CNAME:-}" ]; then
     mkdir -p "$_DSTATE"
     if [ "${FAKE_COMPARE_SURVIVOR:-0}" = "1" ]; then
@@ -308,6 +331,16 @@ case "$sub" in
         fi
         if [ "${FAKE_INSPECT_MODE:-}" = "object-missing" ]; then
           echo "error: no such object: $_tgt" >&2; exit 1
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "mixed" ]; then
+          echo "Error: No such container: $_tgt"
+          echo "fake docker: Cannot connect to the Docker daemon" >&2; exit 1
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "killed" ]; then
+          echo "Error: No such container: $_tgt"; exit 137
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "wrong-name" ]; then
+          echo "Error: No such container: some-other-container"; exit 1
         fi
         if [ -f "$_DSTATE/name-$_tgt" ]; then
           cat "$_DSTATE/name-$_tgt"; exit 0
@@ -452,13 +485,20 @@ FAKE_CHECKER = """#!/bin/sh
 # (doctor exit), FAKE_NOLOG_LANE (skip report.jsonl),
 # FAKE_INCOMPLETE_LANE (summary incomplete), FAKE_LANE_SLEEP (overlap
 # markers in $FAKE_MARKER_DIR), FAKE_HANG_LANE (never-returning test:
-# exec a long sleep instead of writing results). Every test invocation
-# is logged.
+# exec a long sleep instead of writing results), FAKE_HANG_VERSION=1
+# (never-returning version probe). Every invocation is logged.
 echo "checker $* (lane $(basename "$PWD"))" >> "$FAKE_CHECKER_LOG"
 _lane="$(basename "$PWD")"
 case "$_lane" in direct|proxy) ;; *) _lane="unknown";; esac
 case "$1" in
-  version) echo "fake pkcs11-check 0.0-subrun"; exit 0;;
+  version)
+    if [ -n "${FAKE_MARKER_DIR:-}" ]; then
+      echo $$ > "$FAKE_MARKER_DIR/version.pid"
+    fi
+    if [ "${FAKE_HANG_VERSION:-0}" = "1" ]; then
+      exec sleep 300
+    fi
+    echo "fake pkcs11-check 0.0-subrun"; exit 0;;
   doctor)
     # Doctor runs in the entrypoint CWD (never the lane dir), so the
     # lane comes from argv: the proxy lane doctors the shim module.
@@ -983,6 +1023,22 @@ class FullSubrunTests(unittest.TestCase):
                       proc.stdout + proc.stderr)
         self.assertNotIn("check --mode proxy", fix.docker_log())
 
+    # Claim-before-start: a proxy claim failure exits with ZERO
+    # lanes started — the direct lane is never launched (no child to
+    # reap or verify, no orphan), and the phase fails closed.
+    def test_full_proxy_claim_failure_starts_no_lane(self):
+        fix = self.make(env={"FAKE_RM_FAIL": "1"})
+        state = Path(fix.env["FAKE_DOCKER_STATE"])
+        state.mkdir(parents=True, exist_ok=True)
+        out_hash = hashlib.sha256(str(fix.out).encode()).hexdigest()[:16]
+        (state / f"name-haskoki-demo-{out_hash}-check-proxy-full").write_text("true")
+        proc = fix.run_phase("full")
+        out = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("cannot claim checker container", out)
+        self.assertIn("RESIDUE PERSISTS", out)
+        self.assertNotIn("check --mode", fix.docker_log())
+
     # Overlap drain: a direct failure still reaps + verifies the
     # already-launched proxy lane before the phase fails (no orphaned
     # lane, no unverified exit).
@@ -1021,6 +1077,32 @@ class FullSubrunTests(unittest.TestCase):
         fix = self.make(env={"FAKE_INSPECT_MODE": "object-missing"})
         proc = fix.run_phase("full")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    # Strict absence: a mixed absence-plus-daemon-error response is
+    # UNKNOWN (fail closed), never gone — the absence phrase alone
+    # cannot prove exit when the daemon also reports an error.
+    def test_full_inspect_mixed_absence_and_daemon_error_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "mixed"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # ... and an interrupted inspect (SIGKILL status 137) carrying an
+    # absence line is UNKNOWN too: only the daemon's own refusal
+    # status proves absence.
+    def test_full_inspect_killed_status_with_absence_line_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "killed"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # ... and a refusal naming some OTHER container proves nothing
+    # here: the diagnostic must name the requested container.
+    def test_full_inspect_absence_for_other_name_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "wrong-name"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
 
     # Retry over the same OUT reaps prior-run residue at claim time
     # (deterministic names) and proceeds to a passing phase.
@@ -1148,6 +1230,30 @@ class CompareSubrunTests(unittest.TestCase):
             lane, rc, findings, logpath, cmd = line.split(" ", 4)
             self.assertEqual(findings, "24", receipt)
             self.assertNotIn("decoy", logpath, receipt)
+
+    # Parent-owned transcript: a forged mount compare.log (decoy
+    # run with a drifted diff, swapped in mid-run) cannot redirect
+    # the join — classification pins from the parent-owned capture,
+    # and the published mount copy is the capture, not the forgery.
+    def test_compare_swapped_mount_log_cannot_redirect_join(self):
+        fix = self.make(env={"FAKE_COMPARE_SWAPLOG": "1"})
+        proc = fix.run_phase("compare")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = fix.receipt().splitlines()
+        self.assertEqual(len(receipt), 2, receipt)
+        for line in receipt:
+            lane, rc, findings, logpath, cmd = line.split(" ", 4)
+            self.assertEqual(findings, "24", receipt)
+            self.assertNotIn("swapforged", logpath, receipt)
+        self.assertNotIn("swapforged", (fix.out / "compare.log").read_text())
+
+    # Parent-owned freshness: a forged (post-dated) mount start
+    # marker cannot stale-out the launch — the join uses the
+    # parent-owned marker.
+    def test_compare_forged_mount_marker_cannot_stale_join(self):
+        fix = self.make(env={"FAKE_COMPARE_FORGEMARK": "1"})
+        proc = fix.run_phase("compare")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     # A drifted diff still fails through the shipped classifier.
     def test_compare_diff_drift_fails_phase(self):
@@ -1301,6 +1407,29 @@ class EntrypointCompareTests(unittest.TestCase):
                 return
             time.sleep(0.2)
         self.fail(f"stub daemons survive: {last}")
+
+    def wait_version_probe(self, fix, timeout=60):
+        deadline = time.monotonic() + timeout
+        log = fix.root / "checker.log"
+        while time.monotonic() < deadline:
+            try:
+                text = log.read_text()
+            except OSError:
+                text = ""
+            if "checker version" in text:
+                return
+            time.sleep(0.1)
+        self.fail("checker version probe never started")
+
+    def kill_version_stub(self, fix):
+        try:
+            pid = int((fix.markers / "version.pid").read_text().strip())
+        except (OSError, ValueError):
+            return
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
     def kill_fixture_checkers(self, fix):
         for pidfile in sorted(fix.markers.glob("checker-*.pid")) + \
@@ -1460,6 +1589,33 @@ class EntrypointCompareTests(unittest.TestCase):
             elapsed = time.monotonic() - started
         finally:
             self.stop_compare(fix, proc)
+        self.assertEqual(proc.returncode, 143, out)
+        self.assertLess(elapsed, 30, f"shutdown took {elapsed:.1f}s")
+        self.assert_port_closed(port)
+        self.assert_no_fake_daemon()
+
+    # TERM while the checker VERSION probe is still BLOCKED
+    # (never-returning stub) shuts down bounded: the probe runs
+    # background + waited like every lane step, so cancellation
+    # terminates the tracked probe instead of waiting out the hang.
+    def test_compare_term_while_version_blocked_shuts_down_bounded(self):
+        fix = self.make(env={"FAKE_HANG_VERSION": "1",
+                             "FAKE_FINDINGS_direct": "0",
+                             "FAKE_FINDINGS_proxy": "0"})
+        proc = self.start_compare(fix)
+        try:
+            port = int(fix.env["HASKOKI_DEMO_PROXY_PORT"])
+            self.wait_port_open(port)
+            self.wait_checker_tests(fix, 2)
+            self.wait_version_probe(fix)
+            time.sleep(1)
+            started = time.monotonic()
+            proc.send_signal(signal.SIGTERM)
+            out = proc.communicate(timeout=60)[0]
+            elapsed = time.monotonic() - started
+        finally:
+            self.stop_compare(fix, proc)
+            self.kill_version_stub(fix)
         self.assertEqual(proc.returncode, 143, out)
         self.assertLess(elapsed, 30, f"shutdown took {elapsed:.1f}s")
         self.assert_port_closed(port)
