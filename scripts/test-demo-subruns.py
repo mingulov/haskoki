@@ -23,9 +23,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -65,6 +67,7 @@ FAKE_DOCKER = """#!/bin/sh
 # Fake docker for subrun tests: log every invocation, emulate the
 # demo-image entrypoint surface locally. Never contacts a real daemon.
 echo "docker $*" >> "$FAKE_DOCKER_LOG"
+_DSTATE="$FAKE_DOCKER_STATE"
 sub="$1"; shift
 
 fake_check() {
@@ -75,7 +78,13 @@ fake_check() {
   # FAKE_CHECK_EXTRA_LINE=<mode> (injected finding), FAKE_CHECK_NOLOG/
   # FAKE_CHECK_STALE=<mode> (unlink/backdate the HOST log; must stay
   # last: nothing may print after the stale touch),
-  # FAKE_CHECK_SWAP=<mode> (print the sibling lane's marker).
+  # FAKE_CHECK_SWAP=<mode> (print the sibling lane's marker),
+  # FAKE_CHECK_PRIOR_LOG=<mode> (overwrite the host log with a prior
+  # same-lane log naming a backdated run dir),
+  # FAKE_CHECK_DECOY=<mode> (plant a newer same-lane run dir with an
+  # injected finding after the real one),
+  # FAKE_CHECK_CORRUPT_RC=<mode> (overwrite the legacy rc file with
+  # 99 once the sibling lane starts).
   _M="$1"; _P="$2"
   _RD="$_OUT/check-$_M-$_P-fake$$"
   mkdir -p "$_RD" || exit 99
@@ -120,6 +129,69 @@ fake_check() {
   fi
   if [ "$_M" = "${FAKE_CHECK_STALE:-__none__}" ]; then
     touch -d "@$(($(date +%s) - 3600))" "$_HOSTLOG"
+  fi
+  if [ "$_M" = "${FAKE_CHECK_PRIOR_LOG:-__none__}" ]; then
+    # A PRIOR same-lane log copied over the fresh host log: names an
+    # old run dir whose report predates the phase. The join must pin
+    # the log-named run (stale -> fail closed), never the fresh dir.
+    _OLD="$_OUT/check-$_M-$_P-prior"
+    mkdir -p "$_OLD" || exit 99
+    cp "$_RD/findings.txt" "$_OLD/findings.txt" || exit 99
+    cp "$_RD/report.json" "$_OLD/report.json" || exit 99
+    touch -d "@$(($(date +%s) - 3600))" "$_OLD/report.json" "$_OLD"
+    {
+      echo "run dir: $_OLD"
+      echo "check summary [$_M/$_P] ($_OLD):"
+      echo "  checker native exit: $_RC"
+      echo "  findings ($_N):"
+      sed 's/^/    /' "$_OLD/findings.txt"
+      echo "check-FINDINGS: $_N finding(s); report: $_OLD/report.json"
+    } > "$_HOSTLOG"
+  fi
+  if [ "$_M" = "${FAKE_CHECK_DECOY:-__none__}" ]; then
+    # A NEWER same-lane run dir with drifted findings, created after
+    # the real one: classification must use the log-pinned run, never
+    # a second newest-dir lookup (which would land on the decoy).
+    _DC="$_OUT/check-$_M-$_P-decoy"
+    mkdir -p "$_DC" || exit 99
+    cp "$_RD/findings.txt" "$_DC/findings.txt" || exit 99
+    echo "failed INJECTED::decoy-run-dir" >> "$_DC/findings.txt"
+    _DN=$(wc -l < "$_DC/findings.txt")
+    printf '{"command": "check", "mode": "%s", "profile": "%s", "exit_code": %s, "findings_count": %s}\n' \
+      "$_M" "$_P" "$_RC" "$_DN" > "$_DC/report.json"
+    touch -d "@$(($(date +%s) + 30))" "$_DC/report.json" "$_DC"
+  fi
+  if [ "$_M" = "${FAKE_CHECK_CORRUPT_RC:-__none__}" ]; then
+    # Await the sibling lane's start marker, then overwrite THIS
+    # lane's legacy rc file with a bogus status: the join must use
+    # the wait status bound at launch, never the rc file bytes.
+    _SIB="proxy"; [ "$_M" = "proxy" ] && _SIB="direct"
+    ( _CN=0
+      while [ "$_CN" -lt 600 ]; do
+        if ls "$_OUT"/started-check-$_SIB-*-* >/dev/null 2>&1; then break; fi
+        _CN=$((_CN + 1))
+        sleep 0.1
+      done
+      echo 99 > "$_OUT/check-$_M-$_P.rc" ) >/dev/null 2>&1 &
+  fi
+  if [ -n "${_CNAME:-}" ]; then
+    # Named checker container final state (--rm semantics): gone by
+    # default; FAKE_CONTAINER_SURVIVOR (space-separated lane tags)
+    # keeps it running (client-killed-container-lived); LAG leaves it
+    # exited-but-present. The tag is the name suffix past the hash.
+    _CTAG=${_CNAME#haskoki-demo-}; _CTAG=${_CTAG#????????????????-}
+    mkdir -p "$_DSTATE"
+    case " ${FAKE_CONTAINER_SURVIVOR:-} " in
+      *" $_CTAG "*)
+        printf 'true' > "$_DSTATE/name-$_CNAME";;
+      *)
+        case " ${FAKE_CONTAINER_LAG:-} " in
+          *" $_CTAG "*)
+            printf 'false' > "$_DSTATE/name-$_CNAME";;
+          *)
+            rm -f "$_DSTATE/name-$_CNAME";;
+        esac;;
+    esac
   fi
   exit "$_RC"
 }
@@ -175,21 +247,34 @@ fake_compare() {
   echo "run dir: $_RD"
   echo "compare summary (direct/full vs proxy/full) ($_RD):"
   echo "compare-FINDINGS: 65 unexpected diff(s) + 24 shared finding(s); report: $_RD/report.json"
+  if [ -n "${_CNAME:-}" ]; then
+    mkdir -p "$_DSTATE"
+    if [ "${FAKE_COMPARE_SURVIVOR:-0}" = "1" ]; then
+      printf 'true' > "$_DSTATE/name-$_CNAME"
+    else
+      rm -f "$_DSTATE/name-$_CNAME"
+    fi
+  fi
   exit "${FAKE_COMPARE_RC:-1}"
 }
 
 case "$sub" in
   inspect)
-    _fmt=""
+    _fmt=""; _tgt=""
     while [ $# -gt 0 ]; do
       case "$1" in
-        --format) _fmt="${2:-}"; shift 2;;
-        *) shift;;
+        --format|-f) _fmt="${2:-}"; shift 2;;
+        *) _tgt="$1"; shift;;
       esac
     done
     case "$_fmt" in
       '{{.Id}}') echo "$FIXTURE_IMAGE";;
       '{{.Size}}') echo 509000000;;
+      '{{.State.Running}}')
+        if [ -f "$_DSTATE/name-$_tgt" ]; then
+          cat "$_DSTATE/name-$_tgt"; exit 0
+        fi
+        echo "fake docker: No such container: $_tgt" >&2; exit 1;;
       *) echo '[]';;
     esac
     exit 0;;
@@ -205,14 +290,28 @@ case "$sub" in
       *p11c*) mkdir -p "$2"; touch "$2/fakeext.so";;
     esac
     exit 0;;
-  rm) exit 0;;
+  rm)
+    if [ "${FAKE_RM_FAIL:-0}" = "1" ]; then
+      echo "fake docker: injected rm failure" >&2; exit 1
+    fi
+    _RRC=0
+    for _RARG in "$@"; do
+      case "$_RARG" in -*) continue;; esac
+      if [ -f "$_DSTATE/name-$_RARG" ]; then
+        rm -f "$_DSTATE/name-$_RARG"; echo "$_RARG"
+      else
+        echo "fake docker: No such container: $_RARG" >&2; _RRC=1
+      fi
+    done
+    exit $_RRC;;
   history) echo "1MB fake history"; exit 0;;
   run)
-    _OUT=""; _ENTRY=""
+    _OUT=""; _ENTRY=""; _CNAME=""
     while [ $# -gt 0 ]; do
       case "$1" in
         -v|--volume) _V="${2:-}"; _OUT="${_V%%:*}"; shift 2;;
         --entrypoint) _ENTRY="${2:-}"; shift 2;;
+        --name) _CNAME="${2:-}"; shift 2;;
         --network|--user|-e) shift 2;;
         --rm) shift;;
         -*) shift;;
@@ -329,9 +428,13 @@ case "$1" in
     eval '_OVR=${FAKE_RC_'"$_lane"':-}' 2>/dev/null || _OVR=""
     [ -n "$_OVR" ] && _RC="$_OVR"
     : > "$_STATE"; : > "$_POL"
+    if [ -n "${FAKE_MARKER_DIR:-}" ]; then
+      echo $$ > "$FAKE_MARKER_DIR/checker-$_lane.pid"
+    fi
     if [ -n "${FAKE_LANE_SLEEP:-}" ]; then
       date +%s > "$FAKE_MARKER_DIR/started-$_lane"
-      sleep "$FAKE_LANE_SLEEP"
+      sleep "$FAKE_LANE_SLEEP" & echo $! > "$FAKE_MARKER_DIR/sleeper-$_lane.pid"
+      wait $!
       date +%s > "$FAKE_MARKER_DIR/ended-$_lane"
     fi
     _INC="false"
@@ -469,6 +572,7 @@ class DriverFixture:
             "HASKOKI_DEMO_TEST_OUT": str(self.out),
             "FIXTURE_IMAGE": FIXTURE_IMAGE,
             "FAKE_DOCKER_LOG": str(self.root / "docker.log"),
+            "FAKE_DOCKER_STATE": str(self.root / "docker-state"),
             "REAL_CLASSIFY": str(cc / "compare-classify"),
         })
         # The caller never inherits ambient demo/concurrency settings
@@ -710,6 +814,48 @@ class FullSubrunTests(unittest.TestCase):
         self.assertIn("subrun direct/full: MISMATCH LOG (fail closed)",
                       proc.stdout + proc.stderr)
 
+    # Identity binding: a prior same-lane log copied over the fresh
+    # host log names a backdated run dir. The join must pin the
+    # log-named run (stale report -> fail closed), never drift to the
+    # fresh dir a newest-dir lookup would select.
+    def test_full_prior_log_copy_naming_old_run_fails_closed(self):
+        fix = self.make(env={"FAKE_CHECK_PRIOR_LOG": "direct"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("subrun direct/full: STALE REPORT (fail closed)",
+                      proc.stdout + proc.stderr)
+
+    # No second lookup: a newer same-lane decoy dir with drifted
+    # findings must not reach classification; the receipt and the
+    # exact checks read the log-pinned run.
+    def test_full_newer_decoy_run_dir_does_not_drift_classification(self):
+        fix = self.make(env={"FAKE_CHECK_DECOY": "proxy"})
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = fix.receipt().splitlines()
+        self.assertEqual(len(receipt), 2, receipt)
+        for line in receipt:
+            lane, rc, findings, logpath, cmd = line.split(" ", 4)
+            self.assertEqual(findings, "24", receipt)
+
+    # Wait-status binding: a bogus legacy rc value planted after the
+    # lane exits (serially, once the sibling starts) must not reach
+    # the verdict; the join reports the bound wait status.
+    def test_full_wait_status_bound_not_rc_file(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "1",
+                             "FAKE_CHECK_SLEEP": "2",
+                             "FAKE_CHECK_CORRUPT_RC": "direct"})
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = fix.receipt().splitlines()
+        lanes = {}
+        for line in receipt:
+            lane, rc, findings, logpath, cmd = line.split(" ", 4)
+            lanes[lane] = rc
+        self.assertEqual(lanes.get("direct"), "1", receipt)
+        self.assertEqual(
+            (fix.out / "check-direct-full.rc").read_text().strip(), "99")
+
     # HASKOKI_MAX_SLOTS=1 (via the shared helper) serializes the
     # subruns too: same verdicts, no overlap, receipt still written.
     def test_full_max_slots_one_runs_serially(self):
@@ -733,6 +879,74 @@ class FullSubrunTests(unittest.TestCase):
         self.assertEqual(len(marks), 2, marks)
         self.assertTrue(any_overlap(marks),
                         f"HASKOKI_JOBS must not serialize subruns: {marks}")
+
+    # Container-exit verification: a checker container that outlives
+    # its client is force-removed and fails the phase closed, even
+    # when the removal succeeds (the lane evidence is void).
+    def test_full_survivor_container_reaped_and_fails_closed(self):
+        fix = self.make(env={"FAKE_CONTAINER_SURVIVOR": "check-direct-full"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        out = proc.stdout + proc.stderr
+        self.assertIn("SURVIVOR checker container", out)
+        self.assertIn("check-direct-full", out)
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-check-direct-full")
+
+    # Serial slot discipline: a surviving direct container blocks the
+    # proxy launch (verified EXIT before the slot releases).
+    def test_full_serial_survivor_blocks_slot_release(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "1",
+                             "FAKE_CONTAINER_SURVIVOR": "check-direct-full"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("SURVIVOR checker container",
+                      proc.stdout + proc.stderr)
+        self.assertNotIn("check --mode proxy", fix.docker_log())
+
+    # Retry over the same OUT reaps prior-run residue at claim time
+    # (deterministic names) and proceeds to a passing phase.
+    def test_full_retry_reaps_prior_residue(self):
+        fix = self.make(env={"FAKE_CONTAINER_SURVIVOR": "check-direct-full",
+                             "FAKE_RM_FAIL": "1"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        del fix.env["FAKE_CONTAINER_SURVIVOR"]
+        del fix.env["FAKE_RM_FAIL"]
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("stale residue", proc.stdout + proc.stderr)
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-check-direct-full")
+
+    # --rm lag (exited-but-present) is quietly cleaned, not a failure.
+    def test_full_exited_lag_container_cleaned_quietly(self):
+        fix = self.make(env={"FAKE_CONTAINER_LAG": "check-proxy-full"})
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("SURVIVOR", proc.stdout + proc.stderr)
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-check-proxy-full")
+
+    # Every checker launch carries a deterministic name (same OUT hash
+    # for both lanes, distinct lane tags).
+    def test_full_checker_runs_carry_stable_names(self):
+        fix = self.make()
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        runs = self.check_runs(fix)
+        self.assertEqual(len(runs), 2, fix.docker_log())
+        names = {}
+        for line in runs:
+            found = re.search(
+                r"--name (haskoki-demo-[0-9a-f]{16}-check-(direct|proxy)-full)",
+                line)
+            self.assertIsNotNone(found, line)
+            names[found.group(2)] = found.group(1)
+        self.assertEqual(set(names), {"direct", "proxy"}, runs)
+        direct_hash = names["direct"].split("-")[2]
+        proxy_hash = names["proxy"].split("-")[2]
+        self.assertEqual(direct_hash, proxy_hash, runs)
 
     # An unusable helper decision falls back to serial subruns (never
     # to skipped evidence): the phase still passes.
@@ -783,6 +997,17 @@ class CompareSubrunTests(unittest.TestCase):
             self.assertTrue((fix.out / logpath).exists(), receipt)
             self.assertTrue(logpath.endswith(f"/{lane}/checker.log"), receipt)
             self.assertRegex(cmd, r"docker run .* compare$", receipt)
+
+    # Container-exit verification: a compare container that outlives
+    # its client is force-removed and fails the phase closed.
+    def test_compare_survivor_container_reaped_and_fails_closed(self):
+        fix = self.make(env={"FAKE_COMPARE_SURVIVOR": "1"})
+        proc = fix.run_phase("compare")
+        self.assertNotEqual(proc.returncode, 0)
+        out = proc.stdout + proc.stderr
+        self.assertIn("SURVIVOR checker container", out)
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-compare")
 
     # Fail closed: a compare run dir missing one lane's evidence fails
     # the phase before classification.
@@ -863,6 +1088,135 @@ class EntrypointCompareTests(unittest.TestCase):
         log = (fix.root / "checker.log").read_text()
         return [line for line in log.splitlines() if line.startswith("checker test ")]
 
+    def wait_port_open(self, port, timeout=60):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            sock = socket.socket()
+            sock.settimeout(1)
+            try:
+                sock.connect(("127.0.0.1", port))
+                return
+            except OSError:
+                time.sleep(0.1)
+            finally:
+                sock.close()
+        self.fail(f"proxy port {port} never accepted (no readiness)")
+
+    def assert_port_closed(self, port):
+        sock = socket.socket()
+        sock.settimeout(2)
+        try:
+            sock.connect(("127.0.0.1", port))
+        except OSError:
+            return
+        finally:
+            sock.close()
+        self.fail(f"proxy port {port} still accepts (daemon survived)")
+
+    def wait_checker_tests(self, fix, count, timeout=60):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                runs = self.checker_test_runs(fix)
+            except OSError:
+                runs = []
+            if len(runs) >= count:
+                return
+            time.sleep(0.1)
+        self.fail(f"checker test runs never reached {count}")
+
+    def marker_pids(self):
+        found = []
+        proc = Path("/proc")
+        if not proc.is_dir():
+            return found
+        for cmdline in proc.glob("[0-9]*/cmdline"):
+            try:
+                data = cmdline.read_bytes()
+            except OSError:
+                continue
+            if b"subrun-fake-proxy-daemon" in data:
+                try:
+                    found.append(int(cmdline.parent.name))
+                except ValueError:
+                    pass
+        return found
+
+    def assert_no_fake_daemon(self):
+        # The worker trap stops the daemon before the parent exits; a
+        # brief grace covers scheduling lag, then zero must remain.
+        deadline = time.monotonic() + 10
+        last = []
+        while time.monotonic() < deadline:
+            last = self.marker_pids()
+            if not last:
+                return
+            time.sleep(0.2)
+        self.fail(f"stub daemons survive: {last}")
+
+    def kill_fixture_checkers(self, fix):
+        for pidfile in sorted(fix.markers.glob("checker-*.pid")) + \
+                sorted(fix.markers.glob("sleeper-*.pid")):
+            try:
+                pid = int(pidfile.read_text().strip())
+            except (OSError, ValueError):
+                continue
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    def ppid_map(self):
+        table = {}
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                content = stat.read_text()
+            except OSError:
+                continue
+            try:
+                pid = int(content.split(" ", 1)[0])
+                rest = content[content.rindex(")") + 2:].split()
+                table[pid] = int(rest[1])
+            except (ValueError, IndexError):
+                continue
+        return table
+
+    def proxy_worker_pid(self, entry_pid):
+        # The entrypoint child whose subtree holds the stub daemon.
+        table = self.ppid_map()
+        children = [pid for pid, ppid in table.items()
+                    if ppid == entry_pid]
+        daemons = set(self.marker_pids())
+        for child in children:
+            seen, stack = set(), [child]
+            while stack:
+                pid = stack.pop()
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                if pid in daemons:
+                    return child
+                stack.extend(c for c, p in table.items() if p == pid)
+        return None
+
+    def start_compare(self, fix):
+        return subprocess.Popen(
+            ["sh", str(fix.root / "bin" / "haskoki-demo"), "compare"],
+            cwd=fix.root, env=fix.env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def stop_compare(self, fix, proc):
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+        self.kill_fixture_checkers(fix)
+
     # Both lanes overlap (exactly two checker executions) and agree:
     # identical transcripts diff empty with shared findings → exit 1.
     def test_compare_lanes_overlap_and_agree(self):
@@ -917,6 +1271,50 @@ class EntrypointCompareTests(unittest.TestCase):
         fix = self.make(env={"FAKE_INCOMPLETE_LANE": "direct"})
         proc = fix.run_compare()
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+
+    # Interruption after proxy readiness kills the daemon: the
+    # parent forwards cancellation to both workers and reaps them
+    # (exit 143), and the owning proxy worker stops its daemon.
+    def test_compare_interrupt_after_proxy_readiness_kills_daemon(self):
+        fix = self.make(env={"FAKE_LANE_SLEEP": "30",
+                             "FAKE_FINDINGS_direct": "0",
+                             "FAKE_FINDINGS_proxy": "0"})
+        proc = self.start_compare(fix)
+        try:
+            port = int(fix.env["HASKOKI_DEMO_PROXY_PORT"])
+            self.wait_port_open(port)
+            self.wait_checker_tests(fix, 2)
+            time.sleep(1)
+            proc.send_signal(signal.SIGTERM)
+            out = proc.communicate(timeout=60)[0]
+        finally:
+            self.stop_compare(fix, proc)
+        self.assertEqual(proc.returncode, 143, out)
+        self.assert_port_closed(port)
+        self.assert_no_fake_daemon()
+
+    # TERM straight to the proxy worker still stops its daemon (the
+    # cleanup lives in the owning worker); the parent then fails the
+    # compare closed with exit 2 while the direct lane completes.
+    def test_compare_term_to_proxy_worker_kills_daemon(self):
+        fix = self.make(env={"FAKE_LANE_SLEEP": "5",
+                             "FAKE_FINDINGS_direct": "0",
+                             "FAKE_FINDINGS_proxy": "0"})
+        proc = self.start_compare(fix)
+        try:
+            port = int(fix.env["HASKOKI_DEMO_PROXY_PORT"])
+            self.wait_port_open(port)
+            self.wait_checker_tests(fix, 2)
+            worker = self.proxy_worker_pid(proc.pid)
+            self.assertIsNotNone(worker)
+            os.kill(worker, signal.SIGTERM)
+            out = proc.communicate(timeout=90)[0]
+        finally:
+            self.stop_compare(fix, proc)
+        self.assertEqual(proc.returncode, 2, out)
+        self.assertIn("infrastructure failure", out)
+        self.assert_port_closed(port)
+        self.assert_no_fake_daemon()
 
     # HASKOKI_DEMO_SERIAL_SUBRUNS=1 runs the same lanes sequentially
     # with byte-identical diff/shared verdicts (same-rev equivalence).

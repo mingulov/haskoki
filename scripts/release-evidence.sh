@@ -581,20 +581,82 @@ hash_demo_logs() {
   done
 }
 
+demo_subrun_runid() {
+  # $1 = log path, $2 = required "run dir:" basename prefix
+  # (check-<lane>-full- | compare-). Prints the validated run
+  # basename, else nothing (always returns 0: emptiness is the
+  # verdict). Mirrors the driver's join pinning
+  # (scripts/test-demo-image.sh): exactly one run-dir line, a
+  # lane-shaped basename, and a strict suffix charset.
+  _RID_N=$(grep -c '^run dir: ' "$1" 2>/dev/null) || _RID_N=0
+  [ "$_RID_N" = "1" ] || return 0
+  _RID_LINE=$(grep '^run dir: ' "$1" 2>/dev/null)
+  _RID_BASE=${_RID_LINE##*/}
+  case "$_RID_BASE" in
+    "$2"*) ;;
+    *) return 0 ;;
+  esac
+  _RID_SUF=${_RID_BASE#"$2"}
+  case "$_RID_SUF" in ''|*[!A-Za-z0-9_.-]*) return 0 ;; esac
+  printf '%s' "$_RID_BASE"
+}
+
+demo_subrun_cname() {
+  # $1 = phase OUT dir, $2 = lane tag. Prints the deterministic
+  # checker-container name (mirrors demo_lane_cname in
+  # scripts/test-demo-image.sh; the phase OUT is this runner's own
+  # launch parameter, so this is independently retained data, not
+  # receipt data).
+  _SC_HASH=$(printf '%s' "$1" | sha256sum | awk '{print $1}' | cut -c1-16)
+  printf 'haskoki-demo-%s-%s' "$_SC_HASH" "$2"
+}
+
+demo_subrun_check_cmd() {
+  # $1 = phase OUT dir, $2 = lane, $3 = step timeout, $4 = image id.
+  # Prints the expected full-lane check command (mirrors
+  # check_cmd_for in scripts/test-demo-image.sh byte-exactly; the
+  # quote-escaping sed is inlined like the receipt emitter below,
+  # since this block is copied verbatim).
+  _SE_OUT=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+  _SE_IMG=$(printf '%s' "$4" | sed "s/'/'\\\\''/g")
+  printf "timeout -s KILL %s docker run --rm --network none --name %s -v '%s:/out' '%s' check --mode %s --profile full" \
+    "$3" "$(demo_subrun_cname "$1" "check-$2-full")" "$_SE_OUT" "$_SE_IMG" "$2"
+}
+
+demo_subrun_compare_cmd() {
+  # $1 = phase OUT dir, $2 = serial env (0|1), $3 = step timeout,
+  # $4 = image id. Prints the expected compare command (mirrors
+  # compare_cmd_for in scripts/test-demo-image.sh byte-exactly).
+  _SE_OUT=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+  _SE_IMG=$(printf '%s' "$4" | sed "s/'/'\\\\''/g")
+  printf "timeout -s KILL %s docker run --rm --network none --name %s -v '%s:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=%s '%s' compare" \
+    "$3" "$(demo_subrun_cname "$1" "compare")" "$_SE_OUT" "$2" "$_SE_IMG"
+}
+
 join_subrun_receipts() {
   # No args (uses _DI_DIR/_DI_MARK/DEMO_LOG/DEMO_RC plus the stashed
   # _DI_JRC_full/_DI_JRC_compare join verdicts). For full/compare:
   # validates $phase/subrun-receipts.tsv (fresh, exactly the
   # direct+proxy lanes, numeric rc/findings, a log relpath resolving
   # under the phase OUT dir and fresher than the run start, non-empty
-  # command) and rehashes each lane log into DEMO_SUBRUN_RESULTS (one
-  # SUBRUN manifest line per lane: command, exit, findings, rehashed
-  # lane-log digest). A passed phase with an unusable receipt fails the
-  # step closed; a missed phase keeps its verdict (lines are emitted
-  # when the receipt is usable, as lane evidence); a phase that never
-  # ran contributes nothing. Free of record/fail calls like the other
-  # join helpers: verdicts flow through DEMO_RC + DEMO_LOG marker lines.
+  # command) and CROSS-CHECKS every field against independently
+  # retained launch/result data BEFORE hashing and emitting the
+  # SUBRUN manifest line: the lane log path must equal the expected
+  # relpath, the run identity must pin from the hashed lane log's own
+  # "run dir:" line (the check lane log for full, compare.log for
+  # compare), the command must equal the recomputed
+  # launch argv (compare allows the serial bit 0|1: the driver's own
+  # slot decision, both values legitimate), the status must equal the
+  # passed phase's implied lane exit (a missed phase has no honest
+  # expectation, so numeric shape only), and the finding count must
+  # equal the pinned findings.txt line count. A passed phase with an
+  # unusable receipt fails the step closed; a missed phase keeps its
+  # verdict (lines are emitted when the receipt is usable, as lane
+  # evidence); a phase that never ran contributes nothing. Free of
+  # record/fail calls like the other join helpers: verdicts flow
+  # through DEMO_RC + DEMO_LOG marker lines.
   DEMO_SUBRUN_RESULTS=""
+  _SR_STEP_TIMEOUT="${HASKOKI_DEMO_STEP_TIMEOUT:-7200}"
   for _SR_P in full compare; do
     _SR_OUT="$_DI_DIR/$_SR_P"
     _SR_RCF="$_DI_DIR/$_SR_P.rc"
@@ -607,10 +669,16 @@ join_subrun_receipts() {
     esac
     _SR_FILE="$_SR_OUT/subrun-receipts.tsv"
     _SR_BAD=""
+    _SR_CMP_RUNID=""
+    if [ "$_SR_P" = "compare" ]; then
+      _SR_CMP_RUNID=$(demo_subrun_runid "$_SR_OUT/compare.log" "compare-")
+    fi
     if [ ! -f "$_SR_FILE" ]; then
       _SR_BAD="MISSING RECEIPT"
     elif [ -z "$(find "$_SR_FILE" -newer "$_DI_MARK" 2>/dev/null)" ]; then
       _SR_BAD="STALE RECEIPT"
+    elif [ "$_SR_P" = "compare" ] && [ -z "$_SR_CMP_RUNID" ]; then
+      _SR_BAD="RUN ID MISMATCH"
     else
       _SR_SEEN=""
       _SR_TMP=""
@@ -632,10 +700,53 @@ join_subrun_receipts() {
         case "$_SR_CMD" in '') _SR_OK=0; break;; esac
         case " $_SR_SEEN " in *" $_SR_LANE "*) _SR_OK=0; break;; esac
         _SR_SEEN="${_SR_SEEN:+$_SR_SEEN }$_SR_LANE"
+        if [ "$_SR_P" = "full" ]; then
+          _SR_WANTLOG="check-$_SR_LANE-full.log"
+        else
+          _SR_WANTLOG="$_SR_CMP_RUNID/$_SR_LANE/checker.log"
+        fi
+        if [ "$_SR_LREL" != "$_SR_WANTLOG" ]; then
+          _SR_BAD="$_SR_LANE LOGPATH MISMATCH"; _SR_OK=0; break
+        fi
         _SR_PATH="$_SR_OUT/$_SR_LREL"
         if [ ! -f "$_SR_PATH" ]; then _SR_BAD="MISSING LOG"; _SR_OK=0; break; fi
         if [ -z "$(find "$_SR_PATH" -newer "$_DI_MARK" 2>/dev/null)" ]; then
           _SR_BAD="STALE LOG"; _SR_OK=0; break
+        fi
+        if [ "$_SR_P" = "full" ]; then
+          _SR_RUNID=$(demo_subrun_runid "$_SR_PATH" "check-$_SR_LANE-full-")
+          _SR_FINDFILE="$_SR_OUT/$_SR_RUNID/findings.txt"
+        else
+          _SR_RUNID="$_SR_CMP_RUNID"
+          _SR_FINDFILE="$_SR_OUT/$_SR_RUNID/$_SR_LANE/findings.txt"
+        fi
+        if [ -z "$_SR_RUNID" ]; then
+          _SR_BAD="$_SR_LANE RUN ID MISMATCH"; _SR_OK=0; break
+        fi
+        _SR_WANTFIND=$(wc -l <"$_SR_FINDFILE" 2>/dev/null) || _SR_WANTFIND=""
+        _SR_WANTFIND=${_SR_WANTFIND##* }
+        case "$_SR_WANTFIND" in ''|*[!0-9]*)
+          _SR_BAD="$_SR_LANE FINDINGS MISMATCH"; _SR_OK=0; break;;
+        esac
+        if [ "$_SR_FIND" != "$_SR_WANTFIND" ]; then
+          _SR_BAD="$_SR_LANE FINDINGS MISMATCH"; _SR_OK=0; break
+        fi
+        if [ "$_SR_P" = "full" ]; then
+          _SR_WANTCMD=$(demo_subrun_check_cmd "$_SR_OUT" "$_SR_LANE" "$_SR_STEP_TIMEOUT" "$DEMO_IMAGE_ID")
+          if [ "$_SR_CMD" != "$_SR_WANTCMD" ]; then
+            _SR_BAD="$_SR_LANE COMMAND MISMATCH"; _SR_OK=0; break
+          fi
+          _SR_WANTRC=1
+        else
+          _SR_WANTCMD0=$(demo_subrun_compare_cmd "$_SR_OUT" 0 "$_SR_STEP_TIMEOUT" "$DEMO_IMAGE_ID")
+          _SR_WANTCMD1=$(demo_subrun_compare_cmd "$_SR_OUT" 1 "$_SR_STEP_TIMEOUT" "$DEMO_IMAGE_ID")
+          if [ "$_SR_CMD" != "$_SR_WANTCMD0" ] && [ "$_SR_CMD" != "$_SR_WANTCMD1" ]; then
+            _SR_BAD="$_SR_LANE COMMAND MISMATCH"; _SR_OK=0; break
+          fi
+          _SR_WANTRC=0
+        fi
+        if [ "$_SR_JRC" -eq 0 ] && [ "$_SR_RCV" != "$_SR_WANTRC" ]; then
+          _SR_BAD="$_SR_LANE STATUS MISMATCH"; _SR_OK=0; break
         fi
         _SR_SUM=$(sha256sum "$_SR_PATH" 2>/dev/null | awk '{print $1}')
         if [ -z "$_SR_SUM" ]; then _SR_OK=0; break; fi

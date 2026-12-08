@@ -342,11 +342,19 @@ run_check() {
   # All lanes run with --network none (plan section 7.1: runtime
   # scenarios need no external network; the loopback proxy is
   # unaffected). A hidden network fetch would fail loudly here.
+  # The lane's deterministic container name is claimed before the
+  # launch and verified EXIT after the client returns.
   note "check --mode $1 --profile $2 (expect exit $3)"
+  _RC_TAG="check-$1-$2"
+  demo_claim_checker_container "$_RC_TAG" \
+    || fail "check $1/$2: cannot claim checker container (fail closed)"
   timeout -s KILL "$STEP_TIMEOUT" \
-    docker run --rm --network none -v "$OUT:/out" "$TAG" \
+    docker run --rm --network none --name "$(demo_lane_cname "$_RC_TAG")" \
+      -v "$OUT:/out" "$TAG" \
       check --mode "$1" --profile "$2" > "$OUT/check-$1-$2.log" 2>&1
   rc=$?
+  demo_verify_checker_exit "$_RC_TAG" "check $1/$2" \
+    || fail "check $1/$2: checker container survived (fail closed)"
   if [ "$rc" -ne "$3" ]; then
     dump_check_tail "$1" "$2" "$rc" "$3"
     fail "check $1/$2 exited $rc, want $3"
@@ -367,15 +375,15 @@ check_cmd_for() {
   # (the executed argv with quoted paths; replayable verbatim). Pure in
   # OUT/TAG/STEP_TIMEOUT, which never change mid-phase, so the receipt
   # recomputes it instead of storing launch state.
-  printf "timeout -s KILL %s docker run --rm --network none -v '%s:/out' '%s' check --mode %s --profile %s" \
-    "$STEP_TIMEOUT" "$(demo_sq "$OUT")" "$(demo_sq "$TAG")" "$1" "$2"
+  printf "timeout -s KILL %s docker run --rm --network none --name %s -v '%s:/out' '%s' check --mode %s --profile %s" \
+    "$STEP_TIMEOUT" "$(demo_lane_cname "check-$1-$2")" "$(demo_sq "$OUT")" "$(demo_sq "$TAG")" "$1" "$2"
 }
 
 compare_cmd_for() {
   # $1 = serial env (0|1). Prints the recorded compare command (the
   # executed argv with quoted paths; replayable verbatim).
-  printf "timeout -s KILL %s docker run --rm --network none -v '%s:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=%s '%s' compare" \
-    "$STEP_TIMEOUT" "$(demo_sq "$OUT")" "$1" "$(demo_sq "$TAG")"
+  printf "timeout -s KILL %s docker run --rm --network none --name %s -v '%s:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=%s '%s' compare" \
+    "$STEP_TIMEOUT" "$(demo_lane_cname "compare")" "$(demo_sq "$OUT")" "$1" "$(demo_sq "$TAG")"
 }
 
 SUBRUN_WIDTH=2
@@ -402,44 +410,162 @@ decide_subrun_width() {
   return 0
 }
 
+subrun_statedir() {
+  # $1 = mode, $2 = profile. Prints this lane's per-launch state dir
+  # (recreated fresh by run_check_bg): the lane pid, the bound wait
+  # status and the pinned run dir all live here, so a prior launch's
+  # files can never satisfy this launch's join.
+  printf '%s/.subrun-%s-%s' "$OUT" "$1" "$2"
+}
+
+demo_lane_cname() {
+  # $1 = lane tag (check-<mode>-<profile> | compare). Prints this OUT
+  # dir's deterministic checker-container name for the lane: a retry
+  # over the same OUT reuses the name, so the pre-launch claim reaps
+  # prior-run residue instead of colliding with it. Pure in $OUT
+  # (fixed per invocation), so the release-evidence receipt check
+  # recomputes it instead of storing launch state.
+  if [ -z "${DEMO_OUT_HASH:-}" ]; then
+    DEMO_OUT_HASH=$(printf '%s' "$OUT" | sha256sum | awk '{print $1}' | cut -c1-16)
+  fi
+  printf 'haskoki-demo-%s-%s' "$DEMO_OUT_HASH" "$1"
+}
+
+demo_container_running() {
+  # $1 = container name. Prints the container state ("true"/"false"),
+  # or nothing when the container is gone (always returns 0:
+  # emptiness means gone). Only the exact daemon answers count: any
+  # other output is unusable, so it maps to gone (a live container
+  # the inspect cannot see still fails the launch loudly on the
+  # name). Bounded like the wave reap helpers.
+  _DR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) || _DR_OUT=""
+  case "$_DR_OUT" in
+    true|false) printf '%s' "$_DR_OUT" ;;
+    *) printf '' ;;
+  esac
+}
+
+demo_remove_container() {
+  # $1 = container name. Best-effort force removal (always returns 0;
+  # the caller re-verifies).
+  timeout -s KILL 60 docker rm -f "$1" >/dev/null 2>&1 || true
+}
+
+demo_claim_checker_container() {
+  # $1 = lane tag. Pre-launch claim of the lane's deterministic
+  # container name: reaps prior-run residue (a retry over this OUT)
+  # and verifies zero remains. Returns 0 claimed, 1 with a marker
+  # line when residue persists (the launch would name-collide).
+  _CL_TAG="$1"
+  _CL_NAME=$(demo_lane_cname "$_CL_TAG")
+  _CL_STATE=$(demo_container_running "$_CL_NAME")
+  if [ -z "$_CL_STATE" ]; then
+    return 0
+  fi
+  echo "checker container $_CL_NAME (lane $_CL_TAG): stale residue ($_CL_STATE), force-removing (retry over $OUT)"
+  demo_remove_container "$_CL_NAME"
+  _CL_STATE=$(demo_container_running "$_CL_NAME")
+  if [ -n "$_CL_STATE" ]; then
+    echo "checker container $_CL_NAME (lane $_CL_TAG): RESIDUE PERSISTS (fail closed)"
+    return 1
+  fi
+  return 0
+}
+
+demo_verify_checker_exit() {
+  # $1 = lane tag, $2 = label. Post-wait EXIT verification for the
+  # lane's checker container: gone already -> 0 silent;
+  # exited-but-present (--rm lag) -> quiet rm, 0; still running ->
+  # SURVIVOR line, rm -f, re-verify: 1 either way (a container that
+  # outlived its client voids the lane evidence, even when removed).
+  _VX_TAG="$1"; _VX_WHAT="$2"
+  _VX_NAME=$(demo_lane_cname "$_VX_TAG")
+  _VX_STATE=$(demo_container_running "$_VX_NAME")
+  if [ -z "$_VX_STATE" ]; then
+    return 0
+  fi
+  if [ "$_VX_STATE" != "true" ]; then
+    demo_remove_container "$_VX_NAME"
+    return 0
+  fi
+  echo "$_VX_WHAT: SURVIVOR checker container $_VX_NAME (fail closed)"
+  demo_remove_container "$_VX_NAME"
+  _VX_STATE=$(demo_container_running "$_VX_NAME")
+  if [ "$_VX_STATE" = "true" ]; then
+    echo "$_VX_WHAT: survivor persists after force-removal (fail closed)"
+  fi
+  return 1
+}
+
 run_check_bg() {
-  # $1 = mode, $2 = profile. Launches one check lane in the background:
-  # the subrun log + rc file are recreated (never reused), the lane
-  # exit lands in the rc file, and the pid joins SUBRUN_PIDS for the
-  # caller to wait on.
+  # $1 = mode, $2 = profile. Launches one check lane in the background
+  # in a FRESH per-launch state dir holding the lane pid; the subrun
+  # log is recreated (never reused) and the lane's deterministic
+  # checker-container name is claimed before the launch (a retry over
+  # this OUT reaps prior residue instead of colliding). The caller
+  # binds the wait status with wait_check_subrun, verifies the
+  # container EXIT with demo_verify_checker_exit, and joins evidence
+  # with join_check_subrun.
   _CB_MODE="$1"; _CB_PROF="$2"
-  rm -f "$OUT/check-$_CB_MODE-$_CB_PROF.log" "$OUT/check-$_CB_MODE-$_CB_PROF.rc"
+  _CB_STATE=$(subrun_statedir "$_CB_MODE" "$_CB_PROF")
+  rm -rf "$_CB_STATE"
+  mkdir -p "$_CB_STATE" || fail "cannot create $_CB_STATE"
+  rm -f "$OUT/check-$_CB_MODE-$_CB_PROF.log"
+  _CB_TAG="check-$_CB_MODE-$_CB_PROF"
+  demo_claim_checker_container "$_CB_TAG" \
+    || fail "cannot claim checker container for $_CB_MODE/$_CB_PROF (fail closed)"
+  _CB_NAME=$(demo_lane_cname "$_CB_TAG")
   ( timeout -s KILL "$STEP_TIMEOUT" \
-      docker run --rm --network none -v "$OUT:/out" "$TAG" \
+      docker run --rm --network none --name "$_CB_NAME" -v "$OUT:/out" "$TAG" \
       check --mode "$_CB_MODE" --profile "$_CB_PROF" \
-      >"$OUT/check-$_CB_MODE-$_CB_PROF.log" 2>&1
-    echo "$?" >"$OUT/check-$_CB_MODE-$_CB_PROF.rc" ) &
-  SUBRUN_PIDS="${SUBRUN_PIDS:+$SUBRUN_PIDS }$!"
+      >"$OUT/check-$_CB_MODE-$_CB_PROF.log" 2>&1 ) &
+  echo "$!" >"$_CB_STATE/pid" || fail "cannot record $_CB_MODE/$_CB_PROF pid"
+}
+
+wait_check_subrun() {
+  # $1 = mode, $2 = profile. Waits the launch recorded in the lane's
+  # fresh state dir and binds its wait status there (wait.rc): the
+  # join reads THIS status, never a file the lane run could rewrite.
+  # Returns 0 with the status bound, or 1 with a marker line when the
+  # launch record itself is missing or malformed.
+  _WS_MODE="$1"; _WS_PROF="$2"
+  _WS_STATE=$(subrun_statedir "$_WS_MODE" "$_WS_PROF")
+  _WS_PID=$(cat "$_WS_STATE/pid" 2>/dev/null) || _WS_PID=""
+  case "$_WS_PID" in ''|*[!0-9]*)
+    echo "subrun $_WS_MODE/$_WS_PROF: MISSING LAUNCH (fail closed)"
+    return 1;;
+  esac
+  wait "$_WS_PID" 2>/dev/null
+  echo "$?" >"$_WS_STATE/wait.rc" || return 1
+  return 0
 }
 
 join_check_subrun() {
   # $1 = mode, $2 = profile, $3 = want exit (informational: the caller
   # verdicts after joining every subrun), $4 = start marker. Fail-closed
-  # join for one finished subrun: a numeric rc fresher than the phase
-  # start, a log that exists, is fresher than the phase start and
-  # carries THIS lane's marker, plus a fresh run dir with its report.
-  # Returns 0 with JOIN_SUBRUN_RC set to the lane exit, or 1 with a
-  # marker line when anything is missing, stale or mismatched (the lane
-  # exit alone cannot carry the verdict: full lanes want exit 1, so a
-  # bare default would pass a failed join as success).
+  # join for one finished subrun: the wait status bound at launch
+  # (wait.rc in the fresh state dir), a log that exists, is fresher
+  # than the phase start and carries THIS lane's marker, plus the run
+  # dir PINNED from the log's own "run dir:" line (exactly one such
+  # line, naming a check-<mode>-<profile>-* dir whose report is
+  # fresher than the phase start). The pinned dir is recorded in the
+  # state dir and used through classification: no second lookup that
+  # can drift to a different run.
+  # Returns 0 with JOIN_SUBRUN_RC set to the bound lane exit and
+  # JOIN_SUBRUN_DIR set to the pinned run dir, or 1 with a marker line
+  # when anything is missing, stale or mismatched (the lane exit alone
+  # cannot carry the verdict: full lanes want exit 1, so a bare
+  # default would pass a failed join as success).
   _JS_MODE="$1"; _JS_PROF="$2"; _JS_WANT="$3"; _JS_MARK="$4"
   _JS_LOG="$OUT/check-$_JS_MODE-$_JS_PROF.log"
-  _JS_RC="$OUT/check-$_JS_MODE-$_JS_PROF.rc"
+  _JS_STATE=$(subrun_statedir "$_JS_MODE" "$_JS_PROF")
   JOIN_SUBRUN_RC=""
-  _JS_VAL=$(cat "$_JS_RC" 2>/dev/null) || _JS_VAL=""
+  JOIN_SUBRUN_DIR=""
+  _JS_VAL=$(cat "$_JS_STATE/wait.rc" 2>/dev/null) || _JS_VAL=""
   case "$_JS_VAL" in ''|*[!0-9]*)
-    echo "subrun $_JS_MODE/$_JS_PROF: MISSING RC (fail closed)"
+    echo "subrun $_JS_MODE/$_JS_PROF: MISSING WAIT STATUS (fail closed)"
     return 1;;
   esac
-  if [ -z "$(find "$_JS_RC" -newer "$_JS_MARK" 2>/dev/null)" ]; then
-    echo "subrun $_JS_MODE/$_JS_PROF: STALE RC (fail closed)"
-    return 1
-  fi
   if [ ! -f "$_JS_LOG" ]; then
     echo "subrun $_JS_MODE/$_JS_PROF: MISSING LOG (fail closed)"
     return 1
@@ -452,8 +578,31 @@ join_check_subrun() {
     echo "subrun $_JS_MODE/$_JS_PROF: MISMATCH LOG (fail closed)"
     return 1
   fi
-  _JS_RUN=$(latest_run "check-$_JS_MODE-$_JS_PROF")
-  if [ -z "$_JS_RUN" ] || [ ! -f "$_JS_RUN/report.json" ]; then
+  _JS_RUNS=$(grep -c '^run dir: ' "$_JS_LOG" 2>/dev/null) || _JS_RUNS=0
+  case "$_JS_RUNS" in
+    1) ;;
+    0)
+      echo "subrun $_JS_MODE/$_JS_PROF: MISSING RUN ID (fail closed)"
+      return 1;;
+    *)
+      echo "subrun $_JS_MODE/$_JS_PROF: AMBIGUOUS RUN ID (fail closed)"
+      return 1;;
+  esac
+  _JS_LINE=$(grep '^run dir: ' "$_JS_LOG" 2>/dev/null)
+  _JS_BASE=${_JS_LINE##*/}
+  case "$_JS_BASE" in
+    "check-$_JS_MODE-$_JS_PROF-"*) ;;
+    *)
+      echo "subrun $_JS_MODE/$_JS_PROF: BAD RUN ID (fail closed)"
+      return 1;;
+  esac
+  _JS_SUFFIX=${_JS_BASE#"check-$_JS_MODE-$_JS_PROF-"}
+  case "$_JS_SUFFIX" in ''|*[!A-Za-z0-9_.-]*)
+    echo "subrun $_JS_MODE/$_JS_PROF: BAD RUN ID (fail closed)"
+    return 1;;
+  esac
+  _JS_RUN="$OUT/$_JS_BASE"
+  if [ ! -d "$_JS_RUN" ] || [ ! -f "$_JS_RUN/report.json" ]; then
     echo "subrun $_JS_MODE/$_JS_PROF: MISSING REPORT (fail closed)"
     return 1
   fi
@@ -461,7 +610,14 @@ join_check_subrun() {
     echo "subrun $_JS_MODE/$_JS_PROF: STALE REPORT (fail closed)"
     return 1
   fi
+  if [ ! -f "$_JS_RUN/findings.txt" ]; then
+    echo "subrun $_JS_MODE/$_JS_PROF: MISSING FINDINGS (fail closed)"
+    return 1
+  fi
+  echo "$_JS_RUN" >"$_JS_STATE/rundir" \
+    || fail "cannot pin $_JS_MODE/$_JS_PROF run dir"
   JOIN_SUBRUN_RC="$_JS_VAL"
+  JOIN_SUBRUN_DIR="$_JS_RUN"
   return 0
 }
 
@@ -532,24 +688,37 @@ SUBRUN_MARK="$OUT/.subrun-start-full"
 touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
 decide_subrun_width
 note "check lanes direct/full + proxy/full (expect exit 1 each)"
-SUBRUN_PIDS=""
 run_check_bg direct full
 if [ "$SUBRUN_WIDTH" -lt 2 ]; then
-  for _SP_PID in $SUBRUN_PIDS; do
-    wait "$_SP_PID" 2>/dev/null
-  done
-  SUBRUN_PIDS=""
+  wait_check_subrun direct full \
+    || fail "full subrun direct/full: wait failed (fail closed)"
+  demo_verify_checker_exit "check-direct-full" "check direct/full" \
+    || fail "check direct/full: checker container survived (fail closed)"
 fi
 run_check_bg proxy full
-for _SP_PID in $SUBRUN_PIDS; do
-  wait "$_SP_PID" 2>/dev/null
-done
+if [ "$SUBRUN_WIDTH" -lt 2 ]; then
+  wait_check_subrun proxy full \
+    || fail "full subrun proxy/full: wait failed (fail closed)"
+  demo_verify_checker_exit "check-proxy-full" "check proxy/full" \
+    || fail "check proxy/full: checker container survived (fail closed)"
+else
+  wait_check_subrun direct full \
+    || fail "full subrun direct/full: wait failed (fail closed)"
+  demo_verify_checker_exit "check-direct-full" "check direct/full" \
+    || fail "check direct/full: checker container survived (fail closed)"
+  wait_check_subrun proxy full \
+    || fail "full subrun proxy/full: wait failed (fail closed)"
+  demo_verify_checker_exit "check-proxy-full" "check proxy/full" \
+    || fail "check proxy/full: checker container survived (fail closed)"
+fi
 join_check_subrun direct full 1 "$SUBRUN_MARK"
 JS_DIRECT=$?
 RC_DIRECT=$JOIN_SUBRUN_RC
+PIN_DIRECT=$JOIN_SUBRUN_DIR
 join_check_subrun proxy full 1 "$SUBRUN_MARK"
 JS_PROXY=$?
 RC_PROXY=$JOIN_SUBRUN_RC
+PIN_PROXY=$JOIN_SUBRUN_DIR
 if [ "$JS_DIRECT" -ne 0 ] || [ "$JS_PROXY" -ne 0 ]; then
   fail "full subruns failed to join (direct=$JS_DIRECT proxy=$JS_PROXY)"
 fi
@@ -562,11 +731,11 @@ fi
 if [ "$RC_DIRECT" -ne 1 ] || [ "$RC_PROXY" -ne 1 ]; then
   fail "full subruns exited direct=$RC_DIRECT proxy=$RC_PROXY, want 1/1"
 fi
-echo "check direct/full: exit $RC_DIRECT, joined"
-echo "check proxy/full: exit $RC_PROXY, joined"
-N_DIRECT=$(wc -l < "$(latest_run "check-direct-full")/findings.txt")
+echo "check direct/full: exit $RC_DIRECT, joined at $PIN_DIRECT"
+echo "check proxy/full: exit $RC_PROXY, joined at $PIN_PROXY"
+N_DIRECT=$(wc -l < "$PIN_DIRECT/findings.txt")
 N_DIRECT=${N_DIRECT##* }
-N_PROXY=$(wc -l < "$(latest_run "check-proxy-full")/findings.txt")
+N_PROXY=$(wc -l < "$PIN_PROXY/findings.txt")
 N_PROXY=${N_PROXY##* }
 {
   printf 'direct %s %s check-direct-full.log %s\n' \
@@ -575,7 +744,7 @@ N_PROXY=${N_PROXY##* }
     "$RC_PROXY" "$N_PROXY" "$(check_cmd_for proxy full)"
 } >"$OUT/subrun-receipts.tsv"
 echo "full subruns receipt: $OUT/subrun-receipts.tsv"
-RUN_DIR=$(latest_run "check-direct-full")
+RUN_DIR="$PIN_DIRECT"
 cat > "$OUT/exp-full-direct.txt" <<'EOF'
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC]
@@ -608,7 +777,7 @@ if ! diff -u "$OUT/exp-full-direct.txt" "$RUN_DIR/findings.txt"; then
 fi
 echo "check direct/full: exact 24 findings match"
 
-RUN_DIR=$(latest_run "check-proxy-full")
+RUN_DIR="$PIN_PROXY"
 cat > "$OUT/exp-full-proxy.txt" <<'EOF'
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]
 failed test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC]
@@ -697,10 +866,15 @@ touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
 decide_subrun_width
 SERIAL_ENV=0
 [ "$SUBRUN_WIDTH" -ge 2 ] || SERIAL_ENV=1
-timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none -v "$OUT:/out" \
+demo_claim_checker_container "compare" \
+  || fail "compare: cannot claim checker container (fail closed)"
+timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none \
+  --name "$(demo_lane_cname "compare")" -v "$OUT:/out" \
   -e HASKOKI_DEMO_SERIAL_SUBRUNS="$SERIAL_ENV" "$TAG" \
   compare > "$OUT/compare.log" 2>&1
 rc=$?
+demo_verify_checker_exit "compare" "compare" \
+  || fail "compare: checker container survived (fail closed)"
 [ "$rc" -eq 1 ] || fail "compare exited $rc, want 1"
 RUN_DIR=$(latest_run compare)
 [ -n "$RUN_DIR" ] && [ -f "$RUN_DIR/report.json" ] \
@@ -961,10 +1135,15 @@ timeout -s KILL "$STEP_TIMEOUT" docker run --rm --user 19876:19876 \
   -v "$OUT:/out" "$TAG" demo > "$OUT/uid-demo.log" 2>&1
 rc=$?
 [ "$rc" -eq 0 ] || fail "UID demo exited $rc, want 0"
+demo_claim_checker_container "check-direct-smoke" \
+  || fail "UID smoke/direct: cannot claim checker container (fail closed)"
 timeout -s KILL "$STEP_TIMEOUT" docker run --rm --user 19876:19876 \
+  --name "$(demo_lane_cname "check-direct-smoke")" \
   -v "$OUT:/out" "$TAG" check --mode direct --profile smoke \
   > "$OUT/uid-smoke.log" 2>&1
 rc=$?
+demo_verify_checker_exit "check-direct-smoke" "UID smoke/direct" \
+  || fail "UID smoke/direct: checker container survived (fail closed)"
 [ "$rc" -eq 0 ] || fail "UID smoke exited $rc, want 0"
 echo "arbitrary UID: demo + smoke/direct hold"
 
@@ -976,15 +1155,25 @@ timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none \
   -v "$OUT:/out" "$TAG" demo > "$OUT/nonet-demo.log" 2>&1
 rc=$?
 [ "$rc" -eq 0 ] || fail "nonet demo exited $rc, want 0"
+demo_claim_checker_container "check-direct-smoke" \
+  || fail "nonet smoke/direct: cannot claim checker container (fail closed)"
 timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none \
+  --name "$(demo_lane_cname "check-direct-smoke")" \
   -v "$OUT:/out" "$TAG" check --mode direct --profile smoke \
   > "$OUT/nonet-smoke-direct.log" 2>&1
 rc=$?
+demo_verify_checker_exit "check-direct-smoke" "nonet smoke/direct" \
+  || fail "nonet smoke/direct: checker container survived (fail closed)"
 [ "$rc" -eq 0 ] || fail "nonet smoke/direct exited $rc, want 0"
+demo_claim_checker_container "check-proxy-smoke" \
+  || fail "nonet smoke/proxy: cannot claim checker container (fail closed)"
 timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none \
+  --name "$(demo_lane_cname "check-proxy-smoke")" \
   -v "$OUT:/out" "$TAG" check --mode proxy --profile smoke \
   > "$OUT/nonet-smoke-proxy.log" 2>&1
 rc=$?
+demo_verify_checker_exit "check-proxy-smoke" "nonet smoke/proxy" \
+  || fail "nonet smoke/proxy: checker container survived (fail closed)"
 [ "$rc" -eq 0 ] || fail "nonet smoke/proxy exited $rc, want 0"
 echo "--network none: demo + smoke/direct + smoke/proxy hold"
 

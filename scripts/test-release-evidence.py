@@ -366,12 +366,25 @@ exit 0
 # subruns in $OUT/subrun-receipts.tsv (lane rc findings log-relpath
 # command, one line per lane) ahead of the fail exit, so a failed
 # phase still carries lane evidence like a classification failure.
-# Knobs: FAKE_DEMO_NOSUBRUN_PHASE skips the receipt;
+# The stub also plants the independently-checkable evidence the
+# receipt cross-check reads: per-lane run dirs with findings.txt (24
+# lines) + report.json, lane logs carrying their "run dir:" line
+# (check-<lane>-full.log for full, compare.log for compare).
+# Receipt commands carry the deterministic checker-container --name.
+# Knobs:
+# FAKE_DEMO_NOSUBRUN_PHASE skips the receipt;
 # FAKE_DEMO_STALE_SUBRUN_PHASE backdates it one hour;
 # FAKE_DEMO_SUBRUN_NOLOG_PHASE deletes a referenced lane log;
 # FAKE_DEMO_SUBRUN_STALELOG_PHASE backdates a referenced lane log;
 # FAKE_DEMO_SUBRUN_GARBAGE_PHASE keeps one valid line plus a malformed
-# line (malformed line AND incomplete lane set).
+# line (malformed line AND incomplete lane set);
+# FAKE_DEMO_SUBRUN_TAMPER_RC_PHASE rewrites the direct line's rc to 99;
+# FAKE_DEMO_SUBRUN_TAMPER_FINDINGS_PHASE rewrites its findings to 777;
+# FAKE_DEMO_SUBRUN_TAMPER_CMD_PHASE replaces its command with junk;
+# FAKE_DEMO_SUBRUN_SWAPLOG_PHASE points its logpath at the proxy log;
+# FAKE_DEMO_SUBRUN_NORUNID_PHASE strips the direct run identity (the
+# run-dir line of check-direct-full.log for full, of compare.log for
+# compare).
 STUB_DEMO_IMAGE = """#!/bin/sh
 _LOG="$(dirname "${HASKOKI_DEMO_TEST_OUT:-/none}")/${1-}.log"
 _LOG_PHASE="${1-}"
@@ -431,20 +444,49 @@ if { [ "${1-}" = "full" ] || [ "${1-}" = "compare" ]; } && [ -n "${HASKOKI_DEMO_
   if [ "${1-}" != "${FAKE_DEMO_NOSUBRUN_PHASE:-__none__}" ]; then
     _SR_OUT="$HASKOKI_DEMO_TEST_OUT"
     _SR_IMG="${HASKOKI_DEMO_IMAGE:-unset}"
+    _SR_HASH=$(printf '%s' "$_SR_OUT" | sha256sum | awk '{print $1}' | cut -c1-16)
     if [ "${1-}" = "full" ]; then
-      echo "lane log direct/full (stub)" > "$_SR_OUT/check-direct-full.log"
-      echo "lane log proxy/full (stub)" > "$_SR_OUT/check-proxy-full.log"
+      for _SR_LANE in direct proxy; do
+        mkdir -p "$_SR_OUT/check-$_SR_LANE-full-stub" || exit 99
+        : > "$_SR_OUT/check-$_SR_LANE-full-stub/findings.txt"
+        _SR_I=1
+        while [ "$_SR_I" -le 24 ]; do
+          echo "failed stub::finding_${_SR_LANE}_$_SR_I" >> "$_SR_OUT/check-$_SR_LANE-full-stub/findings.txt"
+          _SR_I=$((_SR_I + 1))
+        done
+        printf '{"command": "check", "mode": "%s", "profile": "full", "exit_code": 1, "findings_count": 24}\n' \
+          "$_SR_LANE" > "$_SR_OUT/check-$_SR_LANE-full-stub/report.json"
+        {
+          echo "run dir: $_SR_OUT/check-$_SR_LANE-full-stub"
+          echo "check summary [$_SR_LANE/full] ($_SR_OUT/check-$_SR_LANE-full-stub):"
+          echo "lane log $_SR_LANE/full (stub)"
+        } > "$_SR_OUT/check-$_SR_LANE-full.log"
+      done
       {
-        echo "direct 1 24 check-direct-full.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' check --mode direct --profile full"
-        echo "proxy 1 24 check-proxy-full.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' check --mode proxy --profile full"
+        echo "direct 1 24 check-direct-full.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-check-direct-full -v '$_SR_OUT:/out' '$_SR_IMG' check --mode direct --profile full"
+        echo "proxy 1 24 check-proxy-full.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-check-proxy-full -v '$_SR_OUT:/out' '$_SR_IMG' check --mode proxy --profile full"
       } > "$_SR_OUT/subrun-receipts.tsv"
     else
       mkdir -p "$_SR_OUT/compare-stub/direct" "$_SR_OUT/compare-stub/proxy"
-      echo "lane log direct (stub)" > "$_SR_OUT/compare-stub/direct/checker.log"
-      echo "lane log proxy (stub)" > "$_SR_OUT/compare-stub/proxy/checker.log"
+      for _SR_LANE in direct proxy; do
+        : > "$_SR_OUT/compare-stub/$_SR_LANE/findings.txt"
+        _SR_I=1
+        while [ "$_SR_I" -le 24 ]; do
+          echo "failed stub::finding_${_SR_LANE}_$_SR_I" >> "$_SR_OUT/compare-stub/$_SR_LANE/findings.txt"
+          _SR_I=$((_SR_I + 1))
+        done
+        echo "lane log $_SR_LANE (stub)" > "$_SR_OUT/compare-stub/$_SR_LANE/checker.log"
+        echo "check summary [$_SR_LANE/full]" >> "$_SR_OUT/compare-stub/$_SR_LANE/checker.log"
+      done
+      if [ "compare" != "${FAKE_DEMO_SUBRUN_NORUNID_PHASE:-__none__}" ]; then
+        {
+          echo "run dir: $_SR_OUT/compare-stub"
+          echo "compare-FINDINGS: 65 unexpected diff(s) + 24 shared finding(s); report: $_SR_OUT/compare-stub/report.json"
+        } > "$_SR_OUT/compare.log"
+      fi
       {
-        echo "direct 0 24 compare-stub/direct/checker.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' compare"
-        echo "proxy 0 24 compare-stub/proxy/checker.log timeout -s KILL 7200 docker run --rm --network none -v '$_SR_OUT:/out' '$_SR_IMG' compare"
+        echo "direct 0 24 compare-stub/direct/checker.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-compare -v '$_SR_OUT:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=0 '$_SR_IMG' compare"
+        echo "proxy 0 24 compare-stub/proxy/checker.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-compare -v '$_SR_OUT:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=0 '$_SR_IMG' compare"
       } > "$_SR_OUT/subrun-receipts.tsv"
     fi
     if [ "${1-}" = "${FAKE_DEMO_SUBRUN_NOLOG_PHASE:-__none__}" ]; then
@@ -466,9 +508,39 @@ if { [ "${1-}" = "full" ] || [ "${1-}" = "compare" ]; } && [ -n "${HASKOKI_DEMO_
       echo "bogus receipt line without fields" >> "$_SR_OUT/subrun-receipts.tsv.tmp"
       mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
     fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_TAMPER_RC_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh tampering subrun rc for phase $1" >&2
+      awk 'NR==1{$2=99; print} NR!=1' "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
+      mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_TAMPER_FINDINGS_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh tampering subrun findings for phase $1" >&2
+      awk 'NR==1{$3=777; print} NR!=1' "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
+      mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_TAMPER_CMD_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh tampering subrun command for phase $1" >&2
+      awk 'NR==1{print $1, $2, $3, $4, "echo pwned"} NR!=1' "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
+      mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_SWAPLOG_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh swapping subrun logpath for phase $1" >&2
+      if [ "${1-}" = "full" ]; then
+        _SR_TO="check-proxy-full.log"
+      else
+        _SR_TO="compare-stub/proxy/checker.log"
+      fi
+      awk -v to="$_SR_TO" 'NR==1{$4=to; print} NR!=1' "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
+      mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
+    fi
     if [ "${1-}" = "${FAKE_DEMO_STALE_SUBRUN_PHASE:-__none__}" ]; then
       echo "stub driver test-demo-image.sh backdating subrun receipt for phase $1" >&2
       touch -d "@$(($(date +%s) - 3600))" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_NORUNID_PHASE:-__none__}" ] && [ "${1-}" = "full" ]; then
+      echo "stub driver test-demo-image.sh stripping lane run id for phase $1" >&2
+      grep -v '^run dir: ' "$_SR_OUT/check-direct-full.log" > "$_SR_OUT/check-direct-full.log.tmp"
+      mv "$_SR_OUT/check-direct-full.log.tmp" "$_SR_OUT/check-direct-full.log"
     fi
   fi
 fi
@@ -1413,6 +1485,118 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("test-demo-image.sh MISS", fix.manifest())
         combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
         self.assertIn("subruns full: BAD RECEIPT (fail closed)", combined)
+
+    # Receipt cross-checks: a well-formed but tampered direct line is
+    # rejected against independently retained launch/result data
+    # (status, finding count, command, lane log path), never hashed
+    # and emitted. One test per tampered dimension.
+    def test_demo_subrun_tampered_status_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_TAMPER_RC_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns full: direct STATUS MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["compare-direct", "compare-proxy"])
+
+    def test_demo_subrun_tampered_findings_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_TAMPER_FINDINGS_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: direct FINDINGS MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["full-direct", "full-proxy"])
+
+    def test_demo_subrun_tampered_command_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_TAMPER_CMD_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns full: direct COMMAND MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["compare-direct", "compare-proxy"])
+
+    def test_demo_subrun_swapped_logpath_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_SWAPLOG_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: direct LOGPATH MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["full-direct", "full-proxy"])
+
+    # The full tamper combo (rc + findings + command + logpath on one
+    # line) is rejected without emitting that phase's lane lines.
+    def test_demo_subrun_tampered_combo_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_TAMPER_RC_PHASE": "full",
+                             "FAKE_DEMO_SUBRUN_TAMPER_FINDINGS_PHASE": "full",
+                             "FAKE_DEMO_SUBRUN_TAMPER_CMD_PHASE": "full",
+                             "FAKE_DEMO_SUBRUN_SWAPLOG_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["compare-direct", "compare-proxy"])
+
+    # Run-identity pinning: a receipt whose lane/phase log carries
+    # no run-dir line cannot pin its run and is rejected.
+    def test_demo_subrun_missing_lane_run_id_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_NORUNID_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns full: direct RUN ID MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["compare-direct", "compare-proxy"])
+
+    def test_demo_subrun_missing_compare_run_id_fails_closed(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_NORUNID_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: RUN ID MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["full-direct", "full-proxy"])
+
+    # Missed-phase relaxation: a failed phase has no honest lane
+    # status to check against, so an intact receipt still emits its
+    # lane evidence lines while the step keeps its miss.
+    def test_demo_failed_phase_still_emits_intact_subrun_lines(self):
+        fix = self.make(env={"FAKE_DEMO_FAIL_PHASE": "full"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["compare-direct", "compare-proxy",
+                                 "full-direct", "full-proxy"])
+
+    # ... while a tampered receipt on a failed phase emits nothing
+    # for that phase (noted as already missed, not a new failure).
+    def test_demo_failed_phase_with_tampered_receipt_emits_no_lines(self):
+        fix = self.make(env={"FAKE_DEMO_FAIL_PHASE": "compare",
+                             "FAKE_DEMO_SUBRUN_TAMPER_CMD_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: receipt unusable "
+                      "(direct COMMAND MISMATCH; phase already missed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["full-direct", "full-proxy"])
 
     def read_pidfile(self, pidfile, timeout_secs=5.0):
         # Pidfiles are opened before their content lands (the child

@@ -525,6 +525,27 @@ daemon_stop() {
   fi
 }
 
+compare_cleanup() {
+  # Cancellation forwarder for compare: TERM both lane workers (the
+  # proxy worker owns the daemon and stops it in its own trap), reap
+  # them, then stop any daemon owned by this shell (serial lanes run
+  # here, so DAEMON_PID is set on that path only). Free of set -u
+  # hazards: the worker pids are cleared once reaped.
+  if [ -n "${CMP_D_PID:-}" ]; then
+    kill -TERM "$CMP_D_PID" 2>/dev/null || true
+  fi
+  if [ -n "${CMP_P_PID:-}" ]; then
+    kill -TERM "$CMP_P_PID" 2>/dev/null || true
+  fi
+  if [ -n "${CMP_D_PID:-}" ]; then
+    wait "$CMP_D_PID" 2>/dev/null || true
+  fi
+  if [ -n "${CMP_P_PID:-}" ]; then
+    wait "$CMP_P_PID" 2>/dev/null || true
+  fi
+  daemon_stop
+}
+
 daemon_start() {
   # $1 = run dir, $2 = module path; sets DAEMON_PID; proxy.toml + log in run dir.
   run="$1"; mod="$2"
@@ -884,15 +905,21 @@ cmd_compare() {
   say "run dir: $run"
   mkdir -p "$run/direct" "$run/proxy" || return 2
 
+  CMP_D_PID=""
+  CMP_P_PID=""
   trap daemon_stop EXIT
-  trap 'daemon_stop; exit 143' INT TERM
+  trap 'compare_cleanup; exit 143' INT TERM
   # Sub-run overlap: the direct and proxy lanes run concurrently as
   # background jobs with independent out dirs ($run/direct, $run/proxy:
   # own checker state, logs, findings) and a single owner per daemon
-  # (the proxy lane starts and stops its own; DAEMON_PID stays
-  # subshell-local). HASKOKI_DEMO_SERIAL_SUBRUNS=1 runs the same lanes
-  # back to back instead (same-rev baseline and loaded-host escape;
-  # the driver threads it from the serial-slots decision).
+  # (the proxy lane starts and stops its own in its own trap;
+  # DAEMON_PID stays subshell-local, so the parent's trap only
+  # forwards cancellation to the workers and reaps them). A caught
+  # trap never propagates into a background subshell, so each worker
+  # installs its own below. HASKOKI_DEMO_SERIAL_SUBRUNS=1 runs the
+  # same lanes back to back instead (same-rev baseline and
+  # loaded-host escape; the driver threads it from the serial-slots
+  # decision).
   if [ "${HASKOKI_DEMO_SERIAL_SUBRUNS:-0}" = "1" ]; then
     say "--- sub-run: direct/full (serial) ---"
     run_lane "$run/direct" direct full "$FULL_MARKER" "$FULL_MATCH"
@@ -902,11 +929,16 @@ cmd_compare() {
     rc2=$?
   else
     say "--- sub-run: direct/full (background) ---"
-    run_lane "$run/direct" direct full "$FULL_MARKER" "$FULL_MATCH" >"$run/direct/lane.log" 2>&1 & d_pid=$!
+    ( trap 'exit 143' INT TERM
+      run_lane "$run/direct" direct full "$FULL_MARKER" "$FULL_MATCH" ) >"$run/direct/lane.log" 2>&1 & d_pid=$!
+    CMP_D_PID=$d_pid
     say "--- sub-run: proxy/full (background) ---"
-    run_lane "$run/proxy" proxy full "$FULL_MARKER" "$FULL_MATCH" >"$run/proxy/lane.log" 2>&1 & p_pid=$!
+    ( trap 'daemon_stop; exit 143' INT TERM; trap daemon_stop EXIT
+      run_lane "$run/proxy" proxy full "$FULL_MARKER" "$FULL_MATCH" ) >"$run/proxy/lane.log" 2>&1 & p_pid=$!
+    CMP_P_PID=$p_pid
     wait "$d_pid"; rc1=$?
     wait "$p_pid"; rc2=$?
+    CMP_D_PID=""; CMP_P_PID=""
     # Deterministic host log: replay each lane's chatter in lane order
     # (stdout in text mode; stderr in json mode, where stdout is pure JSON).
     if [ "$outmode" = "json" ]; then
