@@ -447,6 +447,51 @@ compare_transcript() {
   printf '%s/compare.log' "$(compare_statedir)"
 }
 
+demo_publish_compare_transcript() {
+  # $1 = parent-owned capture, $2 = mount destination ($OUT/compare.log).
+  # Post-exit publication of the authoritative transcript for archival +
+  # the manifest validator. Installs a FRESH regular file at the exact
+  # destination WITHOUT following any previous entry there: a
+  # lane-planted directory or symlink (or anything but a plain regular
+  # file) fails closed instead of being written through or adopted,
+  # while a forged regular file is replaced. The install is temp +
+  # atomic rename over the destination (never a copy through it), so
+  # the destination ends up holding the complete capture bytes or the
+  # phase fails. Returns 0 published, 1 with a marker line otherwise.
+  _PUB_SRC="$1"; _PUB_DST="$2"
+  if [ -L "$_PUB_DST" ]; then
+    echo "compare: refusing to publish over symlink $_PUB_DST (fail closed)"
+    return 1
+  fi
+  if [ -e "$_PUB_DST" ] && [ ! -f "$_PUB_DST" ]; then
+    echo "compare: refusing to publish over non-regular $_PUB_DST (fail closed)"
+    return 1
+  fi
+  _PUB_TMP=$(mktemp "${_PUB_DST}.tmp.XXXXXX" 2>/dev/null) || _PUB_TMP=""
+  if [ -z "$_PUB_TMP" ]; then
+    echo "compare: cannot stage transcript (fail closed)"
+    return 1
+  fi
+  if ! cat "$_PUB_SRC" >"$_PUB_TMP" 2>/dev/null; then
+    rm -f "$_PUB_TMP"
+    echo "compare: cannot stage transcript (fail closed)"
+    return 1
+  fi
+  if ! python3 - "$_PUB_TMP" "$_PUB_DST" <<'PY' 2>/dev/null; then
+import os, sys
+os.replace(sys.argv[1], sys.argv[2])
+PY
+    rm -f "$_PUB_TMP"
+    echo "compare: cannot publish transcript (fail closed)"
+    return 1
+  fi
+  if [ ! -f "$_PUB_DST" ] || [ -L "$_PUB_DST" ]; then
+    echo "compare: published transcript is not a regular file (fail closed)"
+    return 1
+  fi
+  return 0
+}
+
 demo_lane_cname() {
   # $1 = lane tag (check-<mode>-<profile> | compare). Prints this OUT
   # dir's deterministic checker-container name for the lane: a retry
@@ -464,16 +509,21 @@ demo_container_running() {
   # $1 = container name. Prints the container state ("true"/"false"),
   # or nothing when the container is affirmatively gone (returns 0).
   # Absence is proven ONLY by the daemon's own refusal: exit status 1
-  # carrying a COMPLETE absence diagnostic ("Error: No such
-  # container: <name>", "error: no such object: <name>", matched
-  # case-insensitively) that names THIS container. Anything else is
-  # UNKNOWN (nothing printed, returns 1) and the caller fails closed:
-  # an interrupted inspect (timeout SIGKILL 137/124, missing binary,
-  # signal), a mixed absence-plus-daemon-error response, a refusal
-  # naming some other container, a daemon error, or any output that is
-  # not exactly true/false — an exact true/false match alone cannot
-  # prove exit, and a live container the inspect cannot see must never
-  # read as gone. Bounded like the wave reap helpers.
+  # whose output IS the complete absence diagnostic — exactly one
+  # non-empty line (the daemon prefixes its refusal with a blank line;
+  # only blank lines may surround the diagnostic) carrying an absence
+  # phrase ("no such container" / "no such object", matched
+  # case-insensitively) and naming THIS container EXACTLY (the line
+  # ends with the requested name after a separator: a refusal naming a
+  # longer container that merely starts with the requested name, or any
+  # other name, proves nothing). Anything else is UNKNOWN (nothing
+  # printed, returns 1) and the caller fails closed: an interrupted
+  # inspect (timeout SIGKILL 137/124, missing binary, signal), a mixed
+  # absence-plus-error response, an unexpected error (daemon,
+  # permission), or any output that is not exactly true/false — an
+  # exact true/false match alone cannot prove exit, and a live
+  # container the inspect cannot see must never read as gone. Bounded
+  # like the wave reap helpers.
   _DR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>&1)
   _DR_RC=$?
   if [ "$_DR_RC" -eq 0 ]; then
@@ -487,17 +537,36 @@ demo_container_running() {
   fi
   _DR_LOWER=$(printf '%s' "$_DR_OUT" | tr '[:upper:]' '[:lower:]')
   case "$_DR_LOWER" in
-    *"cannot connect"*|*"connection refused"*|*"connection reset"*|*"daemon"*|*"context deadline"*|*"i/o timeout"*|*"tls handshake"*)
+    *"cannot connect"*|*"connection refused"*|*"connection reset"*|*"daemon"*|*"context deadline"*|*"i/o timeout"*|*"tls handshake"*|*"denied"*|*"permission"*|*"unauthorized"*)
       printf ''; return 1 ;;
   esac
-  # At least one absence-diagnostic line must name the requested
-  # container (fixed strings: a refusal for some other name, or a bare
-  # phrase with no name, proves nothing here).
-  if printf '%s' "$_DR_OUT" | grep -i -F -e 'no such container' -e 'no such object' 2>/dev/null \
-      | grep -q -F -e "$1"; then
-    printf ''; return 0
-  fi
-  printf ''; return 1
+  # The refusal must BE the complete diagnostic: exactly one
+  # non-empty line (only blank lines may surround it). A valid-looking
+  # absence line plus any further error output is UNKNOWN, never gone.
+  _DR_NLINES=$(printf '%s\n' "$_DR_OUT" | grep -c '[^[:space:]]' 2>/dev/null) \
+    || _DR_NLINES=0
+  case "$_DR_NLINES" in
+    1) ;;
+    *) printf ''; return 1 ;;
+  esac
+  _DR_LINE=$(printf '%s\n' "$_DR_OUT" | grep '[^[:space:]]' 2>/dev/null)
+  _DR_LOWER=$(printf '%s' "$_DR_LINE" | tr '[:upper:]' '[:lower:]')
+  case "$_DR_LOWER" in
+    *"no such container"*|*"no such object"*) ;;
+    *) printf ''; return 1 ;;
+  esac
+  # ... naming THIS container exactly: the line ends with the requested
+  # name and the preceding character is a separator, never a name
+  # character (no prefix/substring acceptance).
+  case "$_DR_LINE" in
+    *"$1") ;;
+    *) printf ''; return 1 ;;
+  esac
+  _DR_PREFIX=${_DR_LINE%"$1"}
+  case "$_DR_PREFIX" in
+    ""|*[A-Za-z0-9_.-]) printf ''; return 1 ;;
+  esac
+  printf ''; return 0
 }
 
 demo_remove_container() {
@@ -562,29 +631,61 @@ demo_verify_checker_exit() {
   return 1
 }
 
+drain_started_full_lanes_and_fail() {
+  # $1 = failure message. A full-phase launch failed after lanes may
+  # have started: reap (wait) + exit-verify EVERY started lane (a
+  # recorded pid with no bound wait status yet) before failing, so no
+  # started lane is ever orphaned or left unverified. A lane already
+  # drained (serial mode binds direct before the proxy launch) is
+  # skipped — its wait status stays bound exactly once; lanes never
+  # started contribute nothing.
+  _DL_MSG="$1"
+  _DL_FAIL=""
+  _DL_DRAINED=0
+  for _DL_LANE in direct proxy; do
+    _DL_STATE=$(subrun_statedir "$_DL_LANE" full)
+    if [ -f "$_DL_STATE/pid" ] && [ ! -f "$_DL_STATE/wait.rc" ]; then
+      _DL_DRAINED=1
+      wait_check_subrun "$_DL_LANE" full \
+        || _DL_FAIL="${_DL_FAIL:-$_DL_LANE/full wait}"
+      demo_verify_checker_exit "check-$_DL_LANE-full" "check $_DL_LANE/full" \
+        || _DL_FAIL="${_DL_FAIL:-$_DL_LANE/full verify}"
+    fi
+  done
+  if [ -n "$_DL_FAIL" ]; then
+    fail "$_DL_MSG (fail closed; started lanes drained with $_DL_FAIL failure)"
+  fi
+  if [ "$_DL_DRAINED" = "1" ]; then
+    fail "$_DL_MSG (fail closed; every started lane drained)"
+  fi
+  fail "$_DL_MSG (fail closed; no lane started)"
+}
+
 run_check_bg() {
   # $1 = mode, $2 = profile. Launches one check lane in the background
   # in a FRESH per-launch state dir holding the lane pid; the subrun
-  # log is recreated (never reused) and the lane's deterministic
-  # checker-container name is claimed before the launch (a retry over
-  # this OUT reaps prior residue instead of colliding). The caller
-  # binds the wait status with wait_check_subrun, verifies the
+  # log is recreated (never reused). The lane's deterministic
+  # checker-container name is claimed ONCE, up front (the caller claims
+  # BOTH lanes before EITHER launches): this launch never re-claims,
+  # so a claim failure always exits with zero lanes started and a
+  # second-claim failure is impossible. A launch-setup failure drains
+  # every started lane (wait + exit verification) before failing. The
+  # caller binds the wait status with wait_check_subrun, verifies the
   # container EXIT with demo_verify_checker_exit, and joins evidence
   # with join_check_subrun.
   _CB_MODE="$1"; _CB_PROF="$2"
   _CB_STATE=$(subrun_statedir "$_CB_MODE" "$_CB_PROF")
   rm -rf "$_CB_STATE"
-  mkdir -p "$_CB_STATE" || fail "cannot create $_CB_STATE"
+  mkdir -p "$_CB_STATE" \
+    || drain_started_full_lanes_and_fail "cannot create $_CB_STATE"
   rm -f "$OUT/check-$_CB_MODE-$_CB_PROF.log"
-  _CB_TAG="check-$_CB_MODE-$_CB_PROF"
-  demo_claim_checker_container "$_CB_TAG" \
-    || fail "cannot claim checker container for $_CB_MODE/$_CB_PROF (fail closed)"
-  _CB_NAME=$(demo_lane_cname "$_CB_TAG")
+  _CB_NAME=$(demo_lane_cname "check-$_CB_MODE-$_CB_PROF")
   ( timeout -s KILL "$STEP_TIMEOUT" \
       docker run --rm --network none --name "$_CB_NAME" -v "$OUT:/out" "$TAG" \
       check --mode "$_CB_MODE" --profile "$_CB_PROF" \
       >"$OUT/check-$_CB_MODE-$_CB_PROF.log" 2>&1 ) &
-  echo "$!" >"$_CB_STATE/pid" || fail "cannot record $_CB_MODE/$_CB_PROF pid"
+  echo "$!" >"$_CB_STATE/pid" \
+    || drain_started_full_lanes_and_fail "cannot record $_CB_MODE/$_CB_PROF pid"
 }
 
 wait_check_subrun() {
@@ -832,11 +933,12 @@ SUBRUN_MARK="$OUT/.subrun-start-full"
 touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
 decide_subrun_width
 note "check lanes direct/full + proxy/full (expect exit 1 each)"
-# Claim-before-start: BOTH deterministic checker names are claimed
-# BEFORE either lane launches, so a proxy claim failure exits with
-# zero lanes started (no direct child to reap and verify, no orphan).
-# Each background launch re-claims its own lane (idempotent: a
-# just-claimed absence re-checks clean) as defense in depth.
+# Claim-before-start (single claim path): BOTH deterministic checker
+# names are claimed BEFORE either lane launches, so a claim failure
+# exits with zero lanes started (no child to reap and verify, no
+# orphan). Launches never re-claim: a second-claim failure is
+# impossible, and any launch-setup failure after the first launch
+# drains every started lane before failing.
 demo_claim_checker_container "check-direct-full" \
   || fail "full subrun direct/full: cannot claim checker container (fail closed)"
 demo_claim_checker_container "check-proxy-full" \
@@ -1042,10 +1144,11 @@ demo_verify_checker_exit "compare" "compare" \
   || fail "compare: checker container survived (fail closed)"
 # Publish the authoritative transcript into the mount for archival +
 # the manifest validator. Post-exit (the lane is dead and verified
-# gone), so no lane writer can race or pre-forge this copy: any
-# /out/compare.log the lane planted mid-run is overwritten here, and
-# both run-ID checks pin from these capture bytes.
-cp "$_CMP_LOG" "$OUT/compare.log" \
+# gone), so no lane writer can race this install: a forged regular
+# /out/compare.log the lane planted mid-run is replaced atomically,
+# while a planted directory or symlink fails closed (never written
+# through or adopted). Both run-ID checks pin from these capture bytes.
+demo_publish_compare_transcript "$_CMP_LOG" "$OUT/compare.log" \
   || fail "compare: cannot publish transcript (fail closed)"
 [ "$rc" -eq 1 ] || fail "compare exited $rc, want 1"
 # Join: the run dir pins from the PARENT-OWNED capture (fresh state,

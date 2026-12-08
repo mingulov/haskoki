@@ -299,6 +299,22 @@ fake_compare() {
     # the join must use the parent-owned marker, never this.
     touch -d "@$(($(date +%s) + 3600))" "$_OUT/.subrun-start-compare"
   fi
+  if [ "${FAKE_COMPARE_MOUNT_DIR:-0}" = "1" ]; then
+    # A lane-planted DIRECTORY at the mount transcript path: a plain
+    # copy would succeed into it while the expected path stays a
+    # directory; the post-exit publication must fail closed instead.
+    rm -rf "$_OUT/compare.log"
+    mkdir -p "$_OUT/compare.log" || exit 99
+    echo "decoy" > "$_OUT/compare.log/inner.log" || exit 99
+  fi
+  if [ "${FAKE_COMPARE_MOUNT_SYMLINK:-0}" = "1" ]; then
+    # A lane-planted SYMLINK at the mount transcript path: a plain
+    # copy would follow it and write the link target; the post-exit
+    # publication must fail closed without touching the target.
+    rm -rf "$_OUT/compare.log"
+    echo "victim-bytes" > "$_OUT/compare-victim.txt" || exit 99
+    ln -s "$_OUT/compare-victim.txt" "$_OUT/compare.log" || exit 99
+  fi
   if [ -n "${_CNAME:-}" ]; then
     mkdir -p "$_DSTATE"
     if [ "${FAKE_COMPARE_SURVIVOR:-0}" = "1" ]; then
@@ -330,7 +346,9 @@ case "$sub" in
           echo "maybe"; exit 0
         fi
         if [ "${FAKE_INSPECT_MODE:-}" = "object-missing" ]; then
-          echo "error: no such object: $_tgt" >&2; exit 1
+          # Byte-faithful to the real daemon (29.x): a leading blank
+          # line precedes the refusal.
+          printf '\nerror: no such object: %s\n' "$_tgt" >&2; exit 1
         fi
         if [ "${FAKE_INSPECT_MODE:-}" = "mixed" ]; then
           echo "Error: No such container: $_tgt"
@@ -341,6 +359,13 @@ case "$sub" in
         fi
         if [ "${FAKE_INSPECT_MODE:-}" = "wrong-name" ]; then
           echo "Error: No such container: some-other-container"; exit 1
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "prefix-name" ]; then
+          echo "Error: No such container: ${_tgt}suffix" >&2; exit 1
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "absence-plus-error" ]; then
+          echo "Error: No such container: $_tgt" >&2
+          echo "Error: permission denied" >&2; exit 1
         fi
         if [ -f "$_DSTATE/name-$_tgt" ]; then
           cat "$_DSTATE/name-$_tgt"; exit 0
@@ -1039,6 +1064,74 @@ class FullSubrunTests(unittest.TestCase):
         self.assertIn("RESIDUE PERSISTS", out)
         self.assertNotIn("check --mode", fix.docker_log())
 
+    # Single claim path: the background launch never re-claims (a
+    # second-claim failure is impossible), and the full block claims
+    # both lanes before the first launch.
+    def test_full_single_claim_path_no_reclaim_in_bg_launch(self):
+        text = DRIVER.read_text()
+        start = text.index("run_check_bg() {")
+        end = text.index("wait_check_subrun() {", start)
+        self.assertNotIn("demo_claim_checker_container", text[start:end])
+        full_start = text.rindex("if [", 0, text.index('|| [ "$PHASE" = full ]'))
+        compare_start = text.rindex(
+            "if [", 0, text.index('|| [ "$PHASE" = compare ]'))
+        full_block = text[full_start:compare_start]
+        claims = [line for line in full_block.splitlines()
+                  if "demo_claim_checker_container" in line
+                  and "check-" in line and "full" in line]
+        self.assertEqual(len(claims), 2, claims)
+        first_launch = full_block.index("run_check_bg ")
+        for line in claims:
+            self.assertLess(full_block.index(line), first_launch, claims)
+
+    # ... pinned behaviorally: a passing full run probes container
+    # state exactly 4 times (2 up-front claims + 2 exit verifications),
+    # never 6 (no duplicate per-launch claims).
+    def test_full_single_claim_path_exact_inspect_count(self):
+        fix = self.make()
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        probes = [line for line in fix.docker_log().splitlines()
+                  if "inspect -f" in line]
+        self.assertEqual(len(probes), 4, fix.docker_log())
+
+    # Post-launch launch failure: when the proxy launch fails after
+    # direct started, the started direct lane is still reaped + exit
+    # verified (its lag cleanup proves the verify ran) before the
+    # phase fails — no orphaned lane, no unverified exit.
+    def test_full_proxy_launch_failure_drains_started_direct(self):
+        fix = self.make(env={"FAKE_CONTAINER_LAG": "check-direct-full"})
+        real_mkdir = shutil.which("mkdir")
+        self.assertIsNotNone(real_mkdir)
+        (fix.root / "bin" / "mkdir").write_text(
+            '#!/bin/sh\ncase "$*" in *subrun-proxy-full*) exit 1;; esac\n'
+            f'exec "{real_mkdir}" "$@"\n')
+        (fix.root / "bin" / "mkdir").chmod(0o755)
+        proc = fix.run_phase("full")
+        out = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("every started lane drained", out)
+        self.assertIn("check --mode direct --profile full", fix.docker_log())
+        self.assertNotIn("check --mode proxy", fix.docker_log())
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-check-direct-full")
+
+    # ... while a direct launch failure (nothing started yet) fails
+    # closed with zero lanes launched.
+    def test_full_direct_launch_failure_starts_no_lane(self):
+        fix = self.make()
+        real_mkdir = shutil.which("mkdir")
+        self.assertIsNotNone(real_mkdir)
+        (fix.root / "bin" / "mkdir").write_text(
+            '#!/bin/sh\ncase "$*" in *subrun-*-full*) exit 1;; esac\n'
+            f'exec "{real_mkdir}" "$@"\n')
+        (fix.root / "bin" / "mkdir").chmod(0o755)
+        proc = fix.run_phase("full")
+        out = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no lane started", out)
+        self.assertNotIn("check --mode", fix.docker_log())
+
     # Overlap drain: a direct failure still reaps + verifies the
     # already-launched proxy lane before the phase fails (no orphaned
     # lane, no unverified exit).
@@ -1100,6 +1193,24 @@ class FullSubrunTests(unittest.TestCase):
     # here: the diagnostic must name the requested container.
     def test_full_inspect_absence_for_other_name_fails_closed(self):
         fix = self.make(env={"FAKE_INSPECT_MODE": "wrong-name"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # ... and a refusal naming a LONGER container whose name starts
+    # with the requested name proves nothing either: only the EXACT
+    # container name reads as gone.
+    def test_full_inspect_prefix_name_refusal_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "prefix-name"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # ... and a valid-looking absence line followed by further error
+    # output is UNKNOWN (fail closed): the refusal must BE the
+    # complete diagnostic.
+    def test_full_inspect_absence_plus_error_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "absence-plus-error"})
         proc = fix.run_phase("full")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
@@ -1254,6 +1365,28 @@ class CompareSubrunTests(unittest.TestCase):
         fix = self.make(env={"FAKE_COMPARE_FORGEMARK": "1"})
         proc = fix.run_phase("compare")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    # A lane-planted DIRECTORY at the mount transcript path fails the
+    # post-exit publication closed: a plain copy would succeed into
+    # the directory while the expected path stays a directory.
+    def test_compare_mount_dir_at_transcript_fails_closed(self):
+        fix = self.make(env={"FAKE_COMPARE_MOUNT_DIR": "1"})
+        proc = fix.run_phase("compare")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("cannot publish transcript", proc.stdout + proc.stderr)
+        self.assertTrue((fix.out / "compare.log").is_dir())
+
+    # A lane-planted SYMLINK at the mount transcript path fails the
+    # post-exit publication closed WITHOUT following the link: the
+    # target keeps its planted bytes and the link is left in place.
+    def test_compare_mount_symlink_at_transcript_fails_closed(self):
+        fix = self.make(env={"FAKE_COMPARE_MOUNT_SYMLINK": "1"})
+        proc = fix.run_phase("compare")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("cannot publish transcript", proc.stdout + proc.stderr)
+        self.assertEqual((fix.out / "compare-victim.txt").read_text(),
+                         "victim-bytes\n")
+        self.assertTrue((fix.out / "compare.log").is_symlink())
 
     # A drifted diff still fails through the shipped classifier.
     def test_compare_diff_drift_fails_phase(self):
