@@ -373,6 +373,18 @@ case "$sub" in
         if [ "${FAKE_INSPECT_MODE:-}" = "malformed-trailing" ]; then
           echo "Error: No such container: $_tgt (note: confirm removal)" >&2; exit 1
         fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "nul-inside" ]; then
+          # NUL inside the container name: shell command substitution
+          # strips NUL bytes, so the stripped text reads as a clean
+          # refusal — the raw bytes must fail closed instead.
+          _NUL_H=$(printf '%s' "$_tgt" | cut -c1)
+          _NUL_T=$(printf '%s' "$_tgt" | cut -c2-)
+          printf 'Error: No such container: %s\\000%s\n' "$_NUL_H" "$_NUL_T" >&2; exit 1
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "nul-after" ]; then
+          # NUL immediately after the name: same stripping hazard.
+          printf 'Error: No such container: %s\\000\n' "$_tgt" >&2; exit 1
+        fi
         if [ -f "$_DSTATE/name-$_tgt" ]; then
           cat "$_DSTATE/name-$_tgt"; exit 0
         fi
@@ -1293,6 +1305,22 @@ class FullSubrunTests(unittest.TestCase):
     # line must END where the supported form ends.
     def test_full_inspect_malformed_trailing_text_fails_closed(self):
         fix = self.make(env={"FAKE_INSPECT_MODE": "malformed-trailing"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # NUL-byte diagnostic: a NUL inside the container name vanishes
+    # under shell command substitution, so the stripped text reads as
+    # a clean refusal — the RAW inspect bytes must fail closed.
+    def test_full_inspect_nul_inside_name_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "nul-inside"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # ... same for a NUL immediately after the name.
+    def test_full_inspect_nul_after_name_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "nul-after"})
         proc = fix.run_phase("full")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)

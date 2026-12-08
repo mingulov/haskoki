@@ -529,12 +529,25 @@ demo_container_running() {
   # else is UNKNOWN (nothing printed, returns 1) and the caller fails
   # closed: an interrupted inspect (timeout SIGKILL 137/124, missing
   # binary, signal), a mixed absence-plus-error response, an
-  # unexpected error (daemon, permission), or any output that is not
-  # exactly true/false — an exact true/false match alone cannot prove
-  # exit, and a live container the inspect cannot see must never read
-  # as gone. Bounded like the wave reap helpers.
-  _DR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>&1)
+  # unexpected error (daemon, permission), any NUL byte in the raw
+  # diagnostic, or any output that is not exactly true/false — an
+  # exact true/false match alone cannot prove exit, and a live
+  # container the inspect cannot see must never read as gone. Bounded
+  # like the wave reap helpers.
+  _DR_TMP=$(mktemp /tmp/haskoki-demo-inspect.XXXXXX 2>/dev/null) \
+    || { printf ''; return 1; }
+  timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" >"$_DR_TMP" 2>&1
   _DR_RC=$?
+  # Raw-byte NUL check BEFORE any command substitution (which
+  # silently strips NULs): a diagnostic that only reads as a clean
+  # refusal once its NULs vanish — inside the name or right after
+  # it — is UNKNOWN, never gone.
+  if ! LC_ALL=C tr -d '\000' <"$_DR_TMP" | cmp -s "$_DR_TMP" -; then
+    rm -f "$_DR_TMP"
+    printf ''; return 1
+  fi
+  _DR_OUT=$(cat "$_DR_TMP" 2>/dev/null)
+  rm -f "$_DR_TMP"
   if [ "$_DR_RC" -eq 0 ]; then
     case "$_DR_OUT" in
       true|false) printf '%s' "$_DR_OUT"; return 0 ;;
