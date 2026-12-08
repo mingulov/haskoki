@@ -84,7 +84,9 @@ fake_check() {
   # FAKE_CHECK_DECOY=<mode> (plant a newer same-lane run dir with an
   # injected finding after the real one),
   # FAKE_CHECK_CORRUPT_RC=<mode> (overwrite the legacy rc file with
-  # 99 once the sibling lane starts).
+  # 99 once the sibling lane starts),
+  # FAKE_CHECK_CORRUPT_WAIT=<mode> (overwrite the writable-mount
+  # legacy wait record with 99 once the sibling lane starts).
   _M="$1"; _P="$2"
   _RD="$_OUT/check-$_M-$_P-fake$$"
   mkdir -p "$_RD" || exit 99
@@ -174,6 +176,21 @@ fake_check() {
       done
       echo 99 > "$_OUT/check-$_M-$_P.rc" ) >/dev/null 2>&1 &
   fi
+  if [ "$_M" = "${FAKE_CHECK_CORRUPT_WAIT:-__none__}" ]; then
+    # Await the sibling lane's start marker (in serial mode the parent
+    # has bound THIS lane's wait status by then), then overwrite THIS
+    # lane's writable-mount legacy wait record with a bogus status:
+    # the join must use parent-owned wait state, never these bytes.
+    _SIB="proxy"; [ "$_M" = "proxy" ] && _SIB="direct"
+    ( _CN=0
+      while [ "$_CN" -lt 600 ]; do
+        if ls "$_OUT"/started-check-$_SIB-*-* >/dev/null 2>&1; then break; fi
+        _CN=$((_CN + 1))
+        sleep 0.1
+      done
+      mkdir -p "$_OUT/.subrun-$_M-full" 2>/dev/null
+      echo 99 > "$_OUT/.subrun-$_M-full/wait.rc" 2>/dev/null || true ) >/dev/null 2>&1 &
+  fi
   if [ -n "${_CNAME:-}" ]; then
     # Named checker container final state (--rm semantics): gone by
     # default; FAKE_CONTAINER_SURVIVOR (space-separated lane tags)
@@ -222,7 +239,9 @@ fake_compare() {
   # from the test-provided frozen excerpts) and lane evidence.
   # Knobs: FAKE_COMPARE_RC (container exit), FAKE_COMPARE_EXTRA
   # (injected diff line), FAKE_COMPARE_NOLANE=<lane> (delete that lane
-  # subdir: missing lane evidence must fail the driver closed).
+  # subdir: missing lane evidence must fail the driver closed),
+  # FAKE_COMPARE_DECOY=1 (plant a newer compare run dir with a
+  # drifted diff after the real one).
   _RD="$_OUT/compare-fake$$"
   mkdir -p "$_RD/direct" "$_RD/proxy" || exit 99
   cp "$FAKE_DIFF_FILE" "$_RD/diff.txt" || exit 99
@@ -247,6 +266,16 @@ fake_compare() {
   echo "run dir: $_RD"
   echo "compare summary (direct/full vs proxy/full) ($_RD):"
   echo "compare-FINDINGS: 65 unexpected diff(s) + 24 shared finding(s); report: $_RD/report.json"
+  if [ "${FAKE_COMPARE_DECOY:-0}" = "1" ]; then
+    # A NEWER compare run dir with a drifted diff, created after the
+    # real one: classification must use the log-pinned run, never a
+    # second newest-dir lookup (which would land on the decoy).
+    _DC="$_OUT/compare-decoy"
+    rm -rf "$_DC"
+    cp -r "$_RD" "$_DC" || exit 99
+    echo "passed failed INJECTED::decoy-run-dir" >> "$_DC/diff.txt"
+    touch -d "@$(($(date +%s) + 30))" "$_DC/report.json" "$_DC"
+  fi
   if [ -n "${_CNAME:-}" ]; then
     mkdir -p "$_DSTATE"
     if [ "${FAKE_COMPARE_SURVIVOR:-0}" = "1" ]; then
@@ -271,6 +300,15 @@ case "$sub" in
       '{{.Id}}') echo "$FIXTURE_IMAGE";;
       '{{.Size}}') echo 509000000;;
       '{{.State.Running}}')
+        if [ "${FAKE_INSPECT_MODE:-}" = "daemon-error" ]; then
+          echo "fake docker: Cannot connect to the Docker daemon" >&2; exit 1
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "garbage" ]; then
+          echo "maybe"; exit 0
+        fi
+        if [ "${FAKE_INSPECT_MODE:-}" = "object-missing" ]; then
+          echo "error: no such object: $_tgt" >&2; exit 1
+        fi
         if [ -f "$_DSTATE/name-$_tgt" ]; then
           cat "$_DSTATE/name-$_tgt"; exit 0
         fi
@@ -331,6 +369,21 @@ case "$sub" in
             date +%s > "$_OUT/started-example-smoke-$$"
             sleep "$FAKE_CHECK_SLEEP"
             date +%s > "$_OUT/ended-example-smoke-$$"
+          fi
+          if [ -n "${_CNAME:-}" ]; then
+            _CTAG=${_CNAME#haskoki-demo-}; _CTAG=${_CTAG#????????????????-}
+            mkdir -p "$_DSTATE"
+            case " ${FAKE_CONTAINER_SURVIVOR:-} " in
+              *" $_CTAG "*)
+                printf 'true' > "$_DSTATE/name-$_CNAME";;
+              *)
+                case " ${FAKE_CONTAINER_LAG:-} " in
+                  *" $_CTAG "*)
+                    printf 'false' > "$_DSTATE/name-$_CNAME";;
+                  *)
+                    rm -f "$_DSTATE/name-$_CNAME";;
+                esac;;
+            esac
           fi
           echo "findings: none"; exit 0;;
         */pkcs11-uri-demo) echo "uri-demo-ok"; exit 0;;
@@ -398,7 +451,9 @@ FAKE_CHECKER = """#!/bin/sh
 # count), FAKE_RC_<lane> (test exit override), FAKE_DOCTOR_RC_<lane>
 # (doctor exit), FAKE_NOLOG_LANE (skip report.jsonl),
 # FAKE_INCOMPLETE_LANE (summary incomplete), FAKE_LANE_SLEEP (overlap
-# markers in $FAKE_MARKER_DIR). Every test invocation is logged.
+# markers in $FAKE_MARKER_DIR), FAKE_HANG_LANE (never-returning test:
+# exec a long sleep instead of writing results). Every test invocation
+# is logged.
 echo "checker $* (lane $(basename "$PWD"))" >> "$FAKE_CHECKER_LOG"
 _lane="$(basename "$PWD")"
 case "$_lane" in direct|proxy) ;; *) _lane="unknown";; esac
@@ -430,6 +485,11 @@ case "$1" in
     : > "$_STATE"; : > "$_POL"
     if [ -n "${FAKE_MARKER_DIR:-}" ]; then
       echo $$ > "$FAKE_MARKER_DIR/checker-$_lane.pid"
+    fi
+    if [ "$_lane" = "${FAKE_HANG_LANE:-__none__}" ]; then
+      # Never-returning checker: cancellation must still terminate
+      # the lane and stop the daemon within a bounded interval.
+      exec sleep 300
     fi
     if [ -n "${FAKE_LANE_SLEEP:-}" ]; then
       date +%s > "$FAKE_MARKER_DIR/started-$_lane"
@@ -856,6 +916,25 @@ class FullSubrunTests(unittest.TestCase):
         self.assertEqual(
             (fix.out / "check-direct-full.rc").read_text().strip(), "99")
 
+    # Parent-owned wait state: a bogus wait status planted into the
+    # writable-mount legacy path AFTER the parent bound the lane (the
+    # sibling only starts once this lane is bound in serial mode) must
+    # not reach the verdict.
+    def test_full_wait_record_mutation_post_wait_ignored(self):
+        fix = self.make(env={"HASKOKI_MAX_SLOTS": "1",
+                             "FAKE_CHECK_SLEEP": "2",
+                             "FAKE_CHECK_CORRUPT_WAIT": "direct"})
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = fix.receipt().splitlines()
+        lanes = {}
+        for line in receipt:
+            lane, rc, findings, logpath, cmd = line.split(" ", 4)
+            lanes[lane] = rc
+        self.assertEqual(lanes.get("direct"), "1", receipt)
+        self.assertEqual(
+            (fix.out / ".subrun-direct-full" / "wait.rc").read_text().strip(), "99")
+
     # HASKOKI_MAX_SLOTS=1 (via the shared helper) serializes the
     # subruns too: same verdicts, no overlap, receipt still written.
     def test_full_max_slots_one_runs_serially(self):
@@ -903,6 +982,45 @@ class FullSubrunTests(unittest.TestCase):
         self.assertIn("SURVIVOR checker container",
                       proc.stdout + proc.stderr)
         self.assertNotIn("check --mode proxy", fix.docker_log())
+
+    # Overlap drain: a direct failure still reaps + verifies the
+    # already-launched proxy lane before the phase fails (no orphaned
+    # lane, no unverified exit).
+    def test_full_overlap_direct_failure_still_drains_proxy(self):
+        fix = self.make(env={"FAKE_CONTAINER_SURVIVOR": "check-direct-full",
+                             "FAKE_CONTAINER_LAG": "check-proxy-full"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        out = proc.stdout + proc.stderr
+        self.assertIn("SURVIVOR checker container", out)
+        self.assertIn("check-direct-full", out)
+        self.assertIn("check --mode proxy --profile full", fix.docker_log())
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-check-proxy-full")
+
+    # Affirmative absence: an inspect daemon error is UNKNOWN, not
+    # gone — the phase fails closed instead of launching or verifying
+    # blind.
+    def test_full_inspect_daemon_error_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "daemon-error"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # ... and malformed inspect output (exit 0, neither true nor
+    # false) fails closed the same way.
+    def test_full_inspect_malformed_output_fails_closed(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "garbage"})
+        proc = fix.run_phase("full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("STATE UNKNOWN", proc.stdout + proc.stderr)
+
+    # The real daemon's absence phrasing ("error: no such object")
+    # proves absence: the phase proceeds.
+    def test_full_inspect_absent_object_phrasing_proceeds(self):
+        fix = self.make(env={"FAKE_INSPECT_MODE": "object-missing"})
+        proc = fix.run_phase("full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     # Retry over the same OUT reaps prior-run residue at claim time
     # (deterministic names) and proceeds to a passing phase.
@@ -1017,6 +1135,20 @@ class CompareSubrunTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("lane evidence", proc.stdout + proc.stderr)
 
+    # No second lookup: a newer compare decoy dir with a drifted
+    # diff must not reach classification; the receipt and the shipped
+    # classifier read the log-pinned run.
+    def test_compare_newer_decoy_run_dir_does_not_drift_classification(self):
+        fix = self.make(env={"FAKE_COMPARE_DECOY": "1"})
+        proc = fix.run_phase("compare")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        receipt = fix.receipt().splitlines()
+        self.assertEqual(len(receipt), 2, receipt)
+        for line in receipt:
+            lane, rc, findings, logpath, cmd = line.split(" ", 4)
+            self.assertEqual(findings, "24", receipt)
+            self.assertNotIn("decoy", logpath, receipt)
+
     # A drifted diff still fails through the shipped classifier.
     def test_compare_diff_drift_fails_phase(self):
         fix = self.make(env={"FAKE_COMPARE_EXTRA": "1"})
@@ -1054,6 +1186,22 @@ class ContractsSerialityTests(unittest.TestCase):
     def tearDown(self):
         for fix in self.fixtures:
             fix.cleanup()
+
+    # Example checker launches are named + exit-verified like every
+    # other checker launch: a check-smoke container that outlives its
+    # client is force-removed and fails the phase closed.
+    def test_contracts_example_smoke_survivor_reaped_and_fails_closed(self):
+        fix = DriverFixture(env={"FAKE_CONTAINER_SURVIVOR": "ex-smoke-proxy"})
+        self.fixtures.append(fix)
+        proc = fix.run_phase("contracts")
+        self.assertNotEqual(proc.returncode, 0)
+        out = proc.stdout + proc.stderr
+        self.assertIn("SURVIVOR checker container", out)
+        self.assertIn("ex-smoke-proxy", out)
+        self.assertRegex(fix.docker_log(),
+                         r"--name haskoki-demo-[0-9a-f]{16}-ex-smoke-direct")
+        self.assertRegex(fix.docker_log(),
+                         r"rm -f haskoki-demo-[0-9a-f]{16}-ex-smoke-proxy")
 
     # Every checker lane in the contracts phase (smoke lanes, example
     # smokes, UID + nonet reruns) sleeps while marked: no two may
@@ -1290,6 +1438,30 @@ class EntrypointCompareTests(unittest.TestCase):
         finally:
             self.stop_compare(fix, proc)
         self.assertEqual(proc.returncode, 143, out)
+        self.assert_port_closed(port)
+        self.assert_no_fake_daemon()
+
+    # TERM while the checker is still BLOCKED (never-returning stub)
+    # closes the listener promptly: the worker terminates the active
+    # lane child and stops + reaps the daemon within a bounded
+    # interval (daemon death + bounded shutdown time, not just
+    # eventual death).
+    def test_compare_term_while_checker_blocked_closes_listener_bounded(self):
+        fix = self.make(env={"FAKE_HANG_LANE": "proxy"})
+        proc = self.start_compare(fix)
+        try:
+            port = int(fix.env["HASKOKI_DEMO_PROXY_PORT"])
+            self.wait_port_open(port)
+            self.wait_checker_tests(fix, 2)
+            time.sleep(1)
+            started = time.monotonic()
+            proc.send_signal(signal.SIGTERM)
+            out = proc.communicate(timeout=60)[0]
+            elapsed = time.monotonic() - started
+        finally:
+            self.stop_compare(fix, proc)
+        self.assertEqual(proc.returncode, 143, out)
+        self.assertLess(elapsed, 30, f"shutdown took {elapsed:.1f}s")
         self.assert_port_closed(port)
         self.assert_no_fake_daemon()
 

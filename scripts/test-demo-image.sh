@@ -81,6 +81,13 @@ else
 fi
 chmod 777 "$OUT" || fail "cannot chmod $OUT"
 echo "host out dir: $OUT (phase $PHASE)"
+# Parent-owned subrun state: lane pids, bound wait statuses and pinned
+# run dirs live here, OUTSIDE the writable output mount the checker
+# containers see ($OUT is bind-mounted at /out, so anything under it is
+# lane-writable). A mutation of the mount bytes can never reach a
+# verdict; only parent-written state is joined.
+SUBRUN_PARENT_STATE=$(mktemp -d /tmp/haskoki-demo-subrun-state.XXXXXX) \
+  || fail "mktemp subrun state failed"
 # A failed retry cannot leave a previous success receipt behind.
 rm -f "$OUT/phase-receipt.json" || fail "cannot remove stale phase receipt"
 
@@ -414,8 +421,17 @@ subrun_statedir() {
   # $1 = mode, $2 = profile. Prints this lane's per-launch state dir
   # (recreated fresh by run_check_bg): the lane pid, the bound wait
   # status and the pinned run dir all live here, so a prior launch's
-  # files can never satisfy this launch's join.
-  printf '%s/.subrun-%s-%s' "$OUT" "$1" "$2"
+  # files can never satisfy this launch's join. Parent-owned (outside
+  # the writable output mount): lane containers cannot see or rewrite
+  # this state.
+  printf '%s/.subrun-%s-%s' "$SUBRUN_PARENT_STATE" "$1" "$2"
+}
+
+compare_statedir() {
+  # Prints the compare launch's per-launch state dir (recreated fresh
+  # before the launch): the pinned run dir lives here, parent-owned
+  # like the check-lane state above.
+  printf '%s/.subrun-compare' "$SUBRUN_PARENT_STATE"
 }
 
 demo_lane_cname() {
@@ -433,15 +449,27 @@ demo_lane_cname() {
 
 demo_container_running() {
   # $1 = container name. Prints the container state ("true"/"false"),
-  # or nothing when the container is gone (always returns 0:
-  # emptiness means gone). Only the exact daemon answers count: any
-  # other output is unusable, so it maps to gone (a live container
-  # the inspect cannot see still fails the launch loudly on the
-  # name). Bounded like the wave reap helpers.
-  _DR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null) || _DR_OUT=""
-  case "$_DR_OUT" in
-    true|false) printf '%s' "$_DR_OUT" ;;
-    *) printf '' ;;
+  # or nothing when the container is affirmatively gone (returns 0).
+  # Absence is proven ONLY by the daemon's own no-such-container
+  # refusal ("Error: No such container: ...", "error: no such
+  # object: ...", matched case-insensitively): any other inspect
+  # failure (daemon error, timeout, "no such host") or any output that
+  # is not exactly true/false is UNKNOWN (nothing printed, returns 1)
+  # and the caller fails closed — an exact true/false match alone
+  # cannot prove exit, and a live container the inspect cannot see
+  # must never read as gone. Bounded like the wave reap helpers.
+  _DR_OUT=$(timeout -s KILL 60 docker inspect -f '{{.State.Running}}' "$1" 2>&1)
+  _DR_RC=$?
+  if [ "$_DR_RC" -eq 0 ]; then
+    case "$_DR_OUT" in
+      true|false) printf '%s' "$_DR_OUT"; return 0 ;;
+      *) printf ''; return 1 ;;
+    esac
+  fi
+  _DR_LOWER=$(printf '%s' "$_DR_OUT" | tr '[:upper:]' '[:lower:]')
+  case "$_DR_LOWER" in
+    *"no such container"*|*"no such object"*) printf ''; return 0 ;;
+    *) printf ''; return 1 ;;
   esac
 }
 
@@ -458,13 +486,19 @@ demo_claim_checker_container() {
   # line when residue persists (the launch would name-collide).
   _CL_TAG="$1"
   _CL_NAME=$(demo_lane_cname "$_CL_TAG")
-  _CL_STATE=$(demo_container_running "$_CL_NAME")
+  if ! _CL_STATE=$(demo_container_running "$_CL_NAME"); then
+    echo "checker container $_CL_NAME (lane $_CL_TAG): STATE UNKNOWN (fail closed)"
+    return 1
+  fi
   if [ -z "$_CL_STATE" ]; then
     return 0
   fi
   echo "checker container $_CL_NAME (lane $_CL_TAG): stale residue ($_CL_STATE), force-removing (retry over $OUT)"
   demo_remove_container "$_CL_NAME"
-  _CL_STATE=$(demo_container_running "$_CL_NAME")
+  if ! _CL_STATE=$(demo_container_running "$_CL_NAME"); then
+    echo "checker container $_CL_NAME (lane $_CL_TAG): STATE UNKNOWN after removal (fail closed)"
+    return 1
+  fi
   if [ -n "$_CL_STATE" ]; then
     echo "checker container $_CL_NAME (lane $_CL_TAG): RESIDUE PERSISTS (fail closed)"
     return 1
@@ -480,7 +514,10 @@ demo_verify_checker_exit() {
   # outlived its client voids the lane evidence, even when removed).
   _VX_TAG="$1"; _VX_WHAT="$2"
   _VX_NAME=$(demo_lane_cname "$_VX_TAG")
-  _VX_STATE=$(demo_container_running "$_VX_NAME")
+  if ! _VX_STATE=$(demo_container_running "$_VX_NAME"); then
+    echo "$_VX_WHAT: checker container $_VX_NAME STATE UNKNOWN (fail closed)"
+    return 1
+  fi
   if [ -z "$_VX_STATE" ]; then
     return 0
   fi
@@ -490,8 +527,9 @@ demo_verify_checker_exit() {
   fi
   echo "$_VX_WHAT: SURVIVOR checker container $_VX_NAME (fail closed)"
   demo_remove_container "$_VX_NAME"
-  _VX_STATE=$(demo_container_running "$_VX_NAME")
-  if [ "$_VX_STATE" = "true" ]; then
+  if ! _VX_STATE=$(demo_container_running "$_VX_NAME"); then
+    echo "$_VX_WHAT: survivor re-check STATE UNKNOWN (fail closed)"
+  elif [ "$_VX_STATE" = "true" ]; then
     echo "$_VX_WHAT: survivor persists after force-removal (fail closed)"
   fi
   return 1
@@ -621,6 +659,80 @@ join_check_subrun() {
   return 0
 }
 
+join_compare_subrun() {
+  # $1 = start marker. Fail-closed join for the compare launch: a log
+  # that exists, is fresher than the phase start and carries the
+  # compare summary marker, plus the run dir PINNED from the log's own
+  # "run dir:" line (exactly one such line, naming a compare-* dir
+  # whose report is fresher than the phase start) with both lanes'
+  # evidence present. The pinned dir is recorded in the parent-owned
+  # compare state dir and used through classification and the receipt:
+  # no second lookup that can drift to a different run.
+  # Returns 0 with JOIN_COMPARE_DIR set to the pinned run dir, or 1
+  # with a marker line when anything is missing, stale or mismatched.
+  _JC_MARK="$1"
+  _JC_LOG="$OUT/compare.log"
+  _JC_STATE=$(compare_statedir)
+  JOIN_COMPARE_DIR=""
+  if [ ! -f "$_JC_LOG" ]; then
+    echo "compare: MISSING LOG (fail closed)"
+    return 1
+  fi
+  if [ -z "$(find "$_JC_LOG" -newer "$_JC_MARK" 2>/dev/null)" ]; then
+    echo "compare: STALE LOG (fail closed)"
+    return 1
+  fi
+  if ! grep -q -F "compare summary (direct/full vs proxy/full)" "$_JC_LOG" 2>/dev/null; then
+    echo "compare: MISMATCH LOG (fail closed)"
+    return 1
+  fi
+  _JC_RUNS=$(grep -c '^run dir: ' "$_JC_LOG" 2>/dev/null) || _JC_RUNS=0
+  case "$_JC_RUNS" in
+    1) ;;
+    0)
+      echo "compare: MISSING RUN ID (fail closed)"
+      return 1;;
+    *)
+      echo "compare: AMBIGUOUS RUN ID (fail closed)"
+      return 1;;
+  esac
+  _JC_LINE=$(grep '^run dir: ' "$_JC_LOG" 2>/dev/null)
+  _JC_BASE=${_JC_LINE##*/}
+  case "$_JC_BASE" in
+    "compare-"*) ;;
+    *)
+      echo "compare: BAD RUN ID (fail closed)"
+      return 1;;
+  esac
+  _JC_SUFFIX=${_JC_BASE#"compare-"}
+  case "$_JC_SUFFIX" in ''|*[!A-Za-z0-9_.-]*)
+    echo "compare: BAD RUN ID (fail closed)"
+    return 1;;
+  esac
+  _JC_RUN="$OUT/$_JC_BASE"
+  if [ ! -f "$_JC_RUN/report.json" ]; then
+    echo "compare: MISSING REPORT (fail closed)"
+    return 1
+  fi
+  if [ -z "$(find "$_JC_RUN/report.json" -newer "$_JC_MARK" 2>/dev/null)" ]; then
+    echo "compare: STALE REPORT (fail closed)"
+    return 1
+  fi
+  for _JC_LANE in direct proxy; do
+    for _JC_F in checker.log findings.txt results.json report.jsonl; do
+      if [ ! -f "$_JC_RUN/$_JC_LANE/$_JC_F" ]; then
+        echo "compare lane evidence missing: $_JC_LANE/$_JC_F (fail closed)"
+        return 1
+      fi
+    done
+  done
+  echo "compare lanes direct+proxy: evidence joined"
+  echo "$_JC_RUN" >"$_JC_STATE/rundir" \
+    || fail "cannot pin compare run dir"
+  JOIN_COMPARE_DIR="$_JC_RUN"
+  return 0
+}
+
 if [ "$PHASE" = all ] || [ "$PHASE" = contracts ]; then
 run_check direct smoke 0
 grep -q 'findings: none' "$OUT/check-direct-smoke.log" \
@@ -702,14 +814,21 @@ if [ "$SUBRUN_WIDTH" -lt 2 ]; then
   demo_verify_checker_exit "check-proxy-full" "check proxy/full" \
     || fail "check proxy/full: checker container survived (fail closed)"
 else
+  # Overlap drain: both lanes are already started, so every lane is
+  # reaped + verified before any failure returns (a direct failure
+  # must not orphan the proxy lane or skip its exit proof).
+  _DRAIN_FAIL=""
   wait_check_subrun direct full \
-    || fail "full subrun direct/full: wait failed (fail closed)"
+    || _DRAIN_FAIL="direct/full wait"
   demo_verify_checker_exit "check-direct-full" "check direct/full" \
-    || fail "check direct/full: checker container survived (fail closed)"
+    || _DRAIN_FAIL="${_DRAIN_FAIL:-direct/full verify}"
   wait_check_subrun proxy full \
-    || fail "full subrun proxy/full: wait failed (fail closed)"
+    || _DRAIN_FAIL="${_DRAIN_FAIL:-proxy/full wait}"
   demo_verify_checker_exit "check-proxy-full" "check proxy/full" \
-    || fail "check proxy/full: checker container survived (fail closed)"
+    || _DRAIN_FAIL="${_DRAIN_FAIL:-proxy/full verify}"
+  if [ -n "$_DRAIN_FAIL" ]; then
+    fail "full subrun $_DRAIN_FAIL failed (fail closed; every started lane drained)"
+  fi
 fi
 join_check_subrun direct full 1 "$SUBRUN_MARK"
 JS_DIRECT=$?
@@ -866,6 +985,10 @@ touch "$SUBRUN_MARK" 2>/dev/null || SUBRUN_MARK="/nonexistent-subrun-start"
 decide_subrun_width
 SERIAL_ENV=0
 [ "$SUBRUN_WIDTH" -ge 2 ] || SERIAL_ENV=1
+_CMP_STATE=$(compare_statedir)
+rm -rf "$_CMP_STATE"
+mkdir -p "$_CMP_STATE" || fail "cannot create $_CMP_STATE"
+rm -f "$OUT/compare.log"
 demo_claim_checker_container "compare" \
   || fail "compare: cannot claim checker container (fail closed)"
 timeout -s KILL "$STEP_TIMEOUT" docker run --rm --network none \
@@ -876,22 +999,13 @@ rc=$?
 demo_verify_checker_exit "compare" "compare" \
   || fail "compare: checker container survived (fail closed)"
 [ "$rc" -eq 1 ] || fail "compare exited $rc, want 1"
-RUN_DIR=$(latest_run compare)
-[ -n "$RUN_DIR" ] && [ -f "$RUN_DIR/report.json" ] \
-  || fail "compare report.json missing"
-# Join: both lane subdirs must carry fresh lane evidence before
-# classification (container exit 1 proves both lanes completed: any
-# lane infrastructure failure exits 2 instead).
-if [ -z "$(find "$RUN_DIR/report.json" -newer "$SUBRUN_MARK" 2>/dev/null)" ]; then
-  fail "compare report is stale (fail closed)"
-fi
-for _CL_LANE in direct proxy; do
-  for _CL_F in checker.log findings.txt results.json report.jsonl; do
-    [ -f "$RUN_DIR/$_CL_LANE/$_CL_F" ] \
-      || fail "compare lane evidence missing: $_CL_LANE/$_CL_F (fail closed)"
-  done
-done
-echo "compare lanes direct+proxy: evidence joined"
+# Join: the run dir pins from THIS launch's own log (fresh state, no
+# re-lookup), and both lane subdirs must carry fresh lane evidence
+# before classification (container exit 1 proves both lanes completed:
+# any lane infrastructure failure exits 2 instead).
+join_compare_subrun "$SUBRUN_MARK" \
+  || fail "compare failed to join (see marker above)"
+RUN_DIR="$JOIN_COMPARE_DIR"
 CC_BASE=$(basename "$RUN_DIR")
 CN_DIRECT=$(wc -l < "$RUN_DIR/direct/findings.txt")
 CN_DIRECT=${CN_DIRECT##* }
@@ -1087,16 +1201,28 @@ note "examples (executable + runnable in-image)"
 [ -x examples/release/check-smoke ] || fail "check-smoke not executable"
 [ -x examples/release/pkcs11-uri-demo ] || fail "pkcs11-uri-demo not executable"
 [ -x examples/release/proxy-example ] || fail "proxy-example not executable"
-timeout -s KILL "$STEP_TIMEOUT" docker run --rm -v "$OUT:/out" \
+demo_claim_checker_container "ex-smoke-direct" \
+  || fail "check-smoke direct: cannot claim checker container (fail closed)"
+timeout -s KILL "$STEP_TIMEOUT" docker run --rm \
+  --name "$(demo_lane_cname "ex-smoke-direct")" -v "$OUT:/out" \
   --entrypoint /bin/sh "$TAG" /opt/haskoki/examples/release/check-smoke \
   > "$OUT/ex-smoke-direct.log" 2>&1
-[ $? -eq 0 ] || fail "check-smoke direct failed"
+_EX_RC=$?
+demo_verify_checker_exit "ex-smoke-direct" "check-smoke direct" \
+  || fail "check-smoke direct: checker container survived (fail closed)"
+[ "$_EX_RC" -eq 0 ] || fail "check-smoke direct failed"
 grep -q 'findings: none' "$OUT/ex-smoke-direct.log" \
   || fail "check-smoke direct marker missing"
-timeout -s KILL "$STEP_TIMEOUT" docker run --rm -v "$OUT:/out" \
+demo_claim_checker_container "ex-smoke-proxy" \
+  || fail "check-smoke proxy: cannot claim checker container (fail closed)"
+timeout -s KILL "$STEP_TIMEOUT" docker run --rm \
+  --name "$(demo_lane_cname "ex-smoke-proxy")" -v "$OUT:/out" \
   --entrypoint /bin/sh "$TAG" /opt/haskoki/examples/release/check-smoke --mode proxy \
   > "$OUT/ex-smoke-proxy.log" 2>&1
-[ $? -eq 0 ] || fail "check-smoke proxy failed"
+_EX_RC=$?
+demo_verify_checker_exit "ex-smoke-proxy" "check-smoke proxy" \
+  || fail "check-smoke proxy: checker container survived (fail closed)"
+[ "$_EX_RC" -eq 0 ] || fail "check-smoke proxy failed"
 grep -q 'findings: none' "$OUT/ex-smoke-proxy.log" \
   || fail "check-smoke proxy marker missing"
 timeout -s KILL "$STEP_TIMEOUT" docker run --rm -v "$OUT:/out" \

@@ -517,20 +517,69 @@ check_backend() {
 
 DAEMON_PID=""
 
+# The active lane child (doctor/checker pid) while a lane step runs,
+# else empty. Cancellation terminates it (see lane_term_child): a
+# shell trap waits for a FOREGROUND child before running, so lanes run
+# their checker steps in the background and wait (a wait that a
+# trapped signal interrupts), keeping the pid here for the handler.
+LANE_CHILD_PID=""
+
+bounded_term_reap() {
+  # $1 = child pid. SIGTERM, then a bounded wait (a killer SIGKILLs at
+  # 10s), then reap. Always returns 0; never blocks past the bound.
+  # A missing or malformed pid is a no-op (an empty wait would block
+  # on every child instead of the intended one).
+  _btr_pid="$1"
+  case "$_btr_pid" in ''|*[!0-9]*) return 0 ;; esac
+  kill -TERM "$_btr_pid" 2>/dev/null || true
+  ( sleep 10; kill -KILL "$_btr_pid" 2>/dev/null ) &
+  _btr_killer=$!
+  wait "$_btr_pid" 2>/dev/null || true
+  kill "$_btr_killer" 2>/dev/null || true
+  wait "$_btr_killer" 2>/dev/null || true
+}
+
+lane_child_wait() {
+  # $1 = just-started lane child pid. Records it for cancellation and
+  # waits; a trapped TERM/INT interrupts the wait and the handler
+  # terminates the recorded child instead. Returns the child status
+  # (the record clears only when the child is reaped here).
+  LANE_CHILD_PID="$1"
+  wait "$1"
+  _lcw_rc=$?
+  LANE_CHILD_PID=""
+  return "$_lcw_rc"
+}
+
+lane_term_child() {
+  # Terminates the active lane child, if any, within the reap bound
+  # (no-op when no step is running). Trap-handler safe.
+  if [ -n "${LANE_CHILD_PID:-}" ]; then
+    _ltc_pid="$LANE_CHILD_PID"
+    LANE_CHILD_PID=""
+    bounded_term_reap "$_ltc_pid"
+  fi
+}
+
 daemon_stop() {
+  # Stops the owned proxy daemon within the reap bound (TERM, KILL
+  # escalation, reap). Idempotent: safe from EXIT traps after an
+  # explicit stop.
   if [ -n "${DAEMON_PID:-}" ]; then
-    kill "$DAEMON_PID" 2>/dev/null || true
-    wait "$DAEMON_PID" 2>/dev/null || true
+    _ds_pid="$DAEMON_PID"
     DAEMON_PID=""
+    bounded_term_reap "$_ds_pid"
   fi
 }
 
 compare_cleanup() {
-  # Cancellation forwarder for compare: TERM both lane workers (the
-  # proxy worker owns the daemon and stops it in its own trap), reap
-  # them, then stop any daemon owned by this shell (serial lanes run
-  # here, so DAEMON_PID is set on that path only). Free of set -u
+  # Cancellation forwarder for compare: terminate the active lane
+  # child (serial lanes run here, so LANE_CHILD_PID is set on that
+  # path only), TERM both lane workers (the proxy worker owns the
+  # daemon and stops it in its own trap), reap them, then stop any
+  # daemon owned by this shell (serial path only). Free of set -u
   # hazards: the worker pids are cleared once reaped.
+  lane_term_child
   if [ -n "${CMP_D_PID:-}" ]; then
     kill -TERM "$CMP_D_PID" 2>/dev/null || true
   fi
@@ -642,12 +691,16 @@ run_lane() {
   export PYTHONPYCACHEPREFIX="$run/pycache"
 
   say "doctor: $CHECKER doctor --module <...>"
+  # Background + waited (never foreground): cancellation must reach
+  # the handler while the step runs, not after it returns.
   if [ "$mode" = "proxy" ]; then
     "$CHECKER" doctor --module "$MOD" --slot "$CHECK_SLOT" \
-      > "$run/doctor.out" 2> "$run/doctor.err"
+      > "$run/doctor.out" 2> "$run/doctor.err" &
+    lane_child_wait $!
   else
     HASKOKI_CONFIG="$backend" "$CHECKER" doctor --module "$MOD" --slot "$CHECK_SLOT" \
-      > "$run/doctor.out" 2> "$run/doctor.err"
+      > "$run/doctor.out" 2> "$run/doctor.err" &
+    lane_child_wait $!
   fi
   rc=$?
   cat "$run/doctor.out" "$run/doctor.err" > "$run/checker.log"
@@ -673,10 +726,15 @@ run_lane() {
     set -- "$@" --match "$match"
   fi
   set -- "$@" --output json --output-file "$run/results.json"
+  # The step subshell execs the checker, so the waited pid IS the
+  # checker: cancellation terminates the blocked step itself, not a
+  # shell waiting on it.
   if [ "$mode" = "proxy" ]; then
-    ( cd "$run" && "$CHECKER" test "$@" >> "$run/checker.log" 2>&1 )
+    ( cd "$run" && exec "$CHECKER" test "$@" >> "$run/checker.log" 2>&1 ) &
+    lane_child_wait $!
   else
-    ( cd "$run" && HASKOKI_CONFIG="$backend" "$CHECKER" test "$@" >> "$run/checker.log" 2>&1 )
+    ( cd "$run" && HASKOKI_CONFIG="$backend" exec "$CHECKER" test "$@" >> "$run/checker.log" 2>&1 ) &
+    lane_child_wait $!
   fi
   LANE_RC=$?
   say "checker native exit: $LANE_RC (preserved in report)"
@@ -821,7 +879,7 @@ cmd_check() {
     marker="$FULL_MARKER"; match="$FULL_MATCH"
   fi
   trap daemon_stop EXIT
-  trap 'daemon_stop; exit 143' INT TERM
+  trap 'lane_term_child; daemon_stop; exit 143' INT TERM
   run_lane "$run" "$mode" "$profile" "$marker" "$match"
   rc=$?
   daemon_stop
@@ -916,8 +974,11 @@ cmd_compare() {
   # DAEMON_PID stays subshell-local, so the parent's trap only
   # forwards cancellation to the workers and reaps them). A caught
   # trap never propagates into a background subshell, so each worker
-  # installs its own below. HASKOKI_DEMO_SERIAL_SUBRUNS=1 runs the
-  # same lanes back to back instead (same-rev baseline and
+  # installs its own below. Each worker terminates its active lane
+  # child on cancellation (lane steps run background + waited, so the
+  # handler runs while the step is blocked) and the proxy worker stops
+  # its daemon, all within the reap bound. HASKOKI_DEMO_SERIAL_SUBRUNS=1
+  # runs the same lanes back to back instead (same-rev baseline and
   # loaded-host escape; the driver threads it from the serial-slots
   # decision).
   if [ "${HASKOKI_DEMO_SERIAL_SUBRUNS:-0}" = "1" ]; then
@@ -929,11 +990,11 @@ cmd_compare() {
     rc2=$?
   else
     say "--- sub-run: direct/full (background) ---"
-    ( trap 'exit 143' INT TERM
+    ( trap 'lane_term_child; exit 143' INT TERM
       run_lane "$run/direct" direct full "$FULL_MARKER" "$FULL_MATCH" ) >"$run/direct/lane.log" 2>&1 & d_pid=$!
     CMP_D_PID=$d_pid
     say "--- sub-run: proxy/full (background) ---"
-    ( trap 'daemon_stop; exit 143' INT TERM; trap daemon_stop EXIT
+    ( trap 'lane_term_child; daemon_stop; exit 143' INT TERM; trap daemon_stop EXIT
       run_lane "$run/proxy" proxy full "$FULL_MARKER" "$FULL_MATCH" ) >"$run/proxy/lane.log" 2>&1 & p_pid=$!
     CMP_P_PID=$p_pid
     wait "$d_pid"; rc1=$?

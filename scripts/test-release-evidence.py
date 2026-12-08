@@ -385,6 +385,13 @@ exit 0
 # FAKE_DEMO_SUBRUN_NORUNID_PHASE strips the direct run identity (the
 # run-dir line of check-direct-full.log for full, of compare.log for
 # compare).
+# The stub prints the driver slot-decision line (overlapped, serial
+# bit 0) for full/compare phases; the compare receipt records that
+# bit. FAKE_DEMO_SUBRUN_SERIAL1_PHASE switches the decision to
+# sequential with bit-1 rows; FAKE_DEMO_SUBRUN_SPLIT_SERIAL_PHASE
+# flips only the proxy row to bit 1 (rows disagree for one launch);
+# FAKE_DEMO_SUBRUN_WRONG_SERIAL_PHASE flips both rows to bit 1
+# (rows agree, but not with the retained decision).
 STUB_DEMO_IMAGE = """#!/bin/sh
 _LOG="$(dirname "${HASKOKI_DEMO_TEST_OUT:-/none}")/${1-}.log"
 _LOG_PHASE="${1-}"
@@ -393,6 +400,15 @@ if [ "${1-}" = "${FAKE_DEMO_MISMATCH_PHASE:-__none__}" ]; then
   [ "${1-}" = "full" ] && _LOG_PHASE="contracts"
 fi
 echo "stub driver test-demo-image.sh ok (phase=$_LOG_PHASE image=${HASKOKI_DEMO_IMAGE:-unset} out=${HASKOKI_DEMO_TEST_OUT:-unset})"
+_SR_SERIAL=0
+if [ "${1-}" = "full" ] || [ "${1-}" = "compare" ]; then
+  _SR_SLOTS_LINE="slots: 2 (decision: ${HASKOKI_DEMO_TEST_OUT:-none}/gate-concurrency.log; subruns overlapped)"
+  if [ "${1-}" = "${FAKE_DEMO_SUBRUN_SERIAL1_PHASE:-__none__}" ]; then
+    _SR_SERIAL=1
+    _SR_SLOTS_LINE="slots: 1 (decision: ${HASKOKI_DEMO_TEST_OUT:-none}/gate-concurrency.log; subruns sequential)"
+  fi
+  echo "$_SR_SLOTS_LINE"
+fi
 if [ "${1-}" = "build" ] && [ -n "${HASKOKI_DEMO_TEST_OUT:-}" ]; then
   echo "${FAKE_DEMO_BUILD_ID:-missing}" > "$HASKOKI_DEMO_TEST_OUT/image.id"
   if [ -n "${FAKE_DEMO_BUILD_ID_NUL:-}" ]; then
@@ -485,8 +501,8 @@ if { [ "${1-}" = "full" ] || [ "${1-}" = "compare" ]; } && [ -n "${HASKOKI_DEMO_
         } > "$_SR_OUT/compare.log"
       fi
       {
-        echo "direct 0 24 compare-stub/direct/checker.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-compare -v '$_SR_OUT:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=0 '$_SR_IMG' compare"
-        echo "proxy 0 24 compare-stub/proxy/checker.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-compare -v '$_SR_OUT:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=0 '$_SR_IMG' compare"
+        echo "direct 0 24 compare-stub/direct/checker.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-compare -v '$_SR_OUT:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=$_SR_SERIAL '$_SR_IMG' compare"
+        echo "proxy 0 24 compare-stub/proxy/checker.log timeout -s KILL 7200 docker run --rm --network none --name haskoki-demo-$_SR_HASH-compare -v '$_SR_OUT:/out' -e HASKOKI_DEMO_SERIAL_SUBRUNS=$_SR_SERIAL '$_SR_IMG' compare"
       } > "$_SR_OUT/subrun-receipts.tsv"
     fi
     if [ "${1-}" = "${FAKE_DEMO_SUBRUN_NOLOG_PHASE:-__none__}" ]; then
@@ -531,6 +547,16 @@ if { [ "${1-}" = "full" ] || [ "${1-}" = "compare" ]; } && [ -n "${HASKOKI_DEMO_
         _SR_TO="compare-stub/proxy/checker.log"
       fi
       awk -v to="$_SR_TO" 'NR==1{$4=to; print} NR!=1' "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
+      mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_SPLIT_SERIAL_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh splitting subrun serial bit for phase $1" >&2
+      sed '2s/HASKOKI_DEMO_SERIAL_SUBRUNS=0/HASKOKI_DEMO_SERIAL_SUBRUNS=1/' "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
+      mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
+    fi
+    if [ "${1-}" = "${FAKE_DEMO_SUBRUN_WRONG_SERIAL_PHASE:-__none__}" ]; then
+      echo "stub driver test-demo-image.sh rewriting subrun serial bits for phase $1" >&2
+      sed 's/HASKOKI_DEMO_SERIAL_SUBRUNS=0/HASKOKI_DEMO_SERIAL_SUBRUNS=1/g' "$_SR_OUT/subrun-receipts.tsv" > "$_SR_OUT/subrun-receipts.tsv.tmp"
       mv "$_SR_OUT/subrun-receipts.tsv.tmp" "$_SR_OUT/subrun-receipts.tsv"
     fi
     if [ "${1-}" = "${FAKE_DEMO_STALE_SUBRUN_PHASE:-__none__}" ]; then
@@ -1570,6 +1596,45 @@ class ReleaseEvidenceTests(unittest.TestCase):
                       combined)
         names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
         self.assertEqual(names, ["full-direct", "full-proxy"])
+
+    # Slot-decision agreement: both compare rows must record the ONE
+    # launched command (the phase log's retained slot decision), so
+    # rows disagreeing on the serial bit for one launch are rejected.
+    def test_demo_compare_split_serial_bit_rejected(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_SPLIT_SERIAL_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: proxy COMMAND MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["full-direct", "full-proxy"])
+
+    # ... and rows that agree with each other but not with the retained
+    # decision are rejected too (agreement alone is not the check).
+    def test_demo_compare_wrong_serial_bit_rejected(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_WRONG_SERIAL_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("test-demo-image.sh MISS", fix.manifest())
+        combined = (fix.root / "evidence" / "test-demo-image.sh.log").read_text()
+        self.assertIn("subruns compare: direct COMMAND MISMATCH (fail closed)",
+                      combined)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["full-direct", "full-proxy"])
+
+    # The validator follows the retained decision: a serial launch
+    # (decision bit 1) with both rows recording bit 1 passes.
+    def test_demo_compare_serial_decision_bit_one_passes(self):
+        fix = self.make(env={"FAKE_DEMO_SUBRUN_SERIAL1_PHASE": "compare"})
+        proc = fix.run_runner()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = fix.manifest()
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+        names = sorted(line.split(" SUBRUN ")[0] for line in self.subrun_lines(fix))
+        self.assertEqual(names, ["compare-direct", "compare-proxy",
+                                 "full-direct", "full-proxy"])
 
     # Missed-phase relaxation: a failed phase has no honest lane
     # status to check against, so an intact receipt still emits its

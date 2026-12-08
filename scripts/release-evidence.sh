@@ -644,9 +644,10 @@ join_subrun_receipts() {
   # SUBRUN manifest line: the lane log path must equal the expected
   # relpath, the run identity must pin from the hashed lane log's own
   # "run dir:" line (the check lane log for full, compare.log for
-  # compare), the command must equal the recomputed
-  # launch argv (compare allows the serial bit 0|1: the driver's own
-  # slot decision, both values legitimate), the status must equal the
+  # compare), the command must equal the recomputed launch argv
+  # (compare requires the phase log's retained slot-decision bit: one
+  # launch means ONE command, so both rows must match that same
+  # command), the status must equal the
   # passed phase's implied lane exit (a missed phase has no honest
   # expectation, so numeric shape only), and the finding count must
   # equal the pinned findings.txt line count. A passed phase with an
@@ -670,8 +671,21 @@ join_subrun_receipts() {
     _SR_FILE="$_SR_OUT/subrun-receipts.tsv"
     _SR_BAD=""
     _SR_CMP_RUNID=""
+    _SR_SLOT_BIT=""
     if [ "$_SR_P" = "compare" ]; then
       _SR_CMP_RUNID=$(demo_subrun_runid "$_SR_OUT/compare.log" "compare-")
+      # The ACTUAL slot decision for this launch, retained
+      # independently in the phase log (the driver's own
+      # decide_subrun_width record: overlapped means serial bit 0,
+      # sequential means bit 1). Exactly one decision line must pin
+      # the single expected command for both rows.
+      _SR_PHASELOG="$_DI_DIR/$_SR_P.log"
+      _SR_OV=$(grep -c "subruns overlapped" "$_SR_PHASELOG" 2>/dev/null) || _SR_OV=0
+      _SR_SQ=$(grep -c "subruns sequential" "$_SR_PHASELOG" 2>/dev/null) || _SR_SQ=0
+      case "$_SR_OV/$_SR_SQ" in
+        1/0) _SR_SLOT_BIT=0 ;;
+        0/1) _SR_SLOT_BIT=1 ;;
+      esac
     fi
     if [ ! -f "$_SR_FILE" ]; then
       _SR_BAD="MISSING RECEIPT"
@@ -679,6 +693,8 @@ join_subrun_receipts() {
       _SR_BAD="STALE RECEIPT"
     elif [ "$_SR_P" = "compare" ] && [ -z "$_SR_CMP_RUNID" ]; then
       _SR_BAD="RUN ID MISMATCH"
+    elif [ "$_SR_P" = "compare" ] && [ -z "$_SR_SLOT_BIT" ]; then
+      _SR_BAD="SLOT DECISION MISMATCH"
     else
       _SR_SEEN=""
       _SR_TMP=""
@@ -738,9 +754,8 @@ join_subrun_receipts() {
           fi
           _SR_WANTRC=1
         else
-          _SR_WANTCMD0=$(demo_subrun_compare_cmd "$_SR_OUT" 0 "$_SR_STEP_TIMEOUT" "$DEMO_IMAGE_ID")
-          _SR_WANTCMD1=$(demo_subrun_compare_cmd "$_SR_OUT" 1 "$_SR_STEP_TIMEOUT" "$DEMO_IMAGE_ID")
-          if [ "$_SR_CMD" != "$_SR_WANTCMD0" ] && [ "$_SR_CMD" != "$_SR_WANTCMD1" ]; then
+          _SR_WANTCMD=$(demo_subrun_compare_cmd "$_SR_OUT" "$_SR_SLOT_BIT" "$_SR_STEP_TIMEOUT" "$DEMO_IMAGE_ID")
+          if [ "$_SR_CMD" != "$_SR_WANTCMD" ]; then
             _SR_BAD="$_SR_LANE COMMAND MISMATCH"; _SR_OK=0; break
           fi
           _SR_WANTRC=0

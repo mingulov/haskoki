@@ -36,6 +36,7 @@ if [ "$1" = inspect ]; then
     '{{.Id}}') echo "$FIXTURE_IMAGE" ;;
     '{{.Size}}') echo 509000000 ;;
     '{{json .Config.Labels}}') echo "$FIXTURE_LABELS" ;;
+    '{{.State.Running}}') echo "Error: No such container: $4" >&2; exit 1 ;;
     *) echo '[]' ;;
   esac
   exit 0
