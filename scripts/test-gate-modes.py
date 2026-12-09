@@ -3818,9 +3818,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # FROZEN_TASK0_ROWS is the stage-0 cell table (key + per-cell
     # cmd/owner/status; inputs/receipt_key are pinned live-durably and
     # need no snapshot). FROZEN_TASK0_SCRIPTS is the stage-0 scripts/
-    # inventory (files only, like the live stub scan). Both were
-    # generated mechanically from the live files; the refinement tests
-    # prove the transcription (they pass on the live files today).
+    # inventory (files only, like the live stub scan).
+    # FROZEN_TASK0_FUNNEL_SCAN is the stage-0 funnel scan (every live
+    # line mentioning "funnel" in each wiring file, like the live
+    # biconditional's substring probe). All three were generated
+    # mechanically from the live files; the refinement tests prove the
+    # transcription (they pass on the live files today).
     FROZEN_TASK0_ROWS = [
     {"key": 'static-region', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
     {"key": 'forced-clean-build', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
@@ -3985,6 +3988,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     'usdt-live-check.py',
     'validate-spec.py',
     )
+    # The stage-0 funnel scan: every line mentioning "funnel" in each
+    # wiring file (complete record -- the absence claim needs the full
+    # set, else it is vacuous). The execution-point flag
+    # ("check-funnel-cwd.sh --in-container") appears in NEITHER file at
+    # stage 0; stage 6 lands it in BOTH files together with its cell.
+    FROZEN_TASK0_FUNNEL_SCAN = {
+        "scripts/run-gates.sh": (
+            "# funnel-cwd (needs the built tests), and the release-evidence",
+            "# invocation), and check-funnel-cwd.sh runs the built",
+            "bash scripts/check-funnel-cwd.sh",
+        ),
+        ".github/workflows/ci.yml": (),
+    }
 
 
     @classmethod
@@ -4072,6 +4088,28 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                             and not cell["cmd"].startswith("n/a")):
                         self.assertEqual(live_cells[column]["cmd"],
                                          cell["cmd"])
+
+    def check_funnel_wiring_matches_matrix(self, run_gates_text,
+                                           ci_yml_text, ci_push_cell):
+        """Durable funnel gate over wiring texts + the ci-funnel ci_push
+        cell: the execution-point flag lands in BOTH files together
+        (the brief stages it as one haskell-job step in both files --
+        a half-landing is a wiring defect), and it is present exactly
+        when the owning stage filled its ci_push cell (each stage
+        fills its OWNED cells with the exact executed commands, so
+        stage 6's fill and its flag land in the same commit; the later
+        owner-7 pr/main fills keep this passing since the point stays
+        landed)."""
+        flag = "check-funnel-cwd.sh --in-container"
+        in_run_gates = flag in run_gates_text
+        in_ci = flag in ci_yml_text
+        self.assertEqual(in_run_gates, in_ci,
+                         "funnel flag must land in BOTH files together")
+        cmd = ci_push_cell["cmd"]
+        filled = cmd is not None and not cmd.startswith("n/a")
+        self.assertEqual(in_ci, filled,
+                         "funnel flag present exactly when the ci-funnel"
+                         " ci_push cell is filled")
 
     def test_fixtures_derive_from_matrix(self):
         # Every staged row in the suite appears in the file: the two
@@ -4342,18 +4380,78 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                   ("TestControllerContract", "TestMatrixRow0"))],
                 route)
 
-    def test_ci_funnel_execution_point_absent(self):
-        # Frozen: the CI funnel execution point is absent today in BOTH
-        # files; a later stage adds `check-funnel-cwd.sh --in-container`
-        # as a haskell-job step to BOTH files.
+    def test_task0_funnel_shape_snapshot(self):
+        # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0
+        # funnel shape, frozen. The execution-point flag was absent in
+        # BOTH wiring files (the complete frozen scan pins every
+        # funnel line, so the absence is not vacuous), and the
+        # ci-funnel CI cells were still pending under owners 6/7/7.
+        # This pins the HISTORICAL record (any edit to the frozen copy
+        # breaks it); later stages change the LIVE files, never this
+        # copy.
+        scan = self.FROZEN_TASK0_FUNNEL_SCAN
+        self.assertEqual(sorted(scan.keys()),
+                         [".github/workflows/ci.yml",
+                          "scripts/run-gates.sh"])
+        self.assertEqual(
+            scan["scripts/run-gates.sh"],
+            ("# funnel-cwd (needs the built tests), and the "
+             "release-evidence",
+             "# invocation), and check-funnel-cwd.sh runs the built",
+             "bash scripts/check-funnel-cwd.sh"))
+        self.assertEqual(scan[".github/workflows/ci.yml"], ())
+        for rel, lines in scan.items():
+            for line in lines:
+                self.assertNotIn("--in-container", line, rel)
+        frozen = {row["key"]: row for row in self.FROZEN_TASK0_ROWS}
+        cells = frozen["ci-funnel"]["cells"]
+        for column in ("local_task", "local_full"):
+            self.assertEqual(cells[column]["owner"], "none", column)
+            self.assertTrue(cells[column]["cmd"].startswith("n/a"),
+                            column)
+        for column, owner in (("ci_push", 6), ("ci_pr", 7),
+                              ("ci_main", 7)):
+            with self.subTest(cell=("ci-funnel", column)):
+                self.assertIsNone(cells[column]["cmd"])
+                self.assertEqual(cells[column]["owner"], owner)
+                self.assertEqual(cells[column].get("status"),
+                                 "staged-pending")
+
+    def test_funnel_wiring_matches_matrix(self):
+        # Durable live gate: the helper exists, the local funnel still
+        # runs via the docker helper (local columns reuse the tree's
+        # current invocations, so this line persists), and the
+        # execution-point flag tracks the ci-funnel ci_push fill (the
+        # stage-0 absence is snapshotted on fixture data in
+        # test_task0_funnel_shape_snapshot, not pinned live -- stage 6
+        # legitimately lands the flag in BOTH files with its fill).
         self.assertTrue((REPO / "scripts" / "check-funnel-cwd.sh").is_file())
-        for rel in ("scripts/run-gates.sh",
-                    ".github/workflows/ci.yml"):
-            self.assertNotIn("check-funnel-cwd.sh --in-container",
-                             (REPO / rel).read_text(), rel)
-        # Contrast: the local funnel runs today via the docker helper.
-        self.assertIn("bash scripts/check-funnel-cwd.sh",
-                      (REPO / "scripts" / "run-gates.sh").read_text())
+        run_gates = (REPO / "scripts" / "run-gates.sh").read_text()
+        self.assertIn("bash scripts/check-funnel-cwd.sh", run_gates)
+        self.check_funnel_wiring_matches_matrix(
+            run_gates,
+            (REPO / ".github" / "workflows" / "ci.yml").read_text(),
+            self.by_key["ci-funnel"]["cells"]["ci_push"])
+
+    def test_funnel_gate_accepts_stage6_fill(self):
+        # Durability proof (fixture): the SAME wiring predicate runs on
+        # the stage-0 shape (flag nowhere, cell pending -- passes) and
+        # on a simulated stage-6 shape (the frozen stage-0 lines plus
+        # the landed haskell-job step in BOTH texts, cell filled under
+        # owner 6 -- passes). The legitimate stage-6 landing keeps the
+        # gate passing.
+        pending = {"cmd": None, "owner": 6, "status": "staged-pending"}
+        scan = self.FROZEN_TASK0_FUNNEL_SCAN
+        stage0_texts = {rel: "\n".join(lines)
+                        for rel, lines in scan.items()}
+        self.check_funnel_wiring_matches_matrix(
+            stage0_texts["scripts/run-gates.sh"],
+            stage0_texts[".github/workflows/ci.yml"], pending)
+        step = "bash scripts/check-funnel-cwd.sh --in-container"
+        self.check_funnel_wiring_matches_matrix(
+            stage0_texts["scripts/run-gates.sh"] + "\n" + step + "\n",
+            step + "\n",
+            {"cmd": step, "owner": 6})
 
     def test_ci_suite_split_exact(self):
         # The frozen CI suite split: 7 NAMED Cabal targets + the normal
