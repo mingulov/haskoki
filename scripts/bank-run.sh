@@ -5,11 +5,12 @@
 # Required env: HASKOKI_WS_ROOT (source scripts/actor-setup.sh first).
 #
 # TWO-PHASE requests (frozen contract for Tasks 1-9): emits a PRE-request
-# with EXACTLY 8 typed fields, classifies via the sibling
-# scripts/decide-mode.sh (stdout grammar
+# with EXACTLY 8 typed fields, classifies via scripts/decide-mode.sh FROM
+# THE CLASSIFIED CHECKOUT (stdout grammar
 # `mode=(full|task)( reason=[a-z0-9-]+)?\n` EXACT, newline included;
 # nonzero/garbage/absent classifier means the controller substitutes
-# mode=full reason=classifier-error), provisions the checker at the PRE pin,
+# mode=full reason=classifier-error; a divergent caller-tree copy can never
+# decide the run), provisions the checker at the PRE pin,
 # THEN re-resolves all three out-of-tree identities pre-launch with a
 # STICKY-FULL latch (any change or newly-unresolvable value sets
 # identity_changed=true; a change-back does NOT clear it; sampling after
@@ -22,9 +23,11 @@
 # lane_image_id = 13 fields) at evidence_dir/run-request.json, then enters
 # the fresh checkout and invokes the runner via the FROZEN two-step
 # (env-carried evidence dir + stub hook + all three env inputs; NO
-# positional args EVER). Execution binds to the CHECKED inputs: the proxy
-# snapshot under the evidence dir and the resolved builder .Id (a post-check
-# mutation of the pair dir or a builder retag cannot reach the run).
+# positional args EVER). Execution runs the PRE inputs: the proxy pair is
+# snapshotted AT PRE TIME (the bytes behind the PRE hash, mode bits kept)
+# and the runner receives that snapshot plus the PRE-resolved builder .Id,
+# so the handed inputs equal FINAL byte for byte on every path; the fresh
+# launch observations exist ONLY to set the sticky-full latch.
 #
 # INTERIM (stages 0-3): full-mode evidence runs WITHOUT admission --
 # no banking claims until the stage-4 verifier lands. Without a classifier
@@ -177,6 +180,8 @@ print(pin if isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{40}", pin)
 PYEOF
 }
 
+# Fresh read of the CURRENT caller pair dir (launch-time observation only;
+# never snapshotted, never handed off).
 resolve_proxy_hash() {
   python3 - "${HASKOKI_PROXY_DIR:-}" <<'PYEOF'
 import hashlib, os, sys
@@ -195,11 +200,14 @@ print(digests[0] + ":" + digests[1])
 PYEOF
 }
 
-# Launch-time proxy sampling: copies the CURRENT pair files into
+# PRE-time proxy snapshot: copies the CURRENT pair files into
 # $EVIDENCE_DIR/proxy-pair and prints the hash of the SNAPSHOT bytes (empty
-# = unresolved). Hashing the snapshot binds the handed bytes to the checked
-# identity (no check-to-handoff window); the runner receives the snapshot
-# dir, never the mutable caller dir.
+# = unresolved). The snapshot is taken ONCE at PRE capture, so the hashed
+# bytes ARE the handed bytes (no check-to-handoff window); the runner
+# receives the snapshot dir, never the mutable caller dir. The copy
+# preserves mode bits (copy2): the real runner mounts the snapshot and
+# proxy parity fails its -x check on a non-executable daemon
+# (scripts/test-proxy-parity.sh `[ -x "$SERVER_BIN" ]`).
 snapshot_proxy_and_hash() {
   python3 - "${HASKOKI_PROXY_DIR:-}" "$EVIDENCE_DIR/proxy-pair" <<'PYEOF'
 import hashlib, os, shutil, sys
@@ -211,8 +219,8 @@ try:
     os.makedirs(snapdir, exist_ok=True)
     digests = []
     for name in sorted(want):
-        shutil.copyfile(os.path.join(pairdir, name),
-                        os.path.join(snapdir, name))
+        shutil.copy2(os.path.join(pairdir, name),
+                     os.path.join(snapdir, name))
         with open(os.path.join(snapdir, name), "rb") as handle:
             digests.append(hashlib.sha256(handle.read()).hexdigest())
 except OSError:
@@ -338,8 +346,11 @@ if [ "$FORCED" != "true" ]; then
 fi
 
 # --- PRE-request (EXACTLY these 8 keys) ---
+# The proxy snapshot is taken HERE, at PRE time: PROXY_PRE hashes the
+# snapshot bytes, and the runner later receives this same snapshot (plus
+# the PRE-resolved builder .Id), so handoff == FINAL byte for byte.
 CHECKER_PRE=$(resolve_checker_pin)
-PROXY_PRE=$(resolve_proxy_hash)
+PROXY_PRE=$(snapshot_proxy_and_hash)
 TOOLCHAIN_PRE=$(resolve_toolchain_id)
 python3 - "$PRE_FILE" "$REV" "$NONCE" "$CHECKOUT_DIR" "$EVIDENCE_DIR" \
   "$PREV_PATH" "$PREV_REV" "$PREV_MODE" "$CHECKER_PRE" "$PROXY_PRE" \
@@ -374,12 +385,15 @@ if [ -n "${HASKOKI_TEST_MIDRUN_HOOK:-}" ]; then
 fi
 
 # --- classify (always runs: observability) ---
-# The EFFECTIVE verdict is preserved at classifier.verdict: either the
-# classifier's valid stdout line or the frozen substitution
-# `mode=full reason=classifier-error` (invalid/nonzero output, unreadable
-# bytes, or no classifier at all). The verdict feeds the bankability gates
-# below; it cannot override any of them.
-CLASSIFIER="$BANK_BINDIR/decide-mode.sh"
+# The classifier is invoked FROM THE CLASSIFIED CHECKOUT: the verdict must
+# come from the bytes being classified, so an edited caller-tree copy can
+# never decide the run. (No fallback to the caller tree: absent-in-checkout
+# means the substitution below.) The EFFECTIVE verdict is preserved at
+# classifier.verdict: either the classifier's valid stdout line or the
+# frozen substitution `mode=full reason=classifier-error` (invalid/nonzero
+# output, unreadable bytes, or no classifier at all). The verdict feeds
+# the bankability gates below; it cannot override any of them.
+CLASSIFIER="$CHECKOUT_DIR/scripts/decide-mode.sh"
 VERDICT_FILE="$EVIDENCE_DIR/classifier.verdict"
 if [ -x "$CLASSIFIER" ]; then
   # Capture to a FILE first: $(...) strips trailing newlines, which would
@@ -463,13 +477,15 @@ prepare_checker || exit 1
 # This comparison runs AFTER classification and checker provisioning (still
 # pre-launch): a proxy replacement or builder retag during either operation
 # is detected here (sampling before classification missed that window).
-# Resolution genuinely RE-RUNS against the live inputs -- the proxy pair is
-# snapshotted and the snapshot hashed, the builder tag re-inspected -- and
-# is compared against the PRE values; ANY change or newly-unresolvable
-# value SETS the latch, which never clears (a change-back does NOT reopen
-# task mode).
+# Resolution genuinely RE-RUNS against the live inputs -- the checkout
+# baseline re-read, the CURRENT caller pair re-hashed (no second snapshot),
+# the builder tag re-inspected -- and is compared against the PRE values;
+# ANY change or newly-unresolvable value SETS the latch, which never clears
+# (a change-back does NOT reopen task mode). The launch observations exist
+# ONLY to set this latch: the run executes the PRE inputs (PRE snapshot +
+# PRE-resolved .Id), so FINAL still records the run's own identities.
 CHECKER_LAUNCH=$(resolve_checker_pin)
-PROXY_LAUNCH=$(snapshot_proxy_and_hash)
+PROXY_LAUNCH=$(resolve_proxy_hash)
 TOOLCHAIN_LAUNCH=$(resolve_toolchain_id)
 IDENTITY_CHANGED="false"
 if [ "$CHECKER_LAUNCH" != "$CHECKER_PRE" ] \
@@ -543,18 +559,19 @@ if [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
        export HASKOKI_PROXY_DIR ;;
   esac
 fi
-# Execution binds to the CHECKED inputs: the runner receives the proxy
-# snapshot (bytes identical to the hashed launch state) and the resolved
-# builder .Id (immutable), so a post-check mutation of the pair dir or a
-# builder retag cannot reach the run. Unresolved inputs fall back to the
-# caller's pair dir / the pinned builder tag (full runs keep working).
-if [ -n "$PROXY_LAUNCH" ]; then
+# Execution runs the PRE inputs: the runner receives the PRE-time proxy
+# snapshot (the bytes behind the PRE hash) and the PRE-resolved builder .Id
+# (immutable), so the handed inputs equal FINAL byte for byte on every
+# path -- including the drift path, where the latch carries the skew
+# signal. Unresolved PRE inputs fall back to the caller's pair dir / the
+# pinned builder tag (full runs keep working).
+if [ -n "$PROXY_PRE" ]; then
   PROXY_HANDOFF="$EVIDENCE_DIR/proxy-pair"
 else
   PROXY_HANDOFF="${HASKOKI_PROXY_DIR:-}"
 fi
-if [ -n "$TOOLCHAIN_LAUNCH" ]; then
-  IMAGE_HANDOFF="$TOOLCHAIN_LAUNCH"
+if [ -n "$TOOLCHAIN_PRE" ]; then
+  IMAGE_HANDOFF="$TOOLCHAIN_PRE"
 else
   IMAGE_HANDOFF="$TOOLCHAIN_REF"
 fi

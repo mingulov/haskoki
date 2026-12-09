@@ -19,6 +19,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -95,6 +96,16 @@ STUB_CLASSIFIER_TASK = """#!/bin/sh
 log="$(dirname "$1")/stub-classifier-log.txt"
 printf 'saw=%s\\n' "$1" > "$log"
 printf 'mode=task\\n' | tee -a "$log"
+"""
+
+# Divergent classifier: a caller-tree copy the controller must IGNORE (the
+# verdict comes from the classified checkout). Its marker reason proves
+# which copy executed.
+STUB_CLASSIFIER_DIVERGENT = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: divergent classifier (fixture only).
+log="$(dirname "$1")/stub-classifier-log.txt"
+printf 'saw=%s\\n' "$1" > "$log"
+printf 'mode=full reason=caller-divergent\\n' | tee -a "$log"
 """
 
 # Stub runner + stub receipt writer: records the frozen two-step invocation
@@ -435,7 +446,9 @@ class FixtureMixin:
     def install_bank(self, src, classifier=None):
         """Install a byte-identical copy of the REAL bank-run.sh + store
         reader into a fixture scripts/ dir, plus an optional stub classifier
-        sibling (the frozen classifier lookup is sibling-relative)."""
+        (the controller resolves decide-mode.sh from the CLASSIFIED
+        CHECKOUT, so callers commit the classifier into the classified rev
+        before running)."""
         scripts = Path(src) / "scripts"
         scripts.mkdir(parents=True, exist_ok=True)
         (scripts / "bank-run.sh").write_bytes(BANK_RUN.read_bytes())
@@ -509,11 +522,13 @@ class FixtureMixin:
         """Fixture world where current inputs match the banked receipt.
 
         Source repo: parent commit (banked) + HEAD (classified, carries the
-        baseline at c2). Store: receipt for the parent with all three
-        identities. The activation marker is committed at the base and
-        persists to HEAD unless marker=False, which drops it at HEAD (over
-        a still-marked parent), proving the gate reads the CLASSIFIED rev.
-        Returns a dict of handles."""
+        baseline at c2 AND the bank harness: the stub classifier is
+        committed into the classified rev because the controller resolves
+        decide-mode.sh from the classified checkout). Store: receipt for
+        the parent with all three identities. The activation marker is
+        committed at the base and persists to HEAD unless marker=False,
+        which drops it at HEAD (over a still-marked parent), proving the
+        gate reads the CLASSIFIED rev. Returns a dict of handles."""
         outer = self.make_outer()
         checker_remote, c1, c2 = self.make_checker()
         src = self.make_source({"app.txt": "v1\n",
@@ -523,6 +538,7 @@ class FixtureMixin:
                           check=True).stdout.strip()
         self.write_files(src, self.baseline_files(c2))
         self.write_files(src, {"app.txt": "v2\n"})
+        bank = self.install_bank(src, classifier)
         head = self.commit_all(src, "head adds baseline")
         if not marker:
             (src / ".gate-modes-active").unlink()
@@ -533,7 +549,6 @@ class FixtureMixin:
             "mode": "full", "checker": c2,
             "proxy": self.pair_hash(b"shim-v1", b"proxy-v1"),
             "image": toolchain}})
-        bank = self.install_bank(src, classifier)
         runner = self.write_stub(self.tmp / "stub-run.sh", STUB_RUNNER)
         env = self.standard_env(outer, runner, checker_remote, pair,
                                 toolchain)
@@ -731,6 +746,24 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "full")
 
+    def assert_handoff_matches_final(self, ev):
+        """The inputs actually handed to the runner equal FINAL byte for
+        byte: the handed snapshot bytes hash to FINAL's proxy hash and the
+        handed image equals FINAL's toolchain id (the run executes the PRE
+        inputs on every path, including the drift path)."""
+        final = self.read_json(ev / "run-request.json")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        handed = Path(runner_log["HASKOKI_PROXY_DIR"])
+        self.assertEqual(
+            handed, ev / "proxy-pair",
+            "resolved PRE hands the evidence snapshot, never the caller dir")
+        self.assertEqual(self.pair_hash(
+            (handed / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+            (handed / "pkcs11-proxy-ng").read_bytes()),
+            final["proxy_pair_hash"])
+        self.assertEqual(runner_log["HASKOKI_IMAGE"],
+                         final["toolchain_image_id"])
+
     def test_task_gated_on_present_base_and_resolved_identities(self):
         # The task gate lives in the controller, not in the verdict: each
         # null case below runs with the always-task stub and must still
@@ -824,6 +857,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.make_store(outer, {g1: dict(receipt), g2: dict(receipt),
                                 side: dict(receipt)})
         bank = self.install_bank(src, STUB_CLASSIFIER_COMPARE)
+        head = self.commit_all(src, "classified rev carries the classifier")
         runner = self.write_stub(self.tmp / "stub-run.sh", STUB_RUNNER)
         env = self.standard_env(outer, runner, checker_remote, pair,
                                 toolchain)
@@ -852,6 +886,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             "proxy": self.pair_hash(b"shim-v1", b"proxy-v1"),
             "image": toolchain}})
         bank = self.install_bank(src, STUB_CLASSIFIER_COMPARE)
+        head = self.commit_all(src, "classified rev carries the classifier")
         runner = self.write_stub(self.tmp / "stub-run.sh", STUB_RUNNER)
         env = self.standard_env(outer, runner, checker_remote, pair,
                                 toolchain)
@@ -889,6 +924,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.make_store(outer, {root: dict(receipt), x1: dict(receipt),
                                 y1: dict(receipt)})
         bank = self.install_bank(src, STUB_CLASSIFIER_COMPARE)
+        head = self.commit_all(src, "classified rev carries the classifier")
         runner = self.write_stub(self.tmp / "stub-run.sh", STUB_RUNNER)
         env = self.standard_env(outer, runner, checker_remote, pair,
                                 toolchain)
@@ -982,6 +1018,45 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                     self.read_json(ev / "run-request.json")["mode"], "full")
                 self.assertIn("mode=full reason=unresolved-proxy",
                               (ev / "stub-classifier-log.txt").read_text())
+
+    def test_proxy_snapshot_preserves_permissions_and_runs_daemon(self):
+        # Grounding: the real runner mounts the handed snapshot and proxy
+        # parity fails its -x check on a non-executable daemon, so the
+        # snapshot must preserve source mode bits (copyfile dropped +x).
+        parity = (REPO / "scripts" / "test-proxy-parity.sh").read_text()
+        self.assertIn('[ -x "$SERVER_BIN" ]', parity)
+        fix = self.task_setup()
+        daemon = fix["pair"] / "pkcs11-proxy-ng"
+        daemon.write_text("#!/bin/sh\nprintf 'daemon-ok\\n'\n")
+        daemon.chmod(0o755)
+        shim = fix["pair"] / "libpkcs11_proxy_ng_shim.so"
+        shim_mode = stat.S_IMODE(shim.stat().st_mode)
+        self.assertFalse(shim_mode & 0o111)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        # The runner receives the evidence snapshot (the rewritten daemon
+        # bytes differ from the banked pair, so the comparing stub says
+        # proxy-changed and the run is full).
+        self.assertEqual(self.read_json(ev / "run-request.json")["mode"],
+                         "full")
+        handed = Path(self.parse_stub_log(
+            ev / "stub-runner-log.txt")["HASKOKI_PROXY_DIR"])
+        self.assertEqual(handed, ev / "proxy-pair")
+        snap_daemon = handed / "pkcs11-proxy-ng"
+        self.assertEqual(snap_daemon.read_bytes(), daemon.read_bytes())
+        self.assertEqual(stat.S_IMODE(snap_daemon.stat().st_mode), 0o755)
+        self.assertTrue(os.access(snap_daemon, os.X_OK))
+        self.assertEqual(
+            stat.S_IMODE((handed / "libpkcs11_proxy_ng_shim.so").stat()
+                         .st_mode), shim_mode)
+        # ... and the daemon STARTS from the handed snapshot.
+        started = subprocess.run([str(snap_daemon)], capture_output=True,
+                                 text=True)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual(started.stdout, "daemon-ok\n")
+        self.assert_handoff_matches_final(ev)
 
     # -- identity change / unresolved -----------------------------------------
 
@@ -1150,6 +1225,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(runner_log["argv"], "")
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "full")
+        # The drift path still runs the PRE inputs: handoff == FINAL.
+        self.assert_handoff_matches_final(ev)
         return ev
 
     def test_sticky_full_checker_pin_changeback_still_full(self):
@@ -1203,6 +1280,11 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          self.pair_hash(b"shim-v2", b"proxy-v1"))
         self.assertEqual((pair2 / "libpkcs11_proxy_ng_shim.so").read_bytes(),
                          b"shim-v1")
+        # The handed snapshot keeps the PRE bytes (v2), diverged from the
+        # mutated caller pair (v1): the run executes PRE, not launch.
+        self.assertEqual(
+            (ev / "proxy-pair"
+             / "libpkcs11_proxy_ng_shim.so").read_bytes(), b"shim-v2")
 
     def test_sticky_full_toolchain_image_id_changeback_still_full(self):
         fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
@@ -1277,6 +1359,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 STUB_SENTINEL,
                 "printf 'shim-v2' > \"$HASKOKI_PROXY_DIR/"
                 "libpkcs11_proxy_ng_shim.so\""))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     fix["env"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1291,6 +1375,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(final["mode"], "full")
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "full")
+        self.assert_handoff_matches_final(ev)
         # Leg 2: builder retag DURING classification.
         fix = self.task_setup(classifier=None)
         state = self.fresh_path("docker-state")
@@ -1303,6 +1388,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 STUB_SENTINEL,
                 "printf '%%s' \"%s\" > \"$HASKOKI_TEST_DOCKER_STATE_DIR/"
                 "toolchain_id\"" % ("sha256:" + "22" * 32)))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     fix["env"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1314,6 +1401,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         final = self.read_json(ev / "run-request.json")
         self.assertIs(final["identity_changed"], True)
         self.assertEqual(final["mode"], "full")
+        self.assert_handoff_matches_final(ev)
         # Leg 3: proxy replacement DURING provisioning (a git wrapper
         # mutates the pair when the checker clone runs).
         real_git = shutil.which("git")
@@ -1335,6 +1423,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(final["mode"], "full")
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "full")
+        self.assert_handoff_matches_final(ev)
 
     def test_no_verbatim_launch_overrides(self):
         # Launch-time resolution genuinely RE-RUNS: the shipped controller
@@ -1559,11 +1648,13 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(untracked, ["?? pkcs11-check/"])
 
     def direct_setup(self):
-        """Dev checkout running the REAL direct runner with downstream work
-        stubbed: a byte-identical copy of the shipped scripts/run-gates.sh
-        plus exit-0 leaf stubs for every static-region invocation (parsed
-        from the shipped file, so the set cannot drift) plus PATH stubs
-        for any missing host tool. Each leaf logs its invocation; the bank
+        """Dev checkout running the REAL direct runner entry point with NO
+        arguments and downstream work stubbed: a byte-identical copy of the
+        shipped scripts/run-gates.sh plus exit-0 leaf stubs for every
+        static-region invocation (parsed from the shipped file, so the set
+        cannot drift) plus exit-0 stubs for the expensive full-path leaves
+        (docker on PATH, always shadowing any real daemon; the funnel
+        check; release evidence). Each stub logs its invocation; the bank
         controller is never involved (no bank-run, no checkout, no store).
         """
         parity = load_parity()
@@ -1580,6 +1671,12 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         runner.write_bytes((REPO / "scripts" / "run-gates.sh").read_bytes())
         self.assertEqual(runner.read_bytes(),
                          (REPO / "scripts" / "run-gates.sh").read_bytes())
+        # The full path executes the jobs helper for real (cheap,
+        # self-contained host script: prints one jobs count).
+        helper = dev / "scripts" / "cabal-jobs.sh"
+        helper.write_bytes((REPO / "scripts" / "cabal-jobs.sh").read_bytes())
+        self.assertEqual(helper.read_bytes(),
+                         (REPO / "scripts" / "cabal-jobs.sh").read_bytes())
         call_log = self.fresh_path("call-log.txt")
         for script, _argv in region:
             stub = dev / script
@@ -1595,29 +1692,52 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                     "#!/bin/sh\n# %s: leaf stub.\n"
                     "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
                     % (STUB_SENTINEL, shlex.quote(script)))
+        # Full-path expensive leaves (host-side, need built artifacts or
+        # containers): log to the shared call log, then succeed.
+        for script in ("scripts/check-funnel-cwd.sh",
+                       "scripts/release-evidence.sh"):
+            stub = dev / script
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            stub.write_text(
+                "#!/bin/sh\n# %s: full-path leaf stub.\n"
+                "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+                % (STUB_SENTINEL, shlex.quote(script)))
         self.commit_all(dev, "dev checkout with runner")
         self.assertIsNotNone(shutil.which("bash"),
                              "bash required: the direct runner needs it")
+        self.assertIsNotNone(
+            shutil.which("timeout"),
+            "real timeout required: the full path executes docker through it")
         bindir = self.fresh_path("stubbin")
         bindir.mkdir()
-        for tool in ("python3", "git", "docker", "openssl", "cc", "nm",
-                     "strip", "timeout"):
+        for tool in ("python3", "git", "openssl", "cc", "nm", "strip"):
             if shutil.which(tool) is None:
                 stub = bindir / tool
                 stub.write_text("#!/bin/sh\nexit 0\n")
                 stub.chmod(0o755)
+        # docker is ALWAYS stubbed (shadowing any real daemon): container
+        # steps log their argv and succeed without running anything.
+        docker_log = self.fresh_path("docker-log.txt")
+        docker_stub = bindir / "docker"
+        docker_stub.write_text(
+            "#!/bin/sh\n# %s: docker stub.\n"
+            "printf '%%s\\n' \"$*\" >> \"$T0_DOCKER_LOG\"\n"
+            % STUB_SENTINEL)
+        docker_stub.chmod(0o755)
         outer = self.make_outer(name="ws-direct")
         env = dict(self.env_base,
                    PATH=str(bindir) + os.pathsep
                    + self.env_base.get("PATH", ""),
-                   T0_CALL_LOG=str(call_log))
+                   T0_CALL_LOG=str(call_log),
+                   T0_DOCKER_LOG=str(docker_log))
         self.assertNotIn("HASKOKI_REQUIRE_CLEAN_TREE", env)
         return {"dev": dev, "outer": outer, "env": env,
-                "call_log": call_log, "region": region}
+                "call_log": call_log, "docker_log": docker_log,
+                "region": region}
 
     def run_direct(self, dev, env):
         return subprocess.run(
-            ["bash", "scripts/run-gates.sh", "--static-only"],
+            ["bash", "scripts/run-gates.sh"],
             cwd=str(dev), env=env, capture_output=True, text=True)
 
     def assert_no_bankable_evidence(self, fix):
@@ -1626,20 +1746,40 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertFalse((evidence / "bank-runs").exists())
         self.assertFalse((fix["dev"] / "run-request.json").exists())
         self.assertFalse((fix["dev"] / "receipt.txt").exists())
+        self.assertEqual(list(fix["dev"].rglob("run-request.json")), [])
+        self.assertEqual(list(fix["dev"].rglob("receipt.txt")), [])
 
-    def assert_region_executed(self, fix):
-        self.assertEqual(fix["call_log"].read_text().splitlines(),
-                         [script for script, _ in fix["region"]])
+    def assert_static_region_first(self, fix):
+        """The static region executed first, in order (a prefix of the
+        call log; the full-path extras follow)."""
+        calls = fix["call_log"].read_text().splitlines()
+        want = [script for script, _ in fix["region"]]
+        self.assertEqual(calls[:len(want)], want)
+
+    def assert_full_run_witnessed(self, fix, proc):
+        """A full-only step executed (past the --static-only exit): the
+        forced container build + the full test ran via docker, the funnel
+        check ran, and release evidence ran last; the run completed."""
+        docker_calls = fix["docker_log"].read_text()
+        self.assertIn("cabal build", docker_calls)
+        self.assertIn("cabal test all", docker_calls)
+        calls = fix["call_log"].read_text().splitlines()
+        self.assertEqual(calls.count("scripts/check-funnel-cwd.sh"), 1)
+        self.assertEqual(calls.count("scripts/release-evidence.sh"), 1)
+        self.assertEqual(calls[-1], "scripts/release-evidence.sh")
+        self.assertIn("GATES: all passing", proc.stdout)
+        self.assertNotIn("NOT a full pass", proc.stdout)
 
     def test_clean_inplace_run_advisory_only(self):
         fix = self.direct_setup()
         proc = self.run_direct(fix["dev"], fix["env"])
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        # The REAL runner drove the whole static region in place ...
-        self.assert_region_executed(fix)
-        # ... advisory: explicitly NOT a full pass (clean, so no
-        # dev-only warning) and nothing bankable was produced.
-        self.assertIn("NOT a full pass", proc.stdout)
+        # The REAL no-arg entry point drove the whole static region in
+        # place, then ran PAST it through build and release evidence ...
+        self.assert_static_region_first(fix)
+        self.assert_full_run_witnessed(fix, proc)
+        # ... advisory: clean, so no dev-only warning, and nothing
+        # bankable was produced anywhere.
         self.assertNotIn("results are dev-only", proc.stdout)
         self.assert_no_bankable_evidence(fix)
 
@@ -1648,15 +1788,17 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         (fix["dev"] / "app.txt").write_text("dirty tracked change\n")
         proc = self.run_direct(fix["dev"], fix["env"])
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assert_region_executed(fix)
+        self.assert_static_region_first(fix)
+        self.assert_full_run_witnessed(fix, proc)
         self.assertIn("results are dev-only", proc.stdout)
         self.assert_no_bankable_evidence(fix)
 
     def test_hidden_untracked_input_forces_full(self):
         # In-worktree runs cannot prove cleanliness: the hidden input is
         # invisible to status-based checks (demonstrated below), so the
-        # conservative fallback is the advisory-only direct run -- banking
-        # never engages and nothing bankable is produced.
+        # conservative fallback is the FULL direct run -- everything
+        # executes, yet the run stays advisory and nothing bankable is
+        # produced.
         fix = self.direct_setup()
         self.git(fix["dev"], "config", "status.showUntrackedFiles", "no",
                  check=True)
@@ -1666,8 +1808,11 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertNotIn("secret.bin", status)
         proc = self.run_direct(fix["dev"], fix["env"])
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assert_region_executed(fix)
-        self.assertIn("NOT a full pass", proc.stdout)
+        self.assert_static_region_first(fix)
+        self.assert_full_run_witnessed(fix, proc)
+        # The concealed input fires no warning (it is invisible), which is
+        # exactly why the completed run still banks nothing.
+        self.assertNotIn("results are dev-only", proc.stdout)
         self.assert_no_bankable_evidence(fix)
 
     def test_ignored_consumed_input_never_bankable(self):
@@ -1686,12 +1831,14 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             self.assertEqual(
                 self.git(fix["dev"], "check-ignore", "-q", rel).returncode,
                 0, rel)
-        # The ignored inputs sit in the run's own tree, yet the direct run
-        # stays advisory and the dev checkout never banks anything.
+        # The ignored inputs sit in the run's own tree, yet the completed
+        # full direct run stays advisory and the dev checkout never banks
+        # anything.
         proc = self.run_direct(fix["dev"], fix["env"])
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assert_region_executed(fix)
-        self.assertIn("NOT a full pass", proc.stdout)
+        self.assert_static_region_first(fix)
+        self.assert_full_run_witnessed(fix, proc)
+        self.assertNotIn("results are dev-only", proc.stdout)
         self.assert_no_bankable_evidence(fix)
 
     # -- classifier -----------------------------------------------------------
@@ -1709,6 +1856,44 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "mode=full reason=classifier-error\n")
         runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
         self.assertEqual(runner_log["argv"], "")
+
+    def test_classifier_resolved_from_classified_checkout(self):
+        # The controller invokes decide-mode.sh FROM THE CLASSIFIED
+        # CHECKOUT: a divergent caller-tree copy cannot affect the verdict.
+        # Leg 1: checkout says task (committed), caller says full
+        # (uncommitted overwrite) -> the verdict follows the checkout.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        self.write_stub(fix["src"] / "scripts" / "decide-mode.sh",
+                        STUB_CLASSIFIER_DIVERGENT)
+        self.assertIn("caller-divergent",
+                      (fix["src"] / "scripts" / "decide-mode.sh")
+                      .read_text())
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        self.assertNotIn("caller-divergent",
+                         (ev / "stub-classifier-log.txt").read_text())
+        self.assertEqual(self.read_json(ev / "run-request.json")["mode"],
+                         "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        # Leg 2 (reversed): checkout says full (committed), caller says
+        # task (uncommitted overwrite) -> full, with the checkout copy's
+        # marker reason proving which copy executed.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_DIVERGENT)
+        self.write_stub(fix["src"] / "scripts" / "decide-mode.sh",
+                        STUB_CLASSIFIER_TASK)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=full reason=caller-divergent\n")
+        self.assertEqual(self.read_json(ev / "run-request.json")["mode"],
+                         "full")
 
     def test_classifier_stdout_grammar_exact(self):
         error = "mode=full reason=classifier-error\n"
@@ -1756,6 +1941,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                         % (STUB_SENTINEL, body))
                 self.write_stub(fix["src"] / "scripts" / "decide-mode.sh",
                                 stub)
+                fix["head"] = self.commit_all(
+                    fix["src"], "classified rev carries the classifier")
                 proc, nonce = self.run_bank(fix["bank"], fix["head"],
                                             fix["src"], fix["env"])
                 self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1793,9 +1980,9 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
         self.assertEqual(runner_log["argv"], " <--task-mode>")
         self.assertEqual(runner_log["HASKOKI_EVIDENCE_DIR"], str(ev))
-        # Execution binds to the CHECKED inputs: the proxy snapshot under
+        # Execution runs the PRE inputs: the PRE-time proxy snapshot under
         # the evidence dir (never the mutable caller dir) plus the
-        # resolved builder .Id (never the mutable tag).
+        # PRE-resolved builder .Id (never the mutable tag).
         self.assertEqual(runner_log["HASKOKI_PROXY_DIR"],
                          str(ev / "proxy-pair"))
         snap = ev / "proxy-pair"
@@ -1809,6 +1996,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(runner_log["HASKOKI_IMAGE"], fix["toolchain"])
         self.assertEqual(
             self.read_json(ev / "run-request.json")["mode"], "task")
+        self.assert_handoff_matches_final(ev)
         # ... -> stub writer receipt.
         receipt = (ev / "receipt.txt").read_text()
         self.assertIn("mode: task", receipt.splitlines())
@@ -1822,6 +2010,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
 
     def test_stubs_fixture_only(self):
         for stub in (STUB_CLASSIFIER_COMPARE, STUB_CLASSIFIER_TASK,
+                     STUB_CLASSIFIER_DIVERGENT,
                      STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER):
@@ -2418,7 +2607,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     PUSH_ROW_KEYS = ["hlint-ratchet", "nonroot-storage", "ci-funnel"]
     PR_ROW_KEYS = ["pr-aggregator", "demo-aggregator", "ci-install",
                    "unpacked-sdist", "haskell-usdt-bench", "pkcs11-kat",
-                   "pkcs11-fuzz"]
+                   "pkcs11-fuzz", "hpc-ratchet",
+                   "haskell-reference-logout-journey"]
     PIPE_ROW_KEYS = ["default-writer", "manifest-verifier",
                      "fast-lane-env", "merge-consumer"]
     CONTRACT_ROW_KEYS = ["controller-contract"]
@@ -2570,49 +2760,62 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  for row in self.matrix["rows"]
                  for column, cell in row["cells"].items()
                  if cell["owner"] == 0]
-        self.assertTrue(owned)
-        # One contract row carries every owner-0 cell (derived).
-        self.assertEqual(len({key for key, _ in owned}), 1)
-        # The staged commands match execution: each appears as a parsed
-        # invocation in the ACTUAL static blocks (local cells in the
-        # run-gates.sh static region, CI cells in the ci.yml static step),
-        # via the shipped parity parser -- a command wired anywhere
-        # outside the prescribed blocks fails instead of passing.
+        # EXACT owned cells here (per-cell, no set collapsing): the
+        # contract row's four staged cells -- dropping, renaming, or
+        # pending-flipping
+        # ANY of them (e.g. marking local_full + ci_pr pending in-memory)
+        # fails here even though both local cells share one route.
+        self.assertEqual(
+            sorted(owned),
+            [("controller-contract", "ci_main"),
+             ("controller-contract", "ci_pr"),
+             ("controller-contract", "local_full"),
+             ("controller-contract", "local_task")])
+        # The row's fifth cell is Task-6-owned push (pending until
+        # push-fast.yml lands).
+        push_cell = self.by_key["controller-contract"]["cells"]["ci_push"]
+        self.assertEqual(push_cell["owner"], 6)
+        self.assertIsNone(push_cell["cmd"])
+        self.assertEqual(push_cell.get("status"), "staged-pending")
+        # Per-cell wiring: EACH cell checked against its OWN execution
+        # route (local cells in the run-gates.sh static region, CI cells in
+        # the ci.yml static step), via the shipped parity parser -- a
+        # command wired anywhere outside the prescribed blocks fails
+        # instead of passing.
         parity = load_parity()
-        local_inv = parity.parse_local_region(
-            (REPO / "scripts" / "run-gates.sh").read_text())
-        ci_inv = parity.parse_ci_step(
-            (REPO / ".github" / "workflows" / "ci.yml").read_text())
+        routes = {
+            "local_task": parity.parse_local_region(
+                (REPO / "scripts" / "run-gates.sh").read_text()),
+            "local_full": parity.parse_local_region(
+                (REPO / "scripts" / "run-gates.sh").read_text()),
+            "ci_pr": parity.parse_ci_step(
+                (REPO / ".github" / "workflows" / "ci.yml").read_text()),
+            "ci_main": parity.parse_ci_step(
+                (REPO / ".github" / "workflows" / "ci.yml").read_text()),
+        }
+        scoped = ["python3", "scripts/test-gate-modes.py",
+                  "TestControllerContract", "TestMatrixRow0"]
         for key, column in owned:
-            cmd = self.by_key[key]["cells"][column]["cmd"]
-            self.assertIsInstance(cmd, str, (key, column))
-            self.assertTrue(cmd, (key, column))
-            argv = shlex.split(cmd)
-            self.assertEqual(argv[:2],
-                             ["python3", "scripts/test-gate-modes.py"])
-            want = ("scripts/test-gate-modes.py", tuple(argv[2:]))
-            block = local_inv if column.startswith("local_") else ci_inv
-            self.assertIn(want, block, (key, column))
-            # ... and parses to the frozen scoped-suite argv (running it
-            # here would recurse into this very suite).
+            with self.subTest(cell=(key, column)):
+                cmd = self.by_key[key]["cells"][column]["cmd"]
+                self.assertIsInstance(cmd, str)
+                # ... and parses to the frozen scoped-suite argv (running
+                # it here would recurse into this very suite).
+                self.assertEqual(shlex.split(cmd), scoped)
+                want = ("scripts/test-gate-modes.py",
+                        ("TestControllerContract", "TestMatrixRow0"))
+                self.assertIn(want, routes[column])
+        # No strays, per route: each execution route wires the scoped suite
+        # EXACTLY ONCE (list equality, not collapsed sets).
+        for route, block in (("local", routes["local_task"]),
+                             ("ci", routes["ci_pr"])):
+            wired = [inv for inv in block
+                     if inv[0] == "scripts/test-gate-modes.py"]
             self.assertEqual(
-                argv,
-                ["python3", "scripts/test-gate-modes.py",
-                 "TestControllerContract", "TestMatrixRow0"])
-        # ... both directions, SCOPED to the static blocks: the wired
-        # invocations stage exactly the owned commands (no more, no less).
-        for side, block, prefix in (("local", local_inv, "local_"),
-                                    ("ci", ci_inv, "ci_")):
-            wired = {inv for inv in block
-                     if inv[0] == "scripts/test-gate-modes.py"}
-            staged = set()
-            for key, column in owned:
-                if column.startswith(prefix):
-                    argv = shlex.split(
-                        self.by_key[key]["cells"][column]["cmd"])
-                    staged.add(("scripts/test-gate-modes.py",
-                                tuple(argv[2:])))
-            self.assertEqual(wired, staged, side)
+                wired,
+                [("scripts/test-gate-modes.py",
+                  ("TestControllerContract", "TestMatrixRow0"))],
+                route)
 
     def test_ci_funnel_execution_point_absent(self):
         # Frozen: the CI funnel execution point is absent today in BOTH
@@ -2674,6 +2877,55 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             for column in ("ci_pr", "ci_main"):
                 self.assertEqual(row["cells"][column]["owner"], 7,
                                  (key, column))
+
+    def test_hpc_reference_rows_ci_owned(self):
+        # hpc.yml + haskell-reference.yml stay SEPARATELY required checks
+        # (spec): own rows, CI-owned, with explicit local and branch-push
+        # exclusions. Both workflows trigger on pull_request + main-only
+        # push, so branch pushes run neither.
+        cases = {
+            "hpc-ratchet": ("hpc.yml", "hpc"),
+            "haskell-reference-logout-journey": ("haskell-reference.yml",
+                                                "reference"),
+        }
+        for key, (workflow, job) in cases.items():
+            with self.subTest(key=key):
+                row = self.by_key[key]
+                self.assertEqual(self.classify_row(row), "pr")
+                for column in ("local_task", "local_full", "ci_push"):
+                    cell = row["cells"][column]
+                    self.assertEqual(cell["owner"], "none", column)
+                    self.assertTrue(cell["cmd"].startswith("n/a"), column)
+                push_cmd = row["cells"]["ci_push"]["cmd"]
+                self.assertTrue(
+                    push_cmd.startswith("n/a (asserted ABSENT from push)"))
+                for column in ("ci_pr", "ci_main"):
+                    cell = row["cells"][column]
+                    self.assertEqual(cell["owner"], 7, column)
+                    self.assertIsNone(cell["cmd"], column)
+                    self.assertEqual(cell.get("status"), "staged-pending",
+                                     column)
+                text = (REPO / ".github" / "workflows" / workflow) \
+                    .read_text()
+                self.assertIn("pull_request:", text)
+                self.assertIn('branches: ["main"]', text)
+                self.assertIn(".github/workflows/%s:%s" % (workflow, job),
+                              row["inputs"])
+        # Row inputs grounded in the executed checks: the HPC ratchet
+        # compares against the committed totals file, and the reference
+        # workflow is the only executor of exe:logout-journey.
+        self.assertIn("spec/hpc-totals.json",
+                      self.by_key["hpc-ratchet"]["inputs"])
+        self.assertTrue((REPO / "spec" / "hpc-totals.json").is_file())
+        hpc_text = (REPO / ".github" / "workflows" / "hpc.yml").read_text()
+        self.assertIn("Compare against committed totals", hpc_text)
+        self.assertIn("spec/hpc-totals.json", hpc_text)
+        self.assertIn("exe:logout-journey",
+                      self.by_key["haskell-reference-logout-journey"]
+                      ["inputs"])
+        ref_text = (REPO / ".github" / "workflows"
+                    / "haskell-reference.yml").read_text()
+        self.assertIn("cabal run exe:logout-journey", ref_text)
 
     def test_alias_rows_use_frozen_receipt_keys(self):
         # Alias row keys carry the frozen receipt keys (the stage-2 plan
