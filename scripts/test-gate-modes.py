@@ -8600,40 +8600,117 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """`(env, user, shell, options, script, targets, flags)` of
         every `cabal test` invocation executed inside an `su`
         `-c`/`--command` string in shell run text, in order -- the
-        non-root LAUNCH shape, not just the suite: the leading
-        `VAR=value` words (frozen: none -- any prefix re-points
+        non-root LAUNCH shape, not just the suite: the EFFECTIVE
+        launch environment (frozen: none -- any entry re-points
         the payload's environment), the launch user, the `-s`
         shell (None when no shell flag is present), the normalized
         effective extra launch words (frozen: none), the COMPLETE
         `-c` payload (stripped of surrounding whitespace; the gate
         compares it against the frozen command text), and the
-        collected targets and flags. Direct `cabal` commands
-        contribute nothing here (this collector pins the `su`
-        launch; the plain collector covers direct invocations).
-        Same pipeline rigor as every other check (heredoc bodies
-        skipped, comments cut, reachability preserved, the shared
-        prefix routine)."""
+        collected targets and flags. The effective environment
+        folds the `su` line's own leading `VAR=value` words
+        together with every `GITHUB_WORKSPACE=...` assignment an
+        EARLIER command in the same run block persists into the
+        shell the `su` line runs in (preceding entries first, in
+        run order, then the line's own leading words -- a bare
+        `GITHUB_WORKSPACE=...` line or an `export
+        GITHUB_WORKSPACE=...` line anywhere before the `su` line,
+        adjacent or after unrelated commands, re-points the HOME
+        the payload exports). Direct `cabal` commands contribute
+        nothing here (this collector pins the `su` launch; the
+        plain collector covers direct invocations). Same pipeline
+        rigor as every other check (heredoc bodies skipped,
+        comments cut, reachability preserved, the shared prefix
+        routine) -- and the preceding scan sees that same
+        reachable stream, so an unreachable override, an override
+        in another step's run block (a separate scan), or an
+        override after the `su` line records nothing."""
         found = []
+        commands = []
 
-        def collect(command, at):
-            TestMatrixRow0.command_collect_su_cabal(
-                command, found, at, event, ref)
-            return False  # keep scanning: collect every launch
+        def gather(command, at):
+            commands.append(command)
+            return False  # keep scanning: gather every command
 
-        TestMatrixRow0.run_text_matches(run_text, collect, depth,
+        TestMatrixRow0.run_text_matches(run_text, gather, depth,
                                         event, ref)
+        for index, command in enumerate(commands):
+            preceding = []
+            for prior in commands[:index]:
+                preceding.extend(
+                    TestMatrixRow0.workspace_assignments_in_command(
+                        prior))
+            TestMatrixRow0.command_collect_su_cabal(
+                command, found, depth, event, ref,
+                preceding_env=tuple(preceding))
         return found
 
+    # The only inherited variable the frozen storage payload
+    # expands (`export HOME="$GITHUB_WORKSPACE"`): the only
+    # preceding reassignment that re-points its HOME.
+    LAUNCH_WORKSPACE_VAR = "GITHUB_WORKSPACE"
+
     @staticmethod
-    def command_collect_su_cabal(command, found, depth=0, event=None, ref=None):
+    def workspace_assignments_in_command(command):
+        """Tuple of the `GITHUB_WORKSPACE=...` words one simple
+        command PERSISTS into its shell (all probed bash): a bare
+        assignment-only command (`GITHUB_WORKSPACE=/tmp`, alone or
+        beside other assignments) or an `export` builtin line
+        (`export GITHUB_WORKSPACE=/tmp`, after the shared
+        `time`/`command`/`exec` prefix routine, so wrapped
+        spellings count too) -- either reaches every later command
+        of the same run block, so an `su` line below it runs its
+        payload under the overridden directory. Anything else
+        records nothing: assignments to other variables (they
+        cannot re-point the payload's HOME), a value-less `export
+        GITHUB_WORKSPACE` (marks exported, changes no value), and
+        `GITHUB_WORKSPACE=/tmp` as a transient prefix on another
+        command (`... echo hi` -- probed unset afterwards -- and
+        likewise before `export` itself, whose leading words the
+        routine peels before the export-args check).
+        `readonly`/`declare` spellings and `env`-wrapped overrides
+        stay unmodeled (a staged shape landing there extends the
+        matcher -- the same documented miss class as the
+        suite-split gate's sibling prefixes)."""
+        _T = TestMatrixRow0
+        try:
+            argv = shlex.split(
+                _T.strip_redirections(command), posix=True)
+        except ValueError:
+            return ()
+        if not argv:
+            return ()
+        if all(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)
+               for word in argv):
+            return tuple(
+                word for word in argv
+                if re.match(r"^" + _T.LAUNCH_WORKSPACE_VAR + "=",
+                            word))
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        argv, _, _ = _T.peel_time_command(argv)
+        if argv is None or not argv or argv[0] != "export":
+            return ()
+        return tuple(
+            word for word in argv[1:]
+            if re.match(r"^" + _T.LAUNCH_WORKSPACE_VAR + "=", word))
+
+    @staticmethod
+    def command_collect_su_cabal(command, found, depth=0, event=None,
+                                 ref=None, preceding_env=()):
         """Collect the `cabal test` invocations executed by one `su`
         command's `-c`/`--command` string together with their launch
-        shape (leading env, user, shell, effective options, complete
-        payload). Leading `VAR=value` words are part of the launch
-        form (they reach the payload's environment -- a
+        shape (effective env, user, shell, effective options,
+        complete payload). Leading `VAR=value` words are part of
+        the launch form (they reach the payload's environment -- a
         `GITHUB_WORKSPACE=/tmp` prefix re-points the HOME the
-        frozen export sets), so they are RECORDED, not discarded.
-        Always False (collection appends to `found`)."""
+        frozen export sets), so they are RECORDED, not discarded;
+        `preceding_env` (the `GITHUB_WORKSPACE=...` words earlier
+        commands in the same run block persist -- computed by the
+        run-level caller, which owns the command stream) folds in
+        FIRST, since a separate override line above the `su` line
+        re-points that same HOME. Always False (collection
+        appends to `found`)."""
         _T = TestMatrixRow0
         if depth > _T.FUNNEL_MAX_C_NESTING:
             return False
@@ -8654,7 +8731,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False
         user, shell, script, options = parsed
         script = script.strip()
-        launch_env = tuple(leading) + timed_env
+        launch_env = tuple(preceding_env) + tuple(leading) + timed_env
 
         def record(args):
             targets = _T.cabal_targets_from_args(args)
@@ -12018,9 +12095,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         prefix routine, and a `time`/`command`-wrapped termination
         ends reachability through that same routine. AND the
         non-root LAUNCH shape behind each storage tuple: the full
-        launch form must carry NO leading env assignments (the
-        frozen form has none -- any `VAR=value` prefix re-points
-        the payload's environment), the frozen user (`runner`),
+        launch form must carry NO leading env assignments and NO
+        preceding `GITHUB_WORKSPACE=...` override earlier in the
+        same run block (the frozen form has neither -- any
+        `VAR=value` prefix or preceding reassignment re-points
+        the HOME the payload exports), the frozen user (`runner`),
         the frozen shell (`/bin/bash`), NO extra launch words (no
         `--login` or other mutating flags -- login mode clears the
         inherited GITHUB_WORKSPACE the HOME setup expands), and
@@ -12467,6 +12546,37 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
               ["--test-show-details=direct"])])
         with self.assertRaises(AssertionError):
             self.check_ci_suite_split_matches_jobs(prefixed_mutant)
+        # Mutation: a SEPARATE `export GITHUB_WORKSPACE=/tmp` line
+        # immediately BEFORE the frozen `su` line in the normal
+        # storage leg -- the `su` line itself is byte-identical to
+        # the frozen form (a collector inspecting only that line
+        # still passes), but the same shell then exports /tmp as
+        # HOME (probed), so the effective launch form no longer
+        # equals the frozen one; the collected TARGETS still equal
+        # the frozen split (asserted below -- a launch-blind check
+        # still passes), but the launch leg records the preceding
+        # override (asserted) and the gate fails.
+        override_mutant = ci_yml.replace(
+            normal_storage,
+            "export GITHUB_WORKSPACE=/tmp\n          "
+            + normal_storage)
+        self.assertIn("export GITHUB_WORKSPACE=/tmp",
+                      override_mutant)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                override_mutant, "haskell", "pr"),
+            [(list(self.CI_SUITE_TARGETS), []),
+             (["haskoki-storage-tests"],
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_storage_invocations_in_job(
+                override_mutant, "haskell", "pr"),
+            [(("GITHUB_WORKSPACE=/tmp",), "runner", "/bin/bash", (),
+              self.STORAGE_C_PAYLOADS[0],
+              ["haskoki-storage-tests"],
+              ["--test-show-details=direct"])])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(override_mutant)
         # Unit pins for the collector (raw run texts): a commented
         # line, an `echo` mention, a quoted string, a `cabal build`
         # line, and an unreachable command contribute nothing; a
@@ -13205,6 +13315,88 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 "time su runner -s /bin/bash -c '%s'" % payload),
             [((), "runner", "/bin/bash", (), payload, storage,
               ["--test-show-details=direct"])])
+        # Preceding overrides are part of the launch form too: a
+        # `GITHUB_WORKSPACE=...` assignment EARLIER in the same run
+        # block persists into the shell the `su` line runs in
+        # (probed), so it is RECORDED -- bare or `export` spelled
+        # (incl. a `command`-wrapped export), adjacent or after
+        # unrelated commands (same shell environment), combined
+        # with an inline prefix (preceding first, in run order).
+        # Anything else preceding records nothing (assignments to
+        # other variables, a transient prefix on another command,
+        # a value-less export, an unreachable override), as does an
+        # override in ANOTHER run block (a separate scan) or after
+        # the `su` line.
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "export GITHUB_WORKSPACE=/tmp\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [(("GITHUB_WORKSPACE=/tmp",), "runner", "/bin/bash",
+              (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "GITHUB_WORKSPACE=/tmp\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [(("GITHUB_WORKSPACE=/tmp",), "runner", "/bin/bash",
+              (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "echo hi\nFOO=1\ncd /tmp\n"
+                "export GITHUB_WORKSPACE=/tmp\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [(("GITHUB_WORKSPACE=/tmp",), "runner", "/bin/bash",
+              (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "export GITHUB_WORKSPACE=/a\n"
+                "GITHUB_WORKSPACE=/b su runner -s /bin/bash"
+                " -c '%s'" % payload),
+            [(("GITHUB_WORKSPACE=/a", "GITHUB_WORKSPACE=/b"),
+              "runner", "/bin/bash", (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "command export GITHUB_WORKSPACE=/tmp\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [(("GITHUB_WORKSPACE=/tmp",), "runner", "/bin/bash",
+              (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "rc=0\nexport PATH=/x:$PATH\nFOO=1 BAR=2\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [((), "runner", "/bin/bash", (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "GITHUB_WORKSPACE=/tmp echo hi\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [((), "runner", "/bin/bash", (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "export GITHUB_WORKSPACE\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [((), "runner", "/bin/bash", (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "false && export GITHUB_WORKSPACE=/tmp\n"
+                + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [((), "runner", "/bin/bash", (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                self.NONROOT_STORAGE_INVOCATIONS[0]
+                + "\nexport GITHUB_WORKSPACE=/tmp"),
+            [((), "runner", "/bin/bash", (), payload, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "export GITHUB_WORKSPACE=/tmp"), [])
         self.assertEqual(
             self.su_cabal_targets_in_run("cabal test " + seven), [])
         self.assertEqual(
