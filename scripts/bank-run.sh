@@ -114,6 +114,28 @@ export GIT_NO_REPLACE_OBJECTS=1
 # over even `git -C`), so it is cleared here, before source discovery;
 # the runner inherits this scrubbed environment at launch.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE
+# Inherited RUNTIME configuration would override the controller's own: the
+# GIT_CONFIG_COUNT / GIT_CONFIG_KEY_* / GIT_CONFIG_VALUE_* family (plus the
+# legacy GIT_CONFIG_PARAMETERS, still honored on git 2.56.0) injects config
+# that overrides config FILES -- only an explicit `-c` beats it, and only
+# the five pinned checkout keys carry `-c`. Ambient sparse-checkout,
+# template-dir, filter, or conversion keys would therefore reach the fresh
+# checkout: a sparse setting leaves tracked files OUT while HEAD + toplevel
+# still pass (verified). GIT_CONFIG would redirect the `config --local`
+# writes below ("only one config file at a time", refused). All are cleared
+# here, before the FIRST git operation; the runner inherits the scrubbed
+# environment at launch. (System/global config need no scrub: the two
+# exports above already neutralize those levels before the seed clone.
+# GIT_TEMPLATE_DIR is deliberately NOT unset -- the seed clone overrides it
+# with a controller-owned empty template (below), while the checker clone
+# keeps the ambient template with hook suppression.)
+unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG
+for _t0_gitcfg in $(env | cut -d= -f1); do
+  case "$_t0_gitcfg" in
+    GIT_CONFIG_KEY_*|GIT_CONFIG_VALUE_*) unset "$_t0_gitcfg" ;;
+  esac
+done
+unset _t0_gitcfg
 
 # --- run identity ---
 UTC=$(date -u +%Y%m%dT%H%M%SZ)
@@ -155,8 +177,12 @@ SRC_TOP=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || {
 # would not bind the checkout bytes). Instead the controller clones
 # --no-checkout from the source tree into a FRESH, controller-owned .git (a
 # local clone copies objects only: no caller config, info/attributes, or
-# hooks leak in -- verified), writes its OWN checkout configuration, and
-# only then checks out the classified rev:
+# hooks leak in -- verified), under a controller-owned EMPTY template (no
+# ambient template content reaches the fresh metadata either -- verified),
+# writes its OWN checkout configuration, and only then checks out the
+# classified rev (ambient runtime config was scrubbed above, before the
+# FIRST git operation, so no inherited sparse/filter/conversion key can
+# alter what lands):
 #   * core.hooksPath=/dev/null (persisted + per-command): no hook -- source,
 #     template-installed, or otherwise -- ever runs in the checkout repo
 #     (clone itself performs no checkout, so no hook can run before the
@@ -175,7 +201,19 @@ SRC_TOP=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || {
 # checks below still apply (fail closed). `-c` does NOT persist through
 # clone (verified), so the five keys are ALSO written to the fresh local
 # config explicitly: runner-time git operations inherit the same controls.
-git -C "$EVIDENCE_DIR" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true clone --no-checkout "$SRC_TOP" "$CHECKOUT_DIR" >&2 || {
+# The seed template is CONTROLLER-OWNED and EMPTY: an explicit --template
+# overrides BOTH ambient template channels (GIT_TEMPLATE_DIR and
+# init.templatedir, the latter also injectable via runtime config), so no
+# ambient template content -- hooks, info/attributes, info/sparse-checkout
+# -- can reach the fresh metadata (verified: a hostile template installs
+# nothing under the flag, with or without the ambient channels set). The
+# directory is freshly created under the run-unique evidence dir, so it is
+# empty by construction; nothing is ever written into it.
+mkdir -p "$EVIDENCE_DIR/empty-template" || {
+  printf 'bank-run: checkout template failed\n' >&2
+  exit 1
+}
+git -C "$EVIDENCE_DIR" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true clone --template="$EVIDENCE_DIR/empty-template" --no-checkout "$SRC_TOP" "$CHECKOUT_DIR" >&2 || {
   printf 'bank-run: checkout clone failed\n' >&2
   exit 1
 }
@@ -187,7 +225,7 @@ git -C "$CHECKOUT_DIR" config --local core.hooksPath /dev/null \
   printf 'bank-run: checkout config failed\n' >&2
   exit 1
 }
-# (mkdir: a custom GIT_TEMPLATE_DIR carrying only hooks/ leaves .git/info/
+# (mkdir: the owned-empty template installs nothing, so .git/info/ is
 # absent in the fresh clone -- the neutralizer must not depend on it.)
 mkdir -p "$CHECKOUT_DIR/.git/info" \
   && printf '* -text -filter -eol -ident -working-tree-encoding -crlf\n' \

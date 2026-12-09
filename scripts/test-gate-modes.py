@@ -197,6 +197,38 @@ for name in ("data.txt", "auto.txt", "plain.txt", "ident.txt",
 PYEOF
 """
 
+# Tracked-tree probe runner (fixture only): records, for EVERY path the
+# classified HEAD tracks (enumerated from the object store, immune to
+# worktree state), the sha256 the RUNNER observes -- or MISSING when the
+# worktree lacks it (a sparse checkout leaves tracked files out) -- plus
+# any inherited git runtime-config channels still visible in the runner's
+# environment, for
+# test_runner_sees_complete_tree_under_hostile_ambient_git_state.
+STUB_TREE_PROBE = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: tracked-tree probe (fixture only).
+ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
+ck="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["checkout_dir"])' "$ev/run-request.json")"
+{
+  printf '%s\\n' '--- runtime-git-config ---'
+  printenv | grep -E '^GIT_CONFIG_(COUNT|KEY_|VALUE_|PARAMETERS)|^GIT_CONFIG=' \\
+    || printf '%s\\n' 'runtime-git-config=none'
+  printf '%s\\n' '--- tracked-tree ---'
+  git -C "$ck" ls-tree -r --name-only -z HEAD | python3 -c '
+import hashlib, os, sys
+ck = sys.argv[1]
+for raw in sys.stdin.buffer.read().split(b"\\0"):
+    if not raw:
+        continue
+    name = raw.decode()
+    try:
+        with open(os.path.join(ck, name), "rb") as handle:
+            print("OK", hashlib.sha256(handle.read()).hexdigest(), name)
+    except OSError:
+        print("MISSING", name)
+' "$ck"
+} > "$ev/stub-tree.txt" 2>&1
+"""
+
 # Stub docker (fixture only): the shipped controller inspects the FROZEN
 # names (haskoki-dev:ghc-9.10.3 / ubuntu:26.04) with NO override, so
 # fixtures put this stub FIRST on PATH. Served IDs come from the test-only
@@ -2820,7 +2852,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
-                     STUB_BYTES_PROBE):
+                     STUB_BYTES_PROBE, STUB_TREE_PROBE):
             self.assertIn(STUB_SENTINEL, stub)
         # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
         # data in test_task0_scripts_shape_snapshot, not pinned live --
@@ -3331,6 +3363,160 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertIs(final["identity_changed"], False)
         self.assertEqual(final["mode"], "task")
 
+    def test_runner_sees_complete_tree_under_hostile_ambient_git_state(self):
+        # The seed clone defeats caller-LOCAL config, but AMBIENT git state
+        # reaches any clone: the template channels (GIT_TEMPLATE_DIR /
+        # init.templatedir) install hooks, attributes, and sparse patterns
+        # into the fresh metadata, and inherited RUNTIME config
+        # (GIT_CONFIG_COUNT family + legacy GIT_CONFIG_PARAMETERS) overrides
+        # config files -- only an explicit `-c` beats it. Combined, a
+        # template-installed info/sparse-checkout plus runtime
+        # core.sparseCheckout=true leaves tracked files OUT while HEAD +
+        # toplevel still pass (verified: top-level files missing under a
+        # passing HEAD check). The controller instead clones under a
+        # CONTROLLER-OWNED EMPTY template (explicit --template beats both
+        # ambient template channels) and scrubs the runtime channels before
+        # its FIRST git operation (the runner inherits the scrubbed
+        # environment). THREE real-controller legs run under hostile ambient
+        # state -- runtime injection via the COUNT family, via the legacy
+        # PARAMETERS channel alone, and a GIT_CONFIG file redirect -- and
+        # each proves the RUNNER observes the COMPLETE tracked tree at the
+        # classified rev (every HEAD-tracked path present with RAW blob
+        # bytes: the tracked .gitattributes vectors plus the COUNT-injected
+        # smudge driver prove conversions stay off), no hook ran, no
+        # template content installed, no runtime channel leaks to the
+        # runner, and the run still classifies end to end.
+        fix = self.task_setup()
+        src = fix["src"]
+        self.write_files(src, {
+            "top.txt": b"top-level-bytes\n",
+            "sub/keep.txt": b"subdir-bytes\n",
+            "data.txt": b"value=raw\nsecond line\n",
+            "auto.txt": b"auto newlines\n",
+            "ident.txt": b"$Id$\nversion=1\n",
+            "forced.txt": b"forced newlines\n",
+            ".gitattributes": ("data.txt filter=t0rot\n"
+                               "auto.txt text=auto\n"
+                               "ident.txt ident\n"
+                               "forced.txt eol=crlf\n"),
+        })
+        head = self.commit_all(src, "classified rev with tree vectors")
+        tracked = self.git(src, "ls-tree", "-r", "--name-only", head,
+                           check=True).stdout.splitlines()
+        self.assertIn("top.txt", tracked)
+        self.assertIn("sub/keep.txt", tracked)
+        want = {}
+        for name in tracked:
+            blob = subprocess.run(
+                ["git", "-C", str(src), "show", "%s:%s" % (head, name)],
+                env=dict(self.env_base), capture_output=True, check=True)
+            want[name] = hashlib.sha256(blob.stdout).hexdigest()
+        # Hostile template: an executable post-checkout hook (checkout
+        # file + absolute witness), a sparse pattern keeping ONLY sub/
+        # (top-level tracked files are the omission canaries), and a
+        # template attributes file naming a filter.
+        tmpl = self.fresh_path("hostile-template")
+        (tmpl / "hooks").mkdir(parents=True)
+        (tmpl / "info").mkdir(parents=True)
+        hook = tmpl / "hooks" / "post-checkout"
+        (tmpl / "info" / "sparse-checkout").write_text("sub/\n")
+        (tmpl / "info" / "attributes").write_text("*.txt filter=t0rot\n")
+        self.assertTrue((tmpl / "info" / "sparse-checkout").is_file())
+        evil_config = self.fresh_path("evil-gitconfig")
+        probe = self.write_stub(self.fresh_path("stub-tree.sh"),
+                                STUB_TREE_PROBE)
+        legs = {
+            # Documented runtime channel (+ a redundant runtime
+            # templateDir: the owned --template beats that too) plus a
+            # smudge driver for the tracked filter attribute.
+            "count": {"GIT_CONFIG_COUNT": "3",
+                      "GIT_CONFIG_KEY_0": "core.sparseCheckout",
+                      "GIT_CONFIG_VALUE_0": "true",
+                      "GIT_CONFIG_KEY_1": "init.templateDir",
+                      "GIT_CONFIG_VALUE_1": str(tmpl),
+                      "GIT_CONFIG_KEY_2": "filter.t0rot.smudge",
+                      "GIT_CONFIG_VALUE_2": "tr a-z n-za-m"},
+            # Legacy runtime channel alone (no COUNT var at all).
+            "parameters": {"GIT_CONFIG_PARAMETERS":
+                           "'core.sparseCheckout=true'"},
+            # Config-file redirect (refuses `config --local` writes).
+            "gitconfig": {"GIT_CONFIG": str(evil_config)},
+        }
+        for leg, hostile in legs.items():
+            with self.subTest(leg=leg):
+                # Per-leg hook witness (a firing hook attributes to the
+                # leg that ran it).
+                witness = self.fresh_path("ambient-hook-witness")
+                hook.write_text(
+                    "#!/bin/sh\n"
+                    "printf 'injected\\n' > hook-injected.txt\n"
+                    "printf 'hook-ran\\n' > '%s'\n" % witness)
+                hook.chmod(0o755)
+                self.assertTrue(os.access(hook, os.X_OK))
+                env = dict(fix["env"], HASKOKI_RUNNER_BIN=str(probe),
+                           GIT_TEMPLATE_DIR=str(tmpl), **hostile)
+                if leg == "count":
+                    self.assertEqual(env["GIT_CONFIG_COUNT"], "3")
+                if leg == "parameters":
+                    leaked = [k for k in env
+                              if k == "GIT_CONFIG_COUNT"
+                              or k.startswith("GIT_CONFIG_KEY_")
+                              or k.startswith("GIT_CONFIG_VALUE_")]
+                    self.assertEqual(leaked, [])
+                proc, nonce = self.run_bank(fix["bank"], head, src, env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                ev = self.evidence_dir(fix["outer"], head, nonce)
+                pre = self.read_json(ev / "pre-request.json")
+                checkout = Path(pre["checkout_dir"])
+                sections = {}
+                current = None
+                for line in (ev / "stub-tree.txt").read_text().splitlines():
+                    if line.startswith("--- ") and line.endswith(" ---"):
+                        current = line
+                        sections[current] = []
+                    elif current is not None:
+                        sections[current].append(line)
+                # The runner saw EVERY tracked path with the RAW bytes
+                # (a sparse omission fails here first -- the harm, not
+                # just the leaked channel below).
+                seen = {}
+                for line in sections["--- tracked-tree ---"]:
+                    parts = line.split(None, 2)
+                    if parts[0] == "OK":
+                        seen[parts[2]] = parts[1]
+                    else:
+                        self.fail("runner is missing tracked path: %s"
+                                  % line)
+                self.assertEqual(sorted(seen.keys()), sorted(want.keys()))
+                for name, digest in want.items():
+                    self.assertEqual(seen[name], digest, name)
+                # No runtime channel reaches the runner's environment.
+                self.assertEqual(
+                    sections["--- runtime-git-config ---"],
+                    ["runtime-git-config=none"])
+                # No hook ran; no template content installed.
+                self.assertFalse(witness.exists())
+                self.assertFalse((checkout / "hook-injected.txt").exists())
+                self.assertFalse((checkout / ".git" / "hooks"
+                                  / "post-checkout").exists())
+                self.assertFalse((checkout / ".git" / "info"
+                                  / "sparse-checkout").exists())
+                self.assertIn(
+                    "-filter",
+                    (checkout / ".git" / "info" / "attributes").read_text())
+                if leg == "gitconfig":
+                    self.assertFalse(evil_config.exists())
+                # ... and the run classified end to end on those bytes.
+                self.assertEqual(pre["checker_pin"], fix["c2"])
+                self.assertEqual(
+                    self.git(checkout, "rev-parse", "HEAD",
+                             check=True).stdout.strip(), head)
+                self.assertEqual((ev / "classifier.verdict").read_text(),
+                                 "mode=task\n")
+                final = self.read_json(ev / "run-request.json")
+                self.assertIs(final["identity_changed"], False)
+                self.assertEqual(final["mode"], "task")
+
     def test_bad_selected_generation_refuses_run(self):
         # Fail closed: the selected base is unreadable (tampered inventory
         # or dangling pointer) -> the run refuses, never silently falls
@@ -3720,6 +3906,52 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(len(checkout_at), 1)
         self.assertLess(max(neutral[0], max(target)), checkout_at[0])
 
+    def test_seed_clone_owns_template_and_scrubs_runtime_config(self):
+        # Audit pin: ambient git state must not reach the fresh checkout
+        # (see test_runner_sees_complete_tree_under_hostile_ambient_-
+        # git_state for the behavioral proof). The shipped controller
+        # must: (a) create a controller-owned EMPTY template dir before
+        # the seed clone and pass it via --template on the seed clone
+        # line (the explicit flag beats BOTH ambient template channels,
+        # GIT_TEMPLATE_DIR and init.templatedir); (b) reference the
+        # template dir NOWHERE else (it stays empty: nothing is ever
+        # written into it); (c) clear every inherited runtime-config
+        # channel (GIT_CONFIG_COUNT + the indexed KEY/VALUE pairs, the
+        # legacy GIT_CONFIG_PARAMETERS, and the GIT_CONFIG file
+        # redirect) BEFORE the first git invocation. The scan fails on a
+        # dropped flag, a late scrub, or any new ambient channel left
+        # standing.
+        lines = BANK_RUN.read_text().splitlines()
+        code = [line.split("#", 1)[0] for line in lines]
+        first_git = next(n for n, ln in enumerate(code)
+                         if re.search(r"(^|[^\w-])git ", ln))
+        seed_clone = [n for n, ln in enumerate(code)
+                      if re.search(r"(^|[^\w-])git ", ln)
+                      and " clone " in ln and "--no-checkout" in ln]
+        self.assertEqual(len(seed_clone), 1)
+        clone_at = seed_clone[0]
+        self.assertIn('--template="$EVIDENCE_DIR/empty-template"',
+                      code[clone_at])
+        template_mkdir = [
+            n for n, ln in enumerate(code)
+            if 'mkdir -p "$EVIDENCE_DIR/empty-template"' in ln]
+        self.assertEqual(len(template_mkdir), 1)
+        self.assertLess(template_mkdir[0], clone_at)
+        self.assertEqual(
+            [n for n, ln in enumerate(code) if "empty-template" in ln],
+            sorted([template_mkdir[0], clone_at]))
+        scrubbed = [n for n in range(first_git)
+                    if re.search(r"\bunset\b", code[n])
+                    and "GIT_CONFIG_COUNT" in code[n]
+                    and "GIT_CONFIG_PARAMETERS" in code[n]
+                    and re.search(r"\bGIT_CONFIG\b", code[n])]
+        self.assertEqual(len(scrubbed), 1, "runtime scrub before first git")
+        self.assertTrue(
+            any("GIT_CONFIG_KEY_*" in code[n]
+                and "GIT_CONFIG_VALUE_*" in code[n]
+                for n in range(first_git)),
+            "indexed KEY/VALUE pairs cleared before first git")
+
     # -- test-mirror bootstrap ------------------------------------------------
 
     def test_bootstrap_mirror_pin_lifecycle(self):
@@ -3820,10 +4052,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # need no snapshot). FROZEN_TASK0_SCRIPTS is the stage-0 scripts/
     # inventory (files only, like the live stub scan).
     # FROZEN_TASK0_FUNNEL_SCAN is the stage-0 funnel scan (every live
-    # line mentioning "funnel" in each wiring file, like the live
-    # biconditional's substring probe). All three were generated
-    # mechanically from the live files; the refinement tests prove the
-    # transcription (they pass on the live files today).
+    # line mentioning "funnel" in each CI wiring file, like the live
+    # biconditional's substring probe; push-fast.yml recorded as absent).
+    # All three were generated mechanically from the live files and
+    # verified against them at repair time. The rows/scripts copies are
+    # additionally proven live (the refinement tests pass on the live
+    # files today); the funnel scan is NOT proven live -- neither the
+    # ci.yml emptiness nor the push-fast absence may be pinned live, or
+    # the legitimate stage-6 landing (step in both files) would redden
+    # the gate. The push-fast absence is stage-gated instead (allowed
+    # while its cell is pending).
     FROZEN_TASK0_ROWS = [
     {"key": 'static-region', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
     {"key": 'forced-clean-build', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
@@ -3988,18 +4226,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     'usdt-live-check.py',
     'validate-spec.py',
     )
-    # The stage-0 funnel scan: every line mentioning "funnel" in each
+    # The stage-0 funnel scan: every line mentioning "funnel" in each CI
     # wiring file (complete record -- the absence claim needs the full
-    # set, else it is vacuous). The execution-point flag
-    # ("check-funnel-cwd.sh --in-container") appears in NEITHER file at
-    # stage 0; stage 6 lands it in BOTH files together with its cell.
+    # set, else it is vacuous), with a file that does not exist yet
+    # recorded as None. The execution-point flag
+    # ("check-funnel-cwd.sh --in-container") appears in NEITHER CI file
+    # at stage 0 and push-fast.yml does not exist yet; stage 6 lands the
+    # haskell-job step in BOTH CI files together with its cell fill.
+    # (run-gates.sh is NOT a flag file -- the local funnel stays the
+    # docker-helper invocation, pinned durably live instead -- so the
+    # stage-0 run-gates funnel lines are not part of this scan.)
     FROZEN_TASK0_FUNNEL_SCAN = {
-        "scripts/run-gates.sh": (
-            "# funnel-cwd (needs the built tests), and the release-evidence",
-            "# invocation), and check-funnel-cwd.sh runs the built",
-            "bash scripts/check-funnel-cwd.sh",
-        ),
         ".github/workflows/ci.yml": (),
+        ".github/workflows/push-fast.yml": None,
     }
 
 
@@ -4089,26 +4328,73 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                         self.assertEqual(live_cells[column]["cmd"],
                                          cell["cmd"])
 
-    def check_funnel_wiring_matches_matrix(self, run_gates_text,
-                                           ci_yml_text, ci_push_cell):
-        """Durable funnel gate over wiring texts + the ci-funnel ci_push
-        cell: the execution-point flag lands in BOTH files together
-        (the brief stages it as one haskell-job step in both files --
-        a half-landing is a wiring defect), and it is present exactly
-        when the owning stage filled its ci_push cell (each stage
-        fills its OWNED cells with the exact executed commands, so
-        stage 6's fill and its flag land in the same commit; the later
-        owner-7 pr/main fills keep this passing since the point stays
-        landed)."""
-        flag = "check-funnel-cwd.sh --in-container"
-        in_run_gates = flag in run_gates_text
-        in_ci = flag in ci_yml_text
-        self.assertEqual(in_run_gates, in_ci,
-                         "funnel flag must land in BOTH files together")
+    FUNNEL_FLAG = "check-funnel-cwd.sh --in-container"
+
+    @staticmethod
+    def haskell_job_section(workflow_text):
+        """The `haskell` job body of a CI workflow text: lines after the
+        two-space `haskell:` job key up to (not including) the next
+        two-space job key or top-level key (the real ci.yml shape:
+        `jobs:` at column 0, job names at column 2, bodies deeper).
+        Blank and comment lines never terminate the section (the real
+        job carries a two-space comment block before the next job)."""
+        lines = workflow_text.splitlines()
+        start = None
+        for i, line in enumerate(lines):
+            if re.match(r"  haskell:\s*(#.*)?$", line):
+                start = i
+                break
+        if start is None:
+            return ""
+        body = []
+        for line in lines[start + 1:]:
+            if line.strip() == "" or re.match(r"\s*#", line):
+                body.append(line)
+                continue
+            if re.match(r"  \S|^\S", line):
+                break
+            body.append(line)
+        return "\n".join(body)
+
+    def funnel_step_in_haskell_job(self, workflow_text):
+        """True when the funnel execution-point flag appears inside the
+        workflow's `haskell` job section (plan stage 6 lands the step as
+        a haskell-job step: "the `check-funnel-cwd.sh --in-container`
+        haskell-job step ADDED", mirrored in BOTH files). Any step shape
+        carrying the flag counts; a flag anywhere outside the haskell
+        job does not."""
+        return self.FUNNEL_FLAG in self.haskell_job_section(workflow_text)
+
+    def check_funnel_wiring_matches_matrix(self, ci_yml_text,
+                                           push_fast_text, ci_push_cell):
+        """Durable funnel gate over the TWO CI workflow texts (push-fast
+        text None when the file does not exist yet) + the ci-funnel
+        ci_push cell: the execution-point step lands as a haskell-job
+        step in BOTH CI files together (the plan stages one haskell-job
+        step in both files -- a half-landing is a wiring defect), and
+        it is present exactly when the owning stage filled its ci_push
+        cell (each stage fills its OWNED cells with the exact executed
+        commands, so stage 6's fill and its steps land in the same
+        commit; the later owner-7 pr/main fills keep this passing
+        since the point stays landed). The local side is NOT a flag
+        file (the local funnel stays the docker-helper invocation --
+        pinned by the live test, not here). push-fast.yml may be
+        ABSENT, but only while its cell is still pending (stage-gated,
+        never a hardcoded "must not exist"): a filled cell with no
+        file is a wiring defect."""
         cmd = ci_push_cell["cmd"]
         filled = cmd is not None and not cmd.startswith("n/a")
+        if push_fast_text is None:
+            self.assertFalse(
+                filled, "push-fast.yml is absent while the ci-funnel"
+                " ci_push cell is filled")
+        in_ci = self.funnel_step_in_haskell_job(ci_yml_text)
+        in_push = (push_fast_text is not None
+                   and self.funnel_step_in_haskell_job(push_fast_text))
+        self.assertEqual(in_ci, in_push,
+                         "funnel step must land in BOTH CI files together")
         self.assertEqual(in_ci, filled,
-                         "funnel flag present exactly when the ci-funnel"
+                         "funnel step present exactly when the ci-funnel"
                          " ci_push cell is filled")
 
     def test_fixtures_derive_from_matrix(self):
@@ -4383,24 +4669,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def test_task0_funnel_shape_snapshot(self):
         # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0
         # funnel shape, frozen. The execution-point flag was absent in
-        # BOTH wiring files (the complete frozen scan pins every
-        # funnel line, so the absence is not vacuous), and the
-        # ci-funnel CI cells were still pending under owners 6/7/7.
+        # BOTH CI wiring files (the complete frozen scan pins every
+        # funnel line of ci.yml, so the absence is not vacuous) and
+        # push-fast.yml did not exist yet (recorded as None -- the
+        # absence itself is stage-gated live, never pinned here), and
+        # the ci-funnel CI cells were still pending under owners 6/7/7.
         # This pins the HISTORICAL record (any edit to the frozen copy
         # breaks it); later stages change the LIVE files, never this
         # copy.
         scan = self.FROZEN_TASK0_FUNNEL_SCAN
         self.assertEqual(sorted(scan.keys()),
                          [".github/workflows/ci.yml",
-                          "scripts/run-gates.sh"])
-        self.assertEqual(
-            scan["scripts/run-gates.sh"],
-            ("# funnel-cwd (needs the built tests), and the "
-             "release-evidence",
-             "# invocation), and check-funnel-cwd.sh runs the built",
-             "bash scripts/check-funnel-cwd.sh"))
+                          ".github/workflows/push-fast.yml"])
         self.assertEqual(scan[".github/workflows/ci.yml"], ())
+        self.assertIsNone(scan[".github/workflows/push-fast.yml"])
         for rel, lines in scan.items():
+            if lines is None:
+                continue
             for line in lines:
                 self.assertNotIn("--in-container", line, rel)
         frozen = {row["key"]: row for row in self.FROZEN_TASK0_ROWS}
@@ -4420,38 +4705,120 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def test_funnel_wiring_matches_matrix(self):
         # Durable live gate: the helper exists, the local funnel still
         # runs via the docker helper (local columns reuse the tree's
-        # current invocations, so this line persists), and the
-        # execution-point flag tracks the ci-funnel ci_push fill (the
+        # current invocations, so this line persists), and the CI
+        # execution-point step tracks the ci-funnel ci_push fill (the
         # stage-0 absence is snapshotted on fixture data in
         # test_task0_funnel_shape_snapshot, not pinned live -- stage 6
-        # legitimately lands the flag in BOTH files with its fill).
+        # legitimately lands the haskell-job step in BOTH CI files with
+        # its fill; push-fast.yml simply reads as absent until then).
         self.assertTrue((REPO / "scripts" / "check-funnel-cwd.sh").is_file())
         run_gates = (REPO / "scripts" / "run-gates.sh").read_text()
         self.assertIn("bash scripts/check-funnel-cwd.sh", run_gates)
+        push_fast = REPO / ".github" / "workflows" / "push-fast.yml"
         self.check_funnel_wiring_matches_matrix(
-            run_gates,
             (REPO / ".github" / "workflows" / "ci.yml").read_text(),
+            push_fast.read_text() if push_fast.is_file() else None,
             self.by_key["ci-funnel"]["cells"]["ci_push"])
+
+    @staticmethod
+    def funnel_job_texts(where):
+        """Minimal CI workflow texts (the real two-space job shape)
+        carrying the funnel step in the jobs named by `where`
+        ("ci"/"push" x "haskell"/"elsewhere"), for the stage-6
+        durability proof below. The step shape is grounded in plan
+        stage 6 ("the `check-funnel-cwd.sh --in-container` haskell-job
+        step ADDED", mirrored in BOTH files); the wrong-job name is
+        the real ci.yml `c-drivers` job."""
+        step = ("      - run: bash scripts/check-funnel-cwd.sh"
+                " --in-container\n")
+        plain = "      - run: cabal test all\n"
+        texts = {}
+        for workflow in ("ci", "push"):
+            if (workflow, "haskell") in where:
+                haskell_steps = plain + step
+            else:
+                haskell_steps = plain
+            if (workflow, "elsewhere") in where:
+                other_steps = plain + step
+            else:
+                other_steps = plain
+            texts[workflow] = ("jobs:\n"
+                               "  haskell:\n"
+                               "    steps:\n" + haskell_steps +
+                               "  c-drivers:\n"
+                               "    steps:\n" + other_steps)
+        return texts
 
     def test_funnel_gate_accepts_stage6_fill(self):
         # Durability proof (fixture): the SAME wiring predicate runs on
-        # the stage-0 shape (flag nowhere, cell pending -- passes) and
-        # on a simulated stage-6 shape (the frozen stage-0 lines plus
-        # the landed haskell-job step in BOTH texts, cell filled under
-        # owner 6 -- passes). The legitimate stage-6 landing keeps the
-        # gate passing.
+        # the stage-0 shape (no step in either CI file -- push-fast
+        # absent -- cell pending: passes) and on the PLANNED stage-6
+        # shape (the haskell-job step in BOTH CI files, cell filled
+        # under owner 6, local docker-helper line intact: passes). The
+        # negative legs prove each direction is load-bearing: a flag
+        # missing where the matrix says filled, a half-landing either
+        # way, a step outside the haskell job, a filled cell with the
+        # file absent, and a landed step with the cell still pending
+        # all fail. The extractor is grounded on the REAL ci.yml (the
+        # `haskell` section spans its steps, not the next job).
         pending = {"cmd": None, "owner": 6, "status": "staged-pending"}
         scan = self.FROZEN_TASK0_FUNNEL_SCAN
-        stage0_texts = {rel: "\n".join(lines)
-                        for rel, lines in scan.items()}
         self.check_funnel_wiring_matches_matrix(
-            stage0_texts["scripts/run-gates.sh"],
-            stage0_texts[".github/workflows/ci.yml"], pending)
-        step = "bash scripts/check-funnel-cwd.sh --in-container"
+            "\n".join(scan[".github/workflows/ci.yml"]),
+            scan[".github/workflows/push-fast.yml"], pending)
+        planned = self.funnel_job_texts({("ci", "haskell"),
+                                         ("push", "haskell")})
+        filled = {"cmd": ("bash scripts/check-funnel-cwd.sh"
+                          " --in-container"),
+                  "owner": 6}
         self.check_funnel_wiring_matches_matrix(
-            stage0_texts["scripts/run-gates.sh"] + "\n" + step + "\n",
-            step + "\n",
-            {"cmd": step, "owner": 6})
+            planned["ci"], planned["push"], filled)
+        # The planned layout keeps the local side intact: the
+        # docker-helper line persists, carrying no CI flag.
+        planned_local = ("# stage-6 run-gates.sh excerpt\n"
+                         "bash scripts/check-funnel-cwd.sh\n")
+        self.assertIn("bash scripts/check-funnel-cwd.sh", planned_local)
+        self.assertNotIn(self.FUNNEL_FLAG, planned_local)
+        bad = {
+            # The flag missing where the matrix says filled.
+            "filled-but-step-nowhere":
+                (self.funnel_job_texts(set())["ci"],
+                 self.funnel_job_texts(set())["push"], filled),
+            # A half-landing either way.
+            "half-landing-ci-only":
+                (planned["ci"],
+                 self.funnel_job_texts(set())["push"], filled),
+            "half-landing-push-only":
+                (self.funnel_job_texts(set())["ci"],
+                 planned["push"], filled),
+            # The step outside the haskell job (in `c-drivers`).
+            "step-in-wrong-job":
+                (self.funnel_job_texts({("ci", "elsewhere"),
+                                        ("push", "elsewhere")})["ci"],
+                 self.funnel_job_texts({("ci", "elsewhere"),
+                                        ("push", "elsewhere")})["push"],
+                 filled),
+            # A filled cell with the file absent.
+            "filled-but-file-absent": (planned["ci"], None, filled),
+            # A landed step with the cell still pending.
+            "landed-but-cell-pending": (planned["ci"], planned["push"],
+                                       pending),
+        }
+        for name, (ci_text, push_text, cell) in bad.items():
+            with self.subTest(shape=name):
+                with self.assertRaises(AssertionError):
+                    self.check_funnel_wiring_matches_matrix(
+                        ci_text, push_text, cell)
+        # Extractor grounding on the real ci.yml: the section spans the
+        # haskell job's steps (plus its trailing comment block) and
+        # stops before the next job. Flag-neutral by design: stage 6
+        # legitimately lands the flag inside this very section, so the
+        # grounding pins only the SPAN, never the flag state.
+        section = self.haskell_job_section(
+            (REPO / ".github" / "workflows" / "ci.yml").read_text())
+        self.assertIn("steps:", section)
+        self.assertIn("USDT flag-on matrix leg", section)
+        self.assertNotIn("haskell-usdt:", section)
 
     def test_ci_suite_split_exact(self):
         # The frozen CI suite split: 7 NAMED Cabal targets + the normal
