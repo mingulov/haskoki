@@ -237,6 +237,7 @@ jobs:
           python3 scripts/test-release-nm-gate.py
           python3 scripts/test-demo-shards.py
           python3 scripts/test-shell-config.py
+          python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0
           python3 scripts/publish-coverage.py --check
           python3 scripts/generate-ckr-matrix.py --check
           python3 scripts/generate-ckr-matrix.py --self-test

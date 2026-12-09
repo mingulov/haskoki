@@ -164,6 +164,8 @@ python3 scripts/test-release-workflow.py
 python3 scripts/test-demo-shards.py
 # Demo direct/proxy subrun overlap (fake lanes only, no containers).
 python3 scripts/test-demo-subruns.py
+# Gate-modes banking controller contract + matrix ROW-0 fixtures.
+python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0
 # Client journeys: leg-table aggregate controls (build-free).
 python3 -I tests/journeys/journeys.py --self-test
 sh scripts/test-client-journeys.sh --self-test
