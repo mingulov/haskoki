@@ -181,19 +181,36 @@ PYEOF
 }
 
 # Fresh read of the CURRENT caller pair dir (launch-time observation only;
-# never snapshotted, never handed off).
+# never snapshotted, never handed off). Every member is opened NONBLOCKING
+# and validated as a REGULAR FILE via its descriptor: a FIFO swapped in
+# under a valid member name (before or during sampling) resolves to null
+# instead of hanging the controller on a blocking read with no writer.
 resolve_proxy_hash() {
   python3 - "${HASKOKI_PROXY_DIR:-}" <<'PYEOF'
-import hashlib, os, sys
+import hashlib, os, stat, sys
 pairdir = sys.argv[1]
 want = ("libpkcs11_proxy_ng_shim.so", "pkcs11-proxy-ng")
+def read_regular(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file: %s" % path)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 try:
     if sorted(os.listdir(pairdir)) != sorted(want):
         raise SystemExit(0)
     digests = []
     for name in sorted(want):
-        with open(os.path.join(pairdir, name), "rb") as handle:
-            digests.append(hashlib.sha256(handle.read()).hexdigest())
+        digests.append(hashlib.sha256(
+            read_regular(os.path.join(pairdir, name))).hexdigest())
 except OSError:
     raise SystemExit(0)
 print(digests[0] + ":" + digests[1])
@@ -204,25 +221,47 @@ PYEOF
 # $EVIDENCE_DIR/proxy-pair and prints the hash of the SNAPSHOT bytes (empty
 # = unresolved). The snapshot is taken ONCE at PRE capture, so the hashed
 # bytes ARE the handed bytes (no check-to-handoff window); the runner
-# receives the snapshot dir, never the mutable caller dir. The copy
-# preserves mode bits (copy2): the real runner mounts the snapshot and
-# proxy parity fails its -x check on a non-executable daemon
+# receives the snapshot dir, never the mutable caller dir. Each member is
+# opened NONBLOCKING and validated as a REGULAR FILE via its descriptor,
+# and the snapshot bytes are copied FROM THAT VALIDATED DESCRIPTOR (never
+# re-opened by name): a FIFO swapped in under a valid member name resolves
+# to null instead of hanging the copy on a blocking read with no writer.
+# The copy preserves mode bits (chmod from the descriptor's fstat mode):
+# the real runner mounts the snapshot and proxy parity fails its -x check
+# on a non-executable daemon
 # (scripts/test-proxy-parity.sh `[ -x "$SERVER_BIN" ]`).
 snapshot_proxy_and_hash() {
   python3 - "${HASKOKI_PROXY_DIR:-}" "$EVIDENCE_DIR/proxy-pair" <<'PYEOF'
-import hashlib, os, shutil, sys
+import hashlib, os, stat, sys
 pairdir, snapdir = sys.argv[1], sys.argv[2]
 want = ("libpkcs11_proxy_ng_shim.so", "pkcs11-proxy-ng")
+def read_regular(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise OSError("not a regular file: %s" % path)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks), stat.S_IMODE(mode)
+    finally:
+        os.close(fd)
 try:
     if sorted(os.listdir(pairdir)) != sorted(want):
         raise SystemExit(0)
     os.makedirs(snapdir, exist_ok=True)
     digests = []
     for name in sorted(want):
-        shutil.copy2(os.path.join(pairdir, name),
-                     os.path.join(snapdir, name))
-        with open(os.path.join(snapdir, name), "rb") as handle:
-            digests.append(hashlib.sha256(handle.read()).hexdigest())
+        data, mode = read_regular(os.path.join(pairdir, name))
+        dest = os.path.join(snapdir, name)
+        with open(dest, "wb") as handle:
+            handle.write(data)
+        os.chmod(dest, mode)
+        digests.append(hashlib.sha256(data).hexdigest())
 except OSError:
     raise SystemExit(0)
 print(digests[0] + ":" + digests[1])

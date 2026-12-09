@@ -242,6 +242,89 @@ STUB_MIDRUN_HEADER = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: mid-run input-mutation hook (fixture only).
 """
 
+# Fixed image identities served by the direct-run fixture doubles (valid
+# sha256:<64hex> shape, distinct so the toolchain and demo legs are
+# distinguishable in the manifest).
+DIRECT_FIXED_IMAGE_ID = "sha256:" + "ab" * 32
+DEMO_FIXED_IMAGE_ID = "sha256:" + "dd" * 32
+
+# Direct-run docker stub (fixture only): shadows any real daemon on PATH.
+# Every invocation is logged; the toolchain-identity probe answers the
+# fixed id (@TOOLCHAIN_ID@); container-state probes (ps/inspect) answer
+# empty (nothing running, nothing retained); every other invocation
+# (run/rm) echoes its argv to stdout and succeeds, so the dispatcher's
+# per-unit logs carry the dispatched unit name its join requires.
+STUB_DIRECT_DOCKER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: direct-run docker stub (fixture only).
+printf '%s\\n' "$*" >> "$T0_DOCKER_LOG"
+case "$*" in
+  *'{{.Id}}'*)
+    printf '%s\\n' "@TOOLCHAIN_ID@"
+    exit 0
+    ;;
+esac
+case "$1" in
+  ps|inspect) exit 0 ;;
+esac
+printf '%s\\n' "$*"
+exit 0
+"""
+
+# Demo-image smart stub (fixture only): the expensive demo host driver with
+# canned evidence satisfying the REAL dispatcher's phase join and subrun
+# receipt cross-checks. Each phase prints its join marker; build publishes
+# the fixed image id (@DEMO_ID@); full/compare publish lane logs, run dirs,
+# findings, and receipts whose commands mirror the dispatcher's own
+# launch-argv recomputation from the OUT dir, step timeout, and image id
+# the dispatcher passes in. Any divergence fails the dispatcher's checks
+# loud (MISS), never silently.
+STUB_DEMO_IMAGE = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: demo-image smart stub (fixture only).
+phase="$1"
+out="${HASKOKI_DEMO_TEST_OUT:?HASKOKI_DEMO_TEST_OUT unset}"
+img="${HASKOKI_DEMO_IMAGE:?HASKOKI_DEMO_IMAGE unset}"
+step="${HASKOKI_DEMO_STEP_TIMEOUT:-7200}"
+printf '%s\\n' "scripts/test-demo-image.sh $phase" >> "$T0_CALL_LOG"
+printf '(phase %s)\\n' "$phase"
+q_out=$(printf '%s' "$out" | sed "s/'/'\\\\\\\\''/g")
+q_img=$(printf '%s' "$img" | sed "s/'/'\\\\\\\\''/g")
+cname() {
+  _h=$(printf '%s' "$out" | sha256sum | awk '{print $1}' | cut -c1-16)
+  printf 'haskoki-demo-%s-%s' "$_h" "$1"
+}
+case "$phase" in
+  build)
+    printf '%s\\n' "@DEMO_ID@" > "$out/image.id"
+    ;;
+  full)
+    for lane in direct proxy; do
+      runid="check-$lane-full-stub01"
+      printf 'run dir: %s/%s\\n' "$out" "$runid" \\
+        > "$out/check-$lane-full.log"
+      mkdir -p "$out/$runid"
+      printf 'finding-a\\nfinding-b\\n' > "$out/$runid/findings.txt"
+      printf '%s 1 2 check-%s-full.log timeout -s KILL %s docker run --rm --network none --name %s -v '\\''%s:/out'\\'' '\\''%s'\\'' check --mode %s --profile full\\n' \\
+        "$lane" "$lane" "$step" "$(cname "check-$lane-full")" \\
+        "$q_out" "$q_img" "$lane"
+    done > "$out/subrun-receipts.tsv"
+    ;;
+  compare)
+    runid="compare-stub01"
+    printf 'subruns overlapped\\n'
+    printf 'run dir: %s/%s\\n' "$out" "$runid" > "$out/compare.log"
+    for lane in direct proxy; do
+      mkdir -p "$out/$runid/$lane"
+      printf 'checker ok\\n' > "$out/$runid/$lane/checker.log"
+      printf 'finding-a\\nfinding-b\\n' > "$out/$runid/$lane/findings.txt"
+      printf '%s 0 2 %s/%s/checker.log timeout -s KILL %s docker run --rm --network none --name %s -v '\\''%s:/out'\\'' -e HASKOKI_DEMO_SERIAL_SUBRUNS=0 '\\''%s'\\'' compare\\n' \\
+        "$lane" "$runid" "$lane" "$step" "$(cname "compare")" \\
+        "$q_out" "$q_img"
+    done > "$out/subrun-receipts.tsv"
+    ;;
+esac
+exit 0
+"""
+
 
 _nonce_counter = itertools.count(1)
 _tick_counter = itertools.count(0)
@@ -461,14 +544,15 @@ class FixtureMixin:
             self.write_stub(scripts / "decide-mode.sh", classifier)
         return scripts / "bank-run.sh"
 
-    def run_bank(self, bank, rev, cwd, env_extra=None, args=()):
+    def run_bank(self, bank, rev, cwd, env_extra=None, args=(),
+                 timeout=None):
         env = dict(self.env_base)
         env.update(env_extra or {})
         nonce = fresh_nonce()
         proc = subprocess.run(["sh", str(bank), "--rev", rev,
                                "--nonce", nonce, *args],
                               cwd=str(cwd), env=env, capture_output=True,
-                              text=True)
+                              text=True, timeout=timeout)
         return proc, nonce
 
     def evidence_dir(self, outer, rev, nonce):
@@ -1341,6 +1425,70 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         pre = self.read_json(ev / "pre-request.json")
         self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
 
+    def test_fifo_proxy_member_never_hangs_controller(self):
+        # A valid proxy member replaced by a FIFO under the same name: both
+        # samplers open NONBLOCKING and validate the descriptor as a regular
+        # file, so the input resolves to null (fail closed) instead of
+        # hanging the controller on a blocking read with no writer. Bounded
+        # by construction -- no writer ever appears and no blocking read
+        # runs; the generous timeout only converts a regression hang into a
+        # failure instead of wedging the suite.
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        # Leg 1: FIFO swapped in AFTER PRE (the mid-run hook): the launch
+        # sampler faces a FIFO, launch resolves null, the latch sets
+        # (newly-unresolvable) and full dispatches.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        hook = self.write_hook(
+            'rm -f "$HASKOKI_PROXY_DIR/pkcs11-proxy-ng" && '
+            'mkfifo "$HASKOKI_PROXY_DIR/pkcs11-proxy-ng"\n',
+            name="midrun-hook-fifo")
+        env = dict(fix["env"], HASKOKI_TEST_MIDRUN_HOOK=str(hook))
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], env, timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on a FIFO proxy member (launch)")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(stat.S_ISFIFO(os.stat(
+            fix["pair"] / "pkcs11-proxy-ng").st_mode))
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["proxy_pair_hash"],
+                         self.pair_hash(b"shim-v1", b"proxy-v1"))
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        # Leg 2: FIFO present AT PRE: the PRE sampler resolves null and the
+        # unresolved-identity gate refuses task (latch clear, full anyway).
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        (fix["pair"] / "libpkcs11_proxy_ng_shim.so").unlink()
+        os.mkfifo(fix["pair"] / "libpkcs11_proxy_ng_shim.so")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"], timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on a FIFO proxy member (PRE)")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertIsNone(pre["proxy_pair_hash"])
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+
     def test_mutation_during_classify_or_provision_detected(self):
         # The FINAL comparison runs AFTER classification and provisioning:
         # an input changed during either operation (past the old
@@ -1649,34 +1797,41 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
 
     def direct_setup(self):
         """Dev checkout running the REAL direct runner entry point with NO
-        arguments and downstream work stubbed: a byte-identical copy of the
-        shipped scripts/run-gates.sh plus exit-0 leaf stubs for every
-        static-region invocation (parsed from the shipped file, so the set
-        cannot drift) plus exit-0 stubs for the expensive full-path leaves
-        (docker on PATH, always shadowing any real daemon; the funnel
-        check; release evidence). Each stub logs its invocation; the bank
-        controller is never involved (no bank-run, no checkout, no store).
+        arguments and the REAL release-evidence dispatcher (a byte-identical
+        copy of the shipped scripts/release-evidence.sh over a byte-identical
+        copy of the shipped driver inventory): only the expensive LEAVES
+        are stubbed (docker on PATH, always shadowing any real daemon; the
+        funnel check; every inventoried driver script -- the install leg as
+        a call-logged exit-0, the demo leg as a canned-evidence smart stub
+        satisfying the dispatcher's own join checks, the rest as plain
+        exit-0 since the docker stub absorbs their wave units). The static
+        region is stubbed per parsed invocation as before (cannot drift).
+        Planted build inputs (dist-newstyle artifacts, haskoki.cabal
+        version, bundle tree) satisfy the dispatcher's verified
+        prerequisites. The bank controller is never involved (no bank-run,
+        no checkout, no store).
         """
         parity = load_parity()
         region = parity.parse_local_region(
             (REPO / "scripts" / "run-gates.sh").read_text())
         self.assertTrue(region)
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            drivers = [entry["name"]
+                       for entry in json.load(handle)["drivers"]]
+        self.assertTrue(drivers)
         dev = self.fresh_path("dev")
         dev.mkdir()
         self.git(dev, "-c", "init.defaultBranch=main", "init", "-q",
                  check=True)
         (dev / "app.txt").write_text("v1\n")
         (dev / "scripts").mkdir()
-        runner = dev / "scripts" / "run-gates.sh"
-        runner.write_bytes((REPO / "scripts" / "run-gates.sh").read_bytes())
-        self.assertEqual(runner.read_bytes(),
-                         (REPO / "scripts" / "run-gates.sh").read_bytes())
-        # The full path executes the jobs helper for real (cheap,
-        # self-contained host script: prints one jobs count).
-        helper = dev / "scripts" / "cabal-jobs.sh"
-        helper.write_bytes((REPO / "scripts" / "cabal-jobs.sh").read_bytes())
-        self.assertEqual(helper.read_bytes(),
-                         (REPO / "scripts" / "cabal-jobs.sh").read_bytes())
+        for real in ("scripts/run-gates.sh", "scripts/cabal-jobs.sh",
+                     "scripts/gate-concurrency.sh",
+                     "scripts/release-evidence.sh",
+                     "scripts/driver-inventory.json"):
+            copied = dev / real
+            copied.write_bytes((REPO / real).read_bytes())
+            self.assertEqual(copied.read_bytes(), (REPO / real).read_bytes())
         call_log = self.fresh_path("call-log.txt")
         for script, _argv in region:
             stub = dev / script
@@ -1692,22 +1847,73 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                     "#!/bin/sh\n# %s: leaf stub.\n"
                     "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
                     % (STUB_SENTINEL, shlex.quote(script)))
-        # Full-path expensive leaves (host-side, need built artifacts or
-        # containers): log to the shared call log, then succeed.
-        for script in ("scripts/check-funnel-cwd.sh",
-                       "scripts/release-evidence.sh"):
-            stub = dev / script
-            stub.parent.mkdir(parents=True, exist_ok=True)
-            stub.write_text(
-                "#!/bin/sh\n# %s: full-path leaf stub.\n"
-                "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
-                % (STUB_SENTINEL, shlex.quote(script)))
+        # The funnel check (host-side, needs the built tests): log, succeed.
+        stub = dev / "scripts/check-funnel-cwd.sh"
+        stub.write_text(
+            "#!/bin/sh\n# %s: full-path leaf stub.\n"
+            "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+            % (STUB_SENTINEL, shlex.quote("scripts/check-funnel-cwd.sh")))
+        # Every inventoried driver (parsed from the shipped inventory, so
+        # the set cannot drift from the dispatcher's own source of truth).
+        # A file already stubbed above (the region's call-logging
+        # test-client-journeys.sh, a qualification driver the dispatcher
+        # never executes) is left in place.
+        for name in drivers:
+            stub = dev / "scripts" / name
+            if stub.exists():
+                continue
+            if name == "test-release-install.sh":
+                stub.write_text(
+                    "#!/bin/sh\n# %s: install-leg stub.\n"
+                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+                    % (STUB_SENTINEL,
+                       shlex.quote("scripts/test-release-install.sh")))
+            elif name == "test-demo-image.sh":
+                stub.write_text(STUB_DEMO_IMAGE.replace(
+                    "@DEMO_ID@", DEMO_FIXED_IMAGE_ID))
+                self.assertIn(STUB_SENTINEL, stub.read_text())
+            else:
+                stub.write_text(
+                    "#!/bin/sh\n# %s: %s driver stub (fixture only; "
+                    "the docker stub absorbs its wave unit).\n"
+                    "exit 0\n" % (STUB_SENTINEL, name))
+        # The dispatched set on disk is EXACTLY the inventory (the
+        # dispatcher's drift check fails otherwise, loud).
+        on_disk = sorted(path.name
+                         for path in (dev / "scripts").glob("test-*.sh"))
+        self.assertEqual(on_disk, sorted(drivers))
+        # Planted build inputs the dispatcher verifies (fakes: nothing
+        # here ever executes them; the docker stub absorbs every launch).
+        (dev / "dist-newstyle" / "build"
+         / "libhaskoki.so").parent.mkdir(parents=True, exist_ok=True)
+        (dev / "dist-newstyle" / "build"
+         / "libhaskoki.so").write_bytes(b"fake module\n")
+        (dev / "dist-newstyle" / "build" / "haskoki-client"
+         / "haskoki-client").parent.mkdir(parents=True, exist_ok=True)
+        (dev / "dist-newstyle" / "build" / "haskoki-client"
+         / "haskoki-client").write_bytes(b"fake client\n")
+        (dev / "dist-newstyle" / "build"
+         / "lifecycle-probe").write_bytes(b"fake probe\n")
+        (dev / "haskoki.cabal").write_text(
+            "cabal-version: 2.4\nname: haskoki\nversion: 0.0.0\n")
+        bundle = dev / "dist-release" / "haskoki-0.0.0" / "lib"
+        bundle.mkdir(parents=True, exist_ok=True)
+        (bundle / "libhaskoki.so").write_bytes(b"fake bundle\n")
         self.commit_all(dev, "dev checkout with runner")
         self.assertIsNotNone(shutil.which("bash"),
                              "bash required: the direct runner needs it")
         self.assertIsNotNone(
             shutil.which("timeout"),
             "real timeout required: the full path executes docker through it")
+        self.assertIsNotNone(
+            shutil.which("setsid"),
+            "real setsid required: the dispatcher guards every unit with it")
+        self.assertIsNotNone(
+            shutil.which("sha256sum"),
+            "real sha256sum required: the dispatcher rehashes evidence")
+        self.assertIsNotNone(
+            shutil.which("tar"),
+            "real tar required: the dispatcher stages the install bundle")
         bindir = self.fresh_path("stubbin")
         bindir.mkdir()
         for tool in ("python3", "git", "openssl", "cc", "nm", "strip"):
@@ -1715,25 +1921,26 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 stub = bindir / tool
                 stub.write_text("#!/bin/sh\nexit 0\n")
                 stub.chmod(0o755)
-        # docker is ALWAYS stubbed (shadowing any real daemon): container
-        # steps log their argv and succeed without running anything.
+        # docker is ALWAYS stubbed (shadowing any real daemon): every
+        # invocation is logged; identity probes answer the fixed id and
+        # launches echo their argv (the dispatcher's join input).
         docker_log = self.fresh_path("docker-log.txt")
         docker_stub = bindir / "docker"
-        docker_stub.write_text(
-            "#!/bin/sh\n# %s: docker stub.\n"
-            "printf '%%s\\n' \"$*\" >> \"$T0_DOCKER_LOG\"\n"
-            % STUB_SENTINEL)
+        docker_stub.write_text(STUB_DIRECT_DOCKER.replace(
+            "@TOOLCHAIN_ID@", DIRECT_FIXED_IMAGE_ID))
+        self.assertIn(STUB_SENTINEL, docker_stub.read_text())
         docker_stub.chmod(0o755)
         outer = self.make_outer(name="ws-direct")
         env = dict(self.env_base,
                    PATH=str(bindir) + os.pathsep
                    + self.env_base.get("PATH", ""),
                    T0_CALL_LOG=str(call_log),
-                   T0_DOCKER_LOG=str(docker_log))
+                   T0_DOCKER_LOG=str(docker_log),
+                   HASKOKI_MAX_SLOTS="64")
         self.assertNotIn("HASKOKI_REQUIRE_CLEAN_TREE", env)
         return {"dev": dev, "outer": outer, "env": env,
                 "call_log": call_log, "docker_log": docker_log,
-                "region": region}
+                "region": region, "drivers": drivers}
 
     def run_direct(self, dev, env):
         return subprocess.run(
@@ -1757,16 +1964,39 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(calls[:len(want)], want)
 
     def assert_full_run_witnessed(self, fix, proc):
-        """A full-only step executed (past the --static-only exit): the
-        forced container build + the full test ran via docker, the funnel
-        check ran, and release evidence ran last; the run completed."""
+        """Past the --static-only exit: the forced container build + the
+        full test ran via docker, the funnel check ran, and the REAL
+        release-evidence dispatcher ran (byte-identical copy, asserted in
+        setup) with only its expensive leaves stubbed. The dispatcher
+        really dispatched FULL-ONLY checks: the host install leg EXECUTED
+        (its stub ran) and a wave container driver from the brief's
+        FULL-ONLY set launched; the manifest records both PASS. Choices
+        grounded in TestMatrixRow0.FULL_ONLY_KEYS (the brief's literal) --
+        the design coverage map (EXIT + PRE-MERGE) lists both the
+        race/threaded drivers and release install as local-full members.
+        The run completed."""
         docker_calls = fix["docker_log"].read_text()
         self.assertIn("cabal build", docker_calls)
         self.assertIn("cabal test all", docker_calls)
         calls = fix["call_log"].read_text().splitlines()
         self.assertEqual(calls.count("scripts/check-funnel-cwd.sh"), 1)
-        self.assertEqual(calls.count("scripts/release-evidence.sh"), 1)
-        self.assertEqual(calls[-1], "scripts/release-evidence.sh")
+        self.assertIn("test-release-install.sh",
+                      TestMatrixRow0.FULL_ONLY_KEYS)
+        self.assertIn("test-crypto-routed.sh", TestMatrixRow0.FULL_ONLY_KEYS)
+        self.assertEqual(calls.count("scripts/test-release-install.sh"), 1)
+        self.assertIn("scripts/test-crypto-routed.sh", docker_calls)
+        for phase in ("build", "contracts", "full", "compare"):
+            self.assertEqual(
+                calls.count("scripts/test-demo-image.sh %s" % phase), 1,
+                phase)
+        manifests = list(fix["dev"].glob(
+            "dist-release-evidence/*/MANIFEST.txt"))
+        self.assertEqual(len(manifests), 1)
+        manifest = manifests[0].read_text()
+        self.assertIn("release evidence manifest", manifest)
+        self.assertIn("test-release-install.sh PASS", manifest)
+        self.assertIn("test-crypto-routed.sh PASS", manifest)
+        self.assertIn("miss: 0", manifest)
         self.assertIn("GATES: all passing", proc.stdout)
         self.assertNotIn("NOT a full pass", proc.stdout)
 
@@ -2013,7 +2243,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_CLASSIFIER_DIVERGENT,
                      STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
-                     STUB_MIDRUN_HEADER):
+                     STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
+                     STUB_DEMO_IMAGE):
             self.assertIn(STUB_SENTINEL, stub)
         self.assertFalse((SCRIPTS / "decide-mode.sh").exists())
         for path in sorted(SCRIPTS.iterdir()):
