@@ -12,10 +12,11 @@
 # mode=full reason=classifier-error; a divergent caller-tree copy can never
 # decide the run), provisions the checker at the PRE pin,
 # THEN re-resolves all three out-of-tree identities pre-launch with a
-# STICKY-FULL latch (any change or newly-unresolvable value sets
-# identity_changed=true; a change-back does NOT clear it; sampling after
-# classification and provisioning catches a proxy replacement or builder
-# retag during either operation), decides FINAL mode through the
+# STICKY-FULL latch (sampled BEFORE classification and AGAIN after
+# provisioning; a change or newly-unresolvable value at EITHER point sets
+# identity_changed=true and a change-back does NOT clear it, so drift
+# during classification or provisioning is still observed), decides FINAL
+# mode through the
 # bankability gates (verdict=task stands ONLY with the activation marker
 # present at the classified rev, a previous receipt selected, all three
 # PRE identities resolved, the latch clear, and no --force-full), emits
@@ -34,6 +35,14 @@
 # present this controller ALWAYS runs full; before activation (no
 # .gate-modes-active at the classified rev) every run is full.
 set -eu
+
+# cd prints the resolved directory when CDPATH is set, which would corrupt
+# every captured path below (BANK_BINDIR, EVIDENCE_DIR, PKCS11_CHECK_DIR):
+# invoking the RELATIVE entry point (scripts/bank-run.sh) with CDPATH=.
+# in the environment made BANK_BINDIR two lines and broke the store-reader
+# source. The controller never wants CDPATH search, so it is cleared here
+# (this also covers the uncaptured final cd into the checkout).
+unset CDPATH
 
 BANK_BINDIR=$(cd "$(dirname "$0")" && pwd -P)
 
@@ -160,48 +169,60 @@ else
 fi
 
 # --- current identity resolution (empty output = unresolved) ---
-# The baseline lookup is anchored to the LITERAL checkout directory: the
-# sampler lists that directory and pattern-matches ONLY the basename
-# (baseline-fast-*-openssl-memory.json within spec/pkcs11-check/), so glob
-# metacharacters in the checkout path (a workspace named ws[dev]) cannot
-# alter resolution. Symlinks anywhere in the baseline's tree-relative path
-# are REJECTED (the baseline must be a regular file inside the checkout --
-# an allowlisted name re-pointed at external bytes resolves to null, never
-# to the outsider's pin). The baseline is opened NONBLOCKING and validated
-# as a REGULAR FILE via its descriptor before a byte is parsed (same
-# pattern as the proxy samplers below): a FIFO swapped under the baseline
-# path after PRE resolves to null instead of hanging the controller on a
-# blocking read with no writer. Bytes are parsed FROM THE VALIDATED
-# DESCRIPTOR (never re-opened by name); non-regular/unreadable baselines
-# resolve to null.
+# The baseline lookup is anchored to the LITERAL checkout directory through
+# HELD DIRECTORY DESCRIPTORS: the sampler opens the checkout, then spec/,
+# then pkcs11-check/ (each O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW),
+# lists the basenames from the HELD pkcs11-check descriptor (fnmatch on
+# basenames ONLY, so glob metacharacters in the checkout path cannot alter
+# resolution), and opens the matched basename RELATIVE to that descriptor
+# (O_NOFOLLOW: a re-pointed final component fails instead of escaping).
+# Every step resolves relative to a descriptor opened before it, so a
+# parent directory replaced mid-lookup (spec/ or pkcs11-check/ swapped for
+# a symlink to external bytes) cannot redirect the open: the open either
+# fails on the replaced component or still reads the pinned directory.
+# Symlinks anywhere in the baseline's tree-relative path are REJECTED (the
+# tree's baseline IS the pin -- an allowlisted name re-pointed at external
+# bytes resolves to null, never to the outsider's pin). The baseline is
+# opened NONBLOCKING and validated as a REGULAR FILE via its descriptor
+# before a byte is parsed (same pattern as the proxy samplers below): a
+# FIFO swapped under the baseline path resolves to null instead of hanging
+# the controller on a blocking read with no writer. Bytes are parsed FROM
+# THE VALIDATED DESCRIPTOR (never re-opened by name);
+# non-regular/unreadable baselines resolve to null.
 resolve_checker_pin() {
   python3 - "$CHECKOUT_DIR" <<'PYEOF'
-import fnmatch, json, os, re, stat, sys
+import errno, fnmatch, json, os, re, stat, sys
 checkout = sys.argv[1]
-basedir = os.path.join(checkout, "spec", "pkcs11-check")
-try:
-    names = sorted(fnmatch.filter(
-        os.listdir(basedir), "baseline-fast-*-openssl-memory.json"))
-except OSError:
-    names = []
-if len(names) != 1:
-    print("bank-run: checker pin unresolved: %d baselines" % len(names),
-          file=sys.stderr)
+DIRFLAGS = (os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0))
+def unresolved(msg):
+    print("bank-run: checker pin unresolved: %s" % msg, file=sys.stderr)
     raise SystemExit(0)
-probe = checkout
-for part in ("spec", "pkcs11-check", names[0]):
-    probe = os.path.join(probe, part)
-    if os.path.islink(probe):
-        print("bank-run: checker pin unresolved: symlink in baseline path",
-              file=sys.stderr)
-        raise SystemExit(0)
-path = os.path.join(basedir, names[0])
-def read_regular(path):
+def islink_at(dfd, name):
+    # Diagnostic ONLY: the opens below already refused -- this lstat picks
+    # the message and cannot affect the null decision (no check-to-use).
+    try:
+        return stat.S_ISLNK(os.lstat(name, dir_fd=dfd).st_mode)
+    except OSError:
+        return False
+def open_dir(name, dfd):
+    try:
+        return os.open(name, DIRFLAGS, dir_fd=dfd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP or islink_at(dfd, name):
+            unresolved("symlink in baseline path")
+        unresolved("0 baselines")
+def read_regular_at(dfd, name):
     flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    try:
+        fd = os.open(name, flags, dir_fd=dfd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            unresolved("symlink in baseline path")
+        unresolved("unreadable baseline")
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("not a regular file: %s" % path)
+            unresolved("unreadable baseline")
         chunks = []
         while True:
             chunk = os.read(fd, 65536)
@@ -212,12 +233,29 @@ def read_regular(path):
     finally:
         os.close(fd)
 try:
-    data = read_regular(path)
+    top = os.open(checkout, DIRFLAGS)
+except OSError:
+    unresolved("0 baselines")
+try:
+    spec = open_dir("spec", top)
+    try:
+        pk = open_dir("pkcs11-check", spec)
+        try:
+            names = sorted(fnmatch.filter(
+                os.listdir(pk), "baseline-fast-*-openssl-memory.json"))
+            if len(names) != 1:
+                unresolved("%d baselines" % len(names))
+            data = read_regular_at(pk, names[0])
+        finally:
+            os.close(pk)
+    finally:
+        os.close(spec)
+finally:
+    os.close(top)
+try:
     pin = json.loads(data.decode("utf-8")).get("checker_pin")
-except (OSError, ValueError, AttributeError):
-    print("bank-run: checker pin unresolved: unreadable baseline",
-          file=sys.stderr)
-    raise SystemExit(0)
+except (ValueError, AttributeError):
+    unresolved("unreadable baseline")
 print(pin if isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{40}", pin)
       else "")
 PYEOF
@@ -468,14 +506,25 @@ PYEOF
 # PRE-vs-launch differences through this hook (HASKOKI_TEST_MIDRUN_HOOK, an
 # executable taking the checkout dir as $1) that MUTATES the inputs (fixture
 # baseline bytes, proxy files, docker-shim state) after PRE capture; the
-# FINAL comparison below re-resolves the live inputs after classification
-# and provisioning and detects any drift. Production never sets the hook.
+# two comparisons below (one before classification, one after provisioning)
+# re-resolve the live inputs and detect any drift. Production never sets
+# the hook.
 if [ -n "${HASKOKI_TEST_MIDRUN_HOOK:-}" ]; then
   "$HASKOKI_TEST_MIDRUN_HOOK" "$CHECKOUT_DIR" || {
     printf 'bank-run: mid-run hook failed\n' >&2
     exit 1
   }
 fi
+
+# --- identity sample BEFORE classification (first latch observation) ---
+# Sampled AFTER the mid-run hook and BEFORE the classifier runs: drift
+# introduced before classification is observed here even if the input is
+# restored before dispatch. EITHER this sample or the FINAL post-provision
+# sample disagreeing with PRE sets the sticky latch below (a change-back
+# does NOT clear it); the identity samples exist ONLY to set the latch.
+CHECKER_MID=$(resolve_checker_pin)
+PROXY_MID=$(resolve_proxy_hash)
+TOOLCHAIN_MID=$(resolve_toolchain_id)
 
 # --- classify (always runs: observability) ---
 # The classifier is invoked FROM THE CLASSIFIED CHECKOUT: the verdict must
@@ -567,21 +616,27 @@ prepare_checker() {
 prepare_checker || exit 1
 
 # --- LAUNCH-TIME RE-RESOLUTION with STICKY FULL ---
-# This comparison runs AFTER classification and checker provisioning (still
-# pre-launch): a proxy replacement or builder retag during either operation
-# is detected here (sampling before classification missed that window).
-# Resolution genuinely RE-RUNS against the live inputs -- the checkout
-# baseline re-read, the CURRENT caller pair re-hashed (no second snapshot),
-# the builder tag re-inspected -- and is compared against the PRE values;
-# ANY change or newly-unresolvable value SETS the latch, which never clears
-# (a change-back does NOT reopen task mode). The launch observations exist
-# ONLY to set this latch: the run executes the PRE inputs (PRE snapshot +
-# PRE-resolved .Id), so FINAL still records the run's own identities.
+# This FINAL comparison runs AFTER classification and checker provisioning
+# (still pre-launch): a proxy replacement or builder retag during either
+# operation is detected here, while the pre-classify sample above catches
+# drift the FINAL sample can no longer see (an input changed and changed
+# BACK during classification). Resolution genuinely RE-RUNS against the
+# live inputs -- the checkout baseline re-read, the CURRENT caller pair
+# re-hashed (no second snapshot), the builder tag re-inspected -- and BOTH
+# samples are compared against the PRE values; ANY change or
+# newly-unresolvable value at EITHER point SETS the latch, which never
+# clears (a change-back does NOT reopen task mode). The launch observations
+# exist ONLY to set this latch: the run executes the PRE inputs (PRE
+# snapshot + PRE-resolved .Id), so FINAL still records the run's own
+# identities.
 CHECKER_LAUNCH=$(resolve_checker_pin)
 PROXY_LAUNCH=$(resolve_proxy_hash)
 TOOLCHAIN_LAUNCH=$(resolve_toolchain_id)
 IDENTITY_CHANGED="false"
-if [ "$CHECKER_LAUNCH" != "$CHECKER_PRE" ] \
+if [ "$CHECKER_MID" != "$CHECKER_PRE" ] \
+    || [ "$PROXY_MID" != "$PROXY_PRE" ] \
+    || [ "$TOOLCHAIN_MID" != "$TOOLCHAIN_PRE" ] \
+    || [ "$CHECKER_LAUNCH" != "$CHECKER_PRE" ] \
     || [ "$PROXY_LAUNCH" != "$PROXY_PRE" ] \
     || [ "$TOOLCHAIN_LAUNCH" != "$TOOLCHAIN_PRE" ]; then
   IDENTITY_CHANGED="true"

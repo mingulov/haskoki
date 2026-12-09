@@ -527,6 +527,22 @@ class FixtureMixin:
             content += "\n"
         return self.write_stub(self.fresh_path(name), content)
 
+    def restoring_classifier(self, restore_body):
+        """Always-task classifier that FIRST restores a drifted input.
+
+        The body runs before the verdict is printed, so the restore lands
+        DURING classification (after the pre-classify identity sample,
+        before the final one): a genuine change-then-change-back. The
+        caller commits the result into the classified rev (the controller
+        resolves decide-mode.sh from the classified checkout).
+        """
+        return (
+            "#!/bin/sh\n# %s: restoring classifier (fixture only).\n%s\n"
+            "log=\"$(dirname \"$1\")/stub-classifier-log.txt\"\n"
+            "printf 'saw=%%s\\n' \"$1\" > \"$log\"\n"
+            "printf 'mode=task\\n' | tee -a \"$log\"\n") % (
+                STUB_SENTINEL, restore_body)
+
     def run_store_read(self, outer, rev, tmpdir):
         """Direct store_read call (sources the shipped reader under flock)."""
         env = dict(self.env_base, HASKOKI_WS_ROOT=str(outer))
@@ -758,6 +774,31 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertIsNone(pre["prev_receipt"])
         final = self.read_json(ev / "run-request.json")
         self.assertEqual(final["mode"], "full")
+
+    def test_relative_entry_point_ignores_cdpath(self):
+        # With CDPATH=. in the environment, invoking the RELATIVE entry
+        # point (scripts/bank-run.sh) must still resolve its bindir to a
+        # single line: the store reader sources, the selected receipt
+        # reaches PRE, and the matched run dispatches task. (Without the
+        # CDPATH clear, `cd scripts` prints the directory and BANK_BINDIR
+        # spans two lines, so sourcing store-read.sh fails the run.)
+        fix = self.task_setup()
+        env = dict(fix["env"], CDPATH=".")
+        nonce = fresh_nonce()
+        proc = subprocess.run(
+            ["sh", "scripts/bank-run.sh", "--rev", fix["head"],
+             "--nonce", nonce],
+            cwd=str(fix["src"]), env=env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["prev_receipt"]["rev"], fix["parent"])
+        self.assertEqual(pre["prev_receipt"]["mode"], "full")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
 
     def test_force_full_ignores_prev(self):
         fix = self.task_setup()
@@ -1302,9 +1343,12 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
     # -- sticky-full latch (change-back still full, per identity) -------------
 
     def assert_changeback_still_full(self, fix, hook, extra_env=None):
-        """PRE != launch (the mid-run hook mutated the inputs, changing the
-        value BACK to the banked one): the latch stays set and full executes
-        even though the always-task stub classifier says task."""
+        """PRE-vs-sample drift (the mid-run hook mutated the inputs): the
+        latch stays set and full executes even though the always-task stub
+        classifier says task. The change-back legs additionally restore the
+        input during classification, so the FINAL sample matches PRE --
+        only the pre-classify sample saw the drift, and the latch it set
+        never clears."""
         env = dict(fix["env"])
         env.update(extra_env or {})
         env["HASKOKI_TEST_MIDRUN_HOOK"] = str(hook)
@@ -1326,16 +1370,31 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         return ev
 
     def test_sticky_full_checker_pin_changeback_still_full(self):
-        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
-        for path in (fix["src"] / "spec" / "pkcs11-check").glob("*.json"):
-            path.unlink()
-        self.write_files(fix["src"], self.baseline_files(fix["c1"]))
-        head = self.commit_all(fix["src"], "re-pin baseline to c1")
-        fix["head"] = head
-        # PRE pin is c1 (differs from banked c2); mid-run the hook rewrites
-        # the CHECKOUT baseline bytes back to the banked c2, and the
-        # launch-time resolution genuinely re-reads them: latch stays set,
-        # full executes. The checker is provisioned at the PRE pin (c1).
+        # Genuine change-then-change-BACK: PRE equals the banked pin (c2);
+        # the mid-run hook drifts the CHECKOUT baseline to c1 (observed by
+        # the pre-classify sample), and the classifier restores c2 DURING
+        # classification (the final sample matches PRE again). The latch
+        # stays set and full executes. The checker is provisioned at the
+        # PRE pin (c2). A plain PRE-vs-final comparison would see no drift
+        # and dispatch task -- this leg fails without the first sample.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.restoring_classifier(
+                'python3 - "$(dirname "$1")/checkout" "%s" "%s"'
+                ' <<\'PYEOF\'\n'
+                'import glob, json, sys\n'
+                'checkout, old, new = sys.argv[1], sys.argv[2], sys.argv[3]\n'
+                'files = glob.glob(checkout + "/spec/pkcs11-check/"\n'
+                '                   "baseline-fast-*-openssl-memory.json")\n'
+                'assert len(files) == 1, files\n'
+                'doc = json.load(open(files[0]))\n'
+                'assert doc["checker_pin"] == old, doc\n'
+                'doc["checker_pin"] = new\n'
+                'json.dump(doc, open(files[0], "w"))\n'
+                'PYEOF\n' % (fix["c1"], fix["c2"])))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
         hook = self.write_hook(
             'python3 - "$1" "%s" "%s" <<\'PYEOF\'\n'
             'import glob, json, sys\n'
@@ -1347,60 +1406,94 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             'assert doc["checker_pin"] == old, doc\n'
             'doc["checker_pin"] = new\n'
             'json.dump(doc, open(files[0], "w"))\n'
-            'PYEOF\n' % (fix["c1"], fix["c2"]))
+            'PYEOF\n' % (fix["c2"], fix["c1"]))
         ev = self.assert_changeback_still_full(fix, hook)
         pre = self.read_json(ev / "pre-request.json")
-        self.assertEqual(pre["checker_pin"], fix["c1"])
+        self.assertEqual(pre["checker_pin"], fix["c2"])
         checkout = Path(pre["checkout_dir"])
-        mutated = json.loads(next(iter(
+        # The classifier restored the banked bytes before dispatch (its
+        # assert also proves the drift was in place at classification
+        # time, so the pre-classify sample necessarily saw it).
+        restored = json.loads(next(iter(
             (checkout / "spec" / "pkcs11-check").glob("*.json"))
         ).read_text())["checker_pin"]
-        self.assertEqual(mutated, fix["c2"])
+        self.assertEqual(restored, fix["c2"])
         provisioned = checkout / "pkcs11-check"
         self.assertEqual(
             self.git(provisioned, "rev-parse", "HEAD",
-                     check=True).stdout.strip(), fix["c1"])
+                     check=True).stdout.strip(), fix["c2"])
 
     def test_sticky_full_proxy_pair_hash_changeback_still_full(self):
-        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
-        pair2 = self.make_pairdir("pair2", b"shim-v2", b"proxy-v1")
-        fix["env"] = dict(fix["env"], HASKOKI_PROXY_DIR=str(pair2))
-        # PRE hash covers the v2 shim bytes; mid-run the hook rewrites the
-        # pair FILES back to the banked v1 bytes and re-resolution re-hashes.
+        # Genuine change-then-change-BACK: PRE hashes the banked v1 pair;
+        # the mid-run hook rewrites the shim to v2 (observed by the
+        # pre-classify sample), and the classifier restores v1 DURING
+        # classification (the final sample matches PRE again). The latch
+        # stays set and full executes. A plain PRE-vs-final comparison
+        # would see no drift and dispatch task -- this leg fails without
+        # the first sample.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.restoring_classifier(
+                'test "$(cat "$HASKOKI_PROXY_DIR/'
+                'libpkcs11_proxy_ng_shim.so")" = "shim-v2" && '
+                'printf \'shim-v1\' > "$HASKOKI_PROXY_DIR/'
+                'libpkcs11_proxy_ng_shim.so"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
         hook = self.write_hook(
-            'printf \'shim-v1\' > "$HASKOKI_PROXY_DIR/'
+            'printf \'shim-v2\' > "$HASKOKI_PROXY_DIR/'
             'libpkcs11_proxy_ng_shim.so"\n')
         ev = self.assert_changeback_still_full(fix, hook)
         pre = self.read_json(ev / "pre-request.json")
         self.assertEqual(pre["proxy_pair_hash"],
-                         self.pair_hash(b"shim-v2", b"proxy-v1"))
-        self.assertEqual((pair2 / "libpkcs11_proxy_ng_shim.so").read_bytes(),
-                         b"shim-v1")
-        # The handed snapshot keeps the PRE bytes (v2), diverged from the
-        # mutated caller pair (v1): the run executes PRE, not launch.
+                         self.pair_hash(b"shim-v1", b"proxy-v1"))
+        # The classifier restored the banked bytes before dispatch (its
+        # guard also proves the drift was in place at classification
+        # time, so the pre-classify sample necessarily saw it).
+        self.assertEqual(
+            (fix["pair"] / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+            b"shim-v1")
+        # The handed snapshot keeps the PRE bytes (v1): the run executes
+        # PRE, and the latch carries the skew signal.
         self.assertEqual(
             (ev / "proxy-pair"
-             / "libpkcs11_proxy_ng_shim.so").read_bytes(), b"shim-v2")
+             / "libpkcs11_proxy_ng_shim.so").read_bytes(), b"shim-v1")
 
     def test_sticky_full_toolchain_image_id_changeback_still_full(self):
-        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        # Genuine change-then-change-BACK: PRE serves the banked ID from
+        # the stub env; the mid-run hook publishes a different ID to the
+        # shim state file (observed by the pre-classify sample), and the
+        # classifier deletes the state file DURING classification, so the
+        # env value serves again (the final sample matches PRE). The latch
+        # stays set and full executes. A plain PRE-vs-final comparison
+        # would see no drift and dispatch task -- this leg fails without
+        # the first sample.
+        fix = self.task_setup(classifier=None)
         state = self.fresh_path("docker-state")
         state.mkdir()
-        fix["env"] = dict(
-            fix["env"],
-            HASKOKI_TEST_DOCKER_TOOLCHAIN_ID="sha256:" + "22" * 32,
-            HASKOKI_TEST_DOCKER_STATE_DIR=str(state))
-        # PRE serves the 22..22 ID from the stub env; mid-run the hook
-        # publishes the banked ID to the shim state file and the
-        # launch-time inspect re-reads it.
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_TEST_DOCKER_STATE_DIR=str(state))
+        drifted = "sha256:" + "22" * 32
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.restoring_classifier(
+                'test "$(cat "$HASKOKI_TEST_DOCKER_STATE_DIR/'
+                'toolchain_id")" = "%s" && rm -f '
+                '"$HASKOKI_TEST_DOCKER_STATE_DIR/toolchain_id"\n'
+                % drifted))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
         hook = self.write_hook(
             'printf \'%%s\' "%s" > "$HASKOKI_TEST_DOCKER_STATE_DIR/'
-            'toolchain_id"\n' % fix["toolchain"])
+            'toolchain_id"\n' % drifted)
         ev = self.assert_changeback_still_full(fix, hook)
         pre = self.read_json(ev / "pre-request.json")
-        self.assertEqual(pre["toolchain_image_id"], "sha256:" + "22" * 32)
-        self.assertEqual((state / "toolchain_id").read_text(),
-                         fix["toolchain"])
+        self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
+        # The classifier removed the drifted state before dispatch (its
+        # guard also proves the drift was in place at classification
+        # time, so the pre-classify sample necessarily saw it).
+        self.assertFalse((state / "toolchain_id").exists())
 
     def test_sticky_full_newly_unresolvable_still_full(self):
         # Each identity resolved at PRE, unresolvable at launch (the hook
@@ -1605,6 +1698,75 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "task")
         self.assert_handoff_matches_final(ev)
+
+    def test_replaced_parent_directory_refused_full(self):
+        # A parent directory of the baseline re-pointed at EXTERNAL bytes:
+        # spec/ (leg 1) or spec/pkcs11-check/ (leg 2) committed at the
+        # classified rev as a symlink to an outside dir carrying a baseline
+        # with the BANKED pin. The descriptor-anchored sampler refuses the
+        # re-pointed path (null, never the outsider's pin) and the null
+        # gate dispatches FULL with the always-task verdict preserved.
+        # Leg 3 replaces the checkout parent mid-run (drift to a symlink):
+        # the samples resolve null and the latch sets.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        shadow = self.fresh_path("shadow")
+        (shadow / "pkcs11-check").mkdir(parents=True)
+        (shadow / "pkcs11-check"
+         / ("baseline-fast-%s-openssl-memory.json"
+            % fix["c2"])).write_text(json.dumps(
+                {"schema_version": 1, "checker_pin": fix["c2"]}))
+        shutil.rmtree(fix["src"] / "spec")
+        (fix["src"] / "spec").symlink_to(shadow)
+        head = self.commit_all(fix["src"], "spec re-pointed outside")
+        proc, nonce = self.run_bank(fix["bank"], head, fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertIsNone(pre["checker_pin"])
+        self.assertIn("symlink in baseline path", proc.stderr)
+        self.assertTrue((Path(pre["checkout_dir"]) / "spec").is_symlink())
+        self.assert_task_verdict_forced_full(ev)
+
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        shadow = self.fresh_path("shadow")
+        shadow.mkdir()
+        (shadow / ("baseline-fast-%s-openssl-memory.json"
+                   % fix["c2"])).write_text(json.dumps(
+                       {"schema_version": 1, "checker_pin": fix["c2"]}))
+        shutil.rmtree(fix["src"] / "spec" / "pkcs11-check")
+        (fix["src"] / "spec" / "pkcs11-check").symlink_to(shadow)
+        head = self.commit_all(
+            fix["src"], "pkcs11-check re-pointed outside")
+        proc, nonce = self.run_bank(fix["bank"], head, fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertIsNone(pre["checker_pin"])
+        self.assertIn("symlink in baseline path", proc.stderr)
+        self.assertTrue((Path(pre["checkout_dir"]) / "spec"
+                         / "pkcs11-check").is_symlink())
+        self.assert_task_verdict_forced_full(ev)
+
+        # Leg 3: the hook swaps the CHECKOUT spec/ dir for a symlink to
+        # outside bytes after PRE (both samples resolve null): the latch
+        # sets and full executes (provisioning is unaffected -- it clones
+        # into the checkout top level, not under spec/).
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        shadow = self.fresh_path("shadow")
+        (shadow / "pkcs11-check").mkdir(parents=True)
+        (shadow / "pkcs11-check"
+         / ("baseline-fast-%s-openssl-memory.json"
+            % fix["c2"])).write_text(json.dumps(
+                {"schema_version": 1, "checker_pin": fix["c2"]}))
+        hook = self.write_hook(
+            'rm -rf "$1/spec" && ln -s "%s" "$1/spec"\n' % shadow,
+            name="midrun-hook-spec-swap")
+        ev = self.assert_changeback_still_full(fix, hook)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        self.assertTrue((Path(pre["checkout_dir"]) / "spec").is_symlink())
 
     def test_malformed_receipt_identity_bytes_force_full(self):
         # mode: full intact + an invalid UTF-8 byte in checker-pin:: the
