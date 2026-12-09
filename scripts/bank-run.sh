@@ -5,22 +5,31 @@
 # Required env: HASKOKI_WS_ROOT (source scripts/actor-setup.sh first).
 #
 # TWO-PHASE requests (frozen contract for Tasks 1-9): emits a PRE-request
-# with EXACTLY 8 typed fields, re-resolves all three out-of-tree identities
-# pre-launch with a STICKY-FULL latch (any change or newly-unresolvable value
-# sets identity_changed=true; a change-back does NOT clear it), classifies via
-# the sibling scripts/decide-mode.sh (stdout grammar
+# with EXACTLY 8 typed fields, classifies via the sibling
+# scripts/decide-mode.sh (stdout grammar
 # `mode=(full|task)( reason=[a-z0-9-]+)?\n` EXACT, newline included;
 # nonzero/garbage/absent classifier means the controller substitutes
-# mode=full reason=classifier-error), emits
+# mode=full reason=classifier-error), provisions the checker at the PRE pin,
+# THEN re-resolves all three out-of-tree identities pre-launch with a
+# STICKY-FULL latch (any change or newly-unresolvable value sets
+# identity_changed=true; a change-back does NOT clear it; sampling after
+# classification and provisioning catches a proxy replacement or builder
+# retag during either operation), decides FINAL mode through the
+# bankability gates (verdict=task stands ONLY with the activation marker
+# present at the classified rev, a previous receipt selected, all three
+# PRE identities resolved, the latch clear, and no --force-full), emits
 # the FINAL run-request.json (PRE 8 + mode/run_id/forced/identity_changed/
-# lane_image_id = 13 fields) at evidence_dir/run-request.json, provisions the
-# checker at the PRE pin, then enters the fresh checkout and invokes the
-# runner via the FROZEN two-step (env-carried evidence dir + stub hook + all
-# three env inputs; NO positional args EVER).
+# lane_image_id = 13 fields) at evidence_dir/run-request.json, then enters
+# the fresh checkout and invokes the runner via the FROZEN two-step
+# (env-carried evidence dir + stub hook + all three env inputs; NO
+# positional args EVER). Execution binds to the CHECKED inputs: the proxy
+# snapshot under the evidence dir and the resolved builder .Id (a post-check
+# mutation of the pair dir or a builder retag cannot reach the run).
 #
 # INTERIM (stages 0-3): full-mode evidence runs WITHOUT admission --
 # no banking claims until the stage-4 verifier lands. Without a classifier
-# present this controller ALWAYS runs full.
+# present this controller ALWAYS runs full; before activation (no
+# .gate-modes-active at the classified rev) every run is full.
 set -eu
 
 BANK_BINDIR=$(cd "$(dirname "$0")" && pwd -P)
@@ -78,6 +87,11 @@ esac
 # --- hermetic run environment (proven by test_bank_run_git_isolation) ---
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
+# Inherited repository/object-store selection would redirect discovery and
+# the runner's git queries out of the fresh checkout (GIT_WORK_TREE wins
+# over even `git -C`), so it is cleared here, before source discovery;
+# the runner inherits this scrubbed environment at launch.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE
 
 # --- run identity ---
 UTC=$(date -u +%Y%m%dT%H%M%SZ)
@@ -115,6 +129,32 @@ git -C "$SRC_TOP" worktree add --detach "$CHECKOUT_DIR" "$REV" >&2 || {
   printf 'bank-run: checkout failed\n' >&2
   exit 1
 }
+
+# The fresh checkout must be EXACTLY the classified rev (fail closed).
+HEAD_NOW=$(git -C "$CHECKOUT_DIR" rev-parse HEAD) || {
+  printf 'bank-run: checkout HEAD unreadable\n' >&2
+  exit 1
+}
+[ "$HEAD_NOW" = "$REV" ] || {
+  printf 'bank-run: checkout HEAD is not the classified rev\n' >&2
+  exit 1
+}
+TOP_NOW=$(git -C "$CHECKOUT_DIR" rev-parse --show-toplevel) || {
+  printf 'bank-run: checkout toplevel unreadable\n' >&2
+  exit 1
+}
+[ "$TOP_NOW" = "$CHECKOUT_DIR" ] || {
+  printf 'bank-run: checkout toplevel is not the checkout dir\n' >&2
+  exit 1
+}
+# Activation marker: task mode is refused unless .gate-modes-active exists
+# as a blob AT THE CLASSIFIED REV (read from the object store, never from
+# the mutable checkout). Pre-activation runs are full-only by construction.
+if [ "$(git -C "$SRC_TOP" cat-file -t "$REV:.gate-modes-active" 2>/dev/null || true)" = "blob" ]; then
+  MARKER_PRESENT="true"
+else
+  MARKER_PRESENT="false"
+fi
 
 # --- current identity resolution (empty output = unresolved) ---
 resolve_checker_pin() {
@@ -155,12 +195,45 @@ print(digests[0] + ":" + digests[1])
 PYEOF
 }
 
-# Frozen image identities: the BUILDER image haskoki-dev and the LANE image
-# ubuntu:26.04. Identity is ALWAYS the Docker .Id re-inspected pre-launch:
-# there is deliberately NO name or verbatim-ID override (fixtures stub
-# `docker` on PATH). Inspection must succeed AND print a valid .Id
-# (sha256:<64hex>); failed or malformed inspections resolve to null (empty
-# output), and partial stdout on failure is discarded.
+# Launch-time proxy sampling: copies the CURRENT pair files into
+# $EVIDENCE_DIR/proxy-pair and prints the hash of the SNAPSHOT bytes (empty
+# = unresolved). Hashing the snapshot binds the handed bytes to the checked
+# identity (no check-to-handoff window); the runner receives the snapshot
+# dir, never the mutable caller dir.
+snapshot_proxy_and_hash() {
+  python3 - "${HASKOKI_PROXY_DIR:-}" "$EVIDENCE_DIR/proxy-pair" <<'PYEOF'
+import hashlib, os, shutil, sys
+pairdir, snapdir = sys.argv[1], sys.argv[2]
+want = ("libpkcs11_proxy_ng_shim.so", "pkcs11-proxy-ng")
+try:
+    if sorted(os.listdir(pairdir)) != sorted(want):
+        raise SystemExit(0)
+    os.makedirs(snapdir, exist_ok=True)
+    digests = []
+    for name in sorted(want):
+        shutil.copyfile(os.path.join(pairdir, name),
+                        os.path.join(snapdir, name))
+        with open(os.path.join(snapdir, name), "rb") as handle:
+            digests.append(hashlib.sha256(handle.read()).hexdigest())
+except OSError:
+    raise SystemExit(0)
+print(digests[0] + ":" + digests[1])
+PYEOF
+}
+
+# Frozen image identities: the BUILDER image (pinned tag below) and the
+# LANE image ubuntu:26.04. ONE effective builder reference serves inspection
+# AND handoff: the controller inspects it to a Docker .Id and hands the
+# resolved .Id to the runner (immutable: a post-check retag cannot reach
+# the run); when inspection fails the pinned tag itself is handed through
+# (the runner's default behavior). The pinned tag equals toolchain.lock's
+# [image] tag and the real runner's HASKOKI_IMAGE default (a fixture
+# asserts all three agree). There is deliberately NO name or verbatim-ID
+# override (fixtures stub `docker` on PATH; a caller-supplied HASKOKI_IMAGE
+# never reselects inspection). Inspection must succeed AND print a valid
+# .Id (sha256:<64hex>); failed or malformed inspections resolve to null
+# (empty output), and partial stdout on failure is discarded.
+TOOLCHAIN_REF="haskoki-dev:ghc-9.10.3"
 resolve_image_id() {
   _ri_name=$1
   command -v docker >/dev/null 2>&1 || return 0
@@ -178,7 +251,7 @@ resolve_image_id() {
 }
 
 resolve_toolchain_id() {
-  resolve_image_id "haskoki-dev"
+  resolve_image_id "$TOOLCHAIN_REF"
 }
 
 resolve_lane_id() {
@@ -286,37 +359,26 @@ with open(path, "w") as handle:
     handle.write("\n")
 PYEOF
 
-# --- LAUNCH-TIME RE-RESOLUTION with STICKY FULL ---
-# Resolution genuinely RE-RUNS here against the live inputs and is compared
-# against the PRE values; ANY change or newly-unresolvable value SETS the
-# latch. There is deliberately NO value-injection seam: the change-back tests
-# drive PRE-vs-launch differences through a test-only MID-RUN hook
-# (HASKOKI_TEST_MIDRUN_HOOK, an executable taking the checkout dir as $1)
-# that MUTATES the inputs (fixture baseline bytes, proxy files, docker-shim
-# state) between the two resolutions. Production never sets the hook.
+# --- test-only MID-RUN input-mutation hook ---
+# There is deliberately NO value-injection seam: the change-back tests drive
+# PRE-vs-launch differences through this hook (HASKOKI_TEST_MIDRUN_HOOK, an
+# executable taking the checkout dir as $1) that MUTATES the inputs (fixture
+# baseline bytes, proxy files, docker-shim state) after PRE capture; the
+# FINAL comparison below re-resolves the live inputs after classification
+# and provisioning and detects any drift. Production never sets the hook.
 if [ -n "${HASKOKI_TEST_MIDRUN_HOOK:-}" ]; then
   "$HASKOKI_TEST_MIDRUN_HOOK" "$CHECKOUT_DIR" || {
     printf 'bank-run: mid-run hook failed\n' >&2
     exit 1
   }
 fi
-CHECKER_LAUNCH=$(resolve_checker_pin)
-PROXY_LAUNCH=$(resolve_proxy_hash)
-TOOLCHAIN_LAUNCH=$(resolve_toolchain_id)
-IDENTITY_CHANGED="false"
-if [ "$CHECKER_LAUNCH" != "$CHECKER_PRE" ] \
-    || [ "$PROXY_LAUNCH" != "$PROXY_PRE" ] \
-    || [ "$TOOLCHAIN_LAUNCH" != "$TOOLCHAIN_PRE" ]; then
-  IDENTITY_CHANGED="true"
-  printf 'bank-run: identity changed pre-launch; sticky full latched\n' >&2
-fi
 
-# --- classify (always runs, even when latched: observability) ---
+# --- classify (always runs: observability) ---
 # The EFFECTIVE verdict is preserved at classifier.verdict: either the
 # classifier's valid stdout line or the frozen substitution
 # `mode=full reason=classifier-error` (invalid/nonzero output, unreadable
-# bytes, or no classifier at all). FINAL mode derives from that verdict;
-# the sticky latch and the forced flag then override it to full.
+# bytes, or no classifier at all). The verdict feeds the bankability gates
+# below; it cannot override any of them.
 CLASSIFIER="$BANK_BINDIR/decide-mode.sh"
 VERDICT_FILE="$EVIDENCE_DIR/classifier.verdict"
 if [ -x "$CLASSIFIER" ]; then
@@ -355,27 +417,7 @@ else
   printf 'bank-run: no classifier present; running full\n' >&2
   MODE="full"
 fi
-if [ "$IDENTITY_CHANGED" = "true" ] || [ "$FORCED" = "true" ]; then
-  MODE="full"
-fi
-
-# --- FINAL run-request.json (PRE 8 + 5 = 13 fields) ---
-LANE_ID=$(resolve_lane_id)
-python3 - "$PRE_FILE" "$FINAL_FILE" "$MODE" "$RUN_ID" "$FORCED" \
-  "$IDENTITY_CHANGED" "$LANE_ID" <<'PYEOF'
-import json, sys
-pre_path, path, mode, run_id, forced, changed, lane = sys.argv[1:8]
-with open(pre_path) as handle:
-    final = json.load(handle)
-final["mode"] = mode
-final["run_id"] = run_id
-final["forced"] = (forced == "true")
-final["identity_changed"] = (changed == "true")
-final["lane_image_id"] = lane or None
-with open(path, "w") as handle:
-    json.dump(final, handle, indent=2, sort_keys=True)
-    handle.write("\n")
-PYEOF
+# (FINAL mode is decided by the bankability gates after re-resolution.)
 
 # --- prepare_checker(): fresh clone at the PRE pin + assertions + export.
 # Provisioned at the PRE pin (the tree's pin): the recorded CHECKER_PRE is
@@ -417,6 +459,71 @@ prepare_checker() {
 }
 prepare_checker || exit 1
 
+# --- LAUNCH-TIME RE-RESOLUTION with STICKY FULL ---
+# This comparison runs AFTER classification and checker provisioning (still
+# pre-launch): a proxy replacement or builder retag during either operation
+# is detected here (sampling before classification missed that window).
+# Resolution genuinely RE-RUNS against the live inputs -- the proxy pair is
+# snapshotted and the snapshot hashed, the builder tag re-inspected -- and
+# is compared against the PRE values; ANY change or newly-unresolvable
+# value SETS the latch, which never clears (a change-back does NOT reopen
+# task mode).
+CHECKER_LAUNCH=$(resolve_checker_pin)
+PROXY_LAUNCH=$(snapshot_proxy_and_hash)
+TOOLCHAIN_LAUNCH=$(resolve_toolchain_id)
+IDENTITY_CHANGED="false"
+if [ "$CHECKER_LAUNCH" != "$CHECKER_PRE" ] \
+    || [ "$PROXY_LAUNCH" != "$PROXY_PRE" ] \
+    || [ "$TOOLCHAIN_LAUNCH" != "$TOOLCHAIN_PRE" ]; then
+  IDENTITY_CHANGED="true"
+  printf 'bank-run: identity changed pre-launch; sticky full latched\n' >&2
+fi
+
+# --- FINAL mode: every bankability gate must hold for task dispatch ---
+# The classifier already ran (its verdict stays observable at
+# classifier.verdict) but cannot override any gate: task dispatches ONLY
+# when the verdict is task AND the activation marker is present at the
+# classified rev AND a previous receipt was selected AND all three PRE
+# identities resolved AND the sticky latch is clear AND the run is not
+# forced. Anything else runs full (never task mode on unknown inputs).
+if [ "$MODE" = "task" ]; then
+  if [ "$IDENTITY_CHANGED" = "true" ]; then
+    printf 'bank-run: task refused: identity changed pre-launch\n' >&2
+    MODE="full"
+  elif [ "$FORCED" = "true" ]; then
+    printf 'bank-run: task refused: --force-full\n' >&2
+    MODE="full"
+  elif [ -z "$PREV_REV" ]; then
+    printf 'bank-run: task refused: no previous receipt\n' >&2
+    MODE="full"
+  elif [ -z "$CHECKER_PRE" ] || [ -z "$PROXY_PRE" ] \
+      || [ -z "$TOOLCHAIN_PRE" ]; then
+    printf 'bank-run: task refused: unresolved PRE identity\n' >&2
+    MODE="full"
+  elif [ "$MARKER_PRESENT" != "true" ]; then
+    printf 'bank-run: task refused: gate-modes marker absent at rev\n' >&2
+    MODE="full"
+  fi
+fi
+
+# --- FINAL run-request.json (PRE 8 + 5 = 13 fields) ---
+LANE_ID=$(resolve_lane_id)
+python3 - "$PRE_FILE" "$FINAL_FILE" "$MODE" "$RUN_ID" "$FORCED" \
+  "$IDENTITY_CHANGED" "$LANE_ID" <<'PYEOF'
+import json, sys
+pre_path, path, mode, run_id, forced, changed, lane = sys.argv[1:8]
+with open(pre_path) as handle:
+    final = json.load(handle)
+final["mode"] = mode
+final["run_id"] = run_id
+final["forced"] = (forced == "true")
+final["identity_changed"] = (changed == "true")
+final["lane_image_id"] = lane or None
+with open(path, "w") as handle:
+    json.dump(final, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PYEOF
+
 # --- FROZEN two-step runner invocation (env-carried, NO positional args) ---
 # Execution happens in the FRESH CHECKOUT at the classified rev: the default
 # relative runner resolves inside that tree. Caller-relative explicit paths
@@ -436,6 +543,21 @@ if [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
        export HASKOKI_PROXY_DIR ;;
   esac
 fi
+# Execution binds to the CHECKED inputs: the runner receives the proxy
+# snapshot (bytes identical to the hashed launch state) and the resolved
+# builder .Id (immutable), so a post-check mutation of the pair dir or a
+# builder retag cannot reach the run. Unresolved inputs fall back to the
+# caller's pair dir / the pinned builder tag (full runs keep working).
+if [ -n "$PROXY_LAUNCH" ]; then
+  PROXY_HANDOFF="$EVIDENCE_DIR/proxy-pair"
+else
+  PROXY_HANDOFF="${HASKOKI_PROXY_DIR:-}"
+fi
+if [ -n "$TOOLCHAIN_LAUNCH" ]; then
+  IMAGE_HANDOFF="$TOOLCHAIN_LAUNCH"
+else
+  IMAGE_HANDOFF="$TOOLCHAIN_REF"
+fi
 cd "$CHECKOUT_DIR" || {
   printf 'bank-run: cannot enter checkout\n' >&2
   exit 1
@@ -445,4 +567,4 @@ if [ "$MODE" = "task" ]; then
 else
   TASK_FLAG=""
 fi
-HASKOKI_EVIDENCE_DIR="$EVIDENCE_DIR" HASKOKI_PROXY_DIR="${HASKOKI_PROXY_DIR:-}" HASKOKI_IMAGE="haskoki-dev" bash "$HASKOKI_RUNNER_BIN" $TASK_FLAG
+HASKOKI_EVIDENCE_DIR="$EVIDENCE_DIR" HASKOKI_PROXY_DIR="$PROXY_HANDOFF" HASKOKI_IMAGE="$IMAGE_HANDOFF" bash "$HASKOKI_RUNNER_BIN" $TASK_FLAG

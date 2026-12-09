@@ -9,12 +9,13 @@
 # the <rev> symlink ONCE (the target must name a single <rev>-<run-id>
 # generation dir lexically inside the store: absolute and escaping targets
 # refuse), reads generation.json `members:` (complete inventory, frozen
-# schema extension), validates the COMPLETE declared inventory (every member
-# present and a REGULAR file -- never a symlink, dir, or fifo) BEFORE
-# copying anything, then COPIES EXACTLY the listed members to the caller
-# tmpdir (inventory-driven: no hardcoded count -- stage-4 generations hold
-# {receipt.txt, generation.json}; the fingerprint joins at stage 5+).
-# Refuses on missing/extra members (`store generation has unlisted member`,
+# schema extension), validates the STAGED MEMBERSHIP (this stage: receipt.txt
+# + generation.json are mandatory and nothing else is supported -- the
+# fingerprint joins at stage 5) plus the COMPLETE declared inventory (every
+# member present and a REGULAR file -- never a symlink, dir, or fifo)
+# BEFORE copying anything, then COPIES EXACTLY the listed members to the
+# caller tmpdir. Refuses on a missing mandatory member and on
+# missing/extra members (`store generation has unlisted member`,
 # tamper-evidence), then unlocks. Callers read the COPY (immune forever, no
 # fd lifetimes).
 store_read() {
@@ -74,6 +75,17 @@ if (not isinstance(members, list) or not members
         or any(not isinstance(m, str) or not m or "/" in m
                or m in (".", "..") for m in members)):
     raise SystemExit(2)
+# STAGED MEMBERSHIP (explicit per-stage set, checked BEFORE copying): this
+# stage mandates receipt.txt + generation.json and supports nothing else;
+# the fingerprint joins BOTH sets at stage 5. A receipt-less inventory must
+# refuse here, never read as "no usable previous receipt" downstream.
+MANDATORY = {"receipt.txt", "generation.json"}
+SUPPORTED = {"receipt.txt", "generation.json"}  # + "fingerprint" at stage 5
+declared = set(members)
+if not MANDATORY <= declared:
+    raise SystemExit(4)
+if not declared <= SUPPORTED:
+    raise SystemExit(3)
 try:
     disk = sorted(os.listdir(gendir))
 except OSError:
@@ -99,6 +111,8 @@ PYEOF
         _sr_pyrc=$?
         if [ "$_sr_pyrc" -eq 3 ]; then
           printf 'store generation has unlisted member\n' >&2
+        elif [ "$_sr_pyrc" -eq 4 ]; then
+          printf 'store generation is missing a mandatory member\n' >&2
         else
           printf 'store_read: bad generation for %s\n' "$_sr_rev" >&2
         fi
