@@ -147,7 +147,13 @@ SRC_TOP=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || {
 }
 
 # --- fresh checkout at the classified rev (fresh worktree + both settings) ---
-git -C "$SRC_TOP" worktree add --detach "$CHECKOUT_DIR" "$REV" >&2 || {
+# Hooks disabled: `worktree add` runs the SOURCE repo's post-checkout hook
+# with CWD at the NEW worktree, so a repo-local hook could plant an ignored
+# input (cabal.project.local) that the HEAD + toplevel checks below cannot
+# see while the run consumes it. `-c core.hooksPath=/dev/null` suppresses
+# the hook (verified on git 2.56.0: without the flag the hook runs and
+# writes into the checkout; with it, it never runs).
+git -C "$SRC_TOP" -c core.hooksPath=/dev/null worktree add --detach "$CHECKOUT_DIR" "$REV" >&2 || {
   printf 'bank-run: checkout failed\n' >&2
   exit 1
 }
@@ -625,12 +631,16 @@ prepare_checker() {
     return 0
   fi
   _remote=${HASKOKI_CHECKER_REMOTE:-https://github.com/mingulov/pkcs11-check}
-  git -C "$CHECKOUT_DIR" clone "$_remote" pkcs11-check >&2 || {
+  # Hooks disabled (same mechanism as the worktree checkout above): clone
+  # and checkout run the target repo's post-checkout hook (installed from
+  # the template dir), which must not introduce unclassified bytes into
+  # the provisioned checker (verified suppressed on git 2.56.0).
+  git -C "$CHECKOUT_DIR" -c core.hooksPath=/dev/null clone "$_remote" pkcs11-check >&2 || {
     printf 'bank-run: checker clone failed\n' >&2
     return 1
   }
   _dir="$CHECKOUT_DIR/pkcs11-check"
-  git -C "$_dir" checkout "$CHECKER_PRE" >&2 || {
+  git -C "$_dir" -c core.hooksPath=/dev/null checkout "$CHECKER_PRE" >&2 || {
     printf 'bank-run: checker checkout failed: %s\n' "$CHECKER_PRE" >&2
     return 1
   }

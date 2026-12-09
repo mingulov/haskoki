@@ -234,10 +234,19 @@ exec "@REAL_GIT@" "$@"
 # the fixture (@REAL_GIT@); every other invocation delegates.
 STUB_GIT_MUTATE_ON_CLONE = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: git wrapper mutating proxy on checker clone.
-if [ "$1" = "-C" ] && [ "$3" = "clone" ]; then
+# (Scans argv for the clone subcommand: the controller passes `-c
+# core.hooksPath=/dev/null` between -C and the subcommand, so the
+# subcommand is no longer $3. Works with either shape.)
+if [ "$1" = "-C" ]; then
   case "$2" in
-    */checkout) printf 'shim-mutated-during-provision' \
-      > "$HASKOKI_PROXY_DIR/libpkcs11_proxy_ng_shim.so" ;;
+    */checkout)
+      for _t0_arg in "$@"; do
+        if [ "$_t0_arg" = "clone" ]; then
+          printf 'shim-mutated-during-provision' \
+            > "$HASKOKI_PROXY_DIR/libpkcs11_proxy_ng_shim.so"
+          break
+        fi
+      done ;;
   esac
 fi
 exec "@REAL_GIT@" "$@"
@@ -3074,6 +3083,92 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "task")
         self.assert_handoff_matches_final(ev)
 
+    def test_checkout_hooks_cannot_inject_unclassified_inputs(self):
+        # `git worktree add` runs the SOURCE repo's post-checkout hook with
+        # CWD at the NEW worktree root: a repo-local hook creating an
+        # ignored cabal.project.local leaves the HEAD + toplevel checks
+        # passing while the run consumes the injected file. Likewise, the
+        # checker clone + checkout run the target repo's post-checkout hook
+        # (installed from the template dir). The controller disables hooks
+        # for every checkout-producing git command (`-c
+        # core.hooksPath=/dev/null`), so neither hook can introduce its
+        # file: one run carries BOTH hooks (source hook writing the ignored
+        # input + template hook writing into the fresh checker clone), and
+        # the run proves the checkout lacks the file while proceeding on
+        # classified bytes only (the comparing stub matches the banked
+        # identities end to end: verdict + FINAL + executed all task, latch
+        # clear, handoff == FINAL).
+        fix = self.task_setup()
+        src = fix["src"]
+        # The injected name belongs to the ignored-input class: the
+        # classified rev carries the ignore rule (cabal.project.local*
+        # among the design's excluded inputs).
+        (src / ".gitignore").write_text("cabal.project.local\n")
+        head = self.commit_all(src, "ignore cabal.project.local")
+        ignore = self.git(src, "check-ignore", "-q", "cabal.project.local")
+        self.assertEqual(ignore.returncode, 0)
+        # Source repo-local hook: writes the ignored input into the new
+        # worktree (relative: the hook's CWD is the checkout root) plus an
+        # absolute witness proving whether it ran at all.
+        witness_src = self.fresh_path("hook-witness-src")
+        hook = src / ".git" / "hooks" / "post-checkout"
+        hook.write_text(
+            "#!/bin/sh\n"
+            "printf 'injected-by-source-hook\\n' > cabal.project.local\n"
+            "printf 'source-hook-ran\\n' > '%s'\n" % witness_src)
+        hook.chmod(0o755)
+        self.assertTrue(os.access(hook, os.X_OK))
+        # Template-dir hook: git copies it into the fresh checker clone's
+        # .git/hooks, where the clone and checkout would each run it.
+        tmpl = self.fresh_path("hook-template")
+        (tmpl / "hooks").mkdir(parents=True)
+        witness_tmpl = self.fresh_path("hook-witness-tmpl")
+        tmpl_hook = tmpl / "hooks" / "post-checkout"
+        tmpl_hook.write_text(
+            "#!/bin/sh\n"
+            "printf 'injected-by-template-hook\\n' > hook-injected.txt\n"
+            "printf 'template-hook-ran\\n' > '%s'\n" % witness_tmpl)
+        tmpl_hook.chmod(0o755)
+        env = dict(fix["env"], GIT_TEMPLATE_DIR=str(tmpl))
+        proc, nonce = self.run_bank(fix["bank"], head, src, env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        checkout = Path(pre["checkout_dir"])
+        # Neither hook introduced its file; neither witness fired.
+        self.assertFalse((checkout / "cabal.project.local").exists())
+        self.assertFalse(witness_src.exists())
+        check_ignore = self.git(checkout, "check-ignore", "-q",
+                                "cabal.project.local")
+        self.assertEqual(check_ignore.returncode, 0)
+        provisioned = checkout / "pkcs11-check"
+        self.assertFalse((provisioned / "hook-injected.txt").exists())
+        self.assertFalse(witness_tmpl.exists())
+        # ... but the template hook IS installed executable in the fresh
+        # clone (git copied it there): suppression stopped execution, not
+        # installation, so the absence above is not a vacuous setup.
+        installed = provisioned / ".git" / "hooks" / "post-checkout"
+        self.assertTrue(installed.is_file())
+        self.assertTrue(os.access(installed, os.X_OK))
+        # The run proceeded on classified bytes only.
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        self.assertEqual(
+            self.git(checkout, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), head)
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+
     def test_bad_selected_generation_refuses_run(self):
         # Fail closed: the selected base is unreadable (tampered inventory
         # or dangling pointer) -> the run refuses, never silently falls
@@ -3371,6 +3466,37 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                     self.assertIn(" -C", code,
                                   "%s:%d: unpinned git call: %s"
                                   % (name, lineno, line))
+
+    def test_checkout_git_disables_hooks(self):
+        # Audit pin: EVERY checkout-producing git command in the shipped
+        # controller disables hooks (`-c core.hooksPath=/dev/null` BEFORE
+        # the subcommand). `git worktree add` runs the SOURCE repo's
+        # post-checkout hook (CWD = the new worktree); clone and checkout
+        # run the target repo's hook -- any of which could plant
+        # unclassified bytes (an ignored cabal.project.local passes the
+        # HEAD + toplevel checks) into the run. The remaining git
+        # invocations (rev-parse, cat-file, merge-base, status) trigger no
+        # hooks (post-checkout runs after checkout/switch/clone/worktree-add
+        # only) and carry no flag. The scan fails on any NEW
+        # hook-triggering invocation added without the flag.
+        hooked = {"worktree", "clone", "checkout"}
+        seen = set()
+        for lineno, line in enumerate(BANK_RUN.read_text().splitlines(),
+                                      1):
+            code = line.split("#", 1)[0]
+            if not re.search(r"(^|[^\w-])git ", code):
+                continue
+            hit = set(re.findall(r"[a-z-]+", code)) & hooked
+            if not hit:
+                continue
+            seen |= hit
+            self.assertRegex(
+                code,
+                r"-c core\.hooksPath=/dev/null"
+                r" .*\b(worktree|clone|checkout)\b",
+                "%d: hook-triggering git call without disabled hooks: %s"
+                % (lineno, line))
+        self.assertEqual(seen, hooked)
 
     # -- test-mirror bootstrap ------------------------------------------------
 
