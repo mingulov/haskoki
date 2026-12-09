@@ -2602,12 +2602,15 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         race/threaded drivers and release install as local-full members.
         The container command receives `all` as the EXACT Cabal target:
         some stubbed `docker run` call's recorded argv vector
-        resolves after its image to a container command whose
-        EXECUTABLE is Cabal running `test` with targets exactly
-        [`all`] (token-equal, not substring -- `cabal test
-        alligator` never satisfies this -- and executable-exact,
-        not a word anywhere -- `... IMAGE echo cabal test all ...`
-        never satisfies this either). The run completed."""
+        resolves to an EFFECTIVE container command (after its
+        image AND any `--entrypoint` override, which EXECUTES in
+        place of the command's first word) whose EXECUTABLE is
+        Cabal running `test` with targets exactly [`all`]
+        (token-equal, not substring -- `cabal test alligator`
+        never satisfies this -- and executable-exact, not a word
+        anywhere -- `... IMAGE echo cabal test all ...` and
+        `... --entrypoint /bin/echo IMAGE cabal test all ...`
+        never satisfy this either). The run completed."""
         docker_calls = fix["docker_log"].read_text()
         self.assertIn("cabal build", docker_calls)
         vectors = TestMatrixRow0.docker_argvs(docker_calls)
@@ -2764,6 +2767,45 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         # container command with the suite words behind it.
         self.assertTrue(any(
             vec[:1] == ["run"] and "echo" in vec and "cabal" in vec
+            for vec in vectors))
+        test_targets = [
+            targets for argv in vectors
+            for targets, _ in
+            TestMatrixRow0.cabal_test_targets_in_docker_args(argv)]
+        self.assertNotIn(["all"], test_targets)
+        with self.assertRaises(AssertionError):
+            self.assert_full_run_witnessed(fix, proc)
+
+    def test_direct_witness_rejects_entrypoint_override(self):
+        # An `--entrypoint=/bin/echo` override ADDED to the
+        # whole-suite `docker run` in the fixture runner copy
+        # (`=`-attached form -- the matrix mutant pins the
+        # separate form): the stubbed run still exits 0 (the
+        # docker stub succeeds regardless), the WORDS survive in
+        # the joined log (an entrypoint-blind check still
+        # passes), but the container EXECUTES the echo entrypoint
+        # with `cabal test all` as its arguments (probed), so
+        # [`all`] never parses and the witness fails.
+        fix = self.direct_setup()
+        runner = fix["dev"] / "scripts" / "run-gates.sh"
+        text = runner.read_text()
+        suite_run = '"$IMAGE" cabal test all'
+        self.assertEqual(text.count(suite_run), 1)
+        runner.write_text(text.replace(
+            suite_run,
+            '--entrypoint=/bin/echo "$IMAGE" cabal test all'))
+        proc = self.run_direct(fix["dev"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        docker_calls = fix["docker_log"].read_text()
+        self.assertIn("cabal test all", docker_calls)
+        vectors = TestMatrixRow0.docker_argvs(docker_calls)
+        self.assertTrue(vectors)
+        # Non-vacuous: a recorded `run` vector DOES carry the
+        # entrypoint override with the suite words behind the
+        # image.
+        self.assertTrue(any(
+            vec[:1] == ["run"] and "--entrypoint=/bin/echo" in vec
+            and "cabal" in vec
             for vec in vectors))
         test_targets = [
             targets for argv in vectors
@@ -5165,16 +5207,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         other condition must be a `&&` conjunction of recognized
         enabling terms (status `success()`/`always()`, the planned
         skip term `needs.route.outputs.skip != 'true'`, `steps.<id>
-        .outcome == 'success'` prerequisites, `true`, and
+        .outcome == 'success'` prerequisites, `true`,
         `github.event_name` / `github.ref` ==/!= string-literal
-        comparisons, decided per route -- the round-21
-        "workflow event terms stay disabled" decision is
+        comparisons and `startsWith(github.ref, '<prefix>')`
+        terms (with `!`-negation), decided per route -- the
+        round-21 "workflow event terms stay disabled" decision is
         SUPERSEDED: a push bench gated `if: github.event_name ==
-        'push'` RUNS on push and must count there); disjunctions,
-        negations, `failure()`/`cancelled()` (which run only off the
-        normal path), and anything else unrecognized (including
-        `startsWith(...)` ref prefixes) disables everywhere (fail
-        closed -- the step is not proven to run).
+        'push'` RUNS on push and must count there, as does one
+        gated `if: startsWith(github.ref, 'refs/heads/')` (push
+        refs always start with `refs/heads/` -- push-fast
+        triggers on branch pushes except main, no tags));
+        disjunctions, non-startsWith negations,
+        `failure()`/`cancelled()` (which run only off the
+        normal path), and anything else unrecognized disables
+        everywhere (fail closed -- the step is not proven to
+        run).
 
         A `steps.<id>.outcome == 'success'` prerequisite term
         RESOLVES its id to an EARLIER step of the SAME job (same
@@ -5226,9 +5273,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return True
         if text.lower() == "false":
             return False
-        if _T.condition_has_top_or(text) \
-                or _T.condition_has_top_not(text):
-            return False  # disjunctions/negations: not modeled
+        if _T.condition_has_top_or(text):
+            return False  # disjunctions: not modeled
         return all(_T.condition_term_enabled(part, route, steps, index)
                    for part in _T.condition_split_top_and(text))
 
@@ -5238,9 +5284,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         recognized enabling term on `route` (see
         `step_condition_enabled` for the per-route skip rule, the
         prerequisite-resolution rule, and the per-route event/ref
-        rule)."""
+        rule). Leading `!`s negate ONLY a `startsWith(...)`
+        remainder (any other negated term, and any non-leading
+        negation, stays disabled -- negation is modeled for
+        startsWith alone)."""
         _T = TestMatrixRow0
         term = _T.condition_strip_parens(term.strip())
+        saw_bang = False
+        negated = False
+        while term.startswith("!"):
+            saw_bang = True
+            negated = not negated
+            term = _T.condition_strip_parens(term[1:].strip())
+        if _T.condition_has_top_not(term):
+            return False  # a non-leading negation: not modeled
+        squashed = _T.condition_squash_space(term)
+        startswith_decided = _T.condition_startswith_term_decided(
+            squashed, route)
+        if startswith_decided is not None:
+            if negated:
+                return not startswith_decided
+            return startswith_decided
+        if saw_bang:
+            return False  # negation only modeled for startsWith
         if term.lower() == "true":
             return True
         if term.lower() == "false":
@@ -5249,7 +5315,6 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return True
         if term == "failure()" or term == "cancelled()":
             return False
-        squashed = _T.condition_squash_space(term)
         event_decided = _T.condition_event_term_decided(
             squashed, route)
         if event_decided is not None:
@@ -5306,6 +5371,85 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if op == "!=":
             matched = not matched
         return matched
+
+    # Known ref SHAPE prefixes (branch pushes always run at
+    # `refs/heads/<branch>`; PR runs at `refs/pull/<n>/merge`
+    # with an unknown n -- see ROUTE_REFS).
+    REF_HEADS_PREFIX = "refs/heads/"
+    REF_PULL_PREFIX = "refs/pull/"
+    REF_MERGE_SUFFIX = "/merge"
+
+    @staticmethod
+    def ref_shape_startswith_verdict(shape, prefix):
+        """True/False when the KNOWN ref SHAPE decides a literal
+        prefix test for `prefix` -- every shape member starts
+        with it (True) or none does (False) -- else None (some
+        do: undecided). `shape` is `"merge"` (the PR route's
+        `refs/pull/<n>/merge` with an unknown n: a prefix at or
+        above `refs/pull/` decides True; past it the leading
+        digit run must fit a PR number and the rest must fit a
+        `/merge` prefix, else False) or `"branch"` (the push
+        route's `refs/heads/<branch>` -- push-fast triggers on
+        branch pushes except main, no tags, so every push ref
+        starts with `refs/heads/`: a prefix at or above it
+        decides True; past it some branch fits (undecided);
+        anything diverging decides False)."""
+        _T = TestMatrixRow0
+        if shape == "merge":
+            base = _T.REF_PULL_PREFIX
+            if base.startswith(prefix):
+                return True
+            if not prefix.startswith(base):
+                return False  # diverges: no merge ref fits
+            rest = prefix[len(base):]
+            index = 0
+            while index < len(rest) \
+                    and rest[index] in "0123456789":
+                index += 1
+            head, tail = rest[:index], rest[index:]
+            if not head:
+                return False  # a digit sits past the base
+            if tail == "" \
+                    or _T.REF_MERGE_SUFFIX.startswith(tail):
+                return None  # some PR number fits: undecided
+            return False
+        base = _T.REF_HEADS_PREFIX
+        if base.startswith(prefix):
+            return True
+        if not prefix.startswith(base):
+            return False  # diverges: no branch ref fits
+        return None  # extends into the branch name: undecided
+
+    @staticmethod
+    def condition_startswith_term_decided(squashed, route):
+        """True/False when the squashed conjunct is a
+        `startsWith(github.ref, '<prefix>')` term (that argument
+        order, either quote style) -- decided per route against
+        the route's known ref (the main ref exactly, the PR
+        merge-ref shape and the push branch shape via
+        `ref_shape_startswith_verdict`) -- else None (not a
+        startsWith term). An undecided shape (a PR number the
+        prefix only partly pins, a branch-specific prefix on
+        push) fails closed to False (the step is not proven to
+        run)."""
+        _T = TestMatrixRow0
+        match = re.match(
+            r"^startsWith\(github\.ref,(['\"])(.*)\1\)$",
+            squashed)
+        if match is None:
+            return None
+        prefix = match.group(2)
+        if route == "main":
+            return _T.ROUTE_REFS["main"].startswith(prefix)
+        if route == "pr":
+            decided = _T.ref_shape_startswith_verdict(
+                "merge", prefix)
+            return False if decided is None else decided
+        if route == "push":
+            decided = _T.ref_shape_startswith_verdict(
+                "branch", prefix)
+            return False if decided is None else decided
+        return None
 
     @staticmethod
     def condition_ref_term_decided(squashed, route):
@@ -5760,9 +5904,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         side may run), pipelines (every element runs), `!` negation,
         `(...)` subshells (`(exit)` ends only the subshell --
         probed), and `{ ...; }` groups (transparent -- probed) yield
-        normally. Loops, `case`, function definitions, `[[...]]`,
-        and `((...))` are NOT modeled: their bodies yield nothing (a
-        miss, never a false accept); `$(...)` contents yield (they
+        normally. Loops, function definitions, `[[...]]` (except a
+        decidable event/ref comparison, which sets the status
+        only), and `((...))` are NOT modeled: their bodies yield
+        nothing (a miss, never a false accept); a `case` on
+        `$GITHUB_REF` parses its arms first-match (any other
+        subject skips, as before); `$(...)` contents yield (they
         execute -- probed, including inside array assignments, whose
         bare words are data). `event` is the route's
         `GITHUB_EVENT_NAME` value (None = route-agnostic
@@ -5770,9 +5917,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         evaluate against it, so a PR-only event gate kills the tail
         on the main route while the PR route stays live. `ref` is
         the route's known `GITHUB_REF` (None = unknown/agnostic):
-        ref comparisons evaluate against it the same way, so a
-        main-only ref gate kills the tail on main while PR stays
-        live; unknown refs stay unknown."""
+        ref comparisons AND ref patterns (`[[` glob forms and
+        `case` alternatives) evaluate against it the same way, so
+        a main-only ref gate kills the tail on main while PR stays
+        live; unknown refs stay unknown (except match-all `*`,
+        which fires everywhere)."""
         out = []
         TestMatrixRow0.shell_parse_list(
             TestMatrixRow0.shell_tokens(text), [0], True, True, out, (),
@@ -6122,6 +6271,273 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     depth -= 1
 
     @staticmethod
+    def shell_case_arm_end(tokens, cursor):
+        """`(body_end, term)` for a `case` arm body starting at
+        `cursor`: `body_end` is the index one past the body's last
+        token and `term` is `";;"` (break), `";&"`/`";;&"`
+        (fallthrough -- unproven, never modeled), `"esac"` (last
+        arm without a terminator), or `"eof"` (unclosed). Nested
+        `if`/`case`/loops/subshells/groups (which may carry
+        their own `;;`) skip whole. A terminator needs ADJACENT
+        op tokens: `; ;` cannot be told apart by the tokenizer
+        (terminates leniently -- broken shell only), but a
+        newline between them never terminates (probed: a syntax
+        error -- the scan continues, degrading gracefully). The
+        cursor ends past the terminator (or past `esac` / at
+        EOF)."""
+        _T = TestMatrixRow0
+
+        def is_op(index, what):
+            return index < len(tokens) \
+                and tokens[index][0] == "o" \
+                and tokens[index][1] == what
+
+        while cursor[0] < len(tokens):
+            tok = tokens[cursor[0]]
+            if tok[0] == "nl":
+                cursor[0] += 1
+                continue
+            if tok[0] == "o":
+                if tok[1] == ";":
+                    term_at = cursor[0]
+                    if is_op(cursor[0] + 1, ";"):
+                        if is_op(cursor[0] + 2, "&"):
+                            cursor[0] += 3
+                            return (term_at, ";;&")
+                        cursor[0] += 2
+                        return (term_at, ";;")
+                    if is_op(cursor[0] + 1, "&"):
+                        cursor[0] += 2
+                        return (term_at, ";&")
+                    cursor[0] += 1
+                    continue
+                if tok[1] == "(":
+                    _T.shell_skip_balanced(tokens, cursor, "(", ")")
+                    continue
+                if tok[1] == "{":
+                    _T.shell_skip_balanced(tokens, cursor, "{", "}")
+                    continue
+                cursor[0] += 1  # `)`, `}`, chains: body text
+                continue
+            if not tok[2] and tok[1] == "esac":
+                term_at = cursor[0]
+                cursor[0] += 1
+                return (term_at, "esac")
+            if not tok[2] and tok[1] == "if":
+                _T.shell_skip_if(tokens, cursor)
+                continue
+            if not tok[2] and tok[1] == "case":
+                _T.shell_skip_case(tokens, cursor)
+                continue
+            if not tok[2] and tok[1] in (
+                    "for", "while", "until", "select"):
+                _T.shell_skip_do_block(tokens, cursor)
+                continue
+            if not tok[2] and tok[1] == "function":
+                _T.shell_skip_function(tokens, cursor)
+                continue
+            cursor[0] += 1
+        return (cursor[0], "eof")
+
+    @staticmethod
+    def shell_parse_case(tokens, cursor, reachable, guaranteed, out,
+                         event=None, ref=None):
+        """Parse `case WORD in arms... esac` when WORD is exactly
+        `$GITHUB_REF` (any other subject -- or a malformed header
+        -- skips, exactly as before). Arms evaluate first-match in
+        order: each single pattern decides by the MODELED ref
+        forms (exact literals, `*`, `prefix*`, `*suffix` --
+        quote-aware; alternations match on ANY alternative); an
+        UNDECIDED arm (an unmodeled pattern form, a dynamic
+        pattern, a partly-pinned PR shape, extglob/broken
+        patterns) may-or-may-not take. The first TRUE arm with
+        only FALSE arms before it is TAKEN (its body runs with
+        the entry reachability -- nested constructs parse
+        normally, so a nested `$REF` case recurses); no match at
+        all continues with success status (probed -- POSIX). A
+        taken arm ending in `;&`/`;;&` (fallthrough -- including
+        busybox-ash-illegal shapes) is unproven past a
+        continuing body. Whenever the taken arm is UNPROVEN (an
+        undecided arm precedes any match, or fallthrough past a
+        continuing body), known-ref routes FAIL CLOSED: the tail
+        goes dead unless EVERY may-taken body continues (the
+        miss-all path continues too) -- a gate asserting
+        execution can never pass on an unproven skip. Push and
+        route-agnostic scans keep may-analysis (every may-taken
+        body parses reachable, the tail lives). Returns
+        `(status, dead, False)` like `shell_parse_if`."""
+        _T = TestMatrixRow0
+        start = cursor[0]
+        head = start + 1
+        subject = None
+        if head < len(tokens) and tokens[head][0] == "w":
+            look = head + 1
+            while look < len(tokens) and tokens[look][0] == "nl":
+                look += 1
+            if look < len(tokens) and tokens[look][0] == "w" \
+                    and not tokens[look][2] \
+                    and tokens[look][1] == "in":
+                subject = tokens[head][1]
+                cursor[0] = look + 1
+        if subject is None or _T.shell_unquote_word(subject) not in (
+                "$GITHUB_REF", "${GITHUB_REF}"):
+            cursor[0] = start
+            _T.shell_skip_case(tokens, cursor)
+            return "unk", False, False
+        fire = ref is not None
+        is_push = event == "push" and ref is None
+        arms = []
+        done = False
+        while not done:
+            while cursor[0] < len(tokens) \
+                    and tokens[cursor[0]][0] == "nl":
+                cursor[0] += 1
+            if cursor[0] >= len(tokens):
+                break
+            tok = tokens[cursor[0]]
+            if tok[0] == "w" and not tok[2] and tok[1] == "esac":
+                cursor[0] += 1
+                break
+            patterns = []
+            bad = False
+            if tok[0] == "o" and tok[1] == "(":
+                cursor[0] += 1  # optional leading paren
+            while True:
+                if cursor[0] >= len(tokens):
+                    bad = True
+                    break
+                tok = tokens[cursor[0]]
+                if tok[0] == "o" and tok[1] == ")":
+                    cursor[0] += 1
+                    break
+                if tok[0] == "o" and tok[1] == "|":
+                    cursor[0] += 1  # alternation separator
+                    continue
+                if tok[0] == "w":
+                    patterns.append(tok[1])
+                    cursor[0] += 1
+                    continue
+                # Anything else in patterns (extglob parens, a
+                # newline -- probed illegal there -- another
+                # operator): the arm is undecided; scan to its
+                # `)` paren-aware.
+                bad = True
+                depth = 0
+                while cursor[0] < len(tokens):
+                    tok = tokens[cursor[0]]
+                    cursor[0] += 1
+                    if tok[0] == "o" and tok[1] == "(":
+                        depth += 1
+                    elif tok[0] == "o" and tok[1] == ")":
+                        if depth == 0:
+                            break
+                        depth -= 1
+                    elif tok[0] == "w" and not tok[2] \
+                            and tok[1] == "esac":
+                        cursor[0] -= 1
+                        break
+                break
+            body_start = cursor[0]
+            if bad and body_start < len(tokens):
+                tok = tokens[body_start]
+                if tok[0] == "w" and not tok[2] \
+                        and tok[1] == "esac":
+                    done = True
+                    arms.append((None, [], "esac"))
+                    cursor[0] += 1
+                    break
+            body_end, term = _T.shell_case_arm_end(tokens, cursor)
+            if not patterns or bad:
+                verdict = None
+            else:
+                hits = [_T.shell_case_pattern_verdict(
+                    pattern, ref, is_push) for pattern in patterns]
+                if any(hit is True for hit in hits):
+                    verdict = True
+                elif all(hit is False for hit in hits):
+                    verdict = False
+                else:
+                    verdict = None
+            arms.append((verdict, tokens[body_start:body_end],
+                         term))
+            if term in ("esac", "eof"):
+                done = True
+
+        def parse_body(body, live, takes):
+            inner = [0]
+            return _T.shell_parse_list(
+                list(body), inner, live and reachable,
+                takes and guaranteed, out, (), event, ref)
+
+        first_true = next(
+            (pos for pos, (verdict, _, _) in enumerate(arms)
+             if verdict is True),
+            None)
+        first_open = next(
+            (pos for pos, (verdict, _, _) in enumerate(arms)
+             if verdict is None),
+            None)
+        if first_true is None and first_open is None:
+            for _, body, _ in arms:
+                parse_body(body, False, False)
+            return "ok", False, False  # no match: zero, continues
+        if first_true is not None and (
+                first_open is None or first_true < first_open):
+            for pos, (verdict, body, _) in enumerate(arms):
+                if pos != first_true:
+                    parse_body(body, False, False)
+            _, taken_body, taken_term = arms[first_true]
+            status, dead = parse_body(taken_body, True, True)
+            if taken_term in (";&", ";;&") and not dead:
+                if not fire:
+                    for pos, (verdict, body, _) in enumerate(arms):
+                        if pos > first_true and verdict is not False:
+                            parse_body(body, True, False)
+                    return "unk", False, False
+                return "unk", True, False
+            return status, dead, False
+        if not fire:
+            for verdict, body, _ in arms:
+                parse_body(body, verdict is not False, False)
+            return "unk", False, False
+        fired = False
+        for verdict, body, term in arms:
+            if verdict is False:
+                parse_body(body, False, False)
+                continue
+            _, body_dead = parse_body(body, True, False)
+            if body_dead:
+                fired = True
+            if term in (";&", ";;&"):
+                fired = True
+        if fired:
+            return "unk", True, False
+        return "unk", False, False
+
+    @staticmethod
+    def shell_case_pattern_verdict(pattern, ref, is_push):
+        """True/False when one RAW `case` alternative decides
+        against this route's known ref, else None (undecided): a
+        dynamic pattern (any `$`) never decides; a magic-less
+        word decides by equality (a merge-ref-shaped literal on
+        PR stays undecided, as everywhere); match-all `*`
+        decides True everywhere; `prefix*`/`*suffix` decide by
+        fit (exact ref, PR merge-ref shape, push branch shape);
+        every other magic form (`?`, classes, infix/multi-`*`,
+        extglob) stays undecided."""
+        _T = TestMatrixRow0
+        if "$" in pattern:
+            return None
+        magic, form, core = _T.ref_pattern_parts(pattern)
+        if not magic:
+            return _T.route_ref_matches_literal(ref, core)
+        if form == "star":
+            return True
+        if form == "unmodeled":
+            return None
+        return _T.ref_pattern_verdict(form, core, ref, is_push)
+
+    @staticmethod
     def shell_skip_if(tokens, cursor):
         """Consume `if ... fi` (nesting-aware; for function bodies
         only -- real conditionals parse, never skip)."""
@@ -6398,12 +6814,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         ends the parent flow -- probed); `{ ...; }` groups parse
         transparently (probed); `if` parses with static-condition
         branches (event tests decide per route when `event` is
-        set); loops, `case`, function definitions, `[[...]]`
-        (except a decidable event comparison, which sets the status
+        set); loops, function definitions, `[[...]]` (except a
+        decidable event/ref comparison, which sets the status
         only -- the span still yields nothing), `((...))`, and
         array assignments yield nothing (unmodeled -- a miss, never
         a false accept), except `$(...)` contents anywhere (they
-        execute -- probed). Anything else is a simple command
+        execute -- probed); a `case` on `$GITHUB_REF` parses its
+        arms (any other subject skips, as before). Anything else
+        is a simple command
         (recorded when reachable). Mid-command keywords/closers/
         braces are literal words, matching shell reserved-word
         recognition."""
@@ -6450,26 +6868,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             _T.shell_skip_do_block(tokens, cursor)
             return "unk", False, False
         if not quoted and word == "case":
-            _T.shell_skip_case(tokens, cursor)
-            return "unk", False, False
+            return _T.shell_parse_case(
+                tokens, cursor, reachable, guaranteed, out, event, ref)
         if not quoted and word == "function":
             _T.shell_skip_function(tokens, cursor)
             return "unk", False, False
         if not quoted and word == "[[":
             span = _T.shell_bracket_span_words(tokens, cursor[0])
             _T.shell_skip_bracket_span(tokens, cursor)
-            if (event is not None or ref is not None) \
-                    and span is not None:
+            if span is not None:
                 if event is not None:
                     decided = _T.event_test_status(
-                        ["[["] + span, event, "dblbracket")
+                        ["[["] + [_T.shell_unquote_word(word)
+                                 for word in span],
+                        event, "dblbracket")
                     if decided is not None:
                         return decided, False, False
-                if ref is not None:
-                    decided = _T.ref_test_status(
-                        ["[["] + span, ref, "dblbracket")
-                    if decided is not None:
-                        return decided, False, False
+                decided = _T.ref_dblbracket_status(span, event, ref)
+                if decided is not None:
+                    return decided, False, False
             return "unk", False, False
         if not quoted and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", word) \
                 and _T.shell_ahead_is_empty_parens(tokens, cursor[0]):
@@ -6661,12 +7078,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """`"ok"`/`"fail"` when the unquoted test argv is a
         decidable ref string comparison against this route's known
         `ref` (see `route_ref_matches_literal`), else None
-        (may-analysis keeps the tail live). Same shape rigor as
-        the event evaluator (`bracket`/`test`/`dblbracket` kinds,
-        either operand order, leading `!` flips, the glob guard,
-        one ref side plus one plain-literal side); anything else
-        -- multi-tests, a second expansion, an unclosed bracket,
-        `==` in `[`, an unknown ref -- stays unknown."""
+        (may-analysis keeps the tail live). `kind` is `"bracket"`
+        (`[` -- requires the closing `]`, POSIX `=`/`!=` only)
+        or `"test"` (same operators, no bracket); `[[...]]`
+        routes through `ref_dblbracket_status` (pattern-aware).
+        Either operand order, leading `!` flips, one ref side
+        plus one plain-literal side; anything else --
+        multi-tests, a second expansion, an unclosed bracket,
+        `==` in `[`, an unknown ref -- stays unknown. NOTE: `[`
+        does LITERAL string comparison (probed -- no pattern
+        matching), so a `*` there is an ordinary character: `[
+        $REF = refs/heads/* ]` never equals a real ref and
+        decides false, exactly like any other unequal literal."""
         words = list(argv[1:])
         if kind == "bracket":
             if not words or words[-1] != "]":
@@ -6679,11 +7102,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(words) != 3:
             return None
         left, op, right = words
-        if kind == "dblbracket":
-            ops = ("=", "==", "!=")
-        else:
-            ops = ("=", "!=")
-        if op not in ops:
+        if op not in ("=", "!="):
             return None
         _T = TestMatrixRow0
         for maybe_ref, maybe_literal in ((left, right),
@@ -6692,9 +7111,6 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             if "$" in maybe_literal:
                 return None  # not a plain literal: undecidable
-            if kind == "dblbracket" and any(
-                    char in maybe_literal for char in "*?[\\"):
-                return None  # pattern match, not a comparison
             decided = _T.route_ref_matches_literal(ref, maybe_literal)
             if decided is None:
                 return None
@@ -6707,9 +7123,228 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return None
 
     @staticmethod
+    def ref_pattern_parts(raw):
+        """`(magic, form, core)` of a RAW `[[`/`case` pattern word
+        (quotes preserved): quote-aware scan (`'...'`/`"..."`
+        quoted, backslash-escaped chars quoted, all else bare --
+        probed: a quoted `*` is literal while an unquoted one is
+        magic). `magic` is True when an UNQUOTED `*`/`?`/`[`
+        occurs (the glob operators; an unmatched `]` and bare
+        `@`/`!`/`+` are literal). `form`/`core` classify the
+        MODELED shapes -- `("star", "")` (match-all `*`),
+        `("prefix", core)` (single trailing `*`), `("suffix",
+        core)` (single leading `*`) -- with `core` the unquoted
+        literal; anything else magic (`?`, classes, infix and
+        multi-` *`s, extglob) is `("unmodeled", "")`, and a
+        magic-less word is `("literal", text)`."""
+        chars = []
+        quoted = []
+        i, n = 0, len(raw)
+        while i < n:
+            char = raw[i]
+            if char == "\\" and i + 1 < n:
+                chars.append(raw[i + 1])
+                quoted.append(True)
+                i += 2
+            elif char == "'":
+                end = raw.find("'", i + 1)
+                if end == -1:
+                    end = n
+                for inner in raw[i + 1:end]:
+                    chars.append(inner)
+                    quoted.append(True)
+                i = end + 1 if end < n else n
+            elif char == '"':
+                i += 1
+                while i < n and raw[i] != '"':
+                    if raw[i] == "\\" and i + 1 < n:
+                        chars.append(raw[i + 1])
+                        quoted.append(True)
+                        i += 2
+                    else:
+                        chars.append(raw[i])
+                        quoted.append(True)
+                        i += 1
+                i += 1
+            else:
+                chars.append(char)
+                quoted.append(False)
+                i += 1
+        magic_at = [pos for pos, char in enumerate(chars)
+                    if not quoted[pos] and char in "*?["]
+        if not magic_at:
+            return (False, "literal", "".join(chars))
+        stars = [pos for pos in magic_at if chars[pos] == "*"]
+        if len(stars) != len(magic_at):
+            return (True, "unmodeled", "")
+        if len(stars) == 1:
+            (pos,) = stars
+            core = "".join(chars[:pos] + chars[pos + 1:])
+            if len(chars) == 1:
+                return (True, "star", "")
+            if pos == len(chars) - 1:
+                return (True, "prefix", core)
+            if pos == 0:
+                return (True, "suffix", core)
+        return (True, "unmodeled", "")
+
+    @staticmethod
+    def ref_pattern_verdict(form, core, ref, is_push):
+        """True/False when the modeled ref pattern decides against
+        this route's known ref, else None (undecided).
+        `("prefix", core)` decides by prefix fit, `("suffix",
+        core)` by suffix fit: an EXACT ref compares directly; the
+        PR merge-ref shape fits all/none/some members (`refs/pull/
+        <n>/merge`, unknown n); the PUSH branch shape (`is_push` --
+        every push ref starts with `refs/heads/`) fits prefixes
+        at-or-above `refs/heads/`, leaves branch-specific
+        prefixes undecided, and decides suffixes only for the
+        empty core (any other suffix fits some branch)."""
+        _T = TestMatrixRow0
+        if ref is not None and ref is not _T.PR_MERGE_REF:
+            if form == "prefix":
+                return ref.startswith(core)
+            return ref.endswith(core)
+        if form == "prefix":
+            if ref is _T.PR_MERGE_REF:
+                return _T.ref_shape_startswith_verdict(
+                    "merge", core)
+            if is_push:
+                return _T.ref_shape_startswith_verdict(
+                    "branch", core)
+            return None
+        if ref is _T.PR_MERGE_REF:
+            suffix = core
+            merge = _T.REF_MERGE_SUFFIX
+            if merge.endswith(suffix):
+                return True
+            if not suffix.endswith(merge):
+                return False
+            head = suffix[:-len(merge)]
+            tail = head[len(head.rstrip("0123456789")):]
+            rest = head[:len(head) - len(tail)]
+            if tail != "" and _T.REF_PULL_PREFIX.endswith(rest):
+                return None  # some PR number fits: undecided
+            return False
+        if is_push:
+            if core == "":
+                return True
+            return None  # some branch fits: undecided
+        return None
+
+    @staticmethod
+    def ref_dblbracket_status(raw_span, event, ref):
+        """`"ok"`/`"fail"` when the RAW `[[...]]` span words decide
+        a `$GITHUB_REF` test against this route's known `ref`,
+        else None (may-analysis keeps the tail live). Leading
+        UNQUOTED `!`s strip (a quoted `!` is literal; the flip
+        applies to DECIDED matches only -- firing ignores it). A
+        three-word `$REF ==/=/!= literal` decides by equality
+        (either operand order -- the quote-aware literal; a
+        merge-ref-shaped literal on PR stays undecided, as
+        before); `$REF ==/=/!= pattern` decides by the MODELED
+        glob forms (`*`, `prefix*`, `*suffix` -- quote-aware: a
+        quoted `*` is literal -- against the exact ref, the PR
+        merge-ref shape, or the push branch shape, which
+        (`event`, `ref`) identifies). `$REF =~ ...` (regex --
+        never modeled, even dynamic) and any OTHER match
+        against an UNMODELED pattern form (`?`, classes, infix
+        or multi-` *`s, extglob, or a compound span testing $REF
+        against a magic-carrying operand) FIRES (`"ok"`) on
+        known-ref routes -- a gate asserting execution must fail
+        closed (the suites cannot be proven to run), never pass
+        -- and stays unknown on unknown-ref routes (push and
+        route-agnostic scans keep may-analysis, except match-all
+        `*`, which decides everywhere). A dynamic `==` operand
+        (any `$`), a non-ref test, and `==`-in-`[` stay unknown,
+        as before."""
+        _T = TestMatrixRow0
+        words = list(raw_span)
+        negated = False
+        while words and words[0] == "!":
+            # An unquoted `!` word (a quoted one keeps its quote
+            # chars in the raw text, so it never equals this).
+            negated = not negated
+            words = words[1:]
+        if len(words) == 3:
+            left, op, right = words
+            if op in ("=", "==", "!=", "=~"):
+                for maybe_ref, maybe_pat in ((left, right),
+                                             (right, left)):
+                    if _T.shell_unquote_word(maybe_ref) not in (
+                            "$GITHUB_REF", "${GITHUB_REF}"):
+                        continue
+                    if op == "=~":
+                        if ref is not None:
+                            return "ok"  # fires (never modeled)
+                        return None
+                    if "$" in maybe_pat:
+                        return None  # dynamic: undecidable
+                    magic, form, core = _T.ref_pattern_parts(
+                        maybe_pat)
+                    if not magic:
+                        decided = _T.route_ref_matches_literal(
+                            ref, core)
+                        if decided is None:
+                            return None
+                        matched = decided
+                    elif form == "star":
+                        matched = True
+                    elif form == "unmodeled":
+                        if ref is not None:
+                            return "ok"  # fires (never passing)
+                        return None
+                    else:
+                        matched = _T.ref_pattern_verdict(
+                            form, core, ref,
+                            event == "push" and ref is None)
+                        if matched is None:
+                            if ref is not None:
+                                return "ok"  # fires on undecided
+                            return None
+                    if op == "!=":
+                        matched = not matched
+                    if negated:
+                        matched = not matched
+                    return "ok" if matched else "fail"
+            return None
+        # A compound span: fires on known-ref routes when it
+        # tests $REF against a magic-carrying operand (an
+        # unmodeled pattern gate, however nested -- regex fires
+        # regardless of its operands); anything else stays
+        # unknown.
+        if ref is None:
+            return None
+        seen_ref = any(
+            _T.shell_unquote_word(word) in (
+                "$GITHUB_REF", "${GITHUB_REF}")
+            for word in words)
+        seen_op = any(
+            word in ("=", "==", "!=", "=~") for word in words)
+        if not seen_ref or not seen_op:
+            return None
+        if "=~" in words:
+            return "ok"
+        for word in words:
+            if _T.shell_unquote_word(word) in (
+                    "$GITHUB_REF", "${GITHUB_REF}"):
+                continue
+            if word in ("=", "==", "!=", "=~", "&&", "||", "!",
+                        "(", ")"):
+                continue
+            if "$" in word:
+                continue
+            magic, _, _ = _T.ref_pattern_parts(word)
+            if magic:
+                return "ok"
+        return None
+
+    @staticmethod
     def shell_bracket_span_words(tokens, index):
-        """Unquoted words between the `[[` at `index` and its
-        closing `]]` (None when unclosed -- broken shell)."""
+        """RAW words (quotes preserved -- pattern analysis is
+        quote-aware: a quoted `*` is literal) between the `[[` at
+        `index` and its closing `]]` (None when unclosed --
+        broken shell)."""
         words = []
         cursor = index + 1
         while cursor < len(tokens):
@@ -6718,8 +7353,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if tok[0] == "w" and not tok[2] and tok[1] == "]]":
                 return words
             if tok[0] == "w":
-                words.append(
-                    TestMatrixRow0.shell_unquote_word(tok[1]))
+                words.append(tok[1])
             elif tok[0] == "o":
                 words.append(tok[1])
         return None
@@ -7680,18 +8314,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def parse_docker_run(run_args):
-        """`(image, command)` of `docker run` argument words (the
-        words after `run`), or None when they do not parse. Run
-        options (value-taking longs/shorts with separate or
-        attached values, boolean flags, `--` terminator) are
-        skipped; the first non-option operand is the IMAGE and the
-        rest is the container COMMAND (possibly empty -- a bare
-        `docker run IMG` runs the image default, never Cabal).
-        Unknown options, a missing image, or a dash-led image fail
-        closed (None -- real `docker` errors and runs nothing, as
-        does a bool long with `=value`)."""
+        """`(image, command, entrypoint)` of `docker run` argument
+        words (the words after `run`), or None when they do not
+        parse. Run options (value-taking longs/shorts with
+        separate or attached values, boolean flags, `--`
+        terminator) are skipped; the first non-option operand is
+        the IMAGE and the rest is the container COMMAND (possibly
+        empty -- a bare `docker run IMG` runs the image default,
+        never Cabal). The EFFECTIVE entrypoint resolves here: the
+        last `--entrypoint` value (separate or `=`-attached --
+        docker's only entrypoint spellings, last-wins -- probed;
+        an EMPTY value resets to the image default, so it counts
+        as absent -- probed), else None (the image default --
+        unknown, so the command's own argv[0] stays the
+        executable, as before). The container executes
+        <entrypoint> + <argv-after-image> (probed -- an
+        `--entrypoint /bin/echo` override runs echo, never the
+        command's first word). Unknown options, a missing image,
+        or a dash-led image fail closed (None -- real `docker`
+        errors and runs nothing, as does a bool long with
+        `=value`)."""
         _T = TestMatrixRow0
         args = list(run_args)
+        entrypoint = None
         pos, total = 0, len(args)
         while pos < total:
             word = args[pos]
@@ -7699,8 +8344,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 pos += 1
                 break
             if word.startswith("--"):
-                name, eq, _ = word[2:].partition("=")
+                name, eq, value = word[2:].partition("=")
                 if name in _T.DOCKER_RUN_VALUE_LONGS:
+                    if name == "entrypoint":
+                        if eq:
+                            entrypoint = value
+                        elif pos + 1 < total:
+                            entrypoint = args[pos + 1]
+                        # else: missing value -- the pos += 2 below
+                        # overshoots and the missing image fails
                     pos += 1 if eq else 2
                     continue
                 if name in _T.DOCKER_RUN_BOOL_LONGS:
@@ -7730,19 +8382,27 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return None  # no image
         if args[pos].startswith("-"):
             return None  # dash-led image: error
-        return args[pos], args[pos + 1:]
+        if not entrypoint:
+            entrypoint = None  # empty resets to the image default
+        return args[pos], args[pos + 1:], entrypoint
 
     @staticmethod
     def docker_container_command(argv):
-        """The container COMMAND argv of a `docker run` shell-command
-        vector, or None when the vector is not a `docker run`
-        invocation (or its run options do not parse). Wrappers
-        strip first (leading env, `time`, `command`/`exec`, one
-        `timeout` -- the live whole-suite line rides `timeout ...
-        docker run ...`); the executable must then BE `docker`
-        with `run` next (`sudo docker ...`, `echo docker ...`,
-        `docker inspect ...` never qualify -- an executable that
-        merely mentions docker runs no container)."""
+        """The EFFECTIVE container command argv of a `docker run`
+        shell-command vector (the explicit `--entrypoint`, when
+        present, PREPENDED to the argv after the image -- the
+        container executes <entrypoint> + <argv-after-image>, so
+        `--entrypoint /bin/echo IMAGE cabal test all` executes
+        echo, never Cabal; with no override the argv after the
+        image stands as before), or None when the vector is not a
+        `docker run` invocation (or its run options do not parse).
+        Wrappers strip first (leading env, `time`,
+        `command`/`exec`, one `timeout` -- the live whole-suite
+        line rides `timeout ... docker run ...`); the executable
+        must then BE `docker` with `run` next (`sudo docker ...`,
+        `echo docker ...`, `docker inspect ...` never qualify --
+        an executable that merely mentions docker runs no
+        container)."""
         argv = TestMatrixRow0.strip_command_wrappers(argv)
         if argv is None or len(argv) < 2 \
                 or os.path.basename(argv[0]) != "docker" \
@@ -7751,7 +8411,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         parsed = TestMatrixRow0.parse_docker_run(argv[2:])
         if parsed is None:
             return None
-        return parsed[1]
+        _, cmd, entrypoint = parsed
+        if entrypoint is not None:
+            return [entrypoint] + cmd
+        return cmd
 
     @staticmethod
     def cabal_executable_targets(cmd):
@@ -7774,13 +8437,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def cabal_test_targets_in_argv(argv):
         """`[(targets, flags)]` of every `cabal test` in ONE
         shell-command argv vector. Docker-routed vectors resolve
-        the container command AFTER the image (run options parsed
-        to the image operand) and require Cabal to be its
-        EXECUTABLE; non-docker vectors require Cabal to be the
-        command's own executable. Either way the `test` arguments
-        parse exact-token (`alligator` never equals `all`), and a
-        `-c` string stays ONE element, never split. Serves the
-        local whole-suite matrix check."""
+        the EFFECTIVE container command (an explicit
+        `--entrypoint` prepended -- the override EXECUTES, so an
+        echo entrypoint never yields Cabal) and require Cabal to
+        be its EXECUTABLE; non-docker vectors require Cabal to be
+        the command's own executable. Either way the `test`
+        arguments parse exact-token (`alligator` never equals
+        `all`), and a `-c` string stays ONE element, never
+        split. Serves the local whole-suite matrix check."""
         cmd = TestMatrixRow0.docker_container_command(argv)
         if cmd is not None:
             return TestMatrixRow0.cabal_executable_targets(cmd)
@@ -7791,8 +8455,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """`[(targets, flags)]` (zero or one) of ONE docker-stub
         vector (the stub IS `docker`, so its argv starts at the
         subcommand): only `run` vectors parse (any other
-        subcommand contributes nothing); the container command
-        resolves after the image and Cabal must be its EXECUTABLE
+        subcommand contributes nothing); the EFFECTIVE container
+        command (an explicit `--entrypoint` prepended -- the
+        override EXECUTES) must have Cabal as its EXECUTABLE
         (same rigor as the shell-vector helper). Serves the
         direct-run docker-argv witness."""
         if not args or args[0] != "run":
@@ -7800,7 +8465,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         parsed = TestMatrixRow0.parse_docker_run(args[1:])
         if parsed is None:
             return []
-        return TestMatrixRow0.cabal_executable_targets(parsed[1])
+        _, cmd, entrypoint = parsed
+        if entrypoint is not None:
+            cmd = [entrypoint] + cmd
+        return TestMatrixRow0.cabal_executable_targets(cmd)
 
     @staticmethod
     def docker_argvs(log_text):
@@ -8161,14 +8829,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     DEMO_IMAGE_SCRIPT = "test-demo-image.sh"
     SDIST_VERIFY_TOKEN = "sdist-verify"
     # Push-excluded JOB names (PR-only jobs per the spec coverage
-    # map -- KAT/fuzz lanes, demo build/shards/aggregation, the
-    # USDT matrix leg; no such job may exist in push-fast.yml).
-    # `bundle` is deliberately NOT name-excluded (a build-only
-    # bundle job is push-legitimate -- its PR-only CONTENTS are
-    # command-excluded instead), and the PR-full aggregator name
-    # is unstaged at stage 0 (its owner-7 cell label holds it).
+    # map -- KAT/fuzz lanes, the KAT merge + data jobs, demo
+    # build/shards/aggregation, the USDT matrix leg; no such job
+    # may exist in push-fast.yml). `pkcs11-kat-merge` and
+    # `fetch-data` are covered: the spec names both in the
+    # full-CI KAT graph (the aggregator's informational set
+    # {pkcs11-kat, pkcs11-fuzz, pkcs11-kat-merge, fetch-data},
+    # where fetch-data only feeds KAT data) -- CI-only, so both
+    # are ABSENT from push. `bundle` is deliberately NOT
+    # name-excluded (a build-only bundle job is push-legitimate
+    # -- its PR-only CONTENTS are command-excluded instead), and
+    # the PR-full aggregator name is unstaged at stage 0 (its
+    # owner-7 cell label holds it).
     EXCLUDED_PUSH_JOB_NAMES = frozenset({
         "haskell-usdt", "pkcs11-kat", "pkcs11-fuzz",
+        "pkcs11-kat-merge", "fetch-data",
         "demo-image-build", "demo-image-shards", "demo-image",
     })
 
@@ -8340,20 +9015,191 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return False
 
     @staticmethod
+    def docker_run_workdir_in_verify_tree(option_words):
+        """True when the `docker run` option words (before the
+        image) run the rebuild IN the unpacked tree: the EFFECTIVE
+        workdir (the last `-w`/`--workdir` value -- separate,
+        `=`-attached, or short-attached -- which selects the
+        directory Cabal builds and tests) is ABSOLUTE and equals
+        (or sits under) the CONTAINER path of a verify-tree mount
+        (a `-v`/`--volume` value whose HOST part carries the
+        `sdist-verify` marker, or a `--mount` value whose
+        source/src part does). The walk skips every other option
+        with its value (same tables as the image parse), so a
+        token-looking value of another option never qualifies. A
+        MISSING workdir (the image default -- unknowable
+        statically), a RELATIVE workdir (resolved against that
+        unknown default), a workdir outside every verify mount
+        (the rebuild runs in another tree -- e.g. `-w /work`
+        with the checkout mounted there while the unpacked tree
+        sits unused at /src), or a marker carried only by a
+        container path (the host tree is not the verify tree)
+        never qualifies -- extraction and the effective Cabal
+        project directory must resolve into the SAME tree."""
+        _T = TestMatrixRow0
+        hits = []
+        workdir = None
+        words = list(option_words)
+        pos, total = 0, len(words)
+        while pos < total:
+            word = words[pos]
+            if word == "--":
+                break  # terminator: no more options
+            if word in ("-w", "--workdir"):
+                pos += 1
+                workdir = words[pos] if pos < total else None
+                pos += 1
+                continue
+            if word.startswith("--workdir="):
+                workdir = word.split("=", 1)[1]
+                pos += 1
+                continue
+            if word in ("-v", "--volume"):
+                pos += 1
+                if pos < total:
+                    hit = _T.docker_volume_verify_target(words[pos])
+                    if hit is not None:
+                        hits.append(hit)
+                pos += 1
+                continue
+            if word.startswith("--volume="):
+                hit = _T.docker_volume_verify_target(
+                    word.split("=", 1)[1])
+                if hit is not None:
+                    hits.append(hit)
+                pos += 1
+                continue
+            if word == "--mount":
+                pos += 1
+                if pos < total:
+                    hit = _T.docker_mount_verify_target(words[pos])
+                    if hit is not None:
+                        hits.append(hit)
+                pos += 1
+                continue
+            if word.startswith("--mount="):
+                hit = _T.docker_mount_verify_target(
+                    word.split("=", 1)[1])
+                if hit is not None:
+                    hits.append(hit)
+                pos += 1
+                continue
+            if word.startswith("--"):
+                name, eq, _ = word[2:].partition("=")
+                if name in _T.DOCKER_RUN_VALUE_LONGS and not eq:
+                    pos += 2
+                else:
+                    pos += 1
+                continue
+            if word.startswith("-") and len(word) > 1:
+                slot = 1
+                advance = 1
+                while slot < len(word):
+                    letter = word[slot]
+                    if letter == "w":
+                        if slot == len(word) - 1:
+                            if pos + 1 < total:
+                                workdir = words[pos + 1]
+                            else:
+                                workdir = None
+                            advance = 2
+                        else:
+                            workdir = word[slot + 1:]
+                        break
+                    if letter == "v":
+                        if slot == len(word) - 1:
+                            if pos + 1 < total:
+                                hit = _T.docker_volume_verify_target(
+                                    words[pos + 1])
+                                if hit is not None:
+                                    hits.append(hit)
+                            advance = 2
+                        else:
+                            hit = _T.docker_volume_verify_target(
+                                word[slot + 1:])
+                            if hit is not None:
+                                hits.append(hit)
+                        break
+                    if letter in _T.DOCKER_RUN_VALUE_SHORTS:
+                        if slot == len(word) - 1:
+                            advance = 2  # its value: the next word
+                        break
+                    if letter not in _T.DOCKER_RUN_BOOL_SHORTS:
+                        break
+                    slot += 1
+                pos += advance
+                continue
+            pos += 1  # operand-ish: cannot happen pre-image; skip
+        if workdir is None or not workdir.startswith("/"):
+            return False
+        for hit in hits:
+            if workdir == hit \
+                    or workdir.startswith(hit.rstrip("/") + "/"):
+                return True
+        return False
+
+    @staticmethod
+    def docker_volume_verify_target(value):
+        """The container path of a `-v`/`--volume` VALUE when its
+        HOST part carries the `sdist-verify` marker (`HOST:CONT`
+        with the marker in HOST -- a marker carried only by the
+        container path proves nothing about the host tree), else
+        None (anonymous volumes and marker-less mounts never
+        qualify)."""
+        parts = value.split(":")
+        if len(parts) < 2:
+            return None
+        if TestMatrixRow0.SDIST_VERIFY_TOKEN not in parts[0]:
+            return None
+        if not parts[1].startswith("/"):
+            return None
+        return parts[1]
+
+    @staticmethod
+    def docker_mount_verify_target(value):
+        """The container path of a `--mount` VALUE (comma
+        `key=value` pairs) when its source/src part carries the
+        `sdist-verify` marker (the target/dst/destination part is
+        the container path), else None."""
+        source, target = None, None
+        for pair in value.split(","):
+            key, eq, val = pair.partition("=")
+            if not eq:
+                continue
+            if key in ("source", "src"):
+                source = val
+            elif key in ("target", "dst", "destination"):
+                target = val
+        if source is None or target is None:
+            return None
+        if TestMatrixRow0.SDIST_VERIFY_TOKEN not in source:
+            return None
+        if not target.startswith("/"):
+            return None
+        return target
+
+    @staticmethod
     def command_rebuilds_unpacked_tree(command, depth=0, event=None,
                                        ref=None):
         """True when one shell command is the unpacked-tree
         REBUILD+TEST: a `docker run` mounting the verify tree (a
         `-v`/`--volume`/`--mount` value carrying the `sdist-verify`
-        marker) whose container command, resolved AFTER the image,
-        is an interpreter `-c` script EXECUTING both `cabal build`
-        and `cabal test` (same `-c`/noexec/stdin rigor as every
-        other check -- the resolved argv re-quotes losslessly and
-        runs the shared invocation matcher, so comments and
-        mentions inside the payload never count). The mount ties
-        the rebuild to the unpacked tree -- an unrelated `cabal
-        build`/`cabal test` elsewhere, a bare `docker run IMG`, or
-        a `true` in place of the rebuild never satisfies this."""
+        marker) whose EFFECTIVE container command (an explicit
+        `--entrypoint` prepended -- the override EXECUTES, so an
+        echo entrypoint never rebuilds) is an interpreter `-c`
+        script EXECUTING both `cabal build` and `cabal test` (same
+        `-c`/noexec/stdin rigor as every other check -- the
+        resolved argv re-quotes losslessly and runs the shared
+        invocation matcher, so comments and mentions inside the
+        payload never count). The mount ties the rebuild to the
+        unpacked tree AND the effective workdir must resolve INTO
+        that same tree (extraction and the Cabal project
+        directory share one tree -- a `-w /work` rebuild with
+        the checkout mounted there never qualifies while the
+        unpacked tree sits unused at /src); an unrelated `cabal
+        build`/`cabal test` elsewhere, a bare `docker run IMG`,
+        or a `true` in place of the rebuild never satisfies
+        this."""
         _T = TestMatrixRow0
         if depth > _T.FUNNEL_MAX_C_NESTING:
             return False
@@ -8371,10 +9217,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if parsed is None:
             return False
         run_args = argv[2:]
-        _, cmd = parsed
+        _, cmd, entrypoint = parsed
         option_words = run_args[:len(run_args) - len(cmd) - 1]
         if not _T.docker_run_mounts_verify_tree(option_words):
             return False
+        if not _T.docker_run_workdir_in_verify_tree(option_words):
+            return False
+        if entrypoint is not None:
+            cmd = [entrypoint] + cmd
         if not cmd:
             return False
         joined = shlex.join(cmd)
@@ -8652,11 +9502,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         flags, unreachable commands, stdin-mode operands, and
         route-disabled steps never count) in BOTH CI files together
         (the plan stages one haskell-job step in both files -- a
-        half-landing is a wiring defect), and it is present exactly
-        when the owning stage filled its ci_push cell (each stage fills
-        its OWNED cells with the exact executed commands, so stage 6's
-        fill and its steps land in the same commit; the later owner-7
-        pr/main fills keep this passing since the point stays landed).
+        half-landing is a wiring defect) AND on BOTH full-CI routes
+        of ci.yml (main runs the full matrix, same as PR -- a
+        PR-only-gated step is a wiring defect), and it is present
+        exactly when the owning stage filled its ci_push cell (each
+        stage fills its OWNED cells with the exact executed
+        commands, so stage 6's fill and its steps land in the same
+        commit; the later owner-7 pr/main fills keep this passing
+        since the point stays landed).
         The local side is NOT a flag file (the local funnel stays the
         docker-helper invocation -- pinned by the live test, not here).
         push-fast.yml may be ABSENT, but only while its cell is still
@@ -8669,11 +9522,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 filled, "push-fast.yml is absent while the ci-funnel"
                 " ci_push cell is filled")
         in_ci = self.funnel_step_in_haskell_job(ci_yml_text, "pr")
+        in_ci_main = self.funnel_step_in_haskell_job(
+            ci_yml_text, "main")
         in_push = (push_fast_text is not None
                    and self.funnel_step_in_haskell_job(
                        push_fast_text, "push"))
         self.assertEqual(in_ci, in_push,
                          "funnel step must land in BOTH CI files together")
+        self.assertEqual(
+            in_ci, in_ci_main,
+            "funnel step must be enabled on BOTH full-CI routes"
+            " (PR-only gating fails)")
         self.assertEqual(in_ci, filled,
                          "funnel step present exactly when the ci-funnel"
                          " ci_push cell is filled")
@@ -10148,6 +11007,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 [triple[2] for triple in
                  self.job_steps(missing_build[workflow], "haskell")],
                 [None, None])
+        # Non-vacuous PR-only fixture: the ci.yml funnel step IS
+        # enabled on the PR route and DISABLED on the main route
+        # (the same per-route condition evaluation -- a
+        # both-files-only check still passes since the step
+        # lands in both files) -- only the both-routes leg
+        # rejects it.
+        pr_only = self.funnel_conditioned_texts(
+            "github.event_name == 'pull_request'", None)
+        self.assertTrue(
+            self.funnel_step_in_haskell_job(pr_only["ci"], "pr"))
+        self.assertFalse(
+            self.funnel_step_in_haskell_job(pr_only["ci"], "main"))
+        self.assertTrue(
+            self.funnel_step_in_haskell_job(
+                pr_only["push"], "push"))
         # Unit pins for step-id extraction: a dash-line `id:`, a
         # step-indent `id:`, and a `uses:`-only step id all resolve;
         # a deeper `id:` line is block content, never a key; a
@@ -10397,8 +11271,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # parenthesized forms); ref terms share the shell
             # evaluator's unknown-ref rule (the PR merge-ref shape
             # and the push route's unknown branch ref fail closed
-            # to disabled); `startsWith(...)` and other function
-            # shapes stay unrecognized-and-disabled.
+            # to disabled).
             event_cases = [
                 ("github.event_name == 'pull_request'",
                  route == "pr"),
@@ -10436,13 +11309,72 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  False),
                 ("success() && github.ref != 'refs/heads/main'",
                  route == "pr"),
+            ]
+            for text, want in ref_cases:
+                self.assertEqual(
+                    self.step_condition_enabled(text, route),
+                    want, (text, route))
+            # `startsWith(github.ref, ...)` terms decide per route
+            # (either quote style, ${{ }}-wrapped and
+            # parenthesized forms, `&&` conjuncts, `!`-negation):
+            # the main ref decides exactly, the PR merge-ref
+            # shape decides by prefix fit, and push refs (branch
+            # pushes except main, no tags) always start with
+            # `refs/heads/`; partly-pinned PR numbers and
+            # branch-specific push prefixes fail closed to
+            # disabled; other functions, reversed arguments, and
+            # non-startsWith negations stay unrecognized (a
+            # non-leading `!` disables too).
+            startswith_cases = [
                 ("startsWith(github.ref, 'refs/heads/')",
+                 route in ("main", "push")),
+                ("startsWith(github.ref, 'refs/pull/')",
+                 route == "pr"),
+                ('startsWith(github.ref, "refs/heads/")',
+                 route in ("main", "push")),
+                ("startsWith(github.ref, 'refs/tags/v')",
                  False),
+                ("startsWith(github.ref, 'refs/heads/main')",
+                 route == "main"),
+                ("startsWith(github.ref, 'refs/pull/12')",
+                 False),
+                ("!startsWith(github.ref, 'refs/heads/')",
+                 route == "pr"),
+                ("!startsWith(github.ref, 'refs/tags/v')",
+                 True),
+                ("${{ startsWith(github.ref, 'refs/heads/') }}",
+                 route in ("main", "push")),
+                ("(startsWith(github.ref, 'refs/heads/'))",
+                 route in ("main", "push")),
+                ("!(startsWith(github.ref, 'refs/heads/'))",
+                 route == "pr"),
+                ("!!startsWith(github.ref, 'refs/heads/')",
+                 route in ("main", "push")),
+                ("success() && "
+                 "startsWith(github.ref, 'refs/heads/')",
+                 route in ("main", "push")),
+                ("success() && "
+                 "!startsWith(github.ref, 'refs/heads/')",
+                 route == "pr"),
+                ("github.event_name == 'push' && "
+                 "startsWith(github.ref, 'refs/heads/')",
+                 route in ("main", "push")),
                 ("github.event_name == 'push' && "
                  "startsWith(github.ref, 'refs/tags/v')",
                  False),
+                ("github.event_name == 'push' && "
+                 "!startsWith(github.ref, 'refs/tags/v')",
+                 route in ("main", "push")),
+                ("startsWith('refs/heads/', github.ref)",
+                 False),
+                ("endsWith(github.ref, 'main')",
+                 False),
+                ("!success()",
+                 False),
+                ("success() && x!y",
+                 False),
             ]
-            for text, want in ref_cases:
+            for text, want in startswith_cases:
                 self.assertEqual(
                     self.step_condition_enabled(text, route),
                     want, (text, route))
@@ -10473,11 +11405,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # fall-through success takes the outer exit, past a chain
         # that exits on every live path, past a merged-status
         # short-circuit (including a fall-through-success `||`
-        # skip), loop/case/function/`[[` bodies, array words);
+        # skip), past a match-all `$REF` gate (a `*`-pattern `[[`
+        # test or `case` arm always fires -- even route-agnostic),
+        # loop/non-ref-`case`/function/`[[` bodies, array words);
         # may-executed commands yield (unknown `&&`/`||`
         # predecessors, dynamic `if` sides, pipelines, negation,
         # subshells (including a `command exec --` suite inside),
-        # groups, `$(...)` even inside arrays,
+        # groups, `$(...)` even inside arrays, route-agnostic
+        # `$REF`-pattern gates (undecided there -- may-analysis),
         # post-subshell/pipeline `exit` (including `command`- and
         # `time`-wrapped -- a subshell exit never ends the parent),
         # non-executing prefix shapes (lookup/display, unknown
@@ -10543,6 +11478,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "for i in 1 2; do %s; done" % inv,
             "while true; do %s; done; %s" % (inv, "true"),
             "case x in a) %s;; esac" % inv,
+            "case $GITHUB_REF in *) exit 0;; esac; %s" % inv,
+            "if [[ $GITHUB_REF == * ]]; then exit; fi; %s" % inv,
             "f() { %s; }" % inv,
             "f() { %s; }; f" % inv,
             "function f { %s; }" % inv,
@@ -10610,6 +11547,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "echo $(%s)" % inv,
             "x=($(%s))" % inv,
             "[[ a == b ]] && %s" % inv,
+            "case $GITHUB_REF in refs/heads/*) exit 0;; esac; %s"
+            % inv,
+            "case $GITHUB_REF in refs/heads/*) %s;; esac" % inv,
             "((x++)) && %s" % inv,
             "exec %s" % inv,
             "FOO=1 exec %s" % inv,
@@ -10848,6 +11788,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 (self.funnel_conditioned_texts(
                     "github.event_name == 'push'",
                     "github.event_name == 'push'")["ci"],
+                 planned["push"], filled),
+            # A PR-ONLY-gated funnel step in ci.yml (with the cell
+            # filled and a real invocation in push-fast): the step
+            # runs on PR but main -- which runs the full matrix,
+            # same as PR -- never runs it, so the both-routes leg
+            # fails (a both-files-only check still passes: the
+            # step IS present in both files on their own routes).
+            "pr-only-gated-ci-funnel":
+                (self.funnel_conditioned_texts(
+                    "github.event_name == 'pull_request'",
+                    None)["ci"],
                  planned["push"], filled),
             # The funnel command UNREACHABLE behind `false &&` in
             # BOTH haskell jobs (with the cell filled): the step
@@ -11122,12 +12073,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """The local whole-suite invocation executes `cabal test`
         with `all` as the EXACT target token: the executed `cabal
         test` target sets of the runner text equal exactly
-        [[`all`]] (Cabal must be the container command's
-        EXECUTABLE after image resolution, not a word anywhere --
-        `... IMAGE echo cabal test all ...` contributes nothing --
-        and token-equal, not substring -- `cabal test alligator`
-        parses to [`alligator`]; comment/`echo` mentions
-        contribute nothing since only executed commands scan)."""
+        [[`all`]] (Cabal must be the EFFECTIVE container
+        command's EXECUTABLE -- after image resolution AND any
+        `--entrypoint` override, which EXECUTES in place of the
+        command's first word -- not a word anywhere --
+        `... IMAGE echo cabal test all ...` and
+        `... --entrypoint /bin/echo IMAGE cabal test all ...`
+        contribute nothing -- and token-equal, not substring --
+        `cabal test alligator` parses to [`alligator`];
+        comment/`echo` mentions contribute nothing since only
+        executed commands scan)."""
         self.assertEqual(
             [targets for targets, _ in
              self.local_cabal_test_targets_in_text(run_gates_text)],
@@ -11381,6 +12336,89 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 gated_ref, "haskell-usdt", "main"), [])
         with self.assertRaises(AssertionError):
             self.check_ci_suite_split_matches_jobs(gated_ref)
+        # Mutation: a MAIN-only ref-PATTERN gate before the USDT
+        # suites -- `if [[ "$GITHUB_REF" == refs/heads/* ]]; then
+        # exit 0; fi` SKIPS both suites on main (the main ref
+        # matches the prefix pattern, probed) while PR runs them
+        # (no merge ref starts with refs/heads/); the PR-route
+        # collection still equals the frozen split (asserted
+        # below -- a pattern-blind check still passes), but the
+        # main-route collection loses both suites, so the
+        # both-routes gate fails.
+        pattern_gate_line = (
+            'if [[ "$GITHUB_REF" == refs/heads/* ]];'
+            " then exit 0; fi")
+        gated_pattern = ci_yml.replace(
+            usdt_seven,
+            "          " + pattern_gate_line + "\n" + usdt_seven)
+        self.assertIn(pattern_gate_line, gated_pattern)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_pattern, "haskell-usdt", "pr"),
+            [(list(self.CI_SUITE_TARGETS), ["--flags=+usdt"]),
+             (["haskoki-storage-tests"],
+              ["--flags=+usdt", "--test-show-details=direct"])])
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_pattern, "haskell-usdt", "main"), [])
+        self.assertEqual(
+            self.su_storage_invocations_in_job(
+                gated_pattern, "haskell-usdt", "main"), [])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(gated_pattern)
+        # Mutation: the MIRROR pattern gate (`!=`) -- `if [[
+        # "$GITHUB_REF" != refs/heads/* ]]; then exit 0; fi`
+        # SKIPS both suites on PR (no merge ref matches, so the
+        # inequality holds and the exit fires) while main runs
+        # them; the main-route collection still equals the frozen
+        # split (asserted below), but the PR-route collection
+        # loses both suites, so the both-routes gate fails.
+        pattern_gate_ne = (
+            'if [[ "$GITHUB_REF" != refs/heads/* ]];'
+            " then exit 0; fi")
+        gated_pattern_ne = ci_yml.replace(
+            usdt_seven,
+            "          " + pattern_gate_ne + "\n" + usdt_seven)
+        self.assertIn(pattern_gate_ne, gated_pattern_ne)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_pattern_ne, "haskell-usdt", "pr"), [])
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_pattern_ne, "haskell-usdt", "main"),
+            [(list(self.CI_SUITE_TARGETS), ["--flags=+usdt"]),
+             (["haskoki-storage-tests"],
+              ["--flags=+usdt", "--test-show-details=direct"])])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(gated_pattern_ne)
+        # Mutation: a MAIN-only `case` gate before the USDT suites
+        # -- `case $GITHUB_REF in refs/heads/*) exit 0;; esac`
+        # SKIPS both suites on main (first-match hits the exit
+        # arm) while PR runs them (no arm matches, so the case
+        # continues); the PR-route collection still equals the
+        # frozen split (asserted below -- a case-blind check
+        # still passes), but the main-route collection loses both
+        # suites, so the both-routes gate fails.
+        case_gate_line = ("case $GITHUB_REF in refs/heads/*)"
+                          " exit 0;; esac")
+        gated_case = ci_yml.replace(
+            usdt_seven,
+            "          " + case_gate_line + "\n" + usdt_seven)
+        self.assertIn(case_gate_line, gated_case)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_case, "haskell-usdt", "pr"),
+            [(list(self.CI_SUITE_TARGETS), ["--flags=+usdt"]),
+             (["haskoki-storage-tests"],
+              ["--flags=+usdt", "--test-show-details=direct"])])
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_case, "haskell-usdt", "main"), [])
+        self.assertEqual(
+            self.su_storage_invocations_in_job(
+                gated_case, "haskell-usdt", "main"), [])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(gated_case)
         # Mutation: a `time`-prefixed EXTRA storage invocation,
         # `-c`-wrapped, ADDED before the USDT seven-target command
         # -- bash executes the extra suite through the `time`
@@ -11688,7 +12726,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # may-analysis (collect); `!=`/`test`/reversed/`!` forms
         # decide the same way; a merge-ref-shaped literal on the PR
         # route, a second expansion, and non-ref tests stay
-        # unknown (collect on both routes).
+        # unknown (collect on both routes). A `[[` glob pattern
+        # against a LITERAL-decided route behaves like its
+        # literal verdict (the `refs/pull/*` gate below never
+        # matches the main ref, so the exit never fires).
         main_ref = "refs/heads/main"
         merge_ref = self.PR_MERGE_REF
         ref_gate = ('if [ "$GITHUB_REF" = refs/heads/main ];'
@@ -11766,6 +12807,267 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 " then exit 0; fi; cabal test haskoki-tests",
                 event="push", ref=main_ref),
             [(["haskoki-tests"], [])])
+        # Unit pins for per-route ref PATTERNS (raw run texts):
+        # the modeled `[[` glob forms (`*`, `prefix*`, `*suffix`
+        # -- quote-aware) decide per route on known-ref routes
+        # (PR and main); `[` has NO glob semantics (a `*` there
+        # is a literal character -- probed -- so the gate never
+        # fires); a quoted `[[` pattern is literal (probed --
+        # never fires either); unmodeled forms (`?`, classes,
+        # infix/multi-`*`, extglob, regex, compounds testing
+        # $REF against magic) FIRE on known-ref routes (the gate
+        # cannot be proven open -- the assertion fails, never
+        # passes) and stay unknown on unknown-ref routes
+        # (push/agnostic may-analysis, except match-all `*`,
+        # which fires everywhere); `case` alternatives decide
+        # the same way per route (first-match, `*` default,
+        # alternations, quoted subjects, leading parens, nested
+        # cases; a non-ref subject skips, as before; `;&`/`;;&`
+        # fallthrough past a continuing body fires).
+        one = [(["haskoki-tests"], [])]
+        collect = self.cabal_test_targets_in_run
+        pattern_gate = (
+            'if [[ "$GITHUB_REF" == refs/heads/* ]];'
+            " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(pattern_gate, event="pull_request",
+                    ref=merge_ref),
+            one)
+        self.assertEqual(
+            collect(pattern_gate, event="push", ref=main_ref), [])
+        self.assertEqual(
+            collect(pattern_gate, event="push", ref=None), [])
+        self.assertEqual(collect(pattern_gate), one)
+        pattern_gate_ne = (
+            'if [[ "$GITHUB_REF" != refs/heads/* ]];'
+            " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(pattern_gate_ne, event="pull_request",
+                    ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect(pattern_gate_ne, event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == refs/pull/* ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="pull_request", ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == */merge ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="pull_request", ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == */merge ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == refs/pull/1* ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="pull_request", ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == refs/pull/1* ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        star_gate = ('if [[ "$GITHUB_REF" == * ]];'
+                     " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(star_gate, event="pull_request",
+                    ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect(star_gate, event="push", ref=main_ref), [])
+        self.assertEqual(
+            collect(star_gate, event="push", ref=None), [])
+        self.assertEqual(collect(star_gate), [])
+        quoted_gate = (
+            'if [[ "$GITHUB_REF" == "refs/heads/*" ]];'
+            " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(quoted_gate, event="pull_request",
+                    ref=merge_ref),
+            one)
+        self.assertEqual(
+            collect(quoted_gate, event="push", ref=main_ref), one)
+        bracket_star_gate = (
+            'if [ "$GITHUB_REF" = refs/heads/* ];'
+            " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(bracket_star_gate, event="pull_request",
+                    ref=merge_ref),
+            one)
+        self.assertEqual(
+            collect(bracket_star_gate, event="push",
+                    ref=main_ref),
+            one)
+        infix_gate = (
+            'if [[ "$GITHUB_REF" == refs/*/main ]];'
+            " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(infix_gate, event="pull_request",
+                    ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect(infix_gate, event="push", ref=main_ref), [])
+        self.assertEqual(
+            collect(infix_gate, event="push", ref=None), one)
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == refs/heads/m?in ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        regex_gate = ('if [[ "$GITHUB_REF" =~ ^refs/heads/ ]];'
+                      " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(regex_gate, event="pull_request",
+                    ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect(regex_gate, event="push", ref=main_ref), [])
+        self.assertEqual(
+            collect(regex_gate, event="push", ref=None), one)
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == a* && $x == b ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == abc && $x == b ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect('if [[ ! "$GITHUB_REF" == refs/heads/* ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect('if [[ ! "$GITHUB_REF" == refs/heads/* ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="pull_request", ref=merge_ref),
+            [])
+        self.assertEqual(
+            collect('if [[ ! "$GITHUB_REF" == refs/*/main ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect('if [[ refs/heads/* == "$GITHUB_REF" ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("if [[ \"$GITHUB_REF\" == 'refs/heads/'* ]];"
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect('if [[ "$GITHUB_REF" == "$PATTERN" ]];'
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect("if [[ \"$GITHUB_REF\" == '*' ]];"
+                    " then exit 0; fi; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        case_gate = ("case $GITHUB_REF in refs/heads/*) exit 0;;"
+                     " esac; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(case_gate, event="pull_request",
+                    ref=merge_ref),
+            one)
+        self.assertEqual(
+            collect(case_gate, event="push", ref=main_ref), [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in refs/heads/main) exit 0;;"
+                    " *) echo;; esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in refs/heads/main) exit 0;;"
+                    " *) echo;; esac; cabal test haskoki-tests",
+                    event="pull_request", ref=merge_ref),
+            one)
+        self.assertEqual(
+            collect("case $GITHUB_REF in refs/other/*) exit 0;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect("case $GITHUB_REF in *) exit 0;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in *) exit 0;;"
+                    " esac; cabal test haskoki-tests"),
+            [])
+        case_unmod = ("case $GITHUB_REF in refs/*/main) exit 0;;"
+                      " esac; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(case_unmod, event="push", ref=main_ref), [])
+        self.assertEqual(
+            collect(case_unmod, event="push", ref=None), one)
+        self.assertEqual(
+            collect("case $GITHUB_REF in refs/*/main) echo;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect("case $OTHER in refs/heads/*) exit 0;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        case_alt = ("case $GITHUB_REF in a|refs/heads/*) exit 0;;"
+                    " esac; cabal test haskoki-tests")
+        self.assertEqual(
+            collect(case_alt, event="push", ref=main_ref), [])
+        self.assertEqual(
+            collect(case_alt, event="pull_request",
+                    ref=merge_ref),
+            one)
+        self.assertEqual(
+            collect('case "$GITHUB_REF" in refs/heads/*) exit 0;;'
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in (refs/heads/*) exit 0;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in refs/heads/*) echo one;&"
+                    " *) echo;; esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in refs/heads/*)"
+                    " case $GITHUB_REF in refs/heads/main)"
+                    " exit 0;; esac;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in esac;"
+                    " cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
+        self.assertEqual(
+            collect("case $GITHUB_REF in $PAT) exit 0;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            [])
+        self.assertEqual(
+            collect("case $GITHUB_REF in $PAT) echo;;"
+                    " esac; cabal test haskoki-tests",
+                    event="push", ref=main_ref),
+            one)
         # Unit pins for the launch collector (raw run texts): the two
         # frozen invocations pin fully (user, shell, NO extra launch
         # words, complete payload, targets, flags); every launch
@@ -11947,6 +13249,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             [])
         with self.assertRaises(AssertionError):
             self.check_local_whole_suite(echoed)
+        # Mutation: an `--entrypoint /bin/echo` override ADDED to
+        # the whole-suite `docker run` (separate-value form) --
+        # the WORDS survive (an entrypoint-blind check still
+        # passes, asserted), but the container EXECUTES the echo
+        # entrypoint with `cabal test all` as its arguments
+        # (probed), so Cabal is never the effective executable,
+        # nothing parses, and the gate fails.
+        suite_run = '"$IMAGE" cabal test all'
+        self.assertEqual(run_gates.count(suite_run), 1)
+        entered = run_gates.replace(
+            suite_run,
+            '--entrypoint /bin/echo "$IMAGE" cabal test all')
+        self.assertIn("cabal test all", entered)
+        self.assertEqual(
+            [targets for targets, _ in
+             self.local_cabal_test_targets_in_text(entered)],
+            [])
+        with self.assertRaises(AssertionError):
+            self.check_local_whole_suite(entered)
         # Unit pins for the docker-args helper (raw stub vectors,
         # starting at the subcommand): the container command
         # resolves AFTER the image and Cabal must be its EXECUTABLE
@@ -12001,6 +13322,45 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             docker_args(["run", "--rm=x", "img", "cabal", "test",
                        "all"]),
             [])
+        # Unit pins for the effective entrypoint (raw stub
+        # vectors): an `--entrypoint` override (separate or
+        # `=`-attached -- docker's only spellings, probed)
+        # EXECUTES in place of the command's first word, so an
+        # echo override never yields Cabal; a cabal override DOES
+        # (the container runs `cabal test all`); repeats are
+        # last-wins (probed); an EMPTY override resets to the
+        # image default, so the command's own executable counts
+        # again (probed).
+        self.assertEqual(
+            docker_args(
+                ["run", "--rm", "--entrypoint", "/bin/echo", "img",
+                 "cabal", "test", "all"]),
+            [])
+        self.assertEqual(
+            docker_args(
+                ["run", "--rm", "--entrypoint=/bin/echo", "img",
+                 "cabal", "test", "all"]),
+            [])
+        self.assertEqual(
+            docker_args(
+                ["run", "--rm", "--entrypoint", "cabal", "img",
+                 "test", "all"]),
+            [(["all"], [])])
+        self.assertEqual(
+            docker_args(
+                ["run", "--entrypoint", "/bin/echo",
+                 "--entrypoint", "cabal", "img", "test", "all"]),
+            [(["all"], [])])
+        self.assertEqual(
+            docker_args(
+                ["run", "--rm", "--entrypoint=", "img", "cabal",
+                 "test", "all"]),
+            [(["all"], [])])
+        self.assertEqual(
+            docker_args(
+                ["run", "--rm", "--entrypoint", "", "img", "cabal",
+                 "test", "all"]),
+            [(["all"], [])])
         # Unit pins for the shell-vector helper (raw shell argvs):
         # the live `timeout ... docker run ...` shape resolves to
         # its container command; wrappers (`VAR=`, `time`,
@@ -12026,6 +13386,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ["timeout", "-s", "KILL", "2400", "docker", "run",
                  "--rm", "img", "echo", "cabal", "test", "all"]),
             [])
+        self.assertEqual(
+            shell_argv(
+                ["timeout", "-s", "KILL", "2400", "docker", "run",
+                 "--rm", "--entrypoint", "/bin/echo", "img",
+                 "cabal", "test", "all"]),
+            [])
+        self.assertEqual(
+            shell_argv(
+                ["docker", "run", "--entrypoint=/bin/echo", "img",
+                 "cabal", "test", "all"]),
+            [])
+        self.assertEqual(
+            shell_argv(
+                ["docker", "run", "--entrypoint", "cabal", "img",
+                 "test", "all"]),
+            [(["all"], [])])
         self.assertEqual(
             shell_argv(["echo", "cabal", "test", "all"]), [])
         self.assertEqual(
@@ -12394,6 +13770,43 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_push_exclusions_and_sdist_split(
                 true_mutant, push_text, sdist_cell)
+        # Mutation: the full-CI rebuild RETARGETED at the checkout
+        # (`-w /work` with the checkout mounted there) while the
+        # unpacked tree sits unused at /src -- the tar extraction
+        # still executes (asserted -- a tree-blind check still
+        # passes) and the verify mount is still PRESENT
+        # (asserted), but the effective Cabal project directory
+        # no longer resolves into the unpacked tree, so the
+        # rebuild legs on both routes must fail.
+        retargeted_block = (
+            '          docker run --rm --network host'
+            ' -v "$PWD:/work"'
+            ' -v "/tmp/sdist-verify/haskoki-$VER:/src" \\\n'
+            "            -w /work haskoki-dev:ghc-9.10.3 \\\n"
+            "            sh -c 'cabal build all --enable-tests"
+            " && cabal test all'")
+        workdir_mutant = ci_text.replace(
+            rebuild_block, retargeted_block)
+        self.assertIn('-w /work haskoki-dev:ghc-9.10.3',
+                      workdir_mutant)
+        self.assertIn("/tmp/sdist-verify/haskoki-$VER:/src",
+                      workdir_mutant)
+        for route in ("pr", "main"):
+            self.assertTrue(
+                self.sdist_extraction_executed_in_workflow(
+                    workdir_mutant, route),
+                route)
+            self.assertFalse(
+                self.sdist_rebuild_test_executed_in_workflow(
+                    workdir_mutant, route),
+                route)
+            self.assertFalse(
+                self.unpacked_sdist_executed_in_workflow(
+                    workdir_mutant, route),
+                route)
+        with self.assertRaises(AssertionError):
+            self.check_push_exclusions_and_sdist_split(
+                workdir_mutant, push_text, sdist_cell)
         # Push-fast legs (fixture texts; the live side stays the real
         # ci.yml, which always carries the unpacked rebuild): a
         # clean push file with the cell pending passes
@@ -12402,17 +13815,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # passes (never executes); a bench gated
         # conditionally-on-PR passes on the push route (the
         # condition evaluates per route -- disabled on push); a
-        # fast-lane step passes (only kat/fuzz modes exclude);
-        # every violation fails -- bench, live, install, kat,
-        # fuzz, or demo in the haskell job, bench in ANOTHER job
-        # (exclusions hold file-wide), a bench gated
-        # conditionally-on-push (it RUNS on push), a PR-only job
-        # name, the unpacked rebuild alongside a filled sdist cell
-        # (the exclusion leg fires, not the sdist leg), a filled
-        # cell with no sdist step, a present step with the cell
-        # pending, a present step with the file absent, and the
-        # reported populated shape (bench present, no sdist step,
-        # cell filled).
+        # fast-lane step passes (only kat/fuzz modes exclude); a
+        # bench gated on the NEGATED heads prefix passes (push
+        # refs always start with `refs/heads/`, so it never runs
+        # on push); every violation fails -- bench, live,
+        # install, kat, fuzz, or demo in the haskell job, bench
+        # in ANOTHER job (exclusions hold file-wide), a bench
+        # gated conditionally-on-push (it RUNS on push), a bench
+        # gated on the heads `startsWith` prefix (push refs
+        # match, so it RUNS on push), a bench gated on a
+        # NEGATED tags prefix (push refs never match tags, so it
+        # RUNS on push), a PR-only job name, the unpacked rebuild
+        # alongside a filled sdist cell (the exclusion leg fires,
+        # not the sdist leg), a filled cell with no sdist step, a
+        # present step with the cell pending, a present step with
+        # the file absent, and the reported populated shape
+        # (bench present, no sdist step, cell filled).
         pending = {"cmd": None, "owner": 6, "status": "staged-pending"}
         sdist_filled = {"cmd": "cabal sdist", "owner": 6}
         clean = self.push_sdist_texts()
@@ -12430,6 +13848,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             bench_cond="github.event_name == 'pull_request'")
         self.check_push_exclusions_and_sdist_split(
             ci_text, pr_gated_bench, pending)
+        negated_heads_bench = self.push_sdist_texts(
+            bench=True,
+            bench_cond="!startsWith(github.ref, 'refs/heads/')")
+        self.check_push_exclusions_and_sdist_split(
+            ci_text, negated_heads_bench, pending)
         fast_lane = self.push_sdist_texts(fast=True)
         self.check_push_exclusions_and_sdist_split(
             ci_text, fast_lane, pending)
@@ -12451,6 +13874,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     bench=True,
                     bench_cond="github.event_name == 'push'"),
                  pending),
+            "startswith-gated-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="startsWith(github.ref,"
+                    " 'refs/heads/')"),
+                 pending),
+            "negated-startswith-tags-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="!startsWith(github.ref,"
+                    " 'refs/tags/v')"),
+                 pending),
             "excluded-job-on-push":
                 (self.push_sdist_texts(extra_job="pkcs11-kat"),
                  pending),
@@ -12459,6 +13894,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  pending),
             "demo-job-on-push":
                 (self.push_sdist_texts(extra_job="demo-image"),
+                 pending),
+            "kat-merge-job-on-push":
+                (self.push_sdist_texts(
+                    extra_job="pkcs11-kat-merge"),
+                 pending),
+            "fetch-data-job-on-push":
+                (self.push_sdist_texts(extra_job="fetch-data"),
                  pending),
             "bench-in-other-job":
                 (self.push_sdist_texts(other_bench=True), pending),
@@ -12539,11 +13981,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertFalse(self.run_text_extracts_sdist(
             "false && tar xzf f.tar.gz -C /tmp/sdist-verify"))
         # Rebuild legs: a verify-tree mount running `cabal build`
-        # AND `cabal test` counts (the live shape, `time`-wrapped,
-        # `--volume=` spelling); a missing mount, build-only or
-        # test-only payloads, a `true` payload, a bare image run,
-        # host-side (unmounted) build+test, comments, and
-        # unreachable lines never count.
+        # AND `cabal test` IN that same tree counts (the live
+        # shape, `time`-wrapped, `--volume=` spelling, a subdir
+        # workdir, a `--mount` spelling); a missing mount, a
+        # missing/relative/mismatched workdir (the rebuild runs
+        # in another tree -- `-w /work` with the checkout
+        # mounted there while the unpacked tree sits unused at
+        # /src -- or the marker sits only on a container path),
+        # build-only or test-only payloads, a `true` payload, a
+        # bare image run, host-side (unmounted) build+test,
+        # comments, and unreachable lines never count.
         live_rebuild = (
             "docker run --rm --network host"
             ' -v "/tmp/sdist-verify/foo-0.1:/src" -w /src'
@@ -12555,8 +14002,32 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertTrue(self.run_text_rebuilds_unpacked_tree(
             "time " + live_rebuild))
         self.assertTrue(self.run_text_rebuilds_unpacked_tree(
-            "docker run --volume=/tmp/sdist-verify/x:/src img"
-            " bash -c 'cabal build all && cabal test all'"))
+            "docker run --volume=/tmp/sdist-verify/x:/src -w /src"
+            " img bash -c 'cabal build all && cabal test all'"))
+        self.assertTrue(self.run_text_rebuilds_unpacked_tree(
+            "docker run -v /tmp/sdist-verify/x:/src"
+            " --workdir=/src/sub img"
+            " sh -c 'cabal build all && cabal test all'"))
+        self.assertTrue(self.run_text_rebuilds_unpacked_tree(
+            "docker run"
+            " --mount"
+            " type=bind,source=/tmp/sdist-verify/x,target=/src"
+            " -w/src img"
+            " sh -c 'cabal build all && cabal test all'"))
+        self.assertFalse(self.run_text_rebuilds_unpacked_tree(
+            "docker run -v /tmp/sdist-verify/x:/src img"
+            " sh -c 'cabal build all && cabal test all'"))
+        self.assertFalse(self.run_text_rebuilds_unpacked_tree(
+            "docker run -v /tmp/sdist-verify/x:/src -w rel img"
+            " sh -c 'cabal build all && cabal test all'"))
+        self.assertFalse(self.run_text_rebuilds_unpacked_tree(
+            'docker run -v "$PWD:/work"'
+            " -v /tmp/sdist-verify/x:/src -w /work img"
+            " sh -c 'cabal build all && cabal test all'"))
+        self.assertFalse(self.run_text_rebuilds_unpacked_tree(
+            "docker run -v /work:/sdist-verify-x -w"
+            " /sdist-verify-x img"
+            " sh -c 'cabal build all && cabal test all'"))
         self.assertFalse(self.run_text_rebuilds_unpacked_tree(
             "docker run --rm img"
             " sh -c 'cabal build all && cabal test all'"))
