@@ -5787,11 +5787,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         branches that RETURN (terminating branches never return,
         so they contribute nothing): success iff EVERY such path
         yields success, failure iff every one yields failure, else
-        unknown -- an implicit fall-through (missing `else` with a
-        live fall path) contributes the pre-`if` status, which this
-        parser does not track, hence unknown (fail closed toward
-        counting). A statically-taken branch keeps its exact
-        status as before; termination applies on top, unchanged."""
+        unknown -- a live implicit fall-through (an `if`/elif-chain
+        with no `else` taking no branch) contributes SUCCESS
+        (POSIX: with no `else` and no condition true, the exit
+        status is zero -- unconditionally, regardless of the
+        pre-`if` status; probed under bash and sh, including after
+        a failing command and through an elif-chain). The round-19
+        "fall-through contributes unknown" decision is SUPERSEDED:
+        success is exact here, not a guess. A statically-taken
+        branch keeps its exact status as before; termination
+        applies on top, unchanged."""
         _T = TestMatrixRow0
         cursor[0] += 1  # if
         cond_status, cond_dead = _T.shell_parse_list(
@@ -5869,17 +5874,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return taken_local[0], all_dead, False
         # MERGED status: every reachable branch that RETURNS (a
         # terminating branch never returns, so it contributes no
-        # status) plus any implicit fall-through (which contributes
-        # the untracked pre-`if` status, hence unknown). Success iff
-        # EVERY returning path yields success, failure iff every one
-        # yields failure, else unknown; no returning path at all
-        # (every reachable path terminates) yields unknown with the
-        # termination above carrying the verdict.
+        # status) plus any live implicit fall-through (no `else`: an
+        # untaken chain returns zero -- POSIX, unconditional --
+        # hence success). Success iff EVERY returning path yields
+        # success, failure iff every one yields failure, else
+        # unknown; no returning path at all (every reachable path
+        # terminates) yields unknown with the termination above
+        # carrying the verdict.
         merged = [path_status for path_reachable, path_dead,
                   path_status in branch_returns
                   if path_reachable and not path_dead]
         if fallthrough_live and not saw_else:
-            merged.append("unk")
+            merged.append("ok")
         if merged and all(item == "ok" for item in merged):
             return "ok", all_dead, False
         if merged and all(item == "fail" for item in merged):
@@ -6638,6 +6644,52 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return TestMatrixRow0.FUNNEL_ARG in args
 
     @staticmethod
+    def strip_command_prefix(argv):
+        """The argv remaining after stripping leading `command` builtin
+        prefixes, or None when the shape never executes its operand.
+        The executing form `command [-p] [--] cmd [args]` runs cmd
+        (with default-PATH lookup under `-p`; `--` ends option
+        parsing -- both probed executing under bash and sh), and
+        repeated prefixes recurse (`command command cmd` -- probed).
+        The lookup/display options `-v`/`-V` (separate or clustered,
+        with or without `-p`) never execute -- probed describing,
+        not running, their operand. An unknown option errors in real
+        shells (probed: `command: -x: invalid option`, nothing runs),
+        a bare `command` runs nothing, and a `VAR=value` word after
+        `command` is the COMMAND NAME (probed 127), never an
+        assignment -- so only a following `exec` (probed running its
+        operand) is skipped, never assignments. Sibling builtins
+        (`sudo`/`time`/`coproc`/`builtin`, `runuser`) stay unmodeled:
+        a staged invocation smuggled exclusively through one of
+        those shapes is a conservative miss here (documented with
+        the suite-split gate), never a false accept."""
+        while argv and os.path.basename(argv[0]) == "command":
+            rest = argv[1:]
+            i = 0
+            while i < len(rest):
+                word = rest[i]
+                if word == "--":
+                    i += 1
+                    break
+                if re.match(r"^-[pVv]+$", word):
+                    if "v" in word or "V" in word:
+                        return None  # lookup/display: never executes
+                    i += 1
+                    continue
+                break
+            rest = rest[i:]
+            if not rest:
+                return None  # bare `command`: nothing to execute
+            if rest[0].startswith("-") and rest[0] != "-":
+                return None  # unknown option: real shells error
+            argv = rest
+            while len(argv) > 1 and argv[0] == "exec":
+                argv = argv[1:]
+            if not argv:
+                return None
+        return argv
+
+    @staticmethod
     def command_invokes(command, script, arg_ok, depth=0):
         """True when one shell command INVOKES `script` (matched by
         basename) with `arg_ok` holding on the arguments that reach
@@ -6650,8 +6702,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the script operand of a `bash|sh|dash` invocation -- with a
         REAL argument satisfying `arg_ok` (a flag naming a
         redirection file never counts). Leading `VAR=value`
-        environment assignments and a leading `exec` (which replaces
-        the shell with its command -- probed) are skipped.
+        environment assignments, a leading `exec` (which replaces
+        the shell with its command -- probed), and leading `command`
+        builtin prefixes in their EXECUTING form (`command [-p]
+        [--] cmd [args]` -- probed running cmd; the `-v`/`-V`
+        lookup/display forms never count) are skipped.
         Interpreter options are modeled: `-c` takes the next operand as
         the COMMAND STRING (matched recursively -- the string is shell
         code; attached `-cSTRING` and cluster `-euc` forms likewise) and
@@ -6682,7 +6737,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             argv.pop(0)
         while argv and argv[0] == "exec":
             argv.pop(0)
-        if not argv:
+        argv = TestMatrixRow0.strip_command_prefix(argv)
+        if argv is None or not argv:
             return False
         if os.path.basename(argv[0]) not in TestMatrixRow0.FUNNEL_SHELLS:
             return os.path.basename(argv[0]) == script \
@@ -6836,11 +6892,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     @staticmethod
     def command_invokes_storage(command, depth=0):
         """True when one shell command is the non-root storage
-        invocation: `su` (leading env assignments and `exec`
-        skipped, redirections cut) to the frozen `runner` user with
-        a `-c`/`--command` string that runs `cabal test` over the
-        storage suite. `su` options follow the live shape (user may
-        precede options); unknown options fail closed."""
+        invocation: `su` (leading env assignments, `exec`, and
+        executing `command` prefixes skipped, redirections cut) to
+        the frozen `runner` user with a `-c`/`--command` string that
+        runs `cabal test` over the storage suite. `su` options follow
+        the live shape (user may precede options); unknown options
+        fail closed."""
         _T = TestMatrixRow0
         if depth > _T.FUNNEL_MAX_C_NESTING:
             return False
@@ -6853,12 +6910,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             argv.pop(0)
         while argv and argv[0] == "exec":
             argv.pop(0)
-        if not argv or os.path.basename(argv[0]) != "su":
+        argv = _T.strip_command_prefix(argv)
+        if argv is None or not argv \
+                or os.path.basename(argv[0]) != "su":
             return False
         parsed = _T.parse_su_command(argv[1:])
         if parsed is None:
             return False
-        user, script = parsed
+        user, _, script = parsed
         if user != _T.STORAGE_SU_USER:
             return False
         return _T.run_text_invokes(
@@ -6866,12 +6925,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def parse_su_command(args):
-        """`(user, command)` of an `su` argument list (None when no
-        `-c`/`--command` string is present or an option is
+        """`(user, shell, command)` of an `su` argument list (None when
+        no `-c`/`--command` string is present or an option is
         unrecognized -- fail closed). The user is the first operand;
         options (which the live shape places AFTER the user) never
-        count as the user."""
-        user, script = None, None
+        count as the user. The shell is the `-s`/`--shell` value when
+        present, else None (no shell flag -- the target user's
+        default shell runs the string)."""
+        user, shell, script = None, None, None
         i, n = 0, len(args)
         while i < n:
             arg = args[i]
@@ -6891,8 +6952,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             elif arg == "-s" or arg == "--shell":
                 if i + 1 >= n:
                     return None
+                shell = args[i + 1]
                 i += 2
             elif arg.startswith("--shell="):
+                shell = arg[len("--shell="):]
                 i += 1
             elif arg in ("-", "-l", "--login", "-m", "-p",
                          "--preserve-environment"):
@@ -6911,7 +6974,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 i += 1
         if script is None:
             return None
-        return user, script
+        return user, shell, script
 
     @staticmethod
     def cabal_targets_from_args(args):
@@ -6941,7 +7004,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def cabal_test_targets_in_run(run_text, depth=0):
         """`(targets, flags)` of every EXECUTED `cabal test`
         invocation in shell run text, in order -- direct `cabal`
-        commands, `bash|sh|dash -c` command strings (recursed, with
+        commands (executing `command` prefixes honored, so a
+        `command`-wrapped suite counts as the extra invocation it
+        is), `bash|sh|dash -c` command strings (recursed, with
         the noexec/stdin latches honored), and `su -c`/`--command`
         strings (any user -- execution is the question here, not
         privilege). Same invocation-structure rigor as the funnel
@@ -6971,8 +7036,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def command_collect_cabal_targets(command, record, depth=0):
         """Collect the `cabal test` invocations executed by one `su`
         command's `-c`/`--command` string (any target user --
-        execution, not privilege, decides collection here). Always
-        False (collection runs through `record`)."""
+        execution, not privilege, decides collection here; leading
+        executing `command` prefixes skipped). Always False
+        (collection runs through `record`)."""
         _T = TestMatrixRow0
         if depth > _T.FUNNEL_MAX_C_NESTING:
             return False
@@ -6985,13 +7051,99 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             argv.pop(0)
         while argv and argv[0] == "exec":
             argv.pop(0)
-        if not argv or os.path.basename(argv[0]) != "su":
+        argv = _T.strip_command_prefix(argv)
+        if argv is None or not argv \
+                or os.path.basename(argv[0]) != "su":
             return False
         parsed = _T.parse_su_command(argv[1:])
         if parsed is None:
             return False
-        _, script = parsed
+        _, _, script = parsed
         return _T.run_text_invokes(script, "cabal", record, depth + 1)
+
+    # The frozen non-root launch shape (brief Step 4): BOTH storage
+    # invocations run as `runner` under `/bin/bash` with the exact
+    # HOME setup as the first setup command of the `-c` string.
+    STORAGE_SU_SHELL = "/bin/bash"
+    STORAGE_HOME_EXPORT = 'export HOME="$GITHUB_WORKSPACE"'
+
+    @staticmethod
+    def su_script_has_frozen_home_export(script):
+        """True when the `-c` string opens with the EXACT frozen HOME
+        setup (`export HOME="$GITHUB_WORKSPACE"`, leading whitespace
+        allowed) followed by a command boundary -- the setup that
+        must run before the suite. A longer assignment reusing the
+        text as a prefix (`HOME="..."#suffix`, `HOME="..."FOO`) is
+        not the frozen value (no boundary after the text), and a
+        setup buried after other commands is not the opening setup
+        (the pin is positional)."""
+        text = script.lstrip(" \t\n")
+        prefix = TestMatrixRow0.STORAGE_HOME_EXPORT
+        if not text.startswith(prefix):
+            return False
+        rest = text[len(prefix):]
+        return rest == "" or rest[0] in " \t\n;&|()><"
+
+    @staticmethod
+    def su_cabal_targets_in_run(run_text, depth=0):
+        """`(user, shell, home_ok, targets, flags)` of every `cabal
+        test` invocation executed inside an `su` `-c`/`--command`
+        string in shell run text, in order -- the non-root LAUNCH
+        shape, not just the suite: the launch user, the `-s` shell
+        (None when no shell flag is present), whether the string
+        opens with the frozen HOME setup, and the collected targets
+        and flags. Direct `cabal` commands contribute nothing here
+        (this collector pins the `su` launch; the plain collector
+        covers direct invocations). Same pipeline rigor as every
+        other check (heredoc bodies skipped, comments cut,
+        reachability preserved, `command` prefixes honored)."""
+        found = []
+
+        def collect(command, at):
+            TestMatrixRow0.command_collect_su_cabal(
+                command, found, at)
+            return False  # keep scanning: collect every launch
+
+        TestMatrixRow0.run_text_matches(run_text, collect, depth)
+        return found
+
+    @staticmethod
+    def command_collect_su_cabal(command, found, depth=0):
+        """Collect the `cabal test` invocations executed by one `su`
+        command's `-c`/`--command` string together with their launch
+        shape (user, shell, frozen-HOME opening). Always False
+        (collection appends to `found`)."""
+        _T = TestMatrixRow0
+        if depth > _T.FUNNEL_MAX_C_NESTING:
+            return False
+        try:
+            argv = shlex.split(
+                _T.strip_redirections(command), posix=True)
+        except ValueError:
+            return False
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        while argv and argv[0] == "exec":
+            argv.pop(0)
+        argv = _T.strip_command_prefix(argv)
+        if argv is None or not argv \
+                or os.path.basename(argv[0]) != "su":
+            return False
+        parsed = _T.parse_su_command(argv[1:])
+        if parsed is None:
+            return False
+        user, shell, script = parsed
+        home_ok = _T.su_script_has_frozen_home_export(script)
+
+        def record(args):
+            targets = _T.cabal_targets_from_args(args)
+            if targets is not None:
+                found.append(
+                    (user, shell, home_ok) + targets)
+            return False  # keep scanning: collect every invocation
+
+        return _T.run_text_invokes(
+            script, "cabal", record, depth + 1)
 
     def cabal_test_invocations_in_job(self, workflow_text, job, route):
         """`(targets, flags)` of every EXECUTED `cabal test`
@@ -7013,6 +7165,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     condition, route, steps, pos):
                 invocations.extend(
                     self.cabal_test_targets_in_run(run))
+        return invocations
+
+    def su_storage_invocations_in_job(self, workflow_text, job, route):
+        """`(user, shell, home_ok, targets, flags)` of every `cabal
+        test` invocation executed inside an `su` `-c`/`--command`
+        string in `job`'s ENABLED steps on `route`, in step and
+        command order (a disabled job yields nothing) -- the
+        non-root LAUNCH shape behind the storage tuples. Same
+        step-context enabledness as the plain collector."""
+        if not self.step_condition_enabled(
+                self.job_condition(workflow_text, job), route):
+            return []
+        triples = self.job_steps(workflow_text, job)
+        steps = [(step_id, condition)
+                 for _, condition, step_id in triples]
+        invocations = []
+        for pos, (run, condition, _) in enumerate(triples):
+            if run is None:
+                continue
+            if self.step_condition_enabled(
+                    condition, route, steps, pos):
+                invocations.extend(
+                    self.su_cabal_targets_in_run(run))
         return invocations
 
     def funnel_step_in_haskell_job(self, workflow_text, route):
@@ -8042,6 +8217,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             " bash scripts/check-funnel-cwd.sh --in-container")
 
     @staticmethod
+    def funnel_nested_noelse_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel command after a NESTED `if`
+        with NO `else` (`if if [ -n "$TAKE" ]; then exit 0; fi; then
+        exit 0; fi; <funnel>` -- probed under bash AND sh: the set
+        path exits inside, the unset path falls through the inner
+        `if` returning 0 (POSIX: no `else`, no branch taken means
+        zero), so the outer condition holds and the outer `then`
+        exits -- bash never reaches the funnel for EITHER value of
+        TAKE): an unreachable command -- a filled cell over this
+        shape must stay failing."""
+        return TestMatrixRow0.funnel_run_line_texts(
+            'if if [ -n "$TAKE" ]; then exit 0; fi;'
+            " then exit 0; fi;"
+            " bash scripts/check-funnel-cwd.sh --in-container")
+
+    @staticmethod
     def funnel_exit_chain_texts():
         """CI workflow texts (the real two-space job shape) where BOTH
         haskell jobs carry the funnel command after a chain that
@@ -8163,7 +8355,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # funnel command at the tail of a short-circuited `||`
         # chain (`true || false || <funnel>`), a funnel command
         # after a NESTED `if` whose every path exits, a funnel
-        # command after a chain that exits on every live path
+        # command after a NESTED no-`else` `if` whose fall-through
+        # success takes the outer exit, a funnel command after a
+        # chain that exits on every live path
         # (`[ -n "$TAKE" ] && exit 0 || exit 0`), a funnel command
         # on the line after a trailing `||` (continuation newline),
         # and a skip-gated funnel step whose `build` prerequisite
@@ -8171,8 +8365,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # misplaced-flag/empty-heredoc/syntax-only/redirect/
         # disabled/unknown-condition/job-disabled/unreachable/
         # stdin/exit-branch/both-branches-exit/or-chain/nested/
-        # exit-chain/continued/missing-build/skipped-build-plus-real
-        # half-landings) all fail. A heredoc FOLLOWED by a genuine
+        # nested-noelse/exit-chain/continued/missing-build/
+        # skipped-build-plus-real half-landings) all fail. A heredoc FOLLOWED by a genuine
         # invocation (named and empty delimiters), a `-c` command
         # string that genuinely invokes the point, a genuine
         # invocation with a real flag plus a redirection, a step
@@ -8444,6 +8638,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         exit_chain = self.funnel_exit_chain_texts()
         continued = self.funnel_continued_chain_texts()
         for texts in (nested_exit, exit_chain, continued):
+            for workflow in ("ci", "push"):
+                runs = self.haskell_step_runs(texts[workflow])
+                self.assertTrue(
+                    any("check-funnel-cwd.sh" in run
+                        and "--in-container" in run for run in runs),
+                    workflow)
+        # Non-vacuous nested-no-`else` fixture: the invocation tokens
+        # ARE present as separate uncommented words in both haskell
+        # jobs (an unknown-merging fall-through parse would accept
+        # this shape -- the inner fall-through poisons the outer
+        # condition to dynamic) -- only the success-merging
+        # fall-through rule rejects it.
+        nested_noelse = self.funnel_nested_noelse_texts()
+        for texts in (nested_noelse,):
             for workflow in ("ci", "push"):
                 runs = self.haskell_step_runs(texts[workflow])
                 self.assertTrue(
@@ -8743,16 +8951,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # dynamic `if` branch), past an `if` whose every reachable
         # branch terminates, past a short-circuited chain tail
         # (including across a continuation newline), past a NESTED
-        # `if` whose every path exits, past a chain that exits on
-        # every live path, past a merged-status short-circuit,
-        # loop/case/function/`[[` bodies, array words);
+        # `if` whose every path exits, past a NESTED no-`else` `if`
+        # whose fall-through success takes the outer exit, past a
+        # chain that exits on every live path, past a merged-status
+        # short-circuit (including a fall-through-success `||`
+        # skip), loop/case/function/`[[` bodies, array words);
         # may-executed commands yield (unknown `&&`/`||`
         # predecessors, dynamic `if` sides, pipelines, negation,
         # subshells, groups, `$(...)` even inside arrays,
         # post-subshell/pipeline `exit`, pre-`exit`/`else`/after-`if`
         # branch shapes, surviving-`else` tails, `||`-rescued
-        # chains, mixed merged-status `if`s, fall-through `if`s,
-        # joined continuations whose head runs the tail).
+        # chains, mixed merged-status `if`s, fall-through `if`s
+        # (including an `&&` tail after a success-merging
+        # fall-through), joined continuations whose head runs the
+        # tail).
         inv = "bash scripts/check-funnel-cwd.sh --in-container"
         dead = [
             "false && %s" % inv,
@@ -8774,6 +8986,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "[ -f x ] && false || exit; %s" % inv,
             'if if [ -n "$TAKE" ]; then exit 0; else true; fi;'
             " then exit 0; fi; %s" % inv,
+            'if if [ -n "$TAKE" ]; then exit 0; fi;'
+            " then exit 0; fi; %s" % inv,
             '[ -n "$TAKE" ] && exit 0 || exit 0; %s' % inv,
             "cmd && exit || exit; %s" % inv,
             "true ||\n%s" % inv,
@@ -8781,6 +8995,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "if unk; then true; else true; fi || %s" % inv,
             "if unk; then false; else false; fi && %s" % inv,
             "if unk; then exit; else true; fi || %s" % inv,
+            "if unk; then exit; fi || %s" % inv,
             "{ exit; }; %s" % inv,
             "exec true; %s" % inv,
             "if [ -f x ]; then exit; %s; fi" % inv,
@@ -8823,6 +9038,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "if unk; then true; else false; fi && %s" % inv,
             "if unk; then true; fi && %s" % inv,
             "if unk; then exit; else true; fi && %s" % inv,
+            "if unk; then exit; fi && %s" % inv,
             "false ||\n%s" % inv,
             "true &&\n%s" % inv,
             "cmd &&\n%s" % inv,
@@ -8873,6 +9089,36 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "bash +s -c 'scripts/check-funnel-cwd.sh --in-container'"))
         self.assertTrue(self.run_text_invokes_funnel(
             "bash -sc 'scripts/check-funnel-cwd.sh --in-container'"))
+        # Unit pins for the `command` builtin prefix (raw commands):
+        # the executing form (`command [-p] [--] cmd [args]`,
+        # repeated, over a direct script or an interpreter) runs its
+        # operand -- probed; the `-v`/`-V` lookup/display forms, a
+        # bare `command`, and an unknown option never execute --
+        # probed; a `VAR=value` word after `command` is the command
+        # name (probed 127), never an assignment.
+        self.assertTrue(self.run_text_invokes_funnel(
+            "command bash scripts/check-funnel-cwd.sh --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "command -p scripts/check-funnel-cwd.sh --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "command -- bash scripts/check-funnel-cwd.sh"
+            " --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "command command scripts/check-funnel-cwd.sh"
+            " --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "FOO=1 command scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "command -v check-funnel-cwd.sh"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "command -V scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "command -pv check-funnel-cwd.sh"))
+        self.assertFalse(self.run_text_invokes_funnel("command"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "command -x scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "command FOO=1 scripts/check-funnel-cwd.sh --in-container"))
         # The planned layout keeps the local side intact: the
         # docker-helper line persists, carrying no CI flag.
         planned_local = ("# stage-6 run-gates.sh excerpt\n"
@@ -9134,6 +9380,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "nested-exit-plus-real-is-half-landing":
                 (nested_exit["ci"],
                  planned["push"], filled),
+            # The funnel command after a NESTED no-`else` `if` in
+            # BOTH haskell jobs (with the cell filled): the set path
+            # exits inside while the unset path falls through the
+            # inner `if` returning 0, so the outer condition holds
+            # and the outer `then` exits -- bash never reaches the
+            # funnel for EITHER value of TAKE -- never counts as
+            # landing.
+            "nested-noelse-only-both-jobs":
+                (nested_noelse["ci"],
+                 nested_noelse["push"], filled),
+            # Nested-no-`else` in one file, a real invocation in
+            # the other: still a half-landing, not a landing.
+            "nested-noelse-plus-real-is-half-landing":
+                (nested_noelse["ci"],
+                 planned["push"], filled),
             # The funnel command after a chain that exits on every
             # live path in BOTH haskell jobs (with the cell
             # filled): bash never reaches the tail either way --
@@ -9228,7 +9489,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         storage target with its live flags). Comments, mentions,
         and strings contribute no invocation (same
         invocation-structure rigor as the funnel check), so a
-        commented-out suite or an appended extra target fails."""
+        commented-out suite or an appended extra target fails.
+        AND the non-root LAUNCH shape behind each storage tuple:
+        the full `su <user> -s <shell> -c '<command>'` form must
+        carry the frozen user (`runner`), the frozen shell
+        (`/bin/bash`), and the `-c` string opening with the exact
+        frozen HOME setup -- a `su root` storage line keeps the
+        targets leg passing while the launch leg fails. Sibling
+        prefixes (`sudo`/`time`/`coproc`/`builtin`, `runuser`) and
+        `|`-continuation newlines stay unmodeled: each is a
+        conservative miss (an EXTRA `cabal test` smuggled
+        exclusively through one of those shapes still escapes the
+        exact-set comparison; a staged shape landing there extends
+        the collector)."""
         seven = list(self.CI_SUITE_TARGETS)
         storage = [self.STORAGE_SUITE]
         self.assertEqual(
@@ -9243,6 +9516,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             [(seven, ["--flags=+usdt"]),
              (storage, ["--flags=+usdt", "--test-show-details=direct"])],
             "haskell-usdt")
+        runner = self.STORAGE_SU_USER
+        shell = self.STORAGE_SU_SHELL
+        self.assertEqual(
+            self.su_storage_invocations_in_job(
+                ci_yml_text, "haskell", "pr"),
+            [(runner, shell, True, storage,
+              ["--test-show-details=direct"])],
+            "haskell storage launch")
+        self.assertEqual(
+            self.su_storage_invocations_in_job(
+                ci_yml_text, "haskell-usdt", "pr"),
+            [(runner, shell, True, storage,
+              ["--flags=+usdt", "--test-show-details=direct"])],
+            "haskell-usdt storage launch")
 
     def test_ci_suite_split_exact(self):
         # The frozen CI suite split: 7 NAMED Cabal targets + the normal
@@ -9293,6 +9580,41 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertEqual(appended.count(seven_line), 2)
         with self.assertRaises(AssertionError):
             self.check_ci_suite_split_matches_jobs(appended)
+        # Mutation: a `command`-prefixed EXTRA storage invocation
+        # ADDED before the normal seven-target command -- an executed
+        # extra invocation the exact-set comparison must catch (the
+        # collector honors executing `command` prefixes, so the added
+        # line collects as an extra tuple and the gate fails).
+        haskell_seven = ("          " + seven_line +
+                         " 2>&1 | tee haskell-test.log")
+        self.assertEqual(ci_yml.count(haskell_seven), 1)
+        extra_command = ci_yml.replace(
+            haskell_seven,
+            "          command cabal test haskoki-storage-tests\n" +
+            haskell_seven)
+        self.assertIn("command cabal test haskoki-storage-tests",
+                      extra_command)
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(extra_command)
+        # Mutation: `su runner` -> `su root` in the USDT storage leg
+        # -- the collected TARGETS still equal the frozen split (a
+        # targets-only comparison passes, asserted below), but the
+        # launch user no longer matches the frozen `runner`, so the
+        # gate fails on the launch pin.
+        usdt_storage = self.NONROOT_STORAGE_INVOCATIONS[1]
+        self.assertEqual(ci_yml.count(usdt_storage), 1)
+        root_usdt = ci_yml.replace(
+            usdt_storage,
+            usdt_storage.replace("su runner", "su root", 1))
+        self.assertIn("su root", root_usdt)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                root_usdt, "haskell-usdt", "pr"),
+            [(list(self.CI_SUITE_TARGETS), ["--flags=+usdt"]),
+             (["haskoki-storage-tests"],
+              ["--flags=+usdt", "--test-show-details=direct"])])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(root_usdt)
         # Unit pins for the collector (raw run texts): a commented
         # line, an `echo` mention, a quoted string, a `cabal build`
         # line, and an unreachable command contribute nothing; a
@@ -9336,6 +9658,130 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 % seven),
             [(list(self.CI_SUITE_TARGETS), []),
              (["haskoki-storage-tests"], [])])
+        # Unit pins for the `command` builtin prefix (raw run texts):
+        # the executing form (bare, `-p`, `--`, repeated, after an
+        # env assignment, over an interpreter string) collects the
+        # underlying invocation; the `-v`/`-V` lookup/display forms,
+        # a bare `command`, and an unknown option collect nothing.
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command cabal test haskoki-storage-tests"),
+            [(["haskoki-storage-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command -p cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command -- cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command command cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "FOO=1 command cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command bash -c 'cabal test haskoki-tests'"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command su runner -s /bin/bash -c 'cabal test"
+                " haskoki-storage-tests'"),
+            [(["haskoki-storage-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run("command -v cabal"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run("command -V cabal"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run("command -pv cabal"), [])
+        self.assertEqual(self.cabal_test_targets_in_run("command"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command -x cabal test haskoki-tests"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command FOO=1 cabal test haskoki-tests"), [])
+        # Unit pins for the launch collector (raw run texts): the two
+        # frozen invocations pin fully (user, shell, HOME opening,
+        # targets, flags); every launch deviation is recorded, not
+        # dropped (root user, other shell, missing shell flag,
+        # missing/buried/extended HOME setup); direct `cabal`
+        # commands, comments, mentions, and unreachable lines
+        # contribute nothing here.
+        storage = ["haskoki-storage-tests"]
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [("runner", "/bin/bash", True, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                self.NONROOT_STORAGE_INVOCATIONS[1]),
+            [("runner", "/bin/bash", True, storage,
+              ["--flags=+usdt", "--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su root -s /bin/bash -c 'export"
+                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
+                " haskoki-storage-tests'"),
+            [("root", "/bin/bash", True, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -s /bin/sh -c 'export"
+                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
+                " haskoki-storage-tests'"),
+            [("runner", "/bin/sh", True, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner --shell=/bin/bash -c 'export"
+                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
+                " haskoki-storage-tests'"),
+            [("runner", "/bin/bash", True, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -c 'cabal test haskoki-storage-tests'"),
+            [("runner", None, False, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -s /bin/bash -c 'cabal test"
+                " haskoki-storage-tests'"),
+            [("runner", "/bin/bash", False, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -s /bin/bash -c 'true && export"
+                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
+                " haskoki-storage-tests'"),
+            [("runner", "/bin/bash", False, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -s /bin/bash -c 'export"
+                " HOME=\"$GITHUB_WORKSPACE\"#suffix && cabal test"
+                " haskoki-storage-tests'"),
+            [("runner", "/bin/bash", False, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "command su runner -s /bin/bash -c 'export"
+                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
+                " haskoki-storage-tests --test-show-details=direct'"),
+            [("runner", "/bin/bash", True, storage,
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run("cabal test " + seven), [])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "# " + self.NONROOT_STORAGE_INVOCATIONS[0]), [])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "echo '%s'" % self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "false && " + self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [])
         # The local whole-suite invocation is the tree's `cabal test all`.
         run_gates = (REPO / "scripts" / "run-gates.sh").read_text()
         self.assertIn("cabal test all", run_gates)
@@ -9459,7 +9905,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # never count; the live shapes (HLint over tree targets with
         # its redirect and `||` capture; `su` with the user before
         # its options) count, as do the user-after-options form,
-        # `--command`, and the +usdt variant.
+        # `--command`, the +usdt variant, and executing-`command`
+        # prefixes (the `-v` lookup form never counts).
         hlint_inv = ("/tmp/hlint-3.10/hlint -j src core tests"
                      " > /tmp/hlint.log 2>&1 || rc=$?")
         self.assertTrue(self.run_text_invokes_hlint(hlint_inv))
@@ -9500,6 +9947,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "su runner -s /bin/bash -c 'cabal test haskoki-tests'"))
         self.assertFalse(self.run_text_invokes_storage(
             "false && %s" % storage_inv))
+        self.assertTrue(self.run_text_invokes_storage(
+            "command " + storage_inv))
+        self.assertTrue(self.run_text_invokes_storage(
+            "command -p " + storage_inv))
+        self.assertFalse(self.run_text_invokes_storage("command -v su"))
 
     def test_kat_fuzz_rows_ci_owned(self):
         # KAT/fuzz rows: local `none`, CI owned.
