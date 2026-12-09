@@ -109,6 +109,29 @@ export GIT_CONFIG_GLOBAL=/dev/null
 # all see the ORIGINAL tracked objects (the export is inherited by the
 # python samplers, the classifier, and the runner as well).
 export GIT_NO_REPLACE_OBJECTS=1
+# Graft files (.git/info/grafts or an inherited GIT_GRAFT_FILE) fake commit
+# ancestry: a graft replacing the classified rev's parents makes a SIBLING
+# commit read as an ancestor, so receipt selection admits a non-ancestor's
+# receipt in place of the true ancestor's (GIT_NO_REPLACE_OBJECTS does not
+# cover grafts -- verified). The inherited file is cleared here, before
+# the FIRST git operation, and the empty graft view is forced via a
+# NEVER-CREATED controller-owned path as soon as the evidence dir exists
+# (below -- still before the first git operation): the variable overrides
+# BOTH the inherited file and any repo-local .git/info/grafts, and git
+# reads a missing graft file as zero grafts (verified both channels --
+# the same tolerance every graftless repo relies on). An EXISTING file is
+# deliberately NOT the target: git prints a deprecation hint to stderr on
+# EVERY invocation when the graft file opens -- including /dev/null and an
+# empty file (verified) -- polluting runner git output, while the missing
+# path reads as zero grafts silently (verified). AUDIT (every
+# ancestry/history query sees the same graft-free view): receipt
+# selection (`merge-base --is-ancestor` against the source repo -- the
+# only ancestry query in the controller), the marker blob read
+# (object-addressed, inheriting the same environment), the fresh clones
+# (grafts are local-only and never transfer, so the seed and checker
+# clones carry none), and the classifier + runner (children inheriting
+# the export).
+unset GIT_GRAFT_FILE
 # Inherited repository/object-store selection would redirect discovery and
 # the runner's git queries out of the fresh checkout (GIT_WORK_TREE wins
 # over even `git -C`), so it is cleared here, before source discovery;
@@ -126,9 +149,9 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE
 # here, before the FIRST git operation; the runner inherits the scrubbed
 # environment at launch. (System/global config need no scrub: the two
 # exports above already neutralize those levels before the seed clone.
-# GIT_TEMPLATE_DIR is deliberately NOT unset -- the seed clone overrides it
-# with a controller-owned empty template (below), while the checker clone
-# keeps the ambient template with hook suppression.)
+# GIT_TEMPLATE_DIR is deliberately NOT unset -- BOTH the seed clone and the
+# checker clone override it with the controller-owned empty template
+# (below), so no ambient template content reaches either fresh repo.)
 unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG
 for _t0_gitcfg in $(env | cut -d= -f1); do
   case "$_t0_gitcfg" in
@@ -157,6 +180,12 @@ EVIDENCE_DIR=$(cd "$EVIDENCE_DIR" && pwd -P)
 CHECKOUT_DIR="$EVIDENCE_DIR/checkout"
 PRE_FILE="$EVIDENCE_DIR/pre-request.json"
 FINAL_FILE="$EVIDENCE_DIR/run-request.json"
+# Graft-free view (see the hermetic block above): the variable points at
+# a NEVER-CREATED path under the run-unique evidence dir -- exported here
+# because the evidence dir did not exist there, still before the FIRST git
+# operation below. Nothing ever creates this path (pinned by
+# test_graft_file_neutralized), so every git invocation reads zero grafts.
+export GIT_GRAFT_FILE="$EVIDENCE_DIR/no-grafts"
 
 # --- source tree = the repository enclosing CWD ---
 SRC_TOP=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || {
@@ -711,16 +740,41 @@ prepare_checker() {
     return 0
   fi
   _remote=${HASKOKI_CHECKER_REMOTE:-https://github.com/mingulov/pkcs11-check}
-  # Hooks disabled (same mechanism as the seed checkout above): clone
-  # and checkout run the target repo's post-checkout hook (installed from
-  # the template dir), which must not introduce unclassified bytes into
-  # the provisioned checker (verified suppressed on git 2.56.0).
-  git -C "$CHECKOUT_DIR" -c core.hooksPath=/dev/null clone "$_remote" pkcs11-check >&2 || {
+  # The provisioned checker gets the SAME isolation treatment as the seed
+  # checkout above: a template-installed info/attributes (or hook, or
+  # sparse pattern) would otherwise reach the fresh clone -- an attributes
+  # file converting line endings transforms tracked files while HEAD still
+  # reports the pin and `status --porcelain` stays empty (verified: LF
+  # blob checked out as CRLF, status clean), so the runner would execute
+  # skewed bytes with identity_changed=false and no failing check. The
+  # clone runs under the controller-owned EMPTY template (no ambient
+  # template content installs at all), the same five checkout keys are
+  # passed per-command AND persisted into the fresh local config, and the
+  # info/attributes neutralizer lands before the checkout: the runner
+  # receives the PINNED bytes, so run-vs-baseline checker skew stays
+  # impossible by construction.
+  git -C "$CHECKOUT_DIR" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true clone --template="$EVIDENCE_DIR/empty-template" "$_remote" pkcs11-check >&2 || {
     printf 'bank-run: checker clone failed\n' >&2
     return 1
   }
   _dir="$CHECKOUT_DIR/pkcs11-check"
-  git -C "$_dir" -c core.hooksPath=/dev/null checkout "$CHECKER_PRE" >&2 || {
+  git -C "$_dir" config --local core.hooksPath /dev/null \
+    && git -C "$_dir" config --local core.attributesFile /dev/null \
+    && git -C "$_dir" config --local core.autocrlf false \
+    && git -C "$_dir" config --local core.eol lf \
+    && git -C "$_dir" config --local core.symlinks true || {
+    printf 'bank-run: checker config failed\n' >&2
+    return 1
+  }
+  # (mkdir: the owned-empty template installs nothing, so .git/info/ is
+  # absent in the fresh clone -- the neutralizer must not depend on it.)
+  mkdir -p "$_dir/.git/info" \
+    && printf '* -text -filter -eol -ident -working-tree-encoding -crlf\n' \
+    >"$_dir/.git/info/attributes" || {
+    printf 'bank-run: checker attributes failed\n' >&2
+    return 1
+  }
+  git -C "$_dir" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true checkout "$CHECKER_PRE" >&2 || {
     printf 'bank-run: checker checkout failed: %s\n' "$CHECKER_PRE" >&2
     return 1
   }

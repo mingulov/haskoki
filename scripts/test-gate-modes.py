@@ -229,6 +229,21 @@ for raw in sys.stdin.buffer.read().split(b"\\0"):
 } > "$ev/stub-tree.txt" 2>&1
 """
 
+# Checker-bytes probe runner (fixture only): records the sha256 of the
+# provisioned checker's tracked file AS THE RUNNER SEES IT (via the
+# PKCS11_CHECK_DIR export, never via a fixture-known path), for
+# test_checker_clone_defeats_hostile_template.
+STUB_CHECKER_BYTES_PROBE = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: checker-bytes probe (fixture only).
+ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
+ck="${PKCS11_CHECK_DIR:?PKCS11_CHECK_DIR unset}"
+python3 - "$ck" > "$ev/stub-checker-bytes.txt" <<'PYEOF'
+import hashlib, sys
+with open("%s/check.py" % sys.argv[1], "rb") as handle:
+    print("check.py", hashlib.sha256(handle.read()).hexdigest())
+PYEOF
+"""
+
 # Stub docker (fixture only): the shipped controller inspects the FROZEN
 # names (haskoki-dev:ghc-9.10.3 / ubuntu:26.04) with NO override, so
 # fixtures put this stub FIRST on PATH. Served IDs come from the test-only
@@ -2852,7 +2867,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
-                     STUB_BYTES_PROBE, STUB_TREE_PROBE):
+                     STUB_BYTES_PROBE, STUB_TREE_PROBE,
+                     STUB_CHECKER_BYTES_PROBE):
             self.assertIn(STUB_SENTINEL, stub)
         # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
         # data in test_task0_scripts_shape_snapshot, not pinned live --
@@ -3183,21 +3199,140 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "task")
         self.assert_handoff_matches_final(ev)
 
+    def test_graft_file_ignored_receipt_selection_uses_true_ancestor(self):
+        # An inherited GIT_GRAFT_FILE fakes commit ancestry WITHOUT
+        # touching replace refs (GIT_NO_REPLACE_OBJECTS stays exported):
+        # grafting the classified head's parents to [side] makes the
+        # SIBLING commit read as an ancestor of head (through side's own
+        # parent the true parent stays ancestral too), so receipt
+        # selection would admit the SIBLING's receipt (topologically
+        # greatest under the graft) INSTEAD of the true ancestor's. The
+        # controller forces the empty graft view (a NEVER-CREATED
+        # controller-owned path exported before its FIRST git operation,
+        # overriding both the inherited file and any repo-local
+        # .git/info/grafts), so selection sees
+        # the TRUE ancestry. TWO real-controller legs, each under the
+        # hostile inherited graft file: (A) sibling + true ancestor both
+        # admitted -> the TRUE ancestor's receipt is selected (the sibling
+        # is NOT) and the comparing classifier matches it end to end
+        # (verdict + FINAL task, latch clear, handoff == FINAL); (B) ONLY
+        # the sibling admitted -> prev null -> full (non-ancestor ->
+        # full). Each leg first proves the graft REDIRECTS without the
+        # fix (merge-base under the inherited file reports the sibling
+        # ancestral) and goes quiet under the forced view (a
+        # never-created path, mirroring the controller's mechanism --
+        # silently, with no deprecation hint).
+        for with_parent_receipt in (True, False):
+            with self.subTest(with_parent_receipt=with_parent_receipt):
+                fix = self.task_setup()
+                src = fix["src"]
+                head, parent = fix["head"], fix["parent"]
+                self.git(src, "checkout", "-qb", "side", parent,
+                         check=True)
+                self.write_files(src, {"side.txt": "s\n"})
+                side = self.commit_all(src, "side branch")
+                self.git(src, "checkout", "-q", "main", check=True)
+                grafts = self.fresh_path("hostile-grafts")
+                grafts.write_text("%s %s\n" % (head, side))
+                redirected = self.git(
+                    src, "merge-base", "--is-ancestor", side, head,
+                    env=dict(self.env_base,
+                             GIT_GRAFT_FILE=str(grafts)))
+                self.assertEqual(redirected.returncode, 0)
+                forced = self.fresh_path("forced-no-grafts")
+                self.assertFalse(forced.exists())
+                quiet = self.git(
+                    src, "merge-base", "--is-ancestor", side, head,
+                    env=dict(self.env_base,
+                             GIT_GRAFT_FILE=str(forced)))
+                self.assertNotEqual(quiet.returncode, 0)
+                self.assertNotIn("grafts is deprecated", quiet.stderr)
+                store = (fix["outer"] / "ws" / "evidence"
+                         / "bank-receipts")
+                if not with_parent_receipt:
+                    (store / parent).unlink()
+                    shutil.rmtree(next(iter(store.glob("%s-*" % parent))))
+                self.make_store(fix["outer"], {side: {
+                    "mode": "full", "checker": fix["c2"],
+                    "proxy": self.pair_hash(b"shim-v1", b"proxy-v1"),
+                    "image": fix["toolchain"]}})
+                env = dict(fix["env"], GIT_GRAFT_FILE=str(grafts))
+                proc, nonce = self.run_bank(fix["bank"], head, src, env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertNotIn("grafts is deprecated", proc.stderr)
+                ev = self.evidence_dir(fix["outer"], head, nonce)
+                pre = self.read_json(ev / "pre-request.json")
+                final = self.read_json(ev / "run-request.json")
+                if with_parent_receipt:
+                    self.assertEqual(pre["prev_receipt"]["rev"], parent)
+                    self.assertEqual(pre["prev_receipt"]["mode"], "full")
+                    self.assertEqual((ev / "classifier.verdict").read_text(),
+                                     "mode=task\n")
+                    self.assertIs(final["identity_changed"], False)
+                    self.assertEqual(final["mode"], "task")
+                    runner_log = self.parse_stub_log(
+                        ev / "stub-runner-log.txt")
+                    self.assertEqual(runner_log["argv"], " <--task-mode>")
+                    self.assertEqual(
+                        (ev / "stub-executed.txt").read_text().strip(),
+                        "task")
+                    self.assert_handoff_matches_final(ev)
+                else:
+                    self.assertIsNone(pre["prev_receipt"])
+                    self.assertEqual(
+                        (ev / "classifier.verdict").read_text(),
+                        "mode=full reason=no-previous\n")
+                    self.assertIs(final["identity_changed"], False)
+                    self.assertEqual(final["mode"], "full")
+
+    def test_graft_file_neutralized(self):
+        # Audit pin: graft files fake commit ancestry (a graft replacing
+        # the classified rev's parents makes a SIBLING read as an
+        # ancestor, so receipt selection would admit a non-ancestor's
+        # receipt -- and GIT_NO_REPLACE_OBJECTS does not cover grafts).
+        # The shipped controller must: (a) clear the inherited
+        # GIT_GRAFT_FILE in the hermetic block; (b) export the forced
+        # empty view (a NEVER-CREATED controller-owned path, overriding
+        # both an inherited file and any repo-local .git/info/grafts) --
+        # both BEFORE the first git invocation (see
+        # test_graft_file_ignored_receipt_selection_uses_true_ancestor
+        # for the behavioral proof); (c) never create that path (it is
+        # referenced NOWHERE else). An existing file is NOT the target:
+        # git prints a deprecation hint to stderr on EVERY invocation
+        # when the graft file opens -- including /dev/null and an empty
+        # file -- while the missing path reads as zero grafts silently.
+        lines = BANK_RUN.read_text().splitlines()
+        code = [line.split("#", 1)[0] for line in lines]
+        first_git = next(n for n, ln in enumerate(code)
+                         if re.search(r"(^|[^\w-])git ", ln))
+        cleared = [n for n in range(first_git)
+                   if re.search(r"\bunset\b", code[n])
+                   and "GIT_GRAFT_FILE" in code[n]]
+        self.assertEqual(len(cleared), 1, "inherited graft file cleared")
+        forced = [n for n in range(first_git)
+                  if "GIT_GRAFT_FILE=\"$EVIDENCE_DIR/no-grafts\"" in code[n]
+                  and "export" in code[n]]
+        self.assertEqual(len(forced), 1, "graft view forced before first git")
+        self.assertEqual(
+            [n for n, ln in enumerate(code) if "no-grafts" in ln],
+            forced, "forced graft path never created elsewhere")
+        self.assertNotIn("GIT_GRAFT_FILE=/dev/null",
+                         BANK_RUN.read_text())
+
     def test_checkout_hooks_cannot_inject_unclassified_inputs(self):
         # The checkout is materialized from controller-owned metadata (an
         # isolated seed clone), so NO checkout-producing command runs hooks
         # in the SOURCE repository anymore (no worktree add remains); the
-        # fresh checkout repo's own hooks -- including template-installed
-        # ones -- are suppressed via persisted + per-command
-        # core.hooksPath=/dev/null, as are the checker clone + checkout
-        # (which run the target repo's post-checkout hook installed from
-        # the template dir). Neither hook can introduce its file: one run
-        # carries BOTH hooks (source hook writing the ignored input +
-        # template hook writing into the fresh checker clone), and the run
-        # proves the checkout lacks the file while proceeding on classified
-        # bytes only (the comparing stub matches the banked identities end
-        # to end: verdict + FINAL + executed all task, latch clear,
-        # handoff == FINAL).
+        # fresh checkout repo's own hooks are suppressed via persisted +
+        # per-command core.hooksPath=/dev/null, and BOTH fresh clones run
+        # under the controller-owned EMPTY template, so no ambient
+        # template content (hooks included) installs into either. Neither
+        # hook can introduce its file: one run carries BOTH hooks (source
+        # hook writing the ignored input + template hook aimed at the
+        # fresh checker clone), and the run proves the checkout lacks the
+        # file while proceeding on classified bytes only (the comparing
+        # stub matches the banked identities end to end: verdict + FINAL
+        # + executed all task, latch clear, handoff == FINAL).
         fix = self.task_setup()
         src = fix["src"]
         # The injected name belongs to the ignored-input class: the
@@ -3244,12 +3379,18 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         provisioned = checkout / "pkcs11-check"
         self.assertFalse((provisioned / "hook-injected.txt").exists())
         self.assertFalse(witness_tmpl.exists())
-        # ... but the template hook IS installed executable in the fresh
-        # clone (git copied it there): suppression stopped execution, not
-        # installation, so the absence above is not a vacuous setup.
-        installed = provisioned / ".git" / "hooks" / "post-checkout"
-        self.assertTrue(installed.is_file())
-        self.assertTrue(os.access(installed, os.X_OK))
+        # ... and the template hook NEVER INSTALLED into the fresh
+        # checker clone at all (the clone runs under the controller-owned
+        # empty template): the hook file stands executable in the TEMPLATE
+        # dir (the setup is not vacuous -- git would have copied it
+        # without the override), while the clone carries no template
+        # content and the neutralizer instead.
+        self.assertTrue(tmpl_hook.is_file())
+        self.assertTrue(os.access(tmpl_hook, os.X_OK))
+        self.assertFalse((provisioned / ".git" / "hooks"
+                          / "post-checkout").exists())
+        self.assertIn("-filter", (provisioned / ".git" / "info"
+                                 / "attributes").read_text())
         # The run proceeded on classified bytes only.
         self.assertEqual(pre["checker_pin"], fix["c2"])
         self.assertEqual(
@@ -3516,6 +3657,78 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 final = self.read_json(ev / "run-request.json")
                 self.assertIs(final["identity_changed"], False)
                 self.assertEqual(final["mode"], "task")
+
+    def test_checker_clone_defeats_hostile_template(self):
+        # The provisioned checker must hold the PINNED bytes: the checker
+        # clone used to inherit the ambient git template, so a
+        # template-installed info/attributes converting line endings
+        # transformed the checked-out files while HEAD still reported the
+        # pin and `status --porcelain` stayed empty (verified: an LF blob
+        # checked out as CRLF, status clean) -- the runner executed
+        # skewed bytes with identity_changed=false and no failing check.
+        # The controller now provisions the checker under the SAME
+        # isolation as the seed checkout (controller-owned empty template
+        # + the five checkout keys per-command and persisted + the
+        # info/attributes neutralizer before checkout), so the runner
+        # receives the PINNED bytes and run-vs-baseline checker skew stays
+        # impossible by construction. ONE real-controller run under a
+        # hostile GIT_TEMPLATE_DIR (an attributes file forcing CRLF on the
+        # checker's tracked file) proves: the runner-observed bytes equal
+        # the RAW blob bytes (via the PKCS11_CHECK_DIR export, never via a
+        # fixture-known path), the direct provisioned read agrees, HEAD ==
+        # pin with empty status (the all-passing setup -- which alone cannot
+        # prove raw bytes), no template content installed, the neutralizer
+        # in place, and the run classifies end to end (comparing verdict +
+        # FINAL task, latch clear).
+        fix = self.task_setup()
+        raw = subprocess.run(
+            ["git", "-C", str(fix["checker_remote"]), "show",
+             "%s:check.py" % fix["c2"]],
+            env=dict(self.env_base), capture_output=True, check=True).stdout
+        self.assertEqual(raw, b"# c2\n")
+        tmpl = self.fresh_path("hostile-checker-template")
+        (tmpl / "info").mkdir(parents=True)
+        (tmpl / "info" / "attributes").write_text("*.py text eol=crlf\n")
+        probe = self.write_stub(self.fresh_path("stub-checker-bytes.sh"),
+                                STUB_CHECKER_BYTES_PROBE)
+        env = dict(fix["env"], HASKOKI_RUNNER_BIN=str(probe),
+                   GIT_TEMPLATE_DIR=str(tmpl))
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        provisioned = Path(pre["checkout_dir"]) / "pkcs11-check"
+        # The runner received the PINNED bytes (via the export); the
+        # direct provisioned read agrees.
+        seen = dict(line.split() for line in
+                    (ev / "stub-checker-bytes.txt").read_text()
+                    .splitlines())
+        self.assertEqual(seen["check.py"],
+                         hashlib.sha256(raw).hexdigest())
+        self.assertEqual((provisioned / "check.py").read_bytes(), raw)
+        # HEAD == pin with an empty status (the all-passing setup), no
+        # template content installed, the neutralizer + persisted keys in
+        # place instead.
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        attrs = (provisioned / ".git" / "info" / "attributes").read_text()
+        self.assertIn("-filter", attrs)
+        self.assertNotIn("eol=crlf", attrs)
+        self.assertEqual(
+            self.git(provisioned, "config", "--local", "core.eol",
+                     check=True).stdout.strip(), "lf")
+        # ... and the run classified end to end on those bytes.
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
 
     def test_bad_selected_generation_refuses_run(self):
         # Fail closed: the selected base is unreadable (tampered inventory
@@ -3854,20 +4067,23 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(seen, hooked)
 
     def test_checkout_conversion_controls_pinned(self):
-        # Audit pin: the seed checkout holds the RAW classified bytes
-        # because its configuration is CONTROLLED BY THE CONTROLLER at
-        # every layer (see
-        # test_checkout_defeats_caller_filters_and_config for the
-        # behavioral proof). The shipped controller must: (a) pass the
-        # full five-key `-c` set on BOTH the seed clone line (contains
-        # --no-checkout) and the seed checkout line (contains --detach)
-        # before the subcommand; (b) persist the same five keys into the
-        # fresh local config (`-c` does not persist through clone, so
-        # runner-time git operations would otherwise lose the controls);
-        # (c) write the info/attributes neutralizer (highest attribute
-        # precedence, above tracked .gitattributes) BEFORE the seed
-        # checkout runs. The scan fails on any key dropped from the set
-        # or any reordering that checks out before neutralizing.
+        # Audit pin: BOTH fresh clones (the seed checkout AND the
+        # provisioned checker) hold RAW bytes because their configuration
+        # is CONTROLLED BY THE CONTROLLER at every layer (see
+        # test_checkout_defeats_caller_filters_and_config and
+        # test_checker_clone_defeats_hostile_template for the behavioral
+        # proofs). The shipped controller must: (a) pass the full five-key
+        # `-c` set before the subcommand on EVERY clone line (the seed
+        # `--no-checkout` line and the checker `pkcs11-check` line) and
+        # EVERY checkout line (the seed `--detach` line and the checker
+        # pin line); (b) persist the same five keys into EACH fresh local
+        # config (`-c` does not persist through clone, so runner-time git
+        # operations would otherwise lose the controls); (c) write the
+        # info/attributes neutralizer (highest attribute precedence,
+        # above tracked .gitattributes) into EACH repo BEFORE its
+        # checkout runs. The scan fails on any key dropped from any line,
+        # any unlisted clone/checkout line, or any reordering that checks
+        # out before neutralizing.
         keys = (("core.hooksPath", "/dev/null"),
                 ("core.attributesFile", "/dev/null"),
                 ("core.autocrlf", "false"),
@@ -3875,46 +4091,64 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 ("core.symlinks", "true"))
         lines = BANK_RUN.read_text().splitlines()
         code = [line.split("#", 1)[0] for line in lines]
-        seeds = [n for n, ln in enumerate(code)
-                 if re.search(r"(^|[^\w-])git ", ln)
-                 and ((" clone " in ln and "--no-checkout" in ln)
-                      or (" checkout " in ln and "--detach" in ln))]
-        self.assertEqual(len(seeds), 2)
-        for n in seeds:
+        clones = [n for n, ln in enumerate(code)
+                  if re.search(r"(^|[^\w-])git ", ln)
+                  and " clone " in ln]
+        self.assertEqual(len(clones), 2)
+        self.assertTrue(any("--no-checkout" in code[n] for n in clones),
+                        "seed clone line missing")
+        self.assertTrue(any("pkcs11-check" in code[n] for n in clones),
+                        "checker clone line missing")
+        checkouts = [n for n, ln in enumerate(code)
+                     if re.search(r"(^|[^\w-])git ", ln)
+                     and " checkout " in ln]
+        self.assertEqual(len(checkouts), 2)
+        seed_out = [n for n in checkouts if "--detach" in code[n]]
+        checker_out = [n for n in checkouts if "$CHECKER_PRE" in code[n]]
+        self.assertEqual(len(seed_out), 1)
+        self.assertEqual(len(checker_out), 1)
+        for n in clones + checkouts:
             for key, val in keys:
                 self.assertRegex(
                     code[n],
                     r"-c %s=%s .*\b(clone|checkout)\b"
                     % (re.escape(key), re.escape(val)),
-                    "%d: seed line missing -c %s=%s: %s"
+                    "%d: clone/checkout line missing -c %s=%s: %s"
                     % (n + 1, key, val, lines[n]))
         for key, val in keys:
-            self.assertTrue(
-                any(re.search(r"\bgit -C\b.*\bconfig --local %s %s\b"
-                              % (re.escape(key), re.escape(val)), ln)
-                    for ln in code),
-                "missing persisted config --local %s %s" % (key, val))
+            for repo, seen in (
+                    ("seed",
+                     r'git -C "\$CHECKOUT_DIR" config --local %s %s\b'),
+                    ("checker",
+                     r'git -C "\$_dir" config --local %s %s\b')):
+                self.assertTrue(
+                    any(re.search(seen % (re.escape(key), re.escape(val)),
+                                  ln) for ln in code),
+                    "missing persisted %s config --local %s %s"
+                    % (repo, key, val))
         neutral = [n for n, ln in enumerate(lines)
                    if "* -text -filter -eol -ident "
                    "-working-tree-encoding -crlf" in ln]
-        self.assertEqual(len(neutral), 1)
-        target = [n for n, ln in enumerate(code)
-                  if ".git/info/attributes" in ln]
-        self.assertTrue(target)
-        checkout_at = [n for n, ln in enumerate(code)
-                       if " checkout " in ln and "--detach" in ln]
-        self.assertEqual(len(checkout_at), 1)
-        self.assertLess(max(neutral[0], max(target)), checkout_at[0])
+        self.assertEqual(len(neutral), 2)
+        seed_write = [n for n, ln in enumerate(code)
+                      if "$CHECKOUT_DIR/.git/info/attributes" in ln]
+        checker_write = [n for n, ln in enumerate(code)
+                         if "$_dir/.git/info/attributes" in ln]
+        self.assertEqual(len(seed_write), 1)
+        self.assertEqual(len(checker_write), 1)
+        self.assertLess(max(neutral[0], seed_write[0]), seed_out[0])
+        self.assertLess(max(neutral[1], checker_write[0]), checker_out[0])
 
     def test_seed_clone_owns_template_and_scrubs_runtime_config(self):
-        # Audit pin: ambient git state must not reach the fresh checkout
+        # Audit pin: ambient git state must not reach EITHER fresh clone
         # (see test_runner_sees_complete_tree_under_hostile_ambient_-
-        # git_state for the behavioral proof). The shipped controller
-        # must: (a) create a controller-owned EMPTY template dir before
-        # the seed clone and pass it via --template on the seed clone
-        # line (the explicit flag beats BOTH ambient template channels,
-        # GIT_TEMPLATE_DIR and init.templatedir); (b) reference the
-        # template dir NOWHERE else (it stays empty: nothing is ever
+        # git_state and test_checker_clone_defeats_hostile_template for
+        # the behavioral proofs). The shipped controller must: (a) create
+        # a controller-owned EMPTY template dir before the seed clone and
+        # pass it via --template on EVERY clone line (the seed and the
+        # checker clones -- the explicit flag beats BOTH ambient template
+        # channels, GIT_TEMPLATE_DIR and init.templatedir); (b) reference
+        # the template dir NOWHERE else (it stays empty: nothing is ever
         # written into it); (c) clear every inherited runtime-config
         # channel (GIT_CONFIG_COUNT + the indexed KEY/VALUE pairs, the
         # legacy GIT_CONFIG_PARAMETERS, and the GIT_CONFIG file
@@ -3925,21 +4159,21 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         code = [line.split("#", 1)[0] for line in lines]
         first_git = next(n for n, ln in enumerate(code)
                          if re.search(r"(^|[^\w-])git ", ln))
-        seed_clone = [n for n, ln in enumerate(code)
-                      if re.search(r"(^|[^\w-])git ", ln)
-                      and " clone " in ln and "--no-checkout" in ln]
-        self.assertEqual(len(seed_clone), 1)
-        clone_at = seed_clone[0]
-        self.assertIn('--template="$EVIDENCE_DIR/empty-template"',
-                      code[clone_at])
+        clones = [n for n, ln in enumerate(code)
+                  if re.search(r"(^|[^\w-])git ", ln)
+                  and " clone " in ln]
+        self.assertEqual(len(clones), 2)
+        for clone_at in clones:
+            self.assertIn('--template="$EVIDENCE_DIR/empty-template"',
+                          code[clone_at])
         template_mkdir = [
             n for n, ln in enumerate(code)
             if 'mkdir -p "$EVIDENCE_DIR/empty-template"' in ln]
         self.assertEqual(len(template_mkdir), 1)
-        self.assertLess(template_mkdir[0], clone_at)
+        self.assertLess(template_mkdir[0], min(clones))
         self.assertEqual(
             [n for n, ln in enumerate(code) if "empty-template" in ln],
-            sorted([template_mkdir[0], clone_at]))
+            sorted([template_mkdir[0]] + clones))
         scrubbed = [n for n in range(first_git)
                     if re.search(r"\bunset\b", code[n])
                     and "GIT_CONFIG_COUNT" in code[n]
@@ -4329,6 +4563,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                                          cell["cmd"])
 
     FUNNEL_FLAG = "check-funnel-cwd.sh --in-container"
+    # An ACTUAL INVOCATION of the funnel execution point: the script token
+    # followed by the flag token (any inter-token whitespace, including a
+    # backslash-newline continuation joined before matching). A bare
+    # substring would also match comments, longer flags, and other scripts
+    # sharing the suffix.
+    FUNNEL_RUN_RE = re.compile(
+        r"(?<![\w.-])check-funnel-cwd\.sh\s+--in-container(?![\w=-])")
 
     @staticmethod
     def haskell_job_section(workflow_text):
@@ -4356,26 +4597,192 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             body.append(line)
         return "\n".join(body)
 
+    @staticmethod
+    def haskell_step_runs(workflow_text):
+        """`run:` command texts of jobs.haskell.steps (workflow YAML subset).
+
+        stdlib-only (the suite runs on base-image python): an
+        indentation-driven parse of the workflow shape -- `jobs:` at
+        column 0, job names at column 2, `steps:` with `- ` items --
+        collecting each step's `run:` value in its single-line, quoted,
+        and literal (`|`) / folded (`>`) block forms (chomping and indent
+        indicators admitted; block content dedented). YAML `#` comments
+        terminate single-line plain scalars; block-scalar lines are
+        literal content (shell comment handling happens at match time).
+        Anything outside the haskell job's steps (other jobs, `uses:`
+        lines, job-level comments) yields no run text."""
+        section = TestMatrixRow0.haskell_job_section(workflow_text)
+        if not section:
+            return []
+        lines = section.splitlines()
+        start = None
+        for i, line in enumerate(lines):
+            if re.match(r"    steps:\s*(#.*)?$", line):
+                start = i
+                break
+        if start is None:
+            return []
+        items = []
+        cur = None
+        for line in lines[start + 1:]:
+            if line.strip() == "" or re.match(r"\s*#", line):
+                if cur is not None:
+                    cur[2].append(line)
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent <= 4:
+                break
+            dash = re.match(r"^(\s*)-\s+(.*)$", line)
+            if dash and indent >= 6:
+                if cur is not None:
+                    items.append(cur)
+                cur = [indent, dash.group(2), []]
+            elif cur is not None:
+                cur[2].append(line)
+        if cur is not None:
+            items.append(cur)
+        runs = []
+        for dash_indent, first, body in items:
+            key_indent = dash_indent + 2
+            keyed = re.match(r"run:\s*(.*)$", first)
+            if keyed is not None:
+                rest, follow = keyed.group(1), body
+            else:
+                found = None
+                for j, body_line in enumerate(body):
+                    keyed = re.match(r"^ {%d}run:\s*(.*)$" % key_indent,
+                                     body_line)
+                    if keyed is not None:
+                        found = (keyed.group(1), body[j + 1:])
+                        break
+                if found is None:
+                    continue
+                rest, follow = found
+            rest = rest.strip()
+            block = re.match(r"^[|>][+-]?\d?\s*(#.*)?$", rest)
+            if block is not None:
+                content = []
+                for follow_line in follow:
+                    if follow_line.strip() == "":
+                        content.append("")
+                        continue
+                    if re.match(r"\s*#", follow_line):
+                        content.append(follow_line)
+                        continue
+                    findent = (len(follow_line)
+                               - len(follow_line.lstrip(" ")))
+                    if findent <= key_indent:
+                        break
+                    content.append(follow_line)
+                indents = [len(c) - len(c.lstrip(" ")) for c in content
+                           if c.strip() != ""]
+                cut = min(indents) if indents else 0
+                content = [c[cut:] if c.strip() != "" else ""
+                           for c in content]
+                if rest[0] == ">":
+                    paras, para = [], []
+                    for chunk in content:
+                        if chunk == "":
+                            if para:
+                                paras.append(" ".join(para))
+                                para = []
+                            paras.append("")
+                        else:
+                            para.append(chunk)
+                    if para:
+                        paras.append(" ".join(para))
+                    runs.append("\n".join(paras))
+                else:
+                    runs.append("\n".join(content))
+            elif rest == "":
+                continue
+            else:
+                runs.append(TestMatrixRow0.unquote_scalar(
+                    TestMatrixRow0.strip_yaml_comment(rest)))
+        return runs
+
+    @staticmethod
+    def strip_yaml_comment(text):
+        """Cut a YAML ` #` comment: `#` outside quotes preceded by
+        whitespace ends a single-line plain scalar."""
+        in_single = in_double = False
+        prev = " "
+        for i, char in enumerate(text):
+            if char == "'" and not in_double:
+                in_single = not in_single
+            elif char == '"' and not in_single:
+                in_double = not in_double
+            elif char == "#" and not in_single and not in_double \
+                    and prev in " \t":
+                return text[:i]
+            prev = char
+        return text
+
+    @staticmethod
+    def unquote_scalar(text):
+        """Strip one layer of single/double YAML quotes (escape-aware)."""
+        text = text.strip()
+        if len(text) >= 2 and text[0] == text[-1] == '"':
+            return text[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        if len(text) >= 2 and text[0] == text[-1] == "'":
+            return text[1:-1].replace("''", "'")
+        return text
+
+    @staticmethod
+    def strip_shell_comments(text):
+        """Cut shell `#` comments line-wise (quote-aware): `#` outside
+        single/double quotes and preceded by start-of-line or whitespace
+        ends the line; quoted hashes survive."""
+        out = []
+        for line in text.splitlines():
+            in_single = in_double = escaped = False
+            prev = " "
+            cut = None
+            for i, char in enumerate(line):
+                if escaped:
+                    escaped = False
+                elif char == "\\" and not in_single:
+                    escaped = True
+                elif char == "'" and not in_double:
+                    in_single = not in_single
+                elif char == '"' and not in_single:
+                    in_double = not in_double
+                elif char == "#" and not in_single and not in_double \
+                        and prev in " \t":
+                    cut = i
+                    break
+                prev = char
+            out.append(line if cut is None else line[:cut])
+        return "\n".join(out)
+
     def funnel_step_in_haskell_job(self, workflow_text):
-        """True when the funnel execution-point flag appears inside the
-        workflow's `haskell` job section (plan stage 6 lands the step as
-        a haskell-job step: "the `check-funnel-cwd.sh --in-container`
-        haskell-job step ADDED", mirrored in BOTH files). Any step shape
-        carrying the flag counts; a flag anywhere outside the haskell
-        job does not."""
-        return self.FUNNEL_FLAG in self.haskell_job_section(workflow_text)
+        """True when a haskell-job step ACTUALLY INVOKES the funnel
+        execution point: some jobs.haskell.steps[*].run command carries
+        the script-plus-flag invocation in UNCOMMENTED shell text (plan
+        stage 6 lands the step as a haskell-job step: "the
+        `check-funnel-cwd.sh --in-container` haskell-job step ADDED",
+        mirrored in BOTH files). A flag appearing only in comments -- a
+        `#`-comment line, a commented-out run line, a trailing comment --
+        does not count; neither does any step outside the haskell job."""
+        for run in self.haskell_step_runs(workflow_text):
+            code = re.sub(r"\\\n", "", run)
+            if self.FUNNEL_RUN_RE.search(self.strip_shell_comments(code)):
+                return True
+        return False
 
     def check_funnel_wiring_matches_matrix(self, ci_yml_text,
                                            push_fast_text, ci_push_cell):
         """Durable funnel gate over the TWO CI workflow texts (push-fast
         text None when the file does not exist yet) + the ci-funnel
-        ci_push cell: the execution-point step lands as a haskell-job
-        step in BOTH CI files together (the plan stages one haskell-job
-        step in both files -- a half-landing is a wiring defect), and
-        it is present exactly when the owning stage filled its ci_push
-        cell (each stage fills its OWNED cells with the exact executed
-        commands, so stage 6's fill and its steps land in the same
-        commit; the later owner-7 pr/main fills keep this passing
+        ci_push cell: the execution-point step lands as an ACTUAL
+        haskell-job invocation (a jobs.haskell.steps[*].run command
+        carrying the script-plus-flag call in uncommented shell text --
+        comments never count) in BOTH CI files together (the plan stages
+        one haskell-job step in both files -- a half-landing is a wiring
+        defect), and it is present exactly when the owning stage filled
+        its ci_push cell (each stage fills its OWNED cells with the exact
+        executed commands, so stage 6's fill and its steps land in the
+        same commit; the later owner-7 pr/main fills keep this passing
         since the point stays landed). The local side is NOT a flag
         file (the local funnel stays the docker-helper invocation --
         pinned by the live test, not here). push-fast.yml may be
@@ -4749,18 +5156,64 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                                "    steps:\n" + other_steps)
         return texts
 
+    @staticmethod
+    def funnel_comment_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs mention the funnel flag ONLY IN COMMENTS: a
+        `#`-comment step line, a trailing comment on a real run line, and
+        a commented-out block run line. The flag substring is present in
+        both sections, but no jobs.haskell.steps[*].run command invokes
+        it -- a filled cell over this shape must stay failing."""
+        haskell = ("      # TODO: add check-funnel-cwd.sh --in-container\n"
+                   "      - run: cabal test all"
+                   " # check-funnel-cwd.sh --in-container\n"
+                   "      - name: Funnel\n"
+                   "        run: |\n"
+                   "          # bash scripts/check-funnel-cwd.sh"
+                   " --in-container\n"
+                   "          echo funnel-pending\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
+    @staticmethod
+    def funnel_block_texts():
+        """CI workflow texts where BOTH haskell jobs invoke the funnel
+        point via a multi-line `run: |` block (the real ci.yml's dominant
+        step shape): the planned layout in block form."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - name: Funnel working directory\n"
+                   "        run: |\n"
+                   "          set -euo pipefail\n"
+                   "          bash scripts/check-funnel-cwd.sh"
+                   " --in-container\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
     def test_funnel_gate_accepts_stage6_fill(self):
         # Durability proof (fixture): the SAME wiring predicate runs on
         # the stage-0 shape (no step in either CI file -- push-fast
         # absent -- cell pending: passes) and on the PLANNED stage-6
         # shape (the haskell-job step in BOTH CI files, cell filled
-        # under owner 6, local docker-helper line intact: passes). The
-        # negative legs prove each direction is load-bearing: a flag
-        # missing where the matrix says filled, a half-landing either
-        # way, a step outside the haskell job, a filled cell with the
-        # file absent, and a landed step with the cell still pending
-        # all fail. The extractor is grounded on the REAL ci.yml (the
-        # `haskell` section spans its steps, not the next job).
+        # under owner 6, local docker-helper line intact: passes), in
+        # BOTH single-line and `run: |` block step forms. The negative
+        # legs prove each direction is load-bearing: a flag missing where
+        # the matrix says filled, a half-landing either way, a step
+        # outside the haskell job, a filled cell with the file absent, a
+        # landed step with the cell still pending, and -- sharpest -- a
+        # flag present in BOTH haskell jobs ONLY IN COMMENTS (with the
+        # cell filled) all fail. The extractor is grounded on the REAL
+        # ci.yml (the `haskell` section spans its steps, not the next
+        # job; the run parser finds its real steps).
         pending = {"cmd": None, "owner": 6, "status": "staged-pending"}
         scan = self.FROZEN_TASK0_FUNNEL_SCAN
         self.check_funnel_wiring_matches_matrix(
@@ -4773,6 +5226,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                   "owner": 6}
         self.check_funnel_wiring_matches_matrix(
             planned["ci"], planned["push"], filled)
+        block = self.funnel_block_texts()
+        self.check_funnel_wiring_matches_matrix(
+            block["ci"], block["push"], filled)
+        # Non-vacuous comment fixture: the flag substring IS present in
+        # both haskell sections (a section-substring check would accept
+        # this shape) -- only the run-command parse rejects it.
+        commented = self.funnel_comment_texts()
+        for workflow in ("ci", "push"):
+            self.assertIn(self.FUNNEL_FLAG,
+                          self.haskell_job_section(commented[workflow]))
         # The planned layout keeps the local side intact: the
         # docker-helper line persists, carrying no CI flag.
         planned_local = ("# stage-6 run-gates.sh excerpt\n"
@@ -4803,6 +5266,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # A landed step with the cell still pending.
             "landed-but-cell-pending": (planned["ci"], planned["push"],
                                        pending),
+            # The flag present in BOTH haskell jobs ONLY IN COMMENTS
+            # (with the cell filled): comments never count as landing.
+            "comment-only-both-jobs":
+                (self.funnel_comment_texts()["ci"],
+                 self.funnel_comment_texts()["push"], filled),
+            # Comment-only in one file, a real invocation in the other:
+            # still a half-landing, not a landing.
+            "comment-plus-real-is-half-landing":
+                (self.funnel_comment_texts()["ci"],
+                 planned["push"], filled),
         }
         for name, (ci_text, push_text, cell) in bad.items():
             with self.subTest(shape=name):
@@ -4814,11 +5287,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # stops before the next job. Flag-neutral by design: stage 6
         # legitimately lands the flag inside this very section, so the
         # grounding pins only the SPAN, never the flag state.
-        section = self.haskell_job_section(
-            (REPO / ".github" / "workflows" / "ci.yml").read_text())
+        ci_text = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        section = self.haskell_job_section(ci_text)
         self.assertIn("steps:", section)
         self.assertIn("USDT flag-on matrix leg", section)
         self.assertNotIn("haskell-usdt:", section)
+        # Run-command grounding on the real ci.yml: the parser finds the
+        # haskell job's real steps (flag-neutral by design: stage 6
+        # legitimately lands the invocation inside these very steps, so
+        # the grounding pins the PARSE, never the flag state).
+        runs = self.haskell_step_runs(ci_text)
+        self.assertTrue(runs)
+        self.assertTrue(any("apt-get" in run for run in runs))
 
     def test_ci_suite_split_exact(self):
         # The frozen CI suite split: 7 NAMED Cabal targets + the normal
