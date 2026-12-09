@@ -188,7 +188,11 @@ fi
 # FIFO swapped under the baseline path resolves to null instead of hanging
 # the controller on a blocking read with no writer. Bytes are parsed FROM
 # THE VALIDATED DESCRIPTOR (never re-opened by name);
-# non-regular/unreadable baselines resolve to null.
+# non-regular/unreadable baselines resolve to null. Every I/O step inside
+# the sampler (listdir/fstat/read/close) fails closed to null as well: an
+# OSError (EIO) from any of them resolves UNRESOLVED so PRE-null handling
+# or the launch latch forces full -- the controller NEVER aborts on
+# baseline I/O errors.
 resolve_checker_pin() {
   python3 - "$CHECKOUT_DIR" <<'PYEOF'
 import errno, fnmatch, json, os, re, stat, sys
@@ -212,6 +216,11 @@ def open_dir(name, dfd):
         if exc.errno == errno.ELOOP or islink_at(dfd, name):
             unresolved("symlink in baseline path")
         unresolved("0 baselines")
+def close_quiet(fd):
+    try:
+        os.close(fd)
+    except OSError:
+        pass
 def read_regular_at(dfd, name):
     flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -221,17 +230,27 @@ def read_regular_at(dfd, name):
             unresolved("symlink in baseline path")
         unresolved("unreadable baseline")
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        # Every descriptor I/O step fails closed to null: an EIO (or any
+        # OSError) from fstat/read must resolve UNRESOLVED, never escape
+        # as a traceback that kills the controller (set -e) before FINAL.
+        try:
+            st = os.fstat(fd)
+        except OSError:
+            unresolved("unreadable baseline")
+        if not stat.S_ISREG(st.st_mode):
             unresolved("unreadable baseline")
         chunks = []
         while True:
-            chunk = os.read(fd, 65536)
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                unresolved("unreadable baseline")
             if not chunk:
                 break
             chunks.append(chunk)
         return b"".join(chunks)
     finally:
-        os.close(fd)
+        close_quiet(fd)
 try:
     top = os.open(checkout, DIRFLAGS)
 except OSError:
@@ -241,17 +260,21 @@ try:
     try:
         pk = open_dir("pkcs11-check", spec)
         try:
+            try:
+                listed = os.listdir(pk)
+            except OSError:
+                unresolved("unreadable baseline")
             names = sorted(fnmatch.filter(
-                os.listdir(pk), "baseline-fast-*-openssl-memory.json"))
+                listed, "baseline-fast-*-openssl-memory.json"))
             if len(names) != 1:
                 unresolved("%d baselines" % len(names))
             data = read_regular_at(pk, names[0])
         finally:
-            os.close(pk)
+            close_quiet(pk)
     finally:
-        os.close(spec)
+        close_quiet(spec)
 finally:
-    os.close(top)
+    close_quiet(top)
 try:
     pin = json.loads(data.decode("utf-8")).get("checker_pin")
 except (ValueError, AttributeError):

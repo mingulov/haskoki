@@ -251,6 +251,81 @@ STUB_MIDRUN_HEADER = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: mid-run input-mutation hook (fixture only).
 """
 
+# Baseline-lookup fault hook (fixture only): a sitecustomize module the
+# fixture installs on PYTHONPATH for ONE bank-run invocation (see
+# install_baseline_fault). Python imports sitecustomize at startup, so this
+# wraps os.listdir inside the controller's sampler processes. Configured by
+# HASKOKI_TEST_BASELINE_FAULT (consumed ONLY here, never by bank-run.sh):
+#   swap:<parent-rel>:<evil-dir>:<flagfile>:<witness>
+#     On the baseline lookup's listdir -- AFTER the held directory
+#     descriptors are acquired, BEFORE the basename is read -- call through
+#     to the real listdir (original names), then atomically replace
+#     <checkout>/<parent-rel> with <evil-dir> (the original moves aside to
+#     <parent-rel>.orig), disarm via <flagfile>, and record <witness>.
+#     Fire-once (only while <flagfile> exists). Deterministic: no threads,
+#     no timing -- the swap lands inside the lookup on every run.
+#   fail-listdir | fail-fstat | fail-read
+#     Raise OSError(EIO) from that baseline-lookup step in every sampler
+#     process (fstat/read fault on the next post-listdir call, then the
+#     wrapper restores itself so nothing else in-process can trip).
+# Every other listdir (store reads, imports, other snippets) calls through
+# untouched; without the config var this module is a pure pass-through.
+STUB_BASELINE_SITECUSTOMIZE = """# HASKOKI-TASK0-FIXTURE-STUB: baseline-lookup fault hook.
+import errno
+import os
+import sys
+_SUFFIX = os.sep + os.path.join("spec", "pkcs11-check")
+_real_listdir = os.listdir
+_real_fstat = os.fstat
+_real_read = os.read
+_MODE = os.environ.get("HASKOKI_TEST_BASELINE_FAULT", "").split(":")
+if _MODE == [""]:
+    _MODE = []
+def _sampler_checkout(target):
+    # The checker sampler runs as `python3 - <checkout>` (exactly 2 argv);
+    # no other controller snippet lists a directory fd or the baseline dir.
+    if len(sys.argv) != 2:
+        return None
+    if isinstance(target, int):
+        cand = sys.argv[1]
+        if isinstance(cand, str) and os.path.isdir(cand):
+            return cand
+        return None
+    if isinstance(target, str) and target.endswith(_SUFFIX):
+        checkout = os.path.dirname(os.path.dirname(target))
+        if os.path.isdir(checkout):
+            return checkout
+    return None
+def _boom_fstat(*args, **kwargs):
+    os.fstat = _real_fstat
+    raise OSError(errno.EIO, "injected baseline fstat EIO (fixture)")
+def _boom_read(*args, **kwargs):
+    os.read = _real_read
+    raise OSError(errno.EIO, "injected baseline read EIO (fixture)")
+def _hooked_listdir(path="."):
+    checkout = _sampler_checkout(path)
+    if checkout is None or not _MODE:
+        return _real_listdir(path)
+    if _MODE[0] == "fail-listdir":
+        raise OSError(errno.EIO, "injected baseline listdir EIO (fixture)")
+    names = _real_listdir(path)
+    if _MODE[0] == "fail-fstat":
+        os.fstat = _boom_fstat
+    elif _MODE[0] == "fail-read":
+        os.read = _boom_read
+    elif _MODE[0] == "swap":
+        _, parent_rel, evil, flag, witness = _MODE
+        if os.path.exists(flag):
+            parent = os.path.join(checkout, parent_rel)
+            os.rename(parent, parent + ".orig")
+            os.rename(evil, parent)
+            os.unlink(flag)
+            with open(witness, "w") as handle:
+                handle.write("swapped %s\\n" % parent_rel)
+    return names
+os.listdir = _hooked_listdir
+"""
+
 # Fixed image identities served by the direct-run fixture doubles (valid
 # sha256:<64hex> shape, distinct so the toolchain and demo legs are
 # distinguishable in the manifest).
@@ -526,6 +601,22 @@ class FixtureMixin:
         if not content.endswith("\n"):
             content += "\n"
         return self.write_stub(self.fresh_path(name), content)
+
+    def install_baseline_fault(self, spec):
+        """Arm the baseline-lookup fault hook for one bank-run invocation.
+
+        Writes the fixture-only sitecustomize module to a hook dir and
+        returns env additions (a PYTHONPATH prefix + the
+        HASKOKI_TEST_BASELINE_FAULT spec, consumed ONLY by the hook): the
+        hook fires deterministically inside the sampler's lookup (see the
+        stub header for the swap/fail modes)."""
+        hookdir = self.fresh_path("baseline-hook")
+        hookdir.mkdir()
+        self.write_stub(hookdir / "sitecustomize.py",
+                        STUB_BASELINE_SITECUSTOMIZE)
+        parent = self.env_base.get("PYTHONPATH", "")
+        path = str(hookdir) + (os.pathsep + parent if parent else "")
+        return {"PYTHONPATH": path, "HASKOKI_TEST_BASELINE_FAULT": spec}
 
     def restoring_classifier(self, restore_body):
         """Always-task classifier that FIRST restores a drifted input.
@@ -1768,6 +1859,104 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(pre["checker_pin"], fix["c2"])
         self.assertTrue((Path(pre["checkout_dir"]) / "spec").is_symlink())
 
+    def test_parent_replaced_during_lookup_keeps_original_pin(self):
+        # A parent of the baseline replaced DURING the lookup (not before
+        # it): the fault hook swaps <checkout>/spec (leg 1) or
+        # <checkout>/spec/pkcs11-check (leg 2) for a REAL directory
+        # carrying the SAME baseline filename with a DIFFERENT pin,
+        # deterministically inside the sampler's listdir -- after the held
+        # directory descriptors are acquired, before the basename is read.
+        # The descriptor-anchored sampler reads through its held fds (the
+        # ORIGINAL pin): never the swapped-in content, never a crash. The
+        # later samples see the swapped tree, so the latch sets and full
+        # dispatches with the task verdict preserved.
+        # Sharpness: the path-based sampler follows the swap and resolves
+        # the SWAPPED pin (this test fails against it -- proven by running
+        # it with the sampler file at the pre-descriptor revision).
+        for parent_rel in ("spec",
+                           os.path.join("spec", "pkcs11-check")):
+            with self.subTest(parent=parent_rel):
+                fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+                evil_name = ("baseline-fast-%s-openssl-memory.json"
+                             % fix["c2"])
+                evil = self.fresh_path("evil-parent")
+                target = evil / Path("spec/pkcs11-check").relative_to(
+                    parent_rel) / evil_name
+                target.parent.mkdir(parents=True)
+                target.write_text(json.dumps(
+                    {"schema_version": 1, "checker_pin": fix["c1"]}))
+                flag = self.fresh_path("swap-armed")
+                flag.write_text("armed\n")
+                witness = self.fresh_path("swap-witness")
+                env = dict(fix["env"], **self.install_baseline_fault(
+                    "swap:%s:%s:%s:%s" % (parent_rel, evil, flag,
+                                          witness)))
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                # The swap REALLY fired, inside PRE's lookup ...
+                self.assertEqual(witness.read_text(),
+                                 "swapped %s\n" % parent_rel)
+                self.assertFalse(flag.exists())
+                ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+                pre = self.read_json(ev / "pre-request.json")
+                # ... and PRE still carries the ORIGINAL pin: the held fds
+                # pinned the original tree (never the swapped-in bytes).
+                self.assertEqual(pre["checker_pin"], fix["c2"])
+                checkout = Path(pre["checkout_dir"])
+                # The swapped tree persisted (the later samples saw it):
+                # the live parent carries the swapped pin ...
+                live = json.loads((checkout / "spec" / "pkcs11-check"
+                                   / evil_name).read_text())
+                self.assertEqual(live["checker_pin"], fix["c1"])
+                # ... while the original sits aside with the original pin.
+                parts = Path(parent_rel)
+                orig = (checkout / parts.parent
+                        / (parts.name + ".orig"))
+                rest = Path("spec/pkcs11-check").relative_to(parent_rel)
+                kept = json.loads((orig / rest / evil_name).read_text())
+                self.assertEqual(kept["checker_pin"], fix["c2"])
+                self.assertIn("mode=task", (ev / "stub-classifier-log.txt")
+                              .read_text())
+                final = self.read_json(ev / "run-request.json")
+                self.assertIs(final["identity_changed"], True)
+                self.assertEqual(final["mode"], "full")
+                runner_log = self.parse_stub_log(
+                    ev / "stub-runner-log.txt")
+                self.assertEqual(runner_log["argv"], "")
+                self.assertEqual(
+                    (ev / "stub-executed.txt").read_text().strip(), "full")
+                self.assert_handoff_matches_final(ev)
+                # Provisioning ran at the PRE (original) pin.
+                self.assertEqual(
+                    self.git(checkout / "pkcs11-check", "rev-parse",
+                             "HEAD", check=True).stdout.strip(), fix["c2"])
+
+    def test_baseline_io_errors_resolve_unresolved_full(self):
+        # An OSError (EIO) from ANY baseline-lookup I/O step -- listdir,
+        # fstat, or read -- resolves UNRESOLVED (fail closed): PRE carries
+        # null, the null gate dispatches FULL with the task verdict
+        # preserved, the runner executes full, exit 0. The error NEVER
+        # escapes as a traceback that kills the controller before FINAL.
+        # (UNRESOLVED identity on either side forces full; never task mode
+        # on unknown inputs.)
+        for op in ("fail-listdir", "fail-fstat", "fail-read"):
+            with self.subTest(op=op):
+                fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+                env = dict(fix["env"],
+                           **self.install_baseline_fault(op))
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("unreadable baseline", proc.stderr)
+                ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+                pre = self.read_json(ev / "pre-request.json")
+                self.assertIsNone(pre["checker_pin"])
+                self.assert_task_verdict_forced_full(ev)
+                self.assert_handoff_matches_final(ev)
+
     def test_malformed_receipt_identity_bytes_force_full(self):
         # mode: full intact + an invalid UTF-8 byte in checker-pin:: the
         # controller parses MODE independently of the identity bytes (prev
@@ -2564,7 +2753,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
-                     STUB_DEMO_IMAGE):
+                     STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE):
             self.assertIn(STUB_SENTINEL, stub)
         self.assertFalse((SCRIPTS / "decide-mode.sh").exists())
         for path in sorted(SCRIPTS.iterdir()):
