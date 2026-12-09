@@ -5447,8 +5447,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (quote-aware may-analysis).
 
         Control-flow boundaries are preserved: a command behind
-        `false &&`, past `true ||`, inside an `if false` branch, or
-        after an unconditional `exit`/`exec` in the same scope is
+        `false &&`, past `true ||`, inside an `if false` branch,
+        past a short-circuited `&&`/`||` chain tail, after an `if`
+        whose every reachable branch terminates, or after an
+        unconditional `exit`/`exec` in the same scope is
         UNREACHABLE and never yields (all probed non-executing);
         `;`/newline/`&` sequences,
         unknown `&&`/`||` predecessors, dynamic `if` branches (either
@@ -5529,35 +5531,67 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def shell_parse_and_or(tokens, cursor, reachable, guaranteed, out):
-        """Parse `pipeline (&& pipeline | || pipeline)*`. Later
-        elements run only past a matching predecessor outcome
-        (`false && X` / `true || X` never run X -- probed); an
-        unknown predecessor may go either way (may-analysis). An
-        `exit` element that runs IF the chain runs ends the chain
-        (`dead` is local -- IF the chain runs, it terminates).
-        Returns `(status, dead)` with short-circuit-exact static
-        status."""
+        """Parse `pipeline (&& pipeline | || pipeline)*`
+        left-associatively over the ACCUMULATED chain outcome. Each
+        later element runs only past a matching accumulated outcome
+        (`false && X` / `true || X` never run X -- probed;
+        `true || false || X` never runs X while `false && true || X`
+        runs X -- both probed); an unknown accumulated outcome may
+        go either way (may-analysis -- both sides stay reachable,
+        fail closed toward counting). A short-circuited pipeline's
+        OWN status never gates reachability (it never ran, so its
+        outcome is not the chain's outcome). An `exit` element that
+        runs IF the chain runs ends the chain (`dead` is local --
+        IF the chain runs, it terminates). Returns `(status, dead)`
+        with short-circuit-exact static status; `status` in
+        (`ok`/`fail`) always means provable IF the chain runs
+        (both-paths-agree shapes like `cmd && false` accumulate to
+        provable `fail`)."""
         parse = TestMatrixRow0.shell_parse_pipeline
         may = TestMatrixRow0.shell_may_follow
         must = TestMatrixRow0.shell_must_follow
         prev_status, prev_dead = parse(
             tokens, cursor, reachable, guaranteed, out)
-        prev_local_guaranteed = True
+        acc_local_guaranteed = True
         status, dead = prev_status, prev_dead
         while cursor[0] < len(tokens):
             head = tokens[cursor[0]]
             if head[0] != "o" or head[1] not in ("&&", "||"):
                 break
             cursor[0] += 1
-            element_reachable = reachable and not dead and may(
-                prev_status, head[1])
-            element_local_guaranteed = (not dead) and must(
-                prev_status, prev_local_guaranteed, head[1])
+            # Reachability AND termination gate on the ACCUMULATED
+            # outcome so far (the left-associative chain value),
+            # never on the preceding pipeline's own status -- a
+            # short-circuited pipeline never ran, so its outcome is
+            # not the chain's outcome.
+            may_run = may(status, head[1])
+            must_run = must(status, acc_local_guaranteed, head[1])
+            element_reachable = reachable and not dead and may_run
+            element_local_guaranteed = (not dead) and must_run
             element_guaranteed = guaranteed and element_local_guaranteed
             prev_status, prev_dead = parse(
                 tokens, cursor, element_reachable, element_guaranteed,
                 out)
-            prev_local_guaranteed = element_local_guaranteed
+            if not may_run:
+                # Skipped: the accumulated outcome (and its
+                # provability) passes through unchanged.
+                pass
+            elif must_run:
+                # Provably runs: the chain value IS the element's
+                # value, provable exactly when the element's static
+                # summary is exact.
+                acc_local_guaranteed = prev_status in ("ok", "fail")
+            elif head[1] == "&&":
+                # May run: both paths agree on `fail` exactly when
+                # the element provably fails (the skip path fails
+                # by short-circuit construction, the run path by
+                # the element) -- provable `fail`; anything else
+                # stays unknown.
+                acc_local_guaranteed = (prev_status == "fail")
+            else:
+                # Mirrored: both paths agree on `ok` exactly when
+                # the element provably succeeds.
+                acc_local_guaranteed = (prev_status == "ok")
             if head[1] == "&&":
                 if status == "fail":
                     status = "fail"
@@ -5581,8 +5615,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def shell_may_follow(status, operator):
-        """True when the next `&&`/`||` element may run after a
-        predecessor of static `status`."""
+        """True when the next `&&`/`||` element may run past an
+        ACCUMULATED chain outcome of static `status`."""
         if operator == "&&":
             return status != "fail"
         return status != "ok"
@@ -5590,7 +5624,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     @staticmethod
     def shell_must_follow(status, guaranteed, operator):
         """True when the next `&&`/`||` element provably runs: the
-        predecessor provably runs with the matching static outcome."""
+        ACCUMULATED chain outcome so far is provably (`guaranteed`)
+        the matching static outcome."""
         if not guaranteed:
             return False
         if operator == "&&":
@@ -5606,10 +5641,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         either way (may-analysis -- both sides yield). Returns
         `(status, dead, False)` where `dead` is local (IF the `if`
         runs, it terminates): the condition's local termination, or
-        the taken branch's local termination when a branch provably
-        runs IF the `if` runs (static conditions). Dynamic shapes
-        stay live -- both-branches-exit is a conservative miss
-        (never a false dead)."""
+        the MERGED branch termination -- the tail goes dead exactly
+        when EVERY reachable path terminates (then/elif-chain/else
+        over the reachability below, which already excludes
+        statically-untaken sides; a missing `else` leaves the fall
+        a surviving path). Dynamic both-branches-exit reports dead
+        (probed both outcomes); any surviving path keeps the tail
+        live."""
         _T = TestMatrixRow0
         cursor[0] += 1  # if
         cond_status, cond_dead = _T.shell_parse_list(
@@ -5619,9 +5657,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         alive = reachable and not cond_dead
         must = guaranteed and not cond_dead
         must_local = not cond_dead
+        then_reachable = alive and cond_status != "fail"
         then_status, then_dead = _T.shell_parse_list(
-            tokens, cursor, alive and cond_status != "fail",
+            tokens, cursor, then_reachable,
             must and cond_status == "ok", out, ("elif", "else", "fi"))
+        branch_paths = [(then_reachable, then_dead)]
         taken_local = None
         if must_local and cond_status == "ok":
             taken_local = (then_status, then_dead)
@@ -5634,13 +5674,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("then",))
             if not _T.shell_consume_word(tokens, cursor, "then"):
                 break
+            body_reachable = fall_reachable and not branch_dead \
+                and branch_status != "fail"
             body_status, body_dead = _T.shell_parse_list(
-                tokens, cursor,
-                fall_reachable and not branch_dead
-                and branch_status != "fail",
+                tokens, cursor, body_reachable,
                 fall_guaranteed and not branch_dead
                 and branch_status == "ok",
                 out, ("elif", "else", "fi"))
+            branch_paths.append((body_reachable, body_dead))
             if taken_local is None and fall_must_local \
                     and not branch_dead and branch_status == "ok":
                 taken_local = (body_status, body_dead)
@@ -5654,14 +5695,27 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             else_status, else_dead = _T.shell_parse_list(
                 tokens, cursor, fall_reachable, fall_guaranteed, out,
                 ("fi",))
+            branch_paths.append((fall_reachable, else_dead))
+            fallthrough_live = False
             if taken_local is None and fall_must_local:
                 taken_local = (else_status, else_dead)
+        else:
+            fallthrough_live = fall_reachable
         _T.shell_consume_word(tokens, cursor, "fi")
         if cond_dead:
             return "unk", True, False
+        # MERGED termination: the tail goes dead exactly when every
+        # REACHABLE path terminates -- each branch over its own
+        # reachability (static conditions already excluded untaken
+        # sides above), and no surviving fall-through. (The
+        # round-20 "both-branches-exit stays a miss" decision is
+        # SUPERSEDED: merged paths report termination exactly.)
+        all_dead = (not fallthrough_live) and all(
+            (not path_reachable) or path_dead
+            for path_reachable, path_dead in branch_paths)
         if taken_local is None:
-            return "unk", False, False
-        return taken_local[0], taken_local[1], False
+            return "unk", all_dead, False
+        return taken_local[0], all_dead, False
 
     @staticmethod
     def shell_skip_do_block(tokens, cursor):
@@ -7620,6 +7674,54 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             " --in-container")
 
     @staticmethod
+    def funnel_both_branches_exit_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel command after an `if` whose
+        every reachable branch terminates (`if [ -n "$TAKE" ]; then
+        exit 0; else exit 0; fi; <funnel>` -- probed: bash exits
+        successfully WITHOUT reaching the tail on EITHER branch
+        outcome): an unreachable command -- a filled cell over this
+        shape must stay failing."""
+        return TestMatrixRow0.funnel_run_line_texts(
+            'if [ -n "$TAKE" ]; then exit 0; else exit 0; fi;'
+            " bash scripts/check-funnel-cwd.sh --in-container")
+
+    @staticmethod
+    def funnel_else_survives_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs invoke the funnel point after an `if` whose
+        `else` path survives (`if [ -n "$TAKE" ]; then exit 0; else
+        echo kept; fi; <funnel>` -- probed: the surviving path runs
+        the tail, so any surviving path keeps it live): a genuine
+        invocation (a filled cell passes)."""
+        return TestMatrixRow0.funnel_run_line_texts(
+            'if [ -n "$TAKE" ]; then exit 0; else echo kept; fi;'
+            " bash scripts/check-funnel-cwd.sh --in-container")
+
+    @staticmethod
+    def funnel_or_chain_skipped_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel command at the tail of a
+        short-circuited `||` chain (`true || false || <funnel>` --
+        probed: the leading `true` short-circuits the whole chain,
+        so the funnel never runs): an unreachable command -- a
+        filled cell over this shape must stay failing."""
+        return TestMatrixRow0.funnel_run_line_texts(
+            "true || false || bash scripts/check-funnel-cwd.sh"
+            " --in-container")
+
+    @staticmethod
+    def funnel_and_or_chain_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs invoke the funnel point at the tail of a mixed
+        chain (`false && true || <funnel>` -- probed: the `false
+        && ...` fails, so the `||` runs the funnel): a genuine
+        invocation (a filled cell passes)."""
+        return TestMatrixRow0.funnel_run_line_texts(
+            "false && true || bash scripts/check-funnel-cwd.sh"
+            " --in-container")
+
+    @staticmethod
     def push_presence_texts(hlint=True, storage=True, hlint_cond=None,
                             storage_cond=None):
         """Minimal push-fast-shaped workflow text (the real two-space
@@ -7671,20 +7773,26 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # (`if: false` and `if: ${{ false }}` spellings, named and dash
         # forms, plus a disabled job), an unknown step condition, a
         # funnel command UNREACHABLE behind `false &&`, a stdin-mode
-        # (`-es` cluster) operand, and a funnel command after an
+        # (`-es` cluster) operand, a funnel command after an
         # unconditional `exit`/`exec` inside a dynamic `if` branch
-        # (`;` and `&&` forms, both terminators -- plus the comment/
+        # (`;` and `&&` forms, both terminators), a funnel command
+        # after an `if` whose every reachable branch terminates, and
+        # a funnel command at the tail of a short-circuited `||`
+        # chain (`true || false || <funnel>` -- plus the comment/
         # echo/heredoc/misplaced-flag/empty-heredoc/syntax-only/
         # redirect/disabled/unknown-condition/job-disabled/unreachable/
-        # stdin/exit-branch-plus-real half-landings) all fail. A heredoc
-        # FOLLOWED by a genuine invocation (named and empty delimiters),
-        # a `-c` command string that genuinely invokes the point, a
-        # genuine invocation with a real flag plus a redirection, a step
+        # stdin/exit-branch/both-branches-exit/or-chain-plus-real
+        # half-landings) all fail. A heredoc FOLLOWED by a genuine
+        # invocation (named and empty delimiters), a `-c` command
+        # string that genuinely invokes the point, a genuine
+        # invocation with a real flag plus a redirection, a step
         # under the planned skip-gated condition (both files, either
         # file, and under a job-level `always()`), a statically-true
         # condition, reachable `&&` chains, a `-e` (no `-s`) interpreter
         # invocation, a funnel BEFORE a branch `exit`, a funnel in the
-        # `else` branch, and a funnel AFTER a may-exit `if`, all pass.
+        # `else` branch, a funnel AFTER a may-exit `if`, a funnel
+        # after an `if` whose `else` path survives, and a funnel at
+        # the tail of a `false && true ||` chain, all pass.
         # The extractor is grounded on the REAL ci.yml (the
         # `haskell` section spans its steps, not the next job; the run
         # parser finds its real steps; the condition parser finds the
@@ -7752,6 +7860,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         after_if = self.funnel_branch_after_if_texts()
         self.check_funnel_wiring_matches_matrix(
             after_if["ci"], after_if["push"], filled)
+        else_survives = self.funnel_else_survives_texts()
+        self.check_funnel_wiring_matches_matrix(
+            else_survives["ci"], else_survives["push"], filled)
+        and_or_chain = self.funnel_and_or_chain_texts()
+        self.check_funnel_wiring_matches_matrix(
+            and_or_chain["ci"], and_or_chain["push"], filled)
         # Non-vacuous comment fixture: the flag substring IS present in
         # both haskell sections (a section-substring check would accept
         # this shape) -- only the run-command parse rejects it.
@@ -7898,6 +8012,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     any("check-funnel-cwd.sh" in run
                         and "--in-container" in run for run in runs),
                     workflow)
+        # Non-vacuous merged-termination fixtures: the invocation
+        # tokens ARE present as separate uncommented words in both
+        # haskell jobs (a single-taken-branch termination parse
+        # would accept the both-exits shape) -- only the merged
+        # every-reachable-path-terminates rule rejects it.
+        both_exits = self.funnel_both_branches_exit_texts()
+        for workflow in ("ci", "push"):
+            runs = self.haskell_step_runs(both_exits[workflow])
+            self.assertTrue(
+                any("check-funnel-cwd.sh" in run
+                    and "--in-container" in run for run in runs),
+                workflow)
+        # Non-vacuous accumulated-chain fixture: the invocation
+        # tokens ARE present as separate uncommented words in both
+        # haskell jobs (a preceding-pipeline-status parse would
+        # accept this shape) -- only the accumulated-outcome
+        # short-circuit rule rejects it.
+        or_skipped = self.funnel_or_chain_skipped_texts()
+        for workflow in ("ci", "push"):
+            runs = self.haskell_step_runs(or_skipped[workflow])
+            self.assertTrue(
+                any("check-funnel-cwd.sh" in run
+                    and "--in-container" in run for run in runs),
+                workflow)
         # Unit pins for the heredoc stripper (raw shell text, no YAML
         # layer): `<<-` strips leading TABs only (a space-indented
         # lookalike does NOT terminate); `<<<` is a herestring (no body
@@ -8047,23 +8185,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # Unit pins for reachability (raw run texts): statically-dead
         # commands never yield (`false &&`, `true ||`, `if false`,
         # post-`exit`/`exec` in the same scope (including inside a
-        # dynamic `if` branch), loop/case/function/`[[` bodies, array
-        # words); may-executed commands yield (unknown `&&`/`||`
+        # dynamic `if` branch), past an `if` whose every reachable
+        # branch terminates, past a short-circuited chain tail,
+        # loop/case/function/`[[` bodies, array words);
+        # may-executed commands yield (unknown `&&`/`||`
         # predecessors, dynamic `if` sides, pipelines, negation,
         # subshells, groups, `$(...)` even inside arrays,
         # post-subshell/pipeline `exit`, pre-`exit`/`else`/after-`if`
-        # branch shapes).
+        # branch shapes, surviving-`else` tails, `||`-rescued
+        # chains).
         inv = "bash scripts/check-funnel-cwd.sh --in-container"
         dead = [
             "false && %s" % inv,
             "false && %s; true" % inv,
             "true || %s" % inv,
+            "true || false || %s" % inv,
+            "true || cmd || %s" % inv,
             "if false; then %s; fi" % inv,
             "if true; then a; else %s; fi" % inv,
             "if unk; then a; elif false; then %s; else b; fi" % inv,
             "exit; %s" % inv,
             "true && exit; %s" % inv,
             "if true; then exit; fi; %s" % inv,
+            "if true; then exit; else echo; fi; %s" % inv,
+            'if [ -n "$TAKE" ]; then exit 0; else exit 0; fi; %s'
+            % inv,
+            "if unk; then exit; elif unk2; then exit; else exit; fi;"
+            " %s" % inv,
+            "[ -f x ] && false || exit; %s" % inv,
             "{ exit; }; %s" % inv,
             "exec true; %s" % inv,
             "if [ -f x ]; then exit; %s; fi" % inv,
@@ -8089,12 +8238,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "false || %s" % inv,
             "cmd || %s" % inv,
             "%s || true" % inv,
+            "false && true || %s" % inv,
+            "false && cmd || %s" % inv,
+            "true || false || exit; %s" % inv,
             "if true; then %s; fi" % inv,
             "if [ -f x ]; then %s; fi" % inv,
             "if false; then a; else %s; fi" % inv,
             "if unk; then a; else %s; fi" % inv,
             "if false; then a; elif true; then %s; fi" % inv,
             "if false; then a; elif false; then b; else %s; fi" % inv,
+            "if false; then exit; else echo; fi; %s" % inv,
+            'if [ -n "$TAKE" ]; then exit 0; else echo kept; fi; %s'
+            % inv,
+            "if unk; then exit; elif unk2; then echo; else exit; fi;"
+            " %s" % inv,
             "! [ -f x ] && %s" % inv,
             "false && exit; %s" % inv,
             "if unk; then exit; fi; %s" % inv,
@@ -8362,6 +8519,32 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  exec_chain["push"], filled),
             "exec-chain-branch-plus-real-is-half-landing":
                 (exec_chain["ci"],
+                 planned["push"], filled),
+            # The funnel command after an `if` whose every reachable
+            # branch terminates in BOTH haskell jobs (with the cell
+            # filled): bash exits successfully WITHOUT reaching the
+            # tail on EITHER branch outcome -- never counts as
+            # landing.
+            "both-branches-exit-only-both-jobs":
+                (both_exits["ci"],
+                 both_exits["push"], filled),
+            # Both-branches-exit in one file, a real invocation in
+            # the other: still a half-landing, not a landing.
+            "both-branches-exit-plus-real-is-half-landing":
+                (both_exits["ci"],
+                 planned["push"], filled),
+            # The funnel command at the tail of a short-circuited
+            # `||` chain (`true || false || <funnel>`) in BOTH
+            # haskell jobs (with the cell filled): the leading
+            # `true` short-circuits the whole chain, so the funnel
+            # never runs -- never counts as landing.
+            "or-chain-skipped-only-both-jobs":
+                (or_skipped["ci"],
+                 or_skipped["push"], filled),
+            # Short-circuited chain in one file, a real invocation
+            # in the other: still a half-landing, not a landing.
+            "or-chain-skipped-plus-real-is-half-landing":
+                (or_skipped["ci"],
                  planned["push"], filled),
         }
         for name, (ci_text, push_text, cell) in bad.items():
