@@ -4754,9 +4754,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     FUNNEL_MAX_C_NESTING = 4
 
     @staticmethod
-    def haskell_job_section(workflow_text):
-        """The `haskell` job body of a CI workflow text: lines after the
-        two-space `haskell:` job key up to (not including) the next
+    def job_section(workflow_text, job):
+        """The `job` body of a CI workflow text: lines after the
+        two-space `<job>:` job key up to (not including) the next
         two-space job key or top-level key (the real ci.yml shape:
         `jobs:` at column 0, job names at column 2, bodies deeper).
         Blank and comment lines never terminate the section (the real
@@ -4764,7 +4764,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         lines = workflow_text.splitlines()
         start = None
         for i, line in enumerate(lines):
-            if re.match(r"  haskell:\s*(#.*)?$", line):
+            if re.match(r"  %s:\s*(#.*)?$" % re.escape(job), line):
                 start = i
                 break
         if start is None:
@@ -4778,6 +4778,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 break
             body.append(line)
         return "\n".join(body)
+
+    @staticmethod
+    def haskell_job_section(workflow_text):
+        """The `haskell` job body of a CI workflow text (see
+        `job_section`)."""
+        return TestMatrixRow0.job_section(workflow_text, "haskell")
 
     # Sentinel for a duplicated step/job `if:` (broken YAML: the
     # workflow is refused, so nothing runs -- never enabled).
@@ -4814,7 +4820,42 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         so the step never runs). Anything outside the haskell job's
         steps (other jobs, `uses:` lines, job-level comments) yields
         no pair."""
-        section = TestMatrixRow0.haskell_job_section(workflow_text)
+        pairs = []
+        for dash_indent, first, body in \
+                TestMatrixRow0.job_step_items(workflow_text, "haskell"):
+            run = TestMatrixRow0.step_run_text(
+                dash_indent, first, body)
+            if run is None:
+                continue
+            pairs.append(
+                (run, TestMatrixRow0.haskell_step_condition(
+                    dash_indent, first, body)))
+        return pairs
+
+    @staticmethod
+    def job_steps(workflow_text, job="haskell"):
+        """`(run, condition, step_id)` triples of every `job` step in
+        order (`run` None for `uses:`-only steps, which still carry
+        an id and a condition -- a step prerequisite may be one).
+        Same YAML subset as `haskell_step_run_conditions`, which
+        keeps returning exactly the run-carrying `(run, condition)`
+        pairs (verified by its untouched legs)."""
+        triples = []
+        for dash_indent, first, body in \
+                TestMatrixRow0.job_step_items(workflow_text, job):
+            triples.append(
+                (TestMatrixRow0.step_run_text(
+                    dash_indent, first, body),
+                 TestMatrixRow0.haskell_step_condition(
+                    dash_indent, first, body),
+                 TestMatrixRow0.haskell_step_id(
+                    dash_indent, first, body)))
+        return triples
+
+    @staticmethod
+    def job_step_items(workflow_text, job):
+        """Raw `(dash_indent, first, body)` step items of `job`."""
+        section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return []
         lines = section.splitlines()
@@ -4844,68 +4885,99 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 cur[2].append(line)
         if cur is not None:
             items.append(cur)
-        pairs = []
-        for dash_indent, first, body in items:
-            key_indent = dash_indent + 2
-            keyed = re.match(r"run:\s*(.*)$", first)
-            if keyed is not None:
-                rest, follow = keyed.group(1), body
-            else:
-                found = None
-                for j, body_line in enumerate(body):
-                    keyed = re.match(r"^ {%d}run:\s*(.*)$" % key_indent,
-                                     body_line)
-                    if keyed is not None:
-                        found = (keyed.group(1), body[j + 1:])
-                        break
-                if found is None:
+        return items
+
+    @staticmethod
+    def step_run_text(dash_indent, first, body):
+        """One step item's `run:` value (None when absent): the dash
+        line's own `run:` or the step-indent `run:` line, in
+        single-line, quoted, and literal (`|`) / folded (`>`) block
+        forms (chomping and indent indicators admitted; block
+        content dedented). YAML `#` comments terminate single-line
+        plain scalars; block-scalar lines are literal content. Only
+        keys at the step's own indent count."""
+        _T = TestMatrixRow0
+        key_indent = dash_indent + 2
+        keyed = re.match(r"run:\s*(.*)$", first)
+        if keyed is not None:
+            rest, follow = keyed.group(1), body
+        else:
+            found = None
+            for j, body_line in enumerate(body):
+                keyed = re.match(r"^ {%d}run:\s*(.*)$" % key_indent,
+                                 body_line)
+                if keyed is not None:
+                    found = (keyed.group(1), body[j + 1:])
+                    break
+            if found is None:
+                return None
+            rest, follow = found
+        rest = rest.strip()
+        block = re.match(r"^[|>][+-]?\d?\s*(#.*)?$", rest)
+        if block is not None:
+            content = []
+            for follow_line in follow:
+                if follow_line.strip() == "":
+                    content.append("")
                     continue
-                rest, follow = found
-            rest = rest.strip()
-            block = re.match(r"^[|>][+-]?\d?\s*(#.*)?$", rest)
-            if block is not None:
-                content = []
-                for follow_line in follow:
-                    if follow_line.strip() == "":
-                        content.append("")
-                        continue
-                    if re.match(r"\s*#", follow_line):
-                        content.append(follow_line)
-                        continue
-                    findent = (len(follow_line)
-                               - len(follow_line.lstrip(" ")))
-                    if findent <= key_indent:
-                        break
+                if re.match(r"\s*#", follow_line):
                     content.append(follow_line)
-                indents = [len(c) - len(c.lstrip(" ")) for c in content
-                           if c.strip() != ""]
-                cut = min(indents) if indents else 0
-                content = [c[cut:] if c.strip() != "" else ""
-                           for c in content]
-                if rest[0] == ">":
-                    paras, para = [], []
-                    for chunk in content:
-                        if chunk == "":
-                            if para:
-                                paras.append(" ".join(para))
-                                para = []
-                            paras.append("")
-                        else:
-                            para.append(chunk)
-                    if para:
-                        paras.append(" ".join(para))
-                    run = "\n".join(paras)
-                else:
-                    run = "\n".join(content)
-            elif rest == "":
-                continue
+                    continue
+                findent = (len(follow_line)
+                           - len(follow_line.lstrip(" ")))
+                if findent <= key_indent:
+                    break
+                content.append(follow_line)
+            indents = [len(c) - len(c.lstrip(" ")) for c in content
+                       if c.strip() != ""]
+            cut = min(indents) if indents else 0
+            content = [c[cut:] if c.strip() != "" else ""
+                       for c in content]
+            if rest[0] == ">":
+                paras, para = [], []
+                for chunk in content:
+                    if chunk == "":
+                        if para:
+                            paras.append(" ".join(para))
+                            para = []
+                        paras.append("")
+                    else:
+                        para.append(chunk)
+                if para:
+                    paras.append(" ".join(para))
+                run = "\n".join(paras)
             else:
-                run = TestMatrixRow0.unquote_scalar(
-                    TestMatrixRow0.strip_yaml_comment(rest))
-            pairs.append(
-                (run, TestMatrixRow0.haskell_step_condition(
-                    dash_indent, first, body)))
-        return pairs
+                run = "\n".join(content)
+        elif rest == "":
+            return None
+        else:
+            run = _T.unquote_scalar(
+                _T.strip_yaml_comment(rest))
+        return run
+
+    @staticmethod
+    def haskell_step_id(dash_indent, first, body):
+        """One step item's `id:` value (None when absent): the dash
+        line's own `id:` or the step-indent `id:` line, whichever the
+        item carries (deeper lines are block content, never keys).
+        Two `id:` keys yield a fresh unmatchable object (broken
+        YAML -- the id never resolves, fail closed)."""
+        found = []
+        keyed = re.match(r"id:\s*(.*)$", first)
+        if keyed is not None:
+            found.append(keyed.group(1))
+        key_indent = dash_indent + 2
+        for body_line in body:
+            keyed = re.match(r"^ {%d}id:\s*(.*)$" % key_indent,
+                             body_line)
+            if keyed is not None:
+                found.append(keyed.group(1))
+        if len(found) > 1:
+            return object()
+        if not found:
+            return None
+        return TestMatrixRow0.unquote_scalar(
+            TestMatrixRow0.strip_yaml_comment(found[0]))
 
     @staticmethod
     def haskell_step_condition(dash_indent, first, body):
@@ -4931,11 +5003,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             TestMatrixRow0.strip_yaml_comment(found[0]))
 
     @staticmethod
-    def haskell_job_condition(workflow_text):
-        """The haskell job's own `if:` value (None when absent): the
+    def job_condition(workflow_text, job="haskell"):
+        """The `job`'s own `if:` value (None when absent): the
         4-space `if:` key between the job header and its `steps:`.
         Two `if:` keys yield DUPLICATE_IF (broken YAML)."""
-        section = TestMatrixRow0.haskell_job_section(workflow_text)
+        section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
         found = []
@@ -4952,6 +5024,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return TestMatrixRow0.unquote_scalar(
             TestMatrixRow0.strip_yaml_comment(found[0]))
 
+    @staticmethod
+    def haskell_job_condition(workflow_text):
+        """The haskell job's own `if:` value (see `job_condition`)."""
+        return TestMatrixRow0.job_condition(workflow_text, "haskell")
+
     # The frozen stage-6 funnel-step predicate shape (per-step table):
     # a status function plus the push skip check plus the build
     # prerequisite. The evaluator accepts this FAMILY (any order,
@@ -4959,12 +5036,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     FUNNEL_SKIP_PREDICATE = (
         "${{ success() && needs.route.outputs.skip != 'true'"
         " && steps.build.outcome == 'success' }}")
+    # Fixture sentinel: a conditioned-texts file carries NO `id:
+    # build` step at all (vs None = an unconditioned, enabled one).
+    NO_BUILD_STEP = object()
 
     @staticmethod
-    def step_condition_enabled(condition, route):
-        """True when a haskell-job `if:` condition enables its step on
+    def step_condition_enabled(condition, route, steps=(), index=None):
+        """True when a job-step `if:` condition enables its step on
         a route: `"pr"` (the ci.yml full-matrix routes -- PR, main)
-        or `"push"` (the push-fast branch-push route).
+        or `"push"` (the push-fast branch-push route). `steps` is
+        the job's `[(step_id, condition)]` in order and `index` the
+        position of the step carrying `condition` (both default to
+        no context -- used for job-level conditions, where a step
+        prerequisite can never resolve).
 
         No condition enables everywhere; a statically-false
         condition (`false`, `${{ false }}`) enables nowhere. Any
@@ -4975,6 +5059,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         negations, `failure()`/`cancelled()` (which run only off the
         normal path), and anything else unrecognized disables
         everywhere (fail closed -- the step is not proven to run).
+
+        A `steps.<id>.outcome == 'success'` prerequisite term
+        RESOLVES its id to an EARLIER step of the SAME job (same
+        `steps` list, strictly smaller position -- a step cannot
+        depend on itself or on a later step) and holds exactly
+        when that step CAN SUCCEED on the route -- the same
+        enabled-on-route evaluation applied to the prerequisite's
+        own condition (statically-false disables, planned-skip
+        terms evaluate per route, nested prerequisites resolve
+        transitively against still-earlier steps, which keeps the
+        recursion acyclic by construction). A missing id, an
+        ambiguous id (several earlier steps share it), or a
+        prerequisite that cannot succeed disables the dependent
+        step (fail closed -- success is not established).
 
         The planned skip term evaluates per route. On the PR/main
         routes the push skip rule never applies (the design routes
@@ -5014,14 +5112,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if _T.condition_has_top_or(text) \
                 or _T.condition_has_top_not(text):
             return False  # disjunctions/negations: not modeled
-        return all(_T.condition_term_enabled(part, route)
+        return all(_T.condition_term_enabled(part, route, steps, index)
                    for part in _T.condition_split_top_and(text))
 
     @staticmethod
-    def condition_term_enabled(term, route):
+    def condition_term_enabled(term, route, steps=(), index=None):
         """True when one `&&` conjunct of a step condition is a
         recognized enabling term on `route` (see
-        `step_condition_enabled` for the per-route skip rule)."""
+        `step_condition_enabled` for the per-route skip rule and
+        the prerequisite-resolution rule)."""
         _T = TestMatrixRow0
         term = _T.condition_strip_parens(term.strip())
         if term.lower() == "true":
@@ -5041,13 +5140,39 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # (runs every push run except a deliberate skip -- the
             # planned execution; see step_condition_enabled).
             return route == "pr" or route == "push"
-        if re.match(r"^steps\.[A-Za-z0-9_-]+\.outcome=="
-                    r"['\"]success['\"]$", squashed) is not None:
-            return True
-        if re.match(r"^steps\[['\"][A-Za-z0-9_-]+['\"]\]\.outcome=="
-                    r"['\"]success['\"]$", squashed) is not None:
-            return True
+        step_id = _T.condition_outcome_step_id(squashed)
+        if step_id is not None:
+            # A success prerequisite: the referenced id must resolve
+            # to exactly one EARLIER step of the same job, and that
+            # step must itself be enabled on the route (a skipped
+            # prerequisite never succeeds). Anything else -- no
+            # context, a missing or ambiguous id, a disabled
+            # prerequisite -- fails closed.
+            if index is None:
+                return False
+            matches = [pos for pos, (prior_id, _) in enumerate(steps)
+                       if pos < index and prior_id == step_id]
+            if len(matches) != 1:
+                return False
+            return _T.step_condition_enabled(
+                steps[matches[0]][1], route, steps, matches[0])
         return False
+
+    @staticmethod
+    def condition_outcome_step_id(squashed):
+        """The step id of a squashed `steps.<id>.outcome ==
+        'success'` prerequisite term (either reference spelling),
+        or None when the term is not one."""
+        dot = re.match(r"^steps\.([A-Za-z0-9_-]+)\.outcome=="
+                       r"['\"]success['\"]$", squashed)
+        if dot is not None:
+            return dot.group(1)
+        bracket = re.match(
+            r"^steps\[['\"]([A-Za-z0-9_-]+)['\"]\]\.outcome=="
+            r"['\"]success['\"]$", squashed)
+        if bracket is not None:
+            return bracket.group(1)
+        return None
 
     @staticmethod
     def condition_squash_space(text):
@@ -5532,105 +5657,116 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     @staticmethod
     def shell_parse_and_or(tokens, cursor, reachable, guaranteed, out):
         """Parse `pipeline (&& pipeline | || pipeline)*`
-        left-associatively over the ACCUMULATED chain outcome. Each
-        later element runs only past a matching accumulated outcome
-        (`false && X` / `true || X` never run X -- probed;
-        `true || false || X` never runs X while `false && true || X`
-        runs X -- both probed); an unknown accumulated outcome may
-        go either way (may-analysis -- both sides stay reachable,
-        fail closed toward counting). A short-circuited pipeline's
-        OWN status never gates reachability (it never ran, so its
-        outcome is not the chain's outcome). An `exit` element that
-        runs IF the chain runs ends the chain (`dead` is local --
-        IF the chain runs, it terminates). Returns `(status, dead)`
-        with short-circuit-exact static status; `status` in
-        (`ok`/`fail`) always means provable IF the chain runs
-        (both-paths-agree shapes like `cmd && false` accumulate to
-        provable `fail`)."""
+        left-associatively over the LIVE-PATH chain outcome. The
+        parser tracks the accumulated success/failure outcomes of
+        the paths that are STILL RUNNING (a path that took an
+        `exit` element leaves the live set -- only live paths
+        determine the reachability and termination of what
+        follows). Each later element runs only past a matching
+        live outcome (`false && X` / `true || X` never run X --
+        probed; `true || false || X` never runs X while
+        `false && true || X` runs X -- both probed); a live set
+        holding both outcomes may go either way (may-analysis --
+        both sides stay reachable, fail closed toward counting).
+        A short-circuited pipeline's OWN status never gates
+        reachability (it never ran, so its outcome is not the
+        chain's outcome). The chain ends (local `dead` -- IF the
+        chain runs, it terminates) exactly when NO live path
+        remains (`[ -n "$TAKE" ] && exit 0 || exit 0` exits on
+        both paths -- probed both outcomes -- so its tail is
+        dead). A line ending in `&&`/`||` continues onto the next
+        line (newlines after a trailing chain operator are part
+        of the same logical chain -- probed -- so they never
+        split it). Returns `(status, dead)` with `status` exact
+        (`ok`/`fail`) exactly when every live path agrees (an
+        empty live set reports unknown with `dead` carrying the
+        verdict)."""
         parse = TestMatrixRow0.shell_parse_pipeline
         may = TestMatrixRow0.shell_may_follow
         must = TestMatrixRow0.shell_must_follow
         prev_status, prev_dead = parse(
             tokens, cursor, reachable, guaranteed, out)
-        acc_local_guaranteed = True
+        # The first element always runs IF the chain runs: the live
+        # set opens with its outcomes (a terminating first element
+        # leaves no live path).
+        if prev_dead:
+            live = set()
+        elif prev_status == "ok":
+            live = {"ok"}
+        elif prev_status == "fail":
+            live = {"fail"}
+        else:
+            live = {"ok", "fail"}
         status, dead = prev_status, prev_dead
         while cursor[0] < len(tokens):
             head = tokens[cursor[0]]
             if head[0] != "o" or head[1] not in ("&&", "||"):
                 break
             cursor[0] += 1
-            # Reachability AND termination gate on the ACCUMULATED
-            # outcome so far (the left-associative chain value),
-            # never on the preceding pipeline's own status -- a
-            # short-circuited pipeline never ran, so its outcome is
-            # not the chain's outcome.
-            may_run = may(status, head[1])
-            must_run = must(status, acc_local_guaranteed, head[1])
+            # Continuation newlines: a trailing `&&`/`||` joins the
+            # next line into the same logical chain (blank lines
+            # included -- the grammar skips every newline here).
+            while cursor[0] < len(tokens) \
+                    and tokens[cursor[0]][0] == "nl":
+                cursor[0] += 1
+            # Reachability AND termination gate on the LIVE-PATH
+            # outcome so far, never on the preceding pipeline's own
+            # status -- a short-circuited pipeline never ran, and an
+            # exited path is gone from the live set.
+            may_run = may(live, head[1])
+            must_run = must(live, head[1])
             element_reachable = reachable and not dead and may_run
             element_local_guaranteed = (not dead) and must_run
             element_guaranteed = guaranteed and element_local_guaranteed
             prev_status, prev_dead = parse(
                 tokens, cursor, element_reachable, element_guaranteed,
                 out)
-            if not may_run:
-                # Skipped: the accumulated outcome (and its
-                # provability) passes through unchanged.
-                pass
-            elif must_run:
-                # Provably runs: the chain value IS the element's
-                # value, provable exactly when the element's static
-                # summary is exact.
-                acc_local_guaranteed = prev_status in ("ok", "fail")
-            elif head[1] == "&&":
-                # May run: both paths agree on `fail` exactly when
-                # the element provably fails (the skip path fails
-                # by short-circuit construction, the run path by
-                # the element) -- provable `fail`; anything else
-                # stays unknown.
-                acc_local_guaranteed = (prev_status == "fail")
-            else:
-                # Mirrored: both paths agree on `ok` exactly when
-                # the element provably succeeds.
-                acc_local_guaranteed = (prev_status == "ok")
-            if head[1] == "&&":
-                if status == "fail":
-                    status = "fail"
-                elif status == "ok":
-                    status = prev_status
-                elif prev_status == "fail":
-                    status = "fail"
+            if may_run:
+                # Running paths take the element's outcomes (a
+                # terminating element ends its paths -- they leave
+                # the live set); skipped paths keep their
+                # accumulated value.
+                if head[1] == "&&":
+                    survived = {"fail"} if "fail" in live else set()
                 else:
-                    status = "unk"
+                    survived = {"ok"} if "ok" in live else set()
+                if not prev_dead:
+                    if prev_status == "ok":
+                        survived.add("ok")
+                    elif prev_status == "fail":
+                        survived.add("fail")
+                    else:
+                        survived.add("ok")
+                        survived.add("fail")
+                live = survived
+            # else: skipped -- the live set passes through unchanged.
+            if live == {"ok"}:
+                status = "ok"
+            elif live == {"fail"}:
+                status = "fail"
             else:
-                if status == "ok":
-                    status = "ok"
-                elif status == "fail":
-                    status = prev_status
-                elif prev_status == "ok":
-                    status = "ok"
-                else:
-                    status = "unk"
-            dead = dead or (element_local_guaranteed and prev_dead)
+                status = "unk"
+            if not live:
+                dead = True
         return status, dead
 
     @staticmethod
-    def shell_may_follow(status, operator):
-        """True when the next `&&`/`||` element may run past an
-        ACCUMULATED chain outcome of static `status`."""
+    def shell_may_follow(live, operator):
+        """True when the next `&&`/`||` element may run: some
+        still-running path holds the matching accumulated outcome
+        (`ok` past `&&`, `fail` past `||`)."""
         if operator == "&&":
-            return status != "fail"
-        return status != "ok"
+            return "ok" in live
+        return "fail" in live
 
     @staticmethod
-    def shell_must_follow(status, guaranteed, operator):
-        """True when the next `&&`/`||` element provably runs: the
-        ACCUMULATED chain outcome so far is provably (`guaranteed`)
-        the matching static outcome."""
-        if not guaranteed:
-            return False
+    def shell_must_follow(live, operator):
+        """True when the next `&&`/`||` element provably runs: a
+        live path exists and EVERY live path holds the matching
+        accumulated outcome."""
         if operator == "&&":
-            return status == "ok"
-        return status == "fail"
+            return live == {"ok"}
+        return live == {"fail"}
 
     @staticmethod
     def shell_parse_if(tokens, cursor, reachable, guaranteed, out):
@@ -5647,7 +5783,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         statically-untaken sides; a missing `else` leaves the fall
         a surviving path). Dynamic both-branches-exit reports dead
         (probed both outcomes); any surviving path keeps the tail
-        live."""
+        live. `status` is the MERGED outcome over the reachable
+        branches that RETURN (terminating branches never return,
+        so they contribute nothing): success iff EVERY such path
+        yields success, failure iff every one yields failure, else
+        unknown -- an implicit fall-through (missing `else` with a
+        live fall path) contributes the pre-`if` status, which this
+        parser does not track, hence unknown (fail closed toward
+        counting). A statically-taken branch keeps its exact
+        status as before; termination applies on top, unchanged."""
         _T = TestMatrixRow0
         cursor[0] += 1  # if
         cond_status, cond_dead = _T.shell_parse_list(
@@ -5662,6 +5806,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             tokens, cursor, then_reachable,
             must and cond_status == "ok", out, ("elif", "else", "fi"))
         branch_paths = [(then_reachable, then_dead)]
+        branch_returns = [(then_reachable, then_dead, then_status)]
         taken_local = None
         if must_local and cond_status == "ok":
             taken_local = (then_status, then_dead)
@@ -5682,6 +5827,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 and branch_status == "ok",
                 out, ("elif", "else", "fi"))
             branch_paths.append((body_reachable, body_dead))
+            branch_returns.append(
+                (body_reachable, body_dead, body_status))
             if taken_local is None and fall_must_local \
                     and not branch_dead and branch_status == "ok":
                 taken_local = (body_status, body_dead)
@@ -5691,11 +5838,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 and branch_status == "fail"
             fall_must_local = fall_must_local and not branch_dead \
                 and branch_status == "fail"
+        saw_else = False
+        else_status, else_dead = "unk", False
         if _T.shell_consume_word(tokens, cursor, "else"):
+            saw_else = True
             else_status, else_dead = _T.shell_parse_list(
                 tokens, cursor, fall_reachable, fall_guaranteed, out,
                 ("fi",))
             branch_paths.append((fall_reachable, else_dead))
+            branch_returns.append(
+                (fall_reachable, else_dead, else_status))
             fallthrough_live = False
             if taken_local is None and fall_must_local:
                 taken_local = (else_status, else_dead)
@@ -5713,9 +5865,26 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         all_dead = (not fallthrough_live) and all(
             (not path_reachable) or path_dead
             for path_reachable, path_dead in branch_paths)
-        if taken_local is None:
-            return "unk", all_dead, False
-        return taken_local[0], all_dead, False
+        if taken_local is not None:
+            return taken_local[0], all_dead, False
+        # MERGED status: every reachable branch that RETURNS (a
+        # terminating branch never returns, so it contributes no
+        # status) plus any implicit fall-through (which contributes
+        # the untracked pre-`if` status, hence unknown). Success iff
+        # EVERY returning path yields success, failure iff every one
+        # yields failure, else unknown; no returning path at all
+        # (every reachable path terminates) yields unknown with the
+        # termination above carrying the verdict.
+        merged = [path_status for path_reachable, path_dead,
+                  path_status in branch_returns
+                  if path_reachable and not path_dead]
+        if fallthrough_live and not saw_else:
+            merged.append("unk")
+        if merged and all(item == "ok" for item in merged):
+            return "ok", all_dead, False
+        if merged and all(item == "fail" for item in merged):
+            return "fail", all_dead, False
+        return "unk", all_dead, False
 
     @staticmethod
     def shell_skip_do_block(tokens, cursor):
@@ -6417,7 +6586,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (shell logical lines -- joining first also keeps a delimiter
         split across a continuation exact; the only casualty is a
         backslash immediately before a delimiter line, which
-        over-consumes -- a miss, never a false accept), heredoc BODIES
+        over-consumes -- a miss, never a false accept), newlines
+        after a trailing `&&`/`||` continue the same logical chain
+        (skipped at parse time, quote-aware -- a quoted operator
+        never continues), heredoc BODIES
         are removed (data -- never executed -- while the operator line
         itself stays code), `#` comments cut, and control-flow
         boundaries are preserved (commands behind `false &&`, past
@@ -6741,6 +6913,108 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return None
         return user, script
 
+    @staticmethod
+    def cabal_targets_from_args(args):
+        """`(targets, flags)` of a `cabal` argument list, or None when
+        it is not a `cabal test` invocation: targets are the
+        non-flag operands after `test` (words not starting with
+        `-`; everything past a `--` separator counts as a target),
+        flags the dash-words in order. All live suite invocations
+        carry attached-value flags only, so no separate-value flag
+        can hide a target."""
+        if not args or args[0] != "test":
+            return None
+        targets, flags = [], []
+        operands_only = False
+        for word in args[1:]:
+            if operands_only:
+                targets.append(word)
+            elif word == "--":
+                operands_only = True
+            elif word.startswith("-") and word != "-":
+                flags.append(word)
+            else:
+                targets.append(word)
+        return (targets, flags)
+
+    @staticmethod
+    def cabal_test_targets_in_run(run_text, depth=0):
+        """`(targets, flags)` of every EXECUTED `cabal test`
+        invocation in shell run text, in order -- direct `cabal`
+        commands, `bash|sh|dash -c` command strings (recursed, with
+        the noexec/stdin latches honored), and `su -c`/`--command`
+        strings (any user -- execution is the question here, not
+        privilege). Same invocation-structure rigor as the funnel
+        check (heredoc bodies skipped, comments cut, reachability
+        preserved, redirection operands cut, `echo` mentions and
+        quoted non-execution shapes never matching), so comments,
+        mentions, and strings contribute no invocation."""
+        found = []
+
+        def record(args):
+            parsed = TestMatrixRow0.cabal_targets_from_args(args)
+            if parsed is not None:
+                found.append(parsed)
+            return False  # keep scanning: collect every invocation
+
+        def collect(command, at):
+            TestMatrixRow0.command_invokes(
+                command, "cabal", record, at)
+            TestMatrixRow0.command_collect_cabal_targets(
+                command, record, at)
+            return False
+
+        TestMatrixRow0.run_text_matches(run_text, collect, depth)
+        return found
+
+    @staticmethod
+    def command_collect_cabal_targets(command, record, depth=0):
+        """Collect the `cabal test` invocations executed by one `su`
+        command's `-c`/`--command` string (any target user --
+        execution, not privilege, decides collection here). Always
+        False (collection runs through `record`)."""
+        _T = TestMatrixRow0
+        if depth > _T.FUNNEL_MAX_C_NESTING:
+            return False
+        try:
+            argv = shlex.split(
+                _T.strip_redirections(command), posix=True)
+        except ValueError:
+            return False
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        while argv and argv[0] == "exec":
+            argv.pop(0)
+        if not argv or os.path.basename(argv[0]) != "su":
+            return False
+        parsed = _T.parse_su_command(argv[1:])
+        if parsed is None:
+            return False
+        _, script = parsed
+        return _T.run_text_invokes(script, "cabal", record, depth + 1)
+
+    def cabal_test_invocations_in_job(self, workflow_text, job, route):
+        """`(targets, flags)` of every EXECUTED `cabal test`
+        invocation in `job`'s ENABLED steps on `route`, in step and
+        command order (a disabled job yields nothing). Enabledness
+        carries the same step-context evaluation as the funnel
+        gate (prerequisite resolution included)."""
+        if not self.step_condition_enabled(
+                self.job_condition(workflow_text, job), route):
+            return []
+        triples = self.job_steps(workflow_text, job)
+        steps = [(step_id, condition)
+                 for _, condition, step_id in triples]
+        invocations = []
+        for pos, (run, condition, _) in enumerate(triples):
+            if run is None:
+                continue
+            if self.step_condition_enabled(
+                    condition, route, steps, pos):
+                invocations.extend(
+                    self.cabal_test_targets_in_run(run))
+        return invocations
+
     def funnel_step_in_haskell_job(self, workflow_text, route):
         """True when an ENABLED haskell-job step ACTUALLY INVOKES the
         funnel execution point on `route` (`"pr"` for ci.yml's
@@ -6748,10 +7022,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         route): the job itself and some jobs.haskell.steps[*] step
         are enabled on the route (no condition, or a condition the
         per-route evaluator accepts -- statically-false steps never
-        run, and the planned skip term holds per the skip rule's
-        semantics), and that step's `run:` commands run the funnel
-        script as their executable with --in-container among the
-        arguments that actually reach its argv, in EXECUTED shell text
+        run, the planned skip term holds per the skip rule's
+        semantics, and a `steps.<id>.outcome == 'success'`
+        prerequisite holds only when its id resolves to an earlier
+        same-job step that can succeed on the route), and that
+        step's `run:` commands run the funnel script as their
+        executable with --in-container among the arguments that
+        actually reach its argv, in EXECUTED shell text
         (plan stage 6 lands the step as a haskell-job step: "the
         `check-funnel-cwd.sh --in-container` haskell-job step ADDED",
         mirrored in BOTH files). Backslash-newline continuations join
@@ -6770,9 +7047,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not self.step_condition_enabled(
                 self.haskell_job_condition(workflow_text), route):
             return False
-        for run, condition in self.haskell_step_run_conditions(
-                workflow_text):
-            if self.step_condition_enabled(condition, route) \
+        triples = self.job_steps(workflow_text, "haskell")
+        steps = [(step_id, condition)
+                 for _, condition, step_id in triples]
+        for pos, (run, condition, _) in enumerate(triples):
+            if run is None:
+                continue
+            if self.step_condition_enabled(
+                    condition, route, steps, pos) \
                     and self.run_text_invokes_funnel(run):
                 return True
         return False
@@ -6784,9 +7066,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not self.step_condition_enabled(
                 self.haskell_job_condition(workflow_text), route):
             return False
-        for run, condition in self.haskell_step_run_conditions(
-                workflow_text):
-            if self.step_condition_enabled(condition, route) \
+        triples = self.job_steps(workflow_text, "haskell")
+        steps = [(step_id, condition)
+                 for _, condition, step_id in triples]
+        for pos, (run, condition, _) in enumerate(triples):
+            if run is None:
+                continue
+            if self.step_condition_enabled(
+                    condition, route, steps, pos) \
                     and self.run_text_invokes_hlint(run):
                 return True
         return False
@@ -6799,9 +7086,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not self.step_condition_enabled(
                 self.haskell_job_condition(workflow_text), route):
             return False
-        for run, condition in self.haskell_step_run_conditions(
-                workflow_text):
-            if self.step_condition_enabled(condition, route) \
+        triples = self.job_steps(workflow_text, "haskell")
+        steps = [(step_id, condition)
+                 for _, condition, step_id in triples]
+        for pos, (run, condition, _) in enumerate(triples):
+            if run is None:
+                continue
+            if self.step_condition_enabled(
+                    condition, route, steps, pos) \
                     and self.run_text_invokes_storage(run):
                 return True
         return False
@@ -7489,27 +7781,40 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def funnel_conditioned_texts(ci_step_cond, push_step_cond,
-                                 ci_job_cond=None, push_job_cond=None):
+                                 ci_job_cond=None, push_job_cond=None,
+                                 ci_build=NO_BUILD_STEP,
+                                 push_build=NO_BUILD_STEP):
         """CI workflow texts (the real two-space job shape) whose
         haskell jobs carry the funnel step under the given step `if:`
         conditions (None = unconditioned) and the given job-level
-        `if:` (None = absent). Named-block step form (the real
-        shape); the condition line precedes `run:` (both orders
-        parse -- the dash-form builder below pins the other)."""
+        `if:` (None = absent), optionally each preceded by an `id:
+        build` step (None = unconditioned and enabled, a string =
+        under that `if:`; NO_BUILD_STEP, the default, = no build
+        step at all). Named-block step form (the real shape); the
+        condition line precedes `run:` (both orders parse -- the
+        dash-form builder below pins the other)."""
         texts = {}
-        for workflow, step_cond, job_cond in (
-                ("ci", ci_step_cond, ci_job_cond),
-                ("push", push_step_cond, push_job_cond)):
+        for workflow, step_cond, job_cond, build in (
+                ("ci", ci_step_cond, ci_job_cond, ci_build),
+                ("push", push_step_cond, push_job_cond, push_build)):
             job_if = ""
             if job_cond is not None:
                 job_if = "    if: %s\n" % job_cond
+            build_step = ""
+            if build is not TestMatrixRow0.NO_BUILD_STEP:
+                build_step = ("      - name: Build\n"
+                              "        id: build\n")
+                if build is not None:
+                    build_step += "        if: %s\n" % build
+                build_step += "        run: cabal build all\n"
             step = "      - name: Funnel working directory\n"
             if step_cond is not None:
                 step += "        if: %s\n" % step_cond
             step += ("        run: |\n"
                      "          bash scripts/check-funnel-cwd.sh"
                      " --in-container\n")
-            haskell = "      - run: cabal test all\n" + step
+            haskell = "      - run: cabal test all\n" \
+                + build_step + step
             other = "      - run: cabal test all\n"
             texts[workflow] = ("jobs:\n"
                                "  haskell:\n" + job_if +
@@ -7722,16 +8027,94 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             " --in-container")
 
     @staticmethod
+    def funnel_nested_exit_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel command after a NESTED `if`
+        whose every path exits (`if if [ -n "$TAKE" ]; then exit 0;
+        else true; fi; then exit 0; fi; <funnel>` -- probed: bash
+        exits before the funnel for BOTH values of TAKE -- the set
+        path exits inside, the unset path takes the outer `then`
+        which exits): an unreachable command -- a filled cell over
+        this shape must stay failing."""
+        return TestMatrixRow0.funnel_run_line_texts(
+            'if if [ -n "$TAKE" ]; then exit 0; else true; fi;'
+            " then exit 0; fi;"
+            " bash scripts/check-funnel-cwd.sh --in-container")
+
+    @staticmethod
+    def funnel_exit_chain_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel command after a chain that
+        exits on every live path (`[ -n "$TAKE" ] && exit 0 || exit
+        0; <funnel>` -- probed: the set path exits past `&&`, the
+        unset path short-circuits past `&&` and exits past `||`,
+        so bash never reaches the tail either way): an unreachable
+        command -- a filled cell over this shape must stay failing."""
+        return TestMatrixRow0.funnel_run_line_texts(
+            '[ -n "$TAKE" ] && exit 0 || exit 0;'
+            " bash scripts/check-funnel-cwd.sh --in-container")
+
+    @staticmethod
+    def funnel_continued_chain_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel command on the line AFTER a
+        trailing `||` inside a literal `run: |` block (`true ||` +
+        newline + the funnel line -- probed: bash joins the lines
+        into one logical chain and short-circuits, so the funnel
+        never runs): an unreachable command -- a filled cell over
+        this shape must stay failing."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - name: Funnel working directory\n"
+                   "        run: |\n"
+                   "          true ||\n"
+                   "          bash scripts/check-funnel-cwd.sh"
+                   " --in-container\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
+    @staticmethod
+    def funnel_continued_live_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs invoke the funnel point on the line AFTER a
+        trailing `||` whose head fails (`false ||` + newline + the
+        funnel line, in a literal `run: |` block -- the joined chain
+        runs its tail): a genuine invocation (a filled cell passes)."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - name: Funnel working directory\n"
+                   "        run: |\n"
+                   "          false ||\n"
+                   "          bash scripts/check-funnel-cwd.sh"
+                   " --in-container\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
+    @staticmethod
     def push_presence_texts(hlint=True, storage=True, hlint_cond=None,
-                            storage_cond=None):
+                            storage_cond=None, with_build=False):
         """Minimal push-fast-shaped workflow text (the real two-space
         job shape) carrying the HLint ratchet step and/or the
         non-root storage step (each under its own optional `if:`
         condition): the HLint command mirrors the live ratchet
         invocation (the hlint binary over tree targets with its log
         redirect and `|| rc=$?` capture); the storage line IS the
-        frozen non-root invocation."""
+        frozen non-root invocation. `with_build` adds an enabled
+        `id: build` step ahead of both (for skip-gated legs, whose
+        prerequisite must resolve)."""
         steps = "      - run: cabal test all\n"
+        if with_build:
+            steps += ("      - name: Build\n"
+                      "        id: build\n"
+                      "        run: cabal build all\n")
         if hlint:
             steps += "      - name: HLint ratchet (no new hints)\n"
             if hlint_cond is not None:
@@ -7776,23 +8159,32 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # (`-es` cluster) operand, a funnel command after an
         # unconditional `exit`/`exec` inside a dynamic `if` branch
         # (`;` and `&&` forms, both terminators), a funnel command
-        # after an `if` whose every reachable branch terminates, and
-        # a funnel command at the tail of a short-circuited `||`
-        # chain (`true || false || <funnel>` -- plus the comment/
-        # echo/heredoc/misplaced-flag/empty-heredoc/syntax-only/
-        # redirect/disabled/unknown-condition/job-disabled/unreachable/
-        # stdin/exit-branch/both-branches-exit/or-chain-plus-real
+        # after an `if` whose every reachable branch terminates, a
+        # funnel command at the tail of a short-circuited `||`
+        # chain (`true || false || <funnel>`), a funnel command
+        # after a NESTED `if` whose every path exits, a funnel
+        # command after a chain that exits on every live path
+        # (`[ -n "$TAKE" ] && exit 0 || exit 0`), a funnel command
+        # on the line after a trailing `||` (continuation newline),
+        # and a skip-gated funnel step whose `build` prerequisite
+        # is MISSING or SKIPPED (plus the comment/echo/heredoc/
+        # misplaced-flag/empty-heredoc/syntax-only/redirect/
+        # disabled/unknown-condition/job-disabled/unreachable/
+        # stdin/exit-branch/both-branches-exit/or-chain/nested/
+        # exit-chain/continued/missing-build/skipped-build-plus-real
         # half-landings) all fail. A heredoc FOLLOWED by a genuine
         # invocation (named and empty delimiters), a `-c` command
         # string that genuinely invokes the point, a genuine
         # invocation with a real flag plus a redirection, a step
-        # under the planned skip-gated condition (both files, either
-        # file, and under a job-level `always()`), a statically-true
+        # under the planned skip-gated condition with an ENABLED
+        # `id: build` step ahead of it (both files, either file,
+        # and under a job-level `always()`), a statically-true
         # condition, reachable `&&` chains, a `-e` (no `-s`) interpreter
         # invocation, a funnel BEFORE a branch `exit`, a funnel in the
         # `else` branch, a funnel AFTER a may-exit `if`, a funnel
-        # after an `if` whose `else` path survives, and a funnel at
-        # the tail of a `false && true ||` chain, all pass.
+        # after an `if` whose `else` path survives, a funnel at
+        # the tail of a `false && true ||` chain, and a funnel on
+        # the line after a trailing `||` whose head fails, all pass.
         # The extractor is grounded on the REAL ci.yml (the
         # `haskell` section spans its steps, not the next job; the run
         # parser finds its real steps; the condition parser finds the
@@ -7825,13 +8217,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.check_funnel_wiring_matches_matrix(
             redirect_real["ci"], redirect_real["push"], filled)
         skip = self.FUNNEL_SKIP_PREDICATE
-        skip_both = self.funnel_conditioned_texts(skip, skip)
+        skip_both = self.funnel_conditioned_texts(
+            skip, skip, ci_build=None, push_build=None)
         self.check_funnel_wiring_matches_matrix(
             skip_both["ci"], skip_both["push"], filled)
-        skip_push = self.funnel_conditioned_texts(None, skip)
+        skip_push = self.funnel_conditioned_texts(
+            None, skip, push_build=None)
         self.check_funnel_wiring_matches_matrix(
             skip_push["ci"], skip_push["push"], filled)
-        skip_ci = self.funnel_conditioned_texts(skip, None)
+        skip_ci = self.funnel_conditioned_texts(
+            skip, None, ci_build=None)
         self.check_funnel_wiring_matches_matrix(
             skip_ci["ci"], skip_ci["push"], filled)
         job_always = self.funnel_conditioned_texts(
@@ -7866,6 +8261,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         and_or_chain = self.funnel_and_or_chain_texts()
         self.check_funnel_wiring_matches_matrix(
             and_or_chain["ci"], and_or_chain["push"], filled)
+        continued_live = self.funnel_continued_live_texts()
+        self.check_funnel_wiring_matches_matrix(
+            continued_live["ci"], continued_live["push"], filled)
         # Non-vacuous comment fixture: the flag substring IS present in
         # both haskell sections (a section-substring check would accept
         # this shape) -- only the run-command parse rejects it.
@@ -8036,6 +8434,89 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 any("check-funnel-cwd.sh" in run
                     and "--in-container" in run for run in runs),
                 workflow)
+        # Non-vacuous nested/exit-chain/continued fixtures: the
+        # invocation tokens ARE present as separate uncommented words
+        # in both haskell jobs (a no-merge parse, an exited-paths-
+        # retained chain parse, and a newline-splitting parse would
+        # each accept its shape) -- only the merged-status, live-
+        # path, and continuation-joining rules reject them.
+        nested_exit = self.funnel_nested_exit_texts()
+        exit_chain = self.funnel_exit_chain_texts()
+        continued = self.funnel_continued_chain_texts()
+        for texts in (nested_exit, exit_chain, continued):
+            for workflow in ("ci", "push"):
+                runs = self.haskell_step_runs(texts[workflow])
+                self.assertTrue(
+                    any("check-funnel-cwd.sh" in run
+                        and "--in-container" in run for run in runs),
+                    workflow)
+        # Non-vacuous prerequisite fixtures: the genuine invocation
+        # IS present in uncommented run text in both haskell jobs
+        # (an id-blind evaluator would accept these shapes) -- only
+        # the resolution rule rejects them. The missing-build shape
+        # carries the skip predicate with NO `id: build` step; the
+        # skipped-build shape carries one under `if: ${{ false }}`.
+        missing_build = self.funnel_conditioned_texts(skip, skip)
+        skipped_build = self.funnel_conditioned_texts(
+            skip, skip, ci_build="${{ false }}",
+            push_build="${{ false }}")
+        for texts in (missing_build, skipped_build):
+            for workflow in ("ci", "push"):
+                pairs = self.haskell_step_run_conditions(
+                    texts[workflow])
+                funnels = [pair for pair in pairs
+                           if "check-funnel-cwd.sh" in pair[0]
+                           and "--in-container" in pair[0]]
+                self.assertEqual(len(funnels), 1, workflow)
+                self.assertEqual(funnels[0][1], skip, workflow)
+        for workflow in ("ci", "push"):
+            triples = self.job_steps(
+                skipped_build[workflow], "haskell")
+            builds = [triple for triple in triples
+                      if triple[2] == "build"]
+            self.assertEqual(len(builds), 1, workflow)
+            self.assertEqual(builds[0][1], "${{ false }}", workflow)
+            self.assertEqual(
+                [triple[2] for triple in
+                 self.job_steps(missing_build[workflow], "haskell")],
+                [None, None])
+        # Unit pins for step-id extraction: a dash-line `id:`, a
+        # step-indent `id:`, and a `uses:`-only step id all resolve;
+        # a deeper `id:` line is block content, never a key; a
+        # duplicated `id:` never resolves (fail closed).
+        id_text = ("jobs:\n"
+                   "  haskell:\n"
+                   "    steps:\n"
+                   "      - id: first\n"
+                   "        run: cabal build all\n"
+                   "      - name: Second\n"
+                   "        id: second\n"
+                   "        uses: actions/cache@v6\n"
+                   "      - name: Third\n"
+                   "        run: |\n"
+                   "          echo id: not-a-key\n")
+        self.assertEqual(
+            [triple[2] for triple in
+             self.job_steps(id_text, "haskell")],
+            ["first", "second", None])
+        dup_text = ("jobs:\n"
+                    "  haskell:\n"
+                    "    steps:\n"
+                    "      - id: build\n"
+                    "        id: build\n"
+                    "        run: cabal build all\n"
+                    "      - run: cabal test all\n"
+                    "        if: steps.build.outcome == 'success'\n")
+        dup_triples = self.job_steps(dup_text, "haskell")
+        self.assertNotIsInstance(dup_triples[0][2], str)
+        dup_steps = [(step_id, cond)
+                     for _, cond, step_id in dup_triples]
+        for route in ("pr", "push"):
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    dup_steps, 1),
+                route)
         # Unit pins for the heredoc stripper (raw shell text, no YAML
         # layer): `<<-` strips leading TABs only (a space-indented
         # lookalike does NOT terminate); `<<<` is a herestring (no body
@@ -8111,12 +8592,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # statically-false disables on both; the planned skip term
         # enables on both (per-route: the skip rule governs push runs
         # only, and on push the term holds except on a deliberate
-        # skip -- the planned execution); outcome prerequisites and
-        # parenthesized/reordered families enable; disjunctions,
-        # negations, off-path statuses, unknown terms, empty and
-        # malformed expressions, and duplicated keys disable
-        # everywhere (fail closed).
+        # skip -- the planned execution); outcome prerequisites
+        # enable only with an ENABLED earlier same-job step behind
+        # the id (parenthesized/reordered families included);
+        # missing/ambiguous/later/disabled prerequisites, job-level
+        # prerequisites (no step context), disjunctions, negations,
+        # off-path statuses, unknown terms, empty and malformed
+        # expressions, and duplicated keys disable everywhere (fail
+        # closed).
         skip_term = "needs.route.outputs.skip != 'true'"
+        enabled_build = [("build", None)]
+        skipped_build_ctx = [("build", "${{ false }}")]
         for route in ("pr", "push"):
             self.assertTrue(
                 self.step_condition_enabled(None, route), route)
@@ -8136,18 +8622,87 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 route)
             self.assertTrue(
                 self.step_condition_enabled(
-                    self.FUNNEL_SKIP_PREDICATE, route),
+                    self.FUNNEL_SKIP_PREDICATE, route,
+                    enabled_build, 1),
                 route)
             self.assertTrue(
                 self.step_condition_enabled(
                     "success() && steps.build.outcome == 'success'"
-                    " && %s" % skip_term, route),
+                    " && %s" % skip_term, route,
+                    enabled_build, 1),
                 route)
             self.assertTrue(
                 self.step_condition_enabled(
                     "${{ (success()) && (steps['build'].outcome"
                     ' == "success") }}',
-                    route),
+                    route, enabled_build, 1),
+                route)
+            self.assertTrue(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("setup", None), ("build", None)], 2),
+                route)
+            self.assertTrue(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("setup", None),
+                     ("build", "steps.setup.outcome == 'success'")],
+                    2),
+                route)
+            self.assertTrue(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("build", "${{ %s }}" % skip_term)], 1),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    self.FUNNEL_SKIP_PREDICATE, route),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    self.FUNNEL_SKIP_PREDICATE, route, [], 0),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    skipped_build_ctx, 1),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    self.FUNNEL_SKIP_PREDICATE, route,
+                    skipped_build_ctx, 1),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("other", None)], 1),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("build", None)], 0),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [(None, None), ("build", None)], 0),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("build", None), ("build", None)], 2),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("setup", "${{ false }}"),
+                     ("build", "steps.setup.outcome == 'success'")],
+                    2),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "steps.build.outcome == 'success'", route,
+                    [("build", "github.event_name == 'push'")], 1),
                 route)
             self.assertFalse(
                 self.step_condition_enabled(
@@ -8186,14 +8741,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # commands never yield (`false &&`, `true ||`, `if false`,
         # post-`exit`/`exec` in the same scope (including inside a
         # dynamic `if` branch), past an `if` whose every reachable
-        # branch terminates, past a short-circuited chain tail,
+        # branch terminates, past a short-circuited chain tail
+        # (including across a continuation newline), past a NESTED
+        # `if` whose every path exits, past a chain that exits on
+        # every live path, past a merged-status short-circuit,
         # loop/case/function/`[[` bodies, array words);
         # may-executed commands yield (unknown `&&`/`||`
         # predecessors, dynamic `if` sides, pipelines, negation,
         # subshells, groups, `$(...)` even inside arrays,
         # post-subshell/pipeline `exit`, pre-`exit`/`else`/after-`if`
         # branch shapes, surviving-`else` tails, `||`-rescued
-        # chains).
+        # chains, mixed merged-status `if`s, fall-through `if`s,
+        # joined continuations whose head runs the tail).
         inv = "bash scripts/check-funnel-cwd.sh --in-container"
         dead = [
             "false && %s" % inv,
@@ -8213,6 +8772,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "if unk; then exit; elif unk2; then exit; else exit; fi;"
             " %s" % inv,
             "[ -f x ] && false || exit; %s" % inv,
+            'if if [ -n "$TAKE" ]; then exit 0; else true; fi;'
+            " then exit 0; fi; %s" % inv,
+            '[ -n "$TAKE" ] && exit 0 || exit 0; %s' % inv,
+            "cmd && exit || exit; %s" % inv,
+            "true ||\n%s" % inv,
+            "true && exit ||\n%s" % inv,
+            "if unk; then true; else true; fi || %s" % inv,
+            "if unk; then false; else false; fi && %s" % inv,
+            "if unk; then exit; else true; fi || %s" % inv,
             "{ exit; }; %s" % inv,
             "exec true; %s" % inv,
             "if [ -f x ]; then exit; %s; fi" % inv,
@@ -8252,6 +8820,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             % inv,
             "if unk; then exit; elif unk2; then echo; else exit; fi;"
             " %s" % inv,
+            "if unk; then true; else false; fi && %s" % inv,
+            "if unk; then true; fi && %s" % inv,
+            "if unk; then exit; else true; fi && %s" % inv,
+            "false ||\n%s" % inv,
+            "true &&\n%s" % inv,
+            "cmd &&\n%s" % inv,
+            "cmd && exit; %s" % inv,
+            "cmd || exit; %s" % inv,
             "! [ -f x ] && %s" % inv,
             "false && exit; %s" % inv,
             "if unk; then exit; fi; %s" % inv,
@@ -8546,6 +9122,66 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "or-chain-skipped-plus-real-is-half-landing":
                 (or_skipped["ci"],
                  planned["push"], filled),
+            # The funnel command after a NESTED `if` whose every
+            # path exits in BOTH haskell jobs (with the cell
+            # filled): bash exits before the funnel for BOTH values
+            # of TAKE -- never counts as landing.
+            "nested-exit-only-both-jobs":
+                (nested_exit["ci"],
+                 nested_exit["push"], filled),
+            # Nested-exit in one file, a real invocation in the
+            # other: still a half-landing, not a landing.
+            "nested-exit-plus-real-is-half-landing":
+                (nested_exit["ci"],
+                 planned["push"], filled),
+            # The funnel command after a chain that exits on every
+            # live path in BOTH haskell jobs (with the cell
+            # filled): bash never reaches the tail either way --
+            # never counts as landing.
+            "exit-chain-only-both-jobs":
+                (exit_chain["ci"],
+                 exit_chain["push"], filled),
+            # Exit-chain in one file, a real invocation in the
+            # other: still a half-landing, not a landing.
+            "exit-chain-plus-real-is-half-landing":
+                (exit_chain["ci"],
+                 planned["push"], filled),
+            # The funnel command on the line after a trailing `||`
+            # in BOTH haskell jobs (with the cell filled): bash
+            # joins the lines and short-circuits -- never counts
+            # as landing.
+            "continued-chain-only-both-jobs":
+                (continued["ci"],
+                 continued["push"], filled),
+            # Continued-chain in one file, a real invocation in
+            # the other: still a half-landing, not a landing.
+            "continued-chain-plus-real-is-half-landing":
+                (continued["ci"],
+                 planned["push"], filled),
+            # A skip-gated funnel step whose `build` prerequisite
+            # is MISSING (no `id: build` step) in BOTH haskell jobs
+            # (with the cell filled): success is not established --
+            # never counts as landing.
+            "missing-build-only-both-jobs":
+                (missing_build["ci"],
+                 missing_build["push"], filled),
+            # Missing-build in one file, a real invocation in the
+            # other: still a half-landing, not a landing.
+            "missing-build-plus-real-is-half-landing":
+                (missing_build["ci"],
+                 planned["push"], filled),
+            # A skip-gated funnel step whose `build` prerequisite
+            # is SKIPPED (`if: ${{ false }}`) in BOTH haskell jobs
+            # (with the cell filled): a skipped step never succeeds
+            # -- never counts as landing.
+            "skipped-build-only-both-jobs":
+                (skipped_build["ci"],
+                 skipped_build["push"], filled),
+            # Skipped-build in one file, a real invocation in the
+            # other: still a half-landing, not a landing.
+            "skipped-build-plus-real-is-half-landing":
+                (skipped_build["ci"],
+                 planned["push"], filled),
         }
         for name, (ci_text, push_text, cell) in bad.items():
             with self.subTest(shape=name):
@@ -8582,6 +9218,32 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     "steps.ossl-cache.outputs.cache-hit == 'true'"]))
         self.assertIsNone(self.haskell_job_condition(ci_text))
 
+    def check_ci_suite_split_matches_jobs(self, ci_yml_text):
+        """The frozen CI suite split as EXECUTED `cabal test`
+        invocations: the TARGET ARGUMENTS (+ flags) collected from
+        the owning jobs' enabled steps must equal exactly the
+        frozen 7-target suite (plain in `haskell`, `--flags=+usdt`
+        in `haskell-usdt`) plus the separate non-root storage
+        invocation and its `+usdt` variant (each exactly the
+        storage target with its live flags). Comments, mentions,
+        and strings contribute no invocation (same
+        invocation-structure rigor as the funnel check), so a
+        commented-out suite or an appended extra target fails."""
+        seven = list(self.CI_SUITE_TARGETS)
+        storage = [self.STORAGE_SUITE]
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                ci_yml_text, "haskell", "pr"),
+            [(seven, []),
+             (storage, ["--test-show-details=direct"])],
+            "haskell")
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                ci_yml_text, "haskell-usdt", "pr"),
+            [(seven, ["--flags=+usdt"]),
+             (storage, ["--flags=+usdt", "--test-show-details=direct"])],
+            "haskell-usdt")
+
     def test_ci_suite_split_exact(self):
         # The frozen CI suite split: 7 NAMED Cabal targets + the normal
         # and +usdt non-root storage invocations, exactly as CI runs them.
@@ -8592,10 +9254,88 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                          self.NONROOT_STORAGE_INVOCATIONS)
         self.assertEqual(len(self.NONROOT_STORAGE_INVOCATIONS), 2)
         ci_yml = (REPO / ".github" / "workflows" / "ci.yml").read_text()
-        self.assertIn("cabal test " + " ".join(self.CI_SUITE_TARGETS),
-                      ci_yml)
-        for invocation in self.NONROOT_STORAGE_INVOCATIONS:
-            self.assertIn(invocation, ci_yml)
+        # The owning jobs carry no job-level condition (both run
+        # unconditionally on their routes -- collection would yield
+        # nothing under a disabled job).
+        self.assertIsNone(self.job_condition(ci_yml, "haskell"))
+        self.assertIsNone(self.job_condition(ci_yml, "haskell-usdt"))
+        # The frozen storage strings ARE executable invocations with
+        # the expected targets and flags (parsed, not substringed).
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                self.NONROOT_STORAGE_INVOCATIONS[0]),
+            [(["haskoki-storage-tests"], ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                self.NONROOT_STORAGE_INVOCATIONS[1]),
+            [(["haskoki-storage-tests"],
+              ["--flags=+usdt", "--test-show-details=direct"])])
+        self.check_ci_suite_split_matches_jobs(ci_yml)
+        # Mutation: BOTH 7-target invocations COMMENTED OUT in an
+        # in-memory ci.yml copy -- the target strings are still
+        # present (a whole-file substring check still passes), but
+        # the parsed comparison must fail (no executable suite).
+        seven_line = "cabal test " + " ".join(self.CI_SUITE_TARGETS)
+        self.assertEqual(ci_yml.count(seven_line), 2)
+        commented = ci_yml.replace(
+            "          " + seven_line, "          # " + seven_line)
+        self.assertIn(seven_line, commented)
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(commented)
+        # Mutation: `haskoki-storage-tests` APPENDED to the target
+        # list of BOTH 7-target invocations -- the frozen substring
+        # is still present (a substring check still passes), but the
+        # parsed targets no longer equal the frozen 7, so the gate
+        # must fail.
+        appended = ci_yml.replace(
+            seven_line, seven_line + " haskoki-storage-tests")
+        self.assertIn(seven_line, appended)
+        self.assertEqual(appended.count(seven_line), 2)
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(appended)
+        # Unit pins for the collector (raw run texts): a commented
+        # line, an `echo` mention, a quoted string, a `cabal build`
+        # line, and an unreachable command contribute nothing; a
+        # direct invocation, an `su -c` string (any user), and a
+        # `bash -c` string collect with targets/flags split (`--`
+        # ends option parsing).
+        seven = " ".join(self.CI_SUITE_TARGETS)
+        self.assertEqual(
+            self.cabal_test_targets_in_run("cabal test " + seven),
+            [(list(self.CI_SUITE_TARGETS), [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "cabal test %s --flags=+usdt 2>&1 | tee t.log"
+                % seven),
+            [(list(self.CI_SUITE_TARGETS), ["--flags=+usdt"])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "su runner -s /bin/bash -c 'cabal test"
+                " haskoki-storage-tests --test-show-details=direct'"),
+            [(["haskoki-storage-tests"], ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "bash -c 'cabal test haskoki-tests -- -weird-target'"),
+            [(["haskoki-tests", "-weird-target"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run("# cabal test " + seven), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "echo 'cabal test %s'" % seven), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "'cabal test %s'" % seven), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run("cabal build all"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "false && cabal test " + seven), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "cabal test %s && cabal test haskoki-storage-tests"
+                % seven),
+            [(list(self.CI_SUITE_TARGETS), []),
+             (["haskoki-storage-tests"], [])])
         # The local whole-suite invocation is the tree's `cabal test all`.
         run_gates = (REPO / "scripts" / "run-gates.sh").read_text()
         self.assertIn("cabal test all", run_gates)
@@ -8688,7 +9428,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ci_text, both, hlint_filled, storage_filled)
         skip = self.FUNNEL_SKIP_PREDICATE
         skip_gated = self.push_presence_texts(
-            True, True, hlint_cond=skip, storage_cond=skip)
+            True, True, hlint_cond=skip, storage_cond=skip,
+            with_build=True)
         self.check_push_presence_matches_matrix(
             ci_text, skip_gated, hlint_filled, storage_filled)
         failing = {
