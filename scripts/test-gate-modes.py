@@ -5792,6 +5792,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False  # unbalanced wrapper: broken expression
         if text == "":
             return False
+        text = _T.condition_rewrite_bang_operand_comparisons(text)
         if text.lower() == "true":
             return True
         if text.lower() == "false":
@@ -5916,8 +5917,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         branch pushes except main, no tags, so every push ref
         starts with `refs/heads/`: a prefix at or above it
         decides True; past it some branch fits (undecided);
-        anything diverging decides False)."""
+        anything diverging decides False). GitHub's `startsWith`
+        is NOT case sensitive (the expressions docs), so the
+        prefix reads lowercased (the shape skeletons are
+        lowercase already; digits never shift)."""
         _T = TestMatrixRow0
+        prefix = prefix.lower()
         if shape == "merge":
             base = _T.REF_PULL_PREFIX
             if base.startswith(prefix):
@@ -5950,8 +5955,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         order, either quote style) -- decided per route against
         the route's known ref (the main ref exactly, the PR
         merge-ref shape and the push branch shape via
-        `ref_shape_startswith_verdict`) -- else None (not a
-        startsWith term). An undecided shape (a PR number the
+        `ref_shape_startswith_verdict`; GitHub's `startsWith`
+        is NOT case sensitive, so the prefix reads lowercased)
+        -- else None (not a startsWith term). An undecided shape
+        (a PR number the
         prefix only partly pins, a branch-specific prefix on
         push) fails closed to False (the step is not proven to
         run)."""
@@ -5961,7 +5968,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             squashed)
         if match is None:
             return None
-        prefix = match.group(2)
+        prefix = match.group(2).lower()
         if route == "main":
             return _T.ROUTE_REFS["main"].startswith(prefix)
         if route == "pr":
@@ -6035,6 +6042,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False  # unbalanced wrapper: broken expression
         if text == "":
             return False
+        text = _T.condition_rewrite_bang_operand_comparisons(text)
         if text.lower() == "true":
             return True
         if text.lower() == "false":
@@ -6180,14 +6188,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `startsWith(github.ref, '<prefix>')` term -- may-run per
         route (the prefix overlaps at least one eligible ref;
         when `negated`, the prefix FAILS on at least one
-        eligible ref) -- else None (not a startsWith term)."""
+        eligible ref; GitHub's `startsWith` is NOT case
+        sensitive, so the prefix reads lowercased) -- else
+        None (not a startsWith term)."""
         _T = TestMatrixRow0
         match = re.match(
             r"^startsWith\(github\.ref,(['\"])(.*)\1\)$",
             squashed)
         if match is None:
             return None
-        prefix = match.group(2)
+        prefix = match.group(2).lower()
         if route == "main":
             matched = _T.ROUTE_REFS["main"].startswith(prefix)
             return (not matched) if negated else matched
@@ -6367,21 +6377,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         normalizes (parens, paired `!`s) to a ref constraint
         (`==` / `!=` / `startsWith` / negated-`startsWith` on
         `github.ref` -- a net-negated arm constrains through
-        the flipped predicate); non-ref arms triage by truth on
-        the route (an arm holding there collapses the whole
-        negation to false -- the OR is true wherever it holds;
-        an arm failing there drops out -- it never forces the
-        OR true); compound, prerequisite, and unrecognized arms
-        (and net-negated non-ref arms) stay false (documented
-        misses). The surviving constraints solve JOINTLY over
-        the route's eligible refs -- one ref must satisfy them
-        all, so a tautology-under-NOT like `!((ref==X) ||
-        (ref!=X))` is unsatisfiable and stays passing (a naive
-        per-arm De Morgan would falsely redden it)."""
+        the flipped predicate); a grouped, unnegated `||` arm
+        FLATTENS first (its members join the same falsify-all
+        list -- a leading `!` binds to the first member only,
+        so each member re-normalizes independently);
+        non-ref arms triage by truth on the route (an arm
+        holding there collapses the whole negation to false --
+        the OR is true wherever it holds; an arm failing there
+        drops out -- it never forces the OR true); negated
+        groups, conjunctions, prerequisites, and unrecognized
+        arms (and net-negated non-ref arms) stay false
+        (documented misses). The surviving constraints solve
+        JOINTLY over the route's eligible refs -- one ref must
+        satisfy them all, so a tautology-under-NOT like
+        `!((ref==X) || !(ref==X))` is unsatisfiable and stays
+        passing (a naive per-arm De Morgan would falsely
+        redden it)."""
         _T = TestMatrixRow0
         constraints = []
-        for arm in arms:
-            text = arm.strip()
+        todo = list(arms)
+        while todo:
+            text = _T.condition_strip_parens(todo.pop(0).strip())
+            if _T.condition_has_top_or(text) \
+                    and len(_T.condition_split_top_and(text)) == 1:
+                # A grouped, unnegated disjunction: every member
+                # must be false for the OR to fail, so the
+                # members join the falsify-all list (nested
+                # groups recurse through this same step).
+                todo.extend(_T.condition_split_top_or(text))
+                continue
             net_negated = False
             while True:
                 text = _T.condition_strip_parens(text.strip())
@@ -6419,14 +6443,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def condition_ref_constraint_holds(kind, value, ref):
         """True when the exact ref satisfies the `(kind, value)`
         constraint (`==` / `!=` equality, `sw` / `!sw`
-        prefix)."""
+        prefix -- GitHub's `startsWith` is NOT case sensitive
+        (the expressions docs), so prefix tests read
+        lowercased)."""
         if kind == "==":
             return ref == value
         if kind == "!=":
             return ref != value
         if kind == "sw":
-            return ref.startswith(value)
-        return not ref.startswith(value)
+            return ref.lower().startswith(value.lower())
+        return not ref.lower().startswith(value.lower())
 
     @staticmethod
     def condition_not_or_constraints_hold(constraints, route):
@@ -6435,7 +6461,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `condition_not_or_may_run`). `main` checks its single
         exact ref; `push` solves over eligible branches (an `==`
         pins the candidate, else required/forbidden prefixes
-        decide); `pr` solves over the merge-ref shape. No
+        decide (case-insensitively -- GitHub's `startsWith`
+        is); `pr` solves over the merge-ref shape. No
         constraints holds vacuously (every arm dropped as
         route-false -- the OR is false wherever that happens)."""
         _T = TestMatrixRow0
@@ -6479,14 +6506,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         for kind, value in constraints:
             if kind != "sw":
                 continue
-            if base.startswith(value):
+            if base.lower().startswith(value.lower()):
                 continue  # above the base: no restriction
-            if value.startswith(base):
+            if value.lower().startswith(base.lower()):
                 base = value  # extends the base
                 continue
             return False  # diverges: no common branch ref
         for kind, value in constraints:
-            if kind == "!sw" and base.startswith(value):
+            if kind == "!sw" \
+                    and base.lower().startswith(value.lower()):
                 return False  # every extension starts with it
         return True
 
@@ -6520,9 +6548,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             if base is None:
                 base = value
-            elif base.startswith(value):
+            elif base.lower().startswith(value.lower()):
                 continue  # above the base: no restriction
-            elif value.startswith(base):
+            elif value.lower().startswith(base.lower()):
                 base = value  # extends the base
             else:
                 return False  # diverge: no common merge ref
@@ -6535,12 +6563,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if _T.ref_shape_startswith_verdict(
                     "merge", value) is True:
                 return False  # every merge ref starts with it
-            if base is not None and base.startswith(value):
+            if base is not None \
+                    and base.lower().startswith(value.lower()):
                 return False  # every base extension starts with it
         if base is not None \
-                and _T.PR_MERGE_REF_RE.match(base) is not None:
+                and _T.PR_MERGE_REF_RE.match(base.lower()) is not None:
+            # The base fully pins one merge ref (letter case is
+            # rigid there, so the pinned ref is the lowered
+            # base): every `!=` must exclude it literally.
             return all(
-                value != base for kind, value in constraints
+                value != base.lower() for kind, value in constraints
                 if kind == "!=")
         return True
 
@@ -6617,6 +6649,180 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 out.append(char)
                 i += 1
         return "".join(out)
+
+    # A string literal GitHub's loose `==` coerces to a NUMBER
+    # instead of NaN (the expressions docs: a legal JSON number;
+    # the empty string separately reads 0): a boolean compared
+    # against one of these is NOT decided (a 0-spelling matches
+    # `false`, a 1-spelling matches `true`), so the
+    # bang-operand rewrite below skips them (a miss, never a
+    # wrong constant).
+    BANG_OPERAND_NUMERIC_LITERAL = re.compile(
+        r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$")
+
+    @staticmethod
+    def condition_rewrite_bang_operand_comparisons(text):
+        """Expression text with every unary-`!`-on-operand
+        comparison replaced by its GitHub constant: the runner
+        binds `!` (Token.cs precedence 16) TIGHTER than `==`/`!=`
+        (precedence 10), so `!github.ref == '<lit>'` parses as
+        `(!github.ref) == '<lit>'` -- a boolean against a string.
+        The expressions docs coerce mismatched `==` operands to
+        numbers (`false`->0, `true`->1, a non-numeric string->NaN,
+        the empty string->0), hence `==` is always false and `!=`
+        always true there -- EXCEPT against numeric-spelling (or
+        empty) literals, which genuinely compare (skipped: a
+        miss, never a wrong constant). A `!` before `(` still
+        negates the whole group (group negation -- untouched),
+        and a `!` with no comparison after its operand (a bare
+        `!startsWith(...)`, `!success()`) keeps the existing
+        flipped-predicate/miss paths. Quote-aware (a `!` inside
+        quotes never fires); bang runs (`!!X == ...`) collapse
+        the same way (the operand stays boolean)."""
+        out = []
+        i, n = 0, len(text)
+        quote = None
+        while i < n:
+            char = text[i]
+            if quote is not None:
+                out.append(char)
+                if char == "\\" and i + 1 < n:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                if char == quote:
+                    quote = None
+                i += 1
+                continue
+            if char == "'" or char == '"':
+                quote = char
+                out.append(char)
+                i += 1
+                continue
+            if char == "!" and not text.startswith("!=", i):
+                match = TestMatrixRow0.condition_match_bang_operand(
+                    text, i)
+                if match is not None:
+                    replacement, end = match
+                    out.append(replacement)
+                    i = end
+                    continue
+            out.append(char)
+            i += 1
+        return "".join(out)
+
+    @staticmethod
+    def condition_match_bang_operand(text, start):
+        """`(replacement, end)` when `text[start:]` opens a
+        unary-`!` run whose operand is followed by a top-level
+        `==`/`!=` string-literal comparison (see
+        `condition_rewrite_bang_operand_comparisons`) -- the
+        GitHub constant (`false` for `==`, `true` for `!=`) plus
+        the offset just past the literal -- else None (a group
+        operand, a non-literal or missing comparison, a
+        numeric/empty literal, or any malformed shape)."""
+        _T = TestMatrixRow0
+        i, n = start, len(text)
+        # The bang run (`!`, `!!`, `! !` -- each `!` keeps the
+        # operand boolean, so the count never matters).
+        while i < n and (text[i] == "!" or text[i] in " \t\n"):
+            i += 1
+        if i >= n or text[i] == "(":
+            return None  # group negation: not this shape
+        # Scan the operand (idents, balanced parens/brackets,
+        # quoted literals) to its end at the bang's own level.
+        depth = 0
+        quote = None
+        start_operand = i
+        while i < n:
+            char = text[i]
+            if quote is not None:
+                if char == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if char == quote:
+                    if quote == "'" and text.startswith("''", i):
+                        i += 2
+                        continue
+                    quote = None
+                i += 1
+                continue
+            if char == "'" or char == '"':
+                quote = char
+                i += 1
+                continue
+            if char == "(" or char == "[":
+                depth += 1
+                i += 1
+                continue
+            if char == ")" or char == "]":
+                if depth == 0:
+                    break
+                depth -= 1
+                i += 1
+                continue
+            if depth == 0 and (text.startswith("&&", i)
+                               or text.startswith("||", i)
+                               or char == ","):
+                break
+            if depth == 0 and (text.startswith("==", i)
+                               or text.startswith("!=", i)):
+                break
+            if depth == 0 and char in " \t\n":
+                break
+            i += 1
+        if quote is not None or depth != 0 or i == start_operand:
+            return None  # unbalanced or empty operand
+        while i < n and text[i] in " \t\n":
+            i += 1
+        if text.startswith("==", i):
+            constant = "false"
+            i += 2
+        elif text.startswith("!=", i):
+            constant = "true"
+            i += 2
+        else:
+            return None  # no comparison after the operand
+        while i < n and text[i] in " \t\n":
+            i += 1
+        if i >= n or (text[i] != "'" and text[i] != '"'):
+            return None  # the far side is not a string literal
+        literal_quote = text[i]
+        i += 1
+        literal_chars = []
+        closed = False
+        while i < n:
+            char = text[i]
+            if literal_quote == "'" and text.startswith("''", i):
+                literal_chars.append("''")
+                i += 2
+                continue
+            if char == "\\" and i + 1 < n:
+                literal_chars.append(char)
+                literal_chars.append(text[i + 1])
+                i += 2
+                continue
+            if char == literal_quote:
+                closed = True
+                i += 1
+                break
+            literal_chars.append(char)
+            i += 1
+        if not closed:
+            return None
+        literal = "".join(literal_chars)
+        if literal == "" \
+                or _T.BANG_OPERAND_NUMERIC_LITERAL.match(
+                    literal) is not None:
+            return None  # genuinely numeric: not decided
+        trail = i
+        while trail < n and text[trail] in " \t\n":
+            trail += 1
+        if trail < n and not text.startswith("&&", trail) \
+                and not text.startswith("||", trail) \
+                and text[trail] not in "),":
+            return None  # the comparison does not end here
+        return (constant, i)
 
     @staticmethod
     def condition_strip_parens(text):
@@ -11055,6 +11261,91 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             depth, event, ref)
 
     @staticmethod
+    def tar_command_extract_dests(command):
+        """The SET of `-C`/`--directory` destinations (normpath'd)
+        one shell command extracts the sdist into: a tar-family
+        executable (same peel as `command_extracts_sdist`) in
+        EXTRACT mode, each destination spelling (separate `-C`
+        / `--directory` (a trailing-`C` cluster takes its value
+        separate too), attached `-C<dir>` (in-cluster included)
+        / `--directory=<dir>`) kept only when ABSOLUTE and
+        carrying the `sdist-verify` marker. A missing `-C`
+        (extraction into an unknown cwd), a relative or
+        marker-less destination, creation mode, and mentions
+        contribute nothing -- an unbindable extraction never
+        binds a rebuild to it."""
+        _T = TestMatrixRow0
+        try:
+            argv = shlex.split(
+                _T.strip_redirections(command), posix=True)
+        except ValueError:
+            return set()
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        argv, _, _ = _T.peel_time_command(argv)
+        if argv is None or not argv:
+            return set()
+        if os.path.basename(argv[0]) not in _T.SDIST_TAR_BINARIES:
+            return set()
+        rest = argv[1:]
+        if not rest:
+            return set()
+        if not _T.tar_flag_word_extracts(rest[0]) and not any(
+                _T.tar_flag_word_extracts(word) for word in rest[1:]
+                if word.startswith("-")):
+            return set()
+        dests = set()
+        i, total = 0, len(rest)
+        while i < total:
+            word = rest[i]
+            value = None
+            if word == "--directory":
+                if i + 1 < total:
+                    value = rest[i + 1]
+                i += 2
+            elif word.startswith("--directory="):
+                value = word.split("=", 1)[1]
+                i += 1
+            elif word == "-f" or word == "--file":
+                i += 2  # the archive operand: never a dest
+            elif re.match(r"^-[A-Za-z]*C$", word) is not None:
+                if i + 1 < total:
+                    value = rest[i + 1]
+                i += 2
+            elif word.startswith("--"):
+                i += 1  # some other long option: not a dest
+            else:
+                attached = re.match(r"^-[A-Za-z]*C(.+)$", word)
+                if attached is not None:
+                    value = attached.group(1)
+                i += 1
+            if value is not None \
+                    and _T.SDIST_VERIFY_TOKEN in value \
+                    and os.path.isabs(value):
+                dests.add(os.path.normpath(value))
+        return dests
+
+    @staticmethod
+    def run_text_tar_extract_dests(run_text, depth=0, event=None,
+                                   ref=None):
+        """The SET of verify-tree destinations shell run text
+        EXTRACTS the sdist into (the union over its reachable
+        extraction commands -- same pipeline as
+        `run_text_extracts_sdist`, so comments, heredoc bodies,
+        mentions, and unreachable commands contribute
+        nothing)."""
+        dests = set()
+
+        def collect(command, at):
+            dests.update(
+                TestMatrixRow0.tar_command_extract_dests(command))
+            return False
+
+        TestMatrixRow0.run_text_matches(
+            run_text, collect, depth, event, ref)
+        return dests
+
+    @staticmethod
     def docker_run_mounts_verify_tree(option_words):
         """True when `docker run` option words (before the image)
         mount the verify tree: a `-v`/`--volume`/`--mount` VALUE
@@ -11118,18 +11409,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return False
 
     @staticmethod
-    def docker_run_workdir_and_verify_targets(option_words):
+    def docker_run_workdir_and_verify_targets(option_words,
+                                               dests=None):
         """`(workdir, targets)`: the EFFECTIVE workdir (the last
         `-w`/`--workdir` value -- separate, `=`-attached, or
         short-attached -- which selects the directory Cabal
         builds and tests; None when absent) and the CONTAINER
         paths of the verify-tree mounts (a `-v`/`--volume` value
         whose HOST part carries the `sdist-verify` marker, or a
-        `--mount` value whose source/src part does). The walk
-        skips every other option with its value (same tables as
-        the image parse), so a token-looking value of another
+        `--mount` value whose source/src part does -- or, when
+        `dests` is given, whose HOST part resolves INSIDE a tar
+        destination instead (see `sdist_mount_host_bound`): the
+        mounted tree IS the populated tree). The walk skips
+        every other option with its value (same tables as the
+        image parse), so a token-looking value of another
         option never qualifies."""
         _T = TestMatrixRow0
+        if dests is None:
+            volume_hit = _T.docker_volume_verify_target
+            mount_hit = _T.docker_mount_verify_target
+        else:
+            volume_hit = lambda value: _T.docker_volume_bound_target(
+                value, dests)
+            mount_hit = lambda value: _T.docker_mount_bound_target(
+                value, dests)
         hits = []
         workdir = None
         words = list(option_words)
@@ -11150,14 +11453,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if word in ("-v", "--volume"):
                 pos += 1
                 if pos < total:
-                    hit = _T.docker_volume_verify_target(words[pos])
+                    hit = volume_hit(words[pos])
                     if hit is not None:
                         hits.append(hit)
                 pos += 1
                 continue
             if word.startswith("--volume="):
-                hit = _T.docker_volume_verify_target(
-                    word.split("=", 1)[1])
+                hit = volume_hit(word.split("=", 1)[1])
                 if hit is not None:
                     hits.append(hit)
                 pos += 1
@@ -11165,14 +11467,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if word == "--mount":
                 pos += 1
                 if pos < total:
-                    hit = _T.docker_mount_verify_target(words[pos])
+                    hit = mount_hit(words[pos])
                     if hit is not None:
                         hits.append(hit)
                 pos += 1
                 continue
             if word.startswith("--mount="):
-                hit = _T.docker_mount_verify_target(
-                    word.split("=", 1)[1])
+                hit = mount_hit(word.split("=", 1)[1])
                 if hit is not None:
                     hits.append(hit)
                 pos += 1
@@ -11202,14 +11503,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     if letter == "v":
                         if slot == len(word) - 1:
                             if pos + 1 < total:
-                                hit = _T.docker_volume_verify_target(
-                                    words[pos + 1])
+                                hit = volume_hit(words[pos + 1])
                                 if hit is not None:
                                     hits.append(hit)
                             advance = 2
                         else:
-                            hit = _T.docker_volume_verify_target(
-                                word[slot + 1:])
+                            hit = volume_hit(word[slot + 1:])
                             if hit is not None:
                                 hits.append(hit)
                         break
@@ -11297,6 +11596,66 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if source is None or target is None:
             return None
         if TestMatrixRow0.SDIST_VERIFY_TOKEN not in source:
+            return None
+        if not target.startswith("/"):
+            return None
+        return target
+
+    @staticmethod
+    def sdist_mount_host_bound(host, dests):
+        """True when the mount HOST path resolves INSIDE a tar
+        destination (equal or under, path-boundary aware --
+        `/tmp/sdist-verify-old/...` is NOT inside
+        `/tmp/sdist-verify`, however shared the substring): the
+        host must be ABSOLUTE (a relative `-v` source names a
+        docker volume, never a host bind) and normpath into a
+        destination. A destination is only ever an absolute
+        marker-carrying path (see
+        `tar_command_extract_dests`), so a bound host carries
+        the marker implied -- no separate substring test."""
+        if not os.path.isabs(host):
+            return False
+        host = os.path.normpath(host)
+        for dest in dests:
+            if host == dest or host.startswith(dest + "/"):
+                return True
+        return False
+
+    @staticmethod
+    def docker_volume_bound_target(value, dests):
+        """The container path of a `-v`/`--volume` VALUE when its
+        HOST part resolves inside a tar destination (see
+        `sdist_mount_host_bound` -- the mounted tree IS the
+        populated tree, not merely a substring match), else
+        None."""
+        parts = value.split(":")
+        if len(parts) < 2:
+            return None
+        if not TestMatrixRow0.sdist_mount_host_bound(
+                parts[0], dests):
+            return None
+        if not parts[1].startswith("/"):
+            return None
+        return parts[1]
+
+    @staticmethod
+    def docker_mount_bound_target(value, dests):
+        """The container path of a `--mount` VALUE (comma
+        `key=value` pairs) when its source/src part resolves
+        inside a tar destination (see
+        `sdist_mount_host_bound`), else None."""
+        source, target = None, None
+        for pair in value.split(","):
+            key, eq, val = pair.partition("=")
+            if not eq:
+                continue
+            if key in ("source", "src"):
+                source = val
+            elif key in ("target", "dst", "destination"):
+                target = val
+        if source is None or target is None:
+            return None
+        if not TestMatrixRow0.sdist_mount_host_bound(source, dests):
             return None
         if not target.startswith("/"):
             return None
@@ -11505,11 +11864,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def command_rebuilds_unpacked_tree(command, depth=0, event=None,
-                                       ref=None):
+                                       ref=None, dests=None):
         """True when one shell command is the unpacked-tree
         REBUILD+TEST: a `docker run` mounting the verify tree (a
         `-v`/`--volume`/`--mount` value carrying the `sdist-verify`
-        marker) whose EFFECTIVE container command (an explicit
+        marker -- or, when `dests` is given, resolving INSIDE a
+        tar destination instead (see `sdist_mount_host_bound`),
+        so the rebuild runs against the tree THAT tar invocation
+        populated) whose EFFECTIVE container command (an explicit
         `--entrypoint` prepended -- the override EXECUTES, so an
         echo entrypoint never rebuilds; docker-layer wrappers
         ONLY -- a shell-builtin executable or entrypoint docker
@@ -11547,7 +11909,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not _T.docker_run_mounts_verify_tree(option_words):
             return False
         workdir, targets = _T.docker_run_workdir_and_verify_targets(
-            option_words)
+            option_words, dests)
         if workdir is None or not workdir.startswith("/"):
             return False
         if not _T.rebuild_cwd_in_tree(workdir, targets):
@@ -11573,16 +11935,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def run_text_rebuilds_unpacked_tree(run_text, depth=0, event=None,
-                                        ref=None):
+                                        ref=None, dests=None):
         """True when shell run text EXECUTES the unpacked-tree
         rebuild+test (same pipeline rigor as every other check --
         comments, heredoc bodies, mentions, and unreachable
-        commands never count)."""
+        commands never count). When `dests` is given, the
+        verify-tree mounts must resolve INSIDE a tar destination
+        (see `sdist_mount_host_bound`) -- the rebuild runs
+        against the populated tree."""
         _T = TestMatrixRow0
         return _T.run_text_matches(
             run_text,
             lambda command, at: _T.command_rebuilds_unpacked_tree(
-                command, at, event, ref),
+                command, at, event, ref, dests),
             depth, event, ref)
 
     @staticmethod
@@ -11742,29 +12107,69 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 run, event=event, ref=ref),
             may=may)
 
+    def sdist_extraction_dests_in_workflow(self, workflow_text,
+                                             route, may=False):
+        """The SET of verify-tree destinations the workflow text
+        EXTRACTS the sdist into on `route` (the union over its
+        ENABLED steps' reachable extraction commands -- same
+        enablement walk as `workflow_step_matches_on_route`,
+        trigger-blind under `may`)."""
+        if not may and not self.workflow_admits_route(
+                workflow_text, route):
+            return set()
+        judge = self.step_condition_may_run if may \
+            else self.step_condition_enabled
+        event = self.ROUTE_EVENTS[route]
+        ref = self.ROUTE_REFS[route]
+        dests = set()
+        for job in self.workflow_job_names(workflow_text):
+            if not judge(
+                    self.job_condition(workflow_text, job), route):
+                continue
+            triples = self.job_steps(workflow_text, job)
+            steps = [(step_id, condition)
+                     for _, condition, step_id in triples]
+            for pos, (run, condition, _) in enumerate(triples):
+                if run is None:
+                    continue
+                if judge(condition, route, steps, pos):
+                    dests.update(self.run_text_tar_extract_dests(
+                        run, event=event, ref=ref))
+        return dests
+
     def sdist_rebuild_test_executed_in_workflow(self, workflow_text,
                                                route, may=False):
         """True when an ENABLED step anywhere in the workflow text
         EXECUTES the unpacked-tree rebuild+test on `route` (a
         verify-tree mount running `cabal build` and `cabal test`
-        against it; with `may`, a step whose condition merely
-        overlaps the route counts -- the exclusion rule)."""
+        against it -- BOUND to the workflow's tar destinations
+        on the route (see `sdist_mount_host_bound`): the mount
+        must resolve INSIDE the tree a tar invocation populated,
+        not merely share its substring; with `may`, a step
+        whose condition merely overlaps the route counts -- the
+        exclusion rule)."""
         event = self.ROUTE_EVENTS[route]
         ref = self.ROUTE_REFS[route]
+        dests = self.sdist_extraction_dests_in_workflow(
+            workflow_text, route, may=may)
+        if not dests:
+            return False
         return self.workflow_step_matches_on_route(
             workflow_text, route,
             lambda run: self.run_text_rebuilds_unpacked_tree(
-                run, event=event, ref=ref),
+                run, dests=dests, event=event, ref=ref),
             may=may)
 
     def unpacked_sdist_executed_in_workflow(self, workflow_text,
                                             route, may=False):
         """True when the workflow text carries the unpacked-sdist
         flow on `route`: the EXTRACTION into the verify tree AND
-        the ACTUAL rebuild+test against it (a `true` in place of
-        the rebuild, or prep lines alone, never satisfies this;
-        with `may`, steps whose conditions merely overlap the
-        route count -- the exclusion rule)."""
+        the ACTUAL rebuild+test against THAT SAME tree (the
+        rebuild mounts bind to the tar destinations -- a `true`
+        in place of the rebuild, prep lines alone, or a rebuild
+        retargeted outside the populated tree never satisfies
+        this; with `may`, steps whose conditions merely overlap
+        the route count -- the exclusion rule)."""
         return self.sdist_extraction_executed_in_workflow(
             workflow_text, route, may=may) \
             and self.sdist_rebuild_test_executed_in_workflow(
@@ -14167,6 +14572,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  route in ("main", "push")),
                 ("startsWith(github.ref, 'refs/tags/v')",
                  False),
+                ("startsWith(github.ref, 'REFS/HEADS/')",
+                 route in ("main", "push")),
                 ("startsWith(github.ref, 'refs/heads/main')",
                  route == "main"),
                 ("startsWith(github.ref, 'refs/pull/12')",
@@ -17663,6 +18070,37 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_push_exclusions_and_sdist_split(
                 subshell_mutant, push_text, sdist_cell)
+        # Mutation: ONLY the docker bind source moves to
+        # `/tmp/sdist-verify-old/haskoki-$VER` (one line; the tar
+        # still extracts into /tmp/sdist-verify) -- the marker
+        # substring survives on BOTH halves (asserted), the tar
+        # destination is unchanged (asserted), but the mounted
+        # tree is NOT the populated tree, so the rebuild legs
+        # on both routes must fail (a substring check credits
+        # both halves independently instead).
+        old_mount = '-v "/tmp/sdist-verify/haskoki-$VER:/src"'
+        new_mount = '-v "/tmp/sdist-verify-old/haskoki-$VER:/src"'
+        self.assertEqual(ci_text.count(old_mount), 1)
+        mount_mutant = ci_text.replace(old_mount, new_mount)
+        self.assertIn("sdist-verify-old", mount_mutant)
+        self.assertIn("tar xzf", mount_mutant)
+        self.assertIn("-C /tmp/sdist-verify\n", mount_mutant)
+        for route in ("pr", "main"):
+            self.assertTrue(
+                self.sdist_extraction_executed_in_workflow(
+                    mount_mutant, route),
+                route)
+            self.assertFalse(
+                self.sdist_rebuild_test_executed_in_workflow(
+                    mount_mutant, route),
+                route)
+            self.assertFalse(
+                self.unpacked_sdist_executed_in_workflow(
+                    mount_mutant, route),
+                route)
+        with self.assertRaises(AssertionError):
+            self.check_push_exclusions_and_sdist_split(
+                mount_mutant, push_text, sdist_cell)
         # Push-fast legs (fixture texts; the live side stays the real
         # ci.yml, which always carries the unpacked rebuild): a
         # clean push file with the cell pending passes
@@ -17807,6 +18245,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     bench_cond="startsWith(github.ref,"
                     " 'refs/heads/feature/')"),
                  pending),
+            "mixed-case-startswith-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="startsWith(github.ref,"
+                    " 'REFS/HEADS/feature/')"),
+                 pending),
             "branch-equality-bench-on-push":
                 (self.push_sdist_texts(
                     bench=True,
@@ -17857,30 +18301,45 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "inner-bang-negated-disjunction-bench-on-push":
                 (self.push_sdist_texts(
                     bench=True,
-                    bench_cond="!(github.ref =="
+                    bench_cond="${{ !(github.ref =="
                     " 'refs/heads/main' || !startsWith(github.ref,"
-                    " 'refs/heads/'))"),
+                    " 'refs/heads/')) }}"),
                  pending),
             "inner-bang-negated-disjunction-other-job":
                 (self.push_sdist_texts(
                     other_bench=True,
-                    other_bench_cond="!(github.ref =="
+                    other_bench_cond="${{ !(github.ref =="
                     " 'refs/heads/main' || !startsWith(github.ref,"
-                    " 'refs/heads/'))"),
+                    " 'refs/heads/')) }}"),
                  pending),
             "inner-bang-negated-conjunction-bench-on-push":
                 (self.push_sdist_texts(
                     bench=True,
-                    bench_cond="!(github.ref =="
+                    bench_cond="${{ !(github.ref =="
                     " 'refs/heads/feature/a' && !github.ref =="
-                    " 'refs/heads/feature/b')"),
+                    " 'refs/heads/feature/b') }}"),
                  pending),
             "inner-bang-negated-conjunction-other-job":
                 (self.push_sdist_texts(
                     other_bench=True,
-                    other_bench_cond="!(github.ref =="
+                    other_bench_cond="${{ !(github.ref =="
                     " 'refs/heads/feature/a' && !github.ref =="
-                    " 'refs/heads/feature/b')"),
+                    " 'refs/heads/feature/b') }}"),
+                 pending),
+            "inner-bang-tautology-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="${{ !(github.ref =="
+                    " 'refs/heads/main' || !github.ref =="
+                    " 'refs/heads/main') }}"),
+                 pending),
+            "grouped-disjunction-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="${{ !((github.ref =="
+                    " 'refs/heads/main' || !startsWith(github.ref,"
+                    " 'refs/heads/')) || startsWith(github.ref,"
+                    " 'refs/tags/')) }}"),
                  pending),
             "excluded-job-on-push":
                 (self.push_sdist_texts(extra_job="pkcs11-kat"),
@@ -17976,6 +18435,64 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "# tar xzf f.tar.gz -C /tmp/sdist-verify"))
         self.assertFalse(self.run_text_extracts_sdist(
             "false && tar xzf f.tar.gz -C /tmp/sdist-verify"))
+        # Destination legs: the `-C`/`--directory` spellings
+        # (separate, attached, `--directory=`/`--directory `,
+        # trailing-`C` cluster, multi-`-C`) resolve to the
+        # populated tree; a missing `-C` (the marker names only
+        # the archive), a relative or marker-less destination,
+        # creation mode, mentions, and unreachable lines bind
+        # nothing.
+        dest = "/tmp/sdist-verify"
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar xzf f.tar.gz -C /tmp/sdist-verify"),
+            {dest})
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar -C/tmp/sdist-verify -xzf f.tar.gz"),
+            {dest})
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar --extract --directory=/tmp/sdist-verify"
+                " -f f.tar.gz"),
+            {dest})
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar -x -f f.tar.gz --directory /tmp/sdist-verify"),
+            {dest})
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar -xC /tmp/sdist-verify -f f.tar.gz"),
+            {dest})
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar -C /tmp/sdist-verify"
+                " -C /tmp/sdist-verify-2 -xf f"),
+            {dest, "/tmp/sdist-verify-2"})
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar xzf /tmp/sdist-verify/a.tar.gz"),
+            set())
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar xzf f.tar.gz -C /tmp/other"),
+            set())
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar xzf f.tar.gz -C sdist-verify"),
+            set())
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "tar czf /tmp/sdist-verify/f.tar.gz src"),
+            set())
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "echo tar xzf f.tar.gz -C /tmp/sdist-verify"),
+            set())
+        self.assertEqual(
+            self.run_text_tar_extract_dests(
+                "false && tar xzf f.tar.gz -C /tmp/sdist-verify"),
+            set())
         # Rebuild legs: a verify-tree mount running `cabal build`
         # AND `cabal test` IN that same tree counts (the live
         # shape, `time`-wrapped, `--volume=` spelling, a subdir
@@ -18043,6 +18560,75 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "# " + live_rebuild))
         self.assertFalse(self.run_text_rebuilds_unpacked_tree(
             "false && " + live_rebuild))
+        # Bound-mount legs: with tar destinations given, only a
+        # mount whose HOST resolves INSIDE one (equal or under,
+        # path-boundary aware) counts -- the package subdir and
+        # the destination itself bind; a sibling-prefix host
+        # (`-old`, however shared the substring), a relative
+        # host (a docker volume, never a bind), a `..`-escape,
+        # and a container-only marker bind nothing. The
+        # destination-unaware (loose) shape keeps its earlier
+        # legs above.
+        bound = {dest}
+        self.assertEqual(
+            self.docker_run_workdir_and_verify_targets(
+                ["-v", "/tmp/sdist-verify/foo-0.1:/src",
+                 "-w", "/src"],
+                bound),
+            ("/src", ["/src"]))
+        self.assertEqual(
+            self.docker_run_workdir_and_verify_targets(
+                ["-v", "/tmp/sdist-verify:/src", "-w", "/src"],
+                bound),
+            ("/src", ["/src"]))
+        self.assertEqual(
+            self.docker_run_workdir_and_verify_targets(
+                ["--mount",
+                 "type=bind,source=/tmp/sdist-verify/x,"
+                 "target=/src",
+                 "-w", "/src"],
+                bound),
+            ("/src", ["/src"]))
+        self.assertEqual(
+            self.docker_run_workdir_and_verify_targets(
+                ["-v", "/tmp/sdist-verify-old/haskoki-$VER:/src",
+                 "-w", "/src"],
+                bound),
+            ("/src", []))
+        self.assertEqual(
+            self.docker_run_workdir_and_verify_targets(
+                ["-v", "sdist-verify/x:/src", "-w", "/src"],
+                bound),
+            ("/src", []))
+        self.assertEqual(
+            self.docker_run_workdir_and_verify_targets(
+                ["-v", "/tmp/sdist-verify/../evil:/src",
+                 "-w", "/src"],
+                bound),
+            ("/src", []))
+        self.assertEqual(
+            self.docker_run_workdir_and_verify_targets(
+                ["--mount",
+                 "type=bind,source=/tmp/sdist-verify-old/x,"
+                 "target=/src",
+                 "-w", "/src"],
+                bound),
+            ("/src", []))
+        self.assertTrue(
+            self.run_text_rebuilds_unpacked_tree(
+                live_rebuild, dests=bound))
+        self.assertFalse(
+            self.run_text_rebuilds_unpacked_tree(
+                live_rebuild, dests=set()))
+        self.assertFalse(
+            self.run_text_rebuilds_unpacked_tree(
+                live_rebuild, dests={"/tmp/other"}))
+        self.assertFalse(
+            self.run_text_rebuilds_unpacked_tree(
+                live_rebuild.replace(
+                    "/tmp/sdist-verify/foo-0.1:/src",
+                    "/tmp/sdist-verify-old/foo-0.1:/src"),
+                dests=bound))
         # Rebuild cwd legs: the tracked directory AT EACH Cabal
         # invocation must sit inside the SAME unpacked tree -- a
         # `cd` out before either (or between the two), a
@@ -18210,15 +18796,26 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # shape holds on push and PR but not main); DIRECTLY
         # NEGATED arms (`!(A || !B)`, `!(A && !B)`) normalize
         # through the same solvers (every eligible non-main
-        # branch satisfies the first on push); jointly
-        # unsatisfiable forms (the old negated-OR, a
-        # tautology-under-NOT -- bang-free or inner-banged -- a
-        # double-pinned `==`) stay false; non-ref arms triage
-        # by truth on the route (route-true collapses,
-        # route-false drops out); prerequisites, unrecognized,
-        # and negated non-ref arms stay false (documented
-        # misses); double negations cancel to the positive
-        # form.
+        # branch satisfies the first on push) -- EXCEPT a bare
+        # `!ref == '<lit>'` arm, which GitHub parses as
+        # `(!ref) == '<lit>'` (unary `!` binds tighter than
+        # `==`): a boolean against a non-numeric string is
+        # always false (always true for `!=`), so the arm
+        # drops out (a genuinely negated comparison spells
+        # `!(ref == ...)`, parenthesized); grouped unnegated
+        # `||` arms FLATTEN into the same falsify-all list
+        # (nesting included -- a conjunction arm or a negated
+        # group still misses); jointly unsatisfiable forms
+        # (the old negated-OR, a genuine parenthesized
+        # tautology-under-NOT -- flat or flattened -- a
+        # double-pinned `==`) stay false; a numeric-spelling
+        # literal skips
+        # the constant rewrite (undecided -- the miss path);
+        # non-ref arms triage by truth on the route
+        # (route-true collapses, route-false drops out);
+        # prerequisites, unrecognized, and negated non-ref
+        # arms stay false (documented misses); double
+        # negations cancel to the positive form.
         may_cases = [
             ("${{ !(github.ref == 'refs/heads/main'"
              " || startsWith(github.ref, 'refs/tags/')) }}",
@@ -18272,9 +18869,46 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ("!(github.ref == 'refs/heads/feature/a'"
              " && !github.ref == 'refs/heads/feature/b')",
              {"push": True, "pr": True, "main": True}),
+            ("${{ !(github.ref == 'refs/heads/main'"
+             " || !github.ref == 'refs/heads/main') }}",
+             {"push": True, "pr": True, "main": False}),
             ("!(github.ref == 'refs/heads/main'"
-             " || !github.ref == 'refs/heads/main')",
+             " || !(github.ref == 'refs/heads/main'))",
              {"push": False, "pr": False, "main": False}),
+            ("!github.ref == 'refs/heads/feature/x'",
+             {"push": False, "pr": False, "main": False}),
+            ("!github.ref != 'refs/heads/feature/x'",
+             {"push": True, "pr": True, "main": True}),
+            ("!!github.ref == 'refs/heads/feature/x'",
+             {"push": False, "pr": False, "main": False}),
+            ("!github.ref == '0'",
+             {"push": True, "pr": True, "main": True}),
+            ("!((github.ref == 'refs/heads/main'"
+             " || !startsWith(github.ref, 'refs/heads/'))"
+             " || startsWith(github.ref, 'refs/tags/'))",
+             {"push": True, "pr": False, "main": False}),
+            ("!(((github.ref == 'refs/heads/main'"
+             " || github.ref == 'refs/heads/x')"
+             " || github.ref == 'refs/heads/y')"
+             " || github.ref == 'refs/heads/z')",
+             {"push": True, "pr": True, "main": False}),
+            ("!((github.ref == 'refs/heads/main'"
+             " || github.ref == 'refs/heads/main')"
+             " || !(github.ref == 'refs/heads/main'))",
+             {"push": False, "pr": False, "main": False}),
+            ("!((github.ref == 'refs/heads/a'"
+             " && github.ref == 'refs/heads/b')"
+             " || github.ref == 'refs/heads/c')",
+             {"push": False, "pr": False, "main": False}),
+            ("!(github.ref == 'refs/heads/main'"
+             " || !startsWith(github.ref, 'REFS/HEADS/'))",
+             {"push": True, "pr": False, "main": False}),
+            ("!(github.ref == 'refs/heads/x'"
+             " || startsWith(github.ref, 'REFS/HEADS/'))",
+             {"push": False, "pr": True, "main": False}),
+            ("!(github.ref == 'refs/heads/x'"
+             " || !startsWith(github.ref, 'REFS/PULL/'))",
+             {"push": False, "pr": True, "main": False}),
         ]
         for text, want in may_cases:
             for route, verdict in want.items():
