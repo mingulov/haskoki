@@ -10,9 +10,10 @@
 # generation dir lexically inside the store: absolute and escaping targets
 # refuse), reads generation.json `members:` (complete inventory, frozen
 # schema extension), compares the on-disk generation dir against the
-# declared inventory FIRST (on-disk-but-unlisted refuses with the frozen
-# `store generation has unlisted member` tamper literal; declared-but-
-# missing-on-disk takes the missing-member path), then validates the
+# declared inventory FIRST (a mismatch in EITHER direction -- an on-disk
+# file the inventory omits, or a declared member absent from the disk --
+# refuses with the frozen `store generation has unlisted member` tamper
+# literal, BEFORE staged validation), then validates the
 # STAGED MEMBERSHIP on the reconciled inventory (this stage: receipt.txt
 # + generation.json are mandatory and nothing else is supported -- the
 # fingerprint joins at stage 5) plus the COMPLETE declared inventory
@@ -72,17 +73,37 @@ try:
     members = inv.get("members")
 except (OSError, ValueError, AttributeError):
     raise SystemExit(2)
-if (not isinstance(members, list) or not members
+if (not isinstance(members, list)
         or len(set(members)) != len(members)
         or any(not isinstance(m, str) or not m or "/" in m
                or m in (".", "..") for m in members)):
     raise SystemExit(2)
-# DISK AGAINST MEMBERS FIRST: an on-disk file the inventory does not
-# list refuses with the frozen tamper literal -- even when that file is a
-# mandatory member (a receipt.txt present on disk but omitted from the
-# inventory is an unlisted member, never a missing mandatory one). A
-# declared member absent from the disk takes the missing-member path
-# below. Only the reconciled inventory reaches staged validation.
+# DECISION TABLE (disk = on-disk generation-dir entries, declared =
+# members:; evaluated top to bottom, first match wins):
+#   disk - declared != {}  -> exit 3 `store generation has unlisted
+#       member` (on-disk file the inventory omits: a tampered-in extra,
+#       receipt.txt omitted from members, or ANY on-disk file under an
+#       empty members list -- the on-disk generation.json alone forces
+#       this row, since it must exist to have been read).
+#   declared - disk != {}  -> exit 3 `store generation has unlisted
+#       member` (declared member absent from the disk: a deleted
+#       receipt, a never-written extra -- the missing direction of the
+#       same disk-vs-inventory mismatch, decided BEFORE
+#       mandatory-member validation like the extra direction).
+#   disk == declared, MANDATORY - declared != {} -> exit 4 `store
+#       generation is missing a mandatory member` (reconciled inventory
+#       without receipt.txt; the theoretical empty-members/empty-dir
+#       row falls through here -- unreachable in practice, since the
+#       on-disk generation.json always trips the first row first).
+#   disk == declared, declared - SUPPORTED != {} -> exit 3 unlisted
+#       literal (reconciled inventory declaring an unsupported member).
+#   reconciled + membership ok, member non-regular -> exit 2
+#       `store_read: bad generation` (symlink/dir/fifo member, or a
+#       member deleted between the listing and the validation).
+#   malformed inventory (non-list members, duplicates, non-string /
+#       empty / slashed / dot members) -> exit 2 bad generation. An
+#       EMPTY members list is well-formed, not malformed: it flows to
+#       the disk comparison above (first row).
 try:
     disk = set(os.listdir(gendir))
 except OSError:
@@ -91,7 +112,7 @@ declared = set(members)
 if disk - declared:
     raise SystemExit(3)
 if declared - disk:
-    raise SystemExit(2)
+    raise SystemExit(3)
 # STAGED MEMBERSHIP (explicit per-stage set, checked BEFORE copying): this
 # stage mandates receipt.txt + generation.json and supports nothing else;
 # the fingerprint joins BOTH sets at stage 5. A receipt-less inventory must
