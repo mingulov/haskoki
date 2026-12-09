@@ -611,7 +611,8 @@ class FixtureMixin:
             env.update(extra)
         return env
 
-    def task_setup(self, classifier=STUB_CLASSIFIER_COMPARE, marker=True):
+    def task_setup(self, classifier=STUB_CLASSIFIER_COMPARE, marker=True,
+                   outer_name="ws"):
         """Fixture world where current inputs match the banked receipt.
 
         Source repo: parent commit (banked) + HEAD (classified, carries the
@@ -621,8 +622,10 @@ class FixtureMixin:
         the parent with all three identities. The activation marker is
         committed at the base and persists to HEAD unless marker=False,
         which drops it at HEAD (over a still-marked parent), proving the
-        gate reads the CLASSIFIED rev. Returns a dict of handles."""
-        outer = self.make_outer()
+        gate reads the CLASSIFIED rev. outer_name renames the fixture
+        workspace root (a metacharacter name proves literal path
+        anchoring). Returns a dict of handles."""
+        outer = self.make_outer(name=outer_name)
         checker_remote, c1, c2 = self.make_checker()
         src = self.make_source({"app.txt": "v1\n",
                                 ".gate-modes-active": "gate-modes-active\n"},
@@ -1538,6 +1541,69 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(runner_log["argv"], "")
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "full")
+        self.assert_handoff_matches_final(ev)
+
+    def test_symlink_baseline_escape_refused_full(self):
+        # The allowlisted baseline re-pointed at EXTERNAL bytes: a symlink
+        # named baseline-fast-<...>-openssl-memory.json committed at the
+        # classified rev, pointing OUTSIDE the checkout at a json carrying
+        # the BANKED pin. The sampler must reject the symlink (lstat check
+        # before open): PRE resolves null and the run dispatches FULL even
+        # though the always-task stub says task and every other gate holds
+        # -- an external pin must never decide task eligibility.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        external = self.fresh_path("external")
+        external.mkdir()
+        (external / "evil.json").write_text(json.dumps(
+            {"schema_version": 1, "checker_pin": fix["c2"]}))
+        specdir = fix["src"] / "spec" / "pkcs11-check"
+        for path in specdir.glob("*.json"):
+            path.unlink()
+        (specdir / ("baseline-fast-%s-openssl-memory.json"
+                    % fix["c2"])).symlink_to(external / "evil.json")
+        head = self.commit_all(fix["src"], "baseline replaced by symlink")
+        proc, nonce = self.run_bank(fix["bank"], head, fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        # The outsider's pin -- even though it EQUALS the banked pin -- is
+        # not taken: the tree's baseline IS the pin, and a symlink is not
+        # a baseline in the tree.
+        self.assertEqual(json.loads((external / "evil.json").read_text())
+                         ["checker_pin"], fix["c2"])
+        self.assertIsNone(pre["checker_pin"])
+        self.assertIn("symlink in baseline path", proc.stderr)
+        baselines = list((ev / "checkout" / "spec" / "pkcs11-check").glob(
+            "baseline-fast-*-openssl-memory.json"))
+        self.assertEqual(len(baselines), 1)
+        self.assertTrue(baselines[0].is_symlink())
+        self.assert_task_verdict_forced_full(ev)
+
+    def test_checker_pin_resolves_under_metacharacter_path(self):
+        # A workspace path containing glob metacharacters: the sampler
+        # anchors to the LITERAL checkout directory and pattern-matches
+        # ONLY the basename, so the valid tracked baseline still resolves
+        # and the run dispatches TASK (current inputs match the banked
+        # receipt and the comparing classifier says task).
+        fix = self.task_setup(outer_name="ws[dev]")
+        self.assertIn("[dev]", str(fix["outer"]))
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertIn("[dev]", pre["checkout_dir"])
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
         self.assert_handoff_matches_final(ev)
 
     def test_malformed_receipt_identity_bytes_force_full(self):

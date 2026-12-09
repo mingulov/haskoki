@@ -160,23 +160,45 @@ else
 fi
 
 # --- current identity resolution (empty output = unresolved) ---
-# The baseline is opened NONBLOCKING and validated as a REGULAR FILE via
-# its descriptor before a byte is parsed (same pattern as the proxy
-# samplers below): a FIFO swapped under the baseline path after PRE
-# resolves to null instead of hanging the controller on a blocking read
-# with no writer. Bytes are parsed FROM THE VALIDATED DESCRIPTOR (never
-# re-opened by name); non-regular/unreadable baselines resolve to null.
+# The baseline lookup is anchored to the LITERAL checkout directory: the
+# sampler lists that directory and pattern-matches ONLY the basename
+# (baseline-fast-*-openssl-memory.json within spec/pkcs11-check/), so glob
+# metacharacters in the checkout path (a workspace named ws[dev]) cannot
+# alter resolution. Symlinks anywhere in the baseline's tree-relative path
+# are REJECTED (the baseline must be a regular file inside the checkout --
+# an allowlisted name re-pointed at external bytes resolves to null, never
+# to the outsider's pin). The baseline is opened NONBLOCKING and validated
+# as a REGULAR FILE via its descriptor before a byte is parsed (same
+# pattern as the proxy samplers below): a FIFO swapped under the baseline
+# path after PRE resolves to null instead of hanging the controller on a
+# blocking read with no writer. Bytes are parsed FROM THE VALIDATED
+# DESCRIPTOR (never re-opened by name); non-regular/unreadable baselines
+# resolve to null.
 resolve_checker_pin() {
   python3 - "$CHECKOUT_DIR" <<'PYEOF'
-import glob, json, os, re, stat, sys
-files = sorted(glob.glob(sys.argv[1]
-                          + "/spec/pkcs11-check/baseline-fast-*-openssl-memory.json"))
-if len(files) != 1:
-    print("bank-run: checker pin unresolved: %d baselines" % len(files),
+import fnmatch, json, os, re, stat, sys
+checkout = sys.argv[1]
+basedir = os.path.join(checkout, "spec", "pkcs11-check")
+try:
+    names = sorted(fnmatch.filter(
+        os.listdir(basedir), "baseline-fast-*-openssl-memory.json"))
+except OSError:
+    names = []
+if len(names) != 1:
+    print("bank-run: checker pin unresolved: %d baselines" % len(names),
           file=sys.stderr)
     raise SystemExit(0)
+probe = checkout
+for part in ("spec", "pkcs11-check", names[0]):
+    probe = os.path.join(probe, part)
+    if os.path.islink(probe):
+        print("bank-run: checker pin unresolved: symlink in baseline path",
+              file=sys.stderr)
+        raise SystemExit(0)
+path = os.path.join(basedir, names[0])
 def read_regular(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file: %s" % path)
@@ -190,7 +212,7 @@ def read_regular(path):
     finally:
         os.close(fd)
 try:
-    data = read_regular(files[0])
+    data = read_regular(path)
     pin = json.loads(data.decode("utf-8")).get("checker_pin")
 except (OSError, ValueError, AttributeError):
     print("bank-run: checker pin unresolved: unreadable baseline",
