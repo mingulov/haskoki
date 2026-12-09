@@ -610,11 +610,13 @@ class FixtureMixin:
         self.commit_all(outer, "outer init")
         return outer
 
-    def make_checker(self):
+    def make_checker(self, tracked_attributes=None):
         remote = self.fresh_path("checker-remote")
         remote.mkdir()
         self.git(remote, "-c", "init.defaultBranch=main", "init", "-q",
                  check=True)
+        if tracked_attributes is not None:
+            (remote / ".gitattributes").write_text(tracked_attributes)
         (remote / "check.py").write_text("# c1\n")
         c1 = self.commit_all(remote, "c1")
         (remote / "check.py").write_text("# c2\n")
@@ -792,7 +794,7 @@ class FixtureMixin:
         return env
 
     def task_setup(self, classifier=STUB_CLASSIFIER_COMPARE, marker=True,
-                   outer_name="ws"):
+                   outer_name="ws", tracked_attributes=None):
         """Fixture world where current inputs match the banked receipt.
 
         Source repo: parent commit (banked) + HEAD (classified, carries the
@@ -804,9 +806,12 @@ class FixtureMixin:
         which drops it at HEAD (over a still-marked parent), proving the
         gate reads the CLASSIFIED rev. outer_name renames the fixture
         workspace root (a metacharacter name proves literal path
-        anchoring). Returns a dict of handles."""
+        anchoring). tracked_attributes plants that .gitattributes content
+        in the fixture checker remote (tracked at both pins). Returns a
+        dict of handles."""
         outer = self.make_outer(name=outer_name)
-        checker_remote, c1, c2 = self.make_checker()
+        checker_remote, c1, c2 = self.make_checker(
+            tracked_attributes=tracked_attributes)
         src = self.make_source({"app.txt": "v1\n",
                                 ".gate-modes-active": "gate-modes-active\n"},
                                name="src")
@@ -3730,6 +3735,70 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertIs(final["identity_changed"], False)
         self.assertEqual(final["mode"], "task")
 
+    def test_checker_clone_defeats_tracked_attributes(self):
+        # A TRACKED conversion rule at the PRE pin must not reach the
+        # provisioned checker: the checker clone used to check out the
+        # remote HEAD BEFORE the conversion controls were installed, so a
+        # tracked eol=crlf rule converted the provisioned files, the
+        # follow-up checkout at the pin left those converted bytes in
+        # place, and the clean check failed closed (`checker checkout
+        # dirty`) on bytes the controller itself converted -- before FINAL
+        # was written. The controller now clones with --no-checkout and
+        # installs the controls (owned-empty template + the five checkout
+        # keys + the info/attributes neutralizer) BEFORE checking out the
+        # pin (same order as the seed clone), so the runner receives the
+        # EXACT pinned bytes. ONE real-controller run against a pinned
+        # fixture remote carrying a tracked `*.py text eol=crlf` rule
+        # proves: the runner-observed bytes equal the RAW blob bytes (via
+        # the PKCS11_CHECK_DIR export, never via a fixture-known path),
+        # the direct provisioned read agrees, HEAD == pin with empty
+        # status, and the run classifies end to end (comparing verdict +
+        # Final task, latch clear).
+        fix = self.task_setup(tracked_attributes="*.py text eol=crlf\n")
+        raw = subprocess.run(
+            ["git", "-C", str(fix["checker_remote"]), "show",
+             "%s:check.py" % fix["c2"]],
+            env=dict(self.env_base), capture_output=True, check=True).stdout
+        self.assertEqual(raw, b"# c2\n")
+        # The conversion rule is TRACKED at the pin (the setup is not
+        # vacuous: an initial checkout before the controls would convert).
+        attrs = subprocess.run(
+            ["git", "-C", str(fix["checker_remote"]), "show",
+             "%s:.gitattributes" % fix["c2"]],
+            env=dict(self.env_base), capture_output=True, check=True).stdout
+        self.assertIn(b"eol=crlf", attrs)
+        probe = self.write_stub(self.fresh_path("stub-checker-bytes.sh"),
+                                STUB_CHECKER_BYTES_PROBE)
+        env = dict(fix["env"], HASKOKI_RUNNER_BIN=str(probe))
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        provisioned = Path(pre["checkout_dir"]) / "pkcs11-check"
+        # The runner received the EXACT pinned bytes (via the export);
+        # the direct provisioned read agrees.
+        seen = dict(line.split() for line in
+                    (ev / "stub-checker-bytes.txt").read_text()
+                    .splitlines())
+        self.assertEqual(seen["check.py"],
+                         hashlib.sha256(raw).hexdigest())
+        self.assertEqual((provisioned / "check.py").read_bytes(), raw)
+        # HEAD == pin with an empty status (checkout clean), and the run
+        # classified end to end on those bytes.
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+
     def test_bad_selected_generation_refuses_run(self):
         # Fail closed: the selected base is unreadable (tampered inventory
         # or dangling pointer) -> the run refuses, never silently falls
@@ -3881,6 +3950,30 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         proc = self.run_store_read(outer, rev, dest)
         self.assertNotEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("store generation has unlisted member", proc.stderr)
+        self.assertEqual(list(dest.iterdir()), [])
+
+    def test_store_read_unlisted_on_disk_member_uses_frozen_literal(self):
+        # The on-disk generation dir is compared against the declared
+        # inventory FIRST: a receipt.txt present ON DISK but omitted from
+        # `members:` is an UNLISTED member (the frozen tamper literal),
+        # never a missing mandatory one -- the mandatory validation runs
+        # only on the reconciled inventory. The destination stays empty.
+        outer = self.make_outer()
+        store = outer / "ws" / "evidence" / "bank-receipts"
+        store.mkdir(parents=True)
+        rev = "f" * 40
+        gen = store / ("%s-bank-run" % rev)
+        gen.mkdir()
+        (gen / "receipt.txt").write_text("mode: full\n")
+        (gen / "generation.json").write_text(json.dumps(
+            {"rev": rev, "run_id": "bank-run",
+             "members": ["generation.json"]}))
+        (store / rev).symlink_to(gen.name)
+        dest = self.fresh_path("store-copy-unlisted-receipt")
+        proc = self.run_store_read(outer, rev, dest)
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr.strip(),
+                         "store generation has unlisted member")
         self.assertEqual(list(dest.iterdir()), [])
 
     # -- actor setup ----------------------------------------------------------
@@ -4074,16 +4167,21 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         # test_checker_clone_defeats_hostile_template for the behavioral
         # proofs). The shipped controller must: (a) pass the full five-key
         # `-c` set before the subcommand on EVERY clone line (the seed
-        # `--no-checkout` line and the checker `pkcs11-check` line) and
-        # EVERY checkout line (the seed `--detach` line and the checker
-        # pin line); (b) persist the same five keys into EACH fresh local
-        # config (`-c` does not persist through clone, so runner-time git
-        # operations would otherwise lose the controls); (c) write the
-        # info/attributes neutralizer (highest attribute precedence,
-        # above tracked .gitattributes) into EACH repo BEFORE its
-        # checkout runs. The scan fails on any key dropped from any line,
-        # any unlisted clone/checkout line, or any reordering that checks
-        # out before neutralizing.
+        # line and the checker `pkcs11-check` line) and EVERY checkout
+        # line (the seed `--detach` line and the checker pin line);
+        # (a2) NEITHER clone checks out before the controls are installed
+        # (`--no-checkout` on BOTH clone lines -- an initial checkout
+        # would apply a TRACKED conversion rule at the pin before the
+        # neutralizer lands, and the follow-up checkout leaves those
+        # converted bytes in place); (b) persist the same five keys into
+        # EACH fresh local config (`-c` does not persist through clone,
+        # so runner-time git operations would otherwise lose the
+        # controls); (c) write the info/attributes neutralizer (highest
+        # attribute precedence, above tracked .gitattributes) into EACH
+        # repo BEFORE its checkout runs. The scan fails on any key
+        # dropped from any line, any unlisted clone/checkout line, any
+        # clone that checks out, or any reordering that checks out before
+        # neutralizing.
         keys = (("core.hooksPath", "/dev/null"),
                 ("core.attributesFile", "/dev/null"),
                 ("core.autocrlf", "false"),
@@ -4095,10 +4193,14 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                   if re.search(r"(^|[^\w-])git ", ln)
                   and " clone " in ln]
         self.assertEqual(len(clones), 2)
-        self.assertTrue(any("--no-checkout" in code[n] for n in clones),
+        self.assertTrue(any('"$SRC_TOP"' in code[n] for n in clones),
                         "seed clone line missing")
         self.assertTrue(any("pkcs11-check" in code[n] for n in clones),
                         "checker clone line missing")
+        for n in clones:
+            self.assertIn("--no-checkout", code[n],
+                          "clone line checks out before the controls"
+                          " are installed: %s" % lines[n])
         checkouts = [n for n, ln in enumerate(code)
                      if re.search(r"(^|[^\w-])git ", ln)
                      and " checkout " in ln]
@@ -4563,13 +4665,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                                          cell["cmd"])
 
     FUNNEL_FLAG = "check-funnel-cwd.sh --in-container"
-    # An ACTUAL INVOCATION of the funnel execution point: the script token
-    # followed by the flag token (any inter-token whitespace, including a
-    # backslash-newline continuation joined before matching). A bare
-    # substring would also match comments, longer flags, and other scripts
-    # sharing the suffix.
-    FUNNEL_RUN_RE = re.compile(
-        r"(?<![\w.-])check-funnel-cwd\.sh\s+--in-container(?![\w=-])")
+    # The funnel execution point as an ACTUAL shell invocation: the script
+    # must be the INVOKED executable of a run: command (matched by
+    # basename, so any directory prefix counts) with the flag as a
+    # separate argument. A token-only match would also accept `echo`
+    # mentions, quoted non-execution shapes, and other scripts sharing
+    # the suffix -- none of which invoke the point.
+    FUNNEL_SCRIPT = "check-funnel-cwd.sh"
+    FUNNEL_ARG = "--in-container"
+    FUNNEL_SHELLS = frozenset({"bash", "sh", "dash"})
 
     @staticmethod
     def haskell_job_section(workflow_text):
@@ -4755,19 +4859,98 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             out.append(line if cut is None else line[:cut])
         return "\n".join(out)
 
+    @staticmethod
+    def split_shell_commands(text):
+        """Split run: text into shell commands (quote-aware).
+
+        Boundaries are unquoted `;`, `&`, `|`, `(`, `)` and newlines
+        (covering `;`, `&&`, `||`, pipes, backgrounding, and subshells);
+        single/double quotes and backslash escapes protect separators,
+        and empty segments are dropped. A `$(...)` substitution splits
+        at its parens, which is correct: an invocation nested inside one
+        still executes."""
+        commands, buf = [], []
+        in_single = in_double = escaped = False
+
+        def flush():
+            segment = "".join(buf).strip()
+            if segment:
+                commands.append(segment)
+            del buf[:]
+
+        for char in text:
+            if escaped:
+                buf.append(char)
+                escaped = False
+            elif char == "\\" and not in_single:
+                buf.append(char)
+                escaped = True
+            elif char == "'" and not in_double:
+                buf.append(char)
+                in_single = not in_single
+            elif char == '"' and not in_single:
+                buf.append(char)
+                in_double = not in_double
+            elif not in_single and not in_double and char in ";|&()\n":
+                flush()
+            else:
+                buf.append(char)
+        flush()
+        return commands
+
+    @staticmethod
+    def funnel_command_invokes_funnel(command):
+        """True when one shell command INVOKES the funnel execution point.
+
+        The command's words (POSIX shell lexing; an unlexable command
+        never counts) must run the funnel script as their executable --
+        either directly (`scripts/check-funnel-cwd.sh ...`, matched by
+        basename) or through a shell interpreter (`bash|sh|dash <script>
+        ...`, skipping the interpreter's short options) -- with
+        `--in-container` as a separate argument. Leading `VAR=value`
+        environment assignments are skipped. `echo <tokens>` mentions,
+        single-token quoted shapes, and longer flags never match: they
+        carry the words without invoking them."""
+        try:
+            argv = shlex.split(command, posix=True)
+        except ValueError:
+            return False
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        if not argv:
+            return False
+        if os.path.basename(argv[0]) in TestMatrixRow0.FUNNEL_SHELLS:
+            rest = argv[1:]
+            while rest and (rest[0] == "--"
+                            or re.match(r"^-[A-Za-z]", rest[0])):
+                rest.pop(0)
+            if not rest:
+                return False
+            return (os.path.basename(rest[0])
+                    == TestMatrixRow0.FUNNEL_SCRIPT
+                    and TestMatrixRow0.FUNNEL_ARG in rest[1:])
+        return (os.path.basename(argv[0])
+                == TestMatrixRow0.FUNNEL_SCRIPT
+                and TestMatrixRow0.FUNNEL_ARG in argv[1:])
+
     def funnel_step_in_haskell_job(self, workflow_text):
         """True when a haskell-job step ACTUALLY INVOKES the funnel
-        execution point: some jobs.haskell.steps[*].run command carries
-        the script-plus-flag invocation in UNCOMMENTED shell text (plan
-        stage 6 lands the step as a haskell-job step: "the
-        `check-funnel-cwd.sh --in-container` haskell-job step ADDED",
-        mirrored in BOTH files). A flag appearing only in comments -- a
-        `#`-comment line, a commented-out run line, a trailing comment --
-        does not count; neither does any step outside the haskell job."""
+        execution point: some jobs.haskell.steps[*].run command runs the
+        funnel script as its executable with --in-container among its
+        arguments, in UNCOMMENTED shell text (plan stage 6 lands the step
+        as a haskell-job step: "the `check-funnel-cwd.sh --in-container`
+        haskell-job step ADDED", mirrored in BOTH files).
+        Backslash-newline continuations join before matching. A flag
+        appearing only in comments -- a `#`-comment line, a commented-out
+        run line, a trailing comment -- does not count; neither does an
+        `echo` mention or any other non-invocation shape, nor any step
+        outside the haskell job."""
         for run in self.haskell_step_runs(workflow_text):
             code = re.sub(r"\\\n", "", run)
-            if self.FUNNEL_RUN_RE.search(self.strip_shell_comments(code)):
-                return True
+            for command in self.split_shell_commands(
+                    self.strip_shell_comments(code)):
+                if self.funnel_command_invokes_funnel(command):
+                    return True
         return False
 
     def check_funnel_wiring_matches_matrix(self, ci_yml_text,
@@ -4776,8 +4959,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         text None when the file does not exist yet) + the ci-funnel
         ci_push cell: the execution-point step lands as an ACTUAL
         haskell-job invocation (a jobs.haskell.steps[*].run command
-        carrying the script-plus-flag call in uncommented shell text --
-        comments never count) in BOTH CI files together (the plan stages
+        running the funnel script as its executable with the flag among
+        its arguments, in uncommented shell text -- comments and `echo`
+        mentions never count) in BOTH CI files together (the plan stages
         one haskell-job step in both files -- a half-landing is a wiring
         defect), and it is present exactly when the owning stage filled
         its ci_push cell (each stage fills its OWNED cells with the exact
@@ -5199,6 +5383,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 "    steps:\n" + other)
         return {"ci": text, "push": text}
 
+    @staticmethod
+    def funnel_echo_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel words ONLY as `echo` output text:
+        `run: echo 'bash scripts/check-funnel-cwd.sh --in-container'`.
+        The invocation tokens sit in uncommented run text, but no
+        jobs.haskell.steps[*].run command INVOKES the script -- a filled
+        cell over this shape must stay failing."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - run: echo 'bash scripts/check-funnel-cwd.sh"
+                   " --in-container'\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
     def test_funnel_gate_accepts_stage6_fill(self):
         # Durability proof (fixture): the SAME wiring predicate runs on
         # the stage-0 shape (no step in either CI file -- push-fast
@@ -5209,11 +5412,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # legs prove each direction is load-bearing: a flag missing where
         # the matrix says filled, a half-landing either way, a step
         # outside the haskell job, a filled cell with the file absent, a
-        # landed step with the cell still pending, and -- sharpest -- a
-        # flag present in BOTH haskell jobs ONLY IN COMMENTS (with the
-        # cell filled) all fail. The extractor is grounded on the REAL
-        # ci.yml (the `haskell` section spans its steps, not the next
-        # job; the run parser finds its real steps).
+        # landed step with the cell still pending, a flag present in BOTH
+        # haskell jobs ONLY IN COMMENTS (with the cell filled), and the
+        # invocation tokens in BOTH jobs ONLY AS `echo` OUTPUT (plus both
+        # comment/echo-plus-real half-landings) all fail. The extractor is
+        # grounded on the REAL ci.yml (the `haskell` section spans its
+        # steps, not the next job; the run parser finds its real steps).
         pending = {"cmd": None, "owner": 6, "status": "staged-pending"}
         scan = self.FROZEN_TASK0_FUNNEL_SCAN
         self.check_funnel_wiring_matches_matrix(
@@ -5236,6 +5440,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         for workflow in ("ci", "push"):
             self.assertIn(self.FUNNEL_FLAG,
                           self.haskell_job_section(commented[workflow]))
+        # Non-vacuous echo fixture: the invocation tokens ARE present in
+        # uncommented run text in both haskell jobs (a token-only check
+        # would accept this shape) -- only the executable-plus-arguments
+        # parse rejects it.
+        echoed = self.funnel_echo_texts()
+        for workflow in ("ci", "push"):
+            runs = self.haskell_step_runs(echoed[workflow])
+            self.assertTrue(
+                any("check-funnel-cwd.sh" in run
+                    and "--in-container" in run for run in runs),
+                workflow)
         # The planned layout keeps the local side intact: the
         # docker-helper line persists, carrying no CI flag.
         planned_local = ("# stage-6 run-gates.sh excerpt\n"
@@ -5275,6 +5490,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # still a half-landing, not a landing.
             "comment-plus-real-is-half-landing":
                 (self.funnel_comment_texts()["ci"],
+                 planned["push"], filled),
+            # The invocation tokens present in BOTH haskell jobs ONLY as
+            # `echo` output text (with the cell filled): mentions never
+            # count as landing.
+            "echo-only-both-jobs":
+                (self.funnel_echo_texts()["ci"],
+                 self.funnel_echo_texts()["push"], filled),
+            # Echo-only in one file, a real invocation in the other:
+            # still a half-landing, not a landing.
+            "echo-plus-real-is-half-landing":
+                (self.funnel_echo_texts()["ci"],
                  planned["push"], filled),
         }
         for name, (ci_text, push_text, cell) in bad.items():

@@ -752,8 +752,14 @@ prepare_checker() {
   # passed per-command AND persisted into the fresh local config, and the
   # info/attributes neutralizer lands before the checkout: the runner
   # receives the PINNED bytes, so run-vs-baseline checker skew stays
-  # impossible by construction.
-  git -C "$CHECKOUT_DIR" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true clone --template="$EVIDENCE_DIR/empty-template" "$_remote" pkcs11-check >&2 || {
+  # impossible by construction. The clone itself checks out NOTHING
+  # (--no-checkout, same order as the seed clone): an initial checkout
+  # before the controls are installed would apply a TRACKED conversion
+  # rule at the pin (verified: tracked eol=crlf checks out CRLF bytes),
+  # and the follow-up checkout at the pin leaves those converted bytes in
+  # place -- the clean check then fails closed on bytes the controller
+  # itself converted, before FINAL is written.
+  git -C "$CHECKOUT_DIR" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true clone --template="$EVIDENCE_DIR/empty-template" --no-checkout "$_remote" pkcs11-check >&2 || {
     printf 'bank-run: checker clone failed\n' >&2
     return 1
   }
