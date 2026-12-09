@@ -160,17 +160,38 @@ else
 fi
 
 # --- current identity resolution (empty output = unresolved) ---
+# The baseline is opened NONBLOCKING and validated as a REGULAR FILE via
+# its descriptor before a byte is parsed (same pattern as the proxy
+# samplers below): a FIFO swapped under the baseline path after PRE
+# resolves to null instead of hanging the controller on a blocking read
+# with no writer. Bytes are parsed FROM THE VALIDATED DESCRIPTOR (never
+# re-opened by name); non-regular/unreadable baselines resolve to null.
 resolve_checker_pin() {
   python3 - "$CHECKOUT_DIR" <<'PYEOF'
-import glob, json, re, sys
+import glob, json, os, re, stat, sys
 files = sorted(glob.glob(sys.argv[1]
                           + "/spec/pkcs11-check/baseline-fast-*-openssl-memory.json"))
 if len(files) != 1:
     print("bank-run: checker pin unresolved: %d baselines" % len(files),
           file=sys.stderr)
     raise SystemExit(0)
+def read_regular(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file: %s" % path)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 try:
-    pin = json.load(open(files[0])).get("checker_pin")
+    data = read_regular(files[0])
+    pin = json.loads(data.decode("utf-8")).get("checker_pin")
 except (OSError, ValueError, AttributeError):
     print("bank-run: checker pin unresolved: unreadable baseline",
           file=sys.stderr)
@@ -347,15 +368,26 @@ print(tops[0])
 PYEOF
 }
 
+# The MODE line is parsed INDEPENDENTLY of the identity bytes: the file is
+# read as bytes and only mode:-prefixed lines are decoded, so malformed
+# (non-UTF-8) identity content never aborts the mode read. Malformed
+# identity bytes resolve to UNRESOLVED in the classifier (full); a
+# malformed mode line itself is unusable (no output -> prev null -> full).
 parse_receipt_mode() {
   python3 - "$1" <<'PYEOF'
 import sys
 try:
-    lines = open(sys.argv[1]).read().splitlines()
+    with open(sys.argv[1], "rb") as handle:
+        raw = handle.read().splitlines()
 except OSError:
     raise SystemExit(0)
-modes = [ln[len("mode:"):].strip() for ln in lines
-         if ln.startswith("mode:")]
+modes = []
+for blob in raw:
+    if blob.startswith(b"mode:"):
+        try:
+            modes.append(blob[len(b"mode:"):].decode("ascii").strip())
+        except UnicodeDecodeError:
+            modes.append("")
 if len(modes) == 1 and modes[0] in ("full", "task"):
     print(modes[0])
 PYEOF

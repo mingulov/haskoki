@@ -40,7 +40,8 @@ STUB_SENTINEL = "HASKOKI-TASK0-FIXTURE-STUB"
 # ---------------------------------------------------------------------------
 
 # Comparing classifier: implements the frozen full-on-change/unknown rule
-# against PRE-request current values vs banked receipt lines. A later stage
+# against PRE-request current values vs banked receipt lines (malformed
+# identity bytes count as unresolved, never an abort). A later stage
 # ships the real scripts/decide-mode.sh; this stub is fixture-only scaffolding.
 STUB_CLASSIFIER_COMPARE = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: comparing classifier (fixture only).
@@ -63,14 +64,22 @@ shapes = {"checker": r"[0-9a-f]{40}",
 prefix = {"checker": "checker-pin:", "proxy": "proxy-pair:",
           "toolchain": "image id:"}
 try:
-    lines = open(prev["path"]).read().splitlines()
+    with open(prev["path"], "rb") as handle:
+        raw = handle.read().splitlines()
 except OSError:
     print("mode=full reason=bad-previous")
     raise SystemExit(0)
 got = {}
 for name, pfx in prefix.items():
-    vals = [ln[len(pfx):].strip() for ln in lines if ln.startswith(pfx)]
-    got[name] = vals[0] if len(vals) == 1 else None
+    pfxb = pfx.encode("ascii")
+    vals = [ln[len(pfxb):].strip() for ln in raw if ln.startswith(pfxb)]
+    if len(vals) != 1:
+        got[name] = None
+    else:
+        try:
+            got[name] = vals[0].decode("ascii")
+        except UnicodeDecodeError:
+            got[name] = None
 for name in ("checker", "proxy", "toolchain"):
     banked = got[name]
     if banked is None or re.fullmatch(shapes[name], banked) is None:
@@ -1486,6 +1495,89 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         final = self.read_json(ev / "run-request.json")
         self.assertIs(final["identity_changed"], False)
         self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+
+    def test_fifo_checker_baseline_never_hangs_controller(self):
+        # A FIFO swapped under the checkout baseline path AFTER PRE: the
+        # launch-time checker sampler opens NONBLOCKING and validates the
+        # descriptor as a regular file, so launch resolves null (fail
+        # closed) instead of hanging on a blocking read with no writer.
+        # Bounded by construction -- no writer ever appears and no
+        # blocking read runs; the generous timeout only converts a
+        # regression hang into a failure instead of wedging the suite.
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        hook = self.write_hook(
+            'for f in "$1"/spec/pkcs11-check/'
+            'baseline-fast-*-openssl-memory.json; do '
+            'rm -f "$f" && mkfifo "$f"; done\n',
+            name="midrun-hook-checker-fifo")
+        env = dict(fix["env"], HASKOKI_TEST_MIDRUN_HOOK=str(hook))
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], env, timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on a FIFO checker baseline (launch)")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        baselines = list((ev / "checkout" / "spec" / "pkcs11-check").glob(
+            "baseline-fast-*-openssl-memory.json"))
+        self.assertEqual(len(baselines), 1)
+        self.assertTrue(stat.S_ISFIFO(os.stat(baselines[0]).st_mode))
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+
+    def test_malformed_receipt_identity_bytes_force_full(self):
+        # mode: full intact + an invalid UTF-8 byte in checker-pin:: the
+        # controller parses MODE independently of the identity bytes (prev
+        # stays selected) while the malformed identity resolves to
+        # UNRESOLVED (full). FINAL is written, the runner runs full,
+        # exit 0 -- never an abort before FINAL.
+        fix = self.task_setup()
+        store = fix["outer"] / "ws" / "evidence" / "bank-receipts"
+        gen = next(iter(store.glob("%s-*" % fix["parent"])))
+        raw_lines = []
+        for ln in (gen / "receipt.txt").read_text().splitlines():
+            if ln.startswith("checker-pin:"):
+                raw_lines.append(
+                    b"checker-pin: \xff"
+                    + ln[len("checker-pin: "):].encode("ascii"))
+            else:
+                raw_lines.append(ln.encode("ascii"))
+        (gen / "receipt.txt").write_bytes(b"\n".join(raw_lines) + b"\n")
+        blob = (gen / "receipt.txt").read_bytes()
+        self.assertIn(b"\xff", blob)
+        self.assertTrue(blob.startswith(b"mode: full\n"))
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertIsNotNone(pre["prev_receipt"])
+        self.assertEqual(pre["prev_receipt"]["mode"], "full")
+        self.assertEqual(pre["prev_receipt"]["rev"], fix["parent"])
+        self.assertIn("mode=full reason=unresolved-checker",
+                      (ev / "stub-classifier-log.txt").read_text())
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=full reason=unresolved-checker\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "full")
 
