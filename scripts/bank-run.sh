@@ -9,8 +9,9 @@
 # pre-launch with a STICKY-FULL latch (any change or newly-unresolvable value
 # sets identity_changed=true; a change-back does NOT clear it), classifies via
 # the sibling scripts/decide-mode.sh (stdout grammar
-# `mode=(full|task)( reason=[a-z0-9-]+)?`; nonzero/garbage/absent classifier
-# means the controller substitutes mode=full reason=classifier-error), emits
+# `mode=(full|task)( reason=[a-z0-9-]+)?\n` EXACT, newline included;
+# nonzero/garbage/absent classifier means the controller substitutes
+# mode=full reason=classifier-error), emits
 # the FINAL run-request.json (PRE 8 + mode/run_id/forced/identity_changed/
 # lane_image_id = 13 fields) at evidence_dir/run-request.json, provisions the
 # checker at the launch pin, then invokes the runner via the FROZEN two-step
@@ -157,21 +158,17 @@ PYEOF
 TOOLCHAIN_NAME=${HASKOKI_TOOLCHAIN_IMAGE:-haskoki-dev}
 LANE_NAME=${HASKOKI_LANE_IMAGE:-ubuntu:26.04}
 
+# Identity is ALWAYS the Docker .Id re-inspected pre-launch (frozen). There
+# is deliberately NO verbatim-ID override: fixtures stub `docker` on PATH.
+# HASKOKI_TOOLCHAIN_IMAGE / HASKOKI_LANE_IMAGE select WHICH image to
+# inspect (still verified via .Id); they cannot fake an identity.
 resolve_toolchain_id() {
-  if [ -n "${HASKOKI_TOOLCHAIN_IMAGE_ID:-}" ]; then
-    printf '%s' "$HASKOKI_TOOLCHAIN_IMAGE_ID"
-    return 0
-  fi
   command -v docker >/dev/null 2>&1 || return 0
   docker image inspect --format '{{.Id}}' "$TOOLCHAIN_NAME" 2>/dev/null \
     || return 0
 }
 
 resolve_lane_id() {
-  if [ -n "${HASKOKI_LANE_IMAGE_ID:-}" ]; then
-    printf '%s' "$HASKOKI_LANE_IMAGE_ID"
-    return 0
-  fi
   command -v docker >/dev/null 2>&1 || return 0
   docker image inspect --format '{{.Id}}' "$LANE_NAME" 2>/dev/null \
     || return 0
@@ -311,20 +308,29 @@ fi
 CLASSIFIER="$BANK_BINDIR/decide-mode.sh"
 MODE="full"
 if [ -x "$CLASSIFIER" ]; then
+  # Capture to a FILE first: $(...) strips trailing newlines, which would
+  # make the missing-newline case unobservable. The grammar below enforces
+  # the binding newline-exact shape (single line, one trailing \n).
   set +e
-  CLF_OUT=$(bash "$CLASSIFIER" "$PRE_FILE" 2>"$EVIDENCE_DIR/classifier.stderr")
+  bash "$CLASSIFIER" "$PRE_FILE" >"$EVIDENCE_DIR/classifier.stdout" \
+    2>"$EVIDENCE_DIR/classifier.stderr"
   CLF_RC=$?
   set -e
-  MODE=$(printf '%s' "$CLF_OUT" | python3 -c '
+  MODE=$(python3 -c '
 import re, sys
 rc = int(sys.argv[1])
-text = sys.stdin.read()
-match = re.fullmatch(r"mode=(full|task)( reason=([a-z0-9-]+))?", text)
+try:
+    with open(sys.argv[2], "rb") as handle:
+        text = handle.read().decode("ascii")
+except (OSError, UnicodeDecodeError):
+    text = ""
+match = re.fullmatch(r"mode=(full|task)( reason=([a-z0-9-]+))?\n", text)
 if rc == 0 and match is not None:
     print(match.group(1))
 else:
     print("full")
-' "$CLF_RC")
+' "$CLF_RC" "$EVIDENCE_DIR/classifier.stdout")
+  CLF_OUT=$(cat "$EVIDENCE_DIR/classifier.stdout")
   printf 'bank-run: classifier rc=%s out=%s\n' "$CLF_RC" "$CLF_OUT" >&2
 else
   printf 'bank-run: no classifier present; running full\n' >&2

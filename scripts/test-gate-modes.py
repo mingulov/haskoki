@@ -153,6 +153,34 @@ ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
 } > "$ev/stub-probe.txt" 2>&1
 """
 
+# Stub docker (fixture only): the shipped controller has NO verbatim-ID
+# override (toolchain/lane identity is always the Docker .Id), so fixtures
+# put this stub FIRST on PATH. It keeps a name-keyed inventory from the
+# test-only HASKOKI_TEST_DOCKER_* env (consumed ONLY here, never by
+# bank-run.sh, which selects names via HASKOKI_TOOLCHAIN_IMAGE /
+# HASKOKI_LANE_IMAGE); any other invocation -- including an image name
+# outside the inventory -- fails, modelling inspect-failed as null.
+STUB_DOCKER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: stub docker (fixture only).
+if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+  name=""
+  for arg in "$@"; do name="$arg"; done
+  toolchain_name="${HASKOKI_TEST_DOCKER_TOOLCHAIN_NAME:-haskoki-dev}"
+  lane_name="${HASKOKI_TEST_DOCKER_LANE_NAME:-ubuntu:26.04}"
+  if [ "$name" = "$toolchain_name" ] \
+      && [ -n "${HASKOKI_TEST_DOCKER_TOOLCHAIN_ID:-}" ]; then
+    printf '%s\\n' "$HASKOKI_TEST_DOCKER_TOOLCHAIN_ID"
+    exit 0
+  fi
+  if [ "$name" = "$lane_name" ] \
+      && [ -n "${HASKOKI_TEST_DOCKER_LANE_ID:-}" ]; then
+    printf '%s\\n' "$HASKOKI_TEST_DOCKER_LANE_ID"
+    exit 0
+  fi
+fi
+exit 1
+"""
+
 _nonce_counter = itertools.count(1)
 _tick_counter = itertools.count(0)
 
@@ -377,12 +405,18 @@ class FixtureMixin:
 
     def standard_env(self, outer, runner, checker_remote, pairdir,
                      toolchain_id, lane_id=None, extra=None):
+        bindir = self.fresh_path("stubbin")
+        bindir.mkdir()
+        self.write_stub(bindir / "docker", STUB_DOCKER)
         env = {"HASKOKI_WS_ROOT": str(outer),
                "HASKOKI_RUNNER_BIN": str(runner),
                "HASKOKI_PROXY_DIR": str(pairdir),
                "HASKOKI_CHECKER_REMOTE": checker_remote.as_uri(),
-               "HASKOKI_TOOLCHAIN_IMAGE_ID": toolchain_id,
-               "HASKOKI_LANE_IMAGE_ID": lane_id or "sha256:" + "cc" * 32}
+               "HASKOKI_TEST_DOCKER_TOOLCHAIN_ID": toolchain_id,
+               "HASKOKI_TEST_DOCKER_LANE_ID":
+                   lane_id or "sha256:" + "cc" * 32,
+               "PATH": str(bindir) + os.pathsep
+               + self.env_base.get("PATH", "")}
         if extra:
             env.update(extra)
         return env
@@ -753,7 +787,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         # Toolchain: current image id differs from banked.
         fix = self.task_setup()
         env = dict(fix["env"],
-                   HASKOKI_TOOLCHAIN_IMAGE_ID="sha256:" + "22" * 32)
+                   HASKOKI_TEST_DOCKER_TOOLCHAIN_ID="sha256:" + "22" * 32)
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -837,10 +871,11 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "full")
         self.assertIn("mode=full reason=unresolved-proxy",
                       (ev / "stub-classifier-log.txt").read_text())
-        # Toolchain, current side: image that cannot be inspected.
+        # Toolchain, current side: image that cannot be inspected
+        # (unmapped name -> the stub docker fails -> null).
         fix = self.task_setup()
-        env = dict(fix["env"], HASKOKI_TOOLCHAIN_IMAGE="haskoki-test-no-such-image")
-        del env["HASKOKI_TOOLCHAIN_IMAGE_ID"]
+        env = dict(fix["env"],
+                   HASKOKI_TOOLCHAIN_IMAGE="haskoki-test-no-such-image")
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -909,11 +944,36 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
 
     def test_sticky_full_toolchain_image_id_changeback_still_full(self):
         fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
-        fix["env"] = dict(fix["env"],
-                          HASKOKI_TOOLCHAIN_IMAGE_ID="sha256:" + "22" * 32)
+        fix["env"] = dict(
+            fix["env"],
+            HASKOKI_TEST_DOCKER_TOOLCHAIN_ID="sha256:" + "22" * 32)
         self.assert_changeback_still_full(
             fix, {"HASKOKI_TEST_LAUNCH_TOOLCHAIN_IMAGE_ID":
                   fix["toolchain"]})
+
+    def test_no_verbatim_image_id_overrides(self):
+        # Toolchain/lane identity is ALWAYS the Docker .Id, re-inspected
+        # pre-launch (frozen): the shipped controller reads NO verbatim-ID
+        # override. Fixtures stub `docker` on PATH instead; the
+        # HASKOKI_TEST_DOCKER_*_ID vars are consumed ONLY by that stub.
+        source = BANK_RUN.read_text()
+        for var in ("HASKOKI_TOOLCHAIN_IMAGE_ID", "HASKOKI_LANE_IMAGE_ID",
+                    "HASKOKI_TEST_DOCKER_"):
+            self.assertNotIn(var, source)
+        # Behavioral: the removed names are IGNORED -- PRE/final values
+        # come from the docker inspection even when they are set.
+        fix = self.task_setup()
+        env = dict(fix["env"],
+                   HASKOKI_TOOLCHAIN_IMAGE_ID="sha256:" + "99" * 32,
+                   HASKOKI_LANE_IMAGE_ID="sha256:" + "98" * 32)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
+        self.assertEqual(final["lane_image_id"], "sha256:" + "cc" * 32)
 
     # -- fresh checkout + hermeticity -----------------------------------------
 
@@ -1075,6 +1135,14 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 "full", False),
             "nonzero": (
                 "printf '%s\\n' 'mode=task'; exit 3", "full", False),
+            # Newline-exact legs (binding grammar): the shape without the
+            # trailing newline -- or with an extra one -- is garbage.
+            "missing-newline": (
+                "printf '%s' 'mode=task'", "full", False),
+            "missing-newline-reason": (
+                "printf '%s' 'mode=task reason=x1'", "full", False),
+            "extra-newline": (
+                "printf 'mode=task\\n\\n'", "full", False),
         }
         for name, (body, want_mode, want_flag) in bodies.items():
             with self.subTest(name=name):
@@ -1137,7 +1205,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
 
     def test_stubs_fixture_only(self):
         for stub in (STUB_CLASSIFIER_COMPARE, STUB_CLASSIFIER_TASK,
-                     STUB_RUNNER, STUB_PROBE):
+                     STUB_RUNNER, STUB_PROBE, STUB_DOCKER):
             self.assertIn(STUB_SENTINEL, stub)
         self.assertFalse((SCRIPTS / "decide-mode.sh").exists())
         for path in sorted(SCRIPTS.iterdir()):
