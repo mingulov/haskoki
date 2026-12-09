@@ -6,9 +6,14 @@
 #   store_read <rev40> <tmpdir>
 #
 # Takes a SHARED flock on ws/evidence/bank-receipts/.admit.lock, resolves
-# the <rev> symlink ONCE (the target must name a single <rev>-<run-id>
-# generation dir lexically inside the store: absolute and escaping targets
-# refuse), reads generation.json `members:` (complete inventory, frozen
+# the <rev> symlink ONCE via os.readlink (the EXACT target bytes: shell
+# $(readlink) strips trailing newlines, so a dangling "<rev>-run\n" pointer
+# would otherwise resolve to the sibling "<rev>-run" and serve the WRONG
+# generation -- the exact target is validated as a generation name instead:
+# one trailing slash tolerated (the frozen pointer form), then a single
+# "<rev>-<run-id>" component with no slashes and no line breaks; absolute,
+# escaping, and newline-carrying targets refuse), reads generation.json
+# `members:` (complete inventory, frozen
 # schema extension), compares the on-disk generation dir against the
 # declared inventory FIRST (a mismatch in EITHER direction -- an on-disk
 # file the inventory omits, or a declared member absent from the disk --
@@ -53,18 +58,34 @@ store_read() {
   _sr_rc=1
   _sr_link="$_sr_root/$_sr_rev"
   if [ -L "$_sr_link" ]; then
-    _sr_target=$(readlink "$_sr_link") || _sr_target=""
-    _sr_target=${_sr_target%/}
-    _sr_gen=""
-    case "$_sr_target" in
-      ""|*/*) ;;
-      "$_sr_rev"-*) _sr_gen="$_sr_root/$_sr_target" ;;
-    esac
-    if [ -n "$_sr_gen" ] && [ -d "$_sr_gen" ] \
-        && [ ! -L "$_sr_gen" ]; then
-      if python3 - "$_sr_gen" "$_sr_tmp" <<'PYEOF'
+    if python3 - "$_sr_root" "$_sr_rev" "$_sr_tmp" <<'PYEOF'
 import json, os, shutil, stat, sys
-gendir, tmpdir = sys.argv[1], sys.argv[2]
+store_root, rev, tmpdir = sys.argv[1], sys.argv[2], sys.argv[3]
+# Resolve the pointer EXACTLY (exit 5 = unresolvable pointer -> the
+# caller's `no such receipt` refusal below). os.readlink returns the
+# target VERBATIM -- no trailing-newline stripping (shell $(...) would
+# strip it and mis-resolve a dangling "<rev>-run\n" pointer onto the
+# sibling "<rev>-run"), no normalization. A single trailing slash is
+# tolerated (the frozen pointer form carries `/`); the remainder must be
+# a single "<rev>-<run-id>" component: non-empty, no slashes, no line
+# breaks (an embedded newline is not a valid generation name), rev
+# prefixed. The generation dir itself must be a REAL directory (lstat +
+# S_ISDIR: a symlink never passes, matching the old -d + ! -L pair).
+try:
+    target = os.readlink(os.path.join(store_root, rev))
+except OSError:
+    raise SystemExit(5)
+if target.endswith("/"):
+    target = target[:-1]
+if (not target or "/" in target or "\n" in target or "\r" in target
+        or not target.startswith(rev + "-")):
+    raise SystemExit(5)
+gendir = os.path.join(store_root, target)
+try:
+    if not stat.S_ISDIR(os.lstat(gendir).st_mode):
+        raise SystemExit(5)
+except OSError:
+    raise SystemExit(5)
 gen_json = os.path.join(gendir, "generation.json")
 try:
     if not stat.S_ISREG(os.lstat(gen_json).st_mode):
@@ -136,20 +157,19 @@ for member in members:
     shutil.copyfile(os.path.join(gendir, member),
                     os.path.join(tmpdir, member))
 PYEOF
-      then
-        _sr_rc=0
-      else
-        _sr_pyrc=$?
-        if [ "$_sr_pyrc" -eq 3 ]; then
-          printf 'store generation has unlisted member\n' >&2
-        elif [ "$_sr_pyrc" -eq 4 ]; then
-          printf 'store generation is missing a mandatory member\n' >&2
-        else
-          printf 'store_read: bad generation for %s\n' "$_sr_rev" >&2
-        fi
-      fi
+    then
+      _sr_rc=0
     else
-      printf 'store_read: %s: no such receipt\n' "$_sr_rev" >&2
+      _sr_pyrc=$?
+      if [ "$_sr_pyrc" -eq 3 ]; then
+        printf 'store generation has unlisted member\n' >&2
+      elif [ "$_sr_pyrc" -eq 4 ]; then
+        printf 'store generation is missing a mandatory member\n' >&2
+      elif [ "$_sr_pyrc" -eq 5 ]; then
+        printf 'store_read: %s: no such receipt\n' "$_sr_rev" >&2
+      else
+        printf 'store_read: bad generation for %s\n' "$_sr_rev" >&2
+      fi
     fi
   else
     printf 'store_read: %s: no such receipt\n' "$_sr_rev" >&2

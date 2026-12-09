@@ -4018,6 +4018,34 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "store generation has unlisted member")
         self.assertEqual(list(dest.iterdir()), [])
 
+    def test_store_read_newline_suffixed_pointer_refuses(self):
+        # The pointer target is read EXACTLY (os.readlink, no newline
+        # stripping): a DANGLING pointer to "<rev>-bank-run\n" (trailing
+        # newline) next to a VALID sibling generation "<rev>-bank-run"
+        # must REFUSE -- a shell $(readlink) would strip the newline and
+        # serve the sibling's files as the requested rev (the WRONG
+        # generation). The embedded newline is not a valid generation
+        # name, so the read refuses with the frozen unresolvable-pointer
+        # diagnostic and the destination stays empty (the sibling's bytes
+        # are NOT copied).
+        outer = self.make_outer()
+        store = outer / "ws" / "evidence" / "bank-receipts"
+        store.mkdir(parents=True)
+        rev = "3" * 40
+        sibling = self.plant_generation(store, rev)
+        (sibling / "receipt.txt").write_text("mode: full\nsibling=yes\n")
+        dangling = "%s-bank-run\n" % rev
+        (store / rev).symlink_to(dangling)
+        self.assertEqual(os.readlink(store / rev), dangling)
+        self.assertFalse((store / dangling).exists())
+        dest = self.fresh_path("store-copy-newline-pointer")
+        proc = self.run_store_read(outer, rev, dest)
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr.strip(),
+                         "store_read: %s: no such receipt" % rev)
+        self.assertEqual(list(dest.iterdir()), [])
+        self.assertFalse((dest / "receipt.txt").exists())
+
     # -- actor setup ----------------------------------------------------------
 
     def source_setup(self, cwd, env_extra=None):
@@ -4710,11 +4738,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # The funnel execution point as an ACTUAL shell invocation: the script
     # must be the INVOKED executable of a run: command (matched by
     # basename, so any directory prefix counts) with the flag as a
-    # separate argument that actually reaches the script's argv, in
+    # separate REAL argument that actually reaches the script's argv, in
     # EXECUTED shell text. A token-only match would also accept `echo`
     # mentions, quoted non-execution shapes, heredoc bodies (data, never
-    # executed), `bash -c` shapes whose flag lands in $0, and other
-    # scripts sharing the suffix -- none of which invoke the point.
+    # executed -- empty quoted delimiters included), `bash -c` shapes
+    # whose flag lands in $0, syntax-only (`-n`/noexec) interpreter
+    # invocations, redirection operands naming a file, and other scripts
+    # sharing the suffix -- none of which invoke the point.
     FUNNEL_SCRIPT = "check-funnel-cwd.sh"
     FUNNEL_ARG = "--in-container"
     FUNNEL_SHELLS = frozenset({"bash", "sh", "dash"})
@@ -4957,8 +4987,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         is a comment). The delimiter word is unquoted for comparison
         (`<<'EOF'` ends at a bare `EOF` line); whether it was quoted only
         controls expansion, which never matters here -- body content never
-        executes either way, so every body is skipped regardless. An
-        operator with no delimiter word is ignored (broken shell)."""
+        executes either way, so every body is skipped regardless. An EMPTY
+        QUOTED word (`<<''`) IS an operator (bash reads its body through
+        the first empty line -- probed); only a MISSING word is ignored
+        (broken shell: bare `<<` is a syntax error -- probed)."""
         ops = []
         i, n = 0, len(line)
         in_single = in_double = False
@@ -4998,12 +5030,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 while j < n and line[j] in " \t":
                     j += 1
                 raw = []
+                has_word = False
                 while j < n:
                     word_char = line[j]
                     if word_char in " \t;|&()<>":
                         break
-                    if not raw and word_char == "#":
+                    if not has_word and word_char == "#":
                         break  # comment, not a delimiter word
+                    has_word = True
                     if word_char == "\\" and j + 1 < n:
                         raw.append(line[j + 1])
                         j += 2
@@ -5017,7 +5051,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     else:
                         raw.append(word_char)
                         j += 1
-                if raw:
+                if has_word:
+                    # The delimiter may be EMPTY (a consumed-but-empty
+                    # quoted word: `<<''`); the stripper ends that body at
+                    # the first empty line, matching bash (probed).
                     ops.append(("".join(raw), strip_tabs))
                 i = j
             else:
@@ -5050,6 +5087,104 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return "\n".join(out)
 
     @staticmethod
+    def strip_redirections(command):
+        """One shell command with redirections (operator + operand) removed.
+
+        A `--in-container` that is a REDIRECTION OPERAND (e.g. `bash
+        script.sh > --in-container`: the flag names the output FILE, the
+        script receives ZERO arguments -- probed) must never count as an
+        invocation argument, so redirection spans are cut before argv
+        matching (the flag must be a REAL argument). Quote-aware (a `>`
+        inside quotes is text, not an operator) and fd-aware (digits
+        immediately before the operator are the fd, not argv -- while a
+        digit word across whitespace stays an argument). Covers `> >> >|
+        < << <<- <<< <& >& <>` with or without an fd prefix and with the
+        operand attached or separate; heredoc delimiters and herestring
+        content are operands too (bodies were already removed at the
+        run-text level). Non-redirection text passes through byte-identical
+        (quotes and escapes preserved for the shell lexer)."""
+        out = []
+        i, n = 0, len(command)
+        in_single = in_double = False
+        while i < n:
+            char = command[i]
+            if in_single:
+                out.append(char)
+                if char == "'":
+                    in_single = False
+                i += 1
+            elif in_double:
+                out.append(char)
+                if char == "\\" and i + 1 < n:
+                    out.append(command[i + 1])
+                    i += 2
+                elif char == '"':
+                    in_double = False
+                    i += 1
+                else:
+                    i += 1
+            elif char == "\\" and i + 1 < n:
+                out.append(char)
+                out.append(command[i + 1])
+                i += 2
+            elif char == "'":
+                out.append(char)
+                in_single = True
+                i += 1
+            elif char == '"':
+                out.append(char)
+                in_double = True
+                i += 1
+            elif char == ">" or char == "<":
+                # A redirection operator: drop an immediately-adjacent fd
+                # digit run (a digit word across whitespace is argv, kept).
+                if i > 0 and command[i - 1] in "0123456789":
+                    while out and out[-1] in "0123456789":
+                        out.pop()
+                # Consume the (possibly multi-char) operator.
+                if command.startswith("<<<", i):
+                    i += 3
+                elif command.startswith("<<-", i):
+                    i += 3
+                elif command.startswith("<<", i):
+                    i += 2
+                elif command.startswith(">>", i):
+                    i += 2
+                elif command.startswith(">|", i):
+                    i += 2
+                elif command.startswith(">&", i):
+                    i += 2
+                elif command.startswith("<&", i):
+                    i += 2
+                elif command.startswith("<>", i):
+                    i += 2
+                else:
+                    i += 1
+                # Skip the single operand word (quote-aware); a missing
+                # operand (broken shell) drops just the operator.
+                while i < n and command[i] in " \t":
+                    i += 1
+                while i < n:
+                    word_char = command[i]
+                    if word_char in " \t\n;|&()<>":
+                        break
+                    if word_char == "\\" and i + 1 < n:
+                        i += 2
+                    elif word_char in "'\"":
+                        quote = word_char
+                        i += 1
+                        while i < n and command[i] != quote:
+                            i += 1
+                        i += 1
+                    else:
+                        i += 1
+                out.append(" ")
+            else:
+                out.append(char)
+                i += 1
+        return "".join(out)
+
+    @staticmethod
     def run_text_invokes_funnel(run_text, depth=0):
         """True when shell run text EXECUTES the funnel point: backslash-
         newline continuations join (shell logical lines -- joining first
@@ -5058,8 +5193,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         over-consumes -- a miss, never a false accept), heredoc BODIES are
         removed (data -- never executed -- while the operator line itself
         stays code), `#` comments cut, and some command invokes the script
-        with the flag in its argv. `depth` bounds `-c` command-string
-        recursion (deeper nests miss, never match)."""
+        with the flag as a REAL argument in its argv (redirection operands
+        cut first -- a flag naming an output file never counts).
+        `depth` bounds `-c` command-string recursion (deeper nests miss,
+        never match)."""
         if depth > TestMatrixRow0.FUNNEL_MAX_C_NESTING:
             return False
         code = re.sub(r"\\\n", "", run_text)
@@ -5074,25 +5211,32 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def funnel_command_invokes_funnel(command, depth=0):
         """True when one shell command INVOKES the funnel execution point.
 
-        The command's words (POSIX shell lexing; an unlexable command
-        never counts) must run the funnel script as their executable --
-        either directly (`scripts/check-funnel-cwd.sh ...`, matched by
-        basename) or as the script operand of a `bash|sh|dash`
-        invocation -- with `--in-container` as a separate argument that
-        actually reaches the script's argv. Leading `VAR=value`
-        environment assignments are skipped. Interpreter options are
-        modeled: `-c` takes the next operand as the COMMAND STRING
-        (matched recursively -- the string is shell code; attached
-        `-cSTRING` and cluster `-euc` forms likewise) and the one after
-        as $0, so `bash -c script.sh --in-container` never counts (the
-        flag lands in $0; the script gets zero arguments); `-o` takes a
-        value operand; `--` ends option parsing; `-s` reads the program
-        from stdin (unstatable -- never counts). `echo <tokens>`
-        mentions, single-token quoted shapes, heredoc bodies (removed
-        before splitting), and longer flags never match: they carry the
-        words without invoking them."""
+        The command's words (redirections cut first, then POSIX shell
+        lexing; an unlexable command never counts) must run the funnel
+        script as their executable -- either directly
+        (`scripts/check-funnel-cwd.sh ...`, matched by basename) or as
+        the script operand of a `bash|sh|dash` invocation -- with
+        `--in-container` as a separate REAL argument that actually
+        reaches the script's argv (a flag naming a redirection file never
+        counts). Leading `VAR=value` environment assignments are skipped.
+        Interpreter options are modeled: `-c` takes the next operand as
+        the COMMAND STRING (matched recursively -- the string is shell
+        code; attached `-cSTRING` and cluster `-euc` forms likewise) and
+        the one after as $0, so `bash -c script.sh --in-container` never
+        counts (the flag lands in $0; the script gets zero arguments);
+        `-o` takes a value operand (tracked for `noexec`); `--` ends
+        option parsing; `-s`/`+s` read the program from stdin (unstatable
+        -- never counts). SYNTAX-ONLY invocations never count either: `-n`
+        (separate or in a cluster), `-o noexec`, and `--noexec` set the
+        noexec latch (last-wins against `+n`/`+o noexec`; all probed --
+        nothing executes, so neither a script operand nor a `-c` string
+        under the latch is an invocation). `echo <tokens>` mentions,
+        single-token quoted shapes, heredoc bodies (removed before
+        splitting), and longer flags never match: they carry the words
+        without invoking them."""
         try:
-            argv = shlex.split(command, posix=True)
+            argv = shlex.split(
+                TestMatrixRow0.strip_redirections(command), posix=True)
         except ValueError:
             return False
         while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
@@ -5105,13 +5249,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     and TestMatrixRow0.FUNNEL_ARG in argv[1:])
         args = argv[1:]
         i = 0
+        noexec = False
         while i < len(args):
             arg = args[i]
             if arg == "--":
                 i += 1
                 break
-            if arg == "-c" or arg == "-s":
-                if arg == "-s" \
+            if arg == "-c" or arg == "-s" or arg == "+s":
+                if arg != "-c" or noexec \
                         or depth >= TestMatrixRow0.FUNNEL_MAX_C_NESTING:
                     return False
                 if i + 1 >= len(args):
@@ -5123,24 +5268,36 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 return TestMatrixRow0.run_text_invokes_funnel(
                     args[i + 1], depth + 1)
             if arg == "-o" or arg == "+o":
-                i += 2  # option with a value operand
+                # Option with a value operand; only `noexec` affects the
+                # latch (last-wins: `-o` sets, `+o` clears).
+                if i + 1 < len(args) and args[i + 1] == "noexec":
+                    noexec = (arg == "-o")
+                i += 2
                 continue
             if arg in ("--init-file", "--rcfile"):
                 i += 2  # bash long options with a value operand
                 continue
+            if arg == "--noexec":
+                # Not a real bash long option (invalid -- probed), but
+                # non-executing either way: never an invocation.
+                return False
             if arg.startswith("-c") and len(arg) > 2:
                 # Attached string: `-cSTRING`.
-                if depth >= TestMatrixRow0.FUNNEL_MAX_C_NESTING:
+                if noexec \
+                        or depth >= TestMatrixRow0.FUNNEL_MAX_C_NESTING:
                     return False
                 return TestMatrixRow0.run_text_invokes_funnel(
                     arg[2:], depth + 1)
             if re.match(r"^-[A-Za-z]+$", arg):
+                if "n" in arg:
+                    noexec = True
                 at = arg.find("c")
                 if at != -1:
                     # `c` inside a short-option cluster takes the command
                     # string: the cluster remainder, or the next operand
                     # when last.
-                    if depth >= TestMatrixRow0.FUNNEL_MAX_C_NESTING:
+                    if noexec \
+                            or depth >= TestMatrixRow0.FUNNEL_MAX_C_NESTING:
                         return False
                     if at == len(arg) - 1:
                         if i + 1 >= len(args):
@@ -5152,12 +5309,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                         string, depth + 1)
                 i += 1
                 continue
+            if re.match(r"^\+[A-Za-z]+$", arg):
+                # `+` clusters: `n` clears the latch (last-wins); `c`
+                # forms stay a miss (never recursed, never matched).
+                if "n" in arg:
+                    noexec = False
+                i += 1
+                continue
             if arg.startswith("-") or arg.startswith("+"):
                 # Any other option shape: no separate value operand.
                 i += 1
                 continue
             break
         if i >= len(args):
+            return False
+        if noexec:
             return False
         return (os.path.basename(args[i])
                 == TestMatrixRow0.FUNNEL_SCRIPT
@@ -5174,9 +5340,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         before matching. A flag appearing only in comments -- a
         `#`-comment line, a commented-out run line, a trailing comment --
         does not count; neither does an `echo` mention, a line inside a
-        heredoc body (data, never executed), a `bash -c` shape whose flag
-        lands in $0 instead of the script's argv, any other
-        non-invocation shape, nor any step outside the haskell job."""
+        heredoc body (data, never executed -- empty quoted delimiters
+        included), a `bash -c` shape whose flag lands in $0 instead of
+        the script's argv, a syntax-only (`-n`/noexec) interpreter
+        invocation, a flag that is a redirection operand (naming a file
+        instead of reaching argv), any other non-invocation shape, nor
+        any step outside the haskell job."""
         for run in self.haskell_step_runs(workflow_text):
             if self.run_text_invokes_funnel(run):
                 return True
@@ -5189,9 +5358,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         ci_push cell: the execution-point step lands as an ACTUAL
         haskell-job invocation (a jobs.haskell.steps[*].run command
         running the funnel script as its executable with the flag among
-        the arguments that reach its argv, in executed shell text --
-        comments, `echo` mentions, heredoc bodies, and `bash -c` flags
-        landing in $0 never count) in BOTH CI files together (the plan
+        the REAL arguments that reach its argv, in executed shell text --
+        comments, `echo` mentions, heredoc bodies (empty delimiters
+        included), `bash -c` flags landing in $0, syntax-only
+        (`-n`/noexec) invocations, and redirection-operand flags never
+        count) in BOTH CI files together (the plan
         stages
         one haskell-job step in both files -- a half-landing is a wiring
         defect), and it is present exactly when the owning stage filled
@@ -5715,6 +5886,110 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 "    steps:\n" + other)
         return {"ci": text, "push": text}
 
+    @staticmethod
+    def funnel_empty_heredoc_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry the funnel line ONLY INSIDE a `cat <<''`
+        HEREDOC body: an empty quoted delimiter IS a heredoc open (bash
+        reads its body through the first empty line -- probed), and body
+        content is DATA, never executed -- a filled cell over this shape
+        must stay failing."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - name: Funnel working directory\n"
+                   "        run: |\n"
+                   "          cat > /tmp/funnel-note.txt <<''\n"
+                   "          bash scripts/check-funnel-cwd.sh"
+                   " --in-container\n"
+                   "\n"
+                   "          echo note-written\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
+    @staticmethod
+    def funnel_empty_heredoc_then_real_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs carry an empty-delimiter heredoc body FOLLOWED (past
+        its terminating empty line) by a genuine invocation: stripping
+        stops at the empty line, so the later real step still lands (a
+        filled cell passes)."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - name: Funnel working directory\n"
+                   "        run: |\n"
+                   "          cat > /tmp/funnel-note.txt <<''\n"
+                   "          bash scripts/check-funnel-cwd.sh"
+                   " --in-container\n"
+                   "\n"
+                   "          bash scripts/check-funnel-cwd.sh"
+                   " --in-container\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
+    @staticmethod
+    def funnel_bash_n_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs run `bash -n -c 'scripts/check-funnel-cwd.sh
+        --in-container'`: `-n` checks syntax WITHOUT executing anything
+        (probed: silent, rc 0), so no funnel check runs -- a filled cell
+        over this shape must stay failing."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - run: bash -n -c 'scripts/check-funnel-cwd.sh"
+                   " --in-container'\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
+    @staticmethod
+    def funnel_redirect_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs run `bash scripts/check-funnel-cwd.sh >
+        --in-container`: the flag is a REDIRECTION OPERAND (the output
+        file is named `--in-container`), so the script receives ZERO
+        arguments (probed) -- a filled cell over this shape must stay
+        failing."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - run: bash scripts/check-funnel-cwd.sh"
+                   " > --in-container\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
+    @staticmethod
+    def funnel_redirect_genuine_texts():
+        """CI workflow texts (the real two-space job shape) where BOTH
+        haskell jobs run the funnel point with a REAL flag argument PLUS
+        a redirection (`bash scripts/check-funnel-cwd.sh --in-container
+        > /tmp/funnel.log` -- probed argc=1): the redirection carries the
+        output elsewhere while the flag still reaches argv -- a genuine
+        invocation (a filled cell passes)."""
+        haskell = ("      - run: cabal test all\n"
+                   "      - run: bash scripts/check-funnel-cwd.sh"
+                   " --in-container > /tmp/funnel.log\n")
+        other = "      - run: cabal test all\n"
+        text = ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + haskell +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+        return {"ci": text, "push": text}
+
     def test_funnel_gate_accepts_stage6_fill(self):
         # Durability proof (fixture): the SAME wiring predicate runs on
         # the stage-0 shape (no step in either CI file -- push-fast
@@ -5728,11 +6003,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # landed step with the cell still pending, a flag present in BOTH
         # haskell jobs ONLY IN COMMENTS (with the cell filled), the
         # invocation tokens in BOTH jobs ONLY AS `echo` OUTPUT, the funnel
-        # line in BOTH jobs ONLY INSIDE a heredoc body, and a `bash -c`
-        # shape whose flag lands in $0 (plus the comment/echo/heredoc/
-        # misplaced-flag-plus-real half-landings) all fail. A heredoc
-        # FOLLOWED by a genuine invocation, and a `-c` command string that
-        # genuinely invokes the point, both pass. The extractor is
+        # line in BOTH jobs ONLY INSIDE a heredoc body (named and EMPTY
+        # quoted delimiters), a `bash -c` shape whose flag lands in $0, a
+        # syntax-only (`-n`) interpreter invocation, and a flag that is a
+        # redirection operand (plus the comment/echo/heredoc/
+        # misplaced-flag/empty-heredoc/syntax-only/redirect-plus-real
+        # half-landings) all fail. A heredoc FOLLOWED by a genuine
+        # invocation (named and empty delimiters), a `-c` command string
+        # that genuinely invokes the point, and a genuine invocation with
+        # a real flag plus a redirection, all pass. The extractor is
         # grounded on the REAL ci.yml (the `haskell` section spans its
         # steps, not the next job; the run parser finds its real steps).
         pending = {"cmd": None, "owner": 6, "status": "staged-pending"}
@@ -5756,6 +6035,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         genuine_c = self.funnel_bash_c_genuine_texts()
         self.check_funnel_wiring_matches_matrix(
             genuine_c["ci"], genuine_c["push"], filled)
+        empty_real = self.funnel_empty_heredoc_then_real_texts()
+        self.check_funnel_wiring_matches_matrix(
+            empty_real["ci"], empty_real["push"], filled)
+        redirect_real = self.funnel_redirect_genuine_texts()
+        self.check_funnel_wiring_matches_matrix(
+            redirect_real["ci"], redirect_real["push"], filled)
         # Non-vacuous comment fixture: the flag substring IS present in
         # both haskell sections (a section-substring check would accept
         # this shape) -- only the run-command parse rejects it.
@@ -5796,12 +6081,47 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 any("check-funnel-cwd.sh" in run
                     and "--in-container" in run for run in runs),
                 workflow)
+        # Non-vacuous empty-heredoc fixture: the funnel line IS present in
+        # uncommented run text in both haskell jobs (a heredoc parse that
+        # drops empty quoted delimiters would accept this shape) -- only
+        # the empty-delimiter body-skipping parse rejects it.
+        empty_heredoc = self.funnel_empty_heredoc_texts()
+        for workflow in ("ci", "push"):
+            runs = self.haskell_step_runs(empty_heredoc[workflow])
+            self.assertTrue(
+                any("check-funnel-cwd.sh" in run
+                    and "--in-container" in run for run in runs),
+                workflow)
+        # Non-vacuous syntax-only fixture: the genuine command-string
+        # tokens ARE present as separate uncommented words (a `-c` model
+        # without the noexec latch would accept this shape) -- only the
+        # `-n`/noexec rejection rejects it.
+        syntax_only = self.funnel_bash_n_texts()
+        for workflow in ("ci", "push"):
+            runs = self.haskell_step_runs(syntax_only[workflow])
+            self.assertTrue(
+                any("check-funnel-cwd.sh" in run
+                    and "--in-container" in run for run in runs),
+                workflow)
+        # Non-vacuous redirect fixture: the tokens ARE present as separate
+        # uncommented words (an argv match without redirection cutting
+        # would accept this shape) -- only the redirection-operand cut
+        # rejects it.
+        redirected = self.funnel_redirect_texts()
+        for workflow in ("ci", "push"):
+            runs = self.haskell_step_runs(redirected[workflow])
+            self.assertTrue(
+                any("check-funnel-cwd.sh" in run
+                    and "--in-container" in run for run in runs),
+                workflow)
         # Unit pins for the heredoc stripper (raw shell text, no YAML
         # layer): `<<-` strips leading TABs only (a space-indented
         # lookalike does NOT terminate); `<<<` is a herestring (no body
         # lines follow, so the next line still executes); a quoted
         # delimiter compares unquoted (quoting only controls expansion --
-        # skipped either way).
+        # skipped either way); an EMPTY quoted delimiter opens a body
+        # ending at the first empty line (bash-grounded), while a MISSING
+        # word opens nothing (broken shell -- the line stays code).
         self.assertEqual(
             self.strip_heredoc_bodies(
                 "cat <<-EOF\n\tbash scripts/check-funnel-cwd.sh"
@@ -5824,6 +6144,46 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 'cat <<"EO"F\nbash scripts/check-funnel-cwd.sh'
                 " --in-container\nEOF\necho hi"),
             'cat <<"EO"F\necho hi')
+        self.assertEqual(
+            self.strip_heredoc_bodies(
+                "cat <<''\nbash scripts/check-funnel-cwd.sh"
+                " --in-container\n\necho hi"),
+            "cat <<''\necho hi")
+        self.assertEqual(
+            self.strip_heredoc_bodies("cat <<\n"
+                                     "bash scripts/check-funnel-cwd.sh"
+                                     " --in-container"),
+            "cat <<\nbash scripts/check-funnel-cwd.sh --in-container")
+        # Unit pins for redirection cutting (raw commands): the flag as a
+        # `>`/`2>`/attached operand never reaches argv; a real flag plus a
+        # redirection still matches; a quoted `>` is an argument, not an
+        # operator.
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash scripts/check-funnel-cwd.sh 2> --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash scripts/check-funnel-cwd.sh>--in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "scripts/check-funnel-cwd.sh > --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash scripts/check-funnel-cwd.sh --in-container 2>/tmp/e"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash scripts/check-funnel-cwd.sh '>' --in-container"))
+        # Unit pins for syntax-only rejection (raw commands): `-n` with a
+        # script operand, `-o noexec`, and `-n` in a cluster never count;
+        # `-n` cleared by a later `+n` (last-wins) and ordinary options
+        # (`-e`) still execute; `+s` reads stdin, never the operand.
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -n scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -o noexec scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -en scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash +s scripts/check-funnel-cwd.sh --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash -n +n scripts/check-funnel-cwd.sh --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash -e scripts/check-funnel-cwd.sh --in-container"))
         # The planned layout keeps the local side intact: the
         # docker-helper line persists, carrying no CI flag.
         planned_local = ("# stage-6 run-gates.sh excerpt\n"
@@ -5896,6 +6256,39 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # other: still a half-landing, not a landing.
             "bash-c-misplaced-plus-real-is-half-landing":
                 (self.funnel_bash_c_texts()["ci"],
+                 planned["push"], filled),
+            # The funnel line present in BOTH haskell jobs ONLY INSIDE an
+            # EMPTY-quoted-delimiter heredoc body (with the cell filled):
+            # data never counts as landing.
+            "empty-heredoc-only-both-jobs":
+                (self.funnel_empty_heredoc_texts()["ci"],
+                 self.funnel_empty_heredoc_texts()["push"], filled),
+            # Empty-heredoc-only in one file, a real invocation in the
+            # other: still a half-landing, not a landing.
+            "empty-heredoc-plus-real-is-half-landing":
+                (self.funnel_empty_heredoc_texts()["ci"],
+                 planned["push"], filled),
+            # A syntax-only (`bash -n -c ...`) invocation in BOTH haskell
+            # jobs (with the cell filled): nothing executes, so this never
+            # counts as landing.
+            "bash-n-syntax-only-both-jobs":
+                (self.funnel_bash_n_texts()["ci"],
+                 self.funnel_bash_n_texts()["push"], filled),
+            # Syntax-only in one file, a real invocation in the other:
+            # still a half-landing, not a landing.
+            "bash-n-syntax-only-plus-real-is-half-landing":
+                (self.funnel_bash_n_texts()["ci"],
+                 planned["push"], filled),
+            # The flag present in BOTH haskell jobs ONLY as a redirection
+            # operand (`> --in-container`: the file is named for the flag,
+            # the script gets zero arguments): never counts as landing.
+            "redirect-operand-only-both-jobs":
+                (self.funnel_redirect_texts()["ci"],
+                 self.funnel_redirect_texts()["push"], filled),
+            # Redirect-operand in one file, a real invocation in the
+            # other: still a half-landing, not a landing.
+            "redirect-operand-plus-real-is-half-landing":
+                (self.funnel_redirect_texts()["ci"],
                  planned["push"], filled),
         }
         for name, (ci_text, push_text, cell) in bad.items():
