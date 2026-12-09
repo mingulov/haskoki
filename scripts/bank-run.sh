@@ -99,6 +99,16 @@ esac
 # --- hermetic run environment (proven by test_bank_run_git_isolation) ---
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
+# Local replace refs (refs/replace/*) would redirect the fresh checkout AND
+# every other object read at the classified rev: `git worktree add` honors
+# them, so the checked-out files can come from the REPLACEMENT commit while
+# the subsequent `rev-parse HEAD` still reports the requested SHA (the HEAD
+# check passes over attacker-influenced bytes). Disabled here, before the
+# FIRST git operation, so worktree creation, HEAD/toplevel verification,
+# the marker blob read, receipt-ancestor checks, and checker provisioning
+# all see the ORIGINAL tracked objects (the export is inherited by the
+# python samplers, the classifier, and the runner as well).
+export GIT_NO_REPLACE_OBJECTS=1
 # Inherited repository/object-store selection would redirect discovery and
 # the runner's git queries out of the fresh checkout (GIT_WORK_TREE wins
 # over even `git -C`), so it is cleared here, before source discovery;
@@ -277,7 +287,11 @@ finally:
     close_quiet(top)
 try:
     pin = json.loads(data.decode("utf-8")).get("checker_pin")
-except (ValueError, AttributeError):
+except (ValueError, AttributeError, RecursionError):
+    # RecursionError (a deeply nested baseline exceeding the parser's
+    # nesting limit) is an UNRESOLVED identity like any other decode
+    # failure: null forces full via the null gate / latch, never an abort
+    # that kills the controller (set -e) before FINAL dispatch.
     unresolved("unreadable baseline")
 print(pin if isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{40}", pin)
       else "")

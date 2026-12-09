@@ -1957,6 +1957,35 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 self.assert_task_verdict_forced_full(ev)
                 self.assert_handoff_matches_final(ev)
 
+    def test_deeply_nested_baseline_resolves_unresolved_full(self):
+        # A deeply nested baseline (nesting past the JSON parser's limit)
+        # makes json.loads raise RecursionError: the sampler catches it as
+        # UNRESOLVED (same handler as ValueError/AttributeError), so PRE
+        # carries null, the null gate dispatches FULL with the task verdict
+        # preserved, the runner executes full, exit 0. The error NEVER
+        # escapes as a traceback that kills the controller (set -e) before
+        # FINAL dispatch. (UNRESOLVED identity on either side forces full;
+        # never task mode on unknown inputs.)
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        specdir = fix["src"] / "spec" / "pkcs11-check"
+        for path in specdir.glob("*.json"):
+            path.unlink()
+        depth = 300000
+        nested = "[" * depth + "]" * depth
+        (specdir / ("baseline-fast-%s-openssl-memory.json"
+                    % fix["c2"])).write_text('{"deep": %s}' % nested)
+        head = self.commit_all(fix["src"], "deeply nested baseline")
+        proc, nonce = self.run_bank(fix["bank"], head, fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("unreadable baseline", proc.stderr)
+        ev = self.evidence_dir(fix["outer"], head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertIsNone(pre["checker_pin"])
+        self.assert_task_verdict_forced_full(ev)
+        self.assert_handoff_matches_final(ev)
+
     def test_malformed_receipt_identity_bytes_force_full(self):
         # mode: full intact + an invalid UTF-8 byte in checker-pin:: the
         # controller parses MODE independently of the identity bytes (prev
@@ -2984,6 +3013,66 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(
             os.path.realpath(sections["--- plain-toplevel ---"][0]),
             os.path.realpath(checkout))
+
+    def test_replace_ref_ignored_checkout_uses_original_rev(self):
+        # A replacement ref swapping the classified rev's content:
+        # refs/replace/<head> points at an evil commit carrying a DIFFERENT
+        # valid baseline pin (c1) and different tracked bytes. `git worktree
+        # add` honors replace refs, so without GIT_NO_REPLACE_OBJECTS the
+        # checkout would contain the evil bytes while `rev-parse HEAD` still
+        # reports the requested SHA (the HEAD check passes over
+        # attacker-influenced bytes, and the verdict is computed over them).
+        # The controller exports GIT_NO_REPLACE_OBJECTS=1 before its FIRST
+        # git operation, so every object read (worktree, HEAD verification,
+        # marker blob, ancestry) sees the ORIGINAL tracked bytes: PRE pin
+        # and checkout content come from the true rev, replacement ignored.
+        # (Checkout = exact classified rev at evidence_dir/checkout.)
+        fix = self.task_setup()
+        src = fix["src"]
+        head = fix["head"]
+        self.git(src, "checkout", "-qb", "evil", check=True)
+        specdir = src / "spec" / "pkcs11-check"
+        for path in specdir.glob("*.json"):
+            path.unlink()
+        self.write_files(src, self.baseline_files(fix["c1"]))
+        (src / "app.txt").write_text("evil\n")
+        evil = self.commit_all(src, "evil replacement content")
+        self.assertNotEqual(evil, head)
+        self.git(src, "checkout", "-q", "main", check=True)
+        proc = self.git(src, "replace", head, evil)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        show = self.git(src, "cat-file", "-p", head,
+                        check=True).stdout
+        self.assertIn("evil replacement content", show)
+        show_plain = self.git(src, "--no-replace-objects", "cat-file",
+                              "-p", head, check=True).stdout
+        self.assertIn("head adds baseline", show_plain)
+        self.assertNotIn("evil replacement content", show_plain)
+        proc, nonce = self.run_bank(fix["bank"], head, src, fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        checkout = Path(pre["checkout_dir"])
+        baselines = list((checkout / "spec" / "pkcs11-check").glob(
+            "*.json"))
+        self.assertEqual(len(baselines), 1)
+        self.assertEqual(json.loads(baselines[0].read_text())
+                         ["checker_pin"], fix["c2"])
+        self.assertEqual((checkout / "app.txt").read_text(), "v2\n")
+        self.assertEqual(
+            self.git(checkout, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), head)
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
 
     def test_bad_selected_generation_refuses_run(self):
         # Fail closed: the selected base is unreadable (tampered inventory
