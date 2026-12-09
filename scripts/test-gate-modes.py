@@ -3054,6 +3054,29 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             env={**self.env_base, **restricted}, capture_output=True,
             text=True)
         self.assertNotEqual(bare.returncode, 0)
+        # Leg 8: CDPATH=. in the environment must not corrupt the captured
+        # `cd` resolution (R7-2 defect-class sweep): both a relative
+        # explicit root (the sharp case -- pre-fix the capture spans two
+        # lines and validation fails) and discovery resolve correctly, and
+        # the sourcing shell's CDPATH is left untouched (actor-setup is
+        # SOURCED, so it must never mutate the caller's CDPATH).
+        for cwd, extra, want in (
+                (self.tmp, {"HASKOKI_WS_ROOT": outer.name}, str(outer)),
+                (nested, {}, str(outer))):
+            env = dict(self.env_base)
+            env.pop("HASKOKI_WS_ROOT", None)
+            env.update(extra)
+            env["CDPATH"] = "."
+            proc = subprocess.run(
+                ["sh", "-c",
+                 '. "$1" && printf "%s|%s" "$HASKOKI_WS_ROOT" "$CDPATH"',
+                 "sh", str(ACTOR_SETUP)],
+                cwd=str(cwd), env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            got, _, kept = proc.stdout.rpartition("|")
+            self.assertEqual(os.path.realpath(got),
+                             os.path.realpath(want))
+            self.assertEqual(kept, ".")
 
     # -- static contract ------------------------------------------------------
 

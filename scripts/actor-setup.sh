@@ -30,7 +30,11 @@ if [ -z "${HASKOKI_WS_ROOT:-}" ]; then
   fi
   HASKOKI_WS_ROOT=$_actor_found
 fi
-_actor_abs=$(cd "$HASKOKI_WS_ROOT" && pwd -P) || {
+# cd prints the resolved directory when CDPATH matches, which would corrupt
+# this captured resolution (a relative explicit root + CDPATH=. yields two
+# lines). This file is SOURCED, so the caller's CDPATH must stay untouched:
+# the clear is scoped to this one command only (R7-2 defect-class sweep).
+_actor_abs=$(CDPATH= cd "$HASKOKI_WS_ROOT" && pwd -P) || {
   printf 'HASKOKI_WS_ROOT invalid: not a directory\n' >&2
   return 1 2>/dev/null || exit 1
 }
