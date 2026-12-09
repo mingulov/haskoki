@@ -6,14 +6,17 @@
 #   store_read <rev40> <tmpdir>
 #
 # Takes a SHARED flock on ws/evidence/bank-receipts/.admit.lock, resolves
-# the <rev> symlink ONCE, reads generation.json `members:` (complete
-# inventory, frozen schema extension), and COPIES EXACTLY the listed
-# members to the caller tmpdir (inventory-driven: no hardcoded count --
-# stage-4 generations hold {receipt.txt, generation.json}; the fingerprint
-# joins at stage 5+). Refuses on missing/extra members
-# (`store generation has
-# unlisted member`, tamper-evidence), then unlocks. Callers read the COPY
-# (immune forever, no fd lifetimes).
+# the <rev> symlink ONCE (the target must name a single <rev>-<run-id>
+# generation dir lexically inside the store: absolute and escaping targets
+# refuse), reads generation.json `members:` (complete inventory, frozen
+# schema extension), validates the COMPLETE declared inventory (every member
+# present and a REGULAR file -- never a symlink, dir, or fifo) BEFORE
+# copying anything, then COPIES EXACTLY the listed members to the caller
+# tmpdir (inventory-driven: no hardcoded count -- stage-4 generations hold
+# {receipt.txt, generation.json}; the fingerprint joins at stage 5+).
+# Refuses on missing/extra members (`store generation has unlisted member`,
+# tamper-evidence), then unlocks. Callers read the COPY (immune forever, no
+# fd lifetimes).
 store_read() {
   _sr_rev=${1:-}
   _sr_tmp=${2:-}
@@ -47,17 +50,22 @@ store_read() {
   _sr_link="$_sr_root/$_sr_rev"
   if [ -L "$_sr_link" ]; then
     _sr_target=$(readlink "$_sr_link") || _sr_target=""
+    _sr_target=${_sr_target%/}
+    _sr_gen=""
     case "$_sr_target" in
-      "") _sr_gen="" ;;
-      /*) _sr_gen="$_sr_target" ;;
-      *) _sr_gen="$_sr_root/$_sr_target" ;;
+      ""|*/*) ;;
+      "$_sr_rev"-*) _sr_gen="$_sr_root/$_sr_target" ;;
     esac
-    if [ -n "$_sr_gen" ] && [ -d "$_sr_gen" ]; then
+    if [ -n "$_sr_gen" ] && [ -d "$_sr_gen" ] \
+        && [ ! -L "$_sr_gen" ]; then
       if python3 - "$_sr_gen" "$_sr_tmp" <<'PYEOF'
-import json, os, shutil, sys
+import json, os, shutil, stat, sys
 gendir, tmpdir = sys.argv[1], sys.argv[2]
+gen_json = os.path.join(gendir, "generation.json")
 try:
-    inv = json.load(open(os.path.join(gendir, "generation.json")))
+    if not stat.S_ISREG(os.lstat(gen_json).st_mode):
+        raise SystemExit(2)
+    inv = json.load(open(gen_json))
     members = inv.get("members")
 except (OSError, ValueError, AttributeError):
     raise SystemExit(2)
@@ -72,6 +80,15 @@ except OSError:
     raise SystemExit(2)
 if disk != sorted(members):
     raise SystemExit(3)
+# The COMPLETE declared inventory is validated (every member present and
+# a regular file) BEFORE anything is copied.
+try:
+    for member in members:
+        if not stat.S_ISREG(
+                os.lstat(os.path.join(gendir, member)).st_mode):
+            raise SystemExit(2)
+except OSError:
+    raise SystemExit(2)
 for member in members:
     shutil.copyfile(os.path.join(gendir, member),
                     os.path.join(tmpdir, member))

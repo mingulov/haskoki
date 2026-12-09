@@ -14,9 +14,9 @@
 # mode=full reason=classifier-error), emits
 # the FINAL run-request.json (PRE 8 + mode/run_id/forced/identity_changed/
 # lane_image_id = 13 fields) at evidence_dir/run-request.json, provisions the
-# checker at the launch pin, then invokes the runner via the FROZEN two-step
-# (env-carried evidence dir + stub hook + all three env inputs; NO positional
-# args EVER).
+# checker at the PRE pin, then enters the fresh checkout and invokes the
+# runner via the FROZEN two-step (env-carried evidence dir + stub hook + all
+# three env inputs; NO positional args EVER).
 #
 # INTERIM (stages 0-3): full-mode evidence runs WITHOUT admission --
 # no banking claims until the stage-4 verifier lands. Without a classifier
@@ -155,23 +155,34 @@ print(digests[0] + ":" + digests[1])
 PYEOF
 }
 
-TOOLCHAIN_NAME=${HASKOKI_TOOLCHAIN_IMAGE:-haskoki-dev}
-LANE_NAME=${HASKOKI_LANE_IMAGE:-ubuntu:26.04}
-
-# Identity is ALWAYS the Docker .Id re-inspected pre-launch (frozen). There
-# is deliberately NO verbatim-ID override: fixtures stub `docker` on PATH.
-# HASKOKI_TOOLCHAIN_IMAGE / HASKOKI_LANE_IMAGE select WHICH image to
-# inspect (still verified via .Id); they cannot fake an identity.
-resolve_toolchain_id() {
+# Frozen image identities: the BUILDER image haskoki-dev and the LANE image
+# ubuntu:26.04. Identity is ALWAYS the Docker .Id re-inspected pre-launch:
+# there is deliberately NO name or verbatim-ID override (fixtures stub
+# `docker` on PATH). Inspection must succeed AND print a valid .Id
+# (sha256:<64hex>); failed or malformed inspections resolve to null (empty
+# output), and partial stdout on failure is discarded.
+resolve_image_id() {
+  _ri_name=$1
   command -v docker >/dev/null 2>&1 || return 0
-  docker image inspect --format '{{.Id}}' "$TOOLCHAIN_NAME" 2>/dev/null \
-    || return 0
+  _ri_out=$(docker image inspect --format '{{.Id}}' "$_ri_name" \
+    2>/dev/null) || return 0
+  _ri_hex=${_ri_out#sha256:}
+  if [ "$_ri_hex" = "$_ri_out" ]; then
+    return 0
+  fi
+  [ "${#_ri_hex}" -eq 64 ] || return 0
+  case "$_ri_hex" in
+    *[!0-9a-f]*) return 0 ;;
+  esac
+  printf '%s' "$_ri_out"
+}
+
+resolve_toolchain_id() {
+  resolve_image_id "haskoki-dev"
 }
 
 resolve_lane_id() {
-  command -v docker >/dev/null 2>&1 || return 0
-  docker image inspect --format '{{.Id}}' "$LANE_NAME" 2>/dev/null \
-    || return 0
+  resolve_image_id "ubuntu:26.04"
 }
 
 # --- previous-receipt discovery: newest receipt whose rev is an ancestor
@@ -199,23 +210,20 @@ for name in names:
         continue
     if run("merge-base", "--is-ancestor", name, rev).returncode != 0:
         continue
-    stamp = run("log", "-1", "--format=%ct", name)
-    if stamp.returncode != 0:
-        continue
-    try:
-        cands.append((int(stamp.stdout.strip()), name))
-    except ValueError:
-        continue
+    cands.append(name)
 if not cands:
     raise SystemExit(0)
-cands.sort(key=lambda item: (-item[0], item[1]))
-newest = cands[0][1]
-for _, other in cands[1:]:
-    if run("merge-base", "--is-ancestor", other, newest).returncode != 0:
-        print("bank-run: ambiguous base: incomparable admitted ancestors",
-              file=sys.stderr)
-        raise SystemExit(0)
-print(newest)
+# Topologically greatest admitted rev ancestral to head: the candidate that
+# descends from every other admitted ancestor (committer dates play no
+# role; incomparable candidates select nothing).
+tops = [cand for cand in cands
+        if all(run("merge-base", "--is-ancestor", other, cand).returncode
+               == 0 for other in cands if other != cand)]
+if len(tops) != 1:
+    print("bank-run: ambiguous base: incomparable admitted ancestors",
+          file=sys.stderr)
+    raise SystemExit(0)
+print(tops[0])
 PYEOF
 }
 
@@ -279,23 +287,22 @@ with open(path, "w") as handle:
 PYEOF
 
 # --- LAUNCH-TIME RE-RESOLUTION with STICKY FULL ---
-# (HASKOKI_TEST_LAUNCH_* overrides are test-only seams for the change-back
-# latch tests; production runs re-resolve from the real sources.)
-if [ -n "${HASKOKI_TEST_LAUNCH_CHECKER_PIN+x}" ]; then
-  CHECKER_LAUNCH=$HASKOKI_TEST_LAUNCH_CHECKER_PIN
-else
-  CHECKER_LAUNCH=$(resolve_checker_pin)
+# Resolution genuinely RE-RUNS here against the live inputs and is compared
+# against the PRE values; ANY change or newly-unresolvable value SETS the
+# latch. There is deliberately NO value-injection seam: the change-back tests
+# drive PRE-vs-launch differences through a test-only MID-RUN hook
+# (HASKOKI_TEST_MIDRUN_HOOK, an executable taking the checkout dir as $1)
+# that MUTATES the inputs (fixture baseline bytes, proxy files, docker-shim
+# state) between the two resolutions. Production never sets the hook.
+if [ -n "${HASKOKI_TEST_MIDRUN_HOOK:-}" ]; then
+  "$HASKOKI_TEST_MIDRUN_HOOK" "$CHECKOUT_DIR" || {
+    printf 'bank-run: mid-run hook failed\n' >&2
+    exit 1
+  }
 fi
-if [ -n "${HASKOKI_TEST_LAUNCH_PROXY_PAIR_HASH+x}" ]; then
-  PROXY_LAUNCH=$HASKOKI_TEST_LAUNCH_PROXY_PAIR_HASH
-else
-  PROXY_LAUNCH=$(resolve_proxy_hash)
-fi
-if [ -n "${HASKOKI_TEST_LAUNCH_TOOLCHAIN_IMAGE_ID+x}" ]; then
-  TOOLCHAIN_LAUNCH=$HASKOKI_TEST_LAUNCH_TOOLCHAIN_IMAGE_ID
-else
-  TOOLCHAIN_LAUNCH=$(resolve_toolchain_id)
-fi
+CHECKER_LAUNCH=$(resolve_checker_pin)
+PROXY_LAUNCH=$(resolve_proxy_hash)
+TOOLCHAIN_LAUNCH=$(resolve_toolchain_id)
 IDENTITY_CHANGED="false"
 if [ "$CHECKER_LAUNCH" != "$CHECKER_PRE" ] \
     || [ "$PROXY_LAUNCH" != "$PROXY_PRE" ] \
@@ -305,8 +312,13 @@ if [ "$CHECKER_LAUNCH" != "$CHECKER_PRE" ] \
 fi
 
 # --- classify (always runs, even when latched: observability) ---
+# The EFFECTIVE verdict is preserved at classifier.verdict: either the
+# classifier's valid stdout line or the frozen substitution
+# `mode=full reason=classifier-error` (invalid/nonzero output, unreadable
+# bytes, or no classifier at all). FINAL mode derives from that verdict;
+# the sticky latch and the forced flag then override it to full.
 CLASSIFIER="$BANK_BINDIR/decide-mode.sh"
-MODE="full"
+VERDICT_FILE="$EVIDENCE_DIR/classifier.verdict"
 if [ -x "$CLASSIFIER" ]; then
   # Capture to a FILE first: $(...) strips trailing newlines, which would
   # make the missing-newline case unobservable. The grammar below enforces
@@ -316,7 +328,8 @@ if [ -x "$CLASSIFIER" ]; then
     2>"$EVIDENCE_DIR/classifier.stderr"
   CLF_RC=$?
   set -e
-  MODE=$(python3 -c '
+  MODE=$(python3 - "$CLF_RC" "$EVIDENCE_DIR/classifier.stdout" \
+    "$VERDICT_FILE" <<'PYEOF'
 import re, sys
 rc = int(sys.argv[1])
 try:
@@ -326,16 +339,23 @@ except (OSError, UnicodeDecodeError):
     text = ""
 match = re.fullmatch(r"mode=(full|task)( reason=([a-z0-9-]+))?\n", text)
 if rc == 0 and match is not None:
-    print(match.group(1))
+    verdict = text
 else:
-    print("full")
-' "$CLF_RC" "$EVIDENCE_DIR/classifier.stdout")
+    verdict = "mode=full reason=classifier-error\n"
+with open(sys.argv[3], "w") as handle:
+    handle.write(verdict)
+print(re.fullmatch(r"mode=(full|task)( reason=[a-z0-9-]+)?\n",
+                   verdict).group(1))
+PYEOF
+)
   CLF_OUT=$(cat "$EVIDENCE_DIR/classifier.stdout")
   printf 'bank-run: classifier rc=%s out=%s\n' "$CLF_RC" "$CLF_OUT" >&2
 else
+  printf 'mode=full reason=classifier-error\n' >"$VERDICT_FILE"
   printf 'bank-run: no classifier present; running full\n' >&2
+  MODE="full"
 fi
-if [ "$IDENTITY_CHANGED" = "true" ]; then
+if [ "$IDENTITY_CHANGED" = "true" ] || [ "$FORCED" = "true" ]; then
   MODE="full"
 fi
 
@@ -357,10 +377,16 @@ with open(path, "w") as handle:
     handle.write("\n")
 PYEOF
 
-# --- prepare_checker(): fresh clone at the LAUNCH pin + assertions + export.
+# --- prepare_checker(): fresh clone at the PRE pin + assertions + export.
+# Provisioned at the PRE pin (the tree's pin): the recorded CHECKER_PRE is
+# the identity that runs, so run-vs-baseline skew stays impossible by
+# construction. When no pin can be provisioned the inherited checker path is
+# cleared so the runner never sees a stale ambient dir. The clean check
+# requires the status query to SUCCEED with EMPTY output.
 prepare_checker() {
-  if [ -z "$CHECKER_LAUNCH" ]; then
+  if [ -z "$CHECKER_PRE" ]; then
     printf 'bank-run: checker pin unresolved; skipping checker prepare\n' >&2
+    unset PKCS11_CHECK_DIR
     return 0
   fi
   _remote=${HASKOKI_CHECKER_REMOTE:-https://github.com/mingulov/pkcs11-check}
@@ -369,16 +395,20 @@ prepare_checker() {
     return 1
   }
   _dir="$CHECKOUT_DIR/pkcs11-check"
-  git -C "$_dir" checkout "$CHECKER_LAUNCH" >&2 || {
-    printf 'bank-run: checker checkout failed: %s\n' "$CHECKER_LAUNCH" >&2
+  git -C "$_dir" checkout "$CHECKER_PRE" >&2 || {
+    printf 'bank-run: checker checkout failed: %s\n' "$CHECKER_PRE" >&2
     return 1
   }
   _head=$(git -C "$_dir" rev-parse HEAD) || return 1
-  if [ "$_head" != "$CHECKER_LAUNCH" ]; then
+  if [ "$_head" != "$CHECKER_PRE" ]; then
     printf 'bank-run: checker HEAD != pin\n' >&2
     return 1
   fi
-  if [ -n "$(git -C "$_dir" status --porcelain)" ]; then
+  if ! _status_out=$(git -C "$_dir" status --porcelain 2>/dev/null); then
+    printf 'bank-run: checker status check failed\n' >&2
+    return 1
+  fi
+  if [ -n "$_status_out" ]; then
     printf 'bank-run: checker checkout dirty\n' >&2
     return 1
   fi
@@ -388,10 +418,31 @@ prepare_checker() {
 prepare_checker || exit 1
 
 # --- FROZEN two-step runner invocation (env-carried, NO positional args) ---
+# Execution happens in the FRESH CHECKOUT at the classified rev: the default
+# relative runner resolves inside that tree. Caller-relative explicit paths
+# keep their meaning: they are absolutized BEFORE entering the checkout.
+_runner_explicit=${HASKOKI_RUNNER_BIN:+explicit}
 : "${HASKOKI_RUNNER_BIN:=scripts/run-gates.sh}"
+if [ "$_runner_explicit" = "explicit" ]; then
+  case "$HASKOKI_RUNNER_BIN" in
+    /*) ;;
+    *) HASKOKI_RUNNER_BIN="$PWD/$HASKOKI_RUNNER_BIN" ;;
+  esac
+fi
+if [ -n "${HASKOKI_PROXY_DIR:-}" ]; then
+  case "$HASKOKI_PROXY_DIR" in
+    /*) ;;
+    *) HASKOKI_PROXY_DIR="$PWD/$HASKOKI_PROXY_DIR"
+       export HASKOKI_PROXY_DIR ;;
+  esac
+fi
+cd "$CHECKOUT_DIR" || {
+  printf 'bank-run: cannot enter checkout\n' >&2
+  exit 1
+}
 if [ "$MODE" = "task" ]; then
   TASK_FLAG="--task-mode"
 else
   TASK_FLAG=""
 fi
-HASKOKI_EVIDENCE_DIR="$EVIDENCE_DIR" HASKOKI_PROXY_DIR="${HASKOKI_PROXY_DIR:-}" HASKOKI_IMAGE="$TOOLCHAIN_NAME" bash "$HASKOKI_RUNNER_BIN" $TASK_FLAG
+HASKOKI_EVIDENCE_DIR="$EVIDENCE_DIR" HASKOKI_PROXY_DIR="${HASKOKI_PROXY_DIR:-}" HASKOKI_IMAGE="haskoki-dev" bash "$HASKOKI_RUNNER_BIN" $TASK_FLAG

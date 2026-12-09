@@ -133,7 +133,8 @@ printf '%s\\n' "$executed" > "$ev/stub-executed.txt"
 """
 
 # Environment probe runner: records GIT_CONFIG_* env assignments (printenv),
-# canary visibility, and checkout toplevel for test_bank_run_git_isolation.
+# canary visibility, checkout toplevel, and the runner's own working tree
+# for test_bank_run_git_isolation.
 STUB_PROBE = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: environment probe (fixture only).
 ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
@@ -150,36 +151,87 @@ ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
   ck="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["checkout_dir"])' "$ev/run-request.json")"
   printf 'checkout_dir=%s\\n' "$ck"
   git -C "$ck" rev-parse --show-toplevel
+  printf '%s\\n' '--- cwd ---'
+  pwd -P
+  printf '%s\\n' '--- plain-toplevel ---'
+  git rev-parse --show-toplevel
 } > "$ev/stub-probe.txt" 2>&1
 """
 
-# Stub docker (fixture only): the shipped controller has NO verbatim-ID
-# override (toolchain/lane identity is always the Docker .Id), so fixtures
-# put this stub FIRST on PATH. It keeps a name-keyed inventory from the
-# test-only HASKOKI_TEST_DOCKER_* env (consumed ONLY here, never by
-# bank-run.sh, which selects names via HASKOKI_TOOLCHAIN_IMAGE /
-# HASKOKI_LANE_IMAGE); any other invocation -- including an image name
-# outside the inventory -- fails, modelling inspect-failed as null.
+# Stub docker (fixture only): the shipped controller inspects the FROZEN
+# names (haskoki-dev / ubuntu:26.04) with NO override, so fixtures put this
+# stub FIRST on PATH. Served IDs come from the test-only
+# HASKOKI_TEST_DOCKER_*_ID env (consumed ONLY here, never by bank-run.sh);
+# any other invocation -- including an unset/empty ID -- fails, modelling
+# inspect-failed as null. The mid-run hook publishes toolchain mutations
+# through $HASKOKI_TEST_DOCKER_STATE_DIR/toolchain_id (present file wins
+# over the env; empty content fails), so launch-time re-resolution observes
+# genuinely mutated daemon state.
 STUB_DOCKER = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: stub docker (fixture only).
 if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
   name=""
   for arg in "$@"; do name="$arg"; done
-  toolchain_name="${HASKOKI_TEST_DOCKER_TOOLCHAIN_NAME:-haskoki-dev}"
-  lane_name="${HASKOKI_TEST_DOCKER_LANE_NAME:-ubuntu:26.04}"
-  if [ "$name" = "$toolchain_name" ] \
-      && [ -n "${HASKOKI_TEST_DOCKER_TOOLCHAIN_ID:-}" ]; then
+  if [ "$name" = "haskoki-dev" ]; then
+    state_dir="${HASKOKI_TEST_DOCKER_STATE_DIR:-}"
+    if [ -n "$state_dir" ] && [ -f "$state_dir/toolchain_id" ]; then
+      served="$(cat "$state_dir/toolchain_id")"
+      [ -n "$served" ] || exit 1
+      printf '%s\\n' "$served"
+      exit 0
+    fi
+    [ -n "${HASKOKI_TEST_DOCKER_TOOLCHAIN_ID:-}" ] || exit 1
     printf '%s\\n' "$HASKOKI_TEST_DOCKER_TOOLCHAIN_ID"
     exit 0
   fi
-  if [ "$name" = "$lane_name" ] \
-      && [ -n "${HASKOKI_TEST_DOCKER_LANE_ID:-}" ]; then
+  if [ "$name" = "ubuntu:26.04" ]; then
+    [ -n "${HASKOKI_TEST_DOCKER_LANE_ID:-}" ] || exit 1
     printf '%s\\n' "$HASKOKI_TEST_DOCKER_LANE_ID"
     exit 0
   fi
 fi
 exit 1
 """
+
+# Git wrapper (fixture only): fails `status` inside the provisioned checker
+# dir with empty stdout, modelling a failed clean check. The real git path
+# is baked in by the fixture (@REAL_GIT@); every other invocation delegates.
+STUB_GIT_STATUS_FAIL = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: git wrapper failing checker status.
+if [ "$1" = "-C" ] && [ "$3" = "status" ]; then
+  case "$2" in
+    */pkcs11-check) exit 128 ;;
+  esac
+fi
+exec "@REAL_GIT@" "$@"
+"""
+
+# Default-runner stub (fixture only): committed into a fixture source tree
+# as scripts/run-gates.sh so the advisory tests exercise the DEFAULT
+# relative runner entry (no HASKOKI_RUNNER_BIN override).
+STUB_DEFAULT_RUNNER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: default runner (fixture only).
+ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
+{
+  printf 'argv:'
+  for a in "$@"; do printf ' <%s>' "$a"; done
+  printf '\\n'
+  printf 'HASKOKI_EVIDENCE_DIR=%s\\n' "$HASKOKI_EVIDENCE_DIR"
+  printf 'HASKOKI_PROXY_DIR=%s\\n' "${HASKOKI_PROXY_DIR-unset}"
+  printf 'HASKOKI_IMAGE=%s\\n' "${HASKOKI_IMAGE-unset}"
+  printf 'cwd='
+  pwd -P
+} > "$ev/default-runner-log.txt"
+"""
+
+# Mid-run hook header (fixture only): HASKOKI_TEST_MIDRUN_HOOK scripts mutate
+# the live inputs (fixture baseline bytes, proxy files, docker-shim state)
+# between PRE capture and launch-time re-resolution. Each hook takes the
+# checkout dir as $1; bodies are baked per test by write_hook().
+STUB_MIDRUN_HEADER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: mid-run input-mutation hook (fixture only).
+"""
+
 
 _nonce_counter = itertools.count(1)
 _tick_counter = itertools.count(0)
@@ -347,6 +399,23 @@ class FixtureMixin:
         path.write_text(content)
         path.chmod(0o755)
         return path
+
+    def write_hook(self, body, name="midrun-hook"):
+        """Mid-run input-mutation hook (fixture only): takes $1 = checkout
+        dir; the body mutates the live inputs the launch-time resolution
+        re-reads (never injects resolved values)."""
+        content = STUB_MIDRUN_HEADER + body
+        if not content.endswith("\n"):
+            content += "\n"
+        return self.write_stub(self.fresh_path(name), content)
+
+    def run_store_read(self, outer, rev, tmpdir):
+        """Direct store_read call (sources the shipped reader under flock)."""
+        env = dict(self.env_base, HASKOKI_WS_ROOT=str(outer))
+        return subprocess.run(
+            ["sh", "-c", '. "$1"; store_read "$2" "$3"', "sh",
+             str(STORE_READ), rev, str(tmpdir)],
+            cwd=str(self.tmp), env=env, capture_output=True, text=True)
 
     def install_bank(self, src, classifier=None):
         """Install a byte-identical copy of the REAL bank-run.sh + store
@@ -573,14 +642,53 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         final = self.read_json(ev / "run-request.json")
         self.assertEqual(final["mode"], "full")
         self.assertIs(final["forced"], True)
+        # The forced flag overrides even a VALID task verdict: the
+        # classifier ran and said task, but FINAL is full with no
+        # --task-mode dispatch.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    fix["env"], args=("--force-full",))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(final["mode"], "full")
+        self.assertIs(final["forced"], True)
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
 
     def test_receipt_selection_newest_admitted_ancestor(self):
+        # Normal leg: natural commit order. Inverted leg: the ancestor g1
+        # carries a NEWER committer date than its descendant g2 -- selection
+        # is topological (dates play no role), so g2 still wins.
+        for inverted in (False, True):
+            with self.subTest(inverted_timestamps=inverted):
+                self.check_selection_topological(inverted)
+
+    def check_selection_topological(self, inverted):
         outer = self.make_outer()
         checker_remote, c1, c2 = self.make_checker()
         src = self.make_source({"app.txt": "g1\n"}, name="src")
+        if inverted:
+            # Rewrite the root with a date NEWER than the child's below.
+            self.git(src, "-c", "user.email=t0@fixture",
+                     "-c", "user.name=t0", "-c", "commit.gpgsign=false",
+                     "commit", "--amend", "--no-edit", "--date",
+                     "2026-06-02T00:00:00+00:00", check=True,
+                     date="2026-06-02T00:00:00+00:00")
         g1 = self.git(src, "rev-parse", "HEAD", check=True).stdout.strip()
         self.write_files(src, {"app.txt": "g2\n"})
-        g2 = self.commit_all(src, "g2")
+        g2 = self.commit_all(
+            src, "g2",
+            date="2026-06-01T00:00:00+00:00" if inverted else None)
+        if inverted:
+            stamps = [int(self.git(src, "log", "-1", "--format=%ct", rev,
+                                   check=True).stdout.strip())
+                      for rev in (g1, g2)]
+            self.assertGreater(stamps[0], stamps[1])
         self.git(src, "checkout", "-qb", "side", g1, check=True)
         self.write_files(src, {"side.txt": "s\n"})
         side = self.commit_all(src, "side")
@@ -872,10 +980,9 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertIn("mode=full reason=unresolved-proxy",
                       (ev / "stub-classifier-log.txt").read_text())
         # Toolchain, current side: image that cannot be inspected
-        # (unmapped name -> the stub docker fails -> null).
+        # (empty served ID -> the stub docker fails -> null).
         fix = self.task_setup()
-        env = dict(fix["env"],
-                   HASKOKI_TOOLCHAIN_IMAGE="haskoki-test-no-such-image")
+        env = dict(fix["env"], HASKOKI_TEST_DOCKER_TOOLCHAIN_ID="")
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -902,12 +1009,13 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
 
     # -- sticky-full latch (change-back still full, per identity) -------------
 
-    def assert_changeback_still_full(self, fix, seam):
-        """PRE != banked, launch == banked again: the latch (set on the
-        PRE-vs-launch difference) stays set and full executes even though
-        the always-task stub classifier says task."""
+    def assert_changeback_still_full(self, fix, hook, extra_env=None):
+        """PRE != launch (the mid-run hook mutated the inputs, changing the
+        value BACK to the banked one): the latch stays set and full executes
+        even though the always-task stub classifier says task."""
         env = dict(fix["env"])
-        env.update(seam)
+        env.update(extra_env or {})
+        env["HASKOKI_TEST_MIDRUN_HOOK"] = str(hook)
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -921,6 +1029,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(runner_log["argv"], "")
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "full")
+        return ev
 
     def test_sticky_full_checker_pin_changeback_still_full(self):
         fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
@@ -929,27 +1038,127 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.write_files(fix["src"], self.baseline_files(fix["c1"]))
         head = self.commit_all(fix["src"], "re-pin baseline to c1")
         fix["head"] = head
-        # PRE pin is c1 (differs from banked c2); at launch the value
-        # changes BACK to the banked c2: latch stays set, full executes.
-        self.assert_changeback_still_full(
-            fix, {"HASKOKI_TEST_LAUNCH_CHECKER_PIN": fix["c2"]})
+        # PRE pin is c1 (differs from banked c2); mid-run the hook rewrites
+        # the CHECKOUT baseline bytes back to the banked c2, and the
+        # launch-time resolution genuinely re-reads them: latch stays set,
+        # full executes. The checker is provisioned at the PRE pin (c1).
+        hook = self.write_hook(
+            'python3 - "$1" "%s" "%s" <<\'PYEOF\'\n'
+            'import glob, json, sys\n'
+            'checkout, old, new = sys.argv[1], sys.argv[2], sys.argv[3]\n'
+            'files = glob.glob(checkout + "/spec/pkcs11-check/"\n'
+            '                   "baseline-fast-*-openssl-memory.json")\n'
+            'assert len(files) == 1, files\n'
+            'doc = json.load(open(files[0]))\n'
+            'assert doc["checker_pin"] == old, doc\n'
+            'doc["checker_pin"] = new\n'
+            'json.dump(doc, open(files[0], "w"))\n'
+            'PYEOF\n' % (fix["c1"], fix["c2"]))
+        ev = self.assert_changeback_still_full(fix, hook)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["checker_pin"], fix["c1"])
+        checkout = Path(pre["checkout_dir"])
+        mutated = json.loads(next(iter(
+            (checkout / "spec" / "pkcs11-check").glob("*.json"))
+        ).read_text())["checker_pin"]
+        self.assertEqual(mutated, fix["c2"])
+        provisioned = checkout / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c1"])
 
     def test_sticky_full_proxy_pair_hash_changeback_still_full(self):
         fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
         pair2 = self.make_pairdir("pair2", b"shim-v2", b"proxy-v1")
         fix["env"] = dict(fix["env"], HASKOKI_PROXY_DIR=str(pair2))
-        banked = self.pair_hash(b"shim-v1", b"proxy-v1")
-        self.assert_changeback_still_full(
-            fix, {"HASKOKI_TEST_LAUNCH_PROXY_PAIR_HASH": banked})
+        # PRE hash covers the v2 shim bytes; mid-run the hook rewrites the
+        # pair FILES back to the banked v1 bytes and re-resolution re-hashes.
+        hook = self.write_hook(
+            'printf \'shim-v1\' > "$HASKOKI_PROXY_DIR/'
+            'libpkcs11_proxy_ng_shim.so"\n')
+        ev = self.assert_changeback_still_full(fix, hook)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["proxy_pair_hash"],
+                         self.pair_hash(b"shim-v2", b"proxy-v1"))
+        self.assertEqual((pair2 / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+                         b"shim-v1")
 
     def test_sticky_full_toolchain_image_id_changeback_still_full(self):
         fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        state = self.fresh_path("docker-state")
+        state.mkdir()
         fix["env"] = dict(
             fix["env"],
-            HASKOKI_TEST_DOCKER_TOOLCHAIN_ID="sha256:" + "22" * 32)
-        self.assert_changeback_still_full(
-            fix, {"HASKOKI_TEST_LAUNCH_TOOLCHAIN_IMAGE_ID":
-                  fix["toolchain"]})
+            HASKOKI_TEST_DOCKER_TOOLCHAIN_ID="sha256:" + "22" * 32,
+            HASKOKI_TEST_DOCKER_STATE_DIR=str(state))
+        # PRE serves the 22..22 ID from the stub env; mid-run the hook
+        # publishes the banked ID to the shim state file and the
+        # launch-time inspect re-reads it.
+        hook = self.write_hook(
+            'printf \'%%s\' "%s" > "$HASKOKI_TEST_DOCKER_STATE_DIR/'
+            'toolchain_id"\n' % fix["toolchain"])
+        ev = self.assert_changeback_still_full(fix, hook)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["toolchain_image_id"], "sha256:" + "22" * 32)
+        self.assertEqual((state / "toolchain_id").read_text(),
+                         fix["toolchain"])
+
+    def test_sticky_full_newly_unresolvable_still_full(self):
+        # Each identity resolved at PRE, unresolvable at launch (the hook
+        # BREAKS the input): the latch sets and full executes even though
+        # the always-task stub classifier says task.
+        # Checker: the hook deletes the checkout baseline (zero baselines).
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        hook = self.write_hook(
+            'rm "$1"/spec/pkcs11-check/'
+            'baseline-fast-*-openssl-memory.json\n',
+            name="midrun-hook-checker")
+        ev = self.assert_changeback_still_full(fix, hook)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        # Proxy: the hook drops an extra file into the pair dir (malformed).
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        hook = self.write_hook(
+            'printf x > "$HASKOKI_PROXY_DIR/extra-file"\n',
+            name="midrun-hook-proxy")
+        ev = self.assert_changeback_still_full(fix, hook)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["proxy_pair_hash"],
+                         self.pair_hash(b"shim-v1", b"proxy-v1"))
+        # Toolchain: the hook publishes EMPTY shim state (inspect fails).
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        state = self.fresh_path("docker-state")
+        state.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_TEST_DOCKER_STATE_DIR=str(state))
+        hook = self.write_hook(
+            ': > "$HASKOKI_TEST_DOCKER_STATE_DIR/toolchain_id"\n',
+            name="midrun-hook-toolchain")
+        ev = self.assert_changeback_still_full(fix, hook)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
+
+    def test_no_verbatim_launch_overrides(self):
+        # Launch-time resolution genuinely RE-RUNS: the shipped controller
+        # reads NO verbatim HASKOKI_TEST_LAUNCH_* value. Fixtures drive
+        # PRE-vs-launch differences through the mid-run input-mutation hook.
+        self.assertNotIn("HASKOKI_TEST_LAUNCH_", BANK_RUN.read_text())
+        # Behavioral: the removed names are IGNORED -- the latch stays
+        # clear and the comparing stub's task verdict stands.
+        fix = self.task_setup()
+        env = dict(fix["env"],
+                   HASKOKI_TEST_LAUNCH_CHECKER_PIN=fix["c1"],
+                   HASKOKI_TEST_LAUNCH_PROXY_PAIR_HASH="0" * 64 + ":"
+                   + "0" * 64,
+                   HASKOKI_TEST_LAUNCH_TOOLCHAIN_IMAGE_ID="sha256:"
+                   + "00" * 32)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
 
     def test_no_verbatim_image_id_overrides(self):
         # Toolchain/lane identity is ALWAYS the Docker .Id, re-inspected
@@ -974,6 +1183,64 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         final = self.read_json(ev / "run-request.json")
         self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
         self.assertEqual(final["lane_image_id"], "sha256:" + "cc" * 32)
+
+    def test_no_image_name_overrides(self):
+        # The BUILDER (haskoki-dev) and LANE (ubuntu:26.04) images are
+        # FROZEN: the shipped controller reads NO name override. Fixtures
+        # drive variation through the stub docker's served IDs.
+        source = BANK_RUN.read_text()
+        for var in ("HASKOKI_TOOLCHAIN_IMAGE", "HASKOKI_LANE_IMAGE"):
+            self.assertNotIn(var, source)
+        # Behavioral: the removed names are IGNORED -- PRE/final values
+        # come from inspecting the frozen names even when they are set.
+        fix = self.task_setup()
+        env = dict(fix["env"],
+                   HASKOKI_TOOLCHAIN_IMAGE="haskoki-test-no-such-image",
+                   HASKOKI_LANE_IMAGE="decoy-lane:test")
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
+        self.assertEqual(final["lane_image_id"], "sha256:" + "cc" * 32)
+
+    def test_malformed_image_id_resolves_null(self):
+        # Inspection must succeed AND print a valid .Id
+        # (sha256:<64hex>); malformed output resolves to null.
+        bad_ids = ["not-an-id", "sha256:xyz",
+                   "sha256:" + "gg" * 32, "sha256:" + "11" * 31,
+                   "SHA256:" + "11" * 32]
+        for bad in bad_ids:
+            with self.subTest(served=bad):
+                fix = self.task_setup()
+                env = dict(fix["env"],
+                           HASKOKI_TEST_DOCKER_TOOLCHAIN_ID=bad)
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+                pre = self.read_json(ev / "pre-request.json")
+                self.assertIsNone(pre["toolchain_image_id"])
+                self.assertEqual(
+                    self.read_json(ev / "run-request.json")["mode"], "full")
+                self.assertIn("mode=full reason=unresolved-toolchain",
+                              (ev / "stub-classifier-log.txt").read_text())
+        # A malformed LANE inspection likewise records null (the lane ID
+        # is evidence only, so the matched run still executes task).
+        for bad in bad_ids:
+            with self.subTest(served=bad):
+                fix = self.task_setup()
+                env = dict(fix["env"],
+                           HASKOKI_TEST_DOCKER_LANE_ID=bad)
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+                final = self.read_json(ev / "run-request.json")
+                self.assertIsNone(final["lane_image_id"])
+                self.assertEqual(final["mode"], "task")
 
     # -- fresh checkout + hermeticity -----------------------------------------
 
@@ -1005,35 +1272,78 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         untracked = [ln for ln in untracked if ln.strip()]
         self.assertEqual(untracked, ["?? pkcs11-check/"])
 
-    def test_clean_inplace_run_advisory_only(self):
-        fix = self.task_setup()
-        store = fix["outer"] / "ws" / "evidence" / "bank-receipts"
-        before = self.store_names(store)
-        proc, _ = self.run_bank(fix["bank"], fix["head"], fix["src"],
-                                fix["env"])
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        # Advisory: even a successful run banks nothing before stage 4.
-        self.assertEqual(self.store_names(store), before)
+    def advisory_setup(self, dirty):
+        """Lightweight advisory world: the fixture source tree carries its
+        own scripts/run-gates.sh, so the run exercises the DEFAULT relative
+        runner entry (no HASKOKI_RUNNER_BIN override)."""
+        outer = self.make_outer()
+        checker_remote, c1, c2 = self.make_checker()
+        src = self.make_source(dict(self.baseline_files(c2),
+                                    **{"app.txt": "v1\n"}), name="src")
+        bank = self.install_bank(src)
+        self.write_stub(src / "scripts" / "run-gates.sh",
+                        STUB_DEFAULT_RUNNER)
+        head = self.commit_all(src, "controller plus default runner")
+        if dirty:
+            (src / "app.txt").write_text("dirty tracked change\n")
+            (src / "scratch.txt").write_text("untracked\n")
+            self.write_files(src, {".gitignore": "local.cfg\n"})
+            (src / "local.cfg").write_text("ignored\n")
+        pair = self.make_pairdir("pair", b"shim-v1", b"proxy-v1")
+        bindir = self.fresh_path("stubbin")
+        bindir.mkdir()
+        self.write_stub(bindir / "docker", STUB_DOCKER)
+        env = {"HASKOKI_WS_ROOT": str(outer),
+               "HASKOKI_PROXY_DIR": str(pair),
+               "HASKOKI_CHECKER_REMOTE": checker_remote.as_uri(),
+               "HASKOKI_TEST_DOCKER_TOOLCHAIN_ID": "sha256:" + "11" * 32,
+               "HASKOKI_TEST_DOCKER_LANE_ID": "sha256:" + "cc" * 32,
+               "PATH": str(bindir) + os.pathsep
+               + self.env_base.get("PATH", "")}
+        self.assertNotIn("HASKOKI_RUNNER_BIN", env)
+        return {"outer": outer, "src": src, "head": head, "bank": bank,
+                "env": env}
 
-    def test_dirty_inplace_run_advisory_only(self):
-        fix = self.task_setup()
-        (fix["src"] / "app.txt").write_text("dirty tracked change\n")
-        (fix["src"] / "scratch.txt").write_text("untracked\n")
-        self.write_files(fix["src"], {".gitignore": "local.cfg\n"})
-        (fix["src"] / "local.cfg").write_text("ignored\n")
-        store = fix["outer"] / "ws" / "evidence" / "bank-receipts"
-        before = self.store_names(store)
+    def test_clean_inplace_run_advisory_only(self):
+        fix = self.advisory_setup(dirty=False)
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     fix["env"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        # The default runner executed inside the fresh checkout ...
+        log = self.parse_stub_log(ev / "default-runner-log.txt")
+        self.assertEqual(log["argv"], "")
+        self.assertEqual(log["HASKOKI_EVIDENCE_DIR"], str(ev))
+        self.assertEqual(log["HASKOKI_IMAGE"], "haskoki-dev")
+        checkout = self.read_json(ev / "pre-request.json")["checkout_dir"]
+        self.assertEqual(os.path.realpath(log["cwd"]),
+                         os.path.realpath(checkout))
+        self.assertEqual(self.read_json(ev / "run-request.json")["mode"],
+                         "full")
+        # ... advisory: even a successful run banks nothing before stage 4.
+        store = fix["outer"] / "ws" / "evidence" / "bank-receipts"
+        self.assertFalse(store.exists())
+
+    def test_dirty_inplace_run_advisory_only(self):
+        fix = self.advisory_setup(dirty=True)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        log = self.parse_stub_log(ev / "default-runner-log.txt")
+        self.assertEqual(log["argv"], "")
         checkout = Path(self.read_json(ev / "pre-request.json")
                         ["checkout_dir"])
-        self.assertEqual((checkout / "app.txt").read_text(), "v2\n")
+        self.assertEqual(os.path.realpath(log["cwd"]),
+                         os.path.realpath(str(checkout)))
+        self.assertEqual((checkout / "app.txt").read_text(), "v1\n")
         self.assertFalse((checkout / "scratch.txt").exists())
         self.assertFalse((checkout / "local.cfg").exists())
         self.assertFalse((checkout / ".gitignore").exists())
-        self.assertEqual(self.store_names(store), before)
+        self.assertEqual(self.read_json(ev / "run-request.json")["mode"],
+                         "full")
+        store = fix["outer"] / "ws" / "evidence" / "bank-receipts"
+        self.assertFalse(store.exists())
 
     def test_hidden_untracked_input_forces_full(self):
         # CONTRACT-STAGE SCOPE: the fresh worktree excludes hidden untracked
@@ -1111,40 +1421,49 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
         self.assertEqual(self.read_json(ev / "run-request.json")["mode"],
                          "full")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=full reason=classifier-error\n")
         runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
         self.assertEqual(runner_log["argv"], "")
 
     def test_classifier_stdout_grammar_exact(self):
+        error = "mode=full reason=classifier-error\n"
         bodies = {
-            # (classifier sh body, expected FINAL mode, expects task flag)
-            "task": ("printf '%s\\n' 'mode=task'", "task", True),
+            # (body, FINAL mode, task flag, preserved effective verdict)
+            "task": ("printf '%s\\n' 'mode=task'", "task", True,
+                     "mode=task\n"),
             "full-with-reason": (
                 "printf '%s\\n' 'mode=full reason=no-previous'",
-                "full", False),
+                "full", False, "mode=full reason=no-previous\n"),
             "task-with-reason": (
-                "printf '%s\\n' 'mode=task reason=x1-y2'", "task", True),
-            "garbage": ("printf '%s\\n' 'hello'", "full", False),
-            "bad-mode": ("printf '%s\\n' 'mode=maybe'", "full", False),
+                "printf '%s\\n' 'mode=task reason=x1-y2'", "task", True,
+                "mode=task reason=x1-y2\n"),
+            "garbage": ("printf '%s\\n' 'hello'", "full", False, error),
+            "bad-mode": ("printf '%s\\n' 'mode=maybe'", "full", False,
+                         error),
             "reason-with-space": (
-                "printf '%s\\n' 'mode=task reason=has space'", "full", False),
+                "printf '%s\\n' 'mode=task reason=has space'", "full", False,
+                error),
             "reason-uppercase": (
-                "printf '%s\\n' 'mode=task reason=UPPER'", "full", False),
-            "empty": ("printf '%s' ''", "full", False),
+                "printf '%s\\n' 'mode=task reason=UPPER'", "full", False,
+                error),
+            "empty": ("printf '%s' ''", "full", False, error),
             "two-lines": (
                 "printf '%s\\n' 'mode=task'; printf '%s\\n' 'mode=task'",
-                "full", False),
+                "full", False, error),
             "nonzero": (
-                "printf '%s\\n' 'mode=task'; exit 3", "full", False),
+                "printf '%s\\n' 'mode=task'; exit 3", "full", False, error),
             # Newline-exact legs (binding grammar): the shape without the
             # trailing newline -- or with an extra one -- is garbage.
             "missing-newline": (
-                "printf '%s' 'mode=task'", "full", False),
+                "printf '%s' 'mode=task'", "full", False, error),
             "missing-newline-reason": (
-                "printf '%s' 'mode=task reason=x1'", "full", False),
+                "printf '%s' 'mode=task reason=x1'", "full", False, error),
             "extra-newline": (
-                "printf 'mode=task\\n\\n'", "full", False),
+                "printf 'mode=task\\n\\n'", "full", False, error),
         }
-        for name, (body, want_mode, want_flag) in bodies.items():
+        for name, (body, want_mode, want_flag,
+                   want_verdict) in bodies.items():
             with self.subTest(name=name):
                 fix = self.task_setup(classifier=None)
                 stub = ("#!/bin/sh\n# %s\nlog=\"$(dirname "
@@ -1159,6 +1478,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                 ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
                 final = self.read_json(ev / "run-request.json")
                 self.assertEqual(final["mode"], want_mode)
+                self.assertEqual((ev / "classifier.verdict").read_text(),
+                                 want_verdict)
                 saw = [ln for ln in
                        (ev / "stub-classifier-log.txt").read_text()
                        .splitlines() if ln.startswith("saw=")][0]
@@ -1205,7 +1526,9 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
 
     def test_stubs_fixture_only(self):
         for stub in (STUB_CLASSIFIER_COMPARE, STUB_CLASSIFIER_TASK,
-                     STUB_RUNNER, STUB_PROBE, STUB_DOCKER):
+                     STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
+                     STUB_GIT_STATUS_FAIL, STUB_DEFAULT_RUNNER,
+                     STUB_MIDRUN_HEADER):
             self.assertIn(STUB_SENTINEL, stub)
         self.assertFalse((SCRIPTS / "decide-mode.sh").exists())
         for path in sorted(SCRIPTS.iterdir()):
@@ -1250,8 +1573,64 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(env_seen["PKCS11_CHECK_DIR"], str(provisioned))
         self.assertTrue(os.path.isabs(env_seen["PKCS11_CHECK_DIR"]))
 
+    def test_prepare_checker_clears_inherited_path_when_unresolved(self):
+        # No baseline at the classified rev (null pin): nothing is
+        # provisioned, and the caller's ambient PKCS11_CHECK_DIR is
+        # cleared so the runner never sees a stale checker dir.
+        outer = self.make_outer()
+        checker_remote, c1, c2 = self.make_checker()
+        src = self.make_source({"app.txt": "v1\n"}, name="src")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        runner = self.write_stub(self.tmp / "stub-run.sh", STUB_RUNNER)
+        pair = self.make_pairdir("pair", b"shim-v1", b"proxy-v1")
+        env = self.standard_env(outer, runner, checker_remote, pair,
+                                "sha256:" + "11" * 32)
+        env["PKCS11_CHECK_DIR"] = "/stale/ambient-checker"
+        nonce = fresh_nonce()
+        proc = subprocess.run(
+            ["sh", str(BANK_RUN), "--rev", head, "--nonce", nonce],
+            cwd=str(src), env={**self.env_base, **env}, capture_output=True,
+            text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(outer, head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertIsNone(pre["checker_pin"])
+        self.assertFalse((Path(pre["checkout_dir"]) / "pkcs11-check").exists())
+        env_seen = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(env_seen["PKCS11_CHECK_DIR"], "unset")
+
+    def test_prepare_checker_status_failure_refuses(self):
+        # The clean check requires the status query to SUCCEED with empty
+        # output: a failed `git status` (empty stdout) refuses the run and
+        # the runner never executes.
+        real_git = shutil.which("git")
+        self.assertTrue(real_git)
+        outer = self.make_outer()
+        checker_remote, c1, c2 = self.make_checker()
+        src = self.make_source(dict(self.baseline_files(c1),
+                                    **{"app.txt": "v1\n"}), name="src")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        bank = self.install_bank(src)
+        runner = self.write_stub(self.tmp / "stub-run.sh", STUB_RUNNER)
+        pair = self.make_pairdir("pair", b"shim-v1", b"proxy-v1")
+        env = self.standard_env(outer, runner, checker_remote, pair,
+                                "sha256:" + "11" * 32)
+        bindir = Path(env["PATH"].split(os.pathsep)[0])
+        self.write_stub(
+            bindir / "git",
+            STUB_GIT_STATUS_FAIL.replace("@REAL_GIT@", real_git))
+        proc, nonce = self.run_bank(bank, head, src, env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("checker status check failed", proc.stderr)
+        ev = self.evidence_dir(outer, head, nonce)
+        self.assertFalse((ev / "stub-runner-log.txt").exists())
+
     def test_no_banking_claims_before_task_4(self):
-        fix = self.task_setup()
+        # Interim full-mode evidence run WITHOUT admission: no classifier,
+        # so the run is full, and the store is untouched.
+        fix = self.task_setup(classifier=None)
         store = fix["outer"] / "ws" / "evidence" / "bank-receipts"
         before = self.store_names(store)
         proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
@@ -1259,7 +1638,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
         self.assertEqual(
-            self.read_json(ev / "run-request.json")["mode"], "task")
+            self.read_json(ev / "run-request.json")["mode"], "full")
         self.assertEqual(self.store_names(store), before)
         self.assertIn("no banking claims until the stage-4 verifier",
                       BANK_RUN.read_text())
@@ -1269,12 +1648,19 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         # assignments; the canary proves the inner /dev/null override; the
         # toplevel proves the fresh checkout. The canary lives in a FIXTURE
         # global-config file; the developer's real ~/.gitconfig is untouched.
+        # The classified rev is the PARENT while the caller sits at the
+        # child HEAD, so a runner leaking into the caller's tree is exposed;
+        # plain `git rev-parse --show-toplevel` (no -C) must still return
+        # the checkout dir.
         outer = self.make_outer()
         checker_remote, c1, c2 = self.make_checker()
         src = self.make_source(dict(self.baseline_files(c2),
                                     **{"app.txt": "v1\n"}), name="src")
-        head = self.git(src, "rev-parse", "HEAD",
-                        check=True).stdout.strip()
+        parent = self.git(src, "rev-parse", "HEAD",
+                          check=True).stdout.strip()
+        self.write_files(src, {"app.txt": "v2-caller-head\n"})
+        caller_head = self.commit_all(src, "caller moves on")
+        self.assertNotEqual(caller_head, parent)
         probe = self.write_stub(self.tmp / "stub-probe.sh", STUB_PROBE)
         pair = self.make_pairdir("pair", b"shim-v1", b"proxy-v1")
         canary_nonce = fresh_nonce()
@@ -1286,11 +1672,11 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         env["GIT_CONFIG_GLOBAL"] = str(canary_config)
         nonce = fresh_nonce()
         proc = subprocess.run(
-            ["sh", str(BANK_RUN), "--rev", head, "--nonce", nonce],
+            ["sh", str(BANK_RUN), "--rev", parent, "--nonce", nonce],
             cwd=str(src), env={**self.env_base, **env}, capture_output=True,
             text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        ev = self.evidence_dir(outer, head, nonce)
+        ev = self.evidence_dir(outer, parent, nonce)
         probe_out = (ev / "stub-probe.txt").read_text()
         self.assertIn("GIT_CONFIG_NOSYSTEM=1", probe_out.splitlines())
         self.assertIn("GIT_CONFIG_GLOBAL=/dev/null", probe_out.splitlines())
@@ -1306,6 +1692,23 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          os.path.realpath(checkout))
         self.assertEqual(os.path.realpath(seen_top),
                          os.path.realpath(checkout))
+        # The runner's OWN working tree is the fresh checkout, not the
+        # caller's tree: its cwd and its plain (no -C) toplevel query
+        # both resolve to the checkout dir.
+        sections = {}
+        current = None
+        for line in probe_out.splitlines():
+            if line.startswith("--- ") and line.endswith(" ---"):
+                current = line
+                sections[current] = []
+            elif current is not None:
+                sections[current].append(line)
+        self.assertEqual(
+            os.path.realpath(sections["--- cwd ---"][0]),
+            os.path.realpath(checkout))
+        self.assertEqual(
+            os.path.realpath(sections["--- plain-toplevel ---"][0]),
+            os.path.realpath(checkout))
 
     def test_bad_selected_generation_refuses_run(self):
         # Fail closed: the selected base is unreadable (tampered inventory
@@ -1329,6 +1732,86 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             proc, _ = self.run_bank(fix["bank"], fix["head"], fix["src"],
                                     fix["env"])
             self.assertNotEqual(proc.returncode, 0)
+
+    def plant_generation(self, parent, rev, run="bank-run",
+                         members=("receipt.txt", "generation.json")):
+        """A well-formed generation dir (caller links it into a store)."""
+        gen = Path(parent) / ("%s-%s" % (rev, run))
+        gen.mkdir(parents=True)
+        (gen / "receipt.txt").write_text("mode: full\n")
+        (gen / "generation.json").write_text(json.dumps(
+            {"rev": rev, "run_id": run, "members": list(members)}))
+        return gen
+
+    def test_store_read_rejects_escaping_targets(self):
+        # The <rev>-<run-id> link target must stay within the store:
+        # absolute and escaping targets refuse even when the pointed-at
+        # generation is well-formed.
+        outer = self.make_outer()
+        store = outer / "ws" / "evidence" / "bank-receipts"
+        store.mkdir(parents=True)
+        rev = "a" * 40
+        outside = self.plant_generation(self.tmp, rev)
+        cases = {
+            "absolute": str(outside),
+            "dotdot": "../%s" % outside.name,
+            "nested": "sub/%s-%s" % (rev, "bank-run"),
+            "bare-dotdot": "..",
+            "wrong-prefix": "%s-bank-run" % ("b" * 40),
+        }
+        (store / "sub").mkdir()
+        self.plant_generation(store / "sub", rev)
+        self.plant_generation(store, "b" * 40)
+        for name, target in cases.items():
+            with self.subTest(target=name):
+                link = store / rev
+                if link.is_symlink() or link.exists():
+                    link.unlink()
+                link.symlink_to(target)
+                proc = self.run_store_read(outer, rev, self.fresh_path(
+                    "store-copy-%s" % name))
+                self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        # Positive control: the well-formed in-store target copies exactly.
+        link = store / rev
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        gen = self.plant_generation(store, rev)
+        link.symlink_to(gen.name)
+        dest = self.fresh_path("store-copy-ok")
+        proc = self.run_store_read(outer, rev, dest)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()),
+                         ["generation.json", "receipt.txt"])
+
+    def test_store_read_requires_regular_members(self):
+        # Every declared member must be present and a REGULAR file
+        # (never a symlink, dir, or fifo); the complete inventory is
+        # checked BEFORE anything is copied.
+        outer = self.make_outer()
+        store = outer / "ws" / "evidence" / "bank-receipts"
+        store.mkdir(parents=True)
+        rev = "c" * 40
+        gen = self.plant_generation(store, rev)
+        (store / rev).symlink_to(gen.name)
+        # Missing member: receipt.txt deleted (inventory still declares it).
+        (gen / "receipt.txt").unlink()
+        dest = self.fresh_path("store-copy-missing")
+        proc = self.run_store_read(outer, rev, dest)
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(list(dest.iterdir()), [])
+        # Symlink member: receipt.txt replanted as a link into the store.
+        (gen / "receipt.txt").symlink_to("generation.json")
+        dest = self.fresh_path("store-copy-link")
+        proc = self.run_store_read(outer, rev, dest)
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(list(dest.iterdir()), [])
+        # Directory member: receipt.txt replanted as a subdir.
+        (gen / "receipt.txt").unlink()
+        (gen / "receipt.txt").mkdir()
+        dest = self.fresh_path("store-copy-dir")
+        proc = self.run_store_read(outer, rev, dest)
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(list(dest.iterdir()), [])
 
     # -- actor setup ----------------------------------------------------------
 
@@ -1385,13 +1868,17 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(os.path.realpath(proc.stdout),
                          os.path.realpath(outer))
-        # Leg 3: explicit export wins (absolute, other CWD).
+        # Leg 3: explicit export wins over a DIFFERENT discoverable root
+        # (CWD discovers `outer`, but the explicit outer2 must win).
+        outer2 = self.make_outer(name="ws-explicit")
+        self.assertNotEqual(os.path.realpath(outer2),
+                            os.path.realpath(outer))
+        proc = self.source_setup(
+            nested, {"HASKOKI_WS_ROOT": str(outer2)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, str(outer2))
         elsewhere = self.tmp / "elsewhere"
         elsewhere.mkdir()
-        proc = self.source_setup(
-            elsewhere, {"HASKOKI_WS_ROOT": str(outer)})
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(proc.stdout, str(outer))
         # Leg 4: explicit relative export wins, absolutized.
         proc = self.source_setup(
             self.tmp, {"HASKOKI_WS_ROOT": outer.name})
@@ -1514,15 +2001,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         "test-demo-image.sh", "test-demo-onboarding.sh (nested)",
         "usdt-bench-local",
     ]
-    CI_PUSH_ROWS = ["hlint-ratchet", "nonroot-storage", "ci-funnel"]
-    CI_PR_ROWS = ["pr-aggregator", "ci-install", "unpacked-sdist",
-                  "haskell-usdt-bench"]
-    PIPE_ROWS = ["default-writer", "manifest-verifier", "fast-lane-env",
-                 "merge-consumer"]
-    CONTRACT_ROWS = ["controller-contract"]
+    # The frozen CI suite split (brief order): 7 NAMED Cabal targets.
+    CI_SUITE_TARGETS = [
+        "haskoki-client-tests", "haskoki-core-tests", "haskoki-tests",
+        "haskoki-prop-tests", "haskoki-engine-tests", "haskoki-model-tests",
+        "haskoki-logout-oracle-tests",
+    ]
+    # The frozen non-root storage invocations: normal + +usdt variant.
+    NONROOT_STORAGE_INVOCATIONS = [
+        "su runner -s /bin/bash -c 'export HOME=\"$GITHUB_WORKSPACE\" "
+        "&& cabal test haskoki-storage-tests --test-show-details=direct'",
+        "su runner -s /bin/bash -c 'export HOME=\"$GITHUB_WORKSPACE\" "
+        "&& cabal test haskoki-storage-tests --flags=+usdt "
+        "--test-show-details=direct'",
+    ]
     COLUMNS = ["local_task", "local_full", "ci_push", "ci_pr", "ci_main"]
-    SCOPED_CMD = ("python3 scripts/test-gate-modes.py "
-                  "TestControllerContract TestMatrixRow0")
+    # Staged inventory: per-category row counts at this commit (a silent
+    # file addition or deletion breaks the composition or the total).
+    STAGED_ROW_COUNTS = {"task": 21, "fullonly": 13, "push": 3, "pr": 6,
+                         "pipe": 4, "contract": 1}
 
     @classmethod
     def setUpClass(cls):
@@ -1531,62 +2028,107 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             cls.matrix = json.load(handle)
         cls.by_key = {row["key"]: row for row in cls.matrix["rows"]}
 
-    def staged_keys(self):
-        return (self.LOCAL_TASK_KEYS + self.FULL_ONLY_KEYS
-                + self.CI_PUSH_ROWS + self.CI_PR_ROWS + self.PIPE_ROWS
-                + self.CONTRACT_ROWS)
+    def file_keys(self):
+        return [row["key"] for row in self.matrix["rows"]]
+
+    def classify_row(self, row):
+        """Derive the staged category from the row's own cells (no row
+        lists): local-applicable rows anchor on the two frozen sets; every
+        other row classifies by its cell-ownership shape. None = unstaged.
+        """
+        key = row["key"]
+        if key in self.LOCAL_TASK_KEYS:
+            return "task"
+        if key in self.FULL_ONLY_KEYS:
+            return "fullonly"
+        cells = row["cells"]
+        owners = {column: cells[column]["owner"]
+                  for column in self.COLUMNS}
+        if any(owner == 0 for owner in owners.values()):
+            return "contract"
+        local = (owners["local_task"], owners["local_full"])
+        if local[0] == local[1] and local[0] in (3, 4, 5, 8):
+            return "pipe"
+        if local == ("none", "none"):
+            if owners["ci_push"] != "none":
+                return "push"
+            if owners["ci_pr"] != "none":
+                return "pr"
+        return None
 
     def test_fixtures_derive_from_matrix(self):
-        staged = self.staged_keys()
-        file_keys = [row["key"] for row in self.matrix["rows"]]
-        # Every staged row/command in the suite appears in the file ...
-        for key in staged:
+        # Every staged row in the suite appears in the file: the two
+        # independent frozen sets are staged ...
+        for key in self.LOCAL_TASK_KEYS + self.FULL_ONLY_KEYS:
             self.assertIn(key, self.by_key)
-        for row_key, column in (("controller-contract", "local_task"),
-                                ("controller-contract", "local_full"),
-                                ("controller-contract", "ci_pr"),
-                                ("controller-contract", "ci_main")):
-            self.assertEqual(
-                self.by_key[row_key]["cells"][column]["cmd"], self.SCOPED_CMD)
+        # ... the staged INVENTORY (per-category row counts derived from
+        # the cells) matches this commit exactly -- no silent additions ...
+        counts = {}
+        staged = []
+        for row in self.matrix["rows"]:
+            kind = self.classify_row(row)
+            self.assertIsNotNone(kind, "unstaged row: %s" % row["key"])
+            counts[kind] = counts.get(kind, 0) + 1
+            staged.append(row["key"])
+        self.assertEqual(counts, self.STAGED_ROW_COUNTS)
         # ... AND the staged-row count EQUALS the file's row count.
-        self.assertEqual(sorted(staged), sorted(file_keys))
+        self.assertEqual(sorted(staged), sorted(self.file_keys()))
+        # Staged-only-what-lands: at this commit the only concrete
+        # (non-n/a, non-pending) staged commands are owner-0 cells.
+        for row in self.matrix["rows"]:
+            for column, cell in row["cells"].items():
+                cmd = cell["cmd"]
+                if cmd is not None and not cmd.startswith("n/a"):
+                    self.assertEqual(cell["owner"], 0,
+                                     (row["key"], column))
 
     def test_matrix_file_is_owner_source(self):
-        # Prose owner assignments match the file, cell by cell.
-        for key in self.LOCAL_TASK_KEYS:
-            row = self.by_key[key]
-            want_local = 1 if key == "fast-lane" else 2
-            self.assertEqual(row["cells"]["local_task"]["owner"],
-                             want_local, key)
-            self.assertEqual(row["cells"]["local_full"]["owner"],
-                             want_local, key)
-            self.assertEqual(row["cells"]["ci_push"]["owner"], 6, key)
-            self.assertEqual(row["cells"]["ci_pr"]["owner"], 7, key)
-            self.assertEqual(row["cells"]["ci_main"]["owner"], 7, key)
-        for key in self.FULL_ONLY_KEYS:
-            row = self.by_key[key]
-            cell = row["cells"]["local_task"]
-            self.assertEqual(cell["owner"], "none", key)
-            self.assertTrue(cell["cmd"].startswith("n/a"), key)
-            self.assertEqual(row["cells"]["local_full"]["owner"], 2, key)
-        for key in self.CI_PUSH_ROWS:
-            row = self.by_key[key]
-            self.assertEqual(row["cells"]["ci_push"]["owner"], 6, key)
-        for key in self.CI_PR_ROWS:
-            row = self.by_key[key]
-            for column in ("local_task", "local_full", "ci_push"):
-                cell = row["cells"][column]
-                self.assertEqual(cell["owner"], "none", (key, column))
-                self.assertTrue(cell["cmd"].startswith("n/a"),
-                                (key, column))
-            self.assertEqual(row["cells"]["ci_pr"]["owner"], 7, key)
-            self.assertEqual(row["cells"]["ci_main"]["owner"], 7, key)
-        owners = {"default-writer": 3, "manifest-verifier": 4,
-                  "fast-lane-env": 5, "merge-consumer": 8}
-        for key, want in owners.items():
-            row = self.by_key[key]
-            self.assertEqual(row["cells"]["local_task"]["owner"], want, key)
-            self.assertEqual(row["cells"]["local_full"]["owner"], want, key)
+        # Prose owner assignments match the file, cell by cell; every row
+        # is visited FROM the file and classified from its own cells.
+        pipe_owners = {"default-writer": 3, "manifest-verifier": 4,
+                       "fast-lane-env": 5, "merge-consumer": 8}
+        for row in self.matrix["rows"]:
+            key = row["key"]
+            kind = self.classify_row(row)
+            self.assertIsNotNone(kind, key)
+            cells = row["cells"]
+            if kind == "task":
+                want_local = 1 if key in ("fast-lane",
+                                          "baseline-verdict") else 2
+                self.assertEqual(cells["local_task"]["owner"],
+                                 want_local, key)
+                self.assertEqual(cells["local_full"]["owner"],
+                                 want_local, key)
+                self.assertEqual(cells["ci_push"]["owner"], 6, key)
+                self.assertEqual(cells["ci_pr"]["owner"], 7, key)
+                self.assertEqual(cells["ci_main"]["owner"], 7, key)
+            elif kind == "fullonly":
+                cell = cells["local_task"]
+                self.assertEqual(cell["owner"], "none", key)
+                self.assertTrue(cell["cmd"].startswith("n/a"), key)
+                self.assertEqual(cells["local_full"]["owner"], 2, key)
+            elif kind == "push":
+                for column in ("local_task", "local_full"):
+                    cell = cells[column]
+                    self.assertEqual(cell["owner"], "none", (key, column))
+                    self.assertTrue(cell["cmd"].startswith("n/a"),
+                                    (key, column))
+                self.assertEqual(cells["ci_push"]["owner"], 6, key)
+            elif kind == "pr":
+                for column in ("local_task", "local_full", "ci_push"):
+                    cell = cells[column]
+                    self.assertEqual(cell["owner"], "none", (key, column))
+                    self.assertTrue(cell["cmd"].startswith("n/a"),
+                                    (key, column))
+                self.assertEqual(cells["ci_pr"]["owner"], 7, key)
+                self.assertEqual(cells["ci_main"]["owner"], 7, key)
+            elif kind == "pipe":
+                self.assertIn(key, pipe_owners, key)
+                self.assertEqual(cells["local_task"]["owner"],
+                                 pipe_owners[key], key)
+                self.assertEqual(cells["local_full"]["owner"],
+                                 pipe_owners[key], key)
+            # (contract rows are pinned by the owned-cells test below.)
         # Shape: per-cell owners; a row-level `owner` is FORBIDDEN.
         for row in self.matrix["rows"]:
             with self.subTest(key=row["key"]):
@@ -1618,34 +2160,120 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  for row in self.matrix["rows"]
                  for column, cell in row["cells"].items()
                  if cell["owner"] == 0]
-        self.assertEqual(
-            sorted(owned),
-            [("controller-contract", "ci_main"),
-             ("controller-contract", "ci_pr"),
-             ("controller-contract", "local_full"),
-             ("controller-contract", "local_task")])
+        self.assertTrue(owned)
+        # One contract row carries every owner-0 cell (derived).
+        self.assertEqual(len({key for key, _ in owned}), 1)
+        run_gates = (REPO / "scripts" / "run-gates.sh").read_text()
+        ci_yml = (REPO / ".github" / "workflows" / "ci.yml").read_text()
         for key, column in owned:
             cmd = self.by_key[key]["cells"][column]["cmd"]
-            self.assertEqual(cmd, self.SCOPED_CMD)
-            # The staged command matches execution (the frozen scoped
-            # command, asserted statically -- running it here would
-            # recurse into this very suite).
+            self.assertIsInstance(cmd, str, (key, column))
+            self.assertTrue(cmd, (key, column))
+            # The staged command matches execution: it appears verbatim in
+            # the wired static step (local cells in the run-gates.sh
+            # static region, CI cells in the ci.yml static step) ...
+            hay = run_gates if column.startswith("local_") else ci_yml
+            self.assertIn(cmd, hay, (key, column))
+            # ... and parses to the frozen scoped-suite argv (running it
+            # here would recurse into this very suite).
             self.assertEqual(
                 shlex.split(cmd),
                 ["python3", "scripts/test-gate-modes.py",
                  "TestControllerContract", "TestMatrixRow0"])
+        # ... both directions: the wired steps stage exactly the owned
+        # commands (no more, no less).
+        for side, hay in (("local", run_gates), ("ci", ci_yml)):
+            wired = sorted({line.strip() for line in hay.splitlines()
+                            if "test-gate-modes.py" in line})
+            staged = sorted({self.by_key[key]["cells"][column]["cmd"]
+                             for key, column in owned
+                             if column.startswith(side)})
+            self.assertEqual(wired, staged, side)
+
+    def test_ci_suite_split_exact(self):
+        # The frozen CI suite split: 7 NAMED Cabal targets + the normal
+        # and +usdt non-root storage invocations, exactly as CI runs them.
+        self.assertEqual(self.by_key["cabal-test-all"]["inputs"],
+                         self.CI_SUITE_TARGETS)
+        self.assertEqual(len(self.CI_SUITE_TARGETS), 7)
+        self.assertEqual(self.by_key["nonroot-storage"]["inputs"],
+                         self.NONROOT_STORAGE_INVOCATIONS)
+        self.assertEqual(len(self.NONROOT_STORAGE_INVOCATIONS), 2)
+        ci_yml = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertIn("cabal test " + " ".join(self.CI_SUITE_TARGETS),
+                      ci_yml)
+        for invocation in self.NONROOT_STORAGE_INVOCATIONS:
+            self.assertIn(invocation, ci_yml)
+        # The local whole-suite invocation is the tree's `cabal test all`.
+        run_gates = (REPO / "scripts" / "run-gates.sh").read_text()
+        self.assertIn("cabal test all", run_gates)
+
+    def test_ci_push_presence_split(self):
+        # HLint ratchet + non-root storage are PRESENT as CI-side push
+        # executions ...
+        for key in ("hlint-ratchet", "nonroot-storage"):
+            cell = self.by_key[key]["cells"]["ci_push"]
+            self.assertEqual(cell["owner"], 6, key)
+            self.assertIsNone(cell["cmd"], key)
+        # ... while PR-only rows are asserted ABSENT from push.
+        pr_rows = [row for row in self.matrix["rows"]
+                   if self.classify_row(row) == "pr"]
+        self.assertTrue(pr_rows)
+        for row in pr_rows:
+            cell = row["cells"]["ci_push"]
+            self.assertEqual(cell["owner"], "none", row["key"])
+            self.assertTrue(
+                cell["cmd"].startswith("n/a (asserted ABSENT from push)"),
+                row["key"])
+
+    def test_kat_fuzz_rows_ci_owned(self):
+        # KAT/fuzz rows: local `none`, CI owned.
+        for key in ("pkcs11-kat", "pkcs11-fuzz"):
+            row = self.by_key[key]
+            self.assertEqual(self.classify_row(row), "pr", key)
+            for column in ("local_task", "local_full"):
+                self.assertEqual(row["cells"][column]["owner"], "none",
+                                 (key, column))
+            for column in ("ci_pr", "ci_main"):
+                self.assertEqual(row["cells"][column]["owner"], 7,
+                                 (key, column))
+
+    def test_alias_rows_use_frozen_receipt_keys(self):
+        # Alias row keys carry the frozen receipt keys (the tree's
+        # canonical script names, present in the repo).
+        aliases = {"proxy-parity": "test-proxy-parity.sh",
+                   "test-demo-onboarding.sh (nested)":
+                   "test-demo-onboarding.sh"}
+        for key, receipt_key in aliases.items():
+            self.assertEqual(self.by_key[key]["receipt_key"], receipt_key,
+                             key)
+            self.assertTrue((REPO / "scripts" / receipt_key).is_file(),
+                            receipt_key)
 
     def test_row0_task_set_exact(self):
         self.assertEqual(len(self.LOCAL_TASK_KEYS), 21)
         self.assertEqual(len(set(self.LOCAL_TASK_KEYS)), 21)
         for key in self.LOCAL_TASK_KEYS:
             self.assertIn(key, self.by_key)
+        # Derived from the cells: rows whose local_task cell is owned by
+        # stage 1/2 are EXACTLY the frozen set.
+        applicable = sorted(
+            row["key"] for row in self.matrix["rows"]
+            if row["cells"]["local_task"]["owner"] in (1, 2))
+        self.assertEqual(applicable, sorted(self.LOCAL_TASK_KEYS))
 
     def test_full_only_set_exact(self):
         self.assertEqual(len(self.FULL_ONLY_KEYS), 13)
         self.assertEqual(len(set(self.FULL_ONLY_KEYS)), 13)
         for key in self.FULL_ONLY_KEYS:
             self.assertIn(key, self.by_key)
+        # Derived from the cells: rows with local_task n/a and local_full
+        # owned are EXACTLY the frozen set.
+        applicable = sorted(
+            row["key"] for row in self.matrix["rows"]
+            if row["cells"]["local_task"]["owner"] == "none"
+            and row["cells"]["local_full"]["owner"] != "none")
+        self.assertEqual(applicable, sorted(self.FULL_ONLY_KEYS))
 
 
 if __name__ == "__main__":
