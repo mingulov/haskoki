@@ -180,6 +180,23 @@ ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
 } > "$ev/stub-probe.txt" 2>&1
 """
 
+# Checkout-bytes probe runner (fixture only): records the sha256 of the
+# attribute-fixture files as the RUNNER sees them (the checkout dir comes
+# from run-request.json), for
+# test_checkout_defeats_caller_filters_and_config.
+STUB_BYTES_PROBE = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: checkout-bytes probe (fixture only).
+ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
+ck="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["checkout_dir"])' "$ev/run-request.json")"
+python3 - "$ck" > "$ev/stub-bytes.txt" <<'PYEOF'
+import hashlib, sys
+for name in ("data.txt", "auto.txt", "plain.txt", "ident.txt",
+             "forced.txt", "extra.txt", "info.txt"):
+    with open("%s/%s" % (sys.argv[1], name), "rb") as handle:
+        print(name, hashlib.sha256(handle.read()).hexdigest())
+PYEOF
+"""
+
 # Stub docker (fixture only): the shipped controller inspects the FROZEN
 # names (haskoki-dev:ghc-9.10.3 / ubuntu:26.04) with NO override, so
 # fixtures put this stub FIRST on PATH. Served IDs come from the test-only
@@ -2785,22 +2802,73 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                       "HASKOKI_IMAGE=", 'bash "$HASKOKI_RUNNER_BIN"'):
             self.assertIn(token, source)
 
+    def check_no_stub_leak(self, scripts_dir):
+        """Durable stub isolation over a scripts tree: no shipped file
+        there (save the suite file itself, which OWNS the fixtures)
+        carries stub code -- regardless of which real scripts exist
+        (stage 2's decide-mode.sh and later additions keep this passing as
+        long as they are real)."""
+        for path in sorted(Path(scripts_dir).iterdir()):
+            if path.is_file() and path.name != Path(__file__).name:
+                self.assertNotIn(STUB_SENTINEL,
+                                 path.read_text(errors="replace"), path.name)
+
     def test_stubs_fixture_only(self):
         for stub in (STUB_CLASSIFIER_COMPARE, STUB_CLASSIFIER_TASK,
                      STUB_CLASSIFIER_DIVERGENT,
                      STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
-                     STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE):
+                     STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
+                     STUB_BYTES_PROBE):
             self.assertIn(STUB_SENTINEL, stub)
-        self.assertFalse((SCRIPTS / "decide-mode.sh").exists())
-        for path in sorted(SCRIPTS.iterdir()):
-            if path.is_file() and path.name != Path(__file__).name:
-                self.assertNotIn(STUB_SENTINEL,
-                                 path.read_text(errors="replace"), path.name)
+        # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
+        # data in test_task0_scripts_shape_snapshot, not pinned live --
+        # stage 2 ships the real one, which must keep this passing.)
+        self.check_no_stub_leak(SCRIPTS)
         # The runner default is the production runner, never a stub.
         self.assertIn(': "${HASKOKI_RUNNER_BIN:=scripts/run-gates.sh}"',
                       BANK_RUN.read_text())
+
+    def test_task0_scripts_shape_snapshot(self):
+        # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0
+        # scripts/ inventory, frozen. Stage 0 added bank-run.sh,
+        # store-read.sh, actor-setup.sh, bootstrap-test-mirror.sh,
+        # gate-modes-matrix.json, and this suite; decide-mode.sh did not
+        # exist yet (stage 2 ships the real one). This pins the
+        # HISTORICAL record (any edit to the frozen copy breaks it);
+        # later stages change the LIVE tree, never this copy.
+        frozen = TestMatrixRow0.FROZEN_TASK0_SCRIPTS
+        self.assertEqual(len(frozen), 109)
+        self.assertEqual(len(set(frozen)), 109)
+        for name in ("bank-run.sh", "store-read.sh", "actor-setup.sh",
+                     "bootstrap-test-mirror.sh", "gate-modes-matrix.json",
+                     "test-gate-modes.py"):
+            self.assertIn(name, frozen)
+        self.assertNotIn("decide-mode.sh", frozen)
+
+    def test_stubs_gate_accepts_real_scripts(self):
+        # Durability proof (fixture): the SAME stub-isolation predicate
+        # runs on a simulated stage-2-shaped tree -- the frozen stage-0
+        # inventory plus a REAL decide-mode.sh (no stub code) -- and
+        # passes. (The simulated suite file carries the sentinel, like
+        # the live one, proving the self-exclusion is what keeps it
+        # passing rather than the absence of real scripts.)
+        sim = self.fresh_path("scripts-sim")
+        sim.mkdir()
+        for name in TestMatrixRow0.FROZEN_TASK0_SCRIPTS:
+            content = ("# %s: simulated stage-2 tree file (no stub code).\n"
+                       % name)
+            if name == Path(__file__).name:
+                content = "# %s\n" % STUB_SENTINEL + content
+            (sim / name).write_text(content)
+        decide = sim / "decide-mode.sh"
+        decide.write_text(
+            "#!/bin/sh\n"
+            "# Simulated stage-2 real classifier (no stub code).\n"
+            "printf 'mode=full reason=simulated\\n'\n")
+        decide.chmod(0o755)
+        self.check_no_stub_leak(sim)
 
     def test_prepare_checker_handoff(self):
         # Through the REAL bank-run.sh: clone at pin + clean + export
@@ -3084,20 +3152,20 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assert_handoff_matches_final(ev)
 
     def test_checkout_hooks_cannot_inject_unclassified_inputs(self):
-        # `git worktree add` runs the SOURCE repo's post-checkout hook with
-        # CWD at the NEW worktree root: a repo-local hook creating an
-        # ignored cabal.project.local leaves the HEAD + toplevel checks
-        # passing while the run consumes the injected file. Likewise, the
-        # checker clone + checkout run the target repo's post-checkout hook
-        # (installed from the template dir). The controller disables hooks
-        # for every checkout-producing git command (`-c
-        # core.hooksPath=/dev/null`), so neither hook can introduce its
-        # file: one run carries BOTH hooks (source hook writing the ignored
-        # input + template hook writing into the fresh checker clone), and
-        # the run proves the checkout lacks the file while proceeding on
-        # classified bytes only (the comparing stub matches the banked
-        # identities end to end: verdict + FINAL + executed all task, latch
-        # clear, handoff == FINAL).
+        # The checkout is materialized from controller-owned metadata (an
+        # isolated seed clone), so NO checkout-producing command runs hooks
+        # in the SOURCE repository anymore (no worktree add remains); the
+        # fresh checkout repo's own hooks -- including template-installed
+        # ones -- are suppressed via persisted + per-command
+        # core.hooksPath=/dev/null, as are the checker clone + checkout
+        # (which run the target repo's post-checkout hook installed from
+        # the template dir). Neither hook can introduce its file: one run
+        # carries BOTH hooks (source hook writing the ignored input +
+        # template hook writing into the fresh checker clone), and the run
+        # proves the checkout lacks the file while proceeding on classified
+        # bytes only (the comparing stub matches the banked identities end
+        # to end: verdict + FINAL + executed all task, latch clear,
+        # handoff == FINAL).
         fix = self.task_setup()
         src = fix["src"]
         # The injected name belongs to the ignored-input class: the
@@ -3168,6 +3236,100 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
                          "task")
         self.assert_handoff_matches_final(ev)
+
+    def test_checkout_defeats_caller_filters_and_config(self):
+        # The classified SHA must bind the checkout BYTES: a checkout
+        # linked to the CALLER's git directory inherits caller-local
+        # configuration, attributes, and checkout filters -- a smudge
+        # filter or text/eol conversion transforms tracked files while
+        # HEAD + toplevel still report the classified rev (verified:
+        # rot13 + CRLF bytes under a passing HEAD check). The controller
+        # instead clones --no-checkout into fresh, controller-owned
+        # metadata (no caller config, attributes, or hooks leak in),
+        # persists its own checkout configuration, writes the
+        # info/attributes neutralizer, and only then checks out -- so the
+        # runner receives the RAW classified bytes. ONE real-controller
+        # run carries EVERY caller-local transformation vector at once
+        # (all benign and reversible, fixture-only): a smudge driver
+        # defined in caller-local config, caller-local core.autocrlf=true
+        # (auto.txt with text=auto; plain.txt with NO attribute at all), a
+        # caller-local core.attributesFile naming a filter (extra.txt),
+        # caller-local .git/info/attributes naming a filter (info.txt),
+        # plus in-tree built-ins no config key switches off (ident.txt
+        # $Id$ expansion, forced.txt eol=crlf forcing). The probe runner
+        # records the file hashes it observes; they must equal the RAW
+        # blob bytes (direct checkout reads agree), and the run still
+        # classifies end to end (comparing verdict + FINAL both task,
+        # latch clear, PRE pin c2, HEAD == rev).
+        fix = self.task_setup()
+        src = fix["src"]
+        raw = {
+            "data.txt": b"value=raw\nsecond line\n",
+            "auto.txt": b"auto newlines\n",
+            "plain.txt": b"plain-bytes\n",
+            "ident.txt": b"$Id$\nversion=1\n",
+            "forced.txt": b"forced newlines\n",
+            "extra.txt": b"extra-raw\n",
+            "info.txt": b"info-raw\n",
+        }
+        files = dict(raw)
+        files[".gitattributes"] = (
+            "data.txt filter=t0rot\n"
+            "auto.txt text=auto\n"
+            "ident.txt ident\n"
+            "forced.txt eol=crlf\n")
+        self.write_files(src, files)
+        head = self.commit_all(src, "classified rev with attributes")
+        # Caller-local transformation vectors (applied AFTER the commit,
+        # so the blobs hold the raw bytes): the smudge driver + autocrlf
+        # in the caller's local config, an evil caller-global attributes
+        # file, and caller-local info/attributes.
+        self.git(src, "config", "filter.t0rot.smudge", "tr a-z n-za-m",
+                 check=True)
+        self.git(src, "config", "filter.t0rot.clean", "tr n-za-m a-z",
+                 check=True)
+        self.git(src, "config", "core.autocrlf", "true", check=True)
+        evil_attrs = self.fresh_path("evil-attributes")
+        evil_attrs.write_text("extra.txt filter=t0rot\n")
+        self.git(src, "config", "core.attributesFile", str(evil_attrs),
+                 check=True)
+        (src / ".git" / "info" / "attributes").write_text(
+            "info.txt filter=t0rot\n")
+        # Sanity: the committed blobs are the raw bytes (the vectors only
+        # affect checkouts, never the object store).
+        for name, want in raw.items():
+            blob = self.git(src, "show", "%s:%s" % (head, name),
+                            check=True).stdout
+            self.assertEqual(blob, want.decode("ascii"), name)
+        probe = self.write_stub(self.tmp / "stub-bytes.sh",
+                                STUB_BYTES_PROBE)
+        env = dict(fix["env"], HASKOKI_RUNNER_BIN=str(probe))
+        nonce = fresh_nonce()
+        proc = subprocess.run(
+            ["sh", str(BANK_RUN), "--rev", head, "--nonce", nonce],
+            cwd=str(src), env={**self.env_base, **env}, capture_output=True,
+            text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], head, nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        checkout = Path(pre["checkout_dir"])
+        # The runner observed the RAW bytes for every vector file.
+        seen = dict(line.split() for line in
+                    (ev / "stub-bytes.txt").read_text().splitlines())
+        for name, want in raw.items():
+            self.assertEqual(seen[name], hashlib.sha256(want).hexdigest(),
+                             name)
+            self.assertEqual((checkout / name).read_bytes(), want, name)
+        # ... and the run classified end to end on those bytes.
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        self.assertEqual(
+            self.git(checkout, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), head)
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
 
     def test_bad_selected_generation_refuses_run(self):
         # Fail closed: the selected base is unreadable (tampered inventory
@@ -3470,20 +3632,27 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
     def test_checkout_git_disables_hooks(self):
         # Audit pin: EVERY checkout-producing git command in the shipped
         # controller disables hooks (`-c core.hooksPath=/dev/null` BEFORE
-        # the subcommand). `git worktree add` runs the SOURCE repo's
-        # post-checkout hook (CWD = the new worktree); clone and checkout
-        # run the target repo's hook -- any of which could plant
-        # unclassified bytes (an ignored cabal.project.local passes the
-        # HEAD + toplevel checks) into the run. The remaining git
-        # invocations (rev-parse, cat-file, merge-base, status) trigger no
-        # hooks (post-checkout runs after checkout/switch/clone/worktree-add
-        # only) and carry no flag. The scan fails on any NEW
-        # hook-triggering invocation added without the flag.
-        hooked = {"worktree", "clone", "checkout"}
+        # the subcommand). `git worktree add` (which ran the SOURCE repo's
+        # post-checkout hook with CWD at the new worktree) is GONE from
+        # the controller -- the checkout is an isolated seed clone, so no
+        # checkout-producing command touches source metadata at all; clone
+        # and checkout run the target repo's hook instead, which could
+        # still plant unclassified bytes (an ignored cabal.project.local
+        # passes the HEAD + toplevel checks) into the run. The remaining
+        # git invocations (rev-parse, cat-file, merge-base, status,
+        # config) trigger no hooks (post-checkout runs after
+        # checkout/switch/clone only) and carry no flag. The scan fails on
+        # any NEW hook-triggering invocation added without the flag, or
+        # any worktree invocation reintroduced.
+        hooked = {"clone", "checkout"}
         seen = set()
         for lineno, line in enumerate(BANK_RUN.read_text().splitlines(),
                                       1):
             code = line.split("#", 1)[0]
+            self.assertNotRegex(
+                code, r"\bworktree\b",
+                "%d: worktree invocation in controller: %s"
+                % (lineno, line))
             if not re.search(r"(^|[^\w-])git ", code):
                 continue
             hit = set(re.findall(r"[a-z-]+", code)) & hooked
@@ -3493,10 +3662,63 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             self.assertRegex(
                 code,
                 r"-c core\.hooksPath=/dev/null"
-                r" .*\b(worktree|clone|checkout)\b",
+                r" .*\b(clone|checkout)\b",
                 "%d: hook-triggering git call without disabled hooks: %s"
                 % (lineno, line))
         self.assertEqual(seen, hooked)
+
+    def test_checkout_conversion_controls_pinned(self):
+        # Audit pin: the seed checkout holds the RAW classified bytes
+        # because its configuration is CONTROLLED BY THE CONTROLLER at
+        # every layer (see
+        # test_checkout_defeats_caller_filters_and_config for the
+        # behavioral proof). The shipped controller must: (a) pass the
+        # full five-key `-c` set on BOTH the seed clone line (contains
+        # --no-checkout) and the seed checkout line (contains --detach)
+        # before the subcommand; (b) persist the same five keys into the
+        # fresh local config (`-c` does not persist through clone, so
+        # runner-time git operations would otherwise lose the controls);
+        # (c) write the info/attributes neutralizer (highest attribute
+        # precedence, above tracked .gitattributes) BEFORE the seed
+        # checkout runs. The scan fails on any key dropped from the set
+        # or any reordering that checks out before neutralizing.
+        keys = (("core.hooksPath", "/dev/null"),
+                ("core.attributesFile", "/dev/null"),
+                ("core.autocrlf", "false"),
+                ("core.eol", "lf"),
+                ("core.symlinks", "true"))
+        lines = BANK_RUN.read_text().splitlines()
+        code = [line.split("#", 1)[0] for line in lines]
+        seeds = [n for n, ln in enumerate(code)
+                 if re.search(r"(^|[^\w-])git ", ln)
+                 and ((" clone " in ln and "--no-checkout" in ln)
+                      or (" checkout " in ln and "--detach" in ln))]
+        self.assertEqual(len(seeds), 2)
+        for n in seeds:
+            for key, val in keys:
+                self.assertRegex(
+                    code[n],
+                    r"-c %s=%s .*\b(clone|checkout)\b"
+                    % (re.escape(key), re.escape(val)),
+                    "%d: seed line missing -c %s=%s: %s"
+                    % (n + 1, key, val, lines[n]))
+        for key, val in keys:
+            self.assertTrue(
+                any(re.search(r"\bgit -C\b.*\bconfig --local %s %s\b"
+                              % (re.escape(key), re.escape(val)), ln)
+                    for ln in code),
+                "missing persisted config --local %s %s" % (key, val))
+        neutral = [n for n, ln in enumerate(lines)
+                   if "* -text -filter -eol -ident "
+                   "-working-tree-encoding -crlf" in ln]
+        self.assertEqual(len(neutral), 1)
+        target = [n for n, ln in enumerate(code)
+                  if ".git/info/attributes" in ln]
+        self.assertTrue(target)
+        checkout_at = [n for n, ln in enumerate(code)
+                       if " checkout " in ln and "--detach" in ln]
+        self.assertEqual(len(checkout_at), 1)
+        self.assertLess(max(neutral[0], max(target)), checkout_at[0])
 
     # -- test-mirror bootstrap ------------------------------------------------
 
@@ -3591,6 +3813,180 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                      "fast-lane-env", "merge-consumer"]
     CONTRACT_ROW_KEYS = ["controller-contract"]
 
+    # FROZEN stage-0 records (fixture data -- the historical snapshots;
+    # later stages change the LIVE files only, never this copy):
+    # FROZEN_TASK0_ROWS is the stage-0 cell table (key + per-cell
+    # cmd/owner/status; inputs/receipt_key are pinned live-durably and
+    # need no snapshot). FROZEN_TASK0_SCRIPTS is the stage-0 scripts/
+    # inventory (files only, like the live stub scan). Both were
+    # generated mechanically from the live files; the refinement tests
+    # prove the transcription (they pass on the live files today).
+    FROZEN_TASK0_ROWS = [
+    {"key": 'static-region', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'forced-clean-build', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'hook-gate', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'cabal-test-all', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'make-release.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'fast-lane', "cells": {'local_task': {'cmd': None, 'owner': 1, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 1, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'baseline-verdict', "cells": {'local_task': {'cmd': None, 'owner': 1, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 1, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-loader.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-c-abi.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-c-abi.sh --negative', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-c-output.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-c-mutexes.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-consumers.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-client.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-ossl4-bounds.sh', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'executed-join', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'funnel-cwd', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'usdt-off-built-lib', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'consumer-check', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'bench-self-test', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'sdist', "cells": {'local_task': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'proxy-parity', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-crypto-routed.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-sim-threaded.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-finalize-race.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-async-attached.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-async-detached.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-control-events.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-lifecycle.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'usdt-live', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local-evidence-only: no CI home)', 'owner': 'none'}}},
+    {"key": 'test-release-install.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local install; CI install is the ci-install row)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local install; CI install is the ci-install row)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local install; CI install is the ci-install row)', 'owner': 'none'}}},
+    {"key": 'test-demo-image.sh', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (demo does not run on push-fast)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'test-demo-onboarding.sh (nested)', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (demo does not run on push-fast)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'usdt-bench-local', "cells": {'local_task': {'cmd': 'n/a (full-only: skipped in task mode)', 'owner': 'none'}, 'local_full': {'cmd': None, 'owner': 2, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local bench; CI bench is the haskell-usdt-bench row)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local bench; CI bench is the haskell-usdt-bench row)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local bench; CI bench is the haskell-usdt-bench row)', 'owner': 'none'}}},
+    {"key": 'hlint-ratchet', "cells": {'local_task': {'cmd': 'n/a (CI-only: tool-dependent)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: tool-dependent)', 'owner': 'none'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'nonroot-storage', "cells": {'local_task': {'cmd': 'n/a (CI-only: environment-dependent)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: environment-dependent)', 'owner': 'none'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'ci-funnel', "cells": {'local_task': {'cmd': 'n/a (local funnel is the funnel-cwd row)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (local funnel is the funnel-cwd row)', 'owner': 'none'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'pr-aggregator', "cells": {'local_task': {'cmd': 'n/a (CI-only: aggregation)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: aggregation)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'demo-aggregator', "cells": {'local_task': {'cmd': 'n/a (CI-only: aggregation)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: aggregation)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'ci-install', "cells": {'local_task': {'cmd': 'n/a (local install is the test-release-install.sh row)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (local install is the test-release-install.sh row)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'unpacked-sdist', "cells": {'local_task': {'cmd': 'n/a (CI-only: bundle job)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: bundle job)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'haskell-usdt-bench', "cells": {'local_task': {'cmd': 'n/a (local bench is the usdt-bench-local row)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (local bench is the usdt-bench-local row)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'pkcs11-kat', "cells": {'local_task': {'cmd': 'n/a (CI-only: vector-gated)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: vector-gated)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'pkcs11-fuzz', "cells": {'local_task': {'cmd': 'n/a (CI-only: lane-gated)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: lane-gated)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'hpc-ratchet', "cells": {'local_task': {'cmd': 'n/a (CI-only: separate hpc.yml workflow)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: separate hpc.yml workflow)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'haskell-reference-logout-journey', "cells": {'local_task': {'cmd': 'n/a (CI-only: separate haskell-reference.yml workflow)', 'owner': 'none'}, 'local_full': {'cmd': 'n/a (CI-only: separate haskell-reference.yml workflow)', 'owner': 'none'}, 'ci_push': {'cmd': 'n/a (asserted ABSENT from push)', 'owner': 'none'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'default-writer', "cells": {'local_task': {'cmd': None, 'owner': 3, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 3, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local writer)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local writer)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local writer)', 'owner': 'none'}}},
+    {"key": 'manifest-verifier', "cells": {'local_task': {'cmd': None, 'owner': 4, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 4, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (local verifier)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (local verifier)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (local verifier)', 'owner': 'none'}}},
+    {"key": 'fast-lane-env', "cells": {'local_task': {'cmd': None, 'owner': 5, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 5, 'status': 'staged-pending'}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}, 'ci_main': {'cmd': None, 'owner': 7, 'status': 'staged-pending'}}},
+    {"key": 'merge-consumer', "cells": {'local_task': {'cmd': None, 'owner': 8, 'status': 'staged-pending'}, 'local_full': {'cmd': None, 'owner': 8, 'status': 'staged-pending'}, 'ci_push': {'cmd': 'n/a (merge-time consumer)', 'owner': 'none'}, 'ci_pr': {'cmd': 'n/a (merge-time consumer)', 'owner': 'none'}, 'ci_main': {'cmd': 'n/a (merge-time consumer)', 'owner': 'none'}}},
+    {"key": 'controller-contract', "cells": {'local_task': {'cmd': 'python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0', 'owner': 0}, 'local_full': {'cmd': 'python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0', 'owner': 0}, 'ci_push': {'cmd': None, 'owner': 6, 'status': 'staged-pending'}, 'ci_pr': {'cmd': 'python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0', 'owner': 0}, 'ci_main': {'cmd': 'python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0', 'owner': 0}}},
+    ]
+    FROZEN_TASK0_SCRIPTS = (
+    'actor-setup.sh',
+    'bank-run.sh',
+    'bootstrap-test-mirror.sh',
+    'cabal-jobs.sh',
+    'check-actions-pinned.py',
+    'check-attributes.py',
+    'check-cabal-plan.py',
+    'check-ckr.py',
+    'check-compat.py',
+    'check-consumer.sh',
+    'check-core-boundary.py',
+    'check-coverage-boundary.py',
+    'check-denominators.py',
+    'check-docs.py',
+    'check-exposure.py',
+    'check-findings-ledger.py',
+    'check-fork-stance.py',
+    'check-funnel-cwd.sh',
+    'check-gates-parity.py',
+    'check-history-codes.py',
+    'check-hpc-totals.py',
+    'check-loader-norm.py',
+    'check-mechanisms.py',
+    'check-ossl4-hooks.awk',
+    'check-ossl4-laziness.py',
+    'check-ossl4-surface.py',
+    'check-pkcs11-baseline.py',
+    'check-planner-join.py',
+    'check-prehash-receipt.py',
+    'check-qualification-wiring.py',
+    'check-release-install-flags.py',
+    'check-release-pivots.py',
+    'check-rv-generated.py',
+    'check-scope-gate.py',
+    'check-sealed-callwork.py',
+    'check-seed-honesty.py',
+    'check-sibling-independence.py',
+    'check-smoke-surface.py',
+    'check-test-evidence.py',
+    'check-test-execution.py',
+    'check-test-wiring.py',
+    'check-usdt-codes.py',
+    'check-usdt-probes.py',
+    'check-usdt-redaction.py',
+    'check-version.py',
+    'check-warnings-zero.py',
+    'ci-backend.toml',
+    'ci-pkcs11-lane.sh',
+    'demo-image-shards.py',
+    'driver-inventory.json',
+    'gate-concurrency.sh',
+    'gate-modes-matrix.json',
+    'generate-abi.py',
+    'generate-attributes.py',
+    'generate-ckr-matrix.py',
+    'generate-function-contracts.py',
+    'generate-mechanisms.py',
+    'generate-proxy-matrix.py',
+    'generate-return-codes.py',
+    'generate_compat.py',
+    'hdr_parse.py',
+    'make-release.sh',
+    'make-store-fixtures.sh',
+    'mech_catalog.py',
+    'package-release.sh',
+    'publish-coverage.py',
+    'qualify-store-upgrade.sh',
+    'rehearse-33-rotation.sh',
+    'release-evidence.sh',
+    'release-request.py',
+    'run-gates.sh',
+    'store-read.sh',
+    'test-async-attached.sh',
+    'test-async-detached.sh',
+    'test-c-abi.sh',
+    'test-c-mutexes.sh',
+    'test-c-output.sh',
+    'test-cabal-jobs.py',
+    'test-client-journeys.sh',
+    'test-client.sh',
+    'test-consumers.sh',
+    'test-control-events.sh',
+    'test-crypto-routed.sh',
+    'test-demo-image.sh',
+    'test-demo-onboarding.sh',
+    'test-demo-shards.py',
+    'test-demo-subruns.py',
+    'test-finalize-race.sh',
+    'test-firefox-example.py',
+    'test-gate-concurrency.py',
+    'test-gate-modes.py',
+    'test-lifecycle.sh',
+    'test-loader.sh',
+    'test-native-sanitizers.sh',
+    'test-ossl4-bounds.sh',
+    'test-ownership-matrix-controls.py',
+    'test-ownership-matrix.sh',
+    'test-proxy-parity.sh',
+    'test-release-evidence.py',
+    'test-release-install.sh',
+    'test-release-nm-gate.py',
+    'test-release-request.py',
+    'test-release-workflow.py',
+    'test-shell-config.py',
+    'test-sim-threaded.sh',
+    'test-usdt-bench.sh',
+    'test-usdt-live.sh',
+    'usdt-live-check.py',
+    'validate-spec.py',
+    )
+
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -3626,6 +4022,57 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 return "pr"
         return None
 
+    # -- durable gate predicates (shared by the live gate and the
+    # future-shape durability proofs below: the SAME predicate runs on live
+    # data and on simulated stage-N data, so the proofs are tight) --
+
+    def check_populated_cells_owned(self, rows):
+        """Durable live gate over a cell table: every POPULATED (concrete,
+        non-n/a) cell has A valid owning stage + a parseable command, and
+        n/a holds exactly for owner-none cells (an inapplicable cell never
+        fills; a filled cell is never inapplicable). Later stages filling
+        their OWNED cells keep this passing (their owners are already
+        valid); per-cell wiring-match arrives in each stage's own
+        owned-cells test (frozen naming rule)."""
+        for row in rows:
+            for column, cell in row["cells"].items():
+                cmd, owner = cell["cmd"], cell["owner"]
+                where = (row["key"], column)
+                if cmd is None:
+                    continue
+                if cmd.startswith("n/a"):
+                    self.assertEqual(owner, "none", where)
+                else:
+                    self.assertIn(owner, range(9), where)
+                    self.assertIsInstance(cmd, str, where)
+                    self.assertTrue(cmd, where)
+                    try:
+                        shlex.split(cmd)
+                    except ValueError:
+                        self.fail("unparseable staged cmd %r at %s"
+                                  % (cmd, where))
+                if owner == "none":
+                    self.assertTrue(cmd.startswith("n/a"), where)
+
+    def check_frozen_cells_persist(self, live_by_key):
+        """Durable refinement (live table vs the frozen stage-0 copy):
+        stage-0's staged cells persist IDENTICAL in the live table (later
+        stages fill their OWNED cells only -- they never alter another
+        stage's staged commands), and the ownership map is frozen (owners
+        are assigned once, at stage 0)."""
+        for frozen in self.FROZEN_TASK0_ROWS:
+            key = frozen["key"]
+            self.assertIn(key, live_by_key)
+            live_cells = live_by_key[key]["cells"]
+            for column, cell in frozen["cells"].items():
+                with self.subTest(cell=(key, column)):
+                    self.assertEqual(live_cells[column]["owner"],
+                                     cell["owner"])
+                    if (cell["cmd"] is not None
+                            and not cell["cmd"].startswith("n/a")):
+                        self.assertEqual(live_cells[column]["cmd"],
+                                         cell["cmd"])
+
     def test_fixtures_derive_from_matrix(self):
         # Every staged row in the suite appears in the file: the two
         # independent frozen sets are staged ...
@@ -3651,14 +4098,114 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # ... AND the staged-row count EQUALS the file's row count.
         total = sum(len(keys) for keys in derived.values())
         self.assertEqual(total, len(self.matrix["rows"]))
-        # Staged-only-what-lands: at this commit the only concrete
-        # (non-n/a, non-pending) staged commands are owner-0 cells.
-        for row in self.matrix["rows"]:
+        # Durable ownership gate (LIVE table): every populated command has
+        # A valid owner (stage-0's "owner 0 only" shape is snapshotted on
+        # fixture data in test_task0_matrix_shape_snapshot, not pinned
+        # live -- filling the stage-1 fast-lane cells keeps this passing).
+        self.check_populated_cells_owned(self.matrix["rows"])
+
+    def test_task0_matrix_shape_snapshot(self):
+        # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0 table
+        # shape, frozen. At stage 0 the only concrete (non-n/a,
+        # non-pending) staged commands were owner-0 cells, and the cells
+        # later stages will fill were still pending. This pins the
+        # HISTORICAL record (any edit to the frozen copy breaks it);
+        # later stages change the LIVE file, never this copy.
+        rows = self.FROZEN_TASK0_ROWS
+        self.assertEqual(len(rows), 51)
+        derived = {}
+        for row in rows:
+            kind = self.classify_row(row)
+            self.assertIsNotNone(kind, "unstaged row: %s" % row["key"])
+            derived.setdefault(kind, []).append(row["key"])
+        expect = {"task": self.LOCAL_TASK_KEYS,
+                  "fullonly": self.FULL_ONLY_KEYS,
+                  "push": self.PUSH_ROW_KEYS, "pr": self.PR_ROW_KEYS,
+                  "pipe": self.PIPE_ROW_KEYS,
+                  "contract": self.CONTRACT_ROW_KEYS}
+        self.assertEqual(sorted(derived.keys()), sorted(expect.keys()))
+        for kind, keys in expect.items():
+            self.assertEqual(sorted(derived[kind]), sorted(keys), kind)
+        # The stage-0 staged-only-what-lands shape, on the frozen copy:
+        # exactly the four contract cells concrete, all owner 0, with the
+        # frozen scoped-suite commands.
+        concrete = []
+        for row in rows:
             for column, cell in row["cells"].items():
                 cmd = cell["cmd"]
                 if cmd is not None and not cmd.startswith("n/a"):
                     self.assertEqual(cell["owner"], 0,
                                      (row["key"], column))
+                    concrete.append((row["key"], column, cmd))
+        self.assertEqual(
+            sorted((key, column) for key, column, _ in concrete),
+            [("controller-contract", "ci_main"),
+             ("controller-contract", "ci_pr"),
+             ("controller-contract", "local_full"),
+             ("controller-contract", "local_task")])
+        scoped = ["python3", "scripts/test-gate-modes.py",
+                  "TestControllerContract", "TestMatrixRow0"]
+        for _, _, cmd in concrete:
+            self.assertEqual(shlex.split(cmd), scoped)
+        # The pending legs moved off the live tests: these cells were
+        # pending at stage 0 (their owners stay pinned LIVE in their own
+        # tests -- the owners never change, the pending fills do).
+        frozen = {row["key"]: row for row in rows}
+        for key, column in (
+                ("hlint-ratchet", "ci_push"),
+                ("nonroot-storage", "ci_push"),
+                ("controller-contract", "ci_push"),
+                ("hpc-ratchet", "ci_pr"),
+                ("hpc-ratchet", "ci_main"),
+                ("haskell-reference-logout-journey", "ci_pr"),
+                ("haskell-reference-logout-journey", "ci_main"),
+                ("demo-aggregator", "ci_pr"),
+                ("demo-aggregator", "ci_main")):
+            with self.subTest(cell=(key, column)):
+                cell = frozen[key]["cells"][column]
+                self.assertIsNone(cell["cmd"])
+                self.assertEqual(cell.get("status"), "staged-pending")
+
+    def test_task0_cells_persist_in_live_matrix(self):
+        # Durable refinement: the frozen stage-0 staged cells persist
+        # IDENTICAL in the LIVE table and the ownership map is unchanged
+        # (later stages only fill their OWNED pending cells).
+        self.check_frozen_cells_persist(self.by_key)
+
+    def test_matrix_gate_accepts_future_fills(self):
+        # Durability proof (fixture): the SAME live-gate predicates run on
+        # a simulated stage-1-shaped table (owner-1 fast-lane cells
+        # filled) plus stage-6/7-shaped fills (an owner-6 push cell,
+        # owner-7 PR cells), all with plausible staged commands. Later
+        # stages legitimately filling their OWNED cells keep the gate
+        # passing.
+        simulated = json.loads(json.dumps(self.FROZEN_TASK0_ROWS))
+        by_key = {row["key"]: row for row in simulated}
+        fills = {
+            ("fast-lane", "local_task"):
+                "bash scripts/staged-fast-lane-task.sh",
+            ("fast-lane", "local_full"):
+                "bash scripts/staged-fast-lane-full.sh",
+            ("baseline-verdict", "local_task"):
+                "bash scripts/staged-baseline-task.sh",
+            ("baseline-verdict", "local_full"):
+                "bash scripts/staged-baseline-full.sh",
+            ("hlint-ratchet", "ci_push"):
+                "bash scripts/staged-hlint-push.sh",
+            ("ci-install", "ci_pr"): "bash scripts/staged-install-pr.sh",
+            ("ci-install", "ci_main"):
+                "bash scripts/staged-install-main.sh",
+        }
+        for (key, column), cmd in fills.items():
+            cell = by_key[key]["cells"][column]
+            self.assertIsNone(cell["cmd"], (key, column))
+            self.assertNotEqual(cell["owner"], "none", (key, column))
+            cell["cmd"] = cmd
+            del cell["status"]
+        for row in simulated:
+            self.assertIsNotNone(self.classify_row(row), row["key"])
+        self.check_populated_cells_owned(simulated)
+        self.check_frozen_cells_persist(by_key)
 
     def test_matrix_file_is_owner_source(self):
         # Prose owner assignments match the file, cell by cell; every row
@@ -3749,12 +4296,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              ("controller-contract", "ci_pr"),
              ("controller-contract", "local_full"),
              ("controller-contract", "local_task")])
-        # The row's fifth cell is Task-6-owned push (pending until
-        # push-fast.yml lands).
+        # The row's fifth cell is stage-6-owned push (owner 6 pinned
+        # LIVE -- durable; its stage-0 pending shape is snapshotted on
+        # fixture data in test_task0_matrix_shape_snapshot, since stage 6
+        # legitimately fills it when push-fast.yml lands).
         push_cell = self.by_key["controller-contract"]["cells"]["ci_push"]
         self.assertEqual(push_cell["owner"], 6)
-        self.assertIsNone(push_cell["cmd"])
-        self.assertEqual(push_cell.get("status"), "staged-pending")
         # Per-cell wiring: EACH cell checked against its OWN execution
         # route (local cells in the run-gates.sh static region, CI cells in
         # the ci.yml static step), via the shipped parity parser -- a
@@ -3828,11 +4375,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     def test_ci_push_presence_split(self):
         # HLint ratchet + non-root storage are PRESENT as CI-side push
-        # executions ...
+        # executions (owner 6 pinned LIVE -- durable; their stage-0
+        # pending shape is snapshotted on fixture data in
+        # test_task0_matrix_shape_snapshot, since stage 6 legitimately
+        # fills these cells) ...
         for key in ("hlint-ratchet", "nonroot-storage"):
             cell = self.by_key[key]["cells"]["ci_push"]
             self.assertEqual(cell["owner"], 6, key)
-            self.assertIsNone(cell["cmd"], key)
         # ... while PR-only rows are asserted ABSENT from push.
         pr_rows = [row for row in self.matrix["rows"]
                    if self.classify_row(row) == "pr"]
@@ -3877,12 +4426,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 push_cmd = row["cells"]["ci_push"]["cmd"]
                 self.assertTrue(
                     push_cmd.startswith("n/a (asserted ABSENT from push)"))
+                # (Owner 7 pinned LIVE -- durable; the stage-0 pending
+                # shape is snapshotted on fixture data in
+                # test_task0_matrix_shape_snapshot, since stage 7
+                # legitimately fills these cells.)
                 for column in ("ci_pr", "ci_main"):
                     cell = row["cells"][column]
                     self.assertEqual(cell["owner"], 7, column)
-                    self.assertIsNone(cell["cmd"], column)
-                    self.assertEqual(cell.get("status"), "staged-pending",
-                                     column)
                 text = (REPO / ".github" / "workflows" / workflow) \
                     .read_text()
                 self.assertIn("pull_request:", text)
@@ -3934,11 +4484,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             cell = row["cells"][column]
             self.assertEqual(cell["owner"], "none", column)
             self.assertTrue(cell["cmd"].startswith("n/a"), column)
+        # (Owner 7 pinned LIVE -- durable; the stage-0 pending shape is
+        # snapshotted on fixture data in
+        # test_task0_matrix_shape_snapshot, since stage 7 legitimately
+        # fills these cells.)
         for column in ("ci_pr", "ci_main"):
             cell = row["cells"][column]
             self.assertEqual(cell["owner"], 7, column)
-            self.assertIsNone(cell["cmd"], column)
-            self.assertEqual(cell.get("status"), "staged-pending", column)
         # Grounded in the existing demo-image job (needs build + shards).
         ci_yml = (REPO / ".github" / "workflows" / "ci.yml").read_text()
         self.assertIn("  demo-image:\n", ci_yml)

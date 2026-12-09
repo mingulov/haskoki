@@ -100,11 +100,11 @@ esac
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
 # Local replace refs (refs/replace/*) would redirect the fresh checkout AND
-# every other object read at the classified rev: `git worktree add` honors
+# every other object read at the classified rev: checkout creation honors
 # them, so the checked-out files can come from the REPLACEMENT commit while
 # the subsequent `rev-parse HEAD` still reports the requested SHA (the HEAD
 # check passes over attacker-influenced bytes). Disabled here, before the
-# FIRST git operation, so worktree creation, HEAD/toplevel verification,
+# FIRST git operation, so seed-clone creation, HEAD/toplevel verification,
 # the marker blob read, receipt-ancestor checks, and checker provisioning
 # all see the ORIGINAL tracked objects (the export is inherited by the
 # python samplers, the classifier, and the runner as well).
@@ -146,14 +146,56 @@ SRC_TOP=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || {
   exit 1
 }
 
-# --- fresh checkout at the classified rev (fresh worktree + both settings) ---
-# Hooks disabled: `worktree add` runs the SOURCE repo's post-checkout hook
-# with CWD at the NEW worktree, so a repo-local hook could plant an ignored
-# input (cabal.project.local) that the HEAD + toplevel checks below cannot
-# see while the run consumes it. `-c core.hooksPath=/dev/null` suppresses
-# the hook (verified on git 2.56.0: without the flag the hook runs and
-# writes into the checkout; with it, it never runs).
-git -C "$SRC_TOP" -c core.hooksPath=/dev/null worktree add --detach "$CHECKOUT_DIR" "$REV" >&2 || {
+# --- fresh checkout at the classified rev (isolated seed clone + controlled config) ---
+# The checkout is materialized from CONTROLLER-OWNED git metadata, never from
+# the caller's repository: `git worktree add` links to the CALLER's git
+# directory, so caller-local configuration, attributes, and checkout filters
+# still apply -- a smudge filter or text/eol conversion can transform tracked
+# files while the HEAD + toplevel checks below still pass (the classified SHA
+# would not bind the checkout bytes). Instead the controller clones
+# --no-checkout from the source tree into a FRESH, controller-owned .git (a
+# local clone copies objects only: no caller config, info/attributes, or
+# hooks leak in -- verified), writes its OWN checkout configuration, and
+# only then checks out the classified rev:
+#   * core.hooksPath=/dev/null (persisted + per-command): no hook -- source,
+#     template-installed, or otherwise -- ever runs in the checkout repo
+#     (clone itself performs no checkout, so no hook can run before the
+#     persisted value lands).
+#   * core.attributesFile=/dev/null + core.autocrlf=false + core.eol=lf +
+#     core.symlinks=true (persisted + per-command): no machine-global
+#     attributes file, no CRLF conversion, no symlink materialization.
+#   * $GITDIR/info/attributes `* -text -filter -eol -ident
+#     -working-tree-encoding -crlf`: info/attributes carries the HIGHEST
+#     attribute precedence (above tracked .gitattributes), so the blanket
+#     unsets neutralize even in-tree hostile attributes -- including the
+#     built-ins (eol=crlf forcing, $Id$ expansion) that no config key can
+#     switch off (verified defeated on git 2.56.0; without the neutralizer
+#     both transform the bytes).
+# The checkout holds the RAW classified blob bytes; the HEAD + toplevel
+# checks below still apply (fail closed). `-c` does NOT persist through
+# clone (verified), so the five keys are ALSO written to the fresh local
+# config explicitly: runner-time git operations inherit the same controls.
+git -C "$EVIDENCE_DIR" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true clone --no-checkout "$SRC_TOP" "$CHECKOUT_DIR" >&2 || {
+  printf 'bank-run: checkout clone failed\n' >&2
+  exit 1
+}
+git -C "$CHECKOUT_DIR" config --local core.hooksPath /dev/null \
+  && git -C "$CHECKOUT_DIR" config --local core.attributesFile /dev/null \
+  && git -C "$CHECKOUT_DIR" config --local core.autocrlf false \
+  && git -C "$CHECKOUT_DIR" config --local core.eol lf \
+  && git -C "$CHECKOUT_DIR" config --local core.symlinks true || {
+  printf 'bank-run: checkout config failed\n' >&2
+  exit 1
+}
+# (mkdir: a custom GIT_TEMPLATE_DIR carrying only hooks/ leaves .git/info/
+# absent in the fresh clone -- the neutralizer must not depend on it.)
+mkdir -p "$CHECKOUT_DIR/.git/info" \
+  && printf '* -text -filter -eol -ident -working-tree-encoding -crlf\n' \
+  >"$CHECKOUT_DIR/.git/info/attributes" || {
+  printf 'bank-run: checkout attributes failed\n' >&2
+  exit 1
+}
+git -C "$CHECKOUT_DIR" -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.autocrlf=false -c core.eol=lf -c core.symlinks=true checkout --detach "$REV" >&2 || {
   printf 'bank-run: checkout failed\n' >&2
   exit 1
 }
@@ -631,7 +673,7 @@ prepare_checker() {
     return 0
   fi
   _remote=${HASKOKI_CHECKER_REMOTE:-https://github.com/mingulov/pkcs11-check}
-  # Hooks disabled (same mechanism as the worktree checkout above): clone
+  # Hooks disabled (same mechanism as the seed checkout above): clone
   # and checkout run the target repo's post-checkout hook (installed from
   # the template dir), which must not introduce unclassified bytes into
   # the provisioned checker (verified suppressed on git 2.56.0).
