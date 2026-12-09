@@ -6090,8 +6090,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         refs; a compound remainder under leading `!`s evaluates
         De Morgan-style (negated) or positively (even count);
         every other term mirrors `condition_term_enabled` (a
-        non-ref negation, a non-leading negation, and anything
-        unrecognized stays false)."""
+        non-ref negation, a non-leading negation in a single
+        term, and anything unrecognized stays false)."""
         _T = TestMatrixRow0
         term = _T.condition_strip_parens(term.strip())
         saw_bang = False
@@ -6100,8 +6100,6 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             saw_bang = True
             negated = not negated
             term = _T.condition_strip_parens(term[1:].strip())
-        if _T.condition_has_top_not(term):
-            return False  # a non-leading negation: not modeled
         if _T.condition_has_top_or(term) \
                 or len(_T.condition_split_top_and(term)) > 1:
             # A compound remainder under leading `!`s: an odd
@@ -6109,11 +6107,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # of ref predicates -- any eligible ref satisfying
             # it runs the step); an even count evaluates the
             # remainder positively (double negations cancel).
+            # Compounds dispatch BEFORE the top-`!` gate below
+            # so DIRECTLY NEGATED arms (`!(A || !B)`, `!(A &&
+            # !B)`) reach the recursive handlers, which
+            # normalize inner bangs (the De Morgan arm solver /
+            # the OR-AND recursion); gating first would refuse
+            # every such form without evaluating it.
             if negated:
                 return _T.condition_negated_may_run(
                     term, route, steps, index)
             return _T.condition_expr_may_run(
                 term, route, steps, index)
+        if _T.condition_has_top_not(term):
+            return False  # a non-leading negation in a single
+            # term: not modeled
         squashed = _T.condition_squash_space(term)
         startswith_may = _T.condition_startswith_term_may_run(
             squashed, route, negated)
@@ -13376,6 +13383,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def push_sdist_texts(bench=False, live=False, unpacked=False,
                          sdist=False, sdist_cond=None,
                          other_bench=False, bench_cond=None,
+                         other_bench_cond=None,
                          install=False, kat=False, fuzz=False,
                          demo=False, fast=False, extra_job=None):
         """Minimal push-fast-shaped workflow text (the real two-space
@@ -13394,8 +13402,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         legitimate); the demo line mirrors the live shard
         invocation (through `time`). `other_bench` puts the bench
         step in the `c-drivers` job instead (exclusions hold
-        file-wide, so that placement fails too). `extra_job` adds
-        a job of that NAME (for the job-name exclusion legs)."""
+        file-wide, so that placement fails too), under the
+        optional `other_bench_cond` step condition. `extra_job`
+        adds a job of that NAME (for the job-name exclusion
+        legs)."""
         steps = "      - run: cabal test all\n"
         if bench:
             steps += "      - name: USDT dormant-probe bench\n"
@@ -13454,8 +13464,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                       "          cabal sdist\n")
         other = "      - run: cabal test all\n"
         if other_bench:
-            other += ("      - name: USDT dormant-probe bench\n"
-                      "        run: |\n"
+            other += "      - name: USDT dormant-probe bench\n"
+            if other_bench_cond is not None:
+                other += "        if: %s\n" % other_bench_cond
+            other += ("        run: |\n"
                       "          sh scripts/test-usdt-bench.sh\n")
         text = ("jobs:\n"
                 "  haskell:\n"
@@ -17679,7 +17691,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # level or parenthesized -- it RUNS on matching pushes),
         # a bench gated on a NEGATED ref compound some eligible
         # push ref satisfies (NOT over OR/AND -- it RUNS on those
-        # pushes), a PR-only job name, the unpacked rebuild
+        # pushes), a bench gated on a NEGATED ref compound with a
+        # DIRECTLY NEGATED arm (`!(A || !B)`, `!(A && !B)` -- it
+        # RUNS on satisfying pushes, in EITHER job), a PR-only
+        # job name, the unpacked rebuild
         # alongside a filled sdist cell (the exclusion leg fires,
         # not the sdist leg), a filled cell with no sdist step, a
         # present step with the cell pending, a present step with
@@ -17838,6 +17853,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     bench_cond="!(github.ref =="
                     " 'refs/heads/feature/x' && github.event_name"
                     " == 'push')"),
+                 pending),
+            "inner-bang-negated-disjunction-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="!(github.ref =="
+                    " 'refs/heads/main' || !startsWith(github.ref,"
+                    " 'refs/heads/'))"),
+                 pending),
+            "inner-bang-negated-disjunction-other-job":
+                (self.push_sdist_texts(
+                    other_bench=True,
+                    other_bench_cond="!(github.ref =="
+                    " 'refs/heads/main' || !startsWith(github.ref,"
+                    " 'refs/heads/'))"),
+                 pending),
+            "inner-bang-negated-conjunction-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="!(github.ref =="
+                    " 'refs/heads/feature/a' && !github.ref =="
+                    " 'refs/heads/feature/b')"),
+                 pending),
+            "inner-bang-negated-conjunction-other-job":
+                (self.push_sdist_texts(
+                    other_bench=True,
+                    other_bench_cond="!(github.ref =="
+                    " 'refs/heads/feature/a' && !github.ref =="
+                    " 'refs/heads/feature/b')"),
                  pending),
             "excluded-job-on-push":
                 (self.push_sdist_texts(extra_job="pkcs11-kat"),
@@ -18164,14 +18207,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # Negated-compound unit pins (may-run per route): NOT
         # over OR/AND of ref predicates holds where some
         # eligible ref satisfies the negated form (the reported
-        # shape holds on push and PR but not main); jointly
+        # shape holds on push and PR but not main); DIRECTLY
+        # NEGATED arms (`!(A || !B)`, `!(A && !B)`) normalize
+        # through the same solvers (every eligible non-main
+        # branch satisfies the first on push); jointly
         # unsatisfiable forms (the old negated-OR, a
-        # tautology-under-NOT, a double-pinned `==`) stay
-        # false; non-ref arms triage by truth on the route
-        # (route-true collapses, route-false drops out);
-        # prerequisites, unrecognized, and negated non-ref arms
-        # stay false (documented misses); double negations
-        # cancel to the positive form.
+        # tautology-under-NOT -- bang-free or inner-banged -- a
+        # double-pinned `==`) stay false; non-ref arms triage
+        # by truth on the route (route-true collapses,
+        # route-false drops out); prerequisites, unrecognized,
+        # and negated non-ref arms stay false (documented
+        # misses); double negations cancel to the positive
+        # form.
         may_cases = [
             ("${{ !(github.ref == 'refs/heads/main'"
              " || startsWith(github.ref, 'refs/tags/')) }}",
@@ -18219,6 +18266,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              {"push": True, "pr": True, "main": False}),
             ("!(github.ref == 'refs/pull/12/merge')",
              {"push": True, "pr": True, "main": True}),
+            ("!(github.ref == 'refs/heads/main'"
+             " || !startsWith(github.ref, 'refs/heads/'))",
+             {"push": True, "pr": False, "main": False}),
+            ("!(github.ref == 'refs/heads/feature/a'"
+             " && !github.ref == 'refs/heads/feature/b')",
+             {"push": True, "pr": True, "main": True}),
+            ("!(github.ref == 'refs/heads/main'"
+             " || !github.ref == 'refs/heads/main')",
+             {"push": False, "pr": False, "main": False}),
         ]
         for text, want in may_cases:
             for route, verdict in want.items():
