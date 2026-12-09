@@ -406,14 +406,24 @@ DIRECT_FIXED_IMAGE_ID = "sha256:" + "ab" * 32
 DEMO_FIXED_IMAGE_ID = "sha256:" + "dd" * 32
 
 # Direct-run docker stub (fixture only): shadows any real daemon on PATH.
-# Every invocation is logged; the toolchain-identity probe answers the
-# fixed id (@TOOLCHAIN_ID@); container-state probes (ps/inspect) answer
-# empty (nothing running, nothing retained); every other invocation
-# (run/rm) echoes its argv to stdout and succeeds, so the dispatcher's
-# per-unit logs carry the dispatched unit name its join requires.
+# Every invocation is logged twice: the joined `"$*"` line (kept -- the
+# dispatcher's join input shape rides stdout, and several witness legs
+# read the joined text) plus the EXACT argv vector as one `T0ARGV <arg>`
+# line per element terminated by `T0ARGV-END` (container args here never
+# contain newlines, so one line per arg is exact; the witness asserts
+# the `all` target token-equal over these vectors, never substringed).
+# The toolchain-identity probe answers the fixed id (@TOOLCHAIN_ID@);
+# container-state probes (ps/inspect) answer empty (nothing running,
+# nothing retained); every other invocation (run/rm) echoes its argv to
+# stdout and succeeds, so the dispatcher's per-unit logs carry the
+# dispatched unit name its join requires.
 STUB_DIRECT_DOCKER = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: direct-run docker stub (fixture only).
 printf '%s\\n' "$*" >> "$T0_DOCKER_LOG"
+for _t0_arg in "$@"; do
+  printf 'T0ARGV %s\\n' "$_t0_arg" >> "$T0_DOCKER_LOG"
+done
+printf 'T0ARGV-END\\n' >> "$T0_DOCKER_LOG"
 case "$*" in
   *'{{.Id}}'*)
     printf '%s\\n' "@TOOLCHAIN_ID@"
@@ -2590,10 +2600,20 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         grounded in TestMatrixRow0.FULL_ONLY_KEYS (the brief's literal) --
         the design coverage map (EXIT + PRE-MERGE) lists both the
         race/threaded drivers and release install as local-full members.
+        The container command receives `all` as the EXACT Cabal target:
+        the stubbed docker call's recorded argv vector parses to a
+        `cabal test` with targets exactly [`all`] (token-equal, not
+        substring -- `cabal test alligator` never satisfies this).
         The run completed."""
         docker_calls = fix["docker_log"].read_text()
         self.assertIn("cabal build", docker_calls)
-        self.assertIn("cabal test all", docker_calls)
+        vectors = TestMatrixRow0.docker_argvs(docker_calls)
+        self.assertTrue(vectors)
+        test_targets = [
+            targets for argv in vectors
+            for targets, _ in
+            TestMatrixRow0.cabal_test_targets_in_argv(argv)]
+        self.assertIn(["all"], test_targets)
         calls = fix["call_log"].read_text().splitlines()
         self.assertEqual(calls.count("scripts/check-funnel-cwd.sh"), 1)
         self.assertIn("test-release-install.sh",
@@ -2686,6 +2706,36 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assert_full_run_witnessed(fix, proc)
         self.assertNotIn("results are dev-only", proc.stdout)
         self.assert_no_bankable_evidence(fix)
+
+    def test_direct_witness_rejects_alligator_target(self):
+        # The executed `cabal test all` replaced by `cabal test
+        # alligator` in the fixture runner copy: the stubbed run
+        # still exits 0 (the docker stub succeeds regardless), the
+        # OLD substring check still passes (the joined log line
+        # contains `cabal test all` as a substring of `cabal test
+        # alligator`), but the argv-exact witness fails -- the
+        # recorded container command carries [`alligator`], never
+        # [`all`].
+        fix = self.direct_setup()
+        runner = fix["dev"] / "scripts" / "run-gates.sh"
+        text = runner.read_text()
+        self.assertIn("cabal test all", text)
+        runner.write_text(text.replace("cabal test all",
+                                       "cabal test alligator"))
+        proc = self.run_direct(fix["dev"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        docker_calls = fix["docker_log"].read_text()
+        self.assertIn("cabal test all", docker_calls)
+        vectors = TestMatrixRow0.docker_argvs(docker_calls)
+        self.assertTrue(vectors)
+        test_targets = [
+            targets for argv in vectors
+            for targets, _ in
+            TestMatrixRow0.cabal_test_targets_in_argv(argv)]
+        self.assertIn(["alligator"], test_targets)
+        self.assertNotIn(["all"], test_targets)
+        with self.assertRaises(AssertionError):
+            self.assert_full_run_witnessed(fix, proc)
 
     # -- classifier -----------------------------------------------------------
 
@@ -5039,12 +5089,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # Fixture sentinel: a conditioned-texts file carries NO `id:
     # build` step at all (vs None = an unconditioned, enabled one).
     NO_BUILD_STEP = object()
+    # Route event values for per-route shell reachability: the
+    # `GITHUB_EVENT_NAME` each gate route runs under (ci.yml triggers
+    # on pull_request + main/tags pushes + dispatch; push-fast on
+    # branch pushes -- both push families carry event `push`; the
+    # spec's MAIN is the post-merge push, so main runs the full
+    # matrix under `push`, same as PR under `pull_request`).
+    ROUTE_EVENTS = {"pr": "pull_request", "main": "push", "push": "push"}
 
     @staticmethod
     def step_condition_enabled(condition, route, steps=(), index=None):
         """True when a job-step `if:` condition enables its step on
-        a route: `"pr"` (the ci.yml full-matrix routes -- PR, main)
-        or `"push"` (the push-fast branch-push route). `steps` is
+        a route: `"pr"` (the ci.yml PR route), `"main"` (the ci.yml
+        post-merge-push route -- full CI matrix, same as PR), or
+        `"push"` (the push-fast branch-push route). `steps` is
         the job's `[(step_id, condition)]` in order and `index` the
         position of the step carrying `condition` (both default to
         no context -- used for job-level conditions, where a step
@@ -5074,11 +5132,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         prerequisite that cannot succeed disables the dependent
         step (fail closed -- success is not established).
 
-        The planned skip term evaluates per route. On the PR/main
-        routes the push skip rule never applies (the design routes
-        full CI to pull_request/main/tags/dispatch unconditionally
-        and subjects ONLY branch pushes to the skip rule), so the
-        term holds and the step is enabled. On the push route the
+        The planned skip term evaluates per route. On the PR and
+        main routes the push skip rule never applies (the design
+        routes full CI to pull_request/main/tags/dispatch
+        unconditionally and subjects ONLY branch pushes to the skip
+        rule), so the term holds and the step is enabled. On the
+        push route the
         term holds on every push run except a deliberate skip (skip
         ONLY for an exact-match open PR -- same-response head SHA
         equal to the pushed SHA, mergeable exactly true -- else run
@@ -5134,12 +5193,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         squashed = _T.condition_squash_space(term)
         if squashed == "needs.route.outputs.skip!='true'" \
                 or squashed == 'needs.route.outputs.skip!="true"':
-            # The planned skip term: enabled on the PR/main routes
-            # (the skip rule governs push runs only) and accepted on
-            # the push route exactly per the skip rule's semantics
-            # (runs every push run except a deliberate skip -- the
-            # planned execution; see step_condition_enabled).
-            return route == "pr" or route == "push"
+            # The planned skip term: enabled on the PR and main
+            # routes (the skip rule governs push runs only) and
+            # accepted on the push route exactly per the skip rule's
+            # semantics (runs every push run except a deliberate
+            # skip -- the planned execution; see
+            # step_condition_enabled).
+            return route in ("pr", "main", "push")
         step_id = _T.condition_outcome_step_id(squashed)
         if step_id is not None:
             # A success prerequisite: the referenced id must resolve
@@ -5567,7 +5627,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return False
 
     @staticmethod
-    def reachable_shell_commands(text):
+    def reachable_shell_commands(text, event=None):
         """Reachable simple-command texts of shell run text
         (quote-aware may-analysis).
 
@@ -5586,15 +5646,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         and `((...))` are NOT modeled: their bodies yield nothing (a
         miss, never a false accept); `$(...)` contents yield (they
         execute -- probed, including inside array assignments, whose
-        bare words are data)."""
+        bare words are data). `event` is the route's
+        `GITHUB_EVENT_NAME` value (None = route-agnostic
+        may-analysis): `[`/`test`/`[[` event-name comparisons
+        evaluate against it, so a PR-only event gate kills the tail
+        on the main route while the PR route stays live."""
         out = []
         TestMatrixRow0.shell_parse_list(
-            TestMatrixRow0.shell_tokens(text), [0], True, True, out, ())
+            TestMatrixRow0.shell_tokens(text), [0], True, True, out, (),
+            event)
         return [command for command in out if command.strip()]
 
     @staticmethod
     def shell_parse_list(tokens, cursor, reachable, guaranteed, out,
-                         terminators):
+                         terminators, event=None):
         """Parse `and_or (sep and_or)*` up to a terminator or EOF;
         append reachable simple commands to `out`. Returns
         `(status, dead)`: the list's static exit status (`ok` /
@@ -5605,7 +5670,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         reachability gates on LOCAL termination, so a post-`exit`
         tail inside a may-branch stays dead even though the branch
         itself is not guaranteed. `terminators` holds the closer
-        words/ops this list stops before (unconsumed)."""
+        words/ops this list stops before (unconsumed). `event`
+        threads the route event value to the status layer (event
+        tests decide per route, agnostic when None)."""
         parse = TestMatrixRow0.shell_parse_and_or
         is_closer = TestMatrixRow0.shell_is_closer
         status, dead = "unk", False
@@ -5635,7 +5702,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             element_guaranteed = guaranteed and not dead
             item_status, item_dead = parse(
                 tokens, cursor, element_reachable, element_guaranteed,
-                out)
+                out, event)
             backgrounded = (cursor[0] < len(tokens)
                             and tokens[cursor[0]][0] == "o"
                             and tokens[cursor[0]][1] == "&")
@@ -5655,7 +5722,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return status, dead
 
     @staticmethod
-    def shell_parse_and_or(tokens, cursor, reachable, guaranteed, out):
+    def shell_parse_and_or(tokens, cursor, reachable, guaranteed, out,
+                             event=None):
         """Parse `pipeline (&& pipeline | || pipeline)*`
         left-associatively over the LIVE-PATH chain outcome. The
         parser tracks the accumulated success/failure outcomes of
@@ -5685,7 +5753,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         may = TestMatrixRow0.shell_may_follow
         must = TestMatrixRow0.shell_must_follow
         prev_status, prev_dead = parse(
-            tokens, cursor, reachable, guaranteed, out)
+            tokens, cursor, reachable, guaranteed, out, event)
         # The first element always runs IF the chain runs: the live
         # set opens with its outcomes (a terminating first element
         # leaves no live path).
@@ -5720,7 +5788,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             element_guaranteed = guaranteed and element_local_guaranteed
             prev_status, prev_dead = parse(
                 tokens, cursor, element_reachable, element_guaranteed,
-                out)
+                out, event)
             if may_run:
                 # Running paths take the element's outcomes (a
                 # terminating element ends its paths -- they leave
@@ -5769,12 +5837,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return live == {"fail"}
 
     @staticmethod
-    def shell_parse_if(tokens, cursor, reachable, guaranteed, out):
+    def shell_parse_if(tokens, cursor, reachable, guaranteed, out,
+                         event=None):
         """Parse `if list then list (elif list then list)* (else
         list)? fi`. A statically-true condition takes the `then`
         branch, a statically-false one falls through (`if false`
         never runs its body -- probed); a dynamic condition may go
-        either way (may-analysis -- both sides yield). Returns
+        either way (may-analysis -- both sides yield). An event-name
+        test condition decides per route when `event` is set (an
+        event gate takes exactly one side there). Returns
         `(status, dead, False)` where `dead` is local (IF the `if`
         runs, it terminates): the condition's local termination, or
         the MERGED branch termination -- the tail goes dead exactly
@@ -5800,7 +5871,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         _T = TestMatrixRow0
         cursor[0] += 1  # if
         cond_status, cond_dead = _T.shell_parse_list(
-            tokens, cursor, reachable, guaranteed, out, ("then",))
+            tokens, cursor, reachable, guaranteed, out, ("then",),
+            event)
         if not _T.shell_consume_word(tokens, cursor, "then"):
             return "unk", False, False
         alive = reachable and not cond_dead
@@ -5809,7 +5881,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         then_reachable = alive and cond_status != "fail"
         then_status, then_dead = _T.shell_parse_list(
             tokens, cursor, then_reachable,
-            must and cond_status == "ok", out, ("elif", "else", "fi"))
+            must and cond_status == "ok", out, ("elif", "else", "fi"),
+            event)
         branch_paths = [(then_reachable, then_dead)]
         branch_returns = [(then_reachable, then_dead, then_status)]
         taken_local = None
@@ -5821,7 +5894,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         while _T.shell_consume_word(tokens, cursor, "elif"):
             branch_status, branch_dead = _T.shell_parse_list(
                 tokens, cursor, fall_reachable, fall_guaranteed, out,
-                ("then",))
+                ("then",), event)
             if not _T.shell_consume_word(tokens, cursor, "then"):
                 break
             body_reachable = fall_reachable and not branch_dead \
@@ -5830,7 +5903,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 tokens, cursor, body_reachable,
                 fall_guaranteed and not branch_dead
                 and branch_status == "ok",
-                out, ("elif", "else", "fi"))
+                out, ("elif", "else", "fi"), event)
             branch_paths.append((body_reachable, body_dead))
             branch_returns.append(
                 (body_reachable, body_dead, body_status))
@@ -5849,7 +5922,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             saw_else = True
             else_status, else_dead = _T.shell_parse_list(
                 tokens, cursor, fall_reachable, fall_guaranteed, out,
-                ("fi",))
+                ("fi",), event)
             branch_paths.append((fall_reachable, else_dead))
             branch_returns.append(
                 (fall_reachable, else_dead, else_status))
@@ -6037,10 +6110,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def shell_skip_array_span(tokens, cursor, reachable, guaranteed,
-                              out):
+                              out, event=None):
         """Consume an array-assignment `(...)` span: bare words are
         data, but `$(...)` contents execute (probed) and parse with
-        the span's own reachability."""
+        the span's own reachability (and route event)."""
         _T = TestMatrixRow0
         cursor[0] += 1  # (
         raw = []
@@ -6069,7 +6142,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             inner_tokens = _T.shell_tokens(inner)
             inner_cursor = [0]
             _T.shell_parse_list(inner_tokens, inner_cursor, reachable,
-                                guaranteed, out, ())
+                                guaranteed, out, (), event)
 
     @staticmethod
     def shell_dollar_paren_spans(text):
@@ -6155,7 +6228,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return text[index:], n
 
     @staticmethod
-    def shell_parse_pipeline(tokens, cursor, reachable, guaranteed, out):
+    def shell_parse_pipeline(tokens, cursor, reachable, guaranteed, out,
+                               event=None):
         """Parse [`!`...] command (`|` command)*. Every pipeline
         element runs when the pipeline runs (`!` flips only the
         static status -- probed). Returns `(status, dead)` where
@@ -6173,7 +6247,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 break
         parse = TestMatrixRow0.shell_parse_command
         status, first_dead, _ = parse(
-            tokens, cursor, reachable, guaranteed, out)
+            tokens, cursor, reachable, guaranteed, out, event)
         single = True
         while cursor[0] < len(tokens):
             head = tokens[cursor[0]]
@@ -6182,7 +6256,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             cursor[0] += 1
             single = False
             status, _, _ = parse(
-                tokens, cursor, reachable, guaranteed, out)
+                tokens, cursor, reachable, guaranteed, out, event)
         if negated:
             if status == "ok":
                 status = "fail"
@@ -6191,16 +6265,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return status, single and first_dead
 
     @staticmethod
-    def shell_parse_command(tokens, cursor, reachable, guaranteed, out):
+    def shell_parse_command(tokens, cursor, reachable, guaranteed, out,
+                              event=None):
         """Parse one command in command position. Returns
         `(status, dead, is_exit)` where `dead` is local (IF the
         command runs, it terminates the parent flow). Subshells
-        parse (their body runs; they never end the parent flow --
-        probed); `{ ...; }` groups parse transparently (probed);
-        `if` parses with static-condition branches; loops, `case`,
-        function definitions, `[[...]]`, `((...))`, and array
-        assignments yield nothing (unmodeled -- a miss, never a
-        false accept), except `$(...)` contents anywhere (they
+        parse (their body runs -- a `(command exec -- ...)` suite
+        inside executes and is collected through the shared prefix
+        routine like any yielded command; the subshell itself never
+        ends the parent flow -- probed); `{ ...; }` groups parse
+        transparently (probed); `if` parses with static-condition
+        branches (event tests decide per route when `event` is
+        set); loops, `case`, function definitions, `[[...]]`
+        (except a decidable event comparison, which sets the status
+        only -- the span still yields nothing), `((...))`, and
+        array assignments yield nothing (unmodeled -- a miss, never
+        a false accept), except `$(...)` contents anywhere (they
         execute -- probed). Anything else is a simple command
         (recorded when reachable). Mid-command keywords/closers/
         braces are literal words, matching shell reserved-word
@@ -6221,17 +6301,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     # `x=(...)`: bare words are data; only
                     # `$(...)` contents execute (probed).
                     _T.shell_skip_array_span(
-                        tokens, cursor, reachable, guaranteed, out)
+                        tokens, cursor, reachable, guaranteed, out,
+                        event)
                     return "unk", False, False
                 cursor[0] += 1
                 status, _ = _T.shell_parse_list(
-                    tokens, cursor, reachable, guaranteed, out, (")",))
+                    tokens, cursor, reachable, guaranteed, out, (")",),
+                    event)
                 _T.shell_consume_op(tokens, cursor, ")")
                 return status, False, False
             if head[1] == "{":
                 cursor[0] += 1
                 status, dead = _T.shell_parse_list(
-                    tokens, cursor, reachable, guaranteed, out, ("}",))
+                    tokens, cursor, reachable, guaranteed, out, ("}",),
+                    event)
                 _T.shell_consume_op(tokens, cursor, "}")
                 return status, dead, False
             # Any other operator in command position holds no
@@ -6240,7 +6323,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         word, quoted = head[1], head[2]
         if not quoted and word == "if":
             return _T.shell_parse_if(
-                tokens, cursor, reachable, guaranteed, out)
+                tokens, cursor, reachable, guaranteed, out, event)
         if not quoted and word in ("for", "while", "until", "select"):
             _T.shell_skip_do_block(tokens, cursor)
             return "unk", False, False
@@ -6251,7 +6334,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             _T.shell_skip_function(tokens, cursor)
             return "unk", False, False
         if not quoted and word == "[[":
+            span = _T.shell_bracket_span_words(tokens, cursor[0])
             _T.shell_skip_bracket_span(tokens, cursor)
+            if event is not None and span is not None:
+                decided = _T.event_test_status(
+                    ["[["] + span, event, "dblbracket")
+                if decided is not None:
+                    return decided, False, False
             return "unk", False, False
         if not quoted and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", word) \
                 and _T.shell_ahead_is_empty_parens(tokens, cursor[0]):
@@ -6277,17 +6366,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return "unk", False, False
         if reachable:
             out.append(" ".join(word for word, _ in pairs))
-        status, is_exit = _T.shell_command_status(pairs)
+        status, is_exit = _T.shell_command_status(pairs, event)
         return status, is_exit, is_exit
 
     @staticmethod
-    def shell_command_status(pairs):
+    def shell_command_status(pairs, event=None):
         """`(static status, is_exit)` of a simple command's
         `(word, quoted)` pairs. Leading env assignments and
-        redirections (unquoted only) are skipped for the executable;
-        the executable unquotes for the basename compare. `exit`
-        always ends the flow; `exec` with a command operand does too
-        (probed) while redirect-only `exec` continues."""
+        redirections (unquoted only) are skipped; every remaining
+        redirection word is cut (same input shape as the
+        collectors, whose commands arrive redirect-cut); the rest
+        unquotes and runs through the ONE shared prefix routine
+        (`peel_command_exec` -- the same routine the invocation
+        collectors use, so a `command`-wrapped termination and a
+        `command`-wrapped suite can never disagree): an `exec`
+        with an operand replaces the shell (probed, including a
+        failed replacement -- a non-interactive shell exits), so
+        it always ends the flow, while a prefix shape that never
+        executes its operand (lookup/display, bare, unknown
+        option) continues with unknown status. The peeled
+        executable unquotes for the basename compare. `exit`
+        always ends the flow; `[`/`test` event-name comparisons
+        decide per route when `event` is set (agnostic otherwise).
+        """
         words = list(pairs)
         while words and not words[0][1] and re.match(
                 r"^[A-Za-z_][A-Za-z0-9_]*=", words[0][0]):
@@ -6298,20 +6399,111 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not words:
             # Pure assignment / bare redirect: succeeds.
             return "ok", False
-        name = os.path.basename(
-            TestMatrixRow0.shell_unquote_word(words[0][0]))
+        _T = TestMatrixRow0
+        argv = [_T.shell_unquote_word(word) for word, quoted in words
+               if not _T.shell_is_redirect_word(word, quoted)]
+        peeled, replaced = _T.peel_command_exec(argv)
+        if replaced:
+            return "unk", True
+        if peeled is None or not peeled:
+            return "unk", False
+        name = os.path.basename(peeled[0])
         if name == "exit":
             return "unk", True
-        if name == "exec":
-            rest = [word for word, quoted in words[1:]
-                    if not TestMatrixRow0.shell_is_redirect_word(
-                        word, quoted)]
-            return "unk", bool(rest)
+        if name in ("[", "test") and event is not None:
+            decided = _T.event_test_status(
+                peeled, event,
+                "bracket" if name == "[" else "test")
+            if decided is not None:
+                return decided, False
         if name in TestMatrixRow0.SHELL_STATIC_OK:
             return "ok", False
         if name in TestMatrixRow0.SHELL_STATIC_FAIL:
             return "fail", False
         return "unk", False
+
+    # The route event variable: shell `GITHUB_EVENT_NAME`
+    # comparisons evaluate against the route's event value (see
+    # ROUTE_EVENTS); any other variable stays unknown.
+    EVENT_VAR = "GITHUB_EVENT_NAME"
+
+    @staticmethod
+    def event_expansion_word(word):
+        """True when the unquoted word is a bare
+        `$GITHUB_EVENT_NAME` / `${GITHUB_EVENT_NAME}` expansion
+        (defaults/transforms stay unknown -- only the exact event
+        value is decidable)."""
+        return word in ("$GITHUB_EVENT_NAME", "${GITHUB_EVENT_NAME}")
+
+    @staticmethod
+    def event_test_status(argv, event, kind):
+        """`"ok"`/`"fail"` when the unquoted test argv is a
+        decidable event-name string comparison against this
+        route's `event` value, else None (may-analysis keeps the
+        tail live). `kind` is `"bracket"` (`[` -- requires the
+        closing `]`, POSIX `=`/`!=` only -- `==` stays unknown: a
+        bash-only spelling the evaluator refuses to guess),
+        `"test"` (same operators, no bracket), or `"dblbracket"`
+        (the `[[` span words, `=`/`==`/`!=` -- bash-only anyway --
+        with the glob guard: a literal side carrying pattern
+        characters is a match, not a comparison, so it stays
+        unknown). A single binary comparison with one event side
+        and one plain-literal side decides (either operand order,
+        leading `!` flips); anything else -- multi-tests, a
+        second expansion, an unclosed bracket -- stays unknown."""
+        words = list(argv[1:])
+        if kind == "bracket":
+            if not words or words[-1] != "]":
+                return None
+            words = words[:-1]
+        negated = False
+        while words and words[0] == "!":
+            negated = not negated
+            words = words[1:]
+        if len(words) != 3:
+            return None
+        left, op, right = words
+        if kind == "dblbracket":
+            ops = ("=", "==", "!=")
+        else:
+            ops = ("=", "!=")
+        if op not in ops:
+            return None
+        _T = TestMatrixRow0
+        for maybe_event, maybe_literal in ((left, right),
+                                           (right, left)):
+            if not _T.event_expansion_word(maybe_event):
+                continue
+            if "$" in maybe_literal:
+                return None  # not a plain literal: undecidable
+            if kind == "dblbracket" and any(
+                    char in maybe_literal for char in "*?[\\"):
+                return None  # pattern match, not a comparison
+            matched = (maybe_literal == event)
+            if op == "!=":
+                matched = not matched
+            if negated:
+                matched = not matched
+            return "ok" if matched else "fail"
+        return None
+
+    @staticmethod
+    def shell_bracket_span_words(tokens, index):
+        """Unquoted words between the `[[` at `index` and its
+        closing `]]` (None when unclosed -- broken shell)."""
+        words = []
+        cursor = index + 1
+        while cursor < len(tokens):
+            tok = tokens[cursor]
+            cursor += 1
+            if tok[0] == "w" and not tok[2] and tok[1] == "]]":
+                return words
+            if tok[0] == "w":
+                words.append(
+                    TestMatrixRow0.shell_unquote_word(tok[1]))
+            elif tok[0] == "o":
+                words.append(tok[1])
+        return None
 
     @staticmethod
     def shell_is_redirect_word(word, quoted):
@@ -6586,7 +6778,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return "".join(out)
 
     @staticmethod
-    def run_text_matches(run_text, matches, depth=0):
+    def run_text_matches(run_text, matches, depth=0, event=None):
         """True when some REACHABLE command of shell run text satisfies
         `matches(command, depth)`: backslash-newline continuations join
         (shell logical lines -- joining first also keeps a delimiter
@@ -6603,6 +6795,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         unconditional `exit`/`exec` in the same scope never yield).
         `depth` bounds `-c`
         command-string recursion (deeper nests miss, never match).
+        `event` is the route event value for per-route reachability
+        (event-name tests decide per route, agnostic when None).
         This is the ONE execution pipeline every CI-side invocation
         check (funnel, HLint, storage) shares."""
         if depth > TestMatrixRow0.FUNNEL_MAX_C_NESTING:
@@ -6610,33 +6804,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         code = re.sub(r"\\\n", "", run_text)
         code = TestMatrixRow0.strip_heredoc_bodies(code)
         for command in TestMatrixRow0.reachable_shell_commands(
-                TestMatrixRow0.strip_shell_comments(code)):
+                TestMatrixRow0.strip_shell_comments(code), event):
             if matches(command, depth):
                 return True
         return False
 
     @staticmethod
-    def run_text_invokes(run_text, script, arg_ok, depth=0):
+    def run_text_invokes(run_text, script, arg_ok, depth=0, event=None):
         """True when shell run text EXECUTES `script` (matched by
         basename, any directory prefix) with `arg_ok(argv[1:])`
         holding -- through the shared execution pipeline (heredoc
         bodies skipped, comments cut, reachability preserved,
-        redirection operands cut, interpreter options modeled)."""
+        redirection operands cut, interpreter options modeled,
+        route event threaded to `-c` strings)."""
         return TestMatrixRow0.run_text_matches(
             run_text,
             lambda command, at: TestMatrixRow0.command_invokes(
-                command, script, arg_ok, at),
-            depth)
+                command, script, arg_ok, at, event),
+            depth, event)
 
     @staticmethod
-    def run_text_invokes_funnel(run_text, depth=0):
+    def run_text_invokes_funnel(run_text, depth=0, event=None):
         """True when shell run text EXECUTES the funnel point: the
         funnel script as an invoked executable with the flag as a
         REAL argument in its argv (redirection operands cut first --
         a flag naming an output file never counts)."""
         return TestMatrixRow0.run_text_invokes(
             run_text, TestMatrixRow0.FUNNEL_SCRIPT,
-            TestMatrixRow0.funnel_arg_ok, depth)
+            TestMatrixRow0.funnel_arg_ok, depth, event)
 
     @staticmethod
     def funnel_arg_ok(args):
@@ -6644,53 +6839,118 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return TestMatrixRow0.FUNNEL_ARG in args
 
     @staticmethod
-    def strip_command_prefix(argv):
-        """The argv remaining after stripping leading `command` builtin
-        prefixes, or None when the shape never executes its operand.
-        The executing form `command [-p] [--] cmd [args]` runs cmd
-        (with default-PATH lookup under `-p`; `--` ends option
-        parsing -- both probed executing under bash and sh), and
-        repeated prefixes recurse (`command command cmd` -- probed).
-        The lookup/display options `-v`/`-V` (separate or clustered,
-        with or without `-p`) never execute -- probed describing,
-        not running, their operand. An unknown option errors in real
-        shells (probed: `command: -x: invalid option`, nothing runs),
-        a bare `command` runs nothing, and a `VAR=value` word after
-        `command` is the COMMAND NAME (probed 127), never an
-        assignment -- so only a following `exec` (probed running its
-        operand) is skipped, never assignments. Sibling builtins
-        (`sudo`/`time`/`coproc`/`builtin`, `runuser`) stay unmodeled:
-        a staged invocation smuggled exclusively through one of
-        those shapes is a conservative miss here (documented with
-        the suite-split gate), never a false accept."""
-        while argv and os.path.basename(argv[0]) == "command":
+    def peel_command_exec(argv):
+        """`(remaining, replaced)`: the argv remaining after peeling
+        leading `command`/`exec` prefixes, shared by the invocation
+        collectors AND the reachability/termination model (one
+        routine, so a `command`-wrapped suite and a
+        `command`-wrapped termination can never disagree --
+        `(command exec -- cabal test ...)` collects as the extra
+        invocation it is, and `command exit 0` ends the flow).
+        `remaining` is None when the shape never executes its
+        operand; `replaced` reports an `exec` WITH an operand (the
+        shell is replaced -- terminating -- even when the
+        replacement later fails: a non-interactive shell exits on
+        a failed `exec`, probed 127 with no tail).
+
+        `command [-p] [--] cmd [args]` runs cmd (default-PATH
+        lookup under `-p`; `--` ends option parsing, after which
+        even a dash-word is the operand -- all probed executing
+        under bash, sh, and busybox ash), and repeats/alternations
+        recurse (`command command cmd`, `command exec cmd`,
+        `exec command cmd` -- probed). `exec [-cl] [-a name] [--]`
+        runs its operand replacing the shell (every option form
+        probed executing, `-a` with an attached or separate name);
+        a bare/redirect-only `exec` runs nothing and continues.
+        The lookup/display options `-v`/`-V` (separate or
+        clustered, with or without `-p`) never execute -- probed
+        describing, not running, their operand. An unknown option
+        errors in real shells (probed: `command: -x: invalid
+        option` / `exec: -x: invalid option`, nothing runs, the
+        shell continues), a bare `command` runs nothing, and a
+        `VAR=value` word after `command`/`exec` is the COMMAND NAME
+        (probed 127), never an assignment -- so env assignments
+        peel ONLY before the first prefix (the callers strip
+        those), never inside. Subshell wrappers unwrap in the
+        PARSER (a subshell body parses like any list, so its
+        yielded commands flow through this same routine); the
+        routine itself never peels parens -- `(exit)` ends only
+        the subshell (probed), so paren-peeling here would falsely
+        kill the parent. Sibling builtins (`sudo`/`time`/`coproc`/
+        `builtin`, `runuser`) stay unmodeled: a staged invocation
+        smuggled exclusively through one of those shapes is a
+        conservative miss here (documented with the suite-split
+        gate), never a false accept."""
+        argv = list(argv)
+        replaced = False
+        while argv:
+            if argv[0] == "exec":
+                rest = argv[1:]
+                i = 0
+                dashed = False
+                while i < len(rest):
+                    word = rest[i]
+                    if word == "--":
+                        dashed = True
+                        i += 1
+                        break
+                    if word == "-a":
+                        if i + 1 >= len(rest):
+                            return None, replaced
+                        i += 2
+                        continue
+                    if re.match(r"^-[cl]+$", word):
+                        i += 1
+                        continue
+                    named = re.match(r"^-([cl]*a)(.*)$", word)
+                    if named is not None:
+                        if named.group(2) != "":
+                            i += 1
+                        else:
+                            if i + 1 >= len(rest):
+                                return None, replaced
+                            i += 2
+                        continue
+                    break
+                rest = rest[i:]
+                if not rest:
+                    # Bare/redirect-only `exec`: nothing to run.
+                    return None, replaced
+                if not dashed and rest[0].startswith("-") \
+                        and rest[0] != "-":
+                    return None, replaced  # unknown option: error
+                argv = rest
+                replaced = True
+                continue
+            if os.path.basename(argv[0]) != "command":
+                break
             rest = argv[1:]
             i = 0
+            dashed = False
             while i < len(rest):
                 word = rest[i]
                 if word == "--":
+                    dashed = True
                     i += 1
                     break
                 if re.match(r"^-[pVv]+$", word):
                     if "v" in word or "V" in word:
-                        return None  # lookup/display: never executes
+                        # Lookup/display: never executes.
+                        return None, replaced
                     i += 1
                     continue
                 break
             rest = rest[i:]
             if not rest:
-                return None  # bare `command`: nothing to execute
-            if rest[0].startswith("-") and rest[0] != "-":
-                return None  # unknown option: real shells error
+                return None, replaced  # bare `command`
+            if not dashed and rest[0].startswith("-") \
+                    and rest[0] != "-":
+                return None, replaced  # unknown option: error
             argv = rest
-            while len(argv) > 1 and argv[0] == "exec":
-                argv = argv[1:]
-            if not argv:
-                return None
-        return argv
+        return argv, replaced
 
     @staticmethod
-    def command_invokes(command, script, arg_ok, depth=0):
+    def command_invokes(command, script, arg_ok, depth=0, event=None):
         """True when one shell command INVOKES `script` (matched by
         basename) with `arg_ok` holding on the arguments that reach
         its argv.
@@ -6702,11 +6962,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the script operand of a `bash|sh|dash` invocation -- with a
         REAL argument satisfying `arg_ok` (a flag naming a
         redirection file never counts). Leading `VAR=value`
-        environment assignments, a leading `exec` (which replaces
-        the shell with its command -- probed), and leading `command`
-        builtin prefixes in their EXECUTING form (`command [-p]
-        [--] cmd [args]` -- probed running cmd; the `-v`/`-V`
-        lookup/display forms never count) are skipped.
+        environment assignments peel first, then the ONE shared
+        prefix routine (`peel_command_exec` -- the same routine the
+        reachability model uses): executing `command`/`exec`
+        prefixes (incl. `exec --` chains, in any alternation --
+        probed) peel to the operand, while the `-v`/`-V`
+        lookup/display forms, bare shapes, and unknown options
+        never count. `-c` strings recurse with the route event.
         Interpreter options are modeled: `-c` takes the next operand as
         the COMMAND STRING (matched recursively -- the string is shell
         code; attached `-cSTRING` and cluster `-euc` forms likewise) and
@@ -6735,9 +6997,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False
         while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
             argv.pop(0)
-        while argv and argv[0] == "exec":
-            argv.pop(0)
-        argv = TestMatrixRow0.strip_command_prefix(argv)
+        argv, _ = TestMatrixRow0.peel_command_exec(argv)
         if argv is None or not argv:
             return False
         if os.path.basename(argv[0]) not in TestMatrixRow0.FUNNEL_SHELLS:
@@ -6769,7 +7029,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # the string ($0 + positional params) never count
                 # directly -- they are not the script's argv.
                 return TestMatrixRow0.run_text_invokes(
-                    args[i + 1], script, arg_ok, depth + 1)
+                    args[i + 1], script, arg_ok, depth + 1, event)
             if arg == "-o" or arg == "+o":
                 # Option with a value operand; only `noexec` affects the
                 # latch (last-wins: `-o` sets, `+o` clears).
@@ -6790,7 +7050,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                         or depth >= TestMatrixRow0.FUNNEL_MAX_C_NESTING:
                     return False
                 return TestMatrixRow0.run_text_invokes(
-                    arg[2:], script, arg_ok, depth + 1)
+                    arg[2:], script, arg_ok, depth + 1, event)
             if re.match(r"^-[A-Za-z]+$", arg):
                 if "n" in arg:
                     noexec = True
@@ -6810,7 +7070,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     else:
                         string = arg[at + 1:]
                     return TestMatrixRow0.run_text_invokes(
-                        string, script, arg_ok, depth + 1)
+                        string, script, arg_ok, depth + 1, event)
                 if "s" in arg:
                     # Stdin-mode cluster (`-es`, `-se`, ...): the
                     # program comes from stdin (probed), so no
@@ -6841,12 +7101,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             and arg_ok(args[i + 1:])
 
     @staticmethod
-    def funnel_command_invokes_funnel(command, depth=0):
+    def funnel_command_invokes_funnel(command, depth=0, event=None):
         """True when one shell command INVOKES the funnel execution
         point (the shared invocation matcher aimed at the funnel)."""
         return TestMatrixRow0.command_invokes(
             command, TestMatrixRow0.FUNNEL_SCRIPT,
-            TestMatrixRow0.funnel_arg_ok, depth)
+            TestMatrixRow0.funnel_arg_ok, depth, event)
 
     # HLint ratchet invocation shape: the hlint binary (matched by
     # basename -- the live step runs `/tmp/hlint-<ver>/hlint`) scanning
@@ -6872,32 +7132,37 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             and TestMatrixRow0.STORAGE_SUITE in args[1:]
 
     @staticmethod
-    def run_text_invokes_hlint(run_text, depth=0):
+    def run_text_invokes_hlint(run_text, depth=0, event=None):
         """True when shell run text EXECUTES the HLint ratchet: the
         hlint binary over tree targets (same execution pipeline and
         invocation rigor as the funnel check)."""
         return TestMatrixRow0.run_text_invokes(
             run_text, TestMatrixRow0.HLINT_SCRIPT,
-            TestMatrixRow0.hlint_arg_ok, depth)
+            TestMatrixRow0.hlint_arg_ok, depth, event)
 
     @staticmethod
-    def run_text_invokes_storage(run_text, depth=0):
+    def run_text_invokes_storage(run_text, depth=0, event=None):
         """True when shell run text EXECUTES the non-root storage
         suite: an `su` to the frozen user whose `-c` string runs
         `cabal test` over the storage suite (same reachability and
         pipeline rigor as the funnel check)."""
         return TestMatrixRow0.run_text_matches(
-            run_text, TestMatrixRow0.command_invokes_storage, depth)
+            run_text,
+            lambda command, at: TestMatrixRow0.command_invokes_storage(
+                command, at, event),
+            depth, event)
 
     @staticmethod
-    def command_invokes_storage(command, depth=0):
+    def command_invokes_storage(command, depth=0, event=None):
         """True when one shell command is the non-root storage
-        invocation: `su` (leading env assignments, `exec`, and
-        executing `command` prefixes skipped, redirections cut) to
+        invocation: `su` (leading env assignments peeled, then the
+        shared `command`/`exec` prefix routine, redirections cut) to
         the frozen `runner` user with a `-c`/`--command` string that
         runs `cabal test` over the storage suite. `su` options follow
         the live shape (user may precede options); unknown options
-        fail closed."""
+        fail closed. Launch-option/payload exactness lives in the
+        suite-split launch pin only (this matcher keeps its agreed
+        user+suite semantics)."""
         _T = TestMatrixRow0
         if depth > _T.FUNNEL_MAX_C_NESTING:
             return False
@@ -6908,31 +7173,42 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False
         while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
             argv.pop(0)
-        while argv and argv[0] == "exec":
-            argv.pop(0)
-        argv = _T.strip_command_prefix(argv)
+        argv, _ = _T.peel_command_exec(argv)
         if argv is None or not argv \
                 or os.path.basename(argv[0]) != "su":
             return False
         parsed = _T.parse_su_command(argv[1:])
         if parsed is None:
             return False
-        user, _, script = parsed
+        user, _, script, _ = parsed
         if user != _T.STORAGE_SU_USER:
             return False
         return _T.run_text_invokes(
-            script, "cabal", _T.storage_cabal_arg_ok, depth + 1)
+            script, "cabal", _T.storage_cabal_arg_ok, depth + 1,
+            event)
 
     @staticmethod
     def parse_su_command(args):
-        """`(user, shell, command)` of an `su` argument list (None when
-        no `-c`/`--command` string is present or an option is
-        unrecognized -- fail closed). The user is the first operand;
-        options (which the live shape places AFTER the user) never
-        count as the user. The shell is the `-s`/`--shell` value when
-        present, else None (no shell flag -- the target user's
-        default shell runs the string)."""
+        """`(user, shell, command, options)` of an `su` argument list
+        (None when no `-c`/`--command` string is present or an
+        option is unrecognized -- fail closed). The user is the first
+        operand; options (which the live shape places AFTER the
+        user) never count as the user. The shell is the
+        `-s`/`--shell` value when present, else None (no shell flag
+        -- the target user's default shell runs the string).
+        `options` is the normalized EFFECTIVE extra launch words in
+        argv order -- `login` (`-`/`-l`/`--login`: clears the
+        environment except TERM, so the inherited GITHUB_WORKSPACE
+        the frozen HOME setup expands is gone -- man su, grounded),
+        `preserve-environment` (`-m`/`-p`/`--preserve-environment`:
+        HOME is not set), `whitelist-environment=<value>`, and
+        `arg:<word>` for surplus operands (passed to the shell past
+        the user) -- so the launch pin compares the FULL option set
+        against the frozen form (which carries none of these).
+        Attached `-sVALUE`/`-cSTRING` shapes stay unrecognized
+        (fail closed -- the frozen form spells them separate)."""
         user, shell, script = None, None, None
+        options = []
         i, n = 0, len(args)
         while i < n:
             arg = args[i]
@@ -6940,6 +7216,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 for operand in args[i + 1:]:
                     if user is None:
                         user = operand
+                    else:
+                        options.append("arg:" + operand)
                 break
             if arg == "-c" or arg == "--command":
                 if i + 1 >= n:
@@ -6957,24 +7235,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             elif arg.startswith("--shell="):
                 shell = arg[len("--shell="):]
                 i += 1
-            elif arg in ("-", "-l", "--login", "-m", "-p",
-                         "--preserve-environment"):
+            elif arg in ("-", "-l", "--login"):
+                options.append("login")
+                i += 1
+            elif arg in ("-m", "-p", "--preserve-environment"):
+                options.append("preserve-environment")
                 i += 1
             elif arg == "-w" or arg == "--whitelist-environment":
                 if i + 1 >= n:
                     return None
+                options.append(
+                    "whitelist-environment=" + args[i + 1])
                 i += 2
             elif arg.startswith("--whitelist-environment="):
+                options.append(
+                    "whitelist-environment="
+                    + arg[len("--whitelist-environment="):])
                 i += 1
             elif arg.startswith("-") and len(arg) > 1:
                 return None  # unknown option: fail closed
             else:
                 if user is None:
                     user = arg
+                else:
+                    options.append("arg:" + arg)
                 i += 1
         if script is None:
             return None
-        return user, shell, script
+        return user, shell, script, tuple(options)
 
     @staticmethod
     def cabal_targets_from_args(args):
@@ -7001,19 +7289,80 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return (targets, flags)
 
     @staticmethod
-    def cabal_test_targets_in_run(run_text, depth=0):
+    def cabal_test_targets_in_argv(argv):
+        """`[(targets, flags)]` of every `cabal test` in ONE argv
+        vector (exact-token: the `cabal` element starts the parse,
+        so `alligator` never equals `all`): each `cabal` element
+        whose following words parse as a `test` invocation
+        contributes. Shared by the direct-run docker-argv witness
+        and the local whole-suite matrix check."""
+        found = []
+        for pos, token in enumerate(argv):
+            if token == "cabal":
+                parsed = TestMatrixRow0.cabal_targets_from_args(
+                    argv[pos + 1:])
+                if parsed is not None:
+                    found.append(parsed)
+        return found
+
+    @staticmethod
+    def docker_argvs(log_text):
+        """`[argv, ...]` vectors recorded by the direct-run docker
+        stub (`T0ARGV <arg>` lines to each `T0ARGV-END`; every other
+        line -- the joined `"$*"` lines -- ignored)."""
+        vectors, current = [], []
+        for line in log_text.splitlines():
+            if line == "T0ARGV-END":
+                vectors.append(current)
+                current = []
+            elif line.startswith("T0ARGV "):
+                current.append(line[len("T0ARGV "):])
+        return vectors
+
+    @staticmethod
+    def local_cabal_test_targets_in_text(shell_text):
+        """`[(targets, flags)]` of every `cabal test` in EXECUTED
+        shell commands of a whole script text, in order -- the
+        `cabal` token may sit at any argv position (the local
+        whole-suite invocation runs inside a `timeout ... docker
+        run ...` vector), matched token-equal through the shared
+        argv helper (`alligator` never equals `all`). Comments,
+        heredoc bodies, and unreachable commands contribute
+        nothing (same pipeline rigor as the CI-side checks), so a
+        `cabal test all` that survives only in comments or `echo`
+        text is not the invocation."""
+        code = re.sub(r"\\\n", "", shell_text)
+        code = TestMatrixRow0.strip_heredoc_bodies(code)
+        found = []
+        for command in TestMatrixRow0.reachable_shell_commands(
+                TestMatrixRow0.strip_shell_comments(code)):
+            try:
+                argv = shlex.split(
+                    TestMatrixRow0.strip_redirections(command),
+                    posix=True)
+            except ValueError:
+                continue
+            found.extend(
+                TestMatrixRow0.cabal_test_targets_in_argv(argv))
+        return found
+
+    @staticmethod
+    def cabal_test_targets_in_run(run_text, depth=0, event=None):
         """`(targets, flags)` of every EXECUTED `cabal test`
         invocation in shell run text, in order -- direct `cabal`
-        commands (executing `command` prefixes honored, so a
-        `command`-wrapped suite counts as the extra invocation it
-        is), `bash|sh|dash -c` command strings (recursed, with
-        the noexec/stdin latches honored), and `su -c`/`--command`
-        strings (any user -- execution is the question here, not
-        privilege). Same invocation-structure rigor as the funnel
-        check (heredoc bodies skipped, comments cut, reachability
-        preserved, redirection operands cut, `echo` mentions and
-        quoted non-execution shapes never matching), so comments,
-        mentions, and strings contribute no invocation."""
+        commands (the shared `command`/`exec` prefix routine, so a
+        `command`-wrapped or subshell-wrapped suite counts as the
+        extra invocation it is), `bash|sh|dash -c` command strings
+        (recursed, with the noexec/stdin latches honored), and `su
+        -c`/`--command` strings (any user -- execution is the
+        question here, not privilege). Same
+        invocation-structure rigor as the funnel check (heredoc
+        bodies skipped, comments cut, reachability preserved,
+        redirection operands cut, `echo` mentions and quoted
+        non-execution shapes never matching), so comments,
+        mentions, and strings contribute no invocation. `event`
+        threads the route event value to reachability (a PR-only
+        event gate kills the tail on the main route)."""
         found = []
 
         def record(args):
@@ -7024,21 +7373,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
         def collect(command, at):
             TestMatrixRow0.command_invokes(
-                command, "cabal", record, at)
+                command, "cabal", record, at, event)
             TestMatrixRow0.command_collect_cabal_targets(
-                command, record, at)
+                command, record, at, event)
             return False
 
-        TestMatrixRow0.run_text_matches(run_text, collect, depth)
+        TestMatrixRow0.run_text_matches(run_text, collect, depth,
+                                        event)
         return found
 
     @staticmethod
-    def command_collect_cabal_targets(command, record, depth=0):
+    def command_collect_cabal_targets(command, record, depth=0,
+                                      event=None):
         """Collect the `cabal test` invocations executed by one `su`
         command's `-c`/`--command` string (any target user --
-        execution, not privilege, decides collection here; leading
-        executing `command` prefixes skipped). Always False
-        (collection runs through `record`)."""
+        execution, not privilege, decides collection here; the
+        shared prefix routine peels leading `command`/`exec`
+        prefixes). Always False (collection runs through `record`)."""
         _T = TestMatrixRow0
         if depth > _T.FUNNEL_MAX_C_NESTING:
             return False
@@ -7049,70 +7400,65 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False
         while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
             argv.pop(0)
-        while argv and argv[0] == "exec":
-            argv.pop(0)
-        argv = _T.strip_command_prefix(argv)
+        argv, _ = _T.peel_command_exec(argv)
         if argv is None or not argv \
                 or os.path.basename(argv[0]) != "su":
             return False
         parsed = _T.parse_su_command(argv[1:])
         if parsed is None:
             return False
-        _, _, script = parsed
-        return _T.run_text_invokes(script, "cabal", record, depth + 1)
+        _, _, script, _ = parsed
+        return _T.run_text_invokes(script, "cabal", record, depth + 1,
+                                   event)
 
     # The frozen non-root launch shape (brief Step 4): BOTH storage
-    # invocations run as `runner` under `/bin/bash` with the exact
-    # HOME setup as the first setup command of the `-c` string.
+    # invocations run as `runner` under `/bin/bash` with NO extra
+    # launch words and the COMPLETE `-c` payload below (the exact
+    # command text incl. the export-then-`&&` structure -- a
+    # piped/subshelled/conditionalized/buried HOME setup is not the
+    # frozen payload, since only the exact sequence sets HOME in
+    # the shell that runs Cabal).
     STORAGE_SU_SHELL = "/bin/bash"
-    STORAGE_HOME_EXPORT = 'export HOME="$GITHUB_WORKSPACE"'
+    STORAGE_C_PAYLOADS = (
+        'export HOME="$GITHUB_WORKSPACE" && cabal test '
+        "haskoki-storage-tests --test-show-details=direct",
+        'export HOME="$GITHUB_WORKSPACE" && cabal test '
+        "haskoki-storage-tests --flags=+usdt --test-show-details=direct",
+    )
 
     @staticmethod
-    def su_script_has_frozen_home_export(script):
-        """True when the `-c` string opens with the EXACT frozen HOME
-        setup (`export HOME="$GITHUB_WORKSPACE"`, leading whitespace
-        allowed) followed by a command boundary -- the setup that
-        must run before the suite. A longer assignment reusing the
-        text as a prefix (`HOME="..."#suffix`, `HOME="..."FOO`) is
-        not the frozen value (no boundary after the text), and a
-        setup buried after other commands is not the opening setup
-        (the pin is positional)."""
-        text = script.lstrip(" \t\n")
-        prefix = TestMatrixRow0.STORAGE_HOME_EXPORT
-        if not text.startswith(prefix):
-            return False
-        rest = text[len(prefix):]
-        return rest == "" or rest[0] in " \t\n;&|()><"
-
-    @staticmethod
-    def su_cabal_targets_in_run(run_text, depth=0):
-        """`(user, shell, home_ok, targets, flags)` of every `cabal
-        test` invocation executed inside an `su` `-c`/`--command`
-        string in shell run text, in order -- the non-root LAUNCH
-        shape, not just the suite: the launch user, the `-s` shell
-        (None when no shell flag is present), whether the string
-        opens with the frozen HOME setup, and the collected targets
-        and flags. Direct `cabal` commands contribute nothing here
-        (this collector pins the `su` launch; the plain collector
-        covers direct invocations). Same pipeline rigor as every
-        other check (heredoc bodies skipped, comments cut,
-        reachability preserved, `command` prefixes honored)."""
+    def su_cabal_targets_in_run(run_text, depth=0, event=None):
+        """`(user, shell, options, script, targets, flags)` of every
+        `cabal test` invocation executed inside an `su`
+        `-c`/`--command` string in shell run text, in order -- the
+        non-root LAUNCH shape, not just the suite: the launch user,
+        the `-s` shell (None when no shell flag is present), the
+        normalized effective extra launch words (frozen: none), the
+        COMPLETE `-c` payload (stripped of surrounding whitespace;
+        the gate compares it against the frozen command text), and
+        the collected targets and flags. Direct `cabal` commands
+        contribute nothing here (this collector pins the `su`
+        launch; the plain collector covers direct invocations).
+        Same pipeline rigor as every other check (heredoc bodies
+        skipped, comments cut, reachability preserved, the shared
+        prefix routine)."""
         found = []
 
         def collect(command, at):
             TestMatrixRow0.command_collect_su_cabal(
-                command, found, at)
+                command, found, at, event)
             return False  # keep scanning: collect every launch
 
-        TestMatrixRow0.run_text_matches(run_text, collect, depth)
+        TestMatrixRow0.run_text_matches(run_text, collect, depth,
+                                        event)
         return found
 
     @staticmethod
-    def command_collect_su_cabal(command, found, depth=0):
+    def command_collect_su_cabal(command, found, depth=0, event=None):
         """Collect the `cabal test` invocations executed by one `su`
         command's `-c`/`--command` string together with their launch
-        shape (user, shell, frozen-HOME opening). Always False
-        (collection appends to `found`)."""
+        shape (user, shell, effective options, complete payload).
+        Always False (collection appends to `found`)."""
         _T = TestMatrixRow0
         if depth > _T.FUNNEL_MAX_C_NESTING:
             return False
@@ -7123,34 +7469,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False
         while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
             argv.pop(0)
-        while argv and argv[0] == "exec":
-            argv.pop(0)
-        argv = _T.strip_command_prefix(argv)
+        argv, _ = _T.peel_command_exec(argv)
         if argv is None or not argv \
                 or os.path.basename(argv[0]) != "su":
             return False
         parsed = _T.parse_su_command(argv[1:])
         if parsed is None:
             return False
-        user, shell, script = parsed
-        home_ok = _T.su_script_has_frozen_home_export(script)
+        user, shell, script, options = parsed
+        script = script.strip()
 
         def record(args):
             targets = _T.cabal_targets_from_args(args)
             if targets is not None:
                 found.append(
-                    (user, shell, home_ok) + targets)
+                    (user, shell, options, script) + targets)
             return False  # keep scanning: collect every invocation
 
         return _T.run_text_invokes(
-            script, "cabal", record, depth + 1)
+            script, "cabal", record, depth + 1, event)
 
     def cabal_test_invocations_in_job(self, workflow_text, job, route):
         """`(targets, flags)` of every EXECUTED `cabal test`
         invocation in `job`'s ENABLED steps on `route`, in step and
         command order (a disabled job yields nothing). Enabledness
         carries the same step-context evaluation as the funnel
-        gate (prerequisite resolution included)."""
+        gate (prerequisite resolution included); shell reachability
+        evaluates against the route's event value (a PR-only event
+        gate removes the tail on the main route)."""
+        event = self.ROUTE_EVENTS[route]
         if not self.step_condition_enabled(
                 self.job_condition(workflow_text, job), route):
             return []
@@ -7164,16 +7511,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if self.step_condition_enabled(
                     condition, route, steps, pos):
                 invocations.extend(
-                    self.cabal_test_targets_in_run(run))
+                    self.cabal_test_targets_in_run(run, event=event))
         return invocations
 
     def su_storage_invocations_in_job(self, workflow_text, job, route):
-        """`(user, shell, home_ok, targets, flags)` of every `cabal
-        test` invocation executed inside an `su` `-c`/`--command`
-        string in `job`'s ENABLED steps on `route`, in step and
-        command order (a disabled job yields nothing) -- the
-        non-root LAUNCH shape behind the storage tuples. Same
-        step-context enabledness as the plain collector."""
+        """`(user, shell, options, script, targets, flags)` of every
+        `cabal test` invocation executed inside an `su`
+        `-c`/`--command` string in `job`'s ENABLED steps on
+        `route`, in step and command order (a disabled job yields
+        nothing) -- the non-root LAUNCH shape behind the storage
+        tuples. Same step-context enabledness as the plain
+        collector, and the same per-route shell reachability."""
+        event = self.ROUTE_EVENTS[route]
         if not self.step_condition_enabled(
                 self.job_condition(workflow_text, job), route):
             return []
@@ -7187,14 +7536,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if self.step_condition_enabled(
                     condition, route, steps, pos):
                 invocations.extend(
-                    self.su_cabal_targets_in_run(run))
+                    self.su_cabal_targets_in_run(run, event=event))
         return invocations
 
     def funnel_step_in_haskell_job(self, workflow_text, route):
         """True when an ENABLED haskell-job step ACTUALLY INVOKES the
-        funnel execution point on `route` (`"pr"` for ci.yml's
-        full-matrix routes, `"push"` for push-fast.yml's branch-push
-        route): the job itself and some jobs.haskell.steps[*] step
+        funnel execution point on `route` (`"pr"`/`"main"` for
+        ci.yml's full-matrix routes, `"push"` for push-fast.yml's
+        branch-push route): the job itself and some
+        jobs.haskell.steps[*] step
         are enabled on the route (no condition, or a condition the
         per-route evaluator accepts -- statically-false steps never
         run, the planned skip term holds per the skip rule's
@@ -7219,6 +7569,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `exit`), a stdin-mode (`-s` cluster) operand, a step the route
         disables, any other non-invocation shape, nor any step outside
         the haskell job."""
+        event = self.ROUTE_EVENTS[route]
         if not self.step_condition_enabled(
                 self.haskell_job_condition(workflow_text), route):
             return False
@@ -7230,7 +7581,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             if self.step_condition_enabled(
                     condition, route, steps, pos) \
-                    and self.run_text_invokes_funnel(run):
+                    and self.run_text_invokes_funnel(
+                        run, event=event):
                 return True
         return False
 
@@ -7238,6 +7590,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """True when an ENABLED haskell-job step on `route` EXECUTES
         the HLint ratchet (the hlint binary over tree targets -- a
         mention, comment, probe, or disabled step never counts)."""
+        event = self.ROUTE_EVENTS[route]
         if not self.step_condition_enabled(
                 self.haskell_job_condition(workflow_text), route):
             return False
@@ -7249,7 +7602,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             if self.step_condition_enabled(
                     condition, route, steps, pos) \
-                    and self.run_text_invokes_hlint(run):
+                    and self.run_text_invokes_hlint(
+                        run, event=event):
                 return True
         return False
 
@@ -7258,6 +7612,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the non-root storage suite (`su` to the frozen user running
         `cabal test` over the storage suite -- a mention, comment,
         root-shaped, or disabled step never counts)."""
+        event = self.ROUTE_EVENTS[route]
         if not self.step_condition_enabled(
                 self.haskell_job_condition(workflow_text), route):
             return False
@@ -7269,9 +7624,215 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             if self.step_condition_enabled(
                     condition, route, steps, pos) \
-                    and self.run_text_invokes_storage(run):
+                    and self.run_text_invokes_storage(
+                        run, event=event):
                 return True
         return False
+
+    # Push-excluded executions (brief Step 4: CI-only exclusions
+    # asserted ABSENT from push): the USDT bench + live drivers must
+    # never execute on push, and the unpacked-sdist rebuild (marked
+    # by its verify dir) likewise -- push carries only the plain
+    # `cabal sdist`.
+    USDT_BENCH_SCRIPT = "test-usdt-bench.sh"
+    USDT_LIVE_SCRIPT = "test-usdt-live.sh"
+    SDIST_VERIFY_TOKEN = "sdist-verify"
+
+    @staticmethod
+    def workflow_job_names(workflow_text):
+        """Job names under the top-level `jobs:` key, in order (the
+        real workflow shape: `jobs:` at column 0, job names at
+        column 2 -- two-space keys elsewhere, like the `on:`/`env:`
+        sections, are not jobs, so the scan starts at `jobs:` and
+        stops at the next top-level key)."""
+        names = []
+        lines = workflow_text.splitlines()
+        start = None
+        for pos, line in enumerate(lines):
+            if re.match(r"jobs:\s*(#.*)?$", line):
+                start = pos
+                break
+        if start is None:
+            return []
+        for line in lines[start + 1:]:
+            if line.strip() == "" or re.match(r"\s*#", line):
+                continue
+            if re.match(r"^\S", line):
+                break
+            keyed = re.match(r"  ([A-Za-z0-9_-]+):\s*(#.*)?$", line)
+            if keyed is not None:
+                names.append(keyed.group(1))
+        return names
+
+    @staticmethod
+    def run_text_invokes_usdt_bench(run_text, depth=0, event=None):
+        """True when shell run text EXECUTES the USDT bench driver
+        (any arguments -- any execution counts)."""
+        return TestMatrixRow0.run_text_invokes(
+            run_text, TestMatrixRow0.USDT_BENCH_SCRIPT,
+            lambda args: True, depth, event)
+
+    @staticmethod
+    def run_text_invokes_usdt_live(run_text, depth=0, event=None):
+        """True when shell run text EXECUTES the USDT live driver
+        (any arguments -- any execution counts)."""
+        return TestMatrixRow0.run_text_invokes(
+            run_text, TestMatrixRow0.USDT_LIVE_SCRIPT,
+            lambda args: True, depth, event)
+
+    @staticmethod
+    def command_has_sdist_verify(command, depth=0):
+        """True when one shell command is a REAL unpack-flow command:
+        a non-mention executable (after env-strip + the shared
+        prefix peel -- `echo`/`printf` never count, nor does a bare
+        assignment) carrying the `sdist-verify` marker in its argv
+        (the live tar/mkdir/chown/docker lines all do)."""
+        _T = TestMatrixRow0
+        try:
+            argv = shlex.split(
+                _T.strip_redirections(command), posix=True)
+        except ValueError:
+            return False
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        argv, _ = _T.peel_command_exec(argv)
+        if argv is None or not argv:
+            return False
+        if os.path.basename(argv[0]) in ("echo", "printf"):
+            return False
+        return any(_T.SDIST_VERIFY_TOKEN in word for word in argv[1:])
+
+    @staticmethod
+    def run_text_has_sdist_verify(run_text, depth=0, event=None):
+        """True when shell run text EXECUTES an unpack-flow command
+        (same pipeline rigor as every other check -- comments,
+        heredoc bodies, mentions, and unreachable commands never
+        count)."""
+        return TestMatrixRow0.run_text_matches(
+            run_text, TestMatrixRow0.command_has_sdist_verify,
+            depth, event)
+
+    @staticmethod
+    def run_text_invokes_plain_sdist(run_text, depth=0, event=None):
+        """True when shell run text EXECUTES a plain `cabal sdist`
+        (the verb right after `cabal`, any trailing flags -- through
+        the shared pipeline, so direct and `-c`-wrapped forms
+        count while mentions never do)."""
+        return TestMatrixRow0.run_text_invokes(
+            run_text, "cabal", lambda args: args[:1] == ["sdist"],
+            depth, event)
+
+    def workflow_step_matches_on_route(self, workflow_text, route,
+                                       check):
+        """True when some ENABLED step of ANY job in the workflow
+        text satisfies `check(run_text)` on `route` (each job under
+        its own job-level condition and per-job step context --
+        exclusions hold file-wide, so no single job scope would
+        do)."""
+        for job in self.workflow_job_names(workflow_text):
+            if not self.step_condition_enabled(
+                    self.job_condition(workflow_text, job), route):
+                continue
+            triples = self.job_steps(workflow_text, job)
+            steps = [(step_id, condition)
+                     for _, condition, step_id in triples]
+            for pos, (run, condition, _) in enumerate(triples):
+                if run is None:
+                    continue
+                if self.step_condition_enabled(
+                        condition, route, steps, pos) \
+                        and check(run):
+                    return True
+        return False
+
+    def usdt_bench_executed_in_workflow(self, workflow_text, route):
+        """True when an ENABLED step anywhere in the workflow text
+        EXECUTES the USDT bench driver on `route`."""
+        event = self.ROUTE_EVENTS[route]
+        return self.workflow_step_matches_on_route(
+            workflow_text, route,
+            lambda run: self.run_text_invokes_usdt_bench(
+                run, event=event))
+
+    def usdt_live_executed_in_workflow(self, workflow_text, route):
+        """True when an ENABLED step anywhere in the workflow text
+        EXECUTES the USDT live driver on `route`."""
+        event = self.ROUTE_EVENTS[route]
+        return self.workflow_step_matches_on_route(
+            workflow_text, route,
+            lambda run: self.run_text_invokes_usdt_live(
+                run, event=event))
+
+    def unpacked_sdist_executed_in_workflow(self, workflow_text,
+                                            route):
+        """True when an ENABLED step anywhere in the workflow text
+        EXECUTES the unpacked-sdist rebuild on `route`."""
+        event = self.ROUTE_EVENTS[route]
+        return self.workflow_step_matches_on_route(
+            workflow_text, route,
+            lambda run: self.run_text_has_sdist_verify(
+                run, event=event))
+
+    def plain_sdist_executed_in_workflow(self, workflow_text, route):
+        """True when an ENABLED step anywhere in the workflow text
+        EXECUTES a plain `cabal sdist` on `route`."""
+        event = self.ROUTE_EVENTS[route]
+        return self.workflow_step_matches_on_route(
+            workflow_text, route,
+            lambda run: self.run_text_invokes_plain_sdist(
+                run, event=event))
+
+    def check_push_exclusions_and_sdist_split(self, ci_yml_text,
+                                              push_fast_text,
+                                              sdist_push_cell):
+        """Durable push-exclusion + sdist-split gate over the TWO CI
+        workflow texts (push-fast text None when the file does not
+        exist yet) + the sdist ci_push cell. The unpacked-sdist
+        rebuild+test EXECUTES in ci.yml on BOTH full-CI routes (PR
+        and main -- asserted live today, like the HLint/storage
+        legs: the bundle job keeps it when stage 7 fills its cell).
+        The push side is pending-aware: CI-only executions (the
+        USDT bench + live drivers and the unpacked rebuild) are
+        ABSENT from push-fast whenever the file exists (their
+        matrix cells stay permanently n/a, so no fill can excuse
+        them), and the plain `cabal sdist` matches its filled
+        ci_push cell exactly (absent file requires the cell
+        pending; a filled cell requires the step present, and a
+        present step requires the cell filled)."""
+        for route in ("pr", "main"):
+            self.assertTrue(
+                self.unpacked_sdist_executed_in_workflow(
+                    ci_yml_text, route),
+                "unpacked-sdist rebuild+test missing from ci.yml"
+                " [%s]" % route)
+        cmd = sdist_push_cell["cmd"]
+        filled = cmd is not None and not cmd.startswith("n/a")
+        if push_fast_text is None:
+            self.assertFalse(
+                filled, "push-fast.yml is absent while the sdist"
+                " ci_push cell is filled")
+            return
+        self.assertFalse(
+            self.usdt_bench_executed_in_workflow(
+                push_fast_text, "push"),
+            "test-usdt-bench.sh executes on push (CI-only"
+            " exclusion)")
+        self.assertFalse(
+            self.usdt_live_executed_in_workflow(
+                push_fast_text, "push"),
+            "test-usdt-live.sh executes on push (CI-only"
+            " exclusion)")
+        self.assertFalse(
+            self.unpacked_sdist_executed_in_workflow(
+                push_fast_text, "push"),
+            "unpacked-sdist rebuild executes on push (push"
+            " carries only the plain sdist)")
+        self.assertEqual(
+            self.plain_sdist_executed_in_workflow(
+                push_fast_text, "push"),
+            filled,
+            "plain sdist push presence must match its filled"
+            " ci_push cell")
 
     def check_funnel_wiring_matches_matrix(self, ci_yml_text,
                                            push_fast_text, ci_push_cell):
@@ -8328,6 +8889,58 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 "  c-drivers:\n"
                 "    steps:\n" + other)
 
+    @staticmethod
+    def push_sdist_texts(bench=False, live=False, unpacked=False,
+                         sdist=False, sdist_cond=None,
+                         other_bench=False, bench_cond=None):
+        """Minimal push-fast-shaped workflow text (the real two-space
+        job shape) carrying the USDT bench step and/or the USDT live
+        step and/or an unpacked-sdist rebuild step and/or a plain
+        `cabal sdist` step (each under its own optional `if:`
+        condition): the bench line mirrors the live haskell-usdt
+        bench invocation; the live line executes the live driver;
+        the unpacked lines mirror the live verify-dir flow (mkdir +
+        tar extract); the sdist line is the plain `cabal sdist`.
+        `other_bench` puts the bench step in the `c-drivers` job
+        instead (exclusions hold file-wide, so that placement fails
+        too)."""
+        steps = "      - run: cabal test all\n"
+        if bench:
+            steps += "      - name: USDT dormant-probe bench\n"
+            if bench_cond is not None:
+                steps += "        if: %s\n" % bench_cond
+            steps += ("        run: |\n"
+                      "          sh scripts/test-usdt-bench.sh"
+                      " 2>&1 | tee usdt-bench.log\n")
+        if live:
+            steps += ("      - name: USDT live capture\n"
+                      "        run: |\n"
+                      "          bash scripts/test-usdt-live.sh\n")
+        if unpacked:
+            steps += ("      - name: Build sdist and verify\n"
+                      "        run: |\n"
+                      "          cabal sdist\n"
+                      "          rm -rf /tmp/sdist-verify"
+                      " && mkdir -p /tmp/sdist-verify\n"
+                      '          tar xzf "dist-newstyle/sdist/foo.tar.gz"'
+                      " -C /tmp/sdist-verify\n")
+        if sdist:
+            steps += "      - name: Build sdist\n"
+            if sdist_cond is not None:
+                steps += "        if: %s\n" % sdist_cond
+            steps += ("        run: |\n"
+                      "          cabal sdist\n")
+        other = "      - run: cabal test all\n"
+        if other_bench:
+            other += ("      - name: USDT dormant-probe bench\n"
+                      "        run: |\n"
+                      "          sh scripts/test-usdt-bench.sh\n")
+        return ("jobs:\n"
+                "  haskell:\n"
+                "    steps:\n" + steps +
+                "  c-drivers:\n"
+                "    steps:\n" + other)
+
     def test_funnel_gate_accepts_stage6_fill(self):
         # Durability proof (fixture): the SAME wiring predicate runs on
         # the stage-0 shape (no step in either CI file -- push-fast
@@ -8719,7 +9332,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertNotIsInstance(dup_triples[0][2], str)
         dup_steps = [(step_id, cond)
                      for _, cond, step_id in dup_triples]
-        for route in ("pr", "push"):
+        for route in ("pr", "main", "push"):
             self.assertFalse(
                 self.step_condition_enabled(
                     "steps.build.outcome == 'success'", route,
@@ -8796,11 +9409,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertTrue(self.run_text_invokes_funnel(
             "bash -e scripts/check-funnel-cwd.sh --in-container"))
         # Unit pins for the per-route condition evaluator: absent and
-        # statically-true conditions enable on both routes;
-        # statically-false disables on both; the planned skip term
-        # enables on both (per-route: the skip rule governs push runs
-        # only, and on push the term holds except on a deliberate
-        # skip -- the planned execution); outcome prerequisites
+        # statically-true conditions enable on all three routes;
+        # statically-false disables on all three; the planned skip
+        # term enables on all three (per-route: the skip rule
+        # governs push runs only -- PR and main run full -- and on
+        # push the term holds except on a deliberate skip -- the
+        # planned execution); outcome prerequisites
         # enable only with an ENABLED earlier same-job step behind
         # the id (parenthesized/reordered families included);
         # missing/ambiguous/later/disabled prerequisites, job-level
@@ -8811,7 +9425,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         skip_term = "needs.route.outputs.skip != 'true'"
         enabled_build = [("build", None)]
         skipped_build_ctx = [("build", "${{ false }}")]
-        for route in ("pr", "push"):
+        for route in ("pr", "main", "push"):
             self.assertTrue(
                 self.step_condition_enabled(None, route), route)
             self.assertTrue(
@@ -8948,23 +9562,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # Unit pins for reachability (raw run texts): statically-dead
         # commands never yield (`false &&`, `true ||`, `if false`,
         # post-`exit`/`exec` in the same scope (including inside a
-        # dynamic `if` branch), past an `if` whose every reachable
-        # branch terminates, past a short-circuited chain tail
-        # (including across a continuation newline), past a NESTED
-        # `if` whose every path exits, past a NESTED no-`else` `if`
-        # whose fall-through success takes the outer exit, past a
-        # chain that exits on every live path, past a merged-status
+        # dynamic `if` branch, and including `command`-wrapped and
+        # `exec --`-chained terminations through the shared prefix
+        # routine), past an `if` whose every reachable branch
+        # terminates, past a short-circuited chain tail (including
+        # across a continuation newline, and including static
+        # outcomes through `command`), past a NESTED `if` whose
+        # every path exits, past a NESTED no-`else` `if` whose
+        # fall-through success takes the outer exit, past a chain
+        # that exits on every live path, past a merged-status
         # short-circuit (including a fall-through-success `||`
         # skip), loop/case/function/`[[` bodies, array words);
         # may-executed commands yield (unknown `&&`/`||`
         # predecessors, dynamic `if` sides, pipelines, negation,
-        # subshells, groups, `$(...)` even inside arrays,
-        # post-subshell/pipeline `exit`, pre-`exit`/`else`/after-`if`
-        # branch shapes, surviving-`else` tails, `||`-rescued
-        # chains, mixed merged-status `if`s, fall-through `if`s
-        # (including an `&&` tail after a success-merging
-        # fall-through), joined continuations whose head runs the
-        # tail).
+        # subshells (including a `command exec --` suite inside),
+        # groups, `$(...)` even inside arrays,
+        # post-subshell/pipeline `exit` (including `command`-wrapped
+        # -- a subshell exit never ends the parent), non-executing
+        # prefix shapes (lookup/display, unknown option),
+        # pre-`exit`/`else`/after-`if` branch shapes,
+        # surviving-`else` tails, `||`-rescued chains, mixed
+        # merged-status `if`s, fall-through `if`s (including an
+        # `&&` tail after a success-merging fall-through), joined
+        # continuations whose head runs the tail).
         inv = "bash scripts/check-funnel-cwd.sh --in-container"
         dead = [
             "false && %s" % inv,
@@ -8976,6 +9596,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "if true; then a; else %s; fi" % inv,
             "if unk; then a; elif false; then %s; else b; fi" % inv,
             "exit; %s" % inv,
+            "command exit 0; %s" % inv,
+            "command -p exit 0; %s" % inv,
+            "command -- exit 0; %s" % inv,
+            "command exec -- exit 0; %s" % inv,
+            "exec -- true; %s" % inv,
+            "command false && %s" % inv,
+            "command true || %s" % inv,
             "true && exit; %s" % inv,
             "if true; then exit; fi; %s" % inv,
             "if true; then exit; else echo; fi; %s" % inv,
@@ -9051,6 +9678,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "if [ -f x ]; then exit; else %s; fi" % inv,
             "if [ -f x ]; then exit; fi; %s" % inv,
             "(exit); %s" % inv,
+            "(command exit 0); %s" % inv,
+            "(command exec -- %s)" % inv,
+            "command -v exit; %s" % inv,
+            "command -x foo; %s" % inv,
+            "exec -x foo; %s" % inv,
+            "command exec -v foo; %s" % inv,
+            "command true && %s" % inv,
+            "command false || %s" % inv,
             "exit | cat; %s" % inv,
             "{ %s; }" % inv,
             "! false && %s" % inv,
@@ -9062,6 +9697,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "((x++)) && %s" % inv,
             "exec %s" % inv,
             "FOO=1 exec %s" % inv,
+            "exec -- %s" % inv,
             "echo hi & %s" % inv,
         ]
         for text in live:
@@ -9091,9 +9727,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "bash -sc 'scripts/check-funnel-cwd.sh --in-container'"))
         # Unit pins for the `command` builtin prefix (raw commands):
         # the executing form (`command [-p] [--] cmd [args]`,
-        # repeated, over a direct script or an interpreter) runs its
-        # operand -- probed; the `-v`/`-V` lookup/display forms, a
-        # bare `command`, and an unknown option never execute --
+        # repeated, over a direct script or an interpreter, through
+        # an `exec` chain with `--`/options, inside a subshell) runs
+        # its operand -- probed; the `-v`/`-V` lookup/display forms,
+        # a bare `command`, and an unknown option never execute --
         # probed; a `VAR=value` word after `command` is the command
         # name (probed 127), never an assignment.
         self.assertTrue(self.run_text_invokes_funnel(
@@ -9108,6 +9745,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             " --in-container"))
         self.assertTrue(self.run_text_invokes_funnel(
             "FOO=1 command scripts/check-funnel-cwd.sh --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "command exec -- scripts/check-funnel-cwd.sh"
+            " --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "(command exec -- scripts/check-funnel-cwd.sh"
+            " --in-container)"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "exec -- bash scripts/check-funnel-cwd.sh --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "command exec -c scripts/check-funnel-cwd.sh"
+            " --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "exec -a NAME scripts/check-funnel-cwd.sh --in-container"))
         self.assertFalse(self.run_text_invokes_funnel(
             "command -v check-funnel-cwd.sh"))
         self.assertFalse(self.run_text_invokes_funnel(
@@ -9119,6 +9769,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "command -x scripts/check-funnel-cwd.sh --in-container"))
         self.assertFalse(self.run_text_invokes_funnel(
             "command FOO=1 scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "exec -x scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "command exec -v check-funnel-cwd.sh"))
         # The planned layout keeps the local side intact: the
         # docker-helper line persists, carrying no CI flag.
         planned_local = ("# stage-6 run-gates.sh excerpt\n"
@@ -9481,20 +10135,31 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     def check_ci_suite_split_matches_jobs(self, ci_yml_text):
         """The frozen CI suite split as EXECUTED `cabal test`
-        invocations: the TARGET ARGUMENTS (+ flags) collected from
-        the owning jobs' enabled steps must equal exactly the
+        invocations on BOTH full-CI routes (PR and main -- the spec
+        runs the full matrix on main, same as PR, so a PR-only
+        event gate fails): the TARGET ARGUMENTS (+ flags) collected
+        from the owning jobs' enabled steps must equal exactly the
         frozen 7-target suite (plain in `haskell`, `--flags=+usdt`
         in `haskell-usdt`) plus the separate non-root storage
         invocation and its `+usdt` variant (each exactly the
         storage target with its live flags). Comments, mentions,
         and strings contribute no invocation (same
         invocation-structure rigor as the funnel check), so a
-        commented-out suite or an appended extra target fails.
-        AND the non-root LAUNCH shape behind each storage tuple:
-        the full `su <user> -s <shell> -c '<command>'` form must
-        carry the frozen user (`runner`), the frozen shell
-        (`/bin/bash`), and the `-c` string opening with the exact
-        frozen HOME setup -- a `su root` storage line keeps the
+        commented-out suite or an appended extra target fails; a
+        `command`-wrapped extra (even subshell-wrapped through an
+        `exec --` chain) collects through the shared prefix
+        routine, and a `command`-wrapped termination ends
+        reachability through that same routine. AND the non-root
+        LAUNCH shape behind each storage tuple: the full
+        `su <user> -s <shell> -c '<command>'` form must carry the
+        frozen user (`runner`), the frozen shell (`/bin/bash`), NO
+        extra launch words (no `--login` or other mutating flags --
+        login mode clears the inherited GITHUB_WORKSPACE the HOME
+        setup expands), and the COMPLETE `-c` payload (the exact
+        frozen command text incl. the export-then-`&&` structure --
+        a piped/subshelled/conditionalized/buried HOME setup never
+        equals it, since only the exact sequence sets HOME in the
+        shell that runs Cabal). A `su root` storage line keeps the
         targets leg passing while the launch leg fails. Sibling
         prefixes (`sudo`/`time`/`coproc`/`builtin`, `runuser`) and
         `|`-continuation newlines stay unmodeled: each is a
@@ -9504,32 +10169,48 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the collector)."""
         seven = list(self.CI_SUITE_TARGETS)
         storage = [self.STORAGE_SUITE]
-        self.assertEqual(
-            self.cabal_test_invocations_in_job(
-                ci_yml_text, "haskell", "pr"),
-            [(seven, []),
-             (storage, ["--test-show-details=direct"])],
-            "haskell")
-        self.assertEqual(
-            self.cabal_test_invocations_in_job(
-                ci_yml_text, "haskell-usdt", "pr"),
-            [(seven, ["--flags=+usdt"]),
-             (storage, ["--flags=+usdt", "--test-show-details=direct"])],
-            "haskell-usdt")
         runner = self.STORAGE_SU_USER
         shell = self.STORAGE_SU_SHELL
+        payload, payload_usdt = self.STORAGE_C_PAYLOADS
+        for route in ("pr", "main"):
+            self.assertEqual(
+                self.cabal_test_invocations_in_job(
+                    ci_yml_text, "haskell", route),
+                [(seven, []),
+                 (storage, ["--test-show-details=direct"])],
+                "haskell [%s]" % route)
+            self.assertEqual(
+                self.cabal_test_invocations_in_job(
+                    ci_yml_text, "haskell-usdt", route),
+                [(seven, ["--flags=+usdt"]),
+                 (storage, ["--flags=+usdt",
+                            "--test-show-details=direct"])],
+                "haskell-usdt [%s]" % route)
+            self.assertEqual(
+                self.su_storage_invocations_in_job(
+                    ci_yml_text, "haskell", route),
+                [(runner, shell, (), payload, storage,
+                  ["--test-show-details=direct"])],
+                "haskell storage launch [%s]" % route)
+            self.assertEqual(
+                self.su_storage_invocations_in_job(
+                    ci_yml_text, "haskell-usdt", route),
+                [(runner, shell, (), payload_usdt, storage,
+                  ["--flags=+usdt", "--test-show-details=direct"])],
+                "haskell-usdt storage launch [%s]" % route)
+
+    def check_local_whole_suite(self, run_gates_text):
+        """The local whole-suite invocation executes `cabal test`
+        with `all` as the EXACT target token: the executed `cabal
+        test` target sets of the runner text equal exactly
+        [[`all`]] (token-equal through the shared argv helper, not
+        substring -- `cabal test alligator` parses to
+        [`alligator`], and comment/`echo` mentions contribute
+        nothing since only executed commands scan)."""
         self.assertEqual(
-            self.su_storage_invocations_in_job(
-                ci_yml_text, "haskell", "pr"),
-            [(runner, shell, True, storage,
-              ["--test-show-details=direct"])],
-            "haskell storage launch")
-        self.assertEqual(
-            self.su_storage_invocations_in_job(
-                ci_yml_text, "haskell-usdt", "pr"),
-            [(runner, shell, True, storage,
-              ["--flags=+usdt", "--test-show-details=direct"])],
-            "haskell-usdt storage launch")
+            [targets for targets, _ in
+             self.local_cabal_test_targets_in_text(run_gates_text)],
+            [["all"]])
 
     def test_ci_suite_split_exact(self):
         # The frozen CI suite split: 7 NAMED Cabal targets + the normal
@@ -9557,6 +10238,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 self.NONROOT_STORAGE_INVOCATIONS[1]),
             [(["haskoki-storage-tests"],
               ["--flags=+usdt", "--test-show-details=direct"])])
+        # The frozen `-c` payloads ground in the frozen invocations
+        # (parsed out -- the invocation literal stays the single
+        # source -- with the frozen user/shell and NO extra launch
+        # words).
+        for index, want_payload in enumerate(self.STORAGE_C_PAYLOADS):
+            with self.subTest(payload=index):
+                parsed = self.parse_su_command(shlex.split(
+                    self.NONROOT_STORAGE_INVOCATIONS[index])[1:])
+                self.assertIsNotNone(parsed)
+                user, shell, script, options = parsed
+                self.assertEqual(
+                    (user, shell, script, options),
+                    ("runner", "/bin/bash", want_payload, ()))
+        # The ungated planned shape passes on BOTH full-CI routes
+        # (PR and main -- the live file carries no event gate, so
+        # both collections equal the frozen split; this call IS the
+        # both-routes acceptance).
         self.check_ci_suite_split_matches_jobs(ci_yml)
         # Mutation: BOTH 7-target invocations COMMENTED OUT in an
         # in-memory ci.yml copy -- the target strings are still
@@ -9596,6 +10294,45 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                       extra_command)
         with self.assertRaises(AssertionError):
             self.check_ci_suite_split_matches_jobs(extra_command)
+        # Mutation: a SUBSHELL-wrapped `command exec --` EXTRA storage
+        # invocation ADDED before the normal seven-target command --
+        # bash executes the extra suite inside the subshell and
+        # continues (probed), so the exact-set comparison must catch
+        # it (the subshell body parses like any list and the shared
+        # prefix routine peels the `command exec --` chain).
+        subshell_extra = ci_yml.replace(
+            haskell_seven,
+            "          (command exec -- cabal test"
+            " haskoki-storage-tests)\n" + haskell_seven)
+        self.assertIn("(command exec -- cabal test haskoki-storage-tests)",
+                      subshell_extra)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                subshell_extra, "haskell", "pr"),
+            [(["haskoki-storage-tests"], []),
+             (list(self.CI_SUITE_TARGETS), []),
+             (["haskoki-storage-tests"],
+              ["--test-show-details=direct"])])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(subshell_extra)
+        # Mutation: `command exit 0` BEFORE the normal seven-target
+        # command -- bash ends the step there (probed), SKIPPING the
+        # required suites, so the gate must fail (the shared prefix
+        # routine models the `command`-wrapped termination, leaving
+        # the suites unreachable). The suite TEXT is still present
+        # (a termination-blind check still passes).
+        command_exit = ci_yml.replace(
+            haskell_seven,
+            "          command exit 0\n" + haskell_seven)
+        self.assertIn(seven_line, command_exit)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                command_exit, "haskell", "pr"), [])
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                command_exit, "haskell", "main"), [])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(command_exit)
         # Mutation: `su runner` -> `su root` in the USDT storage leg
         # -- the collected TARGETS still equal the frozen split (a
         # targets-only comparison passes, asserted below), but the
@@ -9615,6 +10352,87 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
               ["--flags=+usdt", "--test-show-details=direct"])])
         with self.assertRaises(AssertionError):
             self.check_ci_suite_split_matches_jobs(root_usdt)
+        # Mutation: `--login` APPENDED to the frozen `su` invocation
+        # in the normal storage leg -- login mode CLEARS
+        # GITHUB_WORKSPACE from the inherited environment before the
+        # shell expands it (man su: clears all but TERM), so HOME
+        # ends up wrong/empty; the collected TARGETS still equal
+        # the frozen split (asserted below -- a launch-blind check
+        # still passes), but the effective option set no longer
+        # equals the frozen form, so the gate fails.
+        normal_storage = self.NONROOT_STORAGE_INVOCATIONS[0]
+        self.assertEqual(ci_yml.count(normal_storage), 1)
+        login_mutant = ci_yml.replace(
+            normal_storage,
+            normal_storage.replace("su runner",
+                                   "su runner --login", 1))
+        self.assertIn("su runner --login", login_mutant)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                login_mutant, "haskell", "pr"),
+            [(list(self.CI_SUITE_TARGETS), []),
+             (["haskoki-storage-tests"],
+              ["--test-show-details=direct"])])
+        self.assertEqual(
+            self.su_storage_invocations_in_job(
+                login_mutant, "haskell", "pr"),
+            [("runner", "/bin/bash", ("login",),
+              self.STORAGE_C_PAYLOADS[0],
+              ["haskoki-storage-tests"],
+              ["--test-show-details=direct"])])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(login_mutant)
+        # Mutation: the HOME export PIPED to `cat` in the normal
+        # storage leg -- the pipe runs the export in a subshell, so
+        # HOME is UNCHANGED in the shell that runs Cabal (probed
+        # under bash, sh, and busybox ash); the suite still
+        # executes (the targets leg passes, asserted below), but
+        # the `-c` payload no longer equals the frozen command
+        # text, so the gate fails.
+        piped_home = normal_storage.replace(
+            'export HOME="$GITHUB_WORKSPACE" && cabal test',
+            'export HOME="$GITHUB_WORKSPACE" | cat && cabal test', 1)
+        piped_mutant = ci_yml.replace(normal_storage, piped_home)
+        self.assertIn('export HOME="$GITHUB_WORKSPACE" | cat',
+                      piped_mutant)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                piped_mutant, "haskell", "pr"),
+            [(list(self.CI_SUITE_TARGETS), []),
+             (["haskoki-storage-tests"],
+              ["--test-show-details=direct"])])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(piped_mutant)
+        # Mutation: a PR-ONLY event gate before the USDT suites --
+        # `if [ "$GITHUB_EVENT_NAME" != pull_request ]; then exit 0;
+        # fi` SKIPS both suites on main (probed: silent under event
+        # push, runs under pull_request) while PR still runs them;
+        # the PR-route collection still equals the frozen split
+        # (asserted below -- a single-route check still passes),
+        # but the main-route collection loses both suites, so the
+        # both-routes gate fails.
+        usdt_seven = ("          " + seven_line + " --flags=+usdt"
+                      " 2>&1 | tee usdt-test.log")
+        self.assertEqual(ci_yml.count(usdt_seven), 1)
+        gate_line = ('if [ "$GITHUB_EVENT_NAME" != pull_request ];'
+                     " then exit 0; fi")
+        gated_usdt = ci_yml.replace(
+            usdt_seven, "          " + gate_line + "\n" + usdt_seven)
+        self.assertIn(gate_line, gated_usdt)
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_usdt, "haskell-usdt", "pr"),
+            [(list(self.CI_SUITE_TARGETS), ["--flags=+usdt"]),
+             (["haskoki-storage-tests"],
+              ["--flags=+usdt", "--test-show-details=direct"])])
+        self.assertEqual(
+            self.cabal_test_invocations_in_job(
+                gated_usdt, "haskell-usdt", "main"), [])
+        self.assertEqual(
+            self.su_storage_invocations_in_job(
+                gated_usdt, "haskell-usdt", "main"), [])
+        with self.assertRaises(AssertionError):
+            self.check_ci_suite_split_matches_jobs(gated_usdt)
         # Unit pins for the collector (raw run texts): a commented
         # line, an `echo` mention, a quoted string, a `cabal build`
         # line, and an unreachable command contribute nothing; a
@@ -9660,9 +10478,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              (["haskoki-storage-tests"], [])])
         # Unit pins for the `command` builtin prefix (raw run texts):
         # the executing form (bare, `-p`, `--`, repeated, after an
-        # env assignment, over an interpreter string) collects the
-        # underlying invocation; the `-v`/`-V` lookup/display forms,
-        # a bare `command`, and an unknown option collect nothing.
+        # env assignment, over an interpreter string, through an
+        # `exec` chain with `--`/options, inside a subshell)
+        # collects the underlying invocation; the `-v`/`-V`
+        # lookup/display forms, a bare `command`, and an unknown
+        # option collect nothing.
         self.assertEqual(
             self.cabal_test_targets_in_run(
                 "command cabal test haskoki-storage-tests"),
@@ -9693,6 +10513,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 " haskoki-storage-tests'"),
             [(["haskoki-storage-tests"], [])])
         self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command exec -- cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "(command exec -- cabal test haskoki-tests)"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "exec -- cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "command exec -c cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "exec -a NAME cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "exec command cabal test haskoki-tests"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
             self.cabal_test_targets_in_run("command -v cabal"), [])
         self.assertEqual(
             self.cabal_test_targets_in_run("command -V cabal"), [])
@@ -9705,69 +10549,188 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertEqual(
             self.cabal_test_targets_in_run(
                 "command FOO=1 cabal test haskoki-tests"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "exec -x cabal test haskoki-tests"), [])
+        self.assertEqual(self.cabal_test_targets_in_run("exec --"), [])
+        self.assertEqual(self.cabal_test_targets_in_run("exec"), [])
+        # Unit pins for per-route event reachability (raw run texts):
+        # a PR-only event gate collects on the PR event and yields
+        # nothing on the push event; route-agnostic collection keeps
+        # may-analysis (collects); `=`/`test`/reversed/`!` forms
+        # decide the same way; a glob `[[` pattern, a second
+        # expansion, and non-event tests stay unknown (collect on
+        # both routes).
+        gate = ('if [ "$GITHUB_EVENT_NAME" != pull_request ];'
+                " then exit 0; fi; cabal test haskoki-tests")
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                gate, event="pull_request"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(gate, event="push"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(gate),
+            [(["haskoki-tests"], [])])
+        gate_eq = ('if [ "$GITHUB_EVENT_NAME" = pull_request ];'
+                   " then cabal test haskoki-tests; fi")
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                gate_eq, event="pull_request"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(gate_eq, event="push"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                'test "$GITHUB_EVENT_NAME" != pull_request'
+                " && exit 0; cabal test haskoki-tests",
+                event="pull_request"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                'test "$GITHUB_EVENT_NAME" != pull_request'
+                " && exit 0; cabal test haskoki-tests",
+                event="push"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                'if [ pull_request != "$GITHUB_EVENT_NAME" ];'
+                " then exit 0; fi; cabal test haskoki-tests",
+                event="push"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                'if [ ! "$GITHUB_EVENT_NAME" = pull_request ];'
+                " then exit 0; fi; cabal test haskoki-tests",
+                event="push"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                'if [[ "$GITHUB_EVENT_NAME" != pull_request ]];'
+                " then exit 0; fi; cabal test haskoki-tests",
+                event="push"), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                'if [[ "$GITHUB_EVENT_NAME" == pull* ]];'
+                " then exit 0; fi; cabal test haskoki-tests",
+                event="push"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                'if [ "$GITHUB_EVENT_NAME" != "$OTHER" ];'
+                " then exit 0; fi; cabal test haskoki-tests",
+                event="push"),
+            [(["haskoki-tests"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_run(
+                "if [ -f x ]; then exit 0; fi; cabal test haskoki-tests",
+                event="push"),
+            [(["haskoki-tests"], [])])
         # Unit pins for the launch collector (raw run texts): the two
-        # frozen invocations pin fully (user, shell, HOME opening,
-        # targets, flags); every launch deviation is recorded, not
-        # dropped (root user, other shell, missing shell flag,
-        # missing/buried/extended HOME setup); direct `cabal`
-        # commands, comments, mentions, and unreachable lines
-        # contribute nothing here.
+        # frozen invocations pin fully (user, shell, NO extra launch
+        # words, complete payload, targets, flags); every launch
+        # deviation is recorded, not dropped (root user, other
+        # shell, missing shell flag, login/preserve/whitelist
+        # options, surplus operands, and any non-frozen `-c`
+        # payload -- missing/buried/extended/piped/subshelled/
+        # conditionalized HOME setups); direct `cabal` commands,
+        # comments, mentions, and unreachable lines contribute
+        # nothing here.
         storage = ["haskoki-storage-tests"]
+        payload, payload_usdt = self.STORAGE_C_PAYLOADS
         self.assertEqual(
             self.su_cabal_targets_in_run(
                 self.NONROOT_STORAGE_INVOCATIONS[0]),
-            [("runner", "/bin/bash", True, storage,
+            [("runner", "/bin/bash", (), payload, storage,
               ["--test-show-details=direct"])])
         self.assertEqual(
             self.su_cabal_targets_in_run(
                 self.NONROOT_STORAGE_INVOCATIONS[1]),
-            [("runner", "/bin/bash", True, storage,
+            [("runner", "/bin/bash", (), payload_usdt, storage,
               ["--flags=+usdt", "--test-show-details=direct"])])
+        short_export = ('export HOME="$GITHUB_WORKSPACE"'
+                        " && cabal test haskoki-storage-tests")
         self.assertEqual(
             self.su_cabal_targets_in_run(
-                "su root -s /bin/bash -c 'export"
-                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
-                " haskoki-storage-tests'"),
-            [("root", "/bin/bash", True, storage, [])])
+                "su root -s /bin/bash -c '%s'" % short_export),
+            [("root", "/bin/bash", (), short_export, storage, [])])
         self.assertEqual(
             self.su_cabal_targets_in_run(
-                "su runner -s /bin/sh -c 'export"
-                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
-                " haskoki-storage-tests'"),
-            [("runner", "/bin/sh", True, storage, [])])
+                "su runner -s /bin/sh -c '%s'" % short_export),
+            [("runner", "/bin/sh", (), short_export, storage, [])])
         self.assertEqual(
             self.su_cabal_targets_in_run(
-                "su runner --shell=/bin/bash -c 'export"
-                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
-                " haskoki-storage-tests'"),
-            [("runner", "/bin/bash", True, storage, [])])
+                "su runner --shell=/bin/bash -c '%s'" % short_export),
+            [("runner", "/bin/bash", (), short_export, storage, [])])
         self.assertEqual(
             self.su_cabal_targets_in_run(
                 "su runner -c 'cabal test haskoki-storage-tests'"),
-            [("runner", None, False, storage, [])])
+            [("runner", None, (),
+              "cabal test haskoki-storage-tests", storage, [])])
         self.assertEqual(
             self.su_cabal_targets_in_run(
                 "su runner -s /bin/bash -c 'cabal test"
                 " haskoki-storage-tests'"),
-            [("runner", "/bin/bash", False, storage, [])])
+            [("runner", "/bin/bash", (),
+              "cabal test haskoki-storage-tests", storage, [])])
+        buried = ('true && export HOME="$GITHUB_WORKSPACE"'
+                  " && cabal test haskoki-storage-tests")
         self.assertEqual(
             self.su_cabal_targets_in_run(
-                "su runner -s /bin/bash -c 'true && export"
-                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
-                " haskoki-storage-tests'"),
-            [("runner", "/bin/bash", False, storage, [])])
+                "su runner -s /bin/bash -c '%s'" % buried),
+            [("runner", "/bin/bash", (), buried, storage, [])])
+        extended = ('export HOME="$GITHUB_WORKSPACE"#suffix'
+                    " && cabal test haskoki-storage-tests")
         self.assertEqual(
             self.su_cabal_targets_in_run(
-                "su runner -s /bin/bash -c 'export"
-                " HOME=\"$GITHUB_WORKSPACE\"#suffix && cabal test"
-                " haskoki-storage-tests'"),
-            [("runner", "/bin/bash", False, storage, [])])
+                "su runner -s /bin/bash -c '%s'" % extended),
+            [("runner", "/bin/bash", (), extended, storage, [])])
+        piped = ('export HOME="$GITHUB_WORKSPACE" | cat'
+                 " && cabal test haskoki-storage-tests")
         self.assertEqual(
             self.su_cabal_targets_in_run(
-                "command su runner -s /bin/bash -c 'export"
-                " HOME=\"$GITHUB_WORKSPACE\" && cabal test"
-                " haskoki-storage-tests --test-show-details=direct'"),
-            [("runner", "/bin/bash", True, storage,
+                "su runner -s /bin/bash -c '%s'" % piped),
+            [("runner", "/bin/bash", (), piped, storage, [])])
+        subshelled = ('(export HOME="$GITHUB_WORKSPACE");'
+                      " cabal test haskoki-storage-tests")
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -s /bin/bash -c '%s'" % subshelled),
+            [("runner", "/bin/bash", (), subshelled, storage, [])])
+        login = ("su runner --login -s /bin/bash -c '%s'"
+                 % short_export)
+        self.assertEqual(
+            self.su_cabal_targets_in_run(login),
+            [("runner", "/bin/bash", ("login",), short_export,
+              storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su -l runner -s /bin/bash -c '%s'" % short_export),
+            [("runner", "/bin/bash", ("login",), short_export,
+              storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -p -s /bin/bash -c '%s'" % short_export),
+            [("runner", "/bin/bash", ("preserve-environment",),
+              short_export, storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner -w FOO -s /bin/bash -c '%s'"
+                % short_export),
+            [("runner", "/bin/bash",
+              ("whitelist-environment=FOO",), short_export,
+              storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner extra -s /bin/bash -c '%s'"
+                % short_export),
+            [("runner", "/bin/bash", ("arg:extra",), short_export,
+              storage, [])])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "su runner --frobnicate -s /bin/bash -c '%s'"
+                % short_export), [])
+        self.assertEqual(
+            self.su_cabal_targets_in_run(
+                "command su runner -s /bin/bash -c '%s'" % payload),
+            [("runner", "/bin/bash", (), payload, storage,
               ["--test-show-details=direct"])])
         self.assertEqual(
             self.su_cabal_targets_in_run("cabal test " + seven), [])
@@ -9782,9 +10745,69 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.su_cabal_targets_in_run(
                 "false && " + self.NONROOT_STORAGE_INVOCATIONS[0]),
             [])
-        # The local whole-suite invocation is the tree's `cabal test all`.
+        # The local whole-suite invocation is the tree's `cabal test
+        # all` -- as the EXACT executed target, not a substring.
         run_gates = (REPO / "scripts" / "run-gates.sh").read_text()
-        self.assertIn("cabal test all", run_gates)
+        self.check_local_whole_suite(run_gates)
+        # Mutation: the executed `cabal test all` replaced by `cabal
+        # test alligator` -- the OLD substring check still passes
+        # (asserted below), but the exact-token comparison parses
+        # [`alligator`] and the gate fails.
+        alligator = run_gates.replace("cabal test all",
+                                      "cabal test alligator")
+        self.assertIn("cabal test all", alligator)
+        self.assertEqual(
+            [targets for targets, _ in
+             self.local_cabal_test_targets_in_text(alligator)],
+            [["alligator"]])
+        with self.assertRaises(AssertionError):
+            self.check_local_whole_suite(alligator)
+        # Unit pins for the shared argv helper (raw vectors): the
+        # `cabal` element starts the parse at any position (a `-c`
+        # string stays ONE element, never split); `alligator` never
+        # equals `all`; non-`test` verbs contribute nothing.
+        self.assertEqual(
+            self.cabal_test_targets_in_argv(
+                ["run", "--rm", "img", "cabal", "test", "all",
+                 "--enable-tests"]),
+            [(["all"], ["--enable-tests"])])
+        self.assertEqual(
+            self.cabal_test_targets_in_argv(
+                ["run", "--rm", "img", "cabal", "test",
+                 "alligator"]),
+            [(["alligator"], [])])
+        self.assertEqual(
+            self.cabal_test_targets_in_argv(
+                ["run", "img", "sh", "-c",
+                 "cabal update && cabal test all"]), [])
+        self.assertEqual(
+            self.cabal_test_targets_in_argv(
+                ["run", "img", "cabal", "build", "all"]), [])
+        # Unit pins for the docker-argv log parser: joined `"$*"`
+        # lines ignored, one vector per `T0ARGV-END`, args with
+        # spaces kept whole.
+        self.assertEqual(
+            self.docker_argvs(
+                "run --rm img cabal test all\n"
+                "T0ARGV run\n"
+                "T0ARGV --rm\n"
+                "T0ARGV img\n"
+                "T0ARGV cabal\n"
+                "T0ARGV test\n"
+                "T0ARGV all\n"
+                "T0ARGV-END\n"
+                "run --rm img sh -c"
+                " BENCH_BIN=$(cabal list-bin x) && test -x y\n"
+                "T0ARGV run\n"
+                "T0ARGV --rm\n"
+                "T0ARGV img\n"
+                "T0ARGV sh\n"
+                "T0ARGV -c\n"
+                "T0ARGV BENCH_BIN=$(cabal list-bin x) && test -x y\n"
+                "T0ARGV-END\n"),
+            [["run", "--rm", "img", "cabal", "test", "all"],
+             ["run", "--rm", "img", "sh", "-c",
+              "BENCH_BIN=$(cabal list-bin x) && test -x y"]])
 
     def test_ci_push_presence_split(self):
         # HLint ratchet + non-root storage are PRESENT as CI-side push
@@ -9951,7 +10974,184 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "command " + storage_inv))
         self.assertTrue(self.run_text_invokes_storage(
             "command -p " + storage_inv))
+        self.assertTrue(self.run_text_invokes_storage(
+            "command exec -- " + storage_inv))
+        self.assertTrue(self.run_text_invokes_storage(
+            "(command exec -- " + storage_inv + ")"))
         self.assertFalse(self.run_text_invokes_storage("command -v su"))
+
+    def test_push_exclusions_and_sdist_split(self):
+        # Push EXCLUSIONS + the plain-vs-unpacked SDIST SPLIT
+        # (brief Step 4): CI-only executions are asserted ABSENT
+        # from push as WORKFLOW executions (not just matrix labels),
+        # and the plain `cabal sdist` (push) vs unpacked-sdist
+        # rebuild+test (full CI) split is asserted per route. The
+        # exclusion list grounds in the brief's PR-row set (every
+        # PR row carries the asserted-ABSENT push label -- pinned
+        # in test_ci_push_presence_split, with the PR_ROW_KEYS
+        # inventory pinned exact in test_fixtures_derive_from_matrix);
+        # the executable subset asserted here is the USDT bench +
+        # live drivers and the unpacked rebuild (the remaining
+        # PR-row executions stage with their owner-7 cells, whose
+        # labels hold them until then).
+        for key in ("haskell-usdt-bench", "unpacked-sdist"):
+            self.assertIn(key, self.PR_ROW_KEYS)
+            cell = self.by_key[key]["cells"]["ci_push"]
+            self.assertEqual(cell["owner"], "none", key)
+            self.assertTrue(
+                cell["cmd"].startswith("n/a (asserted ABSENT from push)"),
+                key)
+        # (Owner 6/7 pinned LIVE -- durable; the stage-0 pending
+        # shapes live in test_task0_matrix_shape_snapshot only
+        # where snapshotted, since stages 6/7 legitimately fill
+        # these cells.)
+        self.assertEqual(
+            self.by_key["sdist"]["cells"]["ci_push"]["owner"], 6)
+        for column in ("ci_pr", "ci_main"):
+            self.assertEqual(
+                self.by_key["unpacked-sdist"]["cells"][column]["owner"],
+                7, column)
+        # The job enumerator grounds on the live file (real jobs
+        # found; the `on:`/`env:` two-space keys are not jobs).
+        ci_text = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        jobs = self.workflow_job_names(ci_text)
+        for job in ("haskell", "haskell-usdt", "bundle", "c-drivers",
+                    "pkcs11-kat", "pkcs11-fuzz"):
+            self.assertIn(job, jobs)
+        for non_job in ("push", "pull_request", "workflow_dispatch",
+                        "PKCS11_CHECK_DATA_DIR"):
+            self.assertNotIn(non_job, jobs)
+        # Live legs: the unpacked rebuild executes in ci.yml on BOTH
+        # full-CI routes, and the gate passes on the live shape
+        # (push-fast absent, sdist cell pending -- the
+        # absent-while-pending acceptance).
+        for route in ("pr", "main"):
+            self.assertTrue(
+                self.unpacked_sdist_executed_in_workflow(
+                    ci_text, route),
+                route)
+        push_fast = REPO / ".github" / "workflows" / "push-fast.yml"
+        push_text = push_fast.read_text() if push_fast.is_file() else None
+        sdist_cell = self.by_key["sdist"]["cells"]["ci_push"]
+        self.check_push_exclusions_and_sdist_split(
+            ci_text, push_text, sdist_cell)
+        # Mutation: the unpacked rebuild REMOVED from an in-memory
+        # ci.yml copy -- the plain `cabal sdist` survives (a
+        # presence check on the wrong shape still passes), but the
+        # unpacked legs on both routes must fail.
+        self.assertGreater(
+            sum(1 for line in ci_text.splitlines()
+                if "sdist-verify" in line),
+            0)
+        no_unpack = "\n".join(
+            line for line in ci_text.splitlines()
+            if "sdist-verify" not in line)
+        self.assertIn("cabal sdist", no_unpack)
+        for route in ("pr", "main"):
+            self.assertFalse(
+                self.unpacked_sdist_executed_in_workflow(
+                    no_unpack, route),
+                route)
+        with self.assertRaises(AssertionError):
+            self.check_push_exclusions_and_sdist_split(
+                no_unpack, push_text, sdist_cell)
+        # Push-fast legs (fixture texts; the live side stays the real
+        # ci.yml, which always carries the unpacked rebuild): a
+        # clean push file with the cell pending passes
+        # (absent-while-pending); the planned stage-6 shape (plain
+        # sdist step, cell filled) passes; a disabled bench step
+        # passes (never executes); every violation fails -- bench
+        # or live in the haskell job, bench in ANOTHER job
+        # (exclusions hold file-wide), the unpacked rebuild alongside
+        # a filled sdist cell (the exclusion leg fires, not the
+        # sdist leg), a filled cell with no sdist step, a present
+        # step with the cell pending, a present step with the file
+        # absent, and the reported populated shape (bench present,
+        # no sdist step, cell filled).
+        pending = {"cmd": None, "owner": 6, "status": "staged-pending"}
+        sdist_filled = {"cmd": "cabal sdist", "owner": 6}
+        clean = self.push_sdist_texts()
+        self.check_push_exclusions_and_sdist_split(
+            ci_text, clean, pending)
+        staged = self.push_sdist_texts(sdist=True)
+        self.check_push_exclusions_and_sdist_split(
+            ci_text, staged, sdist_filled)
+        disabled_bench = self.push_sdist_texts(
+            bench=True, bench_cond="${{ false }}")
+        self.check_push_exclusions_and_sdist_split(
+            ci_text, disabled_bench, pending)
+        failing = {
+            "bench-on-push":
+                (self.push_sdist_texts(bench=True), pending),
+            "live-on-push":
+                (self.push_sdist_texts(live=True), pending),
+            "bench-in-other-job":
+                (self.push_sdist_texts(other_bench=True), pending),
+            "unpacked-on-push":
+                (self.push_sdist_texts(unpacked=True), sdist_filled),
+            "filled-but-no-sdist-step":
+                (clean, sdist_filled),
+            "present-but-cell-pending":
+                (staged, pending),
+            "reported-populated-shape":
+                (self.push_sdist_texts(bench=True), sdist_filled),
+        }
+        for name, (push, cell) in failing.items():
+            with self.subTest(shape=name):
+                with self.assertRaises(AssertionError):
+                    self.check_push_exclusions_and_sdist_split(
+                        ci_text, push, cell)
+        with self.assertRaises(AssertionError):
+            self.check_push_exclusions_and_sdist_split(
+                ci_text, None, sdist_filled)
+        # The reported shape is non-vacuous: the bench driver IS
+        # detected in it and the sdist step IS missing from it.
+        reported = self.push_sdist_texts(bench=True)
+        self.assertTrue(
+            self.usdt_bench_executed_in_workflow(reported, "push"))
+        self.assertFalse(
+            self.plain_sdist_executed_in_workflow(reported, "push"))
+        # Unit pins for the detectors (raw run texts): direct,
+        # interpreter-wrapped, and `command`-prefixed executions
+        # count; comments, `echo` mentions, bare assignments, and
+        # unreachable lines never count.
+        self.assertTrue(self.run_text_invokes_usdt_bench(
+            "sh scripts/test-usdt-bench.sh 2>&1 | tee usdt-bench.log"))
+        self.assertTrue(self.run_text_invokes_usdt_bench(
+            "bash -c 'sh scripts/test-usdt-bench.sh'"))
+        self.assertTrue(self.run_text_invokes_usdt_bench(
+            "command sh scripts/test-usdt-bench.sh"))
+        self.assertTrue(self.run_text_invokes_usdt_live(
+            "bash scripts/test-usdt-live.sh"))
+        self.assertFalse(self.run_text_invokes_usdt_bench(
+            "# sh scripts/test-usdt-bench.sh"))
+        self.assertFalse(self.run_text_invokes_usdt_bench(
+            "echo sh scripts/test-usdt-bench.sh"))
+        self.assertFalse(self.run_text_invokes_usdt_bench(
+            "false && sh scripts/test-usdt-bench.sh"))
+        self.assertFalse(self.run_text_invokes_usdt_live(
+            "false && bash scripts/test-usdt-live.sh"))
+        self.assertTrue(self.run_text_has_sdist_verify(
+            "tar xzf dist-newstyle/sdist/f.tar.gz"
+            " -C /tmp/sdist-verify"))
+        self.assertTrue(self.run_text_has_sdist_verify(
+            "rm -rf /tmp/sdist-verify && mkdir -p /tmp/sdist-verify"))
+        self.assertTrue(self.run_text_invokes_plain_sdist(
+            "cabal sdist"))
+        self.assertTrue(self.run_text_invokes_plain_sdist(
+            "bash -c 'cabal sdist'"))
+        self.assertFalse(self.run_text_has_sdist_verify(
+            "echo /tmp/sdist-verify"))
+        self.assertFalse(self.run_text_has_sdist_verify(
+            "SDIR=/tmp/sdist-verify"))
+        self.assertFalse(self.run_text_has_sdist_verify(
+            "# tar xzf f.tar.gz -C /tmp/sdist-verify"))
+        self.assertFalse(self.run_text_has_sdist_verify(
+            "false && tar xzf f.tar.gz -C /tmp/sdist-verify"))
+        self.assertFalse(self.run_text_invokes_plain_sdist(
+            "cabal test all"))
+        self.assertFalse(self.run_text_invokes_plain_sdist(
+            "echo cabal sdist"))
 
     def test_kat_fuzz_rows_ci_owned(self):
         # KAT/fuzz rows: local `none`, CI owned.
