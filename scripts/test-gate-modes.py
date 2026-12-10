@@ -264,6 +264,43 @@ with open("%s/check.py" % sys.argv[1], "rb") as handle:
 PYEOF
 """
 
+# Failing-suite python3 (fixture only): fails the scoped matrix suite with
+# exit 23 while passing every other invocation (exit 0), logging each call
+# (one `CALL: <argv...>` line) to HASKOKI_TEST_SUITE_CALL_LOG (consumed
+# ONLY by this stub, never by production). Serves the
+# failure-propagation fixture: a gate that propagates the suite's failure
+# exits 23; a gate with `set +e` suppression around the suite exits 0.
+STUB_SUITE_FAIL_PYTHON = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: failing-suite python3 (fixture only).
+log="${HASKOKI_TEST_SUITE_CALL_LOG:?missing call log}"
+{
+  printf 'CALL:'
+  for a in "$@"; do printf ' <%s>' "$a"; done
+  printf '\\n'
+} >> "$log"
+if [ "$#" -eq 3 ] && [ "$1" = "scripts/test-gate-modes.py" ] \\
+    && [ "$2" = "TestControllerContract" ] \\
+    && [ "$3" = "TestMatrixRow0" ]; then
+  exit 23
+fi
+exit 0
+"""
+
+# Passing sh (fixture only): the locally-run gate reaches its `sh` leaf
+# only when a suppression carries execution PAST the failing suite, so the
+# suppressed-gate leg passes it to prove the gate CONTINUED (exit 0)
+# rather than propagating (a live leg never calls it -- asserted).
+STUB_SH_PASS = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: passing sh (fixture only).
+log="${HASKOKI_TEST_SUITE_CALL_LOG:?missing call log}"
+{
+  printf 'SH:'
+  for a in "$@"; do printf ' <%s>' "$a"; done
+  printf '\\n'
+} >> "$log"
+exit 0
+"""
+
 # Stub docker (fixture only): the shipped controller inspects the FROZEN
 # names (haskoki-dev:ghc-9.10.3 / ubuntu:26.04) with NO override, so
 # fixtures put this stub FIRST on PATH. Served IDs come from the test-only
@@ -3311,7 +3348,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
                      STUB_BYTES_PROBE, STUB_TREE_PROBE,
-                     STUB_CHECKER_BYTES_PROBE):
+                     STUB_CHECKER_BYTES_PROBE, STUB_SUITE_FAIL_PYTHON,
+                     STUB_SH_PASS):
             self.assertIn(STUB_SENTINEL, stub)
         # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
         # data in test_task0_scripts_shape_snapshot, not pinned live --
@@ -5830,7 +5868,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `yaml_multiline_quoted_value`, folding breaks to
         spaces, grounded in PyYAML -- so a split-across-
         lines duplicate reads its decoded value too, as
-        does a next-line complete one).
+        does a next-line complete one) and plain
+        next-line scalars (an unquoted value starting on
+        the scalar's first value line, with
+        deeper-indented continuations folded to spaces --
+        DECODED per `yaml_plain_nextline_value`, grounded
+        in PyYAML -- so a plain next-line duplicate reads
+        its decoded value too).
         Two `name:` keys yield a fresh
         unmatchable object (broken YAML -- the name never
         matches, fail closed), as does a structurally
@@ -5906,6 +5950,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 if multi[1] is None:
                     return object()  # undecodable: never matches
                 return multi[1]
+            plain = _T.yaml_plain_nextline_value(
+                raw, follow, key_indent)
+            if plain[0]:
+                if plain[1] is None:
+                    return object()  # undecodable: never matches
+                return plain[1]
         header = None
         if follow is not None:
             header = _T.yaml_block_scalar_header(raw)
@@ -10958,8 +11008,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the search, while a sibling-or-above line does)
         opens it, and decoding runs from there exactly
         as above (a non-quote there is no quoted scalar
-        -- plain next-line values stay single-line-read,
-        as before).
+        -- the caller decodes plain next-line values
+        separately per `yaml_plain_nextline_value`).
         `found` is False when the value is no such
         scalar (the caller reads it single-line as
         before); `value` is None when the quote never
@@ -11030,6 +11080,127 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             joined[1:end - 1], quote)
         return (True, _T.unquote_scalar(
             quote + folded + quote))
+
+    @staticmethod
+    def yaml_plain_comment_cut(text):
+        """`(cut, had_comment)`: `text` cut at the first `#`
+        preceded by a space/tab (the YAML plain-scalar
+        comment rule -- quotes are literal inside plain
+        scalars, so the quote-aware cutter never applies
+        here: `it's x  # note` cuts to `it's x` (probed),
+        while `a#b` keeps its `#` (probed))."""
+        for pos, char in enumerate(text):
+            if char == "#" and pos > 0 \
+                    and text[pos - 1] in " \t":
+                return (text[:pos], True)
+        return (text, False)
+
+    @staticmethod
+    def yaml_plain_nextline_value(raw, follow, key_indent):
+        """`(found, value)` for a block step-key value whose
+        first-line text is `raw` with `follow` the lines
+        after it: when the key line carries NO value (blank
+        or comment-only) and the scalar's FIRST VALUE LINE
+        (located exactly as in `yaml_multiline_quoted_value`
+        -- the first non-blank non-comment line deeper than
+        `key_indent`, a sibling-or-above line ending the
+        search) carries an UNQUOTED (plain) scalar, `value`
+        is its decoded text -- the first line plus every
+        deeper-indented continuation line, each stripped of
+        surrounding spaces and joined with single spaces
+        (plain breaks fold to spaces -- probed, one to
+        three lines, deeper-indented and URL/time shapes
+        included), with a trailing ` #` comment cut per
+        `yaml_plain_comment_cut` (quotes literal -- probed
+        `it's x`). A same-line value never reaches here
+        (single-line read, unchanged -- same-line-start
+        continuations stay undecoded, a recorded
+        residual). `found` is False when the key line
+        carries a value, when no first value line exists,
+        or when the first value line is no plain scalar (a
+        quote opens the quoted path instead -- claimed by
+        the caller first -- while a `key: value` / `key:`
+        / `:`-alone shape (a nested mapping, never a
+        string -- probed) or a `- ` sequence entry (never
+        a string -- probed) falls back to the single-line
+        read, as before). `value` is None (fail closed:
+        the caller never matches it) when a content line
+        carries a tab (PyYAML errors -- probed three
+        ways), when a continuation line carries `: `
+        (colon plus space/tab/end -- a mapping entry
+        inside the scalar -- PyYAML errors -- probed four
+        ways), when a blank or comment line sits INSIDE
+        the scalar (an interior blank folds a newline, so
+        the value can never equal the single-line
+        canonical -- probed three ways; a comment there
+        breaks the doc -- probed twice), or when a
+        NON-LAST content line carries a trailing comment
+        (a comment may only close the scalar -- probed
+        twice); trailing blanks/comments (nothing follows)
+        strip silently (probed five ways), and
+        quote-/dash-/bracket-/alias-/tag-led continuations
+        fold literally (probed eight ways -- the scalar's
+        style is set by its first line alone). An
+        `&anchor`-prefixed first line reads literally (a
+        stated residual -- YAML strips the anchor)."""
+        _T = TestMatrixRow0
+        text = raw.lstrip(" \t")
+        if not (text == "" or text.startswith("#")):
+            return (False, None)
+        if key_indent is None:
+            return (False, None)
+        start = None
+        for pos, line in enumerate(follow):
+            if line.strip() == "":
+                continue
+            if line.lstrip(" \t").startswith("#"):
+                continue
+            if len(line) - len(line.lstrip(" ")) <= key_indent:
+                return (False, None)  # a sibling-or-
+                # above line: no next-line value
+            start = pos
+            break
+        if start is None:
+            return (False, None)
+        if "\t" in follow[start]:
+            return (True, None)
+        first = follow[start].strip()
+        if first.startswith("'") or first.startswith('"'):
+            return (False, None)  # the quoted path claims these
+        if re.search(r":([ \t]|$)", first):
+            return (False, None)  # a nested mapping: not a string
+        if first == "-" or first.startswith("- "):
+            return (False, None)  # a sequence entry: not a string
+        items = []
+        cut, had = _T.yaml_plain_comment_cut(first)
+        items.append(("text", cut.strip(), had))
+        for line in follow[start + 1:]:
+            if line.strip() == "" \
+                    or line.lstrip(" \t").startswith("#"):
+                items.append(("gap",))
+                continue
+            if len(line) - len(line.lstrip(" ")) <= key_indent:
+                break
+            if "\t" in line:
+                return (True, None)
+            content = line.strip()
+            if re.search(r":([ \t]|$)", content):
+                return (True, None)
+            cut, had = _T.yaml_plain_comment_cut(content)
+            items.append(("text", cut.strip(), had))
+        while len(items) > 1 and items[-1][0] == "gap":
+            items.pop()
+        for kind in items:
+            if kind[0] == "gap":
+                return (True, None)  # an interior gap: a
+                # newline (blank -- the value can never equal
+                # the single-line canonical) or a broken doc
+                # (comment) -- never matching, fail closed
+        for kind, _, had in items[:-1]:
+            if had:
+                return (True, None)  # a comment may only
+                # close the scalar, never a middle line
+        return (True, " ".join(value for _, value, _ in items))
 
     @staticmethod
     def yaml_block_scalar_header(rest):
@@ -20811,6 +20982,127 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             [])
         self.assertIn(
             want, parity.parse_ci_step(closednext_text))
+        # Mutation (plain next-line step name -- the reported
+        # layout): a SECOND `Static gates (build-free)` step
+        # with `name:` carrying NO value on its own line and
+        # the UNQUOTED name on the following indented line
+        # -- PyYAML reads TWO steps with the canonical name
+        # (probed), so the gate must decode plain next-line
+        # values (a first-line-only read sees the empty value
+        # and counts one, crediting the first instead). The
+        # parsed count sees two (asserted) and BOTH routes'
+        # proven sets are EMPTY (fail closed); the parity
+        # parser still carries the suite from the FIRST step
+        # (asserted -- same first-match residual).
+        plainnext_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-plainnext\n"
+            "        name:\n"
+            "          Static gates (build-free)\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(plainnext_text), 2)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, plainnext_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, plainnext_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(plainnext_text))
+        # Mutation (folded plain next-line step name -- the
+        # reported layout): a SECOND `Static gates
+        # (build-free)` step with `name:` empty and the
+        # UNQUOTED name SPLIT across the next two indented
+        # lines -- PyYAML folds the break to a space
+        # (probed), so multi-line plain values join before
+        # comparison (a fold-blind read counts one and
+        # credits the first instead). The parsed count sees
+        # two (asserted) and BOTH routes' proven sets are
+        # EMPTY (fail closed); the parity parser still
+        # carries the suite from the FIRST step (asserted --
+        # same first-match residual).
+        plainfold_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-plainfold\n"
+            "        name:\n"
+            "          Static gates\n"
+            "          (build-free)\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(plainfold_text), 2)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, plainfold_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, plainfold_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(plainfold_text))
+        # Acceptance (plain next-line non-canonical name):
+        # a second step with `name:` empty and an UNQUOTED
+        # DIFFERENT name on the next line keeps the count
+        # at one with BOTH routes crediting the canonical
+        # step (decode-then-compare is exact -- plain
+        # decoding never invents duplicates).
+        plainother_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-plainother\n"
+            "        name:\n"
+            "          Some other name\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(plainother_text), 1)
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, plainother_text, "pr"))
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, plainother_text, "main"))
+        # Acceptance (interior-blank plain name -- the
+        # no-false-positive pin): a second step with the
+        # canonical line, a BLANK line, then more content
+        # -- PyYAML folds a newline there (probed), so the
+        # value differs from canonical (a prefix-truncating
+        # read counts a duplicate instead). The parsed
+        # count sees one (asserted) and BOTH routes credit
+        # the canonical step.
+        plainblank_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-plainblank\n"
+            "        name:\n"
+            "          Static gates (build-free)\n"
+            "\n"
+            "          junk\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(plainblank_text), 1)
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, plainblank_text, "pr"))
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, plainblank_text, "main"))
         # Unit pins for parsed step names (any layout): the
         # dash line's own `name:`, a body-line `name:`
         # after `id:` (key order never matters), a
@@ -20839,11 +21131,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # after the close, quotes opening on a LATER
         # indented line past blank/comment gaps (split
         # or COMPLETE there -- every value grounded in
-        # PyYAML); two `name:` keys
-        # never match (broken YAML -- fail closed), as
-        # does a structurally undecodable block scalar
+        # PyYAML), as do PLAIN NEXT-LINE names (the
+        # unquoted value on the first value line, one to
+        # three folded lines, trailing comments,
+        # key-line comments, blank/comment gaps,
+        # colon-without-space and `#`-without-space
+        # shapes, literal quote-/dash-led continuations
+        # -- every value grounded in PyYAML); two `name:`
+        # keys never match (broken YAML -- fail closed),
+        # as does a structurally undecodable block scalar
         # (incl. a tab inside the block indent),
-        # an unclosed/trailing-garbage quoted span, or an
+        # an unclosed/trailing-garbage quoted span,
+        # an interior blank/comment or non-last comment
+        # or tab or `: ` continuation in a plain value, a
+        # nested-mapping or sequence next line, or an
         # empty value followed by a sibling key.
         name_cases = [
             ("name: Static gates (build-free)", [],
@@ -21060,6 +21361,100 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              ["          bbb'  # note",
               "        run: echo hi"],
              "aaa bbb"),
+            ("run: echo",
+             ["        id: static-plainnext",
+              "        name:",
+              "          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-plainfold",
+              "        name:",
+              "          Static gates",
+              "          (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-plainthree",
+              "        name:",
+              "          aaa",
+              "          bbb",
+              "          ccc",
+              "        run: echo hi"],
+             "aaa bbb ccc"),
+            ("run: echo",
+             ["        id: static-plaincomment",
+              "        name:",
+              "          Static gates (build-free)  # note",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-plainkeycomment",
+              "        name:  # value below",
+              "          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-plaingap",
+              "        name:",
+              "",
+              "          # note between key and value",
+              "          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-plainurl",
+              "        name:",
+              "          see http://x",
+              "          end",
+              "        run: echo hi"],
+             "see http://x end"),
+            ("run: echo",
+             ["        id: static-plaintime",
+              "        name:",
+              "          at 12:30",
+              "          sharp",
+              "        run: echo hi"],
+             "at 12:30 sharp"),
+            ("run: echo",
+             ["        id: static-plainhash",
+              "        name:",
+              "          a#b",
+              "        run: echo hi"],
+             "a#b"),
+            ("run: echo",
+             ["        id: static-plaindashword",
+              "        name:",
+              "          -foo",
+              "        run: echo hi"],
+             "-foo"),
+            ("run: echo",
+             ["        id: static-plainquotecont",
+              "        name:",
+              "          foo",
+              "          'bar baz'",
+              "        run: echo hi"],
+             "foo 'bar baz'"),
+            ("run: echo",
+             ["        id: static-plaindashcont",
+              "        name:",
+              "          foo",
+              "          - item",
+              "        run: echo hi"],
+             "foo - item"),
+            ("run: echo",
+             ["        id: static-plainapostrophe",
+              "        name:",
+              "          it's x  # note",
+              "        run: echo hi"],
+             "it's x"),
+            ("run: echo",
+             ["        id: static-plainmoreindented",
+              "        name:",
+              "          aaa",
+              "            bbb",
+              "        run: echo hi"],
+             "aaa bbb"),
         ]
         for first, body, want_name in name_cases:
             self.assertEqual(
@@ -21108,6 +21503,82 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              "        run: echo hi"])
         self.assertNotEqual(
             garbage_closednext, self.STATIC_STEP_NAME)
+        plain_blank = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plainblank",
+             "        name:",
+             "          Static gates (build-free)",
+             "",
+             "          junk",
+             "        run: echo hi"])
+        self.assertNotEqual(plain_blank, self.STATIC_STEP_NAME)
+        plain_comment_inside = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plaincommentinside",
+             "        name:",
+             "          Static gates",
+             "          # a comment",
+             "          (build-free)",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            plain_comment_inside, self.STATIC_STEP_NAME)
+        plain_nonlast_comment = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plainnonlastcomment",
+             "        name:",
+             "          Static gates  # note",
+             "          (build-free)",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            plain_nonlast_comment, self.STATIC_STEP_NAME)
+        plain_mapping_later = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plainmappinglater",
+             "        name:",
+             "          foo",
+             "          run: echo hi",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            plain_mapping_later, self.STATIC_STEP_NAME)
+        plain_nested_map = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plainnestedmap",
+             "        name:",
+             "          foo: bar",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            plain_nested_map, self.STATIC_STEP_NAME)
+        plain_colon_alone = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plaincolonalone",
+             "        name:",
+             "          :",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            plain_colon_alone, self.STATIC_STEP_NAME)
+        plain_flow_first = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plainflowfirst",
+             "        name:",
+             "          {a: b}",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            plain_flow_first, self.STATIC_STEP_NAME)
+        plain_dashseq_first = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plaindashseqfirst",
+             "        name:",
+             "          - item",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            plain_dashseq_first, self.STATIC_STEP_NAME)
+        plain_tabbed = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-plaintabbed",
+             "        name:",
+             "          aaa\tbbb",
+             "        run: echo hi"])
+        self.assertNotEqual(plain_tabbed, self.STATIC_STEP_NAME)
         self.assertIsNone(
             self.haskell_step_name(6, "run: echo", []))
         for root in (".", "${{ github.workspace }}"):
@@ -24154,6 +24625,136 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 self.assertEqual(
                     self.scoped_command_cwds(text, root),
                     want_cwds)
+
+    def test_static_suite_failure_propagates_both_gates(self):
+        # A failing matrix suite must FAIL both checked-in static
+        # gates (exit nonzero): the wiring assertions prove the suite
+        # is INVOKED, not that its failure PROPAGATES -- a `set +e`
+        # immediately before the suite with `set -e` after it exits 0
+        # on both gates while the invocation assertions stay passing
+        # (reproduced -- see the suppression legs, which pin exactly
+        # that shape). This fixture locks the propagation: with a
+        # stub `python3` failing ONLY the scoped suite (exit 23,
+        # every other invocation passing), the LOCAL runner (`bash
+        # scripts/run-gates.sh --static-only` -- the real checked-in
+        # file through its own entry point, since the static region
+        # carries no `set` state of its own -- the `set -euo
+        # pipefail` lives at the runner top) and the EXTRACTED CI
+        # static step (the canonical step's consumed run text via the
+        # same lookup the route test uses, executed at the checkout
+        # root -- the step's proven workdir) BOTH exit 23 (asserted
+        # exact -- a nonzero-but-other code would pass vacuously past
+        # a prerequisite failure instead of proving propagation),
+        # with the suite call the LAST logged call (nothing runs
+        # after it -- the `sh` leaf stays unreached, asserted). The
+        # suppression legs then insert the reviewer's exact `set +e`
+        # / `set -e` pair around the suite line in scratch copies
+        # (the local copy reached via a transient symlink inside
+        # scripts/, so its `dirname`-based self-location still lands
+        # the real tree) and assert exit 0 with execution CONTINUING
+        # past the suite (later calls logged, the `sh` leaf reached
+        # locally) -- proving the live legs discriminate: a future
+        # suppression insertion flips them from 23 to 0 and fails
+        # this fixture. Route-independent by construction (the
+        # step's run text carries no route conditionals --
+        # enablement per route stays the owned-cells test's job),
+        # so one extraction covers both CI routes.
+        bindir = self.fresh_path("suite-fail-bin")
+        bindir.mkdir()
+        self.write_stub(bindir / "python3", STUB_SUITE_FAIL_PYTHON)
+        self.write_stub(bindir / "sh", STUB_SH_PASS)
+        call_log = self.fresh_path("suite-calls.log")
+        env = dict(
+            self.env_base,
+            PATH="%s%s%s" % (bindir, os.pathsep,
+                             os.environ.get("PATH", "")),
+            HASKOKI_TEST_SUITE_CALL_LOG=str(call_log))
+        suite_line = ("python3 scripts/test-gate-modes.py"
+                      " TestControllerContract TestMatrixRow0")
+        want_call = ("CALL: <scripts/test-gate-modes.py>"
+                     " <TestControllerContract> <TestMatrixRow0>")
+        run_gates_text = (REPO / "scripts" / "run-gates.sh").read_text()
+        self.assertEqual(run_gates_text.count(suite_line + "\n"), 1)
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", "scripts/run-gates.sh", "--static-only"],
+            cwd=str(REPO), env=env, capture_output=True, text=True,
+            timeout=300)
+        self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertEqual(calls[-1], want_call)
+        self.assertFalse(
+            any(line.startswith("SH: ") for line in calls))
+        mutated = run_gates_text.replace(
+            suite_line + "\n",
+            "set +e\n" + suite_line + "\nset -e\n")
+        mut_path = self.fresh_path("mut-run-gates.sh")
+        mut_path.write_text(mutated)
+        mut_path.chmod(0o755)
+        link = SCRIPTS / (".t0-mut-%s.sh" % fresh_nonce())
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.symlink_to(mut_path)
+        try:
+            if call_log.exists():
+                call_log.unlink()
+            proc = subprocess.run(
+                ["bash", "scripts/%s" % link.name, "--static-only"],
+                cwd=str(REPO), env=env, capture_output=True, text=True,
+                timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            calls = call_log.read_text().splitlines()
+            self.assertIn(want_call, calls)
+            self.assertNotEqual(calls[-1], want_call)
+            self.assertTrue(
+                any(line.startswith("SH: ") for line in calls))
+        finally:
+            if link.exists() or link.is_symlink():
+                link.unlink()
+        ci_text = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertEqual(self.static_step_name_count(ci_text), 1)
+        items = self.job_step_items(ci_text, "haskell")
+        positions = [
+            pos for pos, (dash_indent, first, body) in enumerate(items)
+            if self.haskell_step_name(dash_indent, first, body)
+            == self.STATIC_STEP_NAME]
+        self.assertEqual(len(positions), 1)
+        run, _, _ = self.job_steps(ci_text, "haskell")[positions[0]]
+        self.assertIsNotNone(run)
+        consumed = self.step_consumed_run_text(
+            ci_text, "haskell", positions[0], run)
+        self.assertEqual(consumed, run)
+        self.assertTrue(self.workdir_is_checkout_root(
+            self.step_effective_workdir(
+                ci_text, "haskell", positions[0])))
+        self.assertEqual(consumed.count(suite_line + "\n"), 1)
+        step_path = self.fresh_path("ci-static-step.sh")
+        step_path.write_text(consumed + "\n")
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", str(step_path)], cwd=str(REPO), env=env,
+            capture_output=True, text=True, timeout=300)
+        self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertEqual(calls[-1], want_call)
+        mut_step = self.fresh_path("ci-static-step-mut.sh")
+        mut_step.write_text(
+            consumed.replace(suite_line + "\n",
+                             "set +e\n" + suite_line + "\nset -e\n")
+            + "\n")
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", str(mut_step)], cwd=str(REPO), env=env,
+            capture_output=True, text=True, timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertNotEqual(calls[-1], want_call)
 
     def test_task0_funnel_shape_snapshot(self):
         # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0
