@@ -5498,6 +5498,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # YAML/a broken spec: the step never executes -- fail closed).
     BROKEN_SHELL = object()
     BROKEN_WORKDIR = object()
+    # Sentinel for a broken `continue-on-error:` level (a duplicated
+    # key, a block-scalar value, or an empty value -- broken YAML/a
+    # broken spec: the failure policy is unproven -- fail closed,
+    # never blocking).
+    BROKEN_CONTINUE = object()
     # The runner default shell command (the documented `bash`
     # built-in row -- `bash --noprofile --norc -eo pipefail {0}`;
     # the truly-unspecified command is `bash -e {0}` instead, a
@@ -5852,6 +5857,39 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return TestMatrixRow0.unquote_scalar(rest)
 
     @staticmethod
+    def haskell_step_continue_on_error(dash_indent, first, body):
+        """One step item's `continue-on-error:` value (None when
+        absent): the dash line's own `continue-on-error:` or the
+        step-indent `continue-on-error:` line, whichever the item
+        carries (deeper lines are block content, never keys).
+        Two keys, a block-scalar (`|`/`>`) value, or an empty
+        value yield BROKEN_CONTINUE (broken/unmodeled -- the
+        failure policy is unproven, fail closed, never
+        blocking)."""
+        found = []
+        keyed = TestMatrixRow0.yaml_keyed_value(
+            first, "continue-on-error")
+        if keyed is not None:
+            found.append(keyed)
+        key_indent = TestMatrixRow0.step_key_indent(
+            dash_indent, first, body)
+        for body_line in body:
+            keyed = TestMatrixRow0.yaml_indented_keyed_value(
+                body_line, key_indent, "continue-on-error")
+            if keyed is not None:
+                found.append(keyed)
+        if len(found) > 1:
+            return TestMatrixRow0.BROKEN_CONTINUE
+        if not found:
+            return None
+        rest = TestMatrixRow0.strip_yaml_comment(found[0]).strip()
+        if rest.startswith("|") or rest.startswith(">"):
+            return TestMatrixRow0.BROKEN_CONTINUE
+        if rest == "":
+            return TestMatrixRow0.BROKEN_CONTINUE
+        return TestMatrixRow0.unquote_scalar(rest)
+
+    @staticmethod
     def haskell_step_name(dash_indent, first, body):
         """One step item's `name:` value (None when absent): the
         dash line's own `name:`, a step-indent `name:` body line
@@ -6004,7 +6042,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if _T.yaml_block_value_has_trailing_content(
                     follow, key_indent):
                 return object()
-            return _T.unquote_scalar(text[:end])
+            ok, value = _T.yaml_decode_quoted_scalar(text[:end])
+            return value if ok else object()
         header = _T.yaml_block_scalar_header(text)
         if header is not None:
             decoded = _T.yaml_decode_block_scalar(
@@ -7327,6 +7366,186 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def haskell_job_condition(workflow_text):
         """The haskell job's own `if:` value (see `job_condition`)."""
         return TestMatrixRow0.job_condition(workflow_text, "haskell")
+
+    @staticmethod
+    def job_continue_on_error(workflow_text, job="haskell"):
+        """The `job`'s own `continue-on-error:` value (None when
+        absent): the 4-space `continue-on-error:` key ANYWHERE in
+        the job mapping (key order never matters -- a job-level
+        key after `steps:` reads the same; step lines sit deeper
+        and never match the 4-space key). Two keys, a
+        block-scalar (`|`/`>`) value, or an empty value yield
+        BROKEN_CONTINUE (broken -- the failure policy is
+        unproven, fail closed, never blocking)."""
+        section = TestMatrixRow0.job_section(workflow_text, job)
+        if not section:
+            return None
+        found = []
+        for line in section.splitlines():
+            keyed = TestMatrixRow0.yaml_indented_keyed_value(
+                line, 4, "continue-on-error")
+            if keyed is not None:
+                found.append(keyed)
+        if len(found) > 1:
+            return TestMatrixRow0.BROKEN_CONTINUE
+        if not found:
+            return None
+        rest = TestMatrixRow0.strip_yaml_comment(found[0]).strip()
+        if rest.startswith("|") or rest.startswith(">") \
+                or rest == "":
+            return TestMatrixRow0.BROKEN_CONTINUE
+        return TestMatrixRow0.unquote_scalar(rest)
+
+    @staticmethod
+    def continue_expr_truth(expr, route):
+        """True/False when the `${{ }}`-unwrapped `continue-on-error`
+        expression `expr` is PROVABLY true/false on `route`, else
+        None (unproven -- the caller reads non-blocking, fail
+        closed). Literals `true`/`false` (any case);
+        parenthesized groups; `!`-negation ONLY before a
+        parenthesized group (any other `!` placement stays
+        unproven -- the tighter-`!` precedence would mis-scope a
+        bare operand); top-level `&&` (any proven-false conjunct
+        proves false; all proven-true proves true) and `||` (any
+        proven-true proves true; all proven-false proves false);
+        and `github.event_name` / `github.ref` ==/!= string-literal
+        comparisons plus `startsWith(github.ref, '<prefix>')`
+        (via the shared per-route deciders). Status functions,
+        step/job contexts, matrix, and anything else stay
+        unproven (they can be true -- fail closed)."""
+        _T = TestMatrixRow0
+        text = _T.condition_strip_parens(expr.strip())
+        negated = False
+        while text.startswith("!"):
+            rest = text[1:].strip()
+            if not rest.startswith("("):
+                return None
+            negated = not negated
+            text = _T.condition_strip_parens(rest)
+        if text.lower() == "true":
+            return not negated
+        if text.lower() == "false":
+            return negated
+        or_parts = _T.condition_split_top_or(text)
+        if len(or_parts) > 1:
+            vals = [_T.continue_expr_truth(p, route)
+                    for p in or_parts]
+            if any(v is True for v in vals):
+                result = True
+            elif all(v is False for v in vals):
+                result = False
+            else:
+                return None
+            return (not result) if negated else result
+        and_parts = _T.condition_split_top_and(text)
+        if len(and_parts) > 1:
+            vals = [_T.continue_expr_truth(p, route)
+                    for p in and_parts]
+            if any(v is False for v in vals):
+                result = False
+            elif all(v is True for v in vals):
+                result = True
+            else:
+                return None
+            return (not result) if negated else result
+        squashed = _T.condition_squash_space(text)
+        event = _T.condition_event_term_decided(squashed, route)
+        if event is not None:
+            return (not event) if negated else event
+        ref = _T.continue_ref_term_truth(squashed, route)
+        if ref is not None:
+            return (not ref) if negated else ref
+        startswith = _T.condition_startswith_term_decided(
+            squashed, route)
+        if startswith is not None:
+            return (not startswith) if negated else startswith
+        return None
+
+    @staticmethod
+    def continue_ref_term_truth(squashed, route):
+        """True/False when the squashed term is a `github.ref`
+        ==/!= string-literal comparison (either operand order,
+        either quote style -- via the shared path parser and the
+        shared ref matcher), decided on `route` -- else None
+        (not a ref term, or an undecided ref: a literal that
+        could spell the PR merge ref, or the push route's
+        unknown ref -- which stays unproven, NOT collapsed to
+        False like the enabling evaluator's fail-closed (sound
+        for "proven to run" but unsound for truth: an undecided
+        `==` can be true, so collapsing would read blocking
+        where the policy can be non-blocking -- fail-open)."""
+        _T = TestMatrixRow0
+        parsed = _T.condition_path_comparison(
+            squashed, ("github", "ref"))
+        if parsed is None:
+            return None
+        op, literal = parsed
+        decided = _T.route_ref_matches_literal(
+            _T.ROUTE_REFS[route], literal.lower())
+        if decided is None:
+            return None
+        matched = decided
+        if op == "!=":
+            matched = not matched
+        return matched
+
+    @staticmethod
+    def continue_on_error_value_blocks(value, route):
+        """True when a `continue-on-error:` VALUE leaves failures
+        BLOCKING on `route` (a step failure fails its job / a job
+        failure fails its run): absent (None) reads blocking (the
+        platform default); BROKEN_CONTINUE reads non-blocking
+        (fail closed); a literal `false` (any case, quoted or
+        bare, `${{ }}`-wrapped or not) reads blocking; a literal
+        `true` reads non-blocking; any other expression reads
+        blocking ONLY when provably false on the route (see
+        `continue_expr_truth` -- anything unproven reads
+        non-blocking, fail closed)."""
+        _T = TestMatrixRow0
+        if value is None:
+            return True
+        if value is _T.BROKEN_CONTINUE:
+            return False
+        text = _T.unquote_scalar(
+            _T.strip_yaml_comment(value)).strip()
+        if text.startswith("${{") and text.endswith("}}"):
+            text = text[3:-2].strip()
+        elif text.startswith("${{") or text.endswith("}}"):
+            return False  # unbalanced wrapper: broken expression
+        if text == "":
+            return False
+        truth = _T.continue_expr_truth(text, route)
+        if truth is None:
+            return False  # unproven: can be true -- fail closed
+        return not truth  # blocking iff provably false
+
+    @staticmethod
+    def canonical_step_blocks_on_route(
+            workflow_text, job, pos, route):
+        """True when the `job` step at `pos` (the canonical static
+        step) BLOCKS the workflow on `route`: its step-level
+        `continue-on-error:` AND the job-level `continue-on-error:`
+        must BOTH read blocking there (a step failure must fail
+        the job -- the step-level key "prevents a job from failing
+        when a step fails" -- and the job failure must fail the
+        run -- the job-level key "prevents a workflow run from
+        failing when a job fails" -- otherwise GitHub can pass
+        the workflow after the step fails). There is NO defaults
+        level for this key (`defaults.run` carries only `shell`
+        and `working-directory` per the workflow-syntax docs, so
+        no inheritance applies -- the two levels are the complete
+        effective policy)."""
+        _T = TestMatrixRow0
+        items = _T.job_step_items(workflow_text, job)
+        if pos < 0 or pos >= len(items):
+            return False
+        dash_indent, first, body = items[pos]
+        step = _T.haskell_step_continue_on_error(
+            dash_indent, first, body)
+        if not _T.continue_on_error_value_blocks(step, route):
+            return False
+        return _T.continue_on_error_value_blocks(
+            _T.job_continue_on_error(workflow_text, job), route)
 
     @staticmethod
     def job_needs(workflow_text, job):
@@ -10957,6 +11176,80 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return text
 
     @staticmethod
+    def yaml_decode_double_quoted_content(inner):
+        """`(ok, value)`: STRICT decode of double-quoted scalar CONTENT
+        `inner` (between the outer quotes, already folded -- literal
+        newlines from blank runs pass through as content) per PyYAML
+        6.0.3's `ESCAPE_REPLACEMENTS` + `ESCAPE_CODES` (grounded in
+        `yaml/scanner.py`, probed case-by-case): `\\0 \\a \\b \\t`
+        (plus backslash + a literal TAB) `\\n \\v \\f \\r \\e`
+        `\\<space> \\\" \\\\ \\/ \\N \\_ \\L \\P` plus `\\xXX`
+        `\\uXXXX` `\\UXXXXXXXX` (exactly 2/4/8 hex digits, either
+        letter case, code <= 0x10FFFF -- a lone surrogate
+        decodes, like PyYAML). Any other escape (an unknown
+        letter incl. `\\'` and `\\X`, a truncated numeric, a
+        non-hex digit, an out-of-range code, or a trailing lone
+        backslash) reads `ok` False (fail closed -- PyYAML
+        raises ScannerError/ValueError there)."""
+        single = {
+            "0": "\x00", "a": "\x07", "b": "\x08", "t": "\x09",
+            "\t": "\x09", "n": "\x0a", "v": "\x0b", "f": "\x0c",
+            "r": "\x0d", "e": "\x1b", " ": "\x20", '"': '"',
+            "\\": "\\", "/": "/", "N": "\x85", "_": "\xa0",
+            "L": "\u2028", "P": "\u2029",
+        }
+        numeric = {"x": 2, "u": 4, "U": 8}
+        out = []
+        i, n = 0, len(inner)
+        while i < n:
+            char = inner[i]
+            if char != "\\":
+                out.append(char)
+                i += 1
+                continue
+            if i + 1 >= n:
+                return (False, None)  # a trailing lone backslash
+            esc = inner[i + 1]
+            if esc in single:
+                out.append(single[esc])
+                i += 2
+                continue
+            if esc in numeric:
+                width = numeric[esc]
+                digits = inner[i + 2:i + 2 + width]
+                if len(digits) != width or any(
+                        ch not in "0123456789ABCDEFabcdef"
+                        for ch in digits):
+                    return (False, None)
+                code = int(digits, 16)
+                if code > 0x10FFFF:
+                    return (False, None)
+                out.append(chr(code))
+                i += 2 + width
+                continue
+            return (False, None)  # unknown escape: fail closed
+        return (True, "".join(out))
+
+    @staticmethod
+    def yaml_decode_quoted_scalar(text):
+        """`(ok, value)`: STRICT decode of a QUOTED YAML scalar `text`
+        (including its outer quotes) -- the ONE decoder serving
+        single-line, multi-line (folded), and flow step names alike
+        (one spelling decodes one way however laid out). Single
+        quotes decode `''` to `'` (backslashes literal -- no other
+        escapes); double quotes decode via
+        `yaml_decode_double_quoted_content` (the full escape set,
+        fail closed on any invalid escape). Anything but a matched
+        quote pair reads `ok` False."""
+        stripped = text.strip()
+        if len(stripped) >= 2 and stripped[0] == stripped[-1] == "'":
+            return (True, stripped[1:-1].replace("''", "'"))
+        if len(stripped) >= 2 and stripped[0] == stripped[-1] == '"':
+            return TestMatrixRow0.yaml_decode_double_quoted_content(
+                stripped[1:-1])
+        return (False, None)
+
+    @staticmethod
     def yaml_quoted_span_end(text, start):
         """The offset just past the closing quote matching the
         quote opening `text` at `start` -- or None when it
@@ -11196,7 +11489,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if _T.strip_yaml_comment(trailing).strip() != "":
             return (False, None)
         folded = _T.yaml_fold_flow_lines(joined[1:end - 1], quote)
-        return (True, _T.unquote_scalar(quote + folded + quote))
+        return _T.yaml_decode_quoted_scalar(quote + folded + quote)
 
     @staticmethod
     def yaml_plain_join_lines(first, first_had, follow, key_indent):
@@ -11322,7 +11615,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if _T.yaml_block_value_has_trailing_content(
                     rest, key_indent):
                 return object()
-            return _T.unquote_scalar(first[:end])
+            ok, value = _T.yaml_decode_quoted_scalar(first[:end])
+            return value if ok else object()
         header = _T.yaml_block_scalar_header(first)
         if header is not None:
             decoded = _T.yaml_decode_block_scalar(
@@ -11387,9 +11681,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 return object()
             if _T.strip_yaml_comment(trailing).strip() != "":
                 return object()
-            return _T.unquote_scalar(
+            ok, value = _T.yaml_decode_quoted_scalar(
                 text[0] + _T.yaml_fold_flow_lines(
                     text[1:end - 1], text[0]) + text[0])
+            return value if ok else object()
         if "\t" in text:
             return object()
         if text.startswith("*") or text.startswith("!"):
@@ -19346,7 +19641,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (a name the parser cannot decode -- never silently a
         non-match) withholds every route the same way: the
         workflow no longer provably runs ONE canonical
-        static step."""
+        static step. The canonical step's EFFECTIVE FAILURE
+        POLICY must also read blocking on the route (its
+        step-level AND the job-level `continue-on-error:`
+        both blocking -- a step the workflow can pass after
+        failing contributes nothing there)."""
         job = "haskell"
         items = self.job_step_items(ci_text, job)
         triples = self.job_steps(ci_text, job)
@@ -19385,6 +19684,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return []
         if not self.step_condition_enabled(
                 condition, route, steps, pos):
+            return []
+        if not self.canonical_step_blocks_on_route(
+                ci_text, job, pos, route):
+            # The canonical step's failure must fail the workflow
+            # on this route (a step- or job-level
+            # `continue-on-error: true` lets GitHub pass after the
+            # step fails -- not the staged blocking gate).
             return []
         return [
             inv for inv in parity.parse_ci_step(ci_text)
@@ -21420,6 +21726,109 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.ci_static_step_invocations_on_route(
                 parity, anchorother_text, "main"))
+        # Mutation (escaped step name -- the reported layout): a
+        # SECOND step named `"Static\x20gates (build-free)"`
+        # (double-quoted with a numeric escape) -- PyYAML decodes
+        # the escape to a space and reads TWO canonical names
+        # (probed), so the ONE strict quoted-scalar decoder
+        # resolves escapes before comparison (an escape-blind read
+        # sees the literal `\x20` and counts one, crediting the
+        # first instead). The parsed count sees two (asserted)
+        # with zero undecodable (asserted -- the twin DECODES)
+        # and BOTH routes' proven sets are EMPTY (fail closed);
+        # the parity parser still carries the suite from the FIRST
+        # step (asserted -- same first-match residual). Split and
+        # flow twins pin the same decoder on the multi-line and
+        # flow layouts (one spelling decodes one way however laid
+        # out); an invalid-escape twin (`\q`) reads undecodable
+        # (PyYAML raises there -- fail closed, never silently a
+        # non-match).
+        escaped_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-escaped\n"
+            "        name: \"Static\\x20gates (build-free)\"\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(escaped_text), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(escaped_text), 0)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(escaped_text))
+        escapedsplit_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-escapedsplit\n"
+            "        name: \"Static\\x20gates\n"
+            "          (build-free)\"\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(escapedsplit_text), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(escapedsplit_text),
+            0)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escapedsplit_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escapedsplit_text, "main"),
+            [])
+        escapedflow_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - {id: static-escapedflow,"
+            " name: \"Static\\x20gates (build-free)\","
+            " run: echo hi}\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(escapedflow_text), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(escapedflow_text),
+            0)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escapedflow_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escapedflow_text, "main"),
+            [])
+        escapebad_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-escapebad\n"
+            "        name: \"Static\\qgates (build-free)\"\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(escapebad_text), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(escapebad_text),
+            1)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escapebad_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escapebad_text, "main"),
+            [])
         # Fail-closed mutants (undecodable step names -- never
         # silently non-canonical): each twin below carries a name
         # the parser cannot decode (an alias, a tag, a same-line
@@ -21588,6 +21997,31 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              "Static gates (build-free)"),
             ('"name": "Static gates (build-free)"', [],
              "Static gates (build-free)"),
+            ("name: \"Static\\x20gates (build-free)\"", [],
+             "Static gates (build-free)"),
+            ("name: \"Static\\u0020gates (build-free)\"", [],
+             "Static gates (build-free)"),
+            ("name: \"Static\\U00000020gates (build-free)\"",
+             [], "Static gates (build-free)"),
+            ("name: \"\\x53tatic gates (build-free)\"", [],
+             "Static gates (build-free)"),
+            ("name: \"a\\tb\"", [], "a\tb"),
+            ("name: \"a\\\"b\"", [], "a\"b"),
+            ("name: \"a\\\\b\"", [], "a\\b"),
+            ("name: \"a\\/b\"", [], "a/b"),
+            ("name: \"a\\ b\"", [], "a b"),
+            ("name: \"a\\Nb\"", [], "a\x85b"),
+            ("name: \"a\\_b\"", [], "a\xa0b"),
+            ("name: \"\\u00e9\"", [], "\u00e9"),
+            ("name: 'a\\x20b'", [], "a\\x20b"),
+            ("name: \"Static\\x20gates",
+             ["          (build-free)\"",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("{id: x,"
+             " name: \"Static\\x20gates (build-free)\","
+             " run: echo}",
+             [], "Static gates (build-free)"),
             ("name: >-",
              ["          Static gates (build-free)",
               "        run: echo hi"],
@@ -22186,6 +22620,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "name: a\tb",
             "name: &a\tfoo",
             "name: 'foo'\t# note",
+            "name: \"a\\qb\"",
+            "name: \"a\\sb\"",
+            "name: \"a\\'b\"",
+            "name: \"a\\X20b\"",
+            "name: \"a\\x2\"",
+            "name: \"a\\xZZ\"",
+            "name: \"a\\u12\"",
+            "name: \"a\\u12ZZ\"",
+            "name: \"a\\U00110000\"",
+            "name: \"a\\UFFFFFFFF\"",
         ]
         for first in undecodable_singles:
             with self.subTest(name=first):
@@ -22241,6 +22685,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
               "         run: echo hi}"]),
             ("{id: x, name: a: b, run: echo}", []),
             ("{id: x, name: - foo, run: echo}", []),
+            ("name: \"a\\q",
+             ["          b\"",
+              "        run: echo hi"]),
+            ("name: \"a\\x2",
+             ["          b\"",
+              "        run: echo hi"]),
+            ("{id: x, name: \"a\\qb\", run: echo}", []),
         ]
         for first, body in undecodable_multis:
             with self.subTest(name=first):
@@ -22266,6 +22717,247 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     want,
                     self.ci_static_step_invocations_on_route(
                         parity, root_step, "main"))
+        # Mutation: the marked static step gains
+        # `continue-on-error: true` -- the scoped command text is
+        # still PRESENT (asserted -- a text-presence check still
+        # passes) and the step still RUNS on both routes, but
+        # GitHub PASSES the job after the step fails (the
+        # step-level key "prevents a job from failing when a step
+        # fails"), so BOTH routes' proven sets are EMPTY (a
+        # failure-policy-blind gate credits the text instead).
+        # `false` keeps BOTH routes carrying (an ACCEPTANCE).
+        continued = ci_text.replace(
+            static_head,
+            static_head + "        continue-on-error: true\n")
+        self.assertIn(
+            "python3 scripts/test-gate-modes.py TestControllerContract"
+            " TestMatrixRow0",
+            continued)
+        self.assertEqual(self.static_step_name_count(continued), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(continued), 0)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued, "main"),
+            [])
+        continued_false = ci_text.replace(
+            static_head,
+            static_head + "        continue-on-error: false\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, continued_false, "pr"))
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, continued_false, "main"))
+        # Mutation: the `haskell` JOB gains `continue-on-error:
+        # true` instead -- the step text is untouched (asserted --
+        # a step-level-only check still passes), but GitHub PASSES
+        # the run after the job fails (the job-level key
+        # "prevents a workflow run from failing when a job
+        # fails"), so BOTH routes' proven sets are EMPTY; `false`
+        # keeps BOTH carrying (an ACCEPTANCE).
+        job_continued = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    continue-on-error: true\n"
+            "    needs: release-request\n")
+        self.assertIn(static_head, job_continued)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, job_continued, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, job_continued, "main"),
+            [])
+        job_continued_false = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    continue-on-error: false\n"
+            "    needs: release-request\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, job_continued_false, "pr"))
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, job_continued_false, "main"))
+        # Mutation: the step gains a route-varying expression
+        # (`${{ github.event_name == 'pull_request' }}`) -- true
+        # on PR (non-blocking there: the PR proven set is EMPTY)
+        # and false on main (blocking there: main still carries).
+        # An unproven expression (`${{ matrix.experimental }}`)
+        # empties BOTH (fail closed -- it can be true).
+        continued_expr = ci_text.replace(
+            static_head,
+            static_head
+            + "        continue-on-error:"
+            " ${{ github.event_name == 'pull_request' }}\n")
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_expr, "pr"),
+            [])
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, continued_expr, "main"))
+        continued_matrix = ci_text.replace(
+            static_head,
+            static_head
+            + "        continue-on-error:"
+            " ${{ matrix.experimental }}\n")
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_matrix, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_matrix, "main"),
+            [])
+        # Unit pins for failure-policy values (route pairs are
+        # (pr, main)): absent blocks everywhere; literals any
+        # case/quoting/wrapping; event/ref expressions decide per
+        # route; conjunctions/disjunctions over proven terms;
+        # paren-scoped negation; broken/unbalanced/unproven never
+        # blocks.
+        policy_cases = [
+            (None, (True, True)),
+            ("false", (True, True)),
+            ("False", (True, True)),
+            ("FALSE", (True, True)),
+            ("'false'", (True, True)),
+            ('"false"', (True, True)),
+            ("${{ false }}", (True, True)),
+            ("${{ False }}", (True, True)),
+            ("true", (False, False)),
+            ("True", (False, False)),
+            ("'true'", (False, False)),
+            ("${{ true }}", (False, False)),
+            ("${{ github.event_name == 'pull_request' }}",
+             (False, True)),
+            ("${{ github.event_name == 'push' }}",
+             (True, False)),
+            ("github.event_name == 'push'", (True, False)),
+            ("${{ github.ref == 'refs/heads/main' }}",
+             (True, False)),
+            ("${{ github.ref == 'refs/pull/123/merge' }}",
+             (False, True)),
+            ("${{ github.ref != 'refs/pull/123/merge' }}",
+             (False, False)),
+            ("${{ github.event_name != 'push' }}",
+             (False, True)),
+            ("${{ github.event_name == 'push'"
+             " && github.ref == 'refs/heads/main' }}",
+             (True, False)),
+            ("${{ github.event_name == 'pull_request'"
+             " || github.event_name == 'push' }}",
+             (False, False)),
+            ("${{ !(github.event_name == 'push') }}",
+             (False, True)),
+            ("${{ matrix.experimental }}", (False, False)),
+            ("${{ success() }}", (False, False)),
+            ("${{ always() }}", (False, False)),
+            ("yes", (False, False)),
+            ("1", (False, False)),
+            ("", (False, False)),
+            ("${{ true", (False, False)),
+            ("true }}", (False, False)),
+            ("${{ !github.event_name == 'push' }}",
+             (False, False)),
+        ]
+        for raw, (want_pr, want_main) in policy_cases:
+            with self.subTest(policy=raw):
+                self.assertEqual(
+                    self.continue_on_error_value_blocks(
+                        raw, "pr"),
+                    want_pr)
+                self.assertEqual(
+                    self.continue_on_error_value_blocks(
+                        raw, "main"),
+                    want_main)
+        self.assertFalse(self.continue_on_error_value_blocks(
+            self.BROKEN_CONTINUE, "pr"))
+        self.assertFalse(self.continue_on_error_value_blocks(
+            self.BROKEN_CONTINUE, "main"))
+        # Unit pins for failure-policy parsing (minimal step
+        # items + job texts): dash-line and body-line values,
+        # quoted spellings, missing reads None, duplicated keys
+        # and block-scalar/empty values read BROKEN_CONTINUE.
+        self.assertIsNone(self.haskell_step_continue_on_error(
+            6, "run: echo", ["        run: echo hi"]))
+        self.assertEqual(
+            self.haskell_step_continue_on_error(
+                6, "run: echo",
+                ["        continue-on-error: true",
+                 "        run: echo hi"]),
+            "true")
+        self.assertEqual(
+            self.haskell_step_continue_on_error(
+                6, "continue-on-error: ${{ false }}",
+                ["        run: echo hi"]),
+            "${{ false }}")
+        self.assertIs(
+            self.haskell_step_continue_on_error(
+                6, "continue-on-error: true",
+                ["        continue-on-error: false",
+                 "        run: echo hi"]),
+            self.BROKEN_CONTINUE)
+        self.assertIs(
+            self.haskell_step_continue_on_error(
+                6, "run: echo",
+                ["        continue-on-error: |",
+                 "        run: echo hi"]),
+            self.BROKEN_CONTINUE)
+        self.assertIs(
+            self.haskell_step_continue_on_error(
+                6, "run: echo",
+                ["        continue-on-error:",
+                 "        run: echo hi"]),
+            self.BROKEN_CONTINUE)
+        policy_job = ("jobs:\n"
+                      "  haskell:\n"
+                      "%s"
+                      "    steps:\n"
+                      "      - run: echo one\n")
+        self.assertIsNone(self.job_continue_on_error(
+            policy_job % "", "haskell"))
+        self.assertEqual(
+            self.job_continue_on_error(
+                policy_job % "    continue-on-error: true\n",
+                "haskell"),
+            "true")
+        self.assertIs(
+            self.job_continue_on_error(
+                policy_job
+                % "    continue-on-error: true\n"
+                "    continue-on-error: false\n",
+                "haskell"),
+            self.BROKEN_CONTINUE)
+        self.assertIs(
+            self.job_continue_on_error(
+                policy_job % "    continue-on-error:\n",
+                "haskell"),
+            self.BROKEN_CONTINUE)
+        # The live canonical step blocks on both routes (the
+        # durable gate: a future `continue-on-error: true`
+        # insertion flips these and fails this fixture).
+        live_pos = [
+            pos for pos, (dash_indent, first, body)
+            in enumerate(self.job_step_items(ci_text, "haskell"))
+            if self.haskell_step_name(dash_indent, first, body)
+            == self.STATIC_STEP_NAME]
+        self.assertEqual(len(live_pos), 1)
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            ci_text, "haskell", live_pos[0], "pr"))
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            ci_text, "haskell", live_pos[0], "main"))
         # Unit pins for working-directory resolution
         # (minimal workflow texts): the step value wins
         # over the job default, the job default over the
@@ -25420,6 +26112,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertTrue(self.workdir_is_checkout_root(
             self.step_effective_workdir(
                 ci_text, "haskell", positions[0])))
+        # The canonical step's EFFECTIVE FAILURE POLICY reads
+        # blocking on BOTH routes (a step- or job-level
+        # `continue-on-error: true` lets GitHub pass the workflow
+        # after the step fails -- the extracted shell still exits
+        # 23, so the exit-code legs alone stay passing there; these
+        # assertions fail the fixture instead). The mutated texts
+        # pin the discrimination (both read non-blocking on both
+        # routes -- the negative controls).
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            ci_text, "haskell", positions[0], "pr"))
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            ci_text, "haskell", positions[0], "main"))
+        static_head = "      - name: Static gates (build-free)\n"
+        continued = ci_text.replace(
+            static_head,
+            static_head + "        continue-on-error: true\n")
+        self.assertFalse(self.canonical_step_blocks_on_route(
+            continued, "haskell", positions[0], "pr"))
+        self.assertFalse(self.canonical_step_blocks_on_route(
+            continued, "haskell", positions[0], "main"))
+        job_continued = ci_text.replace(
+            "  haskell:\n    needs: release-request\n",
+            "  haskell:\n"
+            "    continue-on-error: true\n"
+            "    needs: release-request\n")
+        self.assertFalse(self.canonical_step_blocks_on_route(
+            job_continued, "haskell", positions[0], "pr"))
+        self.assertFalse(self.canonical_step_blocks_on_route(
+            job_continued, "haskell", positions[0], "main"))
         self.assertEqual(consumed.count(suite_line + "\n"), 1)
         step_path = self.fresh_path("ci-static-step.sh")
         step_path.write_text(consumed + "\n")
