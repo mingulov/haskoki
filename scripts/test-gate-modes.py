@@ -5493,6 +5493,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # Sentinel for a duplicated step/job `if:` (broken YAML: the
     # workflow is refused, so nothing runs -- never enabled).
     DUPLICATE_IF = object()
+    # Sentinel for an undecodable quoted step/job `if:` value (an
+    # unclosed scalar, trailing garbage, or an invalid escape --
+    # GitHub rejects the workflow, so nothing runs -- never
+    # enabled, fail closed like DUPLICATE_IF).
+    BROKEN_IF = object()
     # Sentinel for a broken `shell:`/defaults level (a duplicated
     # key, a non-map value, or a block-scalar shell: -- broken
     # YAML/a broken spec: the step never executes -- fail closed).
@@ -5769,7 +5774,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """One step item's `if:` value (None when absent): the dash
         line's own `if:` or the step-indent `if:` line, whichever the
         item carries (deeper lines are block content, never keys).
-        Two `if:` keys yield DUPLICATE_IF (broken YAML)."""
+        Two `if:` keys yield DUPLICATE_IF (broken YAML); a quoted
+        value strict-decodes (see `yaml_decode_if_value` --
+        undecodable reads BROKEN_IF, fail closed)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "if")
         if keyed is not None:
@@ -5785,7 +5792,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return TestMatrixRow0.DUPLICATE_IF
         if not found:
             return None
-        return TestMatrixRow0.unquote_scalar(
+        return TestMatrixRow0.yaml_decode_if_value(
             TestMatrixRow0.strip_yaml_comment(found[0]))
 
     @staticmethod
@@ -7345,7 +7352,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         never matters -- a job-level `if:` after `steps:` reads
         the same as one before it; step-level `if:` lines sit
         deeper and never match the 4-space key). Two `if:` keys
-        yield DUPLICATE_IF (broken YAML)."""
+        yield DUPLICATE_IF (broken YAML); a quoted value
+        strict-decodes (see `yaml_decode_if_value` --
+        undecodable reads BROKEN_IF, fail closed)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
@@ -7359,7 +7368,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return TestMatrixRow0.DUPLICATE_IF
         if not found:
             return None
-        return TestMatrixRow0.unquote_scalar(
+        return TestMatrixRow0.yaml_decode_if_value(
             TestMatrixRow0.strip_yaml_comment(found[0]))
 
     @staticmethod
@@ -7402,63 +7411,87 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         expression `expr` is PROVABLY true/false on `route`, else
         None (unproven -- the caller reads non-blocking, fail
         closed). Literals `true`/`false` (any case);
-        parenthesized groups; `!`-negation ONLY before a
-        parenthesized group (any other `!` placement stays
-        unproven -- the tighter-`!` precedence would mis-scope a
-        bare operand); top-level `&&` (any proven-false conjunct
-        proves false; all proven-true proves true) and `||` (any
-        proven-true proves true; all proven-false proves false);
-        and `github.event_name` / `github.ref` ==/!= string-literal
-        comparisons plus `startsWith(github.ref, '<prefix>')`
-        (via the shared per-route deciders). Status functions,
-        step/job contexts, matrix, and anything else stay
-        unproven (they can be true -- fail closed)."""
+        parenthesized groups; top-level `||` (any proven-true
+        proves true; all proven-false proves false) and `&&`
+        (any proven-false conjunct proves false; all
+        proven-true proves true) split FIRST, so a leading
+        `!` binds its operand only (GitHub binds `!`
+        tightest -- precedence `!` 16 over `==` 10 over `&&`
+        6 over `||` 5 -- `!(A) || B` is `(neg A) OR B`,
+        never `NOT (A OR B)`); a single term's leading `!`s
+        negate ONLY a parenthesized group (any other `!`
+        placement stays unproven), and a whole-covering
+        `!(group)` recurses so a composite interior still
+        evaluates under the parity; `github.event_name` /
+        `github.ref` ==/!= string-literal comparisons plus
+        `startsWith(github.ref, '<prefix>')` (via the shared
+        per-route deciders). Status functions, step/job
+        contexts, matrix, and anything else stay unproven
+        (they can be true -- fail closed)."""
         _T = TestMatrixRow0
         text = _T.condition_strip_parens(expr.strip())
-        negated = False
-        while text.startswith("!"):
-            rest = text[1:].strip()
-            if not rest.startswith("("):
-                return None
-            negated = not negated
-            text = _T.condition_strip_parens(rest)
-        if text.lower() == "true":
-            return not negated
-        if text.lower() == "false":
-            return negated
+        # Split the top-level composites FIRST: consuming a
+        # leading `!` before splitting would scope an inner
+        # operand negation over the whole composite (`!(A) ||
+        # B` misread as `!(A || B)` -- proven-TRUE misread as
+        # FALSE -- blocking misread -- fail-open). Each
+        # operand below keeps its own leading `!`s through
+        # the recursion (the same split-before-negate order
+        # as `condition_status_expr_states`).
         or_parts = _T.condition_split_top_or(text)
         if len(or_parts) > 1:
             vals = [_T.continue_expr_truth(p, route)
                     for p in or_parts]
             if any(v is True for v in vals):
-                result = True
-            elif all(v is False for v in vals):
-                result = False
-            else:
-                return None
-            return (not result) if negated else result
+                return True
+            if all(v is False for v in vals):
+                return False
+            return None
         and_parts = _T.condition_split_top_and(text)
         if len(and_parts) > 1:
             vals = [_T.continue_expr_truth(p, route)
                     for p in and_parts]
             if any(v is False for v in vals):
-                result = False
-            elif all(v is True for v in vals):
-                result = True
-            else:
+                return False
+            if all(v is True for v in vals):
+                return True
+            return None
+        # A single term: leading `!`s negate ONLY a
+        # parenthesized group (any other `!` placement stays
+        # unproven -- the tighter-`!` precedence would
+        # mis-scope a bare operand).
+        negated = False
+        saw_bang = False
+        while text.startswith("!"):
+            saw_bang = True
+            rest = text[1:].strip()
+            if not rest.startswith("("):
                 return None
-            return (not result) if negated else result
+            negated = not negated
+            text = _T.condition_strip_parens(rest)
+        if saw_bang:
+            # A `!`-covering group: the interior evaluates on
+            # its own (it can itself be composite -- recurse),
+            # then the parity applies.
+            inner = _T.continue_expr_truth(text, route)
+            if inner is None:
+                return None
+            return (not inner) if negated else inner
+        if text.lower() == "true":
+            return True
+        if text.lower() == "false":
+            return False
         squashed = _T.condition_squash_space(text)
         event = _T.condition_event_term_decided(squashed, route)
         if event is not None:
-            return (not event) if negated else event
+            return event
         ref = _T.continue_ref_term_truth(squashed, route)
         if ref is not None:
-            return (not ref) if negated else ref
+            return ref
         startswith = _T.condition_startswith_term_decided(
             squashed, route)
         if startswith is not None:
-            return (not startswith) if negated else startswith
+            return startswith
         return None
 
     @staticmethod
@@ -7625,7 +7658,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         outright, so an `always()` hiding behind `||` enables
         nothing)."""
         _T = TestMatrixRow0
-        if condition is None or condition is _T.DUPLICATE_IF:
+        if condition is None or condition is _T.DUPLICATE_IF \
+                or condition is _T.BROKEN_IF:
             return False
         text = _T.unquote_scalar(
             _T.strip_yaml_comment(condition)).strip()
@@ -8115,7 +8149,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         _T = TestMatrixRow0
         if condition is None:
             return True
-        if condition is _T.DUPLICATE_IF:
+        if condition is _T.DUPLICATE_IF \
+                or condition is _T.BROKEN_IF:
             return False
         text = _T.unquote_scalar(
             _T.strip_yaml_comment(condition)).strip()
@@ -8343,9 +8378,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         tri-state rule).
         Operands must be non-empty (a missing operand is
         a broken expression -- GitHub errors -- never a
-        selected value). String literals read raw-inner
-        (either quote style, same as the historical
-        prefix capture); `true`/`false`/`null` read
+        selected value). String literals read strict-decoded
+        (either quote style, via `condition_quoted_literal`
+        -- the historical raw-inner prefix capture is
+        SUPERSEDED: an undecodable literal stays
+        indeterminate); `true`/`false`/`null` read
         lowercase-only (the runner lexer matches
         `Ordinal` -- an uppercase spelling is not a
         keyword); numbers read per
@@ -8440,7 +8477,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     if truth is not None else None
             elif len(single) >= 2 and single[0] == single[-1] \
                     and single[0] in ("'", '"'):
-                value = ("str", single[1:-1])
+                literal = _T.condition_quoted_literal(single)
+                value = ("str", literal) \
+                    if literal is not None else None
             elif single == "true":
                 value = ("bool", True)
             elif single == "false":
@@ -8675,7 +8714,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         _T = TestMatrixRow0
         if condition is None:
             return True
-        if condition is _T.DUPLICATE_IF:
+        if condition is _T.DUPLICATE_IF \
+                or condition is _T.BROKEN_IF:
             return False
         text = _T.unquote_scalar(
             _T.strip_yaml_comment(condition)).strip()
@@ -9958,7 +9998,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         anything but a grouped literal), unbalanced
         grouping, empty segments, and any trailing text
         read None (unmodeled -- never a false
-        path)."""
+        path). Literal-indexed segments strict-decode per
+        quote style (singles take `''` to `'` with
+        backslashes literal -- a lone `'` always closes;
+        doubles take the shared double-quoted table, and an
+        undecodable segment reads None -- fail closed)."""
+        _T = TestMatrixRow0
         segs = []
         i, n = 0, len(text)
         while i < n and text[i] in " \t\n":
@@ -10003,11 +10048,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                         chars.append("'")
                         i += 2
                         continue
-                    if char == "\\" and i + 1 < n:
+                    if quote == "'" and char == "'":
+                        closed = True
+                        i += 1
+                        break
+                    if quote == '"' and char == "\\" \
+                            and i + 1 < n:
+                        chars.append(char)
                         chars.append(text[i + 1])
                         i += 2
                         continue
-                    if char == quote:
+                    if quote == '"' and char == quote:
                         closed = True
                         i += 1
                         break
@@ -10015,6 +10066,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     i += 1
                 if not closed:
                     return None
+                if quote == '"':
+                    ok, decoded = \
+                        _T.yaml_decode_double_quoted_content(
+                            "".join(chars))
+                    if not ok:
+                        return None
+                    segment = decoded
+                else:
+                    segment = "".join(chars)
                 while i < n and text[i] in " \t\n":
                     i += 1
                 while grouped > 0:
@@ -10027,7 +10087,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 if i >= n or text[i] != "]":
                     return None
                 i += 1
-                segs.append("".join(chars))
+                segs.append(segment)
             else:
                 match = re.match(r"[A-Za-z0-9_-]+", text[i:])
                 if match is None:
@@ -10038,12 +10098,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def condition_quoted_literal(text):
-        """The inner text when `text` is ONE WHOLE quoted string
-        literal (either quote style, matching quotes, nothing
-        else -- a token stream containing comparison operators
-        is NOT a plain string: `'a' == 'b'` is a comparison
-        evaluating to false, never a truthy blob -- the
-        first-and-last-char fold is SUPERSEDED) -- else None."""
+        """The DECODED value when `text` is ONE WHOLE quoted
+        string literal (either quote style, matching quotes,
+        nothing else -- a token stream containing comparison
+        operators is NOT a plain string: `'a' == 'b'` is a
+        comparison evaluating to false, never a truthy blob --
+        the first-and-last-char fold is SUPERSEDED) -- escapes
+        decoded through the ONE shared decoder
+        (`yaml_decode_quoted_scalar` -- the same table step
+        names use: single quotes take `''` to `'` with
+        backslashes literal; doubles take the full set) --
+        else None (not a plain string, OR undecodable: an
+        invalid escape, or a single-quoted backslash-quote (a
+        lone `'` always closes a single-quoted scalar, so a
+        backslash-skipped close is trailing garbage) -- the
+        callers fail closed on None)."""
         stripped = text.strip()
         if len(stripped) < 2 or stripped[0] not in ("'", '"'):
             return None
@@ -10053,7 +10122,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return None
         if stripped[close + 1:].strip() != "":
             return None
-        return stripped[1:close]
+        if stripped[0] == "'":
+            # A single-quoted scalar closes at the first lone
+            # `'` (backslashes literal -- no `\'` escape): the
+            # shared close scan skips backslash-quote pairs, so
+            # re-walk strictly -- a strict close short of the
+            # shared close is trailing garbage (fail closed).
+            i = 1
+            while i < close:
+                if stripped.startswith("''", i):
+                    i += 2
+                    continue
+                if stripped[i] == "'":
+                    return None
+                i += 1
+        ok, value = TestMatrixRow0.yaml_decode_quoted_scalar(
+            stripped[:close + 1])
+        if not ok:
+            return None
+        return value
 
     @staticmethod
     def condition_path_comparison(squashed, path):
@@ -10659,7 +10746,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         unary-`!` run whose operand (bare or parenthesized --
         the group evaluates first, then `!` applies) is
         followed by a top-level `==`/`!=` comparison against a
-        string literal or a typed numeric literal (see
+        string literal (strict-decoded -- an undecodable far
+        side folds nothing) or a typed numeric literal (see
         `condition_rewrite_bang_operand_comparisons`) -- the
         GitHub replacement (a constant, or the operand
         comparison restated) plus the offset just past the far
@@ -10784,8 +10872,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 i += 1
             if not closed:
                 return None
-            number = _T.condition_coerce_number(
-                "".join(literal_chars))
+            ok, decoded = _T.yaml_decode_quoted_scalar(
+                literal_quote + "".join(literal_chars)
+                + literal_quote)
+            if not ok:
+                return None  # undecodable: no fold (fail closed)
+            number = _T.condition_coerce_number(decoded)
         else:
             # An unquoted far side: a typed numeric literal only
             # (the runner lexes a `-`/`+`/digit-led token to its
@@ -11248,6 +11340,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return TestMatrixRow0.yaml_decode_double_quoted_content(
                 stripped[1:-1])
         return (False, None)
+
+    @staticmethod
+    def yaml_decode_if_value(text):
+        """The `if:` VALUE for the comment-stripped `text` (or
+        BROKEN_IF): a leading quote OPENS a quoted scalar in
+        YAML, so the value must be exactly one of them --
+        strict-decoded through the ONE shared decoder
+        (`yaml_decode_quoted_scalar` -- the same escape table
+        step names use -- over the exact quoted span, so a
+        mismatched quote, an unclosed scalar, trailing
+        garbage, or an undecodable escape reads BROKEN_IF);
+        anything else passes through verbatim (a plain scalar
+        carries no escapes). BROKEN_IF disables everywhere
+        (fail closed -- GitHub rejects the workflow)."""
+        _T = TestMatrixRow0
+        stripped = text.strip()
+        if stripped[:1] in ("'", '"'):
+            if len(stripped) < 2 \
+                    or stripped[0] != stripped[-1]:
+                return _T.BROKEN_IF
+            end = _T.yaml_quoted_span_end(stripped, 0)
+            if end is None or stripped[end:].strip() != "":
+                return _T.BROKEN_IF
+            ok, value = _T.yaml_decode_quoted_scalar(
+                stripped[:end])
+            if not ok:
+                return _T.BROKEN_IF
+            return value
+        return stripped
 
     @staticmethod
     def yaml_quoted_span_end(text, start):
@@ -20562,6 +20683,184 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.ci_static_step_invocations_on_route(
                 parity, need_conditioned, "main"),
             [])
+        # Mutation: the static step conditioned `!= 'push'`
+        # (plain control -- PR carries, main skips), and the
+        # same at job level: escape decoding below must match
+        # these verdicts exactly (the decoding is the only
+        # delta -- a control-blind check stays passing).
+        plain_ne = ci_text.replace(
+            static_head,
+            static_head
+            + "        if: github.event_name != 'push'\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, plain_ne, "pr"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, plain_ne, "main"),
+            [])
+        plain_ne_job = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    if: github.event_name != 'push'\n"
+            "    needs: release-request\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, plain_ne_job, "pr"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, plain_ne_job, "main"),
+            [])
+        # Mutation: the step conditioned `!= "p\x75sh"` -- the
+        # escape decodes to `push`, so PR carries and main
+        # skips (identical to the plain control -- a verbatim
+        # literal reads `p\x75sh` and carries BOTH instead).
+        # Same at job level (the shared deciders).
+        escaped_ne = ci_text.replace(
+            static_head,
+            static_head
+            + "        if: github.event_name != \"p\\x75sh\"\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_ne, "pr"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_ne, "main"),
+            [])
+        escaped_ne_job = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    if: github.event_name != \"p\\x75sh\"\n"
+            "    needs: release-request\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_ne_job, "pr"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_ne_job, "main"),
+            [])
+        # Mutation: the symmetric `== "p\x75sh"` -- main
+        # carries, PR skips (step and job level -- a verbatim
+        # literal skips BOTH instead).
+        escaped_eq = ci_text.replace(
+            static_head,
+            static_head
+            + "        if: github.event_name == \"p\\x75sh\"\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_eq, "main"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_eq, "pr"),
+            [])
+        escaped_eq_job = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    if: github.event_name == \"p\\x75sh\"\n"
+            "    needs: release-request\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_eq_job, "main"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_eq_job, "pr"),
+            [])
+        # Mutation: the step conditioned on BOTH events via
+        # escaped `!=` conjuncts -- each route falsifies one
+        # conjunct, so BOTH routes skip (step and job level --
+        # verbatim literals carry BOTH instead).
+        escaped_both = ci_text.replace(
+            static_head,
+            static_head
+            + "        if: github.event_name != \"p\\x75sh\""
+            " && github.event_name != \"pull_req\\x75est\"\n")
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_both, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_both, "main"),
+            [])
+        escaped_both_job = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    if: github.event_name != \"p\\x75sh\""
+            " && github.event_name != \"pull_req\\x75est\"\n"
+            "    needs: release-request\n")
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_both_job, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escaped_both_job, "main"),
+            [])
+        # Mutation: the WHOLE `if:` value YAML-quoted
+        # (`"github.event_name != 'p\x75sh'"`) -- the outer
+        # double quotes decode first, so PR carries and main
+        # skips (step and job level -- a lenient whole-value
+        # unquote carries BOTH instead).
+        quoted_whole = ci_text.replace(
+            static_head,
+            static_head
+            + "        if: \"github.event_name != 'p\\x75sh'\"\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, quoted_whole, "pr"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, quoted_whole, "main"),
+            [])
+        quoted_whole_job = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    if: \"github.event_name != 'p\\x75sh'\"\n"
+            "    needs: release-request\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, quoted_whole_job, "pr"))
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, quoted_whole_job, "main"),
+            [])
+        # Mutation: the whole `if:` value undecodable
+        # (`"\q"` -- invalid escape, GitHub rejects the
+        # workflow) -- BOTH routes skip, fail closed (step
+        # and job level -- a lenient read carries BOTH).
+        broken_whole = ci_text.replace(
+            static_head,
+            static_head
+            + "        if: \"github.event_name != '\\q'\"\n")
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, broken_whole, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, broken_whole, "main"),
+            [])
+        broken_whole_job = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    if: \"github.event_name != '\\q'\"\n"
+            "    needs: release-request\n")
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, broken_whole_job, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, broken_whole_job, "main"),
+            [])
         # Mutation: the marked static step gains
         # `shell: bash -n {0}` -- the scoped command text is
         # still PRESENT (asserted -- a text-presence check
@@ -22821,6 +23120,66 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.ci_static_step_invocations_on_route(
                 parity, continued_matrix, "main"),
             [])
+        # Mutation: the step gains a pure-OR negation
+        # (`!(event == 'schedule') || ref != 'refs/heads/other'`)
+        # -- `!` binds its operand only, so the expression is
+        # TRUE on both routes (non-blocking -- BOTH proven
+        # sets EMPTY). Scoping the `!` over the whole OR
+        # misreads TRUE as FALSE and carries BOTH instead.
+        # Same at job level (the shared evaluator).
+        continued_or_neg = ci_text.replace(
+            static_head,
+            static_head
+            + "        continue-on-error: ${{"
+            " !(github.event_name == 'schedule')"
+            " || github.ref != 'refs/heads/other' }}\n")
+        self.assertEqual(self.static_step_name_count(
+            continued_or_neg), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(
+                continued_or_neg), 0)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_or_neg, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_or_neg, "main"),
+            [])
+        continued_or_neg_job = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    continue-on-error: ${{"
+            " !(github.event_name == 'schedule')"
+            " || github.ref != 'refs/heads/other' }}\n"
+            "    needs: release-request\n")
+        self.assertIn(static_head, continued_or_neg_job)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_or_neg_job, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_or_neg_job, "main"),
+            [])
+        # Mutation: the reported OR-negation shape
+        # (`!(event == 'push') || ref == 'refs/heads/main'`)
+        # -- TRUE on both routes (non-blocking -- BOTH
+        # proven sets EMPTY); whole-OR scoping carries main.
+        continued_or_push = ci_text.replace(
+            static_head,
+            static_head
+            + "        continue-on-error: ${{"
+            " !(github.event_name == 'push')"
+            " || github.ref == 'refs/heads/main' }}\n")
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_or_push, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, continued_or_push, "main"),
+            [])
         # Unit pins for failure-policy values (route pairs are
         # (pr, main)): absent blocks everywhere; literals any
         # case/quoting/wrapping; event/ref expressions decide per
@@ -22860,6 +23219,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              " || github.event_name == 'push' }}",
              (False, False)),
             ("${{ !(github.event_name == 'push') }}",
+             (False, True)),
+            ("${{ !(github.event_name == 'schedule')"
+             " || github.ref != 'refs/heads/other' }}",
+             (False, False)),
+            ("${{ !(github.event_name == 'push')"
+             " || github.ref == 'refs/heads/main' }}",
+             (False, False)),
+            ("${{ !(github.event_name == 'push')"
+             " || github.event_name == 'pull_request' }}",
+             (False, True)),
+            ("${{ !(github.event_name == 'push')"
+             " && github.ref == 'refs/heads/main' }}",
+             (True, True)),
+            ("${{ !(github.event_name == 'push'"
+             " || github.event_name == 'pull_request') }}",
+             (True, True)),
+            ("${{ !(github.event_name == 'push'"
+             " && github.ref == 'refs/heads/main') }}",
              (False, True)),
             ("${{ matrix.experimental }}", (False, False)),
             ("${{ success() }}", (False, False)),
@@ -25320,6 +25697,62 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.job_condition(quoted_job_keys, "job"), "false")
         self.assertEqual(
             self.job_needs(quoted_job_keys, "job"), ["other"])
+        # Quoted `if:` values strict-decode (step and job
+        # level): double-quoted escapes decode, single-quoted
+        # backslashes stay literal, and an invalid escape or
+        # trailing garbage reads BROKEN_IF (fail closed).
+        quoted_if_step = ("jobs:\n"
+                          "  job:\n"
+                          "    steps:\n"
+                          "      - run: echo one\n"
+                          "        if: \"github.event_name"
+                          " != 'p\\x75sh'\"\n")
+        if_items = self.job_step_items(quoted_if_step, "job")
+        self.assertEqual(len(if_items), 1)
+        self.assertEqual(
+            self.haskell_step_condition(*if_items[0]),
+            "github.event_name != 'push'")
+        self.assertIs(
+            self.haskell_step_condition(
+                6, "run: echo",
+                ["        if: \"github.event_name != '\\q'\"",
+                 "        run: echo hi"]),
+            self.BROKEN_IF)
+        self.assertEqual(
+            self.haskell_step_condition(
+                6, "run: echo",
+                ["        if: 'a\\nb'",
+                 "        run: echo hi"]),
+            "a\\nb")
+        self.assertIs(
+            self.haskell_step_condition(
+                6, "run: echo",
+                ['        if: "true" extra',
+                 "        run: echo hi"]),
+            self.BROKEN_IF)
+        self.assertIs(
+            self.haskell_step_condition(
+                6, "run: echo",
+                ["        if: 'push' == github.event_name",
+                 "        run: echo hi"]),
+            self.BROKEN_IF)
+        quoted_if_job = ("jobs:\n"
+                         "  job:\n"
+                         "    if: \"github.event_name"
+                         " != 'p\\x75sh'\"\n"
+                         "    steps:\n"
+                         "      - run: echo one\n")
+        self.assertEqual(
+            self.job_condition(quoted_if_job, "job"),
+            "github.event_name != 'push'")
+        broken_if_job = ("jobs:\n"
+                         "  job:\n"
+                         "    if: \"github.event_name != '\\q'\"\n"
+                         "    steps:\n"
+                         "      - run: echo one\n")
+        self.assertIs(
+            self.job_condition(broken_if_job, "job"),
+            self.BROKEN_IF)
         quoted_steps = ("jobs:\n"
                         "  job:\n"
                         "    'steps':\n"
@@ -27959,6 +28392,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  route in ("main", "push")),
                 ('"PUSH" == github["event_name"]',
                  route in ("main", "push")),
+                ('github.event_name != "p\\x75sh"',
+                 route == "pr"),
+                ('github.event_name == "p\\x75sh"',
+                 route in ("main", "push")),
+                ("github.event_name != 'p\\x75sh'",
+                 True),
+                ('github.event_name != "\\q"',
+                 False),
+                ('github.event_name == "\\q"',
+                 False),
+                ("github.event_name != 'don\\'t'",
+                 False),
+                ("github['event_nam\\e'] == 'push'",
+                 False),
+                ("github[\"event_nam\\x65\"] == 'push'",
+                 route in ("main", "push")),
+                ("github[\"event_nam\\e\"] == 'push'",
+                 False),
             ]
             for text, want in event_cases:
                 self.assertEqual(
@@ -27979,6 +28430,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  route == "main"),
                 ("github.ref == 'refs/heads/other'",
                  False),
+                ('github.ref == "refs/heads/mai\\x6e"',
+                 route == "main"),
+                ('github.ref != "refs/heads/mai\\x6e"',
+                 route == "pr"),
                 ("success() && github.ref != 'refs/heads/main'",
                  route == "pr"),
                 ("GitHub.REF == 'REFS/HEADS/MAIN'",
@@ -28024,6 +28479,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  route == "pr"),
                 ('startsWith(github.ref, "refs/heads/")',
                  route in ("main", "push")),
+                ('startsWith(github.ref, "refs/heads/mai\\x6e")',
+                 route == "main"),
+                ('!startsWith(github.ref, "refs/heads/mai\\x6e")',
+                 route == "pr"),
+                ("startsWith(github.ref, 'refs/heads/mai\\x6e')",
+                 False),
                 ("startsWith(github.ref, 'refs/tags/v')",
                  False),
                 ("startsWith(github.ref, 'REFS/HEADS/')",
@@ -28153,6 +28614,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.assertFalse(
                 self.step_condition_enabled(
                     self.DUPLICATE_IF, route),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    self.BROKEN_IF, route),
+                route)
+            self.assertFalse(
+                self.step_condition_may_run_tri(
+                    self.BROKEN_IF, route),
+                route)
+            self.assertFalse(
+                self.condition_has_always_term(
+                    self.BROKEN_IF),
                 route)
         # Unit pins for reachability (raw run texts): statically-dead
         # commands never yield (`false &&`, `true ||`, `if false`,
@@ -34181,6 +34654,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              {"push": True, "pr": True, "main": True}),
             ("${{ !((!true || 'x') == 'x' && true) == '1' }}",
              {"push": False, "pr": False, "main": False}),
+            ('github.event_name != "p\\x75sh"',
+             {"push": False, "pr": True, "main": False}),
+            ('github.event_name == "p\\x75sh"',
+             {"push": True, "pr": False, "main": True}),
         ]
         for text, want in may_cases:
             for route, verdict in want.items():
@@ -34290,6 +34767,39 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertEqual(
             self.condition_argument_value("'x' && !true"),
             ("bool", False))
+        # String literals strict-decode (either quote style):
+        # double-quoted escapes decode, single-quoted
+        # backslashes stay literal, undecodable stays
+        # indeterminate (fail closed downstream).
+        self.assertEqual(
+            self.condition_argument_value('"p\\x75sh"'),
+            ("str", "push"))
+        self.assertEqual(
+            self.condition_argument_value("'p\\x75sh'"),
+            ("str", "p\\x75sh"))
+        self.assertIsNone(
+            self.condition_argument_value('"\\q"'))
+        # The far-side literal of a bang-operand comparison
+        # strict-decodes before the numeric coercion: the
+        # escaped digit follows the SAME path as the plain
+        # digit (the status-operand restatement -- a verbatim
+        # read misfolds the `==` to `false` instead); an
+        # undecodable far side folds nothing (fail closed --
+        # the text passes through to the downstream
+        # tri-state deciders).
+        self.assertEqual(
+            self.condition_rewrite_bang_operand_comparisons(
+                '!false == "\\x31"'),
+            self.condition_rewrite_bang_operand_comparisons(
+                '!false == "1"'))
+        self.assertEqual(
+            self.condition_rewrite_bang_operand_comparisons(
+                '!false == "\\x31"'),
+            '!(false)')
+        self.assertEqual(
+            self.condition_rewrite_bang_operand_comparisons(
+                '!false == "\\q"'),
+            '!false == "\\q"')
         self.assertEqual(
             self.condition_rewrite_bang_operand_comparisons(
                 "!((!true || 'x') == 'x' && true) == '0'"),
