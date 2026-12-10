@@ -10143,6 +10143,71 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         a token (the lexer reads it as string bytes), so
         the scan tracks single-quoted spans (`''` escapes;
         backslashes literal -- a lone `'` always closes).
+        The gate fires under EITHER of TWO quote readings:
+        the GitHub-faithful scan above, OR the downstream
+        splitters' scan below (which skips backslash-quote
+        pairs inside quotes and takes no `''` escape -- the
+        exact walk of `condition_split_top_and` /
+        `condition_split_top_or` / `condition_split_top_comma`
+        / `condition_split_top_comparison` /
+        `condition_has_top_or` / `condition_group_close` /
+        `condition_squash_space` /
+        `condition_rewrite_bang_operand_comparisons` /
+        `condition_unmodeled_term_may_run` /
+        `condition_bang_binds_chain`). The two readings
+        disagree exactly on `\'` shapes (a backslash before
+        a single quote: GitHub reads literal-backslash then
+        string-close, the splitters skip the pair -- without
+        a backslash-quote pair both walks hold identical
+        quote state at every offset, since `''` pairs
+        contribute even parity either way), and the
+        gate-blind-while-parseable combination (`\'`-prefix
+        + inner-`"` comparison + null/empty-selecting
+        `||`/`&&` tail, e.g. `startsWith(github.ref,
+        '\'' == "q" || null)` -- GitHub-faithful reads the
+        `"` as content of an unclosed string (parse error,
+        never executes) while the splitters still split
+        and carry) is a FALSE GREEN. The gate ALSO fires
+        when the GitHub-faithful scan ends inside a
+        single-quoted string (an UNCLOSED string -- a lex
+        error on GitHub whatever follows, so the step
+        never executes even when every `"` reads as
+        content under both scans, e.g.
+        `startsWith(github.ref, '"' == '\'' || null)`
+        -- the SISTER shape with the `"` on the content
+        side, which the splitters still split and carry).
+        The gate ALSO fires on a backslash OUTSIDE
+        single-quoted strings (same scan -- a stray
+        backslash is no keyword char, so the runner's
+        lexer takes
+        the same `ReadKeywordToken` / `IsLegalKeyword`
+        ParseException path as a `"` token, and the
+        step never executes -- while the splitters read
+        their `\'` skips and carry, e.g.
+        `startsWith(github.ref, '\\\'' == 'a\'' || null)`).
+        Firing on all four conditions keeps gate and
+        splitters in AGREEMENT by construction: gate-blind
+        means GitHub lexes the text cleanly (balanced
+        single-quoted strings, no stray backslash) AND
+        every `"` sits inside single-quoted regions under
+        BOTH scans, so no downstream walk can lex one as
+        a token (every sub-parse -- split parts, paren-
+        stripped, squashed, rewritten -- starts at a
+        splitter-outside offset and preserves splitter
+        quote state, so a part opening with `"` is
+        splitter-outside in the whole; the `''`-handling
+        walks agree with the splitters at every `"`
+        offset; the strict single-quote validators only
+        narrow, never widen, tokenhood -- and an S-top-
+        level split falling INSIDE a GitHub string yields
+        pieces the strict validators reject).
+        Newly-gated shapes are all GitHub lex errors
+        (a `"` token under either reading, an unclosed
+        string, or a stray backslash) -- correct-closed,
+        never over-fire; legit expressions (balanced
+        single quotes, backslashes only as string
+        content, `"` only as single-quoted content) read
+        identically under both scans and decide normally.
         Serves the carry (enabled) verdicts, which fail
         closed to never-executing on such text."""
         in_single = False
@@ -10162,6 +10227,43 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 i += 1
                 continue
             if char == '"':
+                return True
+            if char == "\\":
+                # A stray backslash outside strings takes
+                # the runner's ParseException path (no
+                # keyword char reads it) -- the step never
+                # executes, so the gate fires here too.
+                return True
+            i += 1
+        if in_single:
+            # An unclosed single-quoted string lex-errors on
+            # GitHub (the step never executes) even when no
+            # `"` reads as a token -- the splitters may still
+            # split and carry such text (their `\'` skip
+            # closes what GitHub leaves open), so the gate
+            # must fire here too.
+            return True
+        # The downstream splitters' reading (exact mirror of
+        # their quote tracking: backslash escapes the next
+        # char INSIDE quotes only, no `''` handling -- a `"`
+        # outside single-quoted regions here is a token
+        # downstream even when the GitHub-faithful scan
+        # above reads it as string content).
+        quote = None
+        i = 0
+        while i < n:
+            char = text[i]
+            if quote is not None:
+                if char == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if char == quote:
+                    quote = None
+                i += 1
+                continue
+            if char == "'":
+                quote = "'"
+            elif char == '"':
                 return True
             i += 1
         return False
@@ -28506,6 +28608,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # `(E-flipped)` carry on any route).
                 ("(!(github.event_name == 'push') == \"\\x31\"",
                  False),
+                # A `"` INSIDE a single-quoted literal is content,
+                # not a token -- the expression decides normally
+                # (no `\'` prefix, so both quote readings agree).
+                ("github.event_name != 'say \"hi\"'",
+                 True),
             ]
             for text, want in event_cases:
                 self.assertEqual(
@@ -28693,6 +28800,47 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  False),
                 ("!startsWith(github.ref, unknown_fn() || null)",
                  False),
+                # The r43e scanner-divergence family: a `\'`-prefix
+                # blinds the GitHub-faithful quote scan while the
+                # downstream splitters still split and carry -- the
+                # gate fires under EITHER reading, so every shape
+                # never-carries on EVERY route (the balanced-quote
+                # twin keeps gating too).
+                ("startsWith(github.ref, '\\'' == \"q\" || null)",
+                 False),
+                ("startsWith(github.ref, '\\'' == \"q\" || '')",
+                 False),
+                ("startsWith(github.ref,"
+                 " '\\'' != \"q\" && null)",
+                 False),
+                ("startsWith(github.ref,"
+                 " '\\'' != \"q\" && 'refs/heads/')",
+                 False),
+                ("${{ startsWith(github.ref,"
+                 " '\\'' == \"q\" || null) }}",
+                 False),
+                ("startsWith('\\'' == \"q\" || null, github.ref)",
+                 False),
+                ("startsWith(github.ref, 'a' == \"q\" || null)",
+                 False),
+                # The SISTER shapes: the `"` sits on the
+                # content side (`'"'`) while the `\'`-tail
+                # leaves the string UNCLOSED (a lex error on
+                # GitHub -- never executes -- while the
+                # splitters still split and carry), plus the
+                # no-`"` sibling and the stray-backslash
+                # shape (also lex errors, also carried
+                # pre-fix): all never-carry on EVERY route.
+                ("startsWith(github.ref, '\"' == '\\'' || null)",
+                 False),
+                ("startsWith(github.ref,"
+                 " '\"' != '\\'' && null)",
+                 False),
+                ("startsWith(github.ref, '\\'' == 'q' || null)",
+                 False),
+                ("startsWith(github.ref,"
+                 " '\\\\\\'' == 'a\\'' || null)",
+                 False),
             ]
             for text, want in startswith_cases:
                 self.assertEqual(
@@ -28730,6 +28878,59 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 self.condition_has_always_term(
                     "always() && github.event_name != \"push\""),
                 route)
+            # The r43e family at job level (the shared gate --
+            # never-carry on EVERY route) plus the `always()`
+            # conjunction and the gate-unit pins.
+            gate_job_wf = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    if: %s\n    steps:\n"
+                "      - run: echo hi\n")
+            for gate_cond in (
+                    "startsWith(github.ref, '\\'' == \"q\" || null)",
+                    "startsWith(github.ref,"
+                    " '\\'' != \"q\" && 'refs/heads/')",
+                    "${{ startsWith(github.ref,"
+                    " '\\'' == \"q\" || null) }}",
+                    "startsWith('\\'' == \"q\" || null, github.ref)",
+                    "startsWith(github.ref, '\"' == '\\'' || null)",
+                    "startsWith(github.ref,"
+                    " '\\\\\\'' == 'a\\'' || null)"):
+                self.assertFalse(
+                    self.job_runs_on_route(
+                        gate_job_wf % gate_cond, "probe", route),
+                    (gate_cond, route))
+            self.assertFalse(
+                self.condition_has_always_term(
+                    "always() && startsWith(github.ref,"
+                    " '\\'' == \"q\" || null)"),
+                route)
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "startsWith(github.ref, '\\'' == \"q\" || null)"))
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "startsWith(github.ref, 'a' == \"q\" || null)"))
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "'\"' == '\\'' || null"))
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "'\\\\\\'' == 'a\\'' || null"))
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "'\\'' == 'q' || null"))
+            self.assertFalse(
+                self.condition_has_inner_double_quote(
+                    "github.event_name != 'say \"hi\"'"))
+            self.assertFalse(
+                self.condition_has_inner_double_quote(
+                    "startsWith(github.ref, 'refs/heads/')"))
+            self.assertFalse(
+                self.condition_has_inner_double_quote(
+                    "github.event_name != 'p\\x75sh'"))
         # Unit pins for reachability (raw run texts): statically-dead
         # commands never yield (`false &&`, `true ||`, `if false`,
         # post-`exit`/`exec` in the same scope (including inside a
