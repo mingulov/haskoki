@@ -15,11 +15,15 @@
 # STICKY-FULL latch (sampled BEFORE classification and AGAIN after
 # provisioning; a change or newly-unresolvable value at EITHER point sets
 # identity_changed=true and a change-back does NOT clear it, so drift
-# during classification or provisioning is still observed), decides FINAL
+# during classification or provisioning is still observed), validates the
+# three banked identity headers from the coherent receipt copy against the
+# current values (a banked-vs-current mismatch latches too, so banked-side
+# forcing never depends on the classifier), decides FINAL
 # mode through the
 # bankability gates (verdict=task stands ONLY with the activation marker
 # present at the classified rev, a previous receipt selected, all three
-# PRE identities resolved, the latch clear, and no --force-full), emits
+# PRE identities resolved, all three banked headers validated against
+# them, the latch clear, and no --force-full), emits
 # the FINAL run-request.json (PRE 8 + mode/run_id/forced/identity_changed/
 # lane_image_id = 13 fields) at evidence_dir/run-request.json, then enters
 # the fresh checkout and invokes the runner via the FROZEN two-step
@@ -605,6 +609,43 @@ if len(modes) == 1 and modes[0] in ("full", "task"):
 PYEOF
 }
 
+# The BANKED identity headers are parsed INDEPENDENTLY of each other and of
+# the mode line: the coherent receipt copy is read as bytes and each
+# identity value decoded separately, so malformed (non-UTF-8) bytes in one
+# line never abort the others (each resolves to UNRESOLVED instead).
+# Prints three lines (checker pin, proxy-pair hash, toolchain image id;
+# empty = banked-unresolved): exactly one line per header plus a strict
+# shape match are required, mirroring the comparing classifier's rule
+# (missing/duplicated/malformed/unparseable -> unresolved -> full). An
+# unreadable copy resolves all three to unresolved (fail closed through
+# the banked gate below, never an abort before FINAL).
+parse_banked_identities() {
+  python3 - "$1" <<'PYEOF'
+import re, sys
+shapes = (("checker-pin:", r"[0-9a-f]{40}"),
+          ("proxy-pair:", r"[0-9a-f]{64}:[0-9a-f]{64}"),
+          ("image id:", r"sha256:[0-9a-f]{64}"))
+try:
+    with open(sys.argv[1], "rb") as handle:
+        raw = handle.read().splitlines()
+except OSError:
+    raw = []
+for prefix, shape in shapes:
+    marker = prefix.encode("ascii")
+    vals = [ln[len(marker):].strip() for ln in raw
+            if ln.startswith(marker)]
+    if len(vals) != 1:
+        print("")
+        continue
+    try:
+        value = vals[0].decode("ascii")
+    except UnicodeDecodeError:
+        print("")
+        continue
+    print(value if re.fullmatch(shape, value) is not None else "")
+PYEOF
+}
+
 PREV_REV=""
 PREV_PATH=""
 PREV_MODE=""
@@ -830,12 +871,57 @@ if [ "$CHECKER_MID" != "$CHECKER_PRE" ] \
   printf 'bank-run: identity changed pre-launch; sticky full latched\n' >&2
 fi
 
+# --- banked-identity validation + comparison (controller-owned forcing) ---
+# Task dispatch must not depend on the classifier for banked-side forcing:
+# the controller validates all three banked identity headers from the
+# COHERENT receipt copy (read once, under the store lock) and compares them
+# against the current PRE values BEFORE the gates below decide FINAL mode.
+# A missing/malformed/unparseable banked header (with current resolved)
+# refuses task through the banked gate (latch clear -- unresolved on the
+# banked side, like an unresolved PRE identity); a banked-vs-current
+# MISMATCH sets the sticky latch (identity_changed=true -- the runner
+# re-checks it and executes full regardless of the verdict). Identities
+# with an unresolved CURRENT side skip this comparison (the null gate
+# below already refuses those with the latch clear).
+BANKED_UNRESOLVED="false"
+if [ -n "$PREV_REV" ]; then
+  _banked_out=$(parse_banked_identities "$PREV_PATH")
+  BANKED_CHECKER=$(printf '%s\n' "$_banked_out" | sed -n '1p')
+  BANKED_PROXY=$(printf '%s\n' "$_banked_out" | sed -n '2p')
+  BANKED_TOOLCHAIN=$(printf '%s\n' "$_banked_out" | sed -n '3p')
+  if [ -n "$CHECKER_PRE" ]; then
+    if [ -z "$BANKED_CHECKER" ]; then
+      BANKED_UNRESOLVED="true"
+    elif [ "$BANKED_CHECKER" != "$CHECKER_PRE" ]; then
+      IDENTITY_CHANGED="true"
+      printf 'bank-run: banked checker pin differs; sticky full latched\n' >&2
+    fi
+  fi
+  if [ -n "$PROXY_PRE" ]; then
+    if [ -z "$BANKED_PROXY" ]; then
+      BANKED_UNRESOLVED="true"
+    elif [ "$BANKED_PROXY" != "$PROXY_PRE" ]; then
+      IDENTITY_CHANGED="true"
+      printf 'bank-run: banked proxy pair differs; sticky full latched\n' >&2
+    fi
+  fi
+  if [ -n "$TOOLCHAIN_PRE" ]; then
+    if [ -z "$BANKED_TOOLCHAIN" ]; then
+      BANKED_UNRESOLVED="true"
+    elif [ "$BANKED_TOOLCHAIN" != "$TOOLCHAIN_PRE" ]; then
+      IDENTITY_CHANGED="true"
+      printf 'bank-run: banked toolchain id differs; sticky full latched\n' >&2
+    fi
+  fi
+fi
+
 # --- FINAL mode: every bankability gate must hold for task dispatch ---
 # The classifier already ran (its verdict stays observable at
 # classifier.verdict) but cannot override any gate: task dispatches ONLY
 # when the verdict is task AND the activation marker is present at the
 # classified rev AND a previous receipt was selected AND all three PRE
-# identities resolved AND the sticky latch is clear AND the run is not
+# identities resolved AND all three banked identity headers validated
+# against them AND the sticky latch is clear AND the run is not
 # forced. Anything else runs full (never task mode on unknown inputs).
 if [ "$MODE" = "task" ]; then
   if [ "$IDENTITY_CHANGED" = "true" ]; then
@@ -850,6 +936,9 @@ if [ "$MODE" = "task" ]; then
   elif [ -z "$CHECKER_PRE" ] || [ -z "$PROXY_PRE" ] \
       || [ -z "$TOOLCHAIN_PRE" ]; then
     printf 'bank-run: task refused: unresolved PRE identity\n' >&2
+    MODE="full"
+  elif [ "$BANKED_UNRESOLVED" = "true" ]; then
+    printf 'bank-run: task refused: unresolved banked identity\n' >&2
     MODE="full"
   elif [ "$MARKER_PRESENT" != "true" ]; then
     printf 'bank-run: task refused: gate-modes marker absent at rev\n' >&2

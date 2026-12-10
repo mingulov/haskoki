@@ -1521,6 +1521,130 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertIn("mode=full reason=unresolved-toolchain",
                       (ev / "stub-classifier-log.txt").read_text())
 
+    def test_banked_identity_headers_forced_full_without_classifier(self):
+        # The controller validates and compares all three banked
+        # identity headers from the coherent receipt copy BEFORE
+        # task dispatch -- it must not depend on the classifier
+        # for banked-side forcing. Every leg below runs the
+        # ALWAYS-TASK stub with all three PRE identities
+        # resolved: a missing/malformed banked header refuses
+        # task through the banked gate (latch clear), a
+        # banked-vs-current mismatch sets the sticky latch;
+        # every mutation leg dispatches + executes full with
+        # the task verdict preserved. The control (valid
+        # headers) dispatches task.
+        mutations = {
+            "checker": {
+                "prefix": "checker-pin:",
+                "malformed": "checker-pin: NOT-A-PIN",
+                "latch_msg": "banked checker pin differs",
+            },
+            "proxy": {
+                "prefix": "proxy-pair:",
+                "malformed": "proxy-pair: not-a-hash",
+                "latch_msg": "banked proxy pair differs",
+            },
+            "toolchain": {
+                "prefix": "image id:",
+                "malformed": "image id: not-an-id",
+                "latch_msg": "banked toolchain id differs",
+            },
+        }
+        for identity, spec in mutations.items():
+            for kind in ("missing", "malformed", "changed"):
+                with self.subTest(identity=identity, kind=kind):
+                    fix = self.task_setup(
+                        classifier=STUB_CLASSIFIER_TASK)
+                    store = (fix["outer"] / "ws" / "evidence"
+                             / "bank-receipts")
+                    gen = next(iter(
+                        store.glob("%s-*" % fix["parent"])))
+                    receipt = gen / "receipt.txt"
+                    if kind == "missing":
+                        kept = [
+                            ln for ln in receipt.read_text()
+                            .splitlines()
+                            if not ln.startswith(spec["prefix"])]
+                        receipt.write_text("\n".join(kept) + "\n")
+                        self.assertNotIn(spec["prefix"],
+                                         receipt.read_text())
+                    elif kind == "malformed":
+                        kept = [
+                            spec["malformed"]
+                            if ln.startswith(spec["prefix"]) else ln
+                            for ln in receipt.read_text()
+                            .splitlines()]
+                        receipt.write_text("\n".join(kept) + "\n")
+                        self.assertIn(spec["malformed"],
+                                      receipt.read_text())
+                    else:
+                        if identity == "checker":
+                            changed = "checker-pin: %s" % fix["c1"]
+                        elif identity == "proxy":
+                            changed = "proxy-pair: %s" % (
+                                self.pair_hash(b"shim-v2",
+                                               b"proxy-v1"))
+                        else:
+                            changed = "image id: sha256:%s" % (
+                                "22" * 32)
+                        kept = [
+                            changed
+                            if ln.startswith(spec["prefix"]) else ln
+                            for ln in receipt.read_text()
+                            .splitlines()]
+                        receipt.write_text("\n".join(kept) + "\n")
+                        self.assertIn(changed, receipt.read_text())
+                    proc, nonce = self.run_bank(
+                        fix["bank"], fix["head"], fix["src"],
+                        fix["env"])
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    ev = self.evidence_dir(fix["outer"], fix["head"],
+                                           nonce)
+                    pre = self.read_json(ev / "pre-request.json")
+                    self.assertIsNotNone(pre["prev_receipt"])
+                    self.assertEqual(pre["checker_pin"], fix["c2"])
+                    self.assertEqual(
+                        pre["proxy_pair_hash"],
+                        self.pair_hash(b"shim-v1", b"proxy-v1"))
+                    self.assertEqual(pre["toolchain_image_id"],
+                                     fix["toolchain"])
+                    self.assertEqual(
+                        (ev / "classifier.verdict").read_text(),
+                        "mode=task\n")
+                    final = self.read_json(ev / "run-request.json")
+                    self.assertEqual(final["mode"], "full")
+                    runner_log = self.parse_stub_log(
+                        ev / "stub-runner-log.txt")
+                    self.assertEqual(runner_log["argv"], "")
+                    self.assertEqual(
+                        (ev / "stub-executed.txt").read_text()
+                        .strip(), "full")
+                    if kind == "changed":
+                        self.assertIs(
+                            final["identity_changed"], True)
+                        self.assertIn(spec["latch_msg"],
+                                      proc.stderr)
+                    else:
+                        self.assertIs(
+                            final["identity_changed"], False)
+                        self.assertIn(
+                            "task refused: unresolved banked "
+                            "identity", proc.stderr)
+        # Positive control: valid headers + always-task still
+        # dispatch task (the banked comparison holds).
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+
     # -- sticky-full latch (change-back still full, per identity) -------------
 
     def assert_changeback_still_full(self, fix, hook, extra_env=None):
@@ -5411,41 +5535,59 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_spec_is_noexec(shell):
         """True when the resolved shell spec never executes its
         script. The spec's argv parses generally (probed on
-        bash 5.3.9 and dash 0.5.12 -- both agree structurally):
-        `-n` (exact or in a `-` letter cluster) latches
-        noexec (the shell reads the script for syntax and
-        runs nothing); `-o`/`+o` CONSUME the next argv word
-        as the option name -- `noexec` under `-o` latches
-        (`shell: bash -o noexec {0}` runs nothing), a name
-        outside the shell's table (or a missing operand --
-        which would consume the runner-appended script path)
+        bash 5.3.9 and dash 0.5.12 (the lane ubuntu:26.04
+        image's dash) -- both agree structurally): the
+        EFFECTIVE noexec option state tracks through the
+        script operand -- `-n` / `-o noexec` SET it, `+n` /
+        `+o noexec` CLEAR it, in order (`bash -o noexec
+        +o noexec {0}` EXECUTES -- the later `+o`
+        re-enables -- as does `bash -n +n {0}`, in both
+        shells; only effective-noexec AT the script
+        operand disqualifies -- the round-30 latch-on-
+        first rule is SUPERSEDED); `-o`/`+o` CONSUME the
+        next argv word as the option name -- a name outside
+        the shell's table (or a missing operand -- which
+        would consume the runner-appended script path)
         ERRORS the whole invocation (probed rc 2, silent --
-        nothing runs either), while a valid other name (or
-        any `+o` name) continues; a cluster `o` consumes
-        the next word the same way and the cluster rest
-        STILL parses (probed `-on pipefail` latching via
-        its `n`); `-O`/`+O` (bash only -- dash rejects
-        `-O` outright, and `sh` may be dash, so both fail
+        nothing runs either), while a valid other name
+        continues; a cluster `o` consumes the next word
+        the same way and the cluster rest STILL parses
+        (probed `-on pipefail` latching via its `n`);
+        `-O`/`+O` (bash only -- dash rejects `-O`
+        outright, and `sh` may be dash, so both fail
         closed) consume the next word as a shopt name; a
         cluster `O` fails closed (probed erroring).
-        `+n`/`+o` UNSET (probed executing) -- a later unset
-        after a latch over-approximates to noexec
-        (fail-closed, same as `-n +n`). `--` ends option
-        parsing: trailing `--` (or `-- {0}`) executes the
-        runner's script (probed), while any other word after
-        `--` becomes the script instead (probed `cannot
-        open -n` -- the run text never runs; the round-29
-        stop-and-execute `--` rule is SUPERSEDED). An
-        unparseable/empty spec fails closed. `sh` reads
-        the dash (intersection) table; an unknown binary
-        fails closed on ANY `-o`/`-O` (its option tables
-        are unknowable). Still unmodeled (documented
-        misses): `-s`, `-c` (whose operand consumption
-        hijacks the script), `-D`, `--noexec` (probed
-        invalid in both shells -- nothing runs), other
-        long options, unknown binaries' non-`-o` flags,
-        and `-O` shopt-name validity (a consumed plain
-        word is assumed valid)."""
+        Syntax-only dump modes never execute either: `-D`
+        / `+D` (exact or clustered, either sign -- probed
+        dumping on bash (rc 0, a later `+n` does NOT
+        re-enable) and `Illegal option` (rc 2) on dash)
+        and the long forms `--dump-strings` /
+        `--dump-po-strings` (exact -- probed dumping on
+        bash -- or suffixed -- probed `invalid option`
+        on bash, `Illegal option` on dash -- nothing
+        runs in every case). `--` ends option parsing:
+        trailing `--` (or `-- {0}`) runs the runner's
+        script under the effective state (probed), while
+        any other word after `--` becomes the script
+        instead (probed `cannot open -n` -- the run text
+        never runs; the round-29 stop-and-execute `--`
+        rule is SUPERSEDED). An unparseable/empty spec
+        fails closed. `sh` reads the dash (intersection)
+        table; an unknown binary fails closed on ANY
+        `-o`/`-O` (its option tables are unknowable) and
+        latches on the first `-n` (same reason -- no
+        effective-state tracking there), while `-D` /
+        the dump longs stay misses for it (a bare `-D`
+        is overloaded across binaries -- `java
+        -D<name>=<value>` executes -- so only known
+        shells recognize it; documented miss). Still
+        unmodeled (documented misses): `-s`, `-c` (whose
+        operand consumption hijacks the script),
+        `--noexec` (probed invalid in both shells --
+        nothing runs), other long options, unknown
+        binaries' non-`-o` flags, and `-O` shopt-name
+        validity (a consumed plain word is assumed
+        valid)."""
         _T = TestMatrixRow0
         try:
             words = shlex.split(shell, posix=True)
@@ -5463,24 +5605,31 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         else:
             table = frozenset()
             known = False
+        noexec = False
         pos, total = 1, len(words)
         while pos < total:
             word = words[pos]
             if word == "--":
                 rest = words[pos + 1:]
                 if not rest or rest[0] == "{0}":
-                    return False
+                    return noexec
                 return True
+            if word.startswith("--dump-strings") \
+                    or word.startswith("--dump-po-strings"):
+                if known:
+                    return True
+                pos += 1
+                continue
             if word == "-o" or word == "+o":
                 if not known:
                     return True
                 if pos + 1 >= total:
                     return True
                 name = words[pos + 1]
-                if word == "-o" and name == "noexec":
-                    return True
                 if name not in table:
                     return True
+                if name == "noexec":
+                    noexec = (word == "-o")
                 pos += 2
                 continue
             if word == "-O" or word == "+O":
@@ -5505,18 +5654,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                         if pos + 1 >= total:
                             return True
                         name = words[pos + 1]
-                        if sign == "-" and name == "noexec":
-                            return True
                         if name not in table:
                             return True
+                        if name == "noexec":
+                            noexec = (sign == "-")
                     elif letter == "O":
                         return True
-                    elif letter == "n" and sign == "-":
-                        return True
+                    elif letter == "n":
+                        if not known:
+                            if sign == "-":
+                                return True
+                        else:
+                            noexec = (sign == "-")
+                    elif letter == "D":
+                        if known:
+                            return True
                 pos += 1
                 continue
             pos += 1
-        return False
+        return noexec
 
     @staticmethod
     def step_shell_executes(workflow_text, job, pos):
@@ -6331,40 +6487,52 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return None  # extends into the branch name: undecided
 
     @staticmethod
-    def condition_string_value(text):
-        """The static string value of a `startsWith` second
-        argument EXPRESSION, or None when it is not a
-        statically-known string (indeterminate -- the callers
-        map None to unproven WITHOUT negating, per the
-        tri-state rule). The argument parses AS an expression:
-        surrounding parens strip; a top-level `||` yields the
-        SELECTED value by operand truthiness (the runner's
-        `Or` node returns the first truthy value or the last
-        -- so `'REFS/PULL/12' || ''` IS `'REFS/PULL/12'`,
-        and `false || 'refs/heads/'` IS `'refs/heads/'`
-        (the known falsy operand selects the known string));
-        a top-level `&&` yields its first falsy operand's
-        value else its last (the runner's `And`); a string
-        literal (either quote style, raw inner -- same as
-        the historical prefix capture) yields its text. Each
-        operand's truthiness reads per
-        `condition_operand_truthiness` (booleans, null,
-        numbers, and known strings decide; an unknown
-        operand -- a call, an ident, a comparison --
-        yields None, so the whole stays indeterminate:
-        `unknown() || 'a'` never selects; a `!`-selected
-        operand is a boolean, never a known string).
-        Operands must be non-empty (a missing operand is a
-        broken expression -- GitHub errors -- never a
-        selected value). A selected NON-string (a boolean,
-        null, a number) is not a known string either -- the
-        round-29 strict known-strings-only rule is SUPERSEDED
-        for short-circuit-decidable shapes (`'a' || unknown()`
-        IS `'a'` -- GitHub never evaluates past the first
-        truthy operand), while genuinely indeterminate
-        selections (unknown-first, unknown-last-after-falsy,
-        non-string selected) stay None per the tri-state
-        rule."""
+    def condition_known_truthy(value):
+        """True when the KNOWN GitHub value (see
+        `condition_argument_value`) is truthy per the
+        runner's `IsFalsy` (null, false, 0, and the empty
+        string are falsy; every other known value is
+        truthy)."""
+        kind, payload = value
+        if kind == "str":
+            return payload != ""
+        if kind == "bool":
+            return payload
+        if kind == "null":
+            return False
+        return payload != 0.0 and payload == payload
+
+    @staticmethod
+    def condition_argument_value(text):
+        """The KNOWN GitHub value of a `startsWith`-argument
+        operand -- `("str", s)` / `("bool", b)` /
+        `("null", None)` / `("num", f)` -- or None when it
+        is genuinely unknown (a call, an ident, a
+        comparison -- anything whose value the runner
+        computes from unmodeled inputs). Known primitives
+        stay DISTINCT from unknown values through `||`/
+        `&&` selection (faithful short-circuit per the
+        runner's `Or`/`And` nodes: `a || b` is a when a
+        is truthy else b; `a && b` is b when a is truthy
+        else a -- so `false || null` IS null (known),
+        `'a' || unknown()` IS `'a'` (GitHub never
+        evaluates past the first truthy operand), while
+        `unknown() || 'a'` stays indeterminate);
+        surrounding parens strip; a `!` of a known value
+        is a known boolean (the runner's `Not` returns
+        `IsFalsy`), while a `!` of an unknown value stays
+        unknown (Kleene NOT through the tri-state rule).
+        Operands must be non-empty (a missing operand is
+        a broken expression -- GitHub errors -- never a
+        selected value). String literals read raw-inner
+        (either quote style, same as the historical
+        prefix capture); `true`/`false`/`null` read
+        lowercase-only (the runner lexer matches
+        `Ordinal` -- an uppercase spelling is not a
+        keyword); numbers read per
+        `condition_coerce_number` (`Infinity`/`NaN`
+        spellings stay unknown -- the runner-only
+        keywords never pinned)."""
         _T = TestMatrixRow0
         stripped = _T.condition_strip_parens(text.strip())
         if _T.condition_has_top_or(stripped):
@@ -6372,27 +6540,98 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if any(part.strip() == "" for part in parts):
                 return None
             for part in parts:
-                truth = _T.condition_operand_truthiness(part)
-                if truth is None:
+                value = _T.condition_argument_value(part)
+                if value is None:
                     return None
-                if truth:
-                    return _T.condition_string_value(part)
-            return _T.condition_string_value(parts[-1])
+                if _T.condition_known_truthy(value):
+                    return value
+            return _T.condition_argument_value(parts[-1])
         parts = _T.condition_split_top_and(stripped)
         if len(parts) > 1:
             if any(part.strip() == "" for part in parts):
                 return None
             for part in parts:
-                truth = _T.condition_operand_truthiness(part)
-                if truth is None:
+                value = _T.condition_argument_value(part)
+                if value is None:
                     return None
-                if not truth:
-                    return _T.condition_string_value(part)
-            return _T.condition_string_value(parts[-1])
-        if len(stripped) >= 2 and stripped[0] == stripped[-1] \
-                and stripped[0] in ("'", '"'):
-            return stripped[1:-1]
-        return None
+                if not _T.condition_known_truthy(value):
+                    return value
+            return _T.condition_argument_value(parts[-1])
+        negated = False
+        single = stripped
+        while single.startswith("!"):
+            negated = not negated
+            single = _T.condition_strip_parens(
+                single[1:].strip())
+            if _T.condition_has_top_or(single) \
+                    or len(_T.condition_split_top_and(
+                        single)) > 1:
+                break  # a `!(compound)` remainder: any
+                # leading `!` inside it binds ITS OWN operand
+                # (precedence 16 over `&&`/`||`), so the
+                # remainder recurses through this same descent
+                # instead of feeding more `!`s to this level.
+        if single == "":
+            return None
+        if _T.condition_has_top_or(single) \
+                or len(_T.condition_split_top_and(single)) > 1:
+            value = _T.condition_argument_value(single)
+        elif len(single) >= 2 and single[0] == single[-1] \
+                and single[0] in ("'", '"'):
+            value = ("str", single[1:-1])
+        elif single == "true":
+            value = ("bool", True)
+        elif single == "false":
+            value = ("bool", False)
+        elif single == "null":
+            value = ("null", None)
+        else:
+            number = _T.condition_coerce_number(single)
+            value = ("num", number) \
+                if number is not None else None
+        if value is None:
+            return None
+        if negated:
+            return ("bool", not _T.condition_known_truthy(
+                value))
+        return value
+
+    @staticmethod
+    def condition_string_value(text):
+        """The static string value of a `startsWith` second
+        argument EXPRESSION, or None when it is
+        indeterminate (the callers map None to unproven
+        WITHOUT negating, per the tri-state rule). The
+        argument parses AS an expression: surrounding
+        parens strip; a top-level `||`/`&&` SELECTS its
+        known value by faithful short-circuit (see
+        `condition_argument_value` -- `false || null` IS
+        null (known, not indeterminate)); the SELECTED
+        known value then converts to its string form per
+        the runner's `ConvertToString` (which `StartsWith`
+        applies to its primitive-checked arguments):
+        null -> `""` (so `false || null` matches EVERY
+        ref), booleans -> `"true"`/`"false"`, numbers ->
+        G15 invariant (`".15g"`-emulated, lowercased with
+        the prefix), strings -> themselves. Genuinely
+        indeterminate selections (unknown-first,
+        unknown-last-after-falsy, a selected unknown)
+        stay None per the tri-state rule -- the round-30
+        selected-non-string rule is SUPERSEDED (a known
+        primitive converts; only the genuinely unknown
+        stays indeterminate)."""
+        _T = TestMatrixRow0
+        value = _T.condition_argument_value(text)
+        if value is None:
+            return None
+        kind, payload = value
+        if kind == "str":
+            return payload
+        if kind == "null":
+            return ""
+        if kind == "bool":
+            return "true" if payload else "false"
+        return format(payload, ".15g")
 
     @staticmethod
     def condition_startswith_prefix(squashed):
@@ -7598,9 +7837,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         Mixed forms (`needs['route'].outputs['skip']`)
         normalize the same way. The ROOT is always a bare
         name (an index cannot open a path -- `['github']`
-        is not a root reference in GitHub). Non-literal
-        indices (`a[0]`, `a[b]`), empty segments, and any
-        trailing text read None (unmodeled -- never a false
+        is not a root reference in GitHub). Balanced
+        grouping around the index operand strips before
+        the literal matches (`github[('ref')]` is
+        `github.ref` -- the runner accepts grouping
+        inside an index and evaluates the key;
+        whitespace may pad the parens). Non-literal
+        indices (`a[0]`, `a[b]`, `a[('x'+'y')]` --
+        anything but a grouped literal), unbalanced
+        grouping, empty segments, and any trailing text
+        read None (unmodeled -- never a false
         path)."""
         segs = []
         i, n = 0, len(text)
@@ -7624,8 +7870,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 return None
             if i < n and text[i] == "[":
                 i += 1
-                while i < n and text[i] in " \t\n":
-                    i += 1
+                grouped = 0
+                while True:
+                    while i < n and text[i] in " \t\n":
+                        i += 1
+                    if i < n and text[i] == "(":
+                        grouped += 1
+                        i += 1
+                    else:
+                        break
                 if i >= n or text[i] not in ("'", '"'):
                     return None
                 quote = text[i]
@@ -7653,6 +7906,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     return None
                 while i < n and text[i] in " \t\n":
                     i += 1
+                while grouped > 0:
+                    if i >= n or text[i] != ")":
+                        return None
+                    grouped -= 1
+                    i += 1
+                    while i < n and text[i] in " \t\n":
+                        i += 1
                 if i >= n or text[i] != "]":
                     return None
                 i += 1
@@ -7763,75 +8023,79 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         token in any letter case -- the runner's context
         lookups are `OrdinalIgnoreCase`) -- and
         every other value is truthy), else None (calls and
-        unknown idents -- truthiness unproven). Groups and
-        `!`-chains recurse (each `!` flips -- but a
-        `!(compound)` remainder splits FIRST, since an
-        inner leading `!` binds its own operand, never the
-        whole conjunction); a grouped `&&`/`||` evaluates
-        its operands' truthiness FIRST (the runner's
+        unknown idents -- truthiness unproven). The descent
+        splits the top-level binary operators FIRST at each
+        level (`||` -- truthy iff any operand is; `&&` --
+        truthy iff every operand is -- the runner's
         `And`/`Or` nodes return the first falsy/truthy value
-        or the last, so a conjunction is truthy iff every
-        operand is and a disjunction iff any is --
-        `github.ref && github.event_name` is truthy);
-        string literals read by emptiness; number literals
-        by zero-ness. An empty remainder reads None (a
-        missing operand is a broken expression, not a falsy
-        value)."""
+        or the last, so `github.ref && github.event_name`
+        is truthy), then handles prefix `!`s on the
+        resulting SINGLE operands (each `!` flips -- a
+        `!` binds its operand only (precedence 16, above
+        `&&` 6 and `||` 5); a remainder that is STILL
+        compound (a `!(...)` group) recurses through this
+        same descent). Consuming a leading `!` BEFORE
+        splitting would scope an inner operand negation
+        over the whole conjunction (`!github.ref && false`
+        misread as `!(github.ref && false)` -- the round-30
+        consume-first loop is SUPERSEDED). String literals
+        read by emptiness; number literals by zero-ness.
+        An empty remainder reads None (a missing operand is
+        a broken expression, not a falsy value)."""
         _T = TestMatrixRow0
-        rest = text.strip()
-        negated = False
-        while True:
-            rest = _T.condition_strip_parens(rest.strip())
-            if rest.startswith("!"):
-                negated = not negated
-                rest = _T.condition_strip_parens(
-                    rest[1:].strip())
-                if _T.condition_has_top_or(rest) \
-                        or len(_T.condition_split_top_and(
-                            rest)) > 1:
-                    break  # a `!(compound)` remainder: any
-                    # leading `!` inside it binds ITS OWN
-                    # operand (precedence 16 over `&&`/`||`),
-                    # so the compound splits below instead of
-                    # feeding more `!`s to this level.
-                continue
-            break
-        if rest == "":
-            return None
+        rest = _T.condition_strip_parens(text.strip())
         if _T.condition_has_top_or(rest):
             values = [_T.condition_operand_truthiness(part)
                       for part in _T.condition_split_top_or(
                           rest)]
             if any(item is None for item in values):
                 return None
-            value = any(values)
+            return any(values)
+        parts = _T.condition_split_top_and(rest)
+        if len(parts) > 1:
+            values = [_T.condition_operand_truthiness(part)
+                      for part in parts]
+            if any(item is None for item in values):
+                return None
+            return all(values)
+        negated = False
+        single = rest
+        while single.startswith("!"):
+            negated = not negated
+            single = _T.condition_strip_parens(
+                single[1:].strip())
+            if _T.condition_has_top_or(single) \
+                    or len(_T.condition_split_top_and(
+                        single)) > 1:
+                break  # a `!(compound)` remainder: any
+                # leading `!` inside it binds ITS OWN operand
+                # (precedence 16 over `&&`/`||`), so the
+                # remainder recurses through this same descent
+                # instead of feeding more `!`s to this level.
+        if single == "":
+            return None
+        if _T.condition_has_top_or(single) \
+                or len(_T.condition_split_top_and(single)) > 1:
+            value = _T.condition_operand_truthiness(single)
         else:
-            parts = _T.condition_split_top_and(rest)
-            if len(parts) > 1:
-                values = [_T.condition_operand_truthiness(
-                    part) for part in parts]
-                if any(item is None for item in values):
-                    return None
-                value = all(values)
+            value = None
+            if _T.condition_context_path(single) in (
+                    ("github", "ref"),
+                    ("github", "event_name")):
+                value = True
+            elif single.lower() == "true":
+                value = True
+            elif single.lower() == "false" \
+                    or single.lower() == "null":
+                value = False
+            elif len(single) >= 2 and single[0] == single[-1] \
+                    and single[0] in ("'", '"'):
+                value = single[1:-1] != ""
             else:
-                value = None
-                if _T.condition_context_path(rest) in (
-                        ("github", "ref"),
-                        ("github", "event_name")):
-                    value = True
-                elif rest.lower() == "true":
-                    value = True
-                elif rest.lower() == "false" \
-                        or rest.lower() == "null":
-                    value = False
-                elif len(rest) >= 2 and rest[0] == rest[-1] \
-                        and rest[0] in ("'", '"'):
-                    value = rest[1:-1] != ""
-                else:
-                    number = _T.condition_coerce_number(rest)
-                    if number is not None:
-                        value = number != 0.0 \
-                            and number == number
+                number = _T.condition_coerce_number(single)
+                if number is not None:
+                    value = number != 0.0 \
+                        and number == number
         if value is None:
             return None
         if negated:
@@ -12923,11 +13187,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def sdist_track_assignments(command, assigns):
-        """Record the run block's simple `NAME=literal`
-        assignments into `assigns` (in command order -- the
-        folds call this per reachable command): a standalone
-        `NAME=literal` command, or `NAME=literal` words of an
-        `export` command (both persist -- probed). The value
+        """Record the command's shell-scope simple
+        `NAME=literal` assignments into `assigns` (the
+        scope's frame -- the folds call this per reachable
+        command with its scope's map, so a subshell-body
+        or command-substitution assignment never reaches
+        the parent map): a standalone `NAME=literal`
+        command, or `NAME=literal` words of an `export`
+        command (both persist -- probed). The value
         must be literal (no `$`, no backquote); a dynamic
         value (`$(...)`, backquotes, `$`-carrying), an array
         or `+=` assignment, or an `unset` FORGETS the name
@@ -13049,11 +13316,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         action-search covers the unknown cwd, so it deletes
         all), or a forced (no `--dry-run`) `git clean` path
         likewise. Removal operands expand `$NAME`/`${NAME}`
-        through `assigns` (the run block's tracked simple
-        assignments -- see `sdist_track_assignments` -- so
-        `rm -rf "$verify_dir"` after
-        `verify_dir=/tmp/sdist-verify` deletes what the name
-        holds); a STILL-unresolvable operand (an unknown
+        through `assigns` (the command's shell-scope
+        tracked simple assignments -- see
+        `sdist_track_assignments` -- so `rm -rf
+        "$verify_dir"` after `verify_dir=/tmp/sdist-verify`
+        deletes what the name holds in that scope); a
+        STILL-unresolvable operand (an unknown
         variable, a positional, command substitution,
         backquotes -- anything carrying `$` or a backquote
         past expansion) deletes ALL pairs, for EVERY removal
@@ -13184,6 +13452,56 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return set()
 
     @staticmethod
+    def sdist_scoped_command_frames(run_text, event=None, ref=None):
+        """`[(command, assigns), ...]` of shell run text: every
+        reachable command (same yield set as
+        `run_text_matches` -- same preprocessing and
+        reachability) with its shell scope's LIVE
+        assignment map. Scoping mirrors the sdist-rebuild
+        cwd tracker (see
+        `rebuild_payload_builds_and_tests`): every `(...)`
+        / command-substitution body gets its own frame
+        (fresh-inherited from its parent shell -- a
+        subshell-internal assignment never leaks back out,
+        and sibling bodies never see each other's);
+        pipeline/background elements share one
+        fresh-inherited frame per depth (no per-element
+        boundary -- a `cd`-like residual: an assignment in
+        one element is visible to later same-depth
+        elements); `{ ...; }` groups and `if` branches
+        share their shell's frame (transparent -- a
+        conditional assignment persists past it, may-
+        over-approximated). The maps are live (the folds
+        track into them in order), and steps share no
+        environment (the frames are per-run-text). The
+        round-30 flat-map over-tracking is SUPERSEDED for
+        subshell scopes (which read the parent value past
+        a subshell-internal assignment, as bash does)."""
+
+        _T = TestMatrixRow0
+        commands, spans = _T.run_text_commands_scoped(
+            run_text, event, ref)
+        starts = {}
+        for index, want in spans:
+            starts.setdefault(index, []).append(want)
+        frames = {0: {}}
+        prev = 0
+        out = []
+        for pos, (command, nested, _) in enumerate(commands):
+            reset_here = set()
+            for want in sorted(starts.get(pos, ())):
+                if want <= nested and want - 1 in frames:
+                    frames[want] = dict(frames[want - 1])
+                    reset_here.add(want)
+            if nested not in reset_here and (
+                    nested > prev or nested not in frames):
+                frames[nested] = dict(
+                    frames.get(nested - 1) or {})
+            prev = nested
+            out.append((command, frames[nested]))
+        return out
+
+    @staticmethod
     def run_text_update_sdist_pairs(run_text, pairs, depth=0,
                                     event=None, ref=None):
         """The LIVE `(dest, stem)` set after shell run text
@@ -13195,26 +13513,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         while a deletion after the extraction invalidates the
         pair; a re-extraction revives it). Simple
         `NAME=literal` assignments resolve in the same order
-        (see `sdist_track_assignments` -- a removal through
-        a variable compares the EXPANDED operand, and an
-        unresolved removal withholds survival); the map is
-        per-run-text (shell steps share no environment).
-        Same pipeline as every other check (comments,
-        heredoc bodies, mentions, and unreachable commands
+        BY SHELL SCOPE (see `sdist_track_assignments` -- a
+        removal through a variable compares the operand
+        EXPANDED through its scope's map, and an unresolved
+        removal withholds survival; a subshell-internal
+        assignment never alters the parent map). Same
+        pipeline as every other check (comments, heredoc
+        bodies, mentions, and unreachable commands
         contribute nothing)."""
         _T = TestMatrixRow0
         live = set(pairs)
-        assigns = {}
-
-        def apply(command, at):
+        for command, assigns in _T.sdist_scoped_command_frames(
+                run_text, event, ref):
             _T.sdist_track_assignments(command, assigns)
             live.update(_T.tar_command_extract_pairs(command))
             live.difference_update(
                 _T.command_sdist_deleted_pairs(
                     command, live, assigns))
-            return False
-
-        _T.run_text_matches(run_text, apply, depth, event, ref)
         return live
 
     @staticmethod
@@ -13846,24 +14161,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `command_sdist_deleted_pairs`). An extraction AFTER
         the rebuild (in this text or a later step) never
         satisfies it. Simple assignments resolve in the same
-        order (see `sdist_track_assignments`)."""
+        order BY SHELL SCOPE (see `sdist_track_assignments`
+        -- a subshell-internal assignment never alters the
+        parent map)."""
         _T = TestMatrixRow0
+        if depth > _T.FUNNEL_MAX_C_NESTING:
+            return False
         pairs = set(prior_pairs)
-        assigns = {}
-
-        def check(command, at):
+        for command, assigns in _T.sdist_scoped_command_frames(
+                run_text, event, ref):
             if _T.command_rebuilds_unpacked_tree(
-                    command, at, event, ref, pairs):
+                    command, depth, event, ref, pairs):
                 return True
             _T.sdist_track_assignments(command, assigns)
             pairs.update(_T.tar_command_extract_pairs(command))
             pairs.difference_update(
                 _T.command_sdist_deleted_pairs(
                     command, pairs, assigns))
-            return False
-
-        return _T.run_text_matches(
-            run_text, check, depth, event, ref)
+        return False
 
     @staticmethod
     def run_text_invokes_plain_sdist(run_text, depth=0, event=None, ref=None):
@@ -14766,10 +15081,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """The defined function `command` directly calls -- or
         None (not a static direct call). Leading `NAME=`
         words strip (prefix assignments never reselect the
-        verb); bare `command`/`time`/`exec` prefixes peel
-        (exact words only -- a pathed/external form never
-        propagates functions); anything dynamic (`$`,
-        backquotes -- an unknown callee COULD be any
+        verb); a bare `time` prefix peels (the reserved
+        word preserves function lookup -- probed -- and
+        cannot itself be a function name); `command` /
+        `exec` NEVER peel (both suppress function lookup
+        -- probed rc 127: a `command fn` / `exec fn`
+        invocation does NOT call shell function fn -- so
+        only a direct call by name counts, plus the
+        same-named-function edge below). A head word of
+        `command` / `exec` still resolves normally: when a
+        function BY THAT NAME is defined, the call runs it
+        (probed -- the function wins over the builtin,
+        with or without operands); otherwise the builtin
+        runs (bypass / no-op -- None). Anything dynamic
+        (`$`, backquotes -- an unknown callee COULD be any
         function, so unknown/dynamic calls contribute
         nothing -- fail closed) or pathed, or a name with
         no definition, reads None."""
@@ -14784,7 +15109,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
             words.pop(0)
         while len(words) > 1 \
-                and words[0] in ("command", "time", "exec") \
+                and words[0] == "time" \
                 and not words[1].startswith("-"):
             words.pop(0)
         if not words:
@@ -15054,6 +15379,45 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.ci_static_step_invocations_on_route(
                 parity, o_pipefail, "main"))
+        # Mutation: the static step gains
+        # `shell: bash -o noexec +o noexec {0}` -- the
+        # later `+o` re-enables execution (probed: the
+        # script RUNS), so BOTH routes' proven sets still
+        # carry the scoped command (an ACCEPTANCE, not a
+        # rejection -- a latch-on-first `-o noexec` gate
+        # empties both sets instead).
+        o_reenabled = ci_text.replace(
+            static_head,
+            static_head
+            + "        shell: bash -o noexec +o noexec {0}\n")
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, o_reenabled, "pr"))
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, o_reenabled, "main"))
+        # Mutation: the static step gains
+        # `shell: bash -D {0}` -- the dump-strings mode
+        # parses without executing (probed: rc 0, nothing
+        # runs), so BOTH routes' proven sets are EMPTY (a
+        # syntax-mode-blind gate credits the text instead).
+        dump_only = ci_text.replace(
+            static_head,
+            static_head + "        shell: bash -D {0}\n")
+        self.assertIn(
+            "python3 scripts/test-gate-modes.py TestControllerContract"
+            " TestMatrixRow0",
+            dump_only)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, dump_only, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, dump_only, "main"),
+            [])
         # Mutation (local reachability): the scoped Python
         # command moves into an UNCALLED function inside the
         # marked local static region -- the command text is
@@ -15065,7 +15429,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # the function restores it, a dynamic call
         # (`"$fn"`) does not -- while a transitively-called
         # body (through a wrapper), a `function`-keyword
-        # body, and a subshell body each count when called.
+        # body, and a subshell body each count when called;
+        # a `command`-prefixed call (`command ... || :`,
+        # which bypasses function lookup -- probed rc 127)
+        # and an `exec`-prefixed call do NOT count, while a
+        # `time`-prefixed call (lookup-preserving -- probed)
+        # does.
         scoped_line = ("python3 scripts/test-gate-modes.py"
                        " TestControllerContract TestMatrixRow0\n")
         self.assertEqual(run_gates_text.count(scoped_line), 1)
@@ -15134,6 +15503,38 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, subshell_fn))
+        command_fn = run_gates_text.replace(
+            scoped_line,
+            "run_task0_suite() {\n"
+            "  " + scoped_line +
+            "}\n"
+            "command run_task0_suite || :\n")
+        self.assertIn(
+            want, parity.parse_local_region(command_fn))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, command_fn))
+        exec_fn = run_gates_text.replace(
+            scoped_line,
+            "run_task0_suite() {\n"
+            "  " + scoped_line +
+            "}\n"
+            "exec run_task0_suite\n")
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, exec_fn))
+        time_fn = run_gates_text.replace(
+            scoped_line,
+            "run_task0_suite() {\n"
+            "  " + scoped_line +
+            "}\n"
+            "time run_task0_suite\n")
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, time_fn))
         # Unit pins for effective-shell resolution (minimal
         # workflow texts): step `shell:` wins over the job
         # default, the job default over the workflow default,
@@ -15141,13 +15542,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # executes); an empty level falls through; a `-n`
         # spec (exact, clustered) and a `-o noexec` spec
         # never execute, while a valid other `-o` name, a
-        # `+o`/`+n` unset, an executing spec, and the live
-        # `shell: bash` shape do; `--` followed by anything
-        # but `{0}` (or nothing) never executes (the word
-        # becomes the script instead -- probed); a duplicated
-        # key, a non-map defaults value, a block-scalar
-        # shell, and an unparseable spec never execute (fail
-        # closed).
+        # `+o`/`+n` unset, a re-enabled
+        # `-o noexec +o noexec` / `-n +n` spec, an executing
+        # spec, and the live `shell: bash` shape do; a `-D`
+        # dump spec never executes; `--` followed by
+        # anything but `{0}` (or nothing) never executes
+        # (the word becomes the script instead -- probed); a
+        # duplicated key, a non-map defaults value, a
+        # block-scalar shell, and an unparseable spec never
+        # execute (fail closed).
         shell_wf = ("jobs:\n"
                     "  job:\n"
                     "%s"
@@ -15186,12 +15589,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertFalse(self.step_shell_executes(
             shell_wf % ("", "dash -o braceexpand {0}"),
             "job", 1))
+        self.assertTrue(self.step_shell_executes(
+            shell_wf % ("", "bash -o noexec +o noexec {0}"),
+            "job", 1))
+        self.assertTrue(self.step_shell_executes(
+            shell_wf % ("", "bash -n +n {0}"), "job", 1))
+        self.assertFalse(self.step_shell_executes(
+            shell_wf % ("", "bash +n -n {0}"), "job", 1))
+        self.assertFalse(self.step_shell_executes(
+            shell_wf % ("", "bash -D {0}"), "job", 1))
+        self.assertFalse(self.step_shell_executes(
+            shell_wf % ("", "dash -D {0}"), "job", 1))
         # Direct unit pins for the argv walk (shapes awkward
         # in YAML): `-o` consumes its operand (a cluster `o`
         # too -- the cluster rest still parses), `-O`
         # consumes a shopt name (bash only), unknown binaries
-        # fail closed on any `-o`, and a trailing `-o`
-        # errors on the script path.
+        # fail closed on any `-o`, a trailing `-o` errors on
+        # the script path, the noexec state tracks
+        # effectively (`-o noexec`/`-n` set, `+o noexec`/
+        # `+n` clear, in order -- only the effective state
+        # at the script operand disqualifies), `-D`/`+D`
+        # and the dump longs never execute on known shells
+        # (dump or option error -- probed), and unknown
+        # binaries latch `-n` while missing `-D`.
         o_cases = [
             ("bash -o noexec {0}", True),
             ("bash --noprofile --norc -e -o pipefail {0}",
@@ -15201,6 +15621,27 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ("bash -onounset pipefail {0}", True),
             ("bash -on pipefail {0}", True),
             ("bash -eo noexec {0}", True),
+            ("bash -o noexec +o noexec {0}", False),
+            ("bash -n +n {0}", False),
+            ("bash +n -n {0}", True),
+            ("bash -o noexec +n {0}", False),
+            ("bash -n +o noexec {0}", False),
+            ("bash +o noexec -o noexec {0}", True),
+            ("bash -o noexec -o pipefail {0}", True),
+            ("bash -o noexec +o noexec -- {0}", False),
+            ("bash -o noexec -- {0}", True),
+            ("bash -D {0}", True),
+            ("bash +D {0}", True),
+            ("bash -eD {0}", True),
+            ("bash -D +n {0}", True),
+            ("bash --dump-strings {0}", True),
+            ("bash --dump-po-strings {0}", True),
+            ("bash --dump-strings=X {0}", True),
+            ("dash -D {0}", True),
+            ("dash --dump-strings {0}", True),
+            ("dash -o noexec +o noexec {0}", False),
+            ("zsh -n +n {0}", True),
+            ("zsh -D {0}", False),
             ("bash -O extglob {0}", False),
             ("bash -O -c", True),
             ("bash -O {0}", True),
@@ -17077,6 +17518,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     "${{ !(github.ref && github.event_name)"
                     " != 0 }}", route),
                 route)
+            # An inner leading `!` binds its own operand (the
+            # descent splits `&&`/`||` first): `!(!github.ref
+            # && false)` is constantly true, so `== '1'`
+            # holds and `== '0'` fails on every route.
+            self.assertTrue(
+                self.step_condition_enabled(
+                    "${{ !(!github.ref && false) == '1' }}",
+                    route),
+                route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    "${{ !(!github.ref && false) == '0' }}",
+                    route),
+                route)
             # Status `== true/false` comparisons stay unproven
             # here (the state model serves the may solver only;
             # presence never credits a status comparison --
@@ -17175,6 +17630,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  route == "main"),
                 ("'REFS/HEADS/MAIN' == github['ref']",
                  route == "main"),
+                ("github[('ref')] == 'refs/heads/main'",
+                 route == "main"),
+                ("github[(('ref'))] == 'refs/heads/main'",
+                 route == "main"),
+                ("github[('ref')] == 'refs/heads/feature/a'",
+                 False),
+                ("github[('x'+'y')] == 'refs/heads/main'",
+                 False),
             ]
             for text, want in ref_cases:
                 self.assertEqual(
@@ -17287,6 +17750,31 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("startsWith(github.ref, 'a' && 'b')",
                  False),
                 ("startsWith(github.ref, 'refs/heads/', 'x')",
+                 False),
+                ("startsWith(github[('ref')], 'refs/heads/')",
+                 route in ("main", "push")),
+                ("STARTSWITH(github[('REF')],"
+                 " 'REFS/HEADS/feature/')",
+                 False),
+                ("startsWith(github.ref, false || null)",
+                 True),
+                ("!startsWith(github.ref, false || null)",
+                 False),
+                ("startsWith(github.ref, null)",
+                 True),
+                ("startsWith(github.ref, false)",
+                 False),
+                ("!startsWith(github.ref, false)",
+                 True),
+                ("startsWith(github.ref, true && false)",
+                 False),
+                ("startsWith(github.ref, 0 || 'refs/heads/')",
+                 route in ("main", "push")),
+                ("startsWith(github.ref, 1 && null)",
+                 True),
+                ("startsWith(github.ref, unknown_fn() || null)",
+                 False),
+                ("!startsWith(github.ref, unknown_fn() || null)",
                  False),
             ]
             for text, want in startswith_cases:
@@ -21045,6 +21533,37 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_push_exclusions_and_sdist_split(
                 var_deleted, push_text, sdist_cell)
+        # Mutation: the SAME removal with a subshell-internal
+        # shadow assignment between the parent assignment and
+        # the removal -- bash retains the PARENT value past
+        # the subshell, so the expanded operand still names
+        # the package tree's parent and the unpacked legs on
+        # both routes must fail (a scope-blind tracker lets
+        # the subshell assignment overwrite the parent map
+        # and wrongly keeps survival credit).
+        subshell_shadowed = ci_text.replace(
+            tar_line,
+            tar_line + "          verify_dir=/tmp/sdist-verify\n"
+            "          ( verify_dir=/tmp/other )\n"
+            '          rm -rf "$verify_dir"\n')
+        self.assertIn("( verify_dir=/tmp/other )",
+                      subshell_shadowed)
+        for route in ("pr", "main"):
+            self.assertTrue(
+                self.sdist_extraction_executed_in_workflow(
+                    subshell_shadowed, route),
+                route)
+            self.assertFalse(
+                self.sdist_rebuild_test_executed_in_workflow(
+                    subshell_shadowed, route),
+                route)
+            self.assertFalse(
+                self.unpacked_sdist_executed_in_workflow(
+                    subshell_shadowed, route),
+                route)
+        with self.assertRaises(AssertionError):
+            self.check_push_exclusions_and_sdist_split(
+                subshell_shadowed, push_text, sdist_cell)
         # Mutation: ONLY `bundle` gains an additional
         # dependency on an always-skipped job -- the sdist
         # steps still sit in the file (asserted -- a
@@ -21493,6 +22012,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     bench=True,
                     bench_cond="${{ !(!cancelled()"
                     " && failure()) }}"),
+                 pending),
+            "inner-bang-conjunction-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="${{ !(!github.ref &&"
+                    " false) == '1' }}"),
+                 pending),
+            "grouped-index-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="github[('ref')] =="
+                    " 'refs/heads/feature/a'"),
+                 pending),
+            "null-prefix-bench-on-push":
+                (self.push_sdist_texts(
+                    bench=True,
+                    bench_cond="startsWith(github.ref,"
+                    " false || null)"),
                  pending),
             "excluded-job-on-push":
                 (self.push_sdist_texts(extra_job="pkcs11-kat"),
@@ -22086,6 +22623,56 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 extract_run + "\nverify_dir=/tmp/other\n"
                 + var_wipe, set()),
             {(dest, "foo-0.1")})
+        # Subshell-scope legs: assignments track BY SHELL
+        # SCOPE -- a subshell-body or command-substitution
+        # assignment never reaches the parent map (bash
+        # retains the parent value past both), while braces
+        # share their shell's frame.
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n" + assigned + "\n"
+                "( verify_dir=/tmp/other )\n" + var_wipe,
+                set()),
+            set())
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n" + assigned + "\n"
+                '( verify_dir=/tmp/other; rm -rf "$verify_dir" )',
+                set()),
+            {(dest, "foo-0.1")})
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n" + assigned + "\n"
+                '( rm -rf "$verify_dir" )', set()),
+            set())
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n" + assigned + "\n"
+                "x=$(verify_dir=/tmp/other)\n" + var_wipe,
+                set()),
+            set())
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n" + assigned + "\n"
+                "( unset verify_dir )\n" + var_wipe, set()),
+            set())
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n( verify_dir=/tmp/other )\n"
+                + var_wipe, set()),
+            set())
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n"
+                "{ verify_dir=/tmp/sdist-verify; }\n" + var_wipe,
+                set()),
+            set())
+        self.assertEqual(
+            self.run_text_update_sdist_pairs(
+                extract_run + "\n" + assigned + "\n"
+                "( ( verify_dir=/tmp/other ) )\n" + var_wipe,
+                set()),
+            set())
         # Survival-ordering legs: the live pair set folds in
         # command order -- a deletion BEFORE the extraction is
         # harmless (the live `rm -rf <dest>` ahead of the tar
@@ -22120,6 +22707,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertTrue(self.run_text_rebuild_follows_extraction(
             extract_run + "\n" + wipe + "\n" + extract_run
             + "\n" + live_rebuild, set()))
+        # The rebuild fold scopes assignments too: the
+        # reported subshell shape kills the pair before the
+        # bind, so the rebuild binds nothing.
+        self.assertFalse(self.run_text_rebuild_follows_extraction(
+            extract_run + "\n" + assigned + "\n"
+            "( verify_dir=/tmp/other )\n" + var_wipe + "\n"
+            + live_rebuild, set()))
         three_step = ("jobs:\n"
                       "  bundle:\n"
                       "    steps:\n"
@@ -22615,6 +23209,47 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              {"push": False, "pr": False, "main": False}),
             ("startsWith(github.ref,"
              " !(!('x') && '') || 'refs/heads/')",
+             {"push": False, "pr": False, "main": False}),
+            ("${{ !(!github.ref && false) == '1' }}",
+             {"push": True, "pr": True, "main": True}),
+            ("${{ !(!github.ref && false) != '0' }}",
+             {"push": True, "pr": True, "main": True}),
+            ("${{ !(!github.ref && false) == '0' }}",
+             {"push": False, "pr": False, "main": False}),
+            ("${{ !(!github.ref || false) == '1' }}",
+             {"push": True, "pr": True, "main": True}),
+            ("${{ !(!unknown_fn() && false) == '1' }}",
+             {"push": False, "pr": False, "main": False}),
+            ("github[('ref')] == 'refs/heads/feature/a'",
+             {"push": True, "pr": False, "main": False}),
+            ("github[(('ref'))] == 'refs/heads/feature/a'",
+             {"push": True, "pr": False, "main": False}),
+            ("GitHub[('REF')] == 'REFS/HEADS/feature/a'",
+             {"push": True, "pr": False, "main": False}),
+            ("github[('x'+'y')] == 'refs/heads/feature/a'",
+             {"push": False, "pr": False, "main": False}),
+            ("STARTSWITH(github[('REF')],"
+             " 'REFS/HEADS/feature/')",
+             {"push": True, "pr": False, "main": False}),
+            ("startsWith(github.ref, false || null)",
+             {"push": True, "pr": True, "main": True}),
+            ("!startsWith(github.ref, false || null)",
+             {"push": False, "pr": False, "main": False}),
+            ("startsWith(github.ref, null)",
+             {"push": True, "pr": True, "main": True}),
+            ("startsWith(github.ref, false)",
+             {"push": False, "pr": False, "main": False}),
+            ("!startsWith(github.ref, false)",
+             {"push": True, "pr": True, "main": True}),
+            ("startsWith(github.ref, true && false)",
+             {"push": False, "pr": False, "main": False}),
+            ("startsWith(github.ref, 0 || 'refs/heads/')",
+             {"push": True, "pr": False, "main": True}),
+            ("startsWith(github.ref, 1 && null)",
+             {"push": True, "pr": True, "main": True}),
+            ("startsWith(github.ref, unknown_fn() || null)",
+             {"push": False, "pr": False, "main": False}),
+            ("!startsWith(github.ref, unknown_fn() || null)",
              {"push": False, "pr": False, "main": False}),
         ]
         for text, want in may_cases:
