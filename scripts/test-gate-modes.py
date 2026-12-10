@@ -5822,7 +5822,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         either order, grounded in PyYAML -- the raw
         single-line read is SUPERSEDED: decode-then-compare
         for every step name, so a folded duplicate reads
-        its decoded value). Two `name:` keys yield a fresh
+        its decoded value) and multiline quoted scalars
+        (a quote opening on the `name:` line and closing
+        on a later one -- DECODED per
+        `yaml_multiline_quoted_value`, folding breaks to
+        spaces, grounded in PyYAML -- so a split-across-
+        lines duplicate reads its decoded value too).
+        Two `name:` keys yield a fresh
         unmatchable object (broken YAML -- the name never
         matches, fail closed), as does a structurally
         undecodable block scalar. Flow content
@@ -5890,6 +5896,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not found:
             return None
         raw, follow = found[0]
+        if follow is not None:
+            multi = _T.yaml_multiline_quoted_value(raw, follow)
+            if multi[0]:
+                if multi[1] is None:
+                    return object()  # undecodable: never matches
+                return multi[1]
         header = None
         if follow is not None:
             header = _T.yaml_block_scalar_header(raw)
@@ -6348,6 +6360,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         "abcefhiklmnoprstuvxBCDEHOPT")
     DASH_SHORT_OPTIONS = frozenset(
         "abcefilmnopsuvxCEIV")
+    # The valid bash GNU long options -- the EXACT set the
+    # `bash --bogus` usage dump prints on bash 5.3.9 (17
+    # names, grounded there -- `--wordexp` is gone,
+    # `--rpm-requires` present): a pre-shorts `--long`
+    # outside this set errors (probed `invalid option` rc
+    # 2 -- nothing runs -- e.g. `--bogus`, `--vers`),
+    # abbreviations never resolve (probed `--vers` /
+    # `--nopro` / `--init` / `--deb` / `--logi` all
+    # erroring), and NO `--long=x` form is valid (probed
+    # `--login=x` / `--noprofile=x` / `--debugger=x` /
+    # `--verbose=x` / `--debug=x` / `--norc=` all
+    # erroring, like the pinned `--init-file=X` /
+    # `--version=X` family). The pinned consume/terminal
+    # longs (`--init-file` / `--rcfile`, `--dump-strings`
+    # / `--dump-po-strings`, `--version` / `--help` /
+    # `--rpm-requires` / `--pretty-print`) are matched
+    # above the fallthrough; the fallthrough admits only
+    # the remaining inert modifiers (all probed running
+    # their script: `--debug` / `--debugger` / `--login`
+    # / `--noediting` / `--noprofile` / `--norc` /
+    # `--posix` / `--restricted` / `--verbose`).
+    BASH_LONG_OPTIONS = frozenset((
+        "--debug", "--debugger", "--dump-po-strings",
+        "--dump-strings", "--help", "--init-file",
+        "--login", "--noediting", "--noprofile", "--norc",
+        "--posix", "--pretty-print", "--rcfile",
+        "--rpm-requires", "--restricted", "--verbose",
+        "--version"))
 
     @staticmethod
     def shell_parse_argv_options(prog, words, script_word=None):
@@ -6431,7 +6471,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         cluster-O-errors rule is SUPERSEDED).
         `-s` / `+s` (separate or clustered) latch stdin mode
         (the program comes from stdin -- probed -- with the
-        apparent script path as $0); `-c` / `+c` (either
+        apparent script path as $0) AND start
+        short-option parsing (probed `-s` / `+s` before a
+        long erroring rc 2 -- nothing runs -- so a later
+        `--long` errors exactly as after any other short;
+        the no-shorts-latch rule is SUPERSEDED); `-c` / `+c` (either
         sign -- the `+c`-with-remainder-errors asymmetry is
         SUPERSEDED: probed `+cx`/`+cue` running their
         string like `-c` -- the `+cecho` error was its
@@ -6474,14 +6518,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `-o`/`-O` (separate or clustered), a clustered `-n`,
         or a cluster `O` errors; `-D`, `-s`/`-c`/`-t`, every
         long, operands, and lone dashes stay inert misses --
-        flag meanings are binary-specific). Still unmodeled
-        (documented misses, now shared): unknown `--long`
-        spellings before shorts on bash (indistinguishable
-        from valid inert longs without the pinned table --
-        probed erroring, e.g. `--vers` -- fail-open miss),
-        `-O` shopt-name validity (a consumed plain word is
-        assumed valid), and `--long=x` forms other than
-        the pinned ones. Cluster letters validate against
+        flag meanings are binary-specific). Pre-shorts
+        `--long` words on bash validate against the
+        usage-grounded `BASH_LONG_OPTIONS` set (exact
+        match -- abbreviations and `=`-forms error --
+        all probed -- the unknown-long fail-open miss is
+        SUPERSEDED). Still unmodeled (documented misses,
+        now shared): `-O` shopt-name validity (a consumed
+        plain word is assumed valid). Cluster letters validate against
         the SELECTED interpreter's table (`BASH_SHORT_OPTIONS`
         / `DASH_SHORT_OPTIONS` -- probed letter-by-letter
         on bash 5.3.9 and dash 0.5.12, both signs alike):
@@ -6626,7 +6670,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # Stdin program latches (either sign --
                 # probed): the script path is $0, never the
                 # program. A later `-c` still wins (probed).
+                # `-s` / `+s` START short-option parsing
+                # (probed `bash -s --noprofile -c ...` and
+                # `bash +s --noprofile -c ...` both
+                # erroring `bash: --: invalid option` rc 2
+                # -- nothing runs): a later `--long` errors
+                # exactly as after any other short.
                 stdin_mode = True
+                shorts_begun = True
                 pos += 1
                 continue
             if word == "-c" or word == "+c":
@@ -6765,7 +6816,26 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 elif word.startswith("--") \
                         and (prog != "bash" or shorts_begun):
                     return ("error",)
-                elif not word.startswith("--"):
+                elif word.startswith("--"):
+                    # Bash, longs before shorts: the word
+                    # must be a VALID GNU long option (the
+                    # usage-grounded `BASH_LONG_OPTIONS`
+                    # set -- the pinned consume/terminal
+                    # longs matched above, the inert
+                    # modifiers admitted here); an
+                    # UNRECOGNIZED spelling (probed
+                    # `--bogus` / `--vers` / `--wordexp` /
+                    # `---bogus` / `--=x`), an abbreviation
+                    # (probed `--nopro` / `--init` /
+                    # `--deb` / `--logi`), or an `=`-form
+                    # (probed `--login=x` and family)
+                    # errors the whole invocation (probed
+                    # `invalid option` rc 2 -- nothing runs
+                    # -- the unknown-long fail-open miss is
+                    # SUPERSEDED).
+                    if word not in _T.BASH_LONG_OPTIONS:
+                        return ("error",)
+                else:
                     return ("error",)
                 pos += 1
                 continue
@@ -6818,10 +6888,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         interpreter's table (see the shared walk -- an
         unknown letter errors -- nothing runs -- and
         `dash -t` errors too, retiring the old fail-open
-        single-step reading there).
+        single-step reading there). Pre-shorts `--long`
+        words on bash validate against the usage-grounded
+        long-option set (see the shared walk -- unknown
+        spellings, abbreviations, and `=`-forms error --
+        nothing runs -- the unknown-long fail-open miss
+        is SUPERSEDED).
         Still unmodeled (documented misses, shared -- see the
-        shared walk): `-O` shopt-name validity and unpinned
-        `--long=x` forms."""
+        shared walk): `-O` shopt-name validity."""
         _T = TestMatrixRow0
         try:
             words = shlex.split(shell, posix=True)
@@ -10723,6 +10797,148 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return text
 
     @staticmethod
+    def yaml_quoted_span_end(text, start):
+        """The offset just past the closing quote matching the
+        quote opening `text` at `start` -- or None when it
+        never closes (single: `''` escapes a quote;
+        double: a backslash escapes the next character,
+        whatever it is)."""
+        quote = text[start]
+        i, n = start + 1, len(text)
+        while i < n:
+            if quote == "'" and text.startswith("''", i):
+                i += 2
+                continue
+            if quote == '"' and text[i] == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if text[i] == quote:
+                return i + 1
+            i += 1
+        return None
+
+    @staticmethod
+    def yaml_fold_flow_lines(content, quote):
+        """The folded value of quoted-scalar `content` (the
+        text between the outer quotes, possibly spanning
+        lines) -- per the YAML flow-scalar folding rules,
+        grounded case-by-case in PyYAML 6.0.3: whitespace
+        adjacent to a folded break strips (trailing on
+        every line but the last, leading on every line
+        but the first -- while the scalar's outer edges
+        keep theirs: leading on the first, trailing on
+        the last); breaks between content lines fold to
+        one space; interior blank runs of `e` yield `e`
+        newlines; a leading/trailing blank run of 1
+        yields a space, of `L` > 1 yields `L - 1`
+        newlines; all-blank content reads one space. In
+        double quotes a backslash run of odd length
+        immediately before a break drops one backslash
+        and excludes the break (no space -- probed;
+        `\\` before a break folds normally, and a
+        backslash before trailing spaces is no
+        exclusion)."""
+        raws = content.split("\n")
+        excluded = [False] * max(0, len(raws) - 1)
+        if quote == '"':
+            for i in range(len(raws) - 1):
+                run = len(raws[i]) - len(raws[i].rstrip("\\"))
+                if run % 2 == 1:
+                    raws[i] = raws[i][:-1]
+                    excluded[i] = True
+        last = len(raws) - 1
+        proc = []
+        for i, line in enumerate(raws):
+            if i == 0:
+                proc.append(line.rstrip(" \t"))
+            elif i == last:
+                proc.append(line.lstrip(" \t"))
+            else:
+                proc.append(line.strip(" \t"))
+        lead = 0
+        while lead < len(proc) and proc[lead] == "":
+            lead += 1
+        if lead == len(proc):
+            return " "
+        parts = []
+        if lead == 1:
+            parts.append(" ")
+        elif lead > 1:
+            parts.append("\n" * (lead - 1))
+        parts.append(proc[lead])
+        prev = lead
+        pos = lead + 1
+        while pos < len(proc):
+            if proc[pos] == "":
+                stop = pos
+                while stop < len(proc) and proc[stop] == "":
+                    stop += 1
+                if stop == len(proc):
+                    if stop - pos == 1:
+                        parts.append(" ")
+                    else:
+                        parts.append("\n" * (stop - pos - 1))
+                    break
+                parts.append("\n" * (stop - pos))
+                parts.append(proc[stop])
+                prev = stop
+                pos = stop + 1
+            else:
+                if excluded[prev]:
+                    parts.append(proc[pos])
+                else:
+                    parts.append(" " + proc[pos])
+                prev = pos
+                pos += 1
+        return "".join(parts)
+
+    @staticmethod
+    def yaml_multiline_quoted_value(raw, follow):
+        """`(found, value)` for a block step-key value whose
+        first-line text is `raw` with `follow` the lines
+        after it: when `raw` opens a single/double-quoted
+        scalar that never closes on its own line, the
+        scalar continues onto `follow` (at any indent --
+        probed -- less-indented lines fold the same) until
+        its closing quote, and `value` is the folded
+        decoding (line breaks fold to spaces with
+        break-adjacent whitespace stripped -- see
+        `yaml_fold_flow_lines` -- then the SAME escape
+        layer the single-line path applies, so one
+        spelling decodes one way however laid out).
+        `found` is False when the value is no such
+        scalar (the caller reads it single-line as
+        before); `value` is None when the quote never
+        closes or non-space text trails the closing
+        quote (broken YAML -- fail closed: the caller
+        never matches it). A `#` inside the open span is
+        literal (never a comment -- probed)."""
+        _T = TestMatrixRow0
+        text = raw.lstrip(" \t")
+        if not text.startswith("'") \
+                and not text.startswith('"'):
+            return (False, None)
+        quote = text[0]
+        if _T.yaml_quoted_span_end(text, 0) is not None:
+            return (False, None)
+        acc = [text]
+        joined = end = None
+        for line in follow:
+            acc.append(line)
+            joined = "\n".join(acc)
+            end = _T.yaml_quoted_span_end(joined, 0)
+            if end is not None:
+                break
+        if end is None:
+            return (True, None)
+        if _T.strip_yaml_comment(joined[end:]).strip() != "":
+            return (True, None)
+        folded = _T.yaml_fold_flow_lines(
+            joined[1:end - 1], quote)
+        return (True, _T.unquote_scalar(
+            quote + folded + quote))
+
+    @staticmethod
     def yaml_block_scalar_header(rest):
         """`(style, chomping, indent)` when `rest` (raw value
         text after `key:`) is a block-scalar header -- `|` /
@@ -10763,7 +10979,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         violation -- fail closed: the caller never matches
         it). Folded and literal forms per the YAML scalar
         rules, grounded line-by-line in PyYAML 6.0.3:
-        blank lines are content (never terminators);
+        blank lines are content (never terminators), and
+        a whitespace-only line's spaces BEYOND the content
+        indent are content too (the line carries exactly
+        the excess -- trailing, middle, or leading --
+        under every chomping, so a name ending in `\n `
+        never equals the canonical one; shorter lines
+        contribute a pure blank -- never an indent
+        violation);
         `#` lines at content indent are literal content
         (folded in), at lower indent they terminate (like
         any dedented line); auto-indent reads the least
@@ -10779,7 +11002,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         raw = []
         for line in follow:
             if line.strip() == "":
-                raw.append("")
+                # A whitespace-only line keeps its raw
+                # spaces when spaces-only (the excess over
+                # the content indent is content -- see the
+                # content pass); any other whitespace (tabs
+                # never count as YAML indentation) reads a
+                # pure blank, as before.
+                if line.strip(" ") == "":
+                    raw.append(line)
+                else:
+                    raw.append("")
                 continue
             stripped = line.lstrip(" ")
             if stripped.startswith("\t") or stripped == "":
@@ -10810,7 +11042,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         content = []
         for line in raw:
             if line.strip() == "":
-                content.append("")
+                # Spaces beyond the content indent are
+                # CONTENT (the line carries exactly the
+                # excess -- probed trailing, middle, and
+                # multi-line under strip/clip/keep -- so
+                # the discard rule is SUPERSEDED); a
+                # shorter line contributes a pure blank
+                # (never an indent violation -- probed).
+                if line.strip(" ") == "":
+                    content.append(
+                        " " * max(0, len(line) - cut))
+                else:
+                    content.append("")
                 continue
             findent = len(line) - len(line.lstrip(" "))
             if findent < cut:
@@ -11835,7 +12078,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the JOIN over the reachable returning arms plus
         any live fall-through -- same value everywhere
         stays, anything else goes UNKNOWN, withholding
-        count-gate credit)."""
+        count-gate credit). Under an UNPROVEN chain on a
+        live path the arms' effects are POSSIBLE (one arm
+        ran -- unknown which): each arm span re-parses
+        with effects enabled into discarded collectors
+        (no credit escapes), and the tail joins the
+        possible posts instead of keeping the fork value
+        (which the skipped arms never promised) -- same
+        value everywhere stays exact, anything else goes
+        UNKNOWN."""
         _T = TestMatrixRow0
         cursor[0] += 1  # if
         cond_status, cond_dead = _T.shell_parse_list(
@@ -11844,6 +12095,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             argv1, argv_state)
         if not _T.shell_consume_word(tokens, cursor, "then"):
             return "unk", False, False
+        then_start = cursor[0]
         alive = reachable and not cond_dead
         must = guaranteed and not cond_dead
         must_local = not cond_dead
@@ -11889,7 +12141,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         fall_guaranteed = must and cond_status == "fail"
         fall_must_local = must_local and cond_status == "fail"
         fall_path_dead = False
+        # Arm token spans for the unproven-effect pass
+        # below: the `then` arm start, each `elif`
+        # (condition start, body start or None when the
+        # `then` never comes), and the `else` arm start
+        # (or None without `else`). Each span re-parses
+        # from its start up to the same terminators the
+        # main parse stopped at, so no end offsets are
+        # needed.
+        elif_spans = []
+        else_start = None
         while _T.shell_consume_word(tokens, cursor, "elif"):
+            cond_start = cursor[0]
             cond_ran = fall_reachable
             if track:
                 # The `elif` condition runs on the
@@ -11908,7 +12171,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if cond_ran and branch_dead:
                 fall_path_dead = True
             if not _T.shell_consume_word(tokens, cursor, "then"):
+                elif_spans.append((cond_start, None))
                 break
+            elif_spans.append((cond_start, cursor[0]))
             body_reachable = fall_reachable and not branch_dead \
                 and branch_status != "fail" \
                 and branch_status != unproven
@@ -11939,6 +12204,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         else_status, else_dead = "unk", False
         if _T.shell_consume_word(tokens, cursor, "else"):
             saw_else = True
+            else_start = cursor[0]
             else_cell = [fall_argv] if track else None
             else_status, else_dead = _T.shell_parse_list(
                 tokens, cursor, fall_reachable, fall_guaranteed, out,
@@ -11964,6 +12230,73 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # credit, never the code after the `if`.
             fallthrough_live = alive
         _T.shell_consume_word(tokens, cursor, "fi")
+        unproven_live = saw_unproven and taken_local is None \
+            and not fall_path_dead and alive
+        if track and not cond_dead and unproven_live:
+            # An unproven chain on a live path: one arm ran
+            # (unknown which), so every arm's positional
+            # effects are POSSIBLE -- each arm span
+            # re-parses with effects enabled
+            # (reachable -- `set` applies -- but
+            # guaranteed-clear, so no noexec latch escapes,
+            # into discarded collectors, so no credit
+            # escapes either) from the fork value, and the
+            # tail joins the possible posts (same value
+            # everywhere stays -- exact -- anything else
+            # goes UNKNOWN, withholding count-gate credit;
+            # over-approximating the candidate set stays
+            # sound -- it can only push toward UNKNOWN,
+            # never toward a wrong known value). `elif`
+            # conditions re-parse the same way (their
+            # `set`s seed the bodies and the fall value);
+            # terminating arms contribute nothing (they
+            # never reach the tail); without `else` the
+            # fall-through stays possible too. The
+            # skip-unproven-arms rule (which kept the fork
+            # value alone -- crediting a suite the shell
+            # skips on every path) is SUPERSEDED.
+            saved = cursor[0]
+            possible = []
+            eff_fall = post_cond
+            parse = _T.shell_parse_list
+            cursor[0] = then_start
+            cell = [post_cond]
+            _, arm_dead = parse(
+                tokens, cursor, True, False, [], ("elif", "else", "fi"),
+                event, ref, depth, None, noexec, None, None,
+                argv1, cell)
+            if not arm_dead:
+                possible.append(cell[0])
+            for cond_start, body_start in elif_spans:
+                cursor[0] = cond_start
+                cell = [eff_fall]
+                parse(
+                    tokens, cursor, True, False, [], ("then",),
+                    event, ref, depth, None, noexec, None, None,
+                    argv1, cell)
+                eff_fall = cell[0]
+                if body_start is not None:
+                    cursor[0] = body_start
+                    cell = [eff_fall]
+                    _, arm_dead = parse(
+                        tokens, cursor, True, False, [],
+                        ("elif", "else", "fi"), event, ref, depth,
+                        None, noexec, None, None, argv1, cell)
+                    if not arm_dead:
+                        possible.append(cell[0])
+            if else_start is not None:
+                cursor[0] = else_start
+                cell = [eff_fall]
+                _, arm_dead = parse(
+                    tokens, cursor, True, False, [], ("fi",),
+                    event, ref, depth, None, noexec, None, None,
+                    argv1, cell)
+                if not arm_dead:
+                    possible.append(cell[0])
+            else:
+                possible.append(eff_fall)
+            cursor[0] = saved
+            arm_values = possible
         if track and not cond_dead:
             # The tail takes the JOIN over the reachable
             # returning arms plus any live fall-through
@@ -11971,8 +12304,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             # they contribute nothing -- like the status
             # merge; no candidates means every path
             # terminates, so the value is unobserved and
-            # the cell stays).
-            if fallthrough_live:
+            # the cell stays). Under an unproven chain the
+            # candidates are the possible arm posts
+            # collected above (the live fall-through is
+            # already among them exactly when the chain
+            # has no `else`, so nothing more appends).
+            if fallthrough_live and not unproven_live:
                 arm_values.append(fall_argv)
             if arm_values:
                 joined = arm_values[0]
@@ -18917,16 +19254,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def local_tag_canonical_marker(lines, start):
-        """`(tagged, tag)`: `lines` with a unique tag argument
-        appended to the canonical start-marker line `start`
-        (before a trailing line-continuation backslash when
-        one is present, so the continuation survives), plus
-        the tag. The tag is quoted word text inside an
-        `echo` argument: it changes no reachability,
-        directory, argv, or latch state of the walk -- it
-        only identifies which yielded banner echo IS the
-        canonical marker (a decoy echo on another line
-        never carries it, no matter its text)."""
+        """`(tagged, tag)`: `lines` with a unique tag bound to
+        the CANONICAL start-marker echo's own command span
+        (plus the tag): the tag is inserted INSIDE the
+        banner argument -- right after the `echo "===
+        static gates` literal that opens it -- so it
+        travels with the banner text itself. A second echo
+        on the same source line never carries it (its own
+        argv is untagged), a trailing `#` comment can never
+        swallow it (it sits inside the quotes, ahead of
+        any comment), and a line-continuation backslash is
+        unaffected (the insertion is at the line's head,
+        never its tail). The tag is plain banner word text
+        (no quotes, spaces, or comment characters): it
+        changes no reachability, directory, argv, or latch
+        state of the walk -- it only identifies which
+        yielded banner echo IS the canonical marker (a
+        decoy echo anywhere else -- another line or later
+        on the same line -- never carries it, no matter
+        its text). Appending the tag carrier to the whole
+        line is SUPERSEDED (a same-line second echo could
+        carry it while `false &&` skipped the canonical
+        echo, and a trailing comment swallowed it --
+        crediting an unreachable marker and dropping a
+        reached one)."""
         _T = TestMatrixRow0
         tag = _T.CANONICAL_MARKER_TAG
         text = "\n".join(lines)
@@ -18934,11 +19285,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             tag += "_"
         tagged = list(lines)
         line = tagged[start]
-        arg = ' "%s"' % tag
-        if line.endswith("\\"):
-            tagged[start] = line[:-1] + arg + "\\"
-        else:
-            tagged[start] = line + arg
+        prefix = 'echo "=== static gates'
+        at = line.find(prefix)
+        if at < 0:
+            # Defensive (unreachable via the bounds rule,
+            # which selects exactly such a line): fall back
+            # to a whole-line carrier rather than tagging
+            # nothing.
+            if line.endswith("\\"):
+                tagged[start] = line[:-1] + ' "%s"' % tag + "\\"
+            else:
+                tagged[start] = line + ' "%s"' % tag
+            return tagged, tag
+        cut = at + len(prefix)
+        tagged[start] = line[:cut] + " " + tag + line[cut:]
         return tagged, tag
 
     def local_region_reached_from_entry(self, run_gates_text,
@@ -19484,6 +19844,50 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     want,
                     self.ci_static_step_invocations_on_route(
                         parity, ordinary, "main"))
+        # Mutation: the static step gains
+        # `shell: bash --bogus {0}` -- bash rejects the
+        # UNRECOGNIZED long option (probed `invalid
+        # option` rc 2 -- nothing runs), so BOTH routes'
+        # proven sets are EMPTY (a long-blind gate credits
+        # the text instead); abbreviations (`--vers`) and
+        # `=`-forms (`--login=x`) error the same way (all
+        # probed), while valid inert longs
+        # (`bash --login --noprofile {0}` -- an ACCEPTANCE,
+        # not a rejection) keep BOTH routes' proven sets
+        # carrying the scoped command (the supported set
+        # never over-blocks).
+        for spec in ("bash --bogus {0}", "bash --vers {0}",
+                     "bash --login=x {0}"):
+            with self.subTest(shell=spec):
+                bogus_only = ci_text.replace(
+                    static_head,
+                    static_head + "        shell: %s\n" % spec)
+                self.assertIn(
+                    "python3 scripts/test-gate-modes.py"
+                    " TestControllerContract TestMatrixRow0",
+                    bogus_only)
+                self.assertEqual(
+                    self.ci_static_step_invocations_on_route(
+                        parity, bogus_only, "pr"),
+                    [])
+                self.assertEqual(
+                    self.ci_static_step_invocations_on_route(
+                        parity, bogus_only, "main"),
+                    [])
+        for spec in ("bash --login --noprofile {0}",
+                     "bash --posix -e {0}"):
+            with self.subTest(shell=spec):
+                valid_long = ci_text.replace(
+                    static_head,
+                    static_head + "        shell: %s\n" % spec)
+                self.assertIn(
+                    want,
+                    self.ci_static_step_invocations_on_route(
+                        parity, valid_long, "pr"))
+                self.assertIn(
+                    want,
+                    self.ci_static_step_invocations_on_route(
+                        parity, valid_long, "main"))
         # Mutations: the static step gains a non-executing
         # shell instead -- `bash -s {0}` (the program comes
         # from stdin, the script is $0 -- probed), `bash -c
@@ -20033,6 +20437,71 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.ci_static_step_invocations_on_route(
                 parity, twoline_text, "main"))
+        # Mutation (trailing-space block name -- the
+        # reported layout): a SECOND step with `name: |-`
+        # plus the canonical line plus a whitespace-only
+        # line carrying ONE space beyond the content
+        # indent -- PyYAML reads the name with a trailing
+        # `\n ` (probed), so it DIFFERS from the canonical
+        # name (a decoder discarding the excess counts a
+        # duplicate instead). The parsed count sees one
+        # (asserted) and BOTH routes credit the canonical
+        # step (acceptance -- decode-then-compare is
+        # exact, never a contains-match).
+        trailspace_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-trailspace\n"
+            "        name: |-\n"
+            "          Static gates (build-free)\n"
+            "           \n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(trailspace_text), 1)
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, trailspace_text, "pr"))
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, trailspace_text, "main"))
+        # Mutation (split single-quoted step name -- the
+        # reported layout): a SECOND `Static gates
+        # (build-free)` step with its single-quoted name
+        # SPLIT ACROSS TWO LINES -- PyYAML folds the
+        # break to a space (probed), so the gate must
+        # decode multiline quoted names (a raw single-line
+        # read sees the unbalanced `'Static gates` and
+        # counts one, crediting the first instead). The
+        # parsed count sees two (asserted) and BOTH
+        # routes' proven sets are EMPTY (fail closed);
+        # the parity parser still carries the suite from
+        # the FIRST step (asserted -- same first-match
+        # residual).
+        splitquote_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-splitquote\n"
+            "        name: 'Static gates\n"
+            "          (build-free)'\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(splitquote_text), 2)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, splitquote_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, splitquote_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(splitquote_text))
         # Unit pins for parsed step names (any layout): the
         # dash line's own `name:`, a body-line `name:`
         # after `id:` (key order never matters), a
@@ -20051,10 +20520,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # names (folded/literal, strip/clip/keep, indent
         # indicators in either order, a comment after the
         # header, blank-line folding, more-indented lines
-        # kept literally -- every value grounded in
-        # PyYAML) all read; two `name:` keys never match
-        # (broken YAML -- fail closed), as does a
-        # structurally undecodable block scalar.
+        # kept literally, whitespace-only-line spaces
+        # beyond the content indent kept as content --
+        # every value grounded in PyYAML) all read, as do
+        # MULTILINE QUOTED names (single/double splits
+        # folding to spaces, three-line joins, blank-line
+        # newlines, `''` escapes, backslash-newline
+        # exclusion, comments after the close -- every
+        # value grounded in PyYAML); two `name:` keys
+        # never match (broken YAML -- fail closed), as
+        # does a structurally undecodable block scalar
+        # or an unclosed/trailing-garbage quoted span.
         name_cases = [
             ("name: Static gates (build-free)", [],
              "Static gates (build-free)"),
@@ -20159,6 +20635,57 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ("name: >-",
              ["        run: echo hi"],
              ""),
+            ("name: |-",
+             ["          Static gates (build-free)",
+              "           ",
+              "        run: echo hi"],
+             "Static gates (build-free)\n "),
+            ("name: |+",
+             ["          aaa",
+              "           ",
+              "        run: echo hi"],
+             "aaa\n \n"),
+            ("name: |-",
+             ["          aaa",
+              "           ",
+              "          bbb",
+              "        run: echo hi"],
+             "aaa\n \nbbb"),
+            ("name: |-",
+             ["          aaa",
+              " ",
+              "        run: echo hi"],
+             "aaa"),
+            ("name: 'Static gates",
+             ["          (build-free)'",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ('name: "Static gates',
+             ['          (build-free)"',
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: 'aaa",
+             ["          bbb",
+              "          ccc'",
+              "        run: echo hi"],
+             "aaa bbb ccc"),
+            ("name: 'aaa",
+             ["",
+              "          bbb'",
+              "        run: echo hi"],
+             "aaa\nbbb"),
+            ("name: 'it''s",
+             ["          x'",
+              "        run: echo hi"],
+             "it's x"),
+            ('name: "aaa\\',
+             ['          bbb"',
+              "        run: echo hi"],
+             "aaabbb"),
+            ("name: 'aaa",
+             ["          bbb'  # note",
+              "        run: echo hi"],
+             "aaa bbb"),
         ]
         for first, body, want_name in name_cases:
             self.assertEqual(
@@ -20177,6 +20704,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             6, "name: >3",
             ["          shallow", "        run: echo hi"])
         self.assertNotEqual(bad_indent, self.STATIC_STEP_NAME)
+        unclosed_quote = self.haskell_step_name(
+            6, "name: 'Static gates",
+            ["          (build-free)", "        run: echo hi"])
+        self.assertNotEqual(unclosed_quote, self.STATIC_STEP_NAME)
+        garbage_quote = self.haskell_step_name(
+            6, "name: 'Static gates",
+            ["          (build-free)' garbage",
+             "        run: echo hi"])
+        self.assertNotEqual(garbage_quote, self.STATIC_STEP_NAME)
         self.assertIsNone(
             self.haskell_step_name(6, "run: echo", []))
         for root in (".", "${{ github.workspace }}"):
@@ -21281,6 +21817,92 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, set_join_pair, self.ARGV1_UNSET))
+        # Mutation (unproven-arm positional effects --
+        # the reported shape): an UNPROVEN condition
+        # (`[[ "${1-}" =~ x ]]` -- mode-dependent but
+        # unmodeled, so NEITHER arm credits) whose arms
+        # BOTH execute `set -- changed`, ahead of a
+        # `[ "$#" -eq 0 ]` gate wrapping the markers --
+        # the parsed parity list still carries the suite
+        # (asserted), but NEITHER mode's reachable list
+        # keeps it (bash skips the guarded suite on BOTH
+        # paths -- one arm ran, unknown which, so the
+        # arms' effects join as POSSIBLE and the shared
+        # `changed` value applies, failing the count gate
+        # in both modes; a walker SKIPPING unproven
+        # arms keeps the ORIGINAL argv and credits full
+        # mode instead). Arms setting DIFFERENT values
+        # join to UNKNOWN (neither arm of the later count
+        # gate credits in either mode), while arms setting
+        # the SAME pair keep the suite behind a matching
+        # count gate in BOTH modes (the possible-effects
+        # join is exact, never a blanket poison).
+        set_unproven_both = run_gates_text.replace(
+            static_marker,
+            'if [[ "${1-}" =~ x ]]; then\n'
+            'set -- changed\n'
+            'else\n'
+            'set -- changed\n'
+            'fi\n'
+            'if [ "$#" -eq 0 ]; then\n'
+            + static_marker)
+        set_unproven_both = set_unproven_both.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_unproven_both))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_unproven_both,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_unproven_both, self.ARGV1_UNSET))
+        set_unproven_diff = run_gates_text.replace(
+            static_marker,
+            'if [[ "${1-}" =~ x ]]; then\n'
+            'set -- aaa\n'
+            'else\n'
+            'set -- bbb\n'
+            'fi\n'
+            'if [ "$#" -eq 0 ]; then\n'
+            + static_marker)
+        set_unproven_diff = set_unproven_diff.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_unproven_diff))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_unproven_diff,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_unproven_diff, self.ARGV1_UNSET))
+        set_unproven_pair = run_gates_text.replace(
+            static_marker,
+            'if [[ "${1-}" =~ x ]]; then\n'
+            'set -- aaa bbb\n'
+            'else\n'
+            'set -- aaa bbb\n'
+            'fi\n'
+            'if [ "$#" -eq 2 ]; then\n'
+            + static_marker)
+        set_unproven_pair = set_unproven_pair.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_unproven_pair))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_unproven_pair,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_unproven_pair, self.ARGV1_UNSET))
         # Mutation (decoy marker before the region -- the
         # reported shape): a `:; echo "=== static gates
         # ..."` banner plus a COPY of the suite line placed
@@ -21322,6 +21944,69 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, decoy_region, self.ARGV1_UNSET))
+        # Mutation (same-line second echo -- the reported
+        # shape): the canonical marker line carries the
+        # banner echo plus a SECOND banner echo after `;`,
+        # with `false &&` (continued from the previous
+        # line) skipping the canonical echo -- the parsed
+        # parity list still carries the suite (asserted),
+        # but the region is reached in NEITHER mode (the
+        # tag binds to the CANONICAL echo's own argv span,
+        # which never yields -- a whole-line carrier lets
+        # the running second echo carry it instead) and
+        # NEITHER mode's reachable list keeps the suite.
+        second_echo = run_gates_text.replace(
+            static_marker,
+            'false && \\\n'
+            'echo "=== static gates (build-free; parity first)'
+            ' ===" ; echo "=== static gates (build-free; parity'
+            ' first) ==="\n')
+        self.assertIn(
+            want, parity.parse_local_region(second_echo))
+        self.assertFalse(
+            self.local_region_reached_from_entry(
+                second_echo, self.RUN_GATES_STATIC_ARGV1))
+        self.assertFalse(
+            self.local_region_reached_from_entry(
+                second_echo, self.ARGV1_UNSET))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, second_echo,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, second_echo, self.ARGV1_UNSET))
+        # Mutation (trailing-comment banner -- the reported
+        # shape): the canonical marker echo carries a
+        # trailing `#` comment -- bash still runs the
+        # echo, so the region is reached in BOTH modes
+        # (the tag travels inside the banner argument,
+        # ahead of any comment -- a whole-line carrier
+        # lands past the comment and is stripped with it)
+        # and BOTH modes' reachable lists keep the suite.
+        comment_banner = run_gates_text.replace(
+            static_marker,
+            'echo "=== static gates (build-free; parity first)'
+            ' ===" # static region starts here\n')
+        self.assertIn(
+            want, parity.parse_local_region(comment_banner))
+        self.assertTrue(
+            self.local_region_reached_from_entry(
+                comment_banner, self.RUN_GATES_STATIC_ARGV1))
+        self.assertTrue(
+            self.local_region_reached_from_entry(
+                comment_banner, self.ARGV1_UNSET))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, comment_banner,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, comment_banner, self.ARGV1_UNSET))
         # Mutation (called-body argv): a body-internal mode
         # gate decides on the CALL ARGS, never the entry
         # argv -- an arg-less call sees an EMPTY argv
@@ -21836,8 +22521,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # value (an `=`-attached value errors -- probed),
         # a startup-file (or any `--long`) option AFTER
         # short-option parsing began errors on bash
-        # (probed -- nothing runs -- while longs before
-        # shorts, shorts only, and longs only all run),
+        # (probed -- nothing runs -- while VALID longs
+        # before shorts, shorts only, and longs only all
+        # run; UNRECOGNIZED longs error anywhere --
+        # probed -- and `-s`/`+s` start short parsing --
+        # probed -- so a later long errors there too),
         # a lone `-` ends option parsing on bash like
         # `--` (probed -- a lone `+` begins short parsing
         # instead), `-c`/`+c` mark the inline program
@@ -21976,6 +22664,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ("zsh -s {0}", False),
             ("zsh -c true {0}", False),
             ("zsh -t {0}", False),
+            # Unknown bash long options (the reported
+            # shape): `--bogus` errors (probed `invalid
+            # option` rc 2 -- nothing runs -- never
+            # executes), as do abbreviations (`--vers` --
+            # probed), `=`-forms (`--login=x` -- probed),
+            # and other unknown spellings (`--wordexp`,
+            # `---bogus` -- probed); while the valid GNU
+            # longs stay inert modifiers (all probed
+            # running their script -- the set never
+            # over-blocks).
+            ("bash --bogus {0}", True),
+            ("bash --vers {0}", True),
+            ("bash --login=x {0}", True),
+            ("bash --wordexp {0}", True),
+            ("bash ---bogus {0}", True),
+            ("bash --login --noprofile --norc {0}", False),
+            ("bash --debug --posix --verbose {0}", False),
+            ("bash --restricted --noediting --debugger {0}",
+             False),
+            # `-s` / `+s` START short-option parsing (the
+            # reported shape): a later long errors (probed
+            # `bash -s --noprofile -c ...` and the `+s`
+            # sign both rc 2 -- nothing runs -- never
+            # executes; the in-step pins below carry the
+            # sharpness, since a stdin latch alone also
+            # reads never-executes here).
+            ("bash -s --noprofile {0}", True),
+            ("bash +s --noprofile {0}", True),
+            ("bash -es --noprofile {0}", True),
             ("bash /dev/null {0}", True),
             ("bash /dev/null", True),
             ("bash {0} /dev/null", False),
@@ -23182,21 +23899,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def funnel_bash_argv_texts(run):
         """CI workflow texts (the real two-space job shape) where BOTH
         haskell jobs run the funnel script through a `bash` argv that
-        never executes it (`run` -- one of the three reported forms:
+        never executes it (`run` -- one of the four reported forms:
         `bash -e --init-file /dev/null scripts/check-funnel-cwd.sh
         --in-container`, which bash rejects (a GNU long after
         short-option parsing began -- probed `invalid option` --
         nothing runs); `bash - -e
         scripts/check-funnel-cwd.sh --in-container`, where the lone
         `-` ends option parsing (probed) so `-e` is the script
-        operand -- never an option -- and fails to open; or
+        operand -- never an option -- and fails to open;
         `bash -cfoo 'scripts/check-funnel-cwd.sh --in-container'`,
         whose cluster `-o` consumes the quoted word as the option name
         -- probed `invalid option name`, nothing runs -- never
-        the `-c` string): the staged command matches execution
-        only through the ONE shared argv walk (see
-        `shell_parse_argv_options`), so a filled cell over any
-        of these shapes must stay failing."""
+        the `-c` string; or `bash -s --noprofile -c
+        'scripts/check-funnel-cwd.sh --in-container'`, where `-s`
+        STARTS short-option parsing (probed) so the later long
+        errors rc 2 -- nothing runs -- never the `-c` string):
+        the staged command matches execution only through the ONE
+        shared argv walk (see `shell_parse_argv_options`), so a filled
+        cell over any of these shapes must stay failing."""
         haskell = ("      - run: cabal test all\n"
                    "      - run: %s\n" % run)
         other = "      - run: cabal test all\n"
@@ -24328,6 +25048,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "bash -DQ scripts/check-funnel-cwd.sh --in-container"))
         self.assertFalse(self.run_text_invokes_funnel(
             "dash -cD 'scripts/check-funnel-cwd.sh --in-container'"))
+        # Unit pins for `-s`-started short parsing plus
+        # unknown-long rejection (the reported shapes):
+        # `bash -s --noprofile -c '...'` errors (probed rc
+        # 2 -- nothing runs -- never counts), as does the
+        # `+s` sign; an unknown long (`--bogus`), an
+        # abbreviation (`--vers`), and an `=`-form
+        # (`--login=x`) never count either (all probed
+        # erroring); while a valid long before `-c`
+        # (`--noprofile -c`) still runs its string and
+        # valid inert longs keep counting (the set never
+        # over-blocks).
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -s --noprofile -c 'scripts/check-funnel-cwd.sh"
+            " --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash +s --noprofile -c 'scripts/check-funnel-cwd.sh"
+            " --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash --bogus scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash --vers scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash --login=x scripts/check-funnel-cwd.sh --in-container"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash --noprofile -c 'scripts/check-funnel-cwd.sh"
+            " --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash --login --norc scripts/check-funnel-cwd.sh"
+            " --in-container"))
         self.assertTrue(self.run_text_invokes_funnel(
             "bash -ec 'scripts/check-funnel-cwd.sh --in-container'"))
         self.assertTrue(self.run_text_invokes_funnel(
@@ -25243,6 +25992,28 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "bash-cfoo-cluster-plus-real-is-half-landing":
                 (self.funnel_bash_argv_texts(
                     "bash -cfoo 'scripts/check-funnel-cwd.sh"
+                    " --in-container'")["ci"],
+                 planned["push"], filled),
+            # A `bash -s --noprofile -c '...'` option-order
+            # rejection in BOTH haskell jobs (with the cell
+            # filled): `-s` STARTS short-option parsing
+            # (probed -- the later long errors rc 2 --
+            # nothing runs -- never the `-c` string), so
+            # this never counts as landing.
+            "bash-s-option-order-both-jobs":
+                (self.funnel_bash_argv_texts(
+                    "bash -s --noprofile -c 'scripts/check-funnel-cwd.sh"
+                    " --in-container'")["ci"],
+                 self.funnel_bash_argv_texts(
+                    "bash -s --noprofile -c 'scripts/check-funnel-cwd.sh"
+                    " --in-container'")["push"],
+                 filled),
+            # `-s`-order rejection in one file, a real
+            # invocation in the other: still a
+            # half-landing, not a landing.
+            "bash-s-option-order-plus-real-is-half-landing":
+                (self.funnel_bash_argv_texts(
+                    "bash -s --noprofile -c 'scripts/check-funnel-cwd.sh"
                     " --in-container'")["ci"],
                  planned["push"], filled),
             # The flag present in BOTH haskell jobs ONLY as a redirection
