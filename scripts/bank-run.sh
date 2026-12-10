@@ -947,18 +947,31 @@ if [ "$MODE" = "task" ]; then
 fi
 
 # --- FINAL run-request.json (PRE 8 + 5 = 13 fields) ---
+# FINAL is built ONLY from the controller-owned PRE values RETAINED IN
+# MEMORY (the shell variables captured when PRE was written) plus the
+# computed launch fields -- the classifier-accessible PRE file is NEVER
+# reread here: a classifier that replaces it (even with `{}`) cannot
+# corrupt the FINAL schema or smuggle values into the run (the old
+# reread emitted a 5-field FINAL and launched on garbage).
 LANE_ID=$(resolve_lane_id)
-python3 - "$PRE_FILE" "$FINAL_FILE" "$MODE" "$RUN_ID" "$FORCED" \
+python3 - "$FINAL_FILE" "$REV" "$NONCE" "$CHECKOUT_DIR" "$EVIDENCE_DIR" \
+  "$PREV_PATH" "$PREV_REV" "$PREV_MODE" "$CHECKER_PRE" "$PROXY_PRE" \
+  "$TOOLCHAIN_PRE" "$MODE" "$RUN_ID" "$FORCED" \
   "$IDENTITY_CHANGED" "$LANE_ID" <<'PYEOF'
 import json, sys
-pre_path, path, mode, run_id, forced, changed, lane = sys.argv[1:8]
-with open(pre_path) as handle:
-    final = json.load(handle)
-final["mode"] = mode
-final["run_id"] = run_id
-final["forced"] = (forced == "true")
-final["identity_changed"] = (changed == "true")
-final["lane_image_id"] = lane or None
+(path, rev, nonce, checkout, evidence, ppath, prev, pmode, checker,
+ proxy, toolchain, mode, run_id, forced, changed, lane) = sys.argv[1:17]
+final = {"rev": rev, "nonce": nonce, "checkout_dir": checkout,
+       "evidence_dir": evidence,
+       "prev_receipt": ({"path": ppath, "rev": prev, "mode": pmode}
+                        if prev else None),
+       "checker_pin": checker or None,
+       "proxy_pair_hash": proxy or None,
+       "toolchain_image_id": toolchain or None,
+       "mode": mode, "run_id": run_id,
+       "forced": (forced == "true"),
+       "identity_changed": (changed == "true"),
+       "lane_image_id": lane or None}
 with open(path, "w") as handle:
     json.dump(final, handle, indent=2, sort_keys=True)
     handle.write("\n")
