@@ -119,6 +119,24 @@ printf 'saw=%s\\n' "$1" > "$log"
 printf 'mode=full reason=caller-divergent\\n' | tee -a "$log"
 """
 
+# Instrumented classifier: records the LIVE shim bytes it observes at EACH
+# invocation (one `shim=<bytes>` line appended per call to the observations
+# file at HASKOKI_TEST_CLASSIFIER_OBS -- consumed ONLY by this stub, never
+# by the controller), then answers always-task. Proves the observability
+# re-classification runs: an identity mutated between the two invocations
+# shows its earlier bytes in the first observation and its later bytes in
+# the second.
+STUB_CLASSIFIER_INSTRUMENTED = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: instrumented classifier (fixture only).
+obs="${HASKOKI_TEST_CLASSIFIER_OBS:?missing observations file}"
+shim=$(cat "$HASKOKI_PROXY_DIR/libpkcs11_proxy_ng_shim.so" 2>/dev/null \\
+  || echo MISSING)
+printf 'shim=%s\\n' "$shim" >> "$obs"
+log="$(dirname "$1")/stub-classifier-log.txt"
+printf 'saw=%s\\n' "$1" > "$log"
+printf 'mode=task\\n' | tee -a "$log"
+"""
+
 # Stub runner + stub receipt writer: records the frozen two-step invocation
 # (env-carried evidence dir + stub hook + env inputs, no positional args
 # ever), mirrors the frozen latch rule (identity_changed=true executes full
@@ -2372,6 +2390,54 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "full")
         self.assert_handoff_matches_final(ev)
 
+    def test_reclassify_observes_post_provision_state_keeps_latch(self):
+        # The classifier runs TWICE: the decisive pre-provisioning call
+        # plus the observability re-classification AFTER launch-time
+        # re-resolution. The instrumented classifier records the LIVE
+        # shim bytes at each call; the proxy is rewritten DURING
+        # provisioning (the git-clone wrapper, as in leg 3 above --
+        # past the first invocation), so the first observation sees
+        # shim-v1 while the second sees the mutated bytes. The latch
+        # stays AUTHORITATIVE throughout: the re-classify call is
+        # observability only (its own capture files, logged, never
+        # feeding the verdict, the mode, or any gate), so FINAL stays
+        # latched full with the task verdict preserved.
+        self.assertNotIn("HASKOKI_TEST_CLASSIFIER_OBS",
+                         BANK_RUN.read_text())
+        real_git = shutil.which("git")
+        self.assertTrue(real_git)
+        fix = self.task_setup(classifier=None)
+        obs = self.fresh_path("classifier-obs.txt")
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            STUB_CLASSIFIER_INSTRUMENTED)
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        self.write_stub(
+            bindir / "git",
+            STUB_GIT_MUTATE_ON_CLONE.replace("@REAL_GIT@", real_git))
+        env = dict(fix["env"], HASKOKI_TEST_CLASSIFIER_OBS=str(obs))
+        proc, nonce = self.run_bank(fix["bank"], fix["head"], fix["src"],
+                                    env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            obs.read_text().splitlines(),
+            ["shim=shim-v1", "shim=shim-mutated-during-provision"])
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        self.assertEqual((ev / "reclassify.stdout").read_text(),
+                         "mode=task\n")
+        self.assertTrue((ev / "reclassify.stderr").is_file())
+        self.assertIn("bank-run: reclassify rc=0", proc.stderr)
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+
     def test_no_verbatim_launch_overrides(self):
         # Launch-time resolution genuinely RE-RUNS: the shipped controller
         # reads NO verbatim HASKOKI_TEST_LAUNCH_* value. Fixtures drive
@@ -3239,6 +3305,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
     def test_stubs_fixture_only(self):
         for stub in (STUB_CLASSIFIER_COMPARE, STUB_CLASSIFIER_TASK,
                      STUB_CLASSIFIER_DIVERGENT,
+                     STUB_CLASSIFIER_INSTRUMENTED,
                      STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
@@ -5740,8 +5807,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         ...}`) or multi-line (the complete `{...}` across
         the dash line and its continuation body lines,
         all pairs -- keys in any order there too --
-        comments between entries strip -- probed), in
-        document order.
+        comments between entries strip -- probed), where a
+        BARE `-` entry (blank/comment-only dash line)
+        starts flow parsing at its FIRST CONTENT LINE
+        (past blank/comment body lines -- the dash line
+        itself carries no mapping text, so starting there
+        misses the entry), in document order.
         Keys match in any spelling (plain or quoted, per
         `yaml_split_key_value` -- the runner reads keys as
         decoded scalars); values unquote. Two `name:` keys
@@ -5767,6 +5838,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 if flowed is not None:
                     consumed = stop
                     break
+        if flowed is None and (
+                first.strip() == ""
+                or first.strip().startswith("#")):
+            # A bare `-` entry (blank/comment-only dash
+            # line): flow parsing starts at the FIRST
+            # CONTENT LINE (past blank/comment body lines
+            # to the mapping's first content -- the dash
+            # line itself carries no mapping text), then
+            # completes exactly as above (join until the
+            # braces balance, parse the COMPLETE map;
+            # consumed lines skip the block scan).
+            start = 0
+            while start < len(body) and (
+                    body[start].strip() == ""
+                    or re.match(r"\s*#", body[start])):
+                start += 1
+            if start < len(body) and body[start].strip(
+                    ).startswith("{"):
+                for stop in range(start + 1, len(body) + 1):
+                    candidate = "\n".join(body[start:stop])
+                    flowed = _T.yaml_flow_map_pairs(candidate)
+                    if flowed is not None:
+                        consumed = stop
+                        break
         if flowed is not None:
             for key, value in flowed:
                 if key == "name":
@@ -6211,25 +6306,28 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def shell_parse_argv_options(prog, words, script_word=None):
-        """The ONE `bash|sh|dash` argv option walk both the
-        `shell:`-spec check (`shell_spec_execution`) and the
-        in-step invocation matcher (`command_invokes`) use --
+        """The ONE `bash|sh|dash` argv option walk the
+        `shell:`-spec check (`shell_spec_execution`), the
+        in-step invocation matcher (`command_invokes`), AND
+        the sdist `-c` check (`shell_c_string`) use --
         option-order validation, lone `-`/`--` handling, and
         operand-consuming options can never be modeled one way
-        for the spec and another way in a step (no forked
+        for one consumer and another way elsewhere (no forked
         logic). `words` is the FULL argv (the program word at
         [0]); `script_word` is the generated-script
         placeholder (`"{0}"` -- shell-spec context only, where
         the runner appends the script when the spec carries no
-        operand) or None (in-step context -- no appending).
+        operand) or None (in-step/sdist context -- no
+        appending).
 
         Returns one outcome tuple: `("error",)` (the
         invocation errors -- nothing runs), `("terminal",)`
         (a dump/version/help option -- the shell prints and
         exits without reading a script -- nothing runs),
         `("inline", string)` (a `-c`/`+c` command string --
-        the next argv word, taken only with noexec CLEAR,
-        else `"error"`), `("script", index, noexec, single,
+        the first non-option word past the options, taken
+        only with noexec CLEAR, else `"error"`),
+        `("script", index, noexec, single,
         stdin)` (the first non-option word -- the shell's
         script operand -- with the effective noexec /
         single-step / stdin-program states AT it),
@@ -6273,32 +6371,41 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (a name outside the shell's table, or a missing
         operand, errors the whole invocation -- probed rc 2
         -- while a valid other name continues; `noexec`
-        latches last-wins); a cluster `o` checks the next
-        word the same way and the cluster rest STILL parses
-        (probed `-on pipefail` latching via its `n` -- the
-        checked word is NOT skipped, so it re-parses as the
-        operand next -- usually foreign, hence
-        non-executing). `-O`/`+O` (bash only -- dash rejects
-        outright) consume the next word as a shopt name (a
-        missing operand, the generated script (shell-spec
-        context), or a dashed/plussed word errors -- the
-        latter is an invalid shopt name -- probed erroring);
-        a cluster `O` errors outright (probed erroring).
+        latches last-wins); a cluster `o` validates AND
+        CONSUMES the next word the same way (probed `-oe
+        pipefail -c ...` running its string and `-on
+        pipefail <script>` opening the script -- the
+        consumed word never re-parses as the operand; the
+        no-skip rule is SUPERSEDED). `-O`/`+O` (bash only
+        -- dash rejects outright) consume the next word as
+        a shopt name (a missing operand, the generated
+        script (shell-spec context), or a dashed/plussed
+        word errors -- the latter is an invalid shopt name
+        -- probed erroring), separate or clustered
+        (probed `-Oe extglob <script>` running it -- the
+        cluster-O-errors rule is SUPERSEDED).
         `-s` / `+s` (separate or clustered) latch stdin mode
         (the program comes from stdin -- probed -- with the
-        apparent script path as $0); `-c` / `+c` take the
-        NEXT argv word as the command string -- separate, or
-        cluster-`c` in LAST position (probed `-ce`, `-cx`,
-        `-ec`, `+ec` all taking the next word -- and, newly
-        probed, a mid-cluster `-c` takes the next word too
-        (`bash -cue 'cmd'` RUNS it -- the remainder is
-        ignored); a missing string errors. A `-c`-with-
-        remainder under `+` errors instead (probed `+cecho`
-        invalid -- nothing runs -- asymmetric with `-`,
-        grounded), as does an attached `-cSTRING` with no
-        word after it (newly probed running nothing -- the
-        remainder-recursion rule is SUPERSEDED: the remainder
-        is never the string). `-t` sets single-step and `+t`
+        apparent script path as $0); `-c` / `+c` (either
+        sign -- the `+c`-with-remainder-errors asymmetry is
+        SUPERSEDED: probed `+cx`/`+cue` running their
+        string like `-c` -- the `+cecho` error was its
+        `-o` consuming the string) mark the inline program
+        PENDING -- separate or clustered in ANY position
+        (probed `-ce`, `-cx`, `-ec`, `+ec`, `-cue`):
+        option parsing CONTINUES (later options still
+        apply -- `-o` consumes, `-n` latches, `-D` dumps,
+        a later long errors -- probed `-cfoo` erroring via
+        its `-o`, `-cn` reading nothing, `-cD` dumping,
+        and `-c --version` erroring), and the string is
+        the FIRST NON-OPTION WORD past them (probed `-c -o
+        nounset` / `-c -e` skipping to the word past --
+        the immediate-next rule is SUPERSEDED -- and `-c
+        --` / `-c -` taking the word after the dash);
+        with no string word nothing runs (probed missing
+        silent). A non-letter `-X...`/`+X...` word
+        (`-c=x`, `-e1`, `-c1` -- probed invalid) errors
+        outright. `-t` sets single-step and `+t`
         clears it on bash (probed last-wins; `+t` clearing on
         dash/sh stays conservative -- unprobed there -- and a
         `-t` never single-steps a `-c` string (newly probed
@@ -6349,10 +6456,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         single = False
         stdin_mode = False
         shorts_begun = False
+        inline_pending = False
         pos, total = 1, len(words)
         while pos < total:
             word = words[pos]
             if word == "--" or (word == "-" and known):
+                if inline_pending:
+                    # Options end with `-c` pending: the
+                    # operand after `--`/lone `-` is the
+                    # command STRING (probed running it),
+                    # never a script.
+                    if noexec or pos + 1 >= total:
+                        return ("error",)
+                    return ("inline", words[pos + 1])
                 # Options end (a lone `-` on bash AND dash/sh
                 # -- probed both -- exactly like `--`); the
                 # operand follows (or nothing does).
@@ -6463,13 +6579,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             if word == "-c" or word == "+c":
                 # An inline program runs instead of the
-                # script (either sign -- probed): the next
-                # word is its command string (a missing
-                # operand, or a latched noexec, errors --
-                # probed -- nothing runs).
-                if noexec or pos + 1 >= total:
-                    return ("error",)
-                return ("inline", words[pos + 1])
+                # script (either sign -- probed): marked
+                # PENDING -- the string is the first
+                # non-option word AFTER option processing
+                # (a `-c` before `-o`/`-e`/more options
+                # still takes the word past them -- probed
+                # -- so parsing CONTINUES, with `-c`
+                # counting as short-option parsing begun
+                # for later longs -- probed erroring).
+                shorts_begun = True
+                inline_pending = True
+                pos += 1
+                continue
             if word == "-t":
                 shorts_begun = True
                 single = True
@@ -6481,34 +6602,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     single = False
                 pos += 1
                 continue
-            if word.startswith("-c") and len(word) > 2 \
-                    and re.match(r"^-[A-Za-z]+$", word) is None:
-                # A non-cluster `-c...` word (an attached
-                # string with non-letters): like a mid-cluster
-                # `c`, the NEXT word is the string (probed
-                # `-cue` running it); with no word after it
-                # nothing runs (probed attached-alone silent).
-                if noexec or pos + 1 >= total:
-                    return ("error",)
-                return ("inline", words[pos + 1])
-            if word.startswith("+c") and len(word) > 2 \
-                    and re.match(r"^\+[A-Za-z]+$", word) is None:
-                # A non-cluster `+c...` word errors (probed
-                # `+cecho` invalid -- nothing runs --
-                # asymmetric with `-`, grounded).
-                return ("error",)
             clustered = re.match(r"^([-+])[A-Za-z]+$", word)
             if clustered is not None:
                 shorts_begun = True
                 sign = clustered.group(1)
-                for offset, letter in enumerate(word[1:]):
-                    last = (offset == len(word) - 2)
+                for letter in word[1:]:
                     if letter == "o":
-                        # Checked against the next word (a
-                        # missing/invalid name errors); the
-                        # checked word is NOT skipped, so the
-                        # cluster rest still parses (probed)
-                        # and the name re-parses next.
+                        # Validates AND CONSUMES the next
+                        # word as the option name (probed:
+                        # `-oe pipefail -c ...` runs its
+                        # string and `-on pipefail <script>`
+                        # opens the script -- the consumed
+                        # word never re-parses; the no-skip
+                        # rule is SUPERSEDED); a
+                        # missing/invalid name errors.
                         if pos + 1 >= total:
                             return ("error",)
                         name = words[pos + 1]
@@ -6516,8 +6623,28 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                             return ("error",)
                         if name == "noexec":
                             noexec = (sign == "-")
+                        pos += 1
                     elif letter == "O":
-                        return ("error",)
+                        # (bash only -- dash/sh reject
+                        # outright -- probed): consumes the
+                        # next word as a shopt name (probed
+                        # `-Oe extglob <script>` running it
+                        # -- the cluster-O-errors rule is
+                        # SUPERSEDED); a missing operand,
+                        # the generated script (shell-spec
+                        # context), or a dashed/plussed word
+                        # errors.
+                        if prog != "bash":
+                            return ("error",)
+                        if pos + 1 >= total:
+                            return ("error",)
+                        following = words[pos + 1]
+                        if (script_word is not None
+                                and following == script_word) \
+                                or following.startswith("-") \
+                                or following.startswith("+"):
+                            return ("error",)
+                        pos += 1
                     elif letter == "n":
                         noexec = (sign == "-")
                     elif letter == "D":
@@ -6525,18 +6652,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     elif letter == "s":
                         stdin_mode = True
                     elif letter == "c":
-                        # The NEXT word is the command string
-                        # (probed `-ce`, `-ec`, `+ec`, and
-                        # mid-cluster `-cue` all taking it;
-                        # the remainder is ignored) -- except
-                        # a `+c` WITH a remainder, which
-                        # errors (probed). A missing string,
-                        # or a latched noexec, errors too.
-                        if sign == "+" and not last:
-                            return ("error",)
-                        if noexec or pos + 1 >= total:
-                            return ("error",)
-                        return ("inline", words[pos + 1])
+                        # Pending (either sign, any position
+                        # -- the `+c`-with-remainder-errors
+                        # asymmetry is SUPERSEDED: probed
+                        # `+cx`/`+cue` running their string
+                        # like `-c` -- the `+cecho` error was
+                        # its `-o` consuming the string);
+                        # the cluster rest STILL parses (a
+                        # later `o` consumes, `n` latches --
+                        # probed `-cfoo` erroring via its
+                        # `-o` and `-cn` reading nothing).
+                        inline_pending = True
                     elif letter == "t":
                         if sign == "-":
                             single = True
@@ -6551,21 +6677,37 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if word.startswith("-") or word.startswith("+"):
                 # Any other option shape (a no-value long
                 # option, a lone `+`, a non-letter cluster):
-                # no separate value operand -- and never the
-                # script. A lone `+` begins short-option
-                # parsing (probed); any `--long` after shorts
-                # began is an error on bash (probed), and
-                # EVERY `--long` errors on dash/sh (probed
-                # `Illegal option`); a lone `-` on dash/sh
-                # takes the `--` path above (probed).
+                # never the script. A lone `+` begins
+                # short-option parsing (probed); any
+                # `--long` after shorts began errors on
+                # bash (probed), and EVERY `--long` errors
+                # on dash/sh (probed `Illegal option`); a
+                # lone `-` on dash/sh takes the `--` path
+                # above (probed); any other `-X...`/`+X...`
+                # word (a non-letter cluster -- `-c=x`,
+                # `-e1`, `-c1` -- probed invalid) errors
+                # outright.
                 if word == "+":
                     shorts_begun = True
                 elif word.startswith("--") \
                         and (prog != "bash" or shorts_begun):
                     return ("error",)
+                elif not word.startswith("--"):
+                    return ("error",)
                 pos += 1
                 continue
+            if inline_pending:
+                # The first non-option word past the options
+                # is the command string (a latched noexec
+                # errors -- probed reading nothing).
+                if noexec:
+                    return ("error",)
+                return ("inline", word)
             return ("script", pos, noexec, single, stdin_mode)
+        if inline_pending:
+            # Pending with no string word (a missing string
+            # errors -- probed -- nothing runs).
+            return ("error",)
         return ("appended", noexec, single, stdin_mode)
 
     @staticmethod
@@ -6577,10 +6719,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (a single-step `-t` shell), or nothing. The spec's argv
         parses through the ONE shared option walk (see
         `shell_parse_argv_options` -- the same routine the
-        in-step invocation matcher uses, so an option-order
-        rejection, a lone `-`/`--`, or an operand-consuming
-        option can never be modeled one way for the spec and
-        another way in a step) with the generated-script
+        in-step invocation matcher and the sdist `-c` check
+        use, so an option-order rejection, a lone `-`/`--`,
+        or an operand-consuming option can never be modeled
+        one way for the spec and another way elsewhere)
+        with the generated-script
         placeholder: an `"error"` / `"terminal"` / `"inline"`
         outcome -- an invalid invocation, a dump/version/help
         print-and-exit (the shell never reads the script --
@@ -7727,12 +7870,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 single[1:].strip())
             if _T.condition_has_top_or(single) \
                     or len(_T.condition_split_top_and(
-                        single)) > 1:
-                break  # a `!(compound)` remainder: any
-                # leading `!` inside it binds ITS OWN operand
-                # (precedence 16 over `&&`/`||`), so the
-                # remainder recurses through this same descent
-                # instead of feeding more `!`s to this level.
+                        single)) > 1 \
+                    or _T.condition_split_top_comparison(
+                        single) is not None:
+                break  # a `!(compound)` / `!(comparison)`
+                # remainder: any leading `!` inside it binds
+                # ITS OWN operand (precedence 16 over `==`
+                # 10 over `&&`/`||`), so the remainder
+                # evaluates through the comparison/split
+                # logic below instead of feeding more `!`s
+                # to this level (peeling past the comparison
+                # boundary would scope an inner side negation
+                # over the whole comparison -- the
+                # consume-first order is SUPERSEDED).
         if single == "":
             return None
         if _T.condition_has_top_or(single) \
@@ -10684,6 +10834,167 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return delta
 
     @staticmethod
+    def shell_operand_literal_value(word):
+        """The literal value of a redirect-cut span word (quotes
+        preserved, as the shell lexer yields it) when it is
+        statically literal -- else None. Quoted spans are
+        literal (quoting suppresses expansion); the UNQUOTED
+        remainder must carry no `$`, backquote, glob
+        (`*?[]`), brace (`{}`), tilde, or backslash (any of
+        those expands dynamically -- the value is unknowable,
+        so the caller poisons the argv instead)."""
+        _T = TestMatrixRow0
+        out = []
+        i, n = 0, len(word)
+        while i < n:
+            char = word[i]
+            if char == "'":
+                end = word.find("'", i + 1)
+                if end == -1:
+                    return None  # unbalanced: poison
+                i = end + 1
+            elif char == '"':
+                end = i + 1
+                closed = False
+                while end < n:
+                    if word[end] == "\\" and end + 1 < n:
+                        end += 2
+                        continue
+                    if word[end] == '"':
+                        closed = True
+                        end += 1
+                        break
+                    end += 1
+                if not closed:
+                    return None  # unbalanced: poison
+                i = end
+            else:
+                out.append(char)
+                i += 1
+        bare = "".join(out)
+        for mark in ("$", "`", "*", "?", "[", "]", "{", "}",
+                     "~", "\\"):
+            if mark in bare:
+                return None
+        return _T.shell_unquote_word(word)
+
+    @staticmethod
+    def shell_literal_argv_tuple(words):
+        """The argv tuple for the RAW operand words (see
+        `shell_operand_literal_value`) -- or ARGV_UNKNOWN when
+        any operand is dynamic (fail toward NOT crediting)."""
+        _T = TestMatrixRow0
+        values = []
+        for word in words:
+            value = _T.shell_operand_literal_value(word)
+            if value is None:
+                return _T.ARGV_UNKNOWN
+            values.append(value)
+        return tuple(values)
+
+    @staticmethod
+    def shell_set_positional_words(pairs):
+        """The RAW operand words one simple command's `(word,
+        quoted)` pairs assign to the positional params -- or
+        None (no reassignment) or ARGV_UNKNOWN (a reassignment
+        the tracker cannot resolve statically -- poison). The
+        `set` option grammar mirrors `shell_set_noexec_delta`
+        (same probed bash 5.3.9 rules, same upfront
+        validation, shared `SET_VALID_LETTERS`): leading env
+        assignments and redirections strip, `time`/`command`/
+        `exec` peel through the shared routine (an
+        `exec`-replaced `set` never reassigns -- the shell is
+        gone -- and `set` must be the exact word, never a
+        path). Past that: `--` or a lone `-` ends options (a
+        quoted spelling works too -- the builtin sees
+        expanded words -- probed), `-o`/`+o` consume the next
+        word as the option name (a name outside the shell's
+        table, or a missing operand, aborts the command with
+        nothing assigned -- probed; only a TRAILING cluster
+        `o` consumes, a mid-cluster one prints), unknown
+        letters fail the whole command with nothing applied
+        (probed), and the first non-option word ends options
+        (no permutation -- later dash-words are operand
+        VALUES, never flags). Operands assign (even zero --
+        a bare `set --` clears); a `$` in option position
+        poisons (it could expand to an option, an ender, or
+        an operand -- unknowable -- mirroring the delta's
+        fail-closed `$`). A bare or flags-only `set`
+        assigns nothing (None). (Lens note: `-o` validity
+        reads against the shell's table -- a VALID other
+        name continues to the operands -- where the delta's
+        latch lens aborts past any non-`noexec` name; the
+        grammar -- consumption, validation, abort -- is the
+        same, only the question differs.)"""
+        _T = TestMatrixRow0
+        words = list(pairs)
+        while words and (
+                (not words[0][1] and re.match(
+                    r"^[A-Za-z_][A-Za-z0-9_]*\+?=", words[0][0]))
+                or _T.shell_is_redirect_word(
+                    words[0][0], words[0][1])):
+            words.pop(0)
+        if not words:
+            return None
+        argv = [_T.shell_unquote_word(word)
+               for word, quoted in words
+               if not _T.shell_is_redirect_word(word, quoted)]
+        raw = [word for word, quoted in words
+               if not _T.shell_is_redirect_word(word, quoted)]
+        peeled, replaced, _ = _T.peel_time_command(argv)
+        if replaced or peeled is None or not peeled \
+                or peeled[0] != "set":
+            return None
+        # `peel_time_command` only strips a FRONT run (a suffix
+        # always survives), so the peeled raw words align by
+        # length.
+        raw = raw[len(argv) - len(peeled):]
+        args = peeled[1:]
+        arg_raw = raw[1:]
+        cursor = 0
+        while cursor < len(args):
+            word = args[cursor]
+            if "$" in word:
+                return _T.ARGV_UNKNOWN  # option-position dynamic
+            if word == "--" or word == "-":
+                return arg_raw[cursor + 1:]
+            if word == "-o" or word == "+o":
+                following = args[cursor + 1] \
+                    if cursor + 1 < len(args) else None
+                if following is None \
+                        or following.startswith(("-", "+")):
+                    cursor += 1  # bare -o: prints, continues
+                    continue
+                if "$" in following:
+                    return _T.ARGV_UNKNOWN
+                if following not in _T.BASH_O_NAMES:
+                    return None  # invalid name: aborts,
+                    # nothing assigned
+                cursor += 2
+                continue
+            if re.match(r"^[-+][A-Za-z]+$", word):
+                if any(letter not in _T.SET_VALID_LETTERS
+                       for letter in word[1:]):
+                    return None  # invalid: nothing applied
+                if word[1:].endswith("o") \
+                        and cursor + 1 < len(args):
+                    following = args[cursor + 1]
+                    if "$" in following:
+                        return _T.ARGV_UNKNOWN
+                    if not following.startswith(("-", "+")) \
+                            and following != "--" \
+                            and following != "-":
+                        if following not in _T.BASH_O_NAMES:
+                            return None  # invalid: aborts
+                        cursor += 1  # consumed below too
+                cursor += 1
+                continue
+            if word.startswith(("-", "+")):
+                return None  # not [-+]letters: invalid
+            return arg_raw[cursor:]  # first operand: options end
+        return None  # flags-only / bare `set`: assigns nothing
+
+    @staticmethod
     def shell_tokens(text):
         """Shell tokens for reachability: `("w", word, quoted)` words
         (quotes preserved in the text; `quoted` marks any quoted
@@ -10886,21 +11197,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `case` alternatives) evaluate against it the same way, so
         a main-only ref gate kills the tail on main while PR stays
         live; unknown refs stay unknown (except match-all `*`,
-        which fires everywhere). `argv1` is the mode's `$1`
-        (None = unknown/agnostic): whole-word `$1` expansions
-        expand before status decisions, so a mode gate like
-        `[ "${1:-}" = "--static-only" ]` takes exactly one
-        side per mode (an `ARGV1_UNSET` $1 expands
-        `${1:-}`-family words to their defaults). Shell noexec
+        which fires everywhere). `argv1` is the mode's argv
+        (None = unknown/agnostic): whole-word positional
+        expansions expand before status decisions, so a mode
+        gate like `[ "${1:-}" = "--static-only" ]` takes
+        exactly one side per mode (an `ARGV1_UNSET` argv
+        expands `${1:-}`-family words to their defaults,
+        `$#` to 0); a guaranteed `set` reassignment updates
+        the argv for the rest of its scope (dynamic operands
+        poison it -- positional tests then read unproven).
+        Shell noexec
         (`set -n` / `set -o noexec` -- guaranteed commands
         latch it for the remainder of the scope, `set +n` /
         subshell exit restores) suppresses yielding: commands
         under an active latch never execute, so they never
         count."""
         out = []
+        argv_state = None
+        if argv1 is not None:
+            argv_state = [TestMatrixRow0.shell_argv_tuple(argv1)]
         TestMatrixRow0.shell_parse_list(
             TestMatrixRow0.shell_tokens(text), [0], True, True, out, (),
-            event, ref, 0, None, [False], None, None, argv1)
+            event, ref, 0, None, [False], None, None, argv1,
+            argv_state)
         return [command for command in out if command.strip()]
 
     @staticmethod
@@ -10944,9 +11263,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         body its own directory frame), and the owned-cell cwd
         walk (same frames, plus the local modes)."""
         out, scopes, guarantees, spans = [], [], [], []
+        argv_state = None
+        if argv1 is not None:
+            argv_state = [TestMatrixRow0.shell_argv_tuple(argv1)]
         TestMatrixRow0.shell_parse_list(
             TestMatrixRow0.shell_tokens(text), [0], True, True, out, (),
-            event, ref, 0, scopes, [False], spans, guarantees, argv1)
+            event, ref, 0, scopes, [False], spans, guarantees, argv1,
+            argv_state)
         kept = [(command, depth, sure)
                 for command, depth, sure in zip(out, scopes, guarantees)
                 if command.strip()]
@@ -10962,7 +11285,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_parse_list(tokens, cursor, reachable, guaranteed, out,
                          terminators, event=None, ref=None, depth=0,
                          scopes=None, noexec=None, spans=None,
-                         guarantees=None, argv1=None):
+                         guarantees=None, argv1=None, argv_state=None):
         """Parse `and_or (sep and_or)*` up to a terminator or EOF;
         append reachable simple commands to `out`. Returns
         `(status, dead)`: the list's static exit status (`ok` /
@@ -10976,9 +11299,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         words/ops this list stops before (unconsumed). `event`
         threads the route event value to the status layer (event
         tests decide per route, agnostic when None). `argv1`
-        threads the mode's `$1` there too (`$1` words expand,
-        literal `[`/`test` comparisons decide; agnostic when
-        None -- see `shell_command_status`). `depth` is
+        threads the mode's argv there too (positional words
+        expand, literal `[`/`test`/`[[` comparisons decide;
+        agnostic when None -- see `shell_command_status`).
+        `argv_state` is the `[tuple]` current-argv cell (a
+        guaranteed `set` reassignment replaces it for the
+        remainder of the scope, subshell / pipeline-element
+        / backgrounded-element exit restores -- like the
+        noexec latch -- dynamic operands poison it to
+        ARGV_UNKNOWN); None (non-mode walks) leaves the
+        entry `argv1` in force. `depth` is
         the subshell nesting of this list (a `(...)` body parses
         one deeper, as does each pipeline element and each
         backgrounded `&` element -- all run in subshells,
@@ -11031,10 +11361,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             element_guaranteed = guaranteed and not dead
             mark = len(out)
             saved_noexec = noexec[0] if noexec is not None else None
+            saved_argv = argv_state[0] \
+                if argv_state is not None else None
             item_status, item_dead = parse(
                 tokens, cursor, element_reachable, element_guaranteed,
                 out, event, ref, depth, scopes, noexec, spans,
-                guarantees, argv1)
+                guarantees, argv1, argv_state)
             backgrounded = (cursor[0] < len(tokens)
                             and tokens[cursor[0]][0] == "o"
                             and tokens[cursor[0]][1] == "&")
@@ -11044,6 +11376,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 item_status, item_dead = "ok", False
                 if noexec is not None:
                     noexec[0] = saved_noexec  # its sets die with it
+                if argv_state is not None:
+                    argv_state[0] = saved_argv
                 if scopes is not None:
                     # A backgrounded element runs in a subshell
                     # (probed -- its marks die with it), so its
@@ -11065,7 +11399,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_parse_and_or(tokens, cursor, reachable, guaranteed, out,
                              event=None, ref=None, depth=0,
                              scopes=None, noexec=None, spans=None,
-                             guarantees=None, argv1=None):
+                             guarantees=None, argv1=None, argv_state=None):
         """Parse `pipeline (&& pipeline | || pipeline)*`
         left-associatively over the LIVE-PATH chain outcome (`depth`
         / `scopes` / `noexec` / `spans` / `guarantees` / `argv1`
@@ -11098,7 +11432,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         must = TestMatrixRow0.shell_must_follow
         prev_status, prev_dead = parse(
             tokens, cursor, reachable, guaranteed, out, event, ref,
-            depth, scopes, noexec, spans, guarantees, argv1)
+            depth, scopes, noexec, spans, guarantees, argv1, argv_state)
         # The first element always runs IF the chain runs: the live
         # set opens with its outcomes (a terminating first element
         # leaves no live path).
@@ -11144,7 +11478,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             prev_status, prev_dead = parse(
                 tokens, cursor, element_reachable, element_guaranteed,
                 out, event, ref, depth, scopes, noexec, spans,
-                guarantees, argv1)
+                guarantees, argv1, argv_state)
             if may_run:
                 # Running paths take the element's outcomes (a
                 # terminating element ends its paths -- they leave
@@ -11200,7 +11534,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_parse_if(tokens, cursor, reachable, guaranteed, out,
                          event=None, ref=None, depth=0, scopes=None,
                          noexec=None, spans=None, guarantees=None,
-                         argv1=None):
+                         argv1=None, argv_state=None):
         """Parse `if list then list (elif list then list)* (else
         list)? fi` (`depth` / `scopes` / `noexec` / `spans` /
         `guarantees` / `argv1` thread through to every branch --
@@ -11243,7 +11577,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         cond_status, cond_dead = _T.shell_parse_list(
             tokens, cursor, reachable, guaranteed, out, ("then",),
             event, ref, depth, scopes, noexec, spans, guarantees,
-            argv1)
+            argv1, argv_state)
         if not _T.shell_consume_word(tokens, cursor, "then"):
             return "unk", False, False
         alive = reachable and not cond_dead
@@ -11264,7 +11598,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             tokens, cursor, then_reachable,
             must and cond_status == "ok", out, ("elif", "else", "fi"),
             event, ref, depth, scopes, noexec, spans, guarantees,
-            argv1)
+            argv1, argv_state)
         branch_paths = [(then_reachable, then_dead)]
         branch_returns = [(then_reachable, then_dead, then_status)]
         taken_local = None
@@ -11280,7 +11614,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             branch_status, branch_dead = _T.shell_parse_list(
                 tokens, cursor, fall_reachable, fall_guaranteed, out,
                 ("then",), event, ref, depth, scopes, noexec, spans,
-                guarantees, argv1)
+                guarantees, argv1, argv_state)
             if cond_ran and branch_status == unproven:
                 saw_unproven = True
             if cond_ran and branch_dead:
@@ -11295,7 +11629,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 fall_guaranteed and not branch_dead
                 and branch_status == "ok",
                 out, ("elif", "else", "fi"), event, ref, depth,
-                scopes, noexec, spans, guarantees, argv1)
+                scopes, noexec, spans, guarantees, argv1, argv_state)
             branch_paths.append((body_reachable, body_dead))
             branch_returns.append(
                 (body_reachable, body_dead, body_status))
@@ -11316,7 +11650,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             else_status, else_dead = _T.shell_parse_list(
                 tokens, cursor, fall_reachable, fall_guaranteed, out,
                 ("fi",), event, ref, depth, scopes, noexec, spans,
-                guarantees, argv1)
+                guarantees, argv1, argv_state)
             branch_paths.append((fall_reachable, else_dead))
             branch_returns.append(
                 (fall_reachable, else_dead, else_status))
@@ -11484,7 +11818,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_parse_case(tokens, cursor, reachable, guaranteed, out,
                          event=None, ref=None, depth=0, scopes=None,
                          noexec=None, spans=None, guarantees=None,
-                         argv1=None):
+                         argv1=None, argv_state=None):
         """Parse `case WORD in arms... esac` when WORD is exactly
         `$GITHUB_REF` (any other subject -- or a malformed header
         -- skips, exactly as before). (`depth` / `scopes` /
@@ -11621,7 +11955,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return _T.shell_parse_list(
                 list(body), inner, live and reachable,
                 takes and guaranteed, out, (), event, ref, depth,
-                scopes, noexec, spans, guarantees, argv1)
+                scopes, noexec, spans, guarantees, argv1, argv_state)
 
         first_true = next(
             (pos for pos, (verdict, _, _) in enumerate(arms)
@@ -11834,7 +12168,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_skip_array_span(tokens, cursor, reachable, guaranteed,
                               out, event=None, ref=None, depth=0,
                               scopes=None, noexec=None, spans=None,
-                              guarantees=None, argv1=None):
+                              guarantees=None, argv1=None, argv_state=None):
         """Consume an array-assignment `(...)` span: bare words are
         data, but `$(...)` contents execute (probed) and parse with
         the span's own reachability (and route event) one depth
@@ -11871,12 +12205,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if spans is not None:
                 spans.append((len(out), depth + 1))
             saved_noexec = noexec[0] if noexec is not None else None
+            saved_argv = argv_state[0] \
+                if argv_state is not None else None
             _T.shell_parse_list(inner_tokens, inner_cursor, reachable,
                                 guaranteed, out, (), event, ref,
                                 depth + 1, scopes, noexec, spans,
-                                guarantees, argv1)
+                                guarantees, argv1, argv_state)
             if noexec is not None:
                 noexec[0] = saved_noexec
+            if argv_state is not None:
+                argv_state[0] = saved_argv
 
     @staticmethod
     def shell_dollar_paren_spans(text):
@@ -11965,7 +12303,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_parse_pipeline(tokens, cursor, reachable, guaranteed, out,
                                event=None, ref=None, depth=0,
                                scopes=None, noexec=None, spans=None,
-                               guarantees=None, argv1=None):
+                               guarantees=None, argv1=None, argv_state=None):
         """Parse [`!`...] command (`|` command)*. Every pipeline
         element runs when the pipeline runs (`!` flips only the
         static status -- probed). Returns `(status, dead)` where
@@ -12000,9 +12338,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         elem_mark = len(out) if spans is not None else 0
         span_mark = len(spans) if spans is not None else 0
         saved_noexec = noexec[0] if noexec is not None else None
+        saved_argv = argv_state[0] \
+            if argv_state is not None else None
         status, first_dead, _ = parse(
             tokens, cursor, reachable, guaranteed, out, event, ref,
-            depth, scopes, noexec, spans, guarantees, argv1)
+            depth, scopes, noexec, spans, guarantees, argv1, argv_state)
         first_end = len(scopes) if scopes is not None else 0
         first_spans_end = len(spans) if spans is not None else 0
         single = True
@@ -12016,16 +12356,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             single = False
             if noexec is not None:
                 noexec[0] = saved_noexec  # subshells: latch dies
+            if argv_state is not None:
+                argv_state[0] = saved_argv  # each element
+                # starts from the parent argv (a piped `set`
+                # dies with its element -- sibling isolation,
+                # like the noexec latch)
             if spans is not None:
                 spans.append((len(out), depth + 1))
             status, _, _ = parse(
                 tokens, cursor, reachable, guaranteed, out, event, ref,
-                depth + 1, scopes, noexec, spans, guarantees, argv1)
+                depth + 1, scopes, noexec, spans, guarantees, argv1, argv_state)
             if noexec is not None:
                 noexec[0] = saved_noexec
+            if argv_state is not None:
+                argv_state[0] = saved_argv
         if not single:
             if noexec is not None:
                 noexec[0] = saved_noexec  # first element too
+            if argv_state is not None:
+                argv_state[0] = saved_argv  # first element too
             if scopes is not None:
                 # A real pipe ran: EVERY element (the first
                 # included) ran in a subshell, so the first
@@ -12056,7 +12405,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_parse_command(tokens, cursor, reachable, guaranteed, out,
                               event=None, ref=None, depth=0,
                               scopes=None, noexec=None, spans=None,
-                              guarantees=None, argv1=None):
+                              guarantees=None, argv1=None, argv_state=None):
         """Parse one command in command position. Returns
         `(status, dead, is_exit)` where `dead` is local (IF the
         command runs, it terminates the parent flow). Subshells
@@ -12100,19 +12449,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     _T.shell_skip_array_span(
                         tokens, cursor, reachable, guaranteed, out,
                         event, ref, depth, scopes, noexec, spans,
-                        guarantees, argv1)
+                        guarantees, argv1, argv_state)
                     return "unk", False, False
                 cursor[0] += 1
                 if spans is not None:
                     spans.append((len(out), depth + 1))
                 saved_noexec = noexec[0] \
                     if noexec is not None else None
+                saved_argv = argv_state[0] \
+                    if argv_state is not None else None
                 status, _ = _T.shell_parse_list(
                     tokens, cursor, reachable, guaranteed, out, (")",),
                     event, ref, depth + 1, scopes, noexec, spans,
-                    guarantees, argv1)
+                    guarantees, argv1, argv_state)
                 if noexec is not None:
                     noexec[0] = saved_noexec  # scope exit restores
+                if argv_state is not None:
+                    argv_state[0] = saved_argv
                 _T.shell_consume_op(tokens, cursor, ")")
                 return status, False, False
             if head[1] == "{":
@@ -12120,7 +12473,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 status, dead = _T.shell_parse_list(
                     tokens, cursor, reachable, guaranteed, out, ("}",),
                     event, ref, depth, scopes, noexec, spans,
-                    guarantees, argv1)
+                    guarantees, argv1, argv_state)
                 _T.shell_consume_op(tokens, cursor, "}")
                 return status, dead, False
             # Any other operator in command position holds no
@@ -12130,14 +12483,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not quoted and word == "if":
             return _T.shell_parse_if(
                 tokens, cursor, reachable, guaranteed, out, event, ref,
-                depth, scopes, noexec, spans, guarantees, argv1)
+                depth, scopes, noexec, spans, guarantees, argv1, argv_state)
         if not quoted and word in ("for", "while", "until", "select"):
             _T.shell_skip_do_block(tokens, cursor)
             return "unk", False, False
         if not quoted and word == "case":
             return _T.shell_parse_case(
                 tokens, cursor, reachable, guaranteed, out, event, ref,
-                depth, scopes, noexec, spans, guarantees, argv1)
+                depth, scopes, noexec, spans, guarantees, argv1, argv_state)
         if not quoted and word == "function":
             _T.shell_skip_function(tokens, cursor)
             return "unk", False, False
@@ -12156,9 +12509,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 decided = _T.ref_dblbracket_status(span, event, ref)
                 if decided is not None:
                     return decided, False, False
-                if argv1 is not None and pairs is not None:
+                eff_argv = argv_state[0] \
+                    if argv_state is not None else argv1
+                if eff_argv is not None and pairs is not None:
                     decided = _T.shell_dblbracket_argv1_status(
-                        pairs, argv1)
+                        pairs, eff_argv)
                     if decided is not None:
                         return decided, False, False
             return "unk", False, False
@@ -12190,14 +12545,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 scopes.append(depth)
             if guarantees is not None:
                 guarantees.append(guaranteed)
+        latched = noexec is not None and noexec[0]
         if noexec is not None and reachable and guaranteed:
             delta = _T.shell_set_noexec_delta(pairs)
             if delta > 0:
                 noexec[0] = True
             elif delta < 0:
                 noexec[0] = False
+        if argv_state is not None and reachable and guaranteed \
+                and not latched:
+            # A reachable-and-guaranteed `set` reassignment
+            # replaces the positional params from here on in
+            # this scope (a conditional `set` may never run,
+            # and a latched one never executes, so neither
+            # updates -- mirroring the noexec latch
+            # discipline, except the latch-off gate, which
+            # follows bash: a `set` under noexec is read,
+            # never run -- gated on the PRE-command latch,
+            # since the latch this same command sets must
+            # not suppress its own operands).
+            words = _T.shell_set_positional_words(pairs)
+            if words is _T.ARGV_UNKNOWN:
+                argv_state[0] = _T.ARGV_UNKNOWN
+            elif words is not None:
+                argv_state[0] = _T.shell_literal_argv_tuple(words)
+        eff_argv = argv_state[0] \
+            if argv_state is not None else argv1
         status, is_exit = _T.shell_command_status(
-            pairs, event, ref, argv1)
+            pairs, event, ref, eff_argv)
         return status, is_exit, is_exit
 
     @staticmethod
@@ -12221,19 +12596,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         always ends the flow; `[`/`test` event-name and ref
         comparisons decide per route when `event`/`ref` is set
         (agnostic otherwise; unknown refs stay unknown).
-        When `argv1` is set (mode-argv entry-point analysis --
-        a string, or ARGV1_UNSET for an unset $1; None keeps
+        When `argv1` is set (mode-argv analysis -- any
+        accepted argv form (see `shell_argv_tuple`): a
+        string / ARGV1_UNSET from entry analysis, a tuple
+        after `set` tracking, or ARGV_UNKNOWN; None keeps
         every positional expansion unknown, exactly as
-        before), whole-word `$1` / `$*` / `$@` expansions
-        expand first (quoted words keep one word -- even
-        when empty -- except a quoted `"$@"` over
-        an empty argv, which drops to zero words; unquoted
-        words split/drop per word-splitting), and a
+        before), whole-word `$1` / `$*` / `$@` / `$#`
+        expansions expand first (quoted words keep one
+        word -- even when empty -- except a quoted `"$@"`
+        over an empty argv, which drops to zero words;
+        unquoted words split/drop per word-splitting;
+        `$#` expands to the known arg count), and a
         `[`/`test` binary `=`/`!=` comparison with both
         sides expansion-free then decides literally (a mode
         gate like `[ "${1:-}" = "--static-only" ]` takes
         exactly one side per mode -- as do its `$*`/`$@`
-        spellings). The mode dependency survives expansion:
+        spellings), as does a numeric `-eq`-family
+        comparison on integer literals. The mode dependency
+        survives expansion:
         a `[`/`test` predicate referencing the mode's argv
         (outside single quotes) whose expanded remainder is
         an UNSUPPORTED shape reads `"unproven"` (never
@@ -12308,6 +12688,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # `shell_command_status`): distinct from None (which keeps
     # `$1` unknown) and from any string value.
     ARGV1_UNSET = object()
+    # Unknown-argv marker for mode-argv analysis after a DYNAMIC
+    # positional reassignment (`set --` / `set` with operands the
+    # tracker cannot resolve literally -- expansions, globs,
+    # option-position dynamics): the mode's argv is KNOWN to be
+    # mode-dependent but its values are unknowable, so every
+    # positional expansion stays unknown and every positional
+    # test reads unproven (never `unk` -- fail toward NOT
+    # crediting). Distinct from None (no mode analysis at all)
+    # and from () (a KNOWN-empty argv).
+    ARGV_UNKNOWN = object()
     # The static-only runner mode's $1 (`run-gates.sh
     # --static-only`); the full mode runs with $1 unset.
     RUN_GATES_STATIC_ARGV1 = "--static-only"
@@ -12321,64 +12711,104 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     ARGV1_DROP = object()
 
     @staticmethod
+    def shell_argv_tuple(argv):
+        """The mode's argv as a tuple of positional values from
+        any accepted argv form: None stays None (no mode
+        analysis), ARGV1_UNSET becomes () (no args), a string
+        becomes that single arg, a tuple passes through, and
+        ARGV_UNKNOWN stays unknown."""
+        _T = TestMatrixRow0
+        if argv is None or argv is _T.ARGV_UNKNOWN \
+                or isinstance(argv, tuple):
+            return argv
+        if argv is _T.ARGV1_UNSET:
+            return ()
+        return (argv,)
+
+    @staticmethod
     def shell_argv1_word_value(inner, argv1):
         """The expanded value of the whole-word `$1` / `$*` /
-        `$@` expansion `inner` (`$1` / `${1}` / `${1-}` /
-        `${1:-}` / `${1-word}` / `${1:-word}` / `${1+}` /
-        `${1:+}` / `${1+word}` / `${1:+word}` / `$*` /
-        `${*}` / `$@` / `${@}` -- nothing else) -- else None
-        (not a plain expansion: a default carrying
-        `$`/braces, `?`/`=`/length/ substring/transform
-        forms, `${*...}`/`${@...}` operator forms, and
+        `$@` / `$#` expansion `inner` (`$1` / `${1}` /
+        `${1-}` / `${1:-}` / `${1-word}` / `${1:-word}` /
+        `${1+}` / `${1:+}` / `${1+word}` / `${1:+word}` /
+        `$*` / `${*}` / `$@` / `${@}` / `$#` / `${#}` --
+        nothing else) -- else None (not a plain expansion:
+        a default carrying `$`/braces, `?`/`=`/length/
+        substring/transform forms, `${*...}`/`${@...}`
+        operator forms, `${#var}` length forms, and
         partial-word expansions stay unknown). `argv1` is
-        the mode's $1 (a string) or ARGV1_UNSET, from which
-        the mode's argv reconstructs (UNSET = no args; a
-        string = that single arg -- the only shapes the
-        entry analysis passes): `$*`/`${*}` join it
-        (space-joined -- the modes carry at most one arg, so
-        no IFS joining ever spans args), while `$@`/`${@}`
-        yield the single arg -- or ARGV1_DROP when the argv
-        is empty (a quoted `"$@"` drops to zero
-        words -- probed -- where `"$*"` stays one empty
-        word; multi-arg `$@` stays unknown -- unreachable
-        here). Set-but-empty needs no `:`/no-`:` split (no
-        mode sets an empty $1). `$#` stays unrecognized
-        (deliberately -- arithmetic-adjacent forms are
-        unmodeled)."""
+        the mode's argv in any accepted form (see
+        `shell_argv_tuple` -- a string / ARGV1_UNSET from
+        entry analysis, a tuple after `set` tracking, or
+        ARGV_UNKNOWN): `$*`/`${*}` join it when it carries
+        at most one arg (the empty argv joins to one empty
+        word -- multi-arg joins stay unknown, IFS is
+        unmodeled), while `$@`/`${@}` yield the single
+        arg -- or ARGV1_DROP when the argv is empty (a
+        quoted `"$@"` drops to zero words -- probed --
+        where `"$*"` stays one empty word; multi-arg `$@`
+        stays unknown); `$#`/`${#}` expand to the arg
+        count (per mode KNOWN -- static 1, full 0 -- so
+        count comparisons decide). `:`-forms test
+        non-emptiness while plain forms test set-ness (a
+        `set -- ""` mode sets an empty $1 -- probed --
+        so the split is load-bearing there; entry modes
+        never set an empty $1, so they never observe
+        it)."""
         _T = TestMatrixRow0
+        argv = _T.shell_argv_tuple(argv1)
+        if argv is None or argv is _T.ARGV_UNKNOWN:
+            return None
         if inner == "$1" or inner == "${1}":
-            if argv1 is _T.ARGV1_UNSET:
+            if not argv:
                 return ""
-            return argv1
+            return argv[0]
         if inner == "$*" or inner == "${*}":
-            if argv1 is _T.ARGV1_UNSET:
+            if not argv:
                 return ""
-            return argv1
+            if len(argv) > 1:
+                return None  # IFS-unmodeled join: unknown
+            return argv[0]
         if inner == "$@" or inner == "${@}":
-            if argv1 is _T.ARGV1_UNSET:
+            if not argv:
                 return _T.ARGV1_DROP
-            return argv1
+            if len(argv) > 1:
+                return None
+            return argv[0]
+        if inner == "$#" or inner == "${#}":
+            return str(len(argv))
         match = re.match(r"^\$\{1(:?)([-+])(.*)\}$", inner,
                          re.DOTALL)
         if match is None:
             return None
-        op, default = match.group(2), match.group(3)
+        colon, op, default = (
+            match.group(1), match.group(2), match.group(3))
         if "$" in default or "{" in default or "}" in default:
             return None
-        is_set = argv1 is not _T.ARGV1_UNSET
+        is_set = len(argv) > 0
+        value = argv[0] if is_set else None
         if op == "-":
-            if is_set:
-                return argv1
+            if colon == ":":
+                if value is None or value == "":
+                    return default
+                return value
+            if not is_set:
+                return default
+            return value
+        if colon == ":":
+            if value is None or value == "":
+                return ""
             return default
-        if is_set:
-            return default
-        return ""
+        if not is_set:
+            return ""
+        return default
 
     @staticmethod
     def shell_expand_argv1_words(words, argv1):
         """`(word, quoted)` pairs with whole-word `$1` /
-        `$*` / `$@` expansions expanded for the mode's argv
-        (see `shell_argv1_word_value`): double-quoted words
+        `$*` / `$@` / `$#` expansions expanded for the
+        mode's argv (see `shell_argv1_word_value`):
+        double-quoted words
         keep exactly one word (even when empty -- quoting
         suppresses splitting -- except a quoted `"$@"`
         over an empty argv, which drops to zero words --
@@ -12427,13 +12857,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (bash errors nonzero -- probed -- including the
         dropped-`"@"` spillover `[ = x ]`), a string
         `=`/`!=` comparison with both sides free of `$` and
-        backquotes -- either operand order, leading `!`
+        backquotes -- either operand order -- a numeric
+        `-eq`/`-ne`/`-gt`/`-ge`/`-lt`/`-le` comparison
+        (decided on integer literals, `"fail"` on
+        non-integer literal sides -- bash errors nonzero,
+        probed -- dynamic sides unknown), leading `!`
         flips (except over a two-word non-unary test, which
         stays unknown -- shape-bizarre, never a clean flip
         -- probed) -- or a `-a`/`-o` compound of decidable
         primaries (each conjunct/disjunct a lone word, a
-        `-z`/`-n` unary, a two-word non-unary fail, or a
-        `=`/`!=` comparison with `$`/backquote-free sides;
+        `-z`/`-n` unary, a two-word non-unary fail, a
+        `=`/`!=` comparison with `$`/backquote-free sides,
+        or a decidable numeric comparison;
         `-a` binds tighter than `-o` -- probed -- a `!`
         binds its own primary only -- probed -- and every
         primary evaluates (no short-circuit past dynamic
@@ -12492,6 +12927,45 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         "-z"})
 
     @staticmethod
+    def shell_numeric_test_value(left, right, op):
+        """`("bool", holds)` / `("unknown",)` / `("error",)`
+        for the `-eq`/`-ne`/`-gt`/`-ge`/`-lt`/`-le`
+        comparison of the two EXPANDED sides: dynamic
+        sides (`$`/backquotes -- unexpanded values) read
+        unknown; integer-literal sides (`^[+-]?[0-9]+$`,
+        leading zeros decimal -- probed `[ 08 -eq 8 ]`
+        true -- and a `+` accepted -- probed) compare
+        numerically (beyond the int64 range stays unknown
+        -- strtoimax saturation is unmodeled); anything
+        else (an empty/non-numeric literal side -- probed
+        `[ "" -eq 1 ]` / `[ 0x10 -eq 1 ]` erroring) reads
+        error (bash exits nonzero there)."""
+        _T = TestMatrixRow0
+        if "$" in left or "$" in right \
+                or "`" in left or "`" in right:
+            return ("unknown",)
+        integer = r"^[+-]?[0-9]+$"
+        if re.match(integer, left) is None \
+                or re.match(integer, right) is None:
+            return ("error",)
+        first, second = int(left), int(right)
+        if abs(first) >= 2 ** 63 or abs(second) >= 2 ** 63:
+            return ("unknown",)
+        if op == "-eq":
+            holds = first == second
+        elif op == "-ne":
+            holds = first != second
+        elif op == "-gt":
+            holds = first > second
+        elif op == "-ge":
+            holds = first >= second
+        elif op == "-lt":
+            holds = first < second
+        else:
+            holds = first <= second
+        return ("bool", holds)
+
+    @staticmethod
     def shell_test_primary_status(words):
         """`"ok"`/`"fail"` when the `!`-stripped word list is
         a decidable test primary -- no operands (false --
@@ -12501,15 +12975,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         two-word test under a NON-unary lead (bash errors
         nonzero -- probed across plain words, `=`/`!=`/
         `(`/`)` leads, an empty lead, and two-letter leads
-        like `-ef` -- hence `"fail"`), or a string `=`/`!=`
+        like `-ef` -- hence `"fail"`), a string `=`/`!=`
         comparison (either operand order) -- every side
-        free of `$` and backquotes -- else None (a two-word
-        test under a unary lead is DYNAMIC -- filesystem,
-        terminal, variable, or shell-option state -- never
-        decided here; a `!`-negated two-word non-unary test
-        stays unknown too -- see
-        `shell_literal_test_status` -- its status is
-        shape-bizarre, never a clean flip)."""
+        free of `$` and backquotes -- or a numeric
+        `-eq`/`-ne`/`-gt`/`-ge`/`-lt`/`-le` comparison
+        (decided numerically on integer literals, `"fail"`
+        on non-integer literal sides -- bash errors
+        nonzero there, probed -- dynamic sides stay
+        unknown) -- else None (a two-word test under a
+        unary lead is DYNAMIC -- filesystem, terminal,
+        variable, or shell-option state -- never decided
+        here; a `!`-negated two-word non-unary test stays
+        unknown too -- see `shell_literal_test_status` --
+        its status is shape-bizarre, never a clean flip)."""
         if len(words) == 0:
             return "fail"  # no operands: false (probed)
         if len(words) == 1:
@@ -12532,6 +13010,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(words) != 3:
             return None
         left, op, right = words
+        if op in ("-eq", "-ne", "-gt", "-ge", "-lt", "-le"):
+            verdict = TestMatrixRow0.shell_numeric_test_value(
+                left, right, op)
+            if verdict[0] == "bool":
+                return "ok" if verdict[1] else "fail"
+            if verdict[0] == "error":
+                return "fail"  # bash errors nonzero (probed)
+            return None
         if op not in ("=", "!="):
             return None
         if "$" in left or "$" in right \
@@ -12609,11 +13095,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     @staticmethod
     def shell_word_references_argv1(word):
         """True when the RAW span word references the mode's
-        argv (`$1` spellings, `$*`/`$@` (braced or bare))
-        outside single quotes (where the shell would expand
-        it -- a single-quoted expansion is literal, never a
-        reference). `$#` stays unrecognized (deliberately --
-        arithmetic-adjacent forms are unmodeled)."""
+        argv (`$1` spellings, `$*`/`$@` (braced or bare),
+        `$#`/`${#}`) outside single quotes (where the shell
+        would expand it -- a single-quoted expansion is
+        literal, never a reference). Length forms like
+        `${#var}` never match (no `$#` adjacency there)."""
         out = []
         i, n = 0, len(word)
         while i < n:
@@ -12628,13 +13114,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         bare = "".join(out)
         return "$1" in bare or "${1" in bare \
             or "$*" in bare or "${*" in bare \
-            or "$@" in bare or "${@" in bare
+            or "$@" in bare or "${@" in bare \
+            or "$#" in bare or "${#}" in bare
 
     @staticmethod
     def shell_dblbracket_argv1_word(word, quoted, argv1):
         """`(text, literal)`: the span word with a whole-word
-        `$1` / `$*` / `$@` expansion resolved for the mode's
-        argv (see `shell_argv1_word_value`) -- a SINGLE word,
+        `$1` / `$*` / `$@` / `$#` expansion resolved for the
+        mode's argv (see `shell_argv1_word_value`) -- a SINGLE word,
         even when empty (inside `[[...]]` the shell performs
         no word splitting -- probed -- so an empty expansion
         stays an empty operand instead of dropping -- and a
@@ -12693,7 +13180,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         decides literally (the RIGHT side patterns per the
         existing glob machinery -- `ref_pattern_parts`:
         literal/star/prefix/suffix forms decide, either
-        `==` spelling), and a two-word UNQUOTED `-z`/`-n`
+        `==` spelling), a three-word numeric
+        `-eq`/`-ne`/`-gt`/`-ge`/`-lt`/`-le` comparison
+        decides on CANONICAL integer sides only (no
+        leading zeros -- `[[ ]]` evaluates arithmetically,
+        so `08` errors while `010` is octal 8 -- probed --
+        and no `+`; dynamic or non-canonical sides stay
+        unproven), and a two-word UNQUOTED `-z`/`-n`
         unary test decides by emptiness (probed -- a
         quoted operator is a syntax error, never the
         test). A mode-dependent span in any OTHER shape
@@ -12735,6 +13228,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(words) != 3:
             return _T.SHELL_UNPROVEN  # unmodeled mode-gate shape
         (left, _), (op, _), (right, literal) = words
+        if op in ("-eq", "-ne", "-gt", "-ge", "-lt", "-le"):
+            # A numeric comparison: canonical integer sides
+            # only (see the docstring) -- dynamic or
+            # non-canonical sides stay unproven (fail toward
+            # NOT crediting).
+            first = _T.shell_unquote_word(left)
+            second = _T.shell_unquote_word(right)
+            if "$" in first or "$" in second \
+                    or "`" in first or "`" in second:
+                return _T.SHELL_UNPROVEN
+            canonical = r"^-?(0|[1-9][0-9]*)$"
+            if re.match(canonical, first) is None \
+                    or re.match(canonical, second) is None:
+                return _T.SHELL_UNPROVEN
+            verdict = _T.shell_numeric_test_value(
+                first, second, op)
+            if verdict[0] != "bool":
+                # Only the int64 cap lands here (canonical
+                # sides otherwise always decide).
+                return _T.SHELL_UNPROVEN
+            matched = verdict[1]
+            if negated:
+                matched = not matched
+            return "ok" if matched else "fail"
         if op not in ("=", "==", "!="):
             return _T.SHELL_UNPROVEN  # unmodeled [[ operator
         if "$" in left or "$" in right \
@@ -14107,13 +14624,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the route event and ref.
         Interpreter options parse through the ONE shared option
         walk (`shell_parse_argv_options` -- the same routine the
-        `shell:`-spec check uses, so an option-order rejection, a
-        lone `-`/`--`, or an operand-consuming option can never be
-        modeled one way for the spec and another way in a step):
-        `-c`/`+c` take the next operand as the COMMAND STRING
-        (matched recursively -- the string is shell code; the one
-        after is $0, so `bash -c script.sh --in-container` never
-        counts -- the flag lands in $0; the script gets zero
+        `shell:`-spec check and the sdist `-c` check use, so an
+        option-order rejection, a lone `-`/`--`, or an
+        operand-consuming option can never be modeled one way
+        for one consumer and another way elsewhere):
+        `-c`/`+c` take the first non-option word past the
+        options as the COMMAND STRING (options after `-c`
+        still apply first -- probed -- matched recursively --
+        the string is shell code; the one after is $0, so
+        `bash -c script.sh --in-container` never counts --
+        the flag lands in $0; the script gets zero
         arguments), `--` and a lone `-` end option parsing (a
         `-e`-shaped word after one is the script operand -- never
         an option -- probed failing to open), a GNU long after
@@ -16433,61 +16953,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def shell_c_string(argv):
         """The `-c` COMMAND STRING of a peeled shell argv (the
         string a real shell would execute), or None when the argv
-        runs no command string (no `-c`, a noexec latch, an
-        unknown option (real shells error and run nothing), a
-        missing string, or options ended by `--`). Mirrors the
-        `command_invokes` option walk (separate `-c`, attached
-        `-cSTRING`, clusters, `-o`/`+o` values (noexec
-        last-wins), `--init-file`/`--rcfile` values); `-s`
-        stdin mode without `-c` runs no string."""
-        args = argv[1:]
-        i, total = 0, len(args)
-        noexec = False
-        while i < total:
-            arg = args[i]
-            if arg == "--":
-                return None  # options end: `-c` after is an operand
-            if arg == "-c":
-                if noexec or i + 1 >= total:
-                    return None
-                return args[i + 1]
-            if arg.startswith("-c") and len(arg) > 2:
-                return None if noexec else arg[2:]
-            if arg == "-o" or arg == "+o":
-                if i + 1 < total and args[i + 1] == "noexec":
-                    noexec = (arg == "-o")
-                i += 2
-                continue
-            if arg in ("--init-file", "--rcfile"):
-                i += 2
-                continue
-            if arg == "--noexec":
-                return None
-            if re.match(r"^-[A-Za-z]+$", arg):
-                if "n" in arg:
-                    noexec = True
-                at = arg.find("c")
-                if at != -1:
-                    if noexec:
-                        return None
-                    if at == len(arg) - 1:
-                        if i + 1 >= total:
-                            return None
-                        return args[i + 1]
-                    return arg[at + 1:]
-                # A c-less cluster (`-es`, ...): keep scanning (a
-                # later `-c` still wins; without one no string
-                # runs).
-                i += 1
-                continue
-            if re.match(r"^\+[A-Za-z]+$", arg):
-                if "n" in arg:
-                    noexec = False
-                i += 1
-                continue
-            if arg.startswith("-") and arg != "-":
-                return None  # unknown option: error
-            return None  # first operand: no `-c`
+        runs no command string. A thin mapper over the ONE shared
+        option walk (`shell_parse_argv_options` -- the same routine
+        the `shell:`-spec check and the in-step invocation matcher
+        use, so an option-order rejection, a lone `-`/`--`, or an
+        operand-consuming option can never be modeled one way for
+        the sdist rebuild and another way elsewhere -- the separate
+        sdist option walk is DELETED): only an `"inline"`
+        outcome carries a string; `"error"` (a GNU long after
+        shorts began, a bad `-o` name, a missing string, a latched
+        noexec, a non-letter cluster), `"terminal"`, and every
+        other outcome run no string."""
+        _T = TestMatrixRow0
+        outcome = _T.shell_parse_argv_options(
+            os.path.basename(argv[0]), list(argv))
+        if outcome[0] == "inline":
+            return outcome[1]
         return None
 
     @staticmethod
@@ -17462,10 +17943,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `cd` out conservatively poisons, fail closed).
         `seed_frames` (a `{depth: cwd}` scope stack, or None
         for a fresh `{0: start_cwd}`) seeds the walk when
-        the parsed text CONTINUES an enclosing scope (the
-        local region walk seeds the entry-path stack AT the
-        region-start marker -- never a bare cwd, which loses
-        the enclosing scope): standalone depths rebase onto
+        the parsed text CONTINUES an enclosing scope (KEPT
+        but SUPERSEDED as a region-walk strategy -- the
+        local region walk now runs one joint analysis from
+        the script entry instead of seeding a sliced
+        region): standalone depths rebase onto
         the seed base, and a yielded bare `)` closes one
         seeded scope level (restoring the parent directory
         -- closing a subshell restores it in bash too --
@@ -17717,10 +18199,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return False
 
     @staticmethod
-    def local_static_region_text(run_gates_text):
-        """The marked local static region's text (between the
-        two echo markers -- the SAME marker rule as the
-        parity parser: echo STATEMENTS, never comments)."""
+    def local_static_region_bounds(run_gates_text):
+        """`(start, end)`: the line indices of the marked local
+        static region's echo markers -- the SAME marker rule
+        as the parity parser (echo STATEMENTS, never
+        comments) -- or ValueError when a marker is missing
+        (like the parity parser)."""
         lines = run_gates_text.splitlines()
         start = next(
             (i for i, ln in enumerate(lines)
@@ -17734,6 +18218,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if start is None or end is None or end <= start:
             raise ValueError(
                 "local static region markers not found")
+        return (start, end)
+
+    @staticmethod
+    def local_static_region_text(run_gates_text):
+        """The marked local static region's text (between the
+        two echo markers -- the SAME marker rule as the
+        parity parser: echo STATEMENTS, never comments)."""
+        lines = run_gates_text.splitlines()
+        start, end = \
+            TestMatrixRow0.local_static_region_bounds(run_gates_text)
         return "\n".join(lines[start + 1:end])
 
     @staticmethod
@@ -17900,9 +18394,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                         word) is not None
 
     @staticmethod
-    def local_region_call_target(command, bodies):
-        """The defined function `command` directly calls -- or
-        None (not a static direct call). Words lex with
+    def local_region_call_verb_words(command):
+        """The `[(word, quoted), ...]` of `command` after
+        static direct-call peeling -- or None (not a static
+        direct-call shape). Words lex with
         quoting preserved (the shell lexer). A `NAME=`
         word with an UNQUOTED name is an assignment even
         when its VALUE is quoted (`FLAG="1"` still
@@ -17945,13 +18440,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         runs it (probed -- the function wins over the
         builtin, with or without operands); otherwise the
         builtin runs (bypass / no-op -- None). A quoted
-        function name (`"fn"`) still resolves (probed --
+        verb (`"fn"`) still resolves downstream (probed --
         quoting suppresses reserved-word recognition only,
-        never function lookup). Anything dynamic (`$`,
-        backquotes -- an unknown callee COULD be any
-        function, so unknown/dynamic calls contribute
-        nothing -- fail closed) or pathed, or a name with
-        no definition, reads None."""
+        never function lookup). A dynamic (`$`,
+        backquotes) or pathed verb reads None (an unknown
+        callee COULD be any function, so unknown/dynamic
+        calls contribute nothing downstream -- fail
+        closed). Serves the call-target and call-argv
+        readers (one peel, never forked)."""
         _T = TestMatrixRow0
         words = [
             (word, quoted)
@@ -18003,9 +18499,42 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         target = _T.shell_unquote_word(words[0][0])
         if "/" in target or "$" in target or "`" in target:
             return None
+        return words
+
+    @staticmethod
+    def local_region_call_target(command, bodies):
+        """The defined function `command` directly calls -- or
+        None (not a static direct call, or no definition for
+        the verb -- see `local_region_call_verb_words` for
+        the shared peel)."""
+        _T = TestMatrixRow0
+        words = _T.local_region_call_verb_words(command)
+        if words is None:
+            return None
+        target = _T.shell_unquote_word(words[0][0])
         if target in bodies:
             return target
         return None
+
+    @staticmethod
+    def local_region_call_argv(command):
+        """The argv a called function body starts with for the
+        static direct call `command` -- `()` for an arg-less
+        call (a function called without args sees an EMPTY
+        argv -- probed: call-site positionals do NOT leak
+        in), the literal operand tuple for a literal-args
+        call, or ARGV_UNKNOWN for dynamic operands (fail
+        toward NOT crediting) -- or None (not a static
+        direct-call shape -- see
+        `local_region_call_verb_words` for the shared peel;
+        a `"$@"`-passing call reads UNKNOWN, never the
+        call-site argv)."""
+        _T = TestMatrixRow0
+        words = _T.local_region_call_verb_words(command)
+        if words is None:
+            return None
+        return _T.shell_literal_argv_tuple(
+            [word for word, _ in words[1:]])
 
     def local_region_reached_from_entry(self, run_gates_text,
                                           argv1=None):
@@ -18064,30 +18593,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def local_entry_path_scope_at_marker(self, run_gates_text,
                                          argv1=None):
         """The scope-frame stack (`{depth: cwd}`) AT the first
-        region-start marker: the whole runner text walks the
-        shared scope-frame tracker from an UNKNOWN start
-        (the caller's cwd -- unprovable), with the runner's
-        startup `cd "$(dirname "$0")/.."` establishing the
-        proven checkout root (the runner contract); every
-        later entry-path `cd`/`pushd`/`popd` and every open
-        subshell then tracks normally (a subshell inherits
-        the current cwd at entry -- the marker INSIDE a
-        still-open subshell reads that shell's cwd, and a
-        sealed subshell-internal `cd` never leaks back
-        out). The region walk seeds from this stack (never
-        resetting to the root, never a bare cwd): an entry
-        `cd /tmp` -- before the marker, around the region,
-        or enclosing it in a subshell closed after it --
-        resolves the region's relative spellings away from
-        the staged files, and a region CLOSING an
-        entry-opened subshell (a `)` inside the region)
-        restores the parent directory from the seeded stack
-        (closing a subshell restores it in bash too -- the
-        standalone-region miss is corrected). Falls back to
-        a root-only stack when the marker never yields
-        (defensive -- the reached-from-entry gate runs
-        first, and the same parser on the same text yields
-        the same set)."""
+        region-start marker -- KEPT but SUPERSEDED for
+        seeding (like its bare-cwd sibling): the region walk
+        now runs ONE joint reachability + directory analysis
+        from the script entry (see
+        `local_region_invocations_reachable`), so no caller
+        seeds from this stack anymore. The computation
+        itself is unchanged (the whole runner text walks the
+        shared scope-frame tracker from an UNKNOWN start,
+        with the runner's startup `cd` establishing the
+        proven root)."""
         code = re.sub(r"\\\n", "", run_gates_text)
         code = self.strip_heredoc_bodies(code)
         code = self.strip_shell_comments(code)
@@ -18120,65 +18635,77 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         ARGV1_UNSET for an unset $1; None stays agnostic)
         -- the parity parser's line-oriented list FILTERED
         by ENTRY-POINT shell reachability with function-call
-        resolution: the region counts for a mode ONLY when
-        the runner REACHES it from the entry point in that
-        mode (a wrapper skipping the region -- an `if`
-        around both markers -- contributes nothing there),
-        and a function BODY contributes its commands only
-        when the function is CALLED on a reachable path
-        (direct calls at minimum -- the call graph closes
-        transitively, so a helper calling the suite through
-        a wrapper counts too; an UNCALLED function
-        contributes nothing, as does anything
-        dynamic/unknown -- fail closed). Every counted
-        command -- top-level or called-body -- must ALSO
-        sit at the proven runner root: the walk tracks
-        every `cd`/`pushd`/`popd` through the region into
-        subshell bodies (a `cd /tmp` before the invocation
-        -- around it, or enclosing it in a subshell
-        inheriting the moved cwd -- resolves the RELATIVE
-        staged spelling elsewhere, so it is not the staged
-        command), and each called body inherits its
-        CALL-SITE cwd (a `cd /tmp` inside the body, or a
-        call reached after a top-level `cd /tmp`, drops
-        the body's invocations). The walk starts from the
-        ENTRY-PATH scope-frame stack AT the region-start
-        marker (tracked from the script entry -- the
-        startup `cd` establishes the proven root, every
-        later entry `cd` and open subshell tracks
-        normally -- an entry `cd /tmp` enclosing the
-        region in a still-open subshell resolves the
-        region's invocations there, so they never
-        credit) -- never resetting to the checkout
-        root, never a bare cwd (which loses the enclosing
-        scope). A region CLOSING an entry-opened subshell
-        (a `)` inside the region) restores the parent
-        directory from the seeded stack (closing a
-        subshell restores it in bash too -- an invocation
-        after the close resolves against the parent, never
-        the inner cwd). Invocation spelling mirrors the
-        parity parser exactly (`python3`/`sh`/`bash`
-        with the `-I` strip). Raises ValueError when the
-        region markers are missing (like the parity
-        parser it filters)."""
+        resolution. Reachability and directory scope are
+        analyzed TOGETHER in ONE joint walk from the script
+        entry through the region end (seed frames AND
+        reachability propagate as one analysis over the
+        script span crossing the marker -- never a sliced
+        region analyzed standalone, which drops valid
+        credit (an `exit` inside an entry-opened subshell
+        kills only that fork while the parent path survives
+        past its close) and never a seeded bare cwd (which
+        loses the enclosing scope); the seed-and-close
+        decision is SUPERSEDED): only invocations textually
+        inside the region (past the yielded start-marker
+        echo) count, each with the cwd the joint walk
+        proves AT it (the startup `cd` establishes the
+        proven root; every later `cd`/`pushd`/`popd` and
+        open subshell tracks normally -- an entry `cd /tmp`
+        enclosing the region resolves the region's
+        relative spellings away from the staged files; a
+        region `)` closing an entry-opened subshell
+        restores the parent directory, exactly as bash
+        does). The region counts for a mode ONLY when the
+        runner REACHES it from the entry point in that mode
+        (the marker echo yields -- a wrapper skipping the
+        region contributes nothing there), and a function
+        BODY contributes its commands only when the function
+        is CALLED on a reachable path (direct calls at
+        minimum -- the call graph closes transitively; an
+        UNCALLED function contributes nothing, as does
+        anything dynamic/unknown -- fail closed). Every
+        counted command -- top-level or called-body -- must
+        ALSO sit at the proven runner root (a moved or
+        unknown cwd resolves the RELATIVE staged spelling
+        elsewhere, so it is not the staged command), and
+        each called body starts from its CALL-SITE cwd
+        (a `cd /tmp` inside the body, or a call reached
+        after a top-level `cd /tmp`, drops the body's
+        invocations) and its CALL ARGS (`()` for an
+        arg-less call -- call-site positionals never leak
+        in, probed -- or ARGV_UNKNOWN for dynamic args,
+        so body mode gates read unproven there). Invocation
+        spelling mirrors the parity parser exactly
+        (`python3`/`sh`/`bash` with the `-I` strip). Raises
+        ValueError when the region markers are missing
+        (like the parity parser it filters)."""
         region = self.local_static_region_text(run_gates_text)
-        if not self.local_region_reached_from_entry(
-                run_gates_text, argv1):
-            return []
-        seed = self.local_entry_path_scope_at_marker(
-            run_gates_text, argv1)
-        code = re.sub(r"\\\n", "", region)
+        _, end = self.local_static_region_bounds(run_gates_text)
+        joint = "\n".join(run_gates_text.splitlines()[:end])
+        code = re.sub(r"\\\n", "", joint)
         code = self.strip_heredoc_bodies(code)
         code = self.strip_shell_comments(code)
         commands, spans = self.reachable_shell_commands_scoped(
             code, argv1=argv1)
-        top = self.apply_cwd_frames(
-            commands, spans, seed.get(0), seed_frames=seed)
-        bodies = self.local_region_function_bodies(code)
-        body_scoped = {
-            name: self.reachable_shell_commands_scoped(
-                body, argv1=argv1)
-            for name, body in bodies.items()}
+        framed = self.apply_cwd_frames(
+            commands, spans, None,
+            root_establishing=self
+            .ROOT_ESTABLISHING_CD_OPERANDS)
+        marker = next(
+            (pos for pos, (command, _) in enumerate(framed)
+             if command.startswith('echo "=== static gates')),
+            None)
+        if marker is None:
+            # The entry never reaches the marker in this mode
+            # (a wrapper skipping the region, an entry `exit`
+            # before it): the region contributes nothing.
+            return []
+        top = framed[marker + 1:]
+        region_code = re.sub(r"\\\n", "", region)
+        region_code = self.strip_heredoc_bodies(region_code)
+        region_code = self.strip_shell_comments(region_code)
+        bodies = self.local_region_function_bodies(region_code)
+        body_scoped = {}
         pool = list(top)
         walked = set()
         agenda = []
@@ -18186,20 +18713,32 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             target = self.local_region_call_target(
                 command, bodies)
             if target is not None:
-                agenda.append((target, cwd))
+                call_argv = self.local_region_call_argv(command)
+                if call_argv is None:
+                    call_argv = self.ARGV_UNKNOWN
+                agenda.append((target, cwd, call_argv))
         while agenda:
-            name, entry = agenda.pop()
-            if (name, entry) in walked:
+            name, entry, call_argv = agenda.pop()
+            if (name, entry, call_argv) in walked:
                 continue
-            walked.add((name, entry))
-            scoped, spans = body_scoped[name]
+            walked.add((name, entry, call_argv))
+            key = (name, call_argv)
+            if key not in body_scoped:
+                body_scoped[key] = \
+                    self.reachable_shell_commands_scoped(
+                        bodies[name], argv1=call_argv)
+            scoped, body_spans = body_scoped[key]
             for command, cwd in self.apply_cwd_frames(
-                    scoped, spans, entry):
+                    scoped, body_spans, entry):
                 pool.append((command, cwd))
                 target = self.local_region_call_target(
                     command, bodies)
                 if target is not None:
-                    agenda.append((target, cwd))
+                    nested_argv = self.local_region_call_argv(
+                        command)
+                    if nested_argv is None:
+                        nested_argv = self.ARGV_UNKNOWN
+                    agenda.append((target, cwd, nested_argv))
         spelled = []
         for command, cwd in pool:
             if cwd != self.CHECKOUT_ROOT_CWD:
@@ -18935,6 +19474,42 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             [])
         self.assertIn(
             want, parity.parse_ci_step(flow_comment_text))
+        # Mutation (bare-dash flow evasion -- the reported
+        # shape): a SECOND `Static gates (build-free)` step
+        # with `-` on its OWN line followed by an INDENTED
+        # FLOW MAPPING (past a blank line and a comment
+        # line -- flow parsing starts at the FIRST CONTENT
+        # LINE, never at the dash line, which carries no
+        # mapping text -- probed via PyYAML: two steps,
+        # both named). Starting flow parsing at the dash
+        # line misses the duplicate and credits the first
+        # instead. The parsed count sees two (asserted)
+        # and BOTH routes' proven sets are EMPTY (fail
+        # closed); the parity parser still carries the
+        # suite from the FIRST step (asserted -- same
+        # first-match residual).
+        bare_flow_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      -\n"
+            "\n"
+            "        # note between dash and flow\n"
+            "        {name: Static gates (build-free),\n"
+            "         run: echo hi}\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(bare_flow_text), 2)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, bare_flow_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, bare_flow_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(bare_flow_text))
         # Unit pins for parsed step names (any layout): the
         # dash line's own `name:`, a body-line `name:`
         # after `id:` (key order never matters), a
@@ -18945,9 +19520,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # entry (all pairs parsed), a bare `-` entry's
         # `name:` at its first mapping key (column 10 --
         # deeper than dash + 2), a flow map's `name` past
-        # an inter-entry comment, and quoted key/value
-        # spellings all read; two `name:` keys never
-        # match (broken YAML -- fail closed).
+        # an inter-entry comment, a bare `-` entry's
+        # INDENTED FLOW map `name` (single-line, and
+        # multi-line past a blank line and a comment --
+        # flow parsing starts at the first content line),
+        # and quoted key/value spellings all read; two
+        # `name:` keys never match (broken YAML -- fail
+        # closed).
         name_cases = [
             ("name: Static gates (build-free)", [],
              "Static gates (build-free)"),
@@ -18975,6 +19554,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             (" {id: extra,  # trailing note",
              ["         name: Static gates (build-free),",
               "         run: echo hi}"],
+             "Static gates (build-free)"),
+            ("",
+             ["        {name: Static gates (build-free),",
+              "         run: echo hi}"],
+             "Static gates (build-free)"),
+            ("",
+             ["",
+              "        # note between dash and flow",
+              "        {name: Static gates (build-free),",
+              "         run: echo hi}"],
+             "Static gates (build-free)"),
+            ("",
+             ["        {name: Static gates (build-free)}"],
              "Static gates (build-free)"),
             ("'name': Static gates (build-free)", [],
              "Static gates (build-free)"),
@@ -19683,6 +20275,358 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, regex_tail, self.ARGV1_UNSET))
+        # Mutation (argument-count mode gates -- the
+        # reported shape): BOTH region markers + contents
+        # in the ELSE arm of
+        # `if [ "$#" -eq 1 ]; then :` -- the parsed parity
+        # list still carries the suite (asserted), the
+        # full-mode reachable list keeps it (argc 0 there,
+        # so the test is DECIDED-false and the else arm
+        # runs), but the static-mode reachable list
+        # EXCLUDES it (argc 1 -- the then arm runs -- a
+        # count-blind fixture credits the else arm in BOTH
+        # modes instead); the THEN-arm mirror decides the
+        # other way (static keeps, full excludes); the
+        # `[[ "$#" -eq 1 ]]`, `-ne`, and unquoted `$#`
+        # spellings decide the same way, while a dynamic
+        # count side (`[ "$#" -eq "$x" ]`) credits
+        # NEITHER mode (unproven -- other count forms fail
+        # toward NOT crediting).
+        count_else = run_gates_text.replace(
+            static_marker,
+            'if [ "$#" -eq 1 ]; then\n:\nelse\n'
+            + static_marker)
+        count_else = count_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(count_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_else, self.ARGV1_UNSET))
+        count_then = run_gates_text.replace(
+            static_marker,
+            'if [ "$#" -eq 1 ]; then\n'
+            + static_marker)
+        count_then = count_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(count_then))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_then, self.ARGV1_UNSET))
+        count_dbl_else = run_gates_text.replace(
+            static_marker,
+            'if [[ "$#" -eq 1 ]]; then\n:\nelse\n'
+            + static_marker)
+        count_dbl_else = count_dbl_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(count_dbl_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_dbl_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_dbl_else, self.ARGV1_UNSET))
+        count_ne_else = run_gates_text.replace(
+            static_marker,
+            'if [ "$#" -ne 0 ]; then\n:\nelse\n'
+            + static_marker)
+        count_ne_else = count_ne_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(count_ne_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_ne_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_ne_else, self.ARGV1_UNSET))
+        count_bare_then = run_gates_text.replace(
+            static_marker,
+            'if [ $# -eq 1 ]; then\n'
+            + static_marker)
+        count_bare_then = count_bare_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(count_bare_then))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_bare_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_bare_then, self.ARGV1_UNSET))
+        count_dyn_else = run_gates_text.replace(
+            static_marker,
+            'if [ "$#" -eq "$x" ]; then\n:\nelse\n'
+            + static_marker)
+        count_dyn_else = count_dyn_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(count_dyn_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_dyn_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, count_dyn_else, self.ARGV1_UNSET))
+        # Mutation (positional reassignment -- the reported
+        # shape): `set -- --static-only` ahead of the
+        # markers with BOTH markers + contents in the ELSE
+        # arm of `if [ "$1" = "--static-only" ]; then :`
+        # -- the parsed parity list still carries the suite
+        # (asserted), but NEITHER mode's reachable list
+        # keeps it (the reassignment replaces the argv from
+        # that point on, so the test holds in BOTH modes
+        # and both take the then arm -- a stale-entry
+        # tracker credits the else arm in full mode
+        # instead); the THEN-arm mirror keeps BOTH modes;
+        # a `set -- a b` + `$#`-gate pair decides the new
+        # count in both modes; a subshell-scoped
+        # `(set -- ...)` never leaks (both modes read the
+        # entry argv after it); a DYNAMIC `set -- $DYN`
+        # credits NEITHER arm in either mode (poisoned);
+        # and a `set -- ""` splits `:`-forms from plain
+        # ones (`${1-d}` stays empty -- probed -- while
+        # `${1:-d}` takes the default); a `set -n -- ...`
+        # assigns its own operands despite latching (the
+        # latch gates later commands, never its own --
+        # both modes keep the then arm past the frozen
+        # `set +n` restore).
+        set_flag_else = run_gates_text.replace(
+            static_marker,
+            'set -- --static-only\n'
+            'if [ "$1" = "--static-only" ]; then\n:\nelse\n'
+            + static_marker)
+        set_flag_else = set_flag_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_flag_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_flag_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_flag_else, self.ARGV1_UNSET))
+        set_flag_then = run_gates_text.replace(
+            static_marker,
+            'set -- --static-only\n'
+            'if [ "$1" = "--static-only" ]; then\n'
+            + static_marker)
+        set_flag_then = set_flag_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_flag_then))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_flag_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_flag_then, self.ARGV1_UNSET))
+        set_pair_then = run_gates_text.replace(
+            static_marker,
+            'set -- a b\n'
+            'if [ "$#" -eq 2 ]; then\n'
+            + static_marker)
+        set_pair_then = set_pair_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_pair_then))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_pair_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_pair_then, self.ARGV1_UNSET))
+        set_subshell_else = run_gates_text.replace(
+            static_marker,
+            '(set -- --static-only)\n'
+            'if [ "$1" = "--static-only" ]; then\n:\nelse\n'
+            + static_marker)
+        set_subshell_else = set_subshell_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_subshell_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_subshell_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_subshell_else, self.ARGV1_UNSET))
+        set_latch_self = run_gates_text.replace(
+            static_marker,
+            'set -n -- --static-only\n'
+            'set +n\n'
+            'if [ "$1" = "--static-only" ]; then\n'
+            + static_marker)
+        set_latch_self = set_latch_self.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_latch_self))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_latch_self,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_latch_self, self.ARGV1_UNSET))
+        set_dyn_then = run_gates_text.replace(
+            static_marker,
+            'set -- $DYN\n'
+            'if [ "$1" = "--static-only" ]; then\n'
+            + static_marker)
+        set_dyn_then = set_dyn_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_dyn_then))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_dyn_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_dyn_then, self.ARGV1_UNSET))
+        set_empty_default = run_gates_text.replace(
+            static_marker,
+            'set -- ""\n'
+            'if [ "${1-d}" = "d" ]; then\n'
+            + static_marker)
+        set_empty_default = set_empty_default.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_empty_default))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_empty_default,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_empty_default, self.ARGV1_UNSET))
+        set_empty_colon = run_gates_text.replace(
+            static_marker,
+            'set -- ""\n'
+            'if [ "${1:-d}" = "d" ]; then\n'
+            + static_marker)
+        set_empty_colon = set_empty_colon.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(set_empty_colon))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_empty_colon,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, set_empty_colon, self.ARGV1_UNSET))
+        # Mutation (called-body argv): a body-internal mode
+        # gate decides on the CALL ARGS, never the entry
+        # argv -- an arg-less call sees an EMPTY argv
+        # (probed), so a `$#`-is-zero gate keeps the suite
+        # in BOTH modes (a stale-entry tracker excludes it
+        # in static mode instead); a literal-args call
+        # decides the passed values in both modes; and
+        # dynamic call args credit nothing (poisoned).
+        # (The gates chain with `&&` (not `if`) so the
+        # parity parser -- which skips `if`-nested lines
+        # by design -- still carries the suite.)
+        body_count = run_gates_text.replace(
+            scoped_line,
+            "run_task0_suite() {\n"
+            '  [ "$#" -eq 0 ] &&\n'
+            "  " + scoped_line +
+            "}\n"
+            "run_task0_suite\n")
+        self.assertIn(
+            want, parity.parse_local_region(body_count))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_count,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_count, self.ARGV1_UNSET))
+        body_args = run_gates_text.replace(
+            scoped_line,
+            "run_task0_suite() {\n"
+            '  [ "$1" = "--static-only" ] &&\n'
+            "  " + scoped_line +
+            "}\n"
+            "run_task0_suite --static-only\n")
+        self.assertIn(
+            want, parity.parse_local_region(body_args))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_args,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_args, self.ARGV1_UNSET))
+        body_dyn_args = run_gates_text.replace(
+            scoped_line,
+            "run_task0_suite() {\n"
+            '  [ "$1" = "--static-only" ] &&\n'
+            "  " + scoped_line +
+            "}\n"
+            "run_task0_suite $DYN\n")
+        self.assertIn(
+            want, parity.parse_local_region(body_dyn_args))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_dyn_args,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_dyn_args, self.ARGV1_UNSET))
         # Mutation (a `-a`-compound else wrapper -- the
         # reported shape): BOTH region markers + contents
         # in the ELSE arm of
@@ -19891,10 +20835,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # orders, leading-`!` parity, `-a` in operand
         # position never splitting), `-a`/`-o`
         # compounds (per-conjunct `!` binding, `-a`
-        # tighter than `-o` -- both probed), and the
-        # unknown shapes (dynamic sides, parens, empty
-        # members, unclosed brackets, unmodeled
-        # operators -- the caller maps mode-dependent
+        # tighter than `-o` -- both probed), numerics
+        # (the `-eq`-family on integer literals --
+        # leading zeros decimal, `+` accepted, probed;
+        # non-integer literal sides fail -- bash errors
+        # nonzero there, probed), and the unknown shapes
+        # (dynamic sides, parens, empty members, unclosed
+        # brackets, unmodeled operators, beyond-int64
+        # literals -- the caller maps mode-dependent
         # Nones to unproven).
         literal_cases = [
             (["[", "-z", "", "]"], "bracket", "ok"),
@@ -19924,14 +20872,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             (["[", "(", "a", "=", "a", ")", "-a", "1", "=",
               "1", "]"], "bracket", None),
             (["[", "1", "=", "2", "-a", "x", "-gt", "1",
-              "]"], "bracket", None),
+              "]"], "bracket", "fail"),
             (["[", "-a", "1", "=", "1", "]"], "bracket",
              None),
             (["[", "1", "=", "1", "-a", "]"], "bracket",
              None),
             (["[", "$x", "=", "y", "]"], "bracket", None),
             (["[", "a", "=", "b"], "bracket", None),
-            (["[", "a", "-eq", "b", "]"], "bracket", None),
+            (["[", "a", "-eq", "b", "]"], "bracket", "fail"),
+            (["[", "1", "-eq", "1", "]"], "bracket", "ok"),
+            (["[", "1", "-eq", "01", "]"], "bracket", "ok"),
+            (["[", "+1", "-eq", "1", "]"], "bracket", "ok"),
+            (["[", "0", "-eq", "1", "]"], "bracket", "fail"),
+            (["[", "1", "-ne", "2", "]"], "bracket", "ok"),
+            (["[", "2", "-gt", "10", "]"], "bracket",
+             "fail"),
+            (["[", "2", "-ge", "2", "]"], "bracket", "ok"),
+            (["[", "1", "-lt", "2", "]"], "bracket", "ok"),
+            (["[", "1", "-le", "0", "]"], "bracket", "fail"),
+            (["[", "", "-eq", "1", "]"], "bracket", "fail"),
+            (["[", "0x10", "-eq", "16", "]"], "bracket",
+             "fail"),
+            (["[", "$x", "-eq", "1", "]"], "bracket", None),
+            (["test", "1", "-eq", "1"], "test", "ok"),
+            (["[", "!", "1", "-eq", "2", "]"], "bracket",
+             "ok"),
+            (["[", "99999999999999999999999", "-eq",
+              "99999999999999999999999", "]"], "bracket",
+             None),
         ]
         for argv, kind, verdict in literal_cases:
             with self.subTest(argv=argv):
@@ -20112,7 +21080,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # shorts, shorts only, and longs only all run),
         # a lone `-` ends option parsing on bash like
         # `--` (probed -- a lone `+` begins short parsing
-        # instead), and unknown binaries latch `-n` while
+        # instead), `-c`/`+c` mark the inline program
+        # PENDING (either sign, any cluster position --
+        # parsing continues and the string is the first
+        # non-option word past the options -- probed),
+        # cluster letters each parse (`-o`/`-O` consume
+        # the next word -- probed -- so `-cfoo` errors
+        # via its `-o`, and non-letter words error --
+        # probed), and unknown binaries latch `-n` while
         # missing `-D`, the `-s`/`-c`/`-t` family, and
         # positional operands.
         o_cases = [
@@ -20187,6 +21162,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ("bash -ec true {0}", True),
             ("bash -c {0}", True),
             ("bash -c", True),
+            ("bash -cfoo {0}", True),
+            ("bash -cn {0}", True),
+            ("bash -cD {0}", True),
+            ("bash -co noexec {0}", True),
+            ("bash +cx {0}", True),
+            ("bash +cue {0}", True),
+            ("bash +cecho {0}", True),
+            ("bash -Oe extglob {0}", False),
+            ("bash -c -o noexec {0}", True),
+            ("bash -c -e {0}", True),
+            ("bash -c -- {0}", True),
+            ("bash -c -D {0}", True),
+            ("bash -c -n {0}", True),
+            ("bash -c=x {0}", True),
+            ("bash -c1 {0}", True),
+            ("bash -e1 {0}", True),
+            ("bash +e1 {0}", True),
+            ("bash -c --version {0}", True),
             ("bash -t {0}", True),
             ("bash -et {0}", True),
             ("bash -t +t {0}", False),
@@ -21036,6 +22029,33 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, entry_close, self.ARGV1_UNSET))
+        # Mutation (exit-before-close -- the reported
+        # shape): a subshell opens BEFORE the start marker
+        # and the region runs `exit 0` just before its
+        # closing `)` (the exit kills the SUBSHELL fork
+        # only), with the suite AFTER the close -- the
+        # parity list still carries the suite (asserted),
+        # and BOTH modes' reachable lists KEEP it (the
+        # joint entry-to-region analysis propagates the
+        # parent path past the close at the checkout root
+        # -- a sliced-region analysis drops it instead,
+        # reading the subshell `exit` as killing the whole
+        # flow).
+        exit_span = run_gates_text.replace(
+            static_marker, "(\n" + static_marker)
+        exit_span = exit_span.replace(
+            static_marker, static_marker + "exit 0\n) || :\n")
+        self.assertIn(
+            want, parity.parse_local_region(exit_span))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, exit_span,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, exit_span, self.ARGV1_UNSET))
         # Unit pins for the owned-cell cwd walk (minimal
         # shell texts -- exact `[(command, cwd), ...]`): a
         # subshell inherits the CURRENT cwd at entry (a
@@ -21380,17 +22400,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def funnel_bash_argv_texts(run):
         """CI workflow texts (the real two-space job shape) where BOTH
         haskell jobs run the funnel script through a `bash` argv that
-        never executes it (`run` -- one of the two reported forms:
+        never executes it (`run` -- one of the three reported forms:
         `bash -e --init-file /dev/null scripts/check-funnel-cwd.sh
         --in-container`, which bash rejects (a GNU long after
         short-option parsing began -- probed `invalid option` --
-        nothing runs), or `bash - -e
+        nothing runs); `bash - -e
         scripts/check-funnel-cwd.sh --in-container`, where the lone
         `-` ends option parsing (probed) so `-e` is the script
-        operand -- never an option -- and fails to open): the
-        staged command matches execution only through the ONE
-        shared argv walk (see `shell_parse_argv_options`), so a
-        filled cell over either shape must stay failing."""
+        operand -- never an option -- and fails to open; or
+        `bash -cfoo 'scripts/check-funnel-cwd.sh --in-container'`,
+        whose cluster `-o` consumes the quoted word as the option name
+        -- probed `invalid option name`, nothing runs -- never
+        the `-c` string): the staged command matches execution
+        only through the ONE shared argv walk (see
+        `shell_parse_argv_options`), so a filled cell over any
+        of these shapes must stay failing."""
         haskell = ("      - run: cabal test all\n"
                    "      - run: %s\n" % run)
         other = "      - run: cabal test all\n"
@@ -22419,12 +23443,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # probed -- so `-e` is the script operand, never an
         # option); bad `-o` names, `--long`s on dash/sh (probed
         # `Illegal option`), `-t` single-step runs (the first
-        # command only -- not the staged execution), and
-        # dump/version/help print-and-exits never count either;
-        # while a lone `-`/`--` before the REAL script operand, a
-        # startup-file long before shorts, `-O` with a shopt name,
-        # `+c` with a genuine string, and a mid-cluster `-c` taking
-        # the next word (all probed executing) still count.
+        # command only -- not the staged execution),
+        # dump/version/help print-and-exits, a `-cfoo`
+        # cluster with the script word (its `-o` consumes
+        # the script as the option name -- probed erroring,
+        # never the string), a noexec-latched or dumped
+        # `-c` string (probed reading/dumping nothing), a
+        # `-c` with a later long (probed erroring), and
+        # non-letter clusters (probed invalid) never count
+        # either; while a lone `-`/`--` before the REAL
+        # script operand, a startup-file long before
+        # shorts, `-O` with a shopt name, `+c` with a
+        # genuine string, a mid-cluster `-c` taking the
+        # word past the options, a `-c` skipping past
+        # later options (`-e`, `-o`, `--`), a cluster
+        # `-O` consuming its name, and `+c` with a
+        # remainder (all probed executing) still count.
         self.assertFalse(self.run_text_invokes_funnel(
             "bash -e --init-file /dev/null scripts/check-funnel-cwd.sh"
             " --in-container"))
@@ -22447,6 +23481,27 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "bash --help scripts/check-funnel-cwd.sh --in-container"))
         self.assertFalse(self.run_text_invokes_funnel(
             "bash -cfoo"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -cfoo 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -cfoo scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -cn 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -c -n 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -cD 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -c -D 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -c --version 'scripts/check-funnel-cwd.sh"
+            " --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -c=x 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash -e1 scripts/check-funnel-cwd.sh --in-container"))
+        self.assertFalse(self.run_text_invokes_funnel(
+            "bash +cecho 'scripts/check-funnel-cwd.sh --in-container'"))
         self.assertTrue(self.run_text_invokes_funnel(
             "bash - scripts/check-funnel-cwd.sh --in-container"))
         self.assertTrue(self.run_text_invokes_funnel(
@@ -22460,6 +23515,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "bash +c 'scripts/check-funnel-cwd.sh --in-container'"))
         self.assertTrue(self.run_text_invokes_funnel(
             "bash -cue 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash +cx 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash +cue 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash -c -e 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash -c -o nounset 'scripts/check-funnel-cwd.sh"
+            " --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash -c -- 'scripts/check-funnel-cwd.sh --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash -co nounset 'scripts/check-funnel-cwd.sh"
+            " --in-container'"))
+        self.assertTrue(self.run_text_invokes_funnel(
+            "bash -Oe extglob scripts/check-funnel-cwd.sh"
+            " --in-container"))
         # Unit pins for the per-route condition evaluator: absent and
         # statically-true conditions enable on all three routes;
         # statically-false disables on all three; the planned skip
@@ -23312,6 +24384,28 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 (self.funnel_bash_argv_texts(
                     "bash - -e scripts/check-funnel-cwd.sh"
                     " --in-container")["ci"],
+                 planned["push"], filled),
+            # A `bash -cfoo ...` cluster rejection in BOTH
+            # haskell jobs (with the cell filled): the
+            # cluster `-o` consumes the script as the option
+            # name (probed `invalid option name` -- nothing
+            # runs -- never the `-c` string), so this never
+            # counts as landing.
+            "bash-cfoo-cluster-both-jobs":
+                (self.funnel_bash_argv_texts(
+                    "bash -cfoo 'scripts/check-funnel-cwd.sh"
+                    " --in-container'")["ci"],
+                 self.funnel_bash_argv_texts(
+                    "bash -cfoo 'scripts/check-funnel-cwd.sh"
+                    " --in-container'")["push"],
+                 filled),
+            # Cluster rejection in one file, a real
+            # invocation in the other: still a half-landing,
+            # not a landing.
+            "bash-cfoo-cluster-plus-real-is-half-landing":
+                (self.funnel_bash_argv_texts(
+                    "bash -cfoo 'scripts/check-funnel-cwd.sh"
+                    " --in-container'")["ci"],
                  planned["push"], filled),
             # The flag present in BOTH haskell jobs ONLY as a redirection
             # operand (`> --in-container`: the file is named for the flag,
@@ -26528,6 +27622,40 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_push_exclusions_and_sdist_split(
                 late_mutant, push_text, sdist_cell)
+        # Mutation: the LIVE rebuild container command becomes
+        # `bash -e --init-file /dev/null -c '...'` (the reported
+        # order-rejected argv -- bash rejects a GNU long after
+        # short-option parsing began, so the `-c` string never
+        # runs): the extraction still executes (asserted -- an
+        # order-blind sdist `-c` lookup still passes), but the
+        # rebuild legs on both routes must fail (the sdist check
+        # shares the ONE argv walk -- no forked parser -- so it
+        # rejects exactly what the shell-spec and in-step
+        # checks reject).
+        order_mutant = ci_text.replace(
+            "sh -c 'cabal build all --enable-tests"
+            " && cabal test all'",
+            "bash -e --init-file /dev/null -c 'cabal build all"
+            " --enable-tests && cabal test all'")
+        self.assertIn(
+            "bash -e --init-file /dev/null -c 'cabal build all",
+            order_mutant)
+        for route in ("pr", "main"):
+            self.assertTrue(
+                self.sdist_extraction_executed_in_workflow(
+                    order_mutant, route),
+                route)
+            self.assertFalse(
+                self.sdist_rebuild_test_executed_in_workflow(
+                    order_mutant, route),
+                route)
+            self.assertFalse(
+                self.unpacked_sdist_executed_in_workflow(
+                    order_mutant, route),
+                route)
+        with self.assertRaises(AssertionError):
+            self.check_push_exclusions_and_sdist_split(
+                order_mutant, push_text, sdist_cell)
         # Mutation: the LIVE sdist step gains `if: ${{
         # !startsWith(github.ref, 'REFS/PULL/12') }}` -- on the
         # PR route the prefix only partly pins the merge-ref
@@ -27126,6 +28254,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             " == 'x' && true) == '0' }}")
         self.check_push_exclusions_and_sdist_split(
             ci_text, nested_comparison_bench, pending)
+        # A bench gated on the reported inner-bang guard
+        # passes too (absence by proof, for the right
+        # reason): the inner `!'a'` binds its own operand
+        # (false), so `(!'a' == 'b')` is false, `== 1`
+        # fails, the `&&` fails, the `!` holds, and the
+        # outer `== '0'` fails -- the guard is false on
+        # every push run, so the bench never runs there
+        # (no `!` ever crosses a comparison boundary
+        # during the evaluation -- each side keeps its
+        # own bang chain).
+        inner_bang_bench = self.push_sdist_texts(
+            bench=True,
+            bench_cond="${{ !((!'a' == 'b') == 1"
+            " && true) == '0' }}")
+        self.check_push_exclusions_and_sdist_split(
+            ci_text, inner_bang_bench, pending)
         # Genuinely-impossible status guards pass too (absence
         # credited on PROOF no run state satisfies them): a
         # direct status contradiction (`cancelled() &&`
@@ -29021,6 +30165,36 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertEqual(
             self.condition_operand_truthiness(
                 "!((!true || ('a' == 'b')) == 'x' && true) == '0'"),
+            False)
+        # Direct pins for split-before-peel value descent: a
+        # top-level comparison splits BEFORE any leading `!`
+        # is consumed at each descent level, and each side
+        # keeps its OWN bang chain (a `!` applies to its own
+        # operand/side only -- never crossing a comparison
+        # boundary): `!(!'a' == 'b')` negates the evaluated
+        # comparison (true -- the consume-first order read
+        # false), bang parity composes over it (`!!` folds
+        # back to false, triple negation too), and the
+        # typed boolean propagates through an enclosing
+        # `||` per short-circuit value semantics (selecting
+        # boolean true, never the `'x'` blob -- so the
+        # `== 'x'` fails where the blob wrongly held).
+        self.assertEqual(
+            self.condition_argument_value("!(!'a' == 'b')"),
+            ("bool", True))
+        self.assertEqual(
+            self.condition_argument_value("!!(!'a' == 'b')"),
+            ("bool", False))
+        self.assertEqual(
+            self.condition_argument_value("!(!(!'a' == 'b'))"),
+            ("bool", False))
+        self.assertEqual(
+            self.condition_argument_value(
+                "(!(!'a' == 'b') || 'x')"),
+            ("bool", True))
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "(!(!'a' == 'b') || 'x') == 'x'"),
             False)
 
     def test_kat_fuzz_rows_ci_owned(self):

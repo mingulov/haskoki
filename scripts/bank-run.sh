@@ -15,7 +15,10 @@
 # STICKY-FULL latch (sampled BEFORE classification and AGAIN after
 # provisioning; a change or newly-unresolvable value at EITHER point sets
 # identity_changed=true and a change-back does NOT clear it, so drift
-# during classification or provisioning is still observed), validates the
+# during classification or provisioning is still observed), runs the
+# observability re-classification (a SECOND classifier invocation AFTER
+# re-resolution, observing the final pre-launch state -- it CANNOT clear
+# or override the latch, which stays authoritative), validates the
 # three banked identity headers from the coherent receipt copy against the
 # current values (a banked-vs-current mismatch latches too, so banked-side
 # forcing never depends on the classifier), decides FINAL
@@ -869,6 +872,33 @@ if [ "$CHECKER_MID" != "$CHECKER_PRE" ] \
     || [ "$TOOLCHAIN_LAUNCH" != "$TOOLCHAIN_PRE" ]; then
   IDENTITY_CHANGED="true"
   printf 'bank-run: identity changed pre-launch; sticky full latched\n' >&2
+fi
+
+# --- observability re-classification (second classifier invocation) ---
+# AFTER launch-time re-resolution (hence post-provisioning), the
+# classifier runs a SECOND time over the same frozen input ($PRE_FILE),
+# observing the FINAL pre-launch state: drift introduced during
+# provisioning (past the first invocation) is visible to this call even
+# though the first call never saw it. This call is observability ONLY --
+# its stdout/stderr land in reclassify.stdout/reclassify.stderr (the
+# DECISIVE first call's classifier.stdout/verdict bytes are never
+# touched) and its rc/output are logged, but NOTHING it prints feeds
+# MODE, classifier.verdict, IDENTITY_CHANGED, or any bankability gate
+# below: a latched full stays full (and a task verdict stays task)
+# regardless of what this call prints or returns, exactly as the brief
+# states ("the re-classify call still runs (observability) but cannot
+# override the latch"). A missing classifier skips silently (absence
+# was already logged at the first call); a failing second call never
+# fails the run.
+if [ -x "$CLASSIFIER" ]; then
+  set +e
+  bash "$CLASSIFIER" "$PRE_FILE" >"$EVIDENCE_DIR/reclassify.stdout" \
+    2>"$EVIDENCE_DIR/reclassify.stderr"
+  RECLASSIFY_RC=$?
+  set -e
+  RECLASSIFY_OUT=$(cat "$EVIDENCE_DIR/reclassify.stdout")
+  printf 'bank-run: reclassify rc=%s out=%s\n' \
+    "$RECLASSIFY_RC" "$RECLASSIFY_OUT" >&2
 fi
 
 # --- banked-identity validation + comparison (controller-owned forcing) ---
