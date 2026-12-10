@@ -5300,14 +5300,47 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         prefix while PyYAML rejects the doc). One trailing
         `\\r` per line strips (a CRLF line break -- valid YAML,
         decoded exactly like LF; a lone trailing `\\r` normalizes
-        the same way, probed). Otherwise byte-identical to
+        the same way, probed). A `\\x85` (NEL) reads as a line
+        break too (PyYAML's reader accepts it and its scanner
+        folds it to `\\n` -- probed: a mid-line NEL breaks
+        structure exactly like LF, a quoted NEL folds to a
+        space): a trailing NEL (blank, comment-only, control-free
+        rest-of-line) breaks purely (valid -- the fragment is a
+        blank or comment line, decoded exactly); a mid-line NEL
+        (content, or rejected control, follows) marks BOTH sides
+        with `\\x0b` (the refused-control character -- the broken
+        parent plus its fragment refuse through the existing
+        breaker, region, and value guards, never decoding as
+        clean values), with the fragment padded to the parent
+        indent (a split key stays at its level, so the hides
+        checks still see it). Otherwise byte-identical to
         `splitlines()` (no phantom trailing line, empty reads
-        empty), so control-free texts scan exactly as before."""
+        empty), so NEL-free texts scan exactly as before."""
+        _T = TestMatrixRow0
         lines = text.split("\n")
         if lines and lines[-1] == "":
             lines.pop()
-        return [line[:-1] if line.endswith("\r") else line
-                for line in lines]
+        out = []
+        for line in lines:
+            if line.endswith("\r"):
+                line = line[:-1]
+            if "\x85" not in line:
+                out.append(line)
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            pad = line[:indent]
+            segments = line.split("\x85")
+            parent = segments[0]
+            for rest in segments[1:]:
+                if not _T.yaml_has_rejected_control(rest) \
+                        and re.match(r"^[ ]*(#.*)?$", rest):
+                    out.append(parent)
+                    parent = pad + rest
+                else:
+                    out.append(parent + "\x0b")
+                    parent = pad + "\x0b" + rest
+            out.append(parent)
+        return out
 
     @staticmethod
     def yaml_has_rejected_control(text):
@@ -5319,7 +5352,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         Tabs are NOT in this set: they need comment-aware
         handling (valid inside comment text, scan-errors
         elsewhere -- probed), which the value/line poison
-        helpers layer on top."""
+        helpers layer on top. `\\x85` (NEL) is not in this set
+        either: the splitter consumes every NEL as a line break
+        (pure when trailing, `\\x0b`-marked when mid-line -- see
+        `yaml_text_lines`), so no caller tests raw NEL text."""
         return "\x0b" in text or "\x0c" in text or "\r" in text
 
     @staticmethod
@@ -5595,6 +5631,46 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             lines[:start + 1] + lines[end:])
 
     @staticmethod
+    @functools.lru_cache(maxsize=1024)
+    def yaml_job_hides_key(workflow_text, job):
+        """True when the `job` section may hide a 4-space key: some
+        4-space line outside quoted spans is poisoned and bears a
+        colon (a poisoned `need\\x0bs:` may BE the sought `needs:`
+        -- indistinguishable without vaporizing the poison, which
+        is the bug -- so fail closed; a poisoned line without key
+        syntax cannot hide one). The scan covers the pre-`steps:`
+        lines (in full, so multi-line quoted spans track
+        continuously -- a valid interior tab never hides) plus
+        the post-`steps:` 4-space lines only (a job key lives at
+        exactly 4 spaces -- indent is visible, poison never moves
+        a line across levels -- so steps-interior lines stay with
+        the step-item scans and a poisoned step never closes the
+        job's key reads). Pre-`steps:` hits are redundant with
+        `yaml_job_header_has_poison` (which refuses first); the
+        post-`steps:` hits close the lines that scan never sees
+        (breakers never terminate it). Read through the shared
+        memoized core (see `yaml_lines_hide_key`) -- no second
+        tracker."""
+        _T = TestMatrixRow0
+        section = _T.job_section(workflow_text, job)
+        if not section:
+            return False
+        lines = _T.yaml_text_lines(section)
+        start = None
+        for pos, line in enumerate(lines):
+            value = _T.yaml_indented_keyed_value(line, 4, "steps")
+            if value is None:
+                continue
+            if _T.strip_yaml_comment(value).strip() == "":
+                start = pos
+                break
+        if start is None:
+            return _T.yaml_lines_hide_key(lines)
+        post = [line for line in lines[start + 1:]
+                if len(line) - len(line.lstrip(" ")) == 4]
+        return _T.yaml_lines_hide_key(lines[:start + 1] + post)
+
+    @staticmethod
     def yaml_defaults_block_has_poison(lines, at, level):
         """True when the `defaults:` block opening at `lines[at]`
         (down to, not including, the next line at indent
@@ -5609,10 +5685,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             line = lines[stop]
             if line.strip() == "" or re.match(r"\s*#", line):
                 continue
-            if _T.yaml_line_has_block_breaker(line):
+            if _T.yaml_body_line_is_poisoned(line):
                 continue  # a poisoned line never ends the
                 # block early (it stays inside the scanned
-                # slice, where it refuses the level)
+                # slice, where it refuses the level); a valid
+                # trailing-comment tab ends it (comment-aware --
+                # the slice never escapes the block)
             if len(line) - len(line.lstrip(" ")) <= level:
                 end = stop
                 break
@@ -6760,11 +6838,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         steps under it never execute, fail closed). A poisoned
         line anywhere else in the `defaults:` block (see
         `yaml_defaults_block_has_poison`) yields BROKEN_SHELL
-        too."""
+        too, as does a hidden `defaults:` key (see
+        `yaml_job_hides_key`)."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
             return None
+        if _T.yaml_job_hides_key(workflow_text, job):
+            return _T.BROKEN_SHELL
         lines = _T.yaml_text_lines(section)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
@@ -6837,11 +6918,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the directory is unresolvable, fail closed). A poisoned
         line anywhere else in the `defaults:` block (see
         `yaml_defaults_block_has_poison`) yields BROKEN_WORKDIR
-        too."""
+        too, as does a hidden `defaults:` key (see
+        `yaml_job_hides_key`)."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
             return None
+        if _T.yaml_job_hides_key(workflow_text, job):
+            return _T.BROKEN_WORKDIR
         lines = _T.yaml_text_lines(section)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
@@ -7927,12 +8011,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `haskell_step_condition`), as does a poisoned line
         anywhere else in the job header (see
         `yaml_job_header_has_poison` -- never a silent
-        absent-default)."""
+        absent-default), as does a hidden `if:` key (see
+        `yaml_job_hides_key`)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
         if TestMatrixRow0.yaml_job_header_has_poison(
                 workflow_text, job):
+            return TestMatrixRow0.BROKEN_IF
+        if TestMatrixRow0.yaml_job_hides_key(workflow_text, job):
             return TestMatrixRow0.BROKEN_IF
         lines = TestMatrixRow0.yaml_text_lines(section)
         found = []
@@ -7972,12 +8059,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         BROKEN_CONTINUE (broken -- the failure policy is
         unproven, fail closed, never blocking), as does a
         poisoned line anywhere else in the job header (see
-        `yaml_job_header_has_poison`)."""
+        `yaml_job_header_has_poison`), a poisoned same-line
+        value (see `yaml_value_text_is_poisoned`), or a hidden
+        `continue-on-error:` key (see `yaml_job_hides_key`)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
         if TestMatrixRow0.yaml_job_header_has_poison(
                 workflow_text, job):
+            return TestMatrixRow0.BROKEN_CONTINUE
+        if TestMatrixRow0.yaml_job_hides_key(workflow_text, job):
             return TestMatrixRow0.BROKEN_CONTINUE
         found = []
         for line in TestMatrixRow0.yaml_text_lines(section):
@@ -7989,6 +8080,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return TestMatrixRow0.BROKEN_CONTINUE
         if not found:
             return None
+        if TestMatrixRow0.yaml_value_text_is_poisoned(found[0]):
+            return TestMatrixRow0.BROKEN_CONTINUE
         rest = TestMatrixRow0.strip_yaml_comment(found[0]).strip()
         if rest.startswith("|") or rest.startswith(">") \
                 or rest == "":
@@ -8186,12 +8279,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         runs, fail closed), as does a poisoned line anywhere
         else in the job header (see
         `yaml_job_header_has_poison` -- never a silent empty
-        list)."""
+        list), a poisoned `needs:` value or block-item line (see
+        `yaml_value_text_is_poisoned` /
+        `yaml_body_line_is_poisoned` -- the post-`steps:` lines
+        that header scan never sees), or a hidden `needs:` key
+        (see `yaml_job_hides_key`)."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
             return []
         if _T.yaml_job_header_has_poison(workflow_text, job):
+            return None
+        if _T.yaml_job_hides_key(workflow_text, job):
             return None
         lines = _T.yaml_text_lines(section)
         found = None
@@ -8206,6 +8305,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             block_start = pos + 1
         if found is None:
             return []
+        if _T.yaml_value_text_is_poisoned(found):
+            return None
         rest = _T.strip_yaml_comment(found).strip()
 
         def valid(names):
@@ -8220,10 +8321,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             names = []
             for line in lines[block_start:]:
                 if line.strip() == "" or re.match(r"\s*#", line):
+                    if _T.yaml_body_line_is_poisoned(line):
+                        return None
                     continue
                 item = re.match(r"^      - \s*(.+?)\s*$", line)
                 if item is None:
                     break
+                if _T.yaml_body_line_is_poisoned(line):
+                    return None
                 names.append(_T.unquote_scalar(
                     _T.strip_yaml_comment(item.group(1))))
             return valid(names)
@@ -31846,6 +31951,862 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.assertTrue(
                 self.workflow_step_matches_on_route(
                     workdir_twin_wf, route, hi_check),
+                route)
+
+    def test_post_steps_needs_poison_fails_closed(self):
+        """Poisoned post-`steps:` job keys refuse their reads.
+
+        The first r43p family: the job-header scan never sees a
+        poisoned 4-space line past `steps:` (breakers never
+        terminate it), so a poisoned `needs:` value vaporized to
+        a carrying name and a hidden `needs:` key read as no
+        prerequisite -- each carrying on docs PyYAML rejects
+        (`ReaderError` / `ScannerError`, verified in the dev
+        differential; the suite stays stdlib-only, so the pins
+        assert extractor verdicts). Post-fix the found `needs:`
+        lines refuse through their own guards and hidden keys
+        refuse through the shared hides check: each row asserts
+        a broken decoder value, a never-running job, and a dead
+        end-to-end route match on every route in both `may`
+        modes, with clean twins asserting unchanged verdicts."""
+        for route in ("pr", "main", "push"):
+            trig_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\n")
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            jobs_head = trig_head + "jobs:\n  other:\n" \
+                "    runs-on: ubuntu-latest\n%s" \
+                "    steps:\n      - run: echo other\n" \
+                "  probe:\n    runs-on: ubuntu-latest\n"
+            steps_tail = "    steps:\n      - run: echo hi\n"
+            pr_if = "github.ref != 'refs/heads/main'"
+            # Reported: poisoned `needs:` values after all steps
+            # read the bare name pre-fix (scalar VT/tab, flow
+            # VT), plus the before-items twins (skipped by the
+            # item scan, so the steps stay clean there).
+            value_shapes = [
+                "    needs: other\x0b\n",
+                "    needs: other\t\n",
+                "    needs: [other]\x0b\n",
+            ]
+            for ifrag in value_shapes:
+                wfs = ((jobs_head % "") + steps_tail + ifrag,
+                       (jobs_head % "") + "    steps:\n" + ifrag +
+                       "      - run: echo hi\n")
+                for wf in wfs:
+                    self.assertIsNone(
+                        self.job_needs(wf, "probe"), (ifrag, route))
+                    self.assertFalse(
+                        self.job_runs_on_route(wf, "probe", route),
+                        (ifrag, route))
+                    self.assertFalse(
+                        self.workflow_step_matches_on_route(
+                            wf, route, hi_check),
+                        (ifrag, route))
+                    self.assertFalse(
+                        self.workflow_step_matches_on_route(
+                            wf, route, hi_check, may=True),
+                        (ifrag, route))
+            # Clean twins (verdicts unchanged): every post-steps
+            # `needs:` spelling still resolves when met.
+            for ifrag in ("    needs: other\n",
+                          "    needs: [other]\n",
+                          "    needs:\n      - other\n"):
+                wf = (jobs_head % "") + steps_tail + ifrag
+                self.assertEqual(
+                    self.job_needs(wf, "probe"), ["other"],
+                    (ifrag, route))
+                self.assertTrue(
+                    self.job_runs_on_route(wf, "probe", route),
+                    (ifrag, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Reported: a hidden post-steps `needs:` key reads as
+            # no prerequisite pre-fix (a flip against the clean
+            # twin, whose unmet prerequisite blocks).
+            needkey_wfs = (
+                (jobs_head % "    if: false\n") + steps_tail +
+                "    need\x0bs: other\n",
+                (jobs_head % "    if: false\n") + "    steps:\n" +
+                "    need\x0bs: other\n      - run: echo hi\n")
+            for wf in needkey_wfs:
+                self.assertIsNone(
+                    self.job_needs(wf, "probe"), route)
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    route)
+            needkey_twin_wf = (jobs_head % "    if: false\n") + \
+                steps_tail + "    needs: other\n"
+            self.assertEqual(
+                self.job_needs(needkey_twin_wf, "probe"),
+                ["other"], route)
+            self.assertFalse(
+                self.job_runs_on_route(
+                    needkey_twin_wf, "probe", route),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    needkey_twin_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    needkey_twin_wf, route, hi_check, may=True),
+                route)
+            # Sibling: a hidden duplicate (a clean pre-steps
+            # `needs:` plus a hidden post-steps twin) reads the
+            # single name pre-fix.
+            dupe_wf = (jobs_head % "") + "    needs: other\n" + \
+                steps_tail + "    need\x0bs: evil\n"
+            self.assertIsNone(
+                self.job_needs(dupe_wf, "probe"), route)
+            self.assertFalse(
+                self.job_runs_on_route(dupe_wf, "probe", route),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    dupe_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    dupe_wf, route, hi_check, may=True),
+                route)
+            dupe_twin_wf = (jobs_head % "") + \
+                "    needs: other\n" + steps_tail
+            self.assertEqual(
+                self.job_needs(dupe_twin_wf, "probe"), ["other"],
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    dupe_twin_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    dupe_twin_wf, route, hi_check, may=True),
+                route)
+            # Siblings: block-form post-steps `needs:` with a
+            # poisoned value line (a clean value line would
+            # terminate the header scan, so only these shapes
+            # escape it).
+            for ifrag in ("    needs: \x0b\n      - other\n",
+                          "    needs:\t\n      - other\n",
+                          "    needs: \x0b\n      - other\n"
+                          "      - other2\x0b\n"):
+                wf = (jobs_head % "") + steps_tail + ifrag
+                self.assertIsNone(
+                    self.job_needs(wf, "probe"), (ifrag, route))
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Control: a poisoned `needs:` past a clean
+            # terminator stays dead (the header-covered path).
+            term_wf = (jobs_head % "") + steps_tail + \
+                "    timeout-minutes: 10\n" \
+                "    needs: other\x0b\n"
+            self.assertIsNone(
+                self.job_needs(term_wf, "probe"), route)
+            self.assertFalse(
+                self.job_runs_on_route(term_wf, "probe", route),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    term_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    term_wf, route, hi_check, may=True),
+                route)
+            # Sibling: poison ahead of its terminator (in the
+            # pre-terminator gap the header scan skips).
+            gap_wf = (jobs_head % "") + steps_tail + \
+                "    needs: other\x0b\n" \
+                "    timeout-minutes: 10\n"
+            self.assertIsNone(
+                self.job_needs(gap_wf, "probe"), route)
+            self.assertFalse(
+                self.job_runs_on_route(gap_wf, "probe", route),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    gap_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    gap_wf, route, hi_check, may=True),
+                route)
+            # Siblings: a hidden post-steps `if:` key reads as
+            # no condition pre-fix (the same unscanned-position
+            # hole one key over -- a job-runs flip).
+            for wf in ((jobs_head % "") + steps_tail +
+                       "    i\x0bf: false\n",
+                       (jobs_head % "") + "    steps:\n" +
+                       "    i\x0bf: false\n"
+                       "      - run: echo hi\n"):
+                self.assertIs(
+                    self.job_condition(wf, "probe"),
+                    self.BROKEN_IF, route)
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    route)
+            iffalse_twin_wf = (jobs_head % "") + \
+                "    if: false\n" + steps_tail
+            self.assertEqual(
+                self.job_condition(iffalse_twin_wf, "probe"),
+                "false", route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    iffalse_twin_wf, route, hi_check),
+                route)
+            gated_twin_wf = (jobs_head % "") + \
+                "    if: %s\n" % pr_if + steps_tail
+            self.assertEqual(
+                self.job_condition(gated_twin_wf, "probe"),
+                pr_if, route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    gated_twin_wf, route, hi_check),
+                route == "pr", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    gated_twin_wf, route, hi_check, may=True),
+                route in ("pr", "push"), route)
+            # Siblings: a hidden post-steps `defaults:` key
+            # falls through to a farther default pre-fix (a
+            # first-only shell flips to full execution).
+            hidefrag = "    default\x0bs:\n      run:\n" \
+                "        shell: sh -t\n" \
+                "        working-directory: /tmp\n"
+            twinfrag = hidefrag.replace(
+                "default\x0bs:", "defaults:")
+            for wf in ((jobs_head % "") + "    steps:\n" +
+                       hidefrag + "      - run: echo one; echo hi\n",
+                       (jobs_head % "") + steps_tail + hidefrag):
+                self.assertIs(
+                    self.job_shell_default(wf, "probe"),
+                    self.BROKEN_SHELL, route)
+                self.assertIs(
+                    self.job_workdir_default(wf, "probe"),
+                    self.BROKEN_WORKDIR, route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    route)
+            deftwin_wf = (jobs_head % "") + twinfrag + \
+                "    steps:\n      - run: echo one; echo hi\n"
+            self.assertEqual(
+                self.job_shell_default(deftwin_wf, "probe"),
+                "sh -t", route)
+            self.assertEqual(
+                self.job_workdir_default(deftwin_wf, "probe"),
+                "/tmp", route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    deftwin_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    deftwin_wf, route, hi_check, may=True),
+                route)
+            # The `continue-on-error:` twin hole: a poisoned
+            # value vaporizes pre-fix, so the guard pins the
+            # broken read while the end-to-end verdict stays
+            # dead (no independent carry path there).
+            for ifrag in ("    continue-on-error: true\x0b\n",
+                          "    continue-on-error: false\t\n",
+                          "    continue-on-erro\x0br: false\n"):
+                wf = (jobs_head % "") + steps_tail + ifrag
+                self.assertIs(
+                    self.job_continue_on_error(wf, "probe"),
+                    self.BROKEN_CONTINUE, (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            hidden_coe_wf = (jobs_head % "") + "    steps:\n" \
+                "    continue-on-erro\x0br: false\n" \
+                "      - run: echo hi\n"
+            self.assertIs(
+                self.job_continue_on_error(
+                    hidden_coe_wf, "probe"),
+                self.BROKEN_CONTINUE, route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    hidden_coe_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    hidden_coe_wf, route, hi_check, may=True),
+                route)
+            for ifrag, want in (
+                    ("    continue-on-error: true\n", "true"),
+                    ("    continue-on-error: false\n", "false")):
+                wf = (jobs_head % "") + steps_tail + ifrag
+                self.assertEqual(
+                    self.job_continue_on_error(wf, "probe"),
+                    want, (ifrag, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+
+    def test_defaults_block_boundary_stays_in_block(self):
+        """A valid block boundary ends the `defaults:` scan.
+
+        The second r43p family: the `defaults:` end-finding
+        skipped every tab-bearing line, so a valid comment tab
+        on the boundary let the slice escape the block into
+        foreign regions where a valid quoted tab tripped refusal
+        -- a false refusal on PyYAML-valid docs (verified in the
+        dev differential). Post-fix the end test is
+        comment-aware (see `yaml_body_line_is_poisoned`): both
+        valid variants below read their carrying verdicts,
+        exactly like the pre-regression behavior, while poison
+        inside the block still refuses."""
+        for route in ("pr", "main", "push"):
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            trig_head = (
+                "name: probe\non:\n  push:\n  pull_request:\n")
+            # Workflow variant (a valid doc): clean defaults, a
+            # comment tab on the `jobs:` boundary, a quoted-tab
+            # step plus a clean tail step.
+            wf_variant = trig_head + \
+                "defaults:\n  run:\n    shell: bash\n" \
+                "jobs:  # c\ttab\n  probe:\n" \
+                "    runs-on: ubuntu-latest\n    steps:\n" \
+                "      - run: 'a\tb'\n" \
+                "      - run: echo hi\n"
+            self.assertEqual(
+                self.workflow_shell_default(wf_variant),
+                "bash", route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    wf_variant, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    wf_variant, route, hi_check, may=True),
+                route)
+            # Job variant (a valid doc): the same conjunction
+            # one level down, at the `steps:` boundary.
+            job_variant = trig_head + \
+                "jobs:\n  probe:\n" \
+                "    runs-on: ubuntu-latest\n" \
+                "    defaults:\n      run:\n" \
+                "        shell: bash\n" \
+                "    steps:  # c\ttab\n" \
+                "      - run: 'a\tb'\n" \
+                "      - run: echo hi\n"
+            self.assertEqual(
+                self.job_shell_default(job_variant, "probe"),
+                "bash", route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    job_variant, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    job_variant, route, hi_check, may=True),
+                route)
+            # The quoted-tab head dash never itemizes (a
+            # poisoned dash line never starts an item --
+            # unchanged routing -- the tail carries the
+            # verdicts above).
+            for wf in (wf_variant, job_variant):
+                triples = self.job_steps(wf, "probe")
+                self.assertEqual(len(triples), 1, route)
+                self.assertEqual(
+                    triples[0][0], "echo hi", route)
+            # Still-dead controls: poison inside the block plus
+            # a comment-tab boundary still refuses (no
+            # under-close from the fix).
+            wf_dead = trig_head + \
+                "defaults:\n  run:\n    shell: ba\x0bsh\n" \
+                "jobs:  # c\ttab\n  probe:\n" \
+                "    runs-on: ubuntu-latest\n    steps:\n" \
+                "      - run: echo hi\n"
+            self.assertIs(
+                self.workflow_shell_default(wf_dead),
+                self.BROKEN_SHELL, route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    wf_dead, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    wf_dead, route, hi_check, may=True),
+                route)
+            job_dead = trig_head + \
+                "jobs:\n  probe:\n" \
+                "    runs-on: ubuntu-latest\n" \
+                "    defaults:\n      run:\n" \
+                "        shell: ba\x0bsh\n" \
+                "    steps:  # c\ttab\n" \
+                "      - run: echo hi\n"
+            self.assertIs(
+                self.job_shell_default(job_dead, "probe"),
+                self.BROKEN_SHELL, route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    job_dead, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    job_dead, route, hi_check, may=True),
+                route)
+            # Clean-boundary twins (verdicts unchanged): the
+            # same docs without the boundary comment tab.
+            wf_twin = wf_variant.replace(
+                "jobs:  # c\ttab", "jobs:")
+            self.assertEqual(
+                self.workflow_shell_default(wf_twin),
+                "bash", route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    wf_twin, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    wf_twin, route, hi_check, may=True),
+                route)
+            job_twin = job_variant.replace(
+                "steps:  # c\ttab", "steps:")
+            self.assertEqual(
+                self.job_shell_default(job_twin, "probe"),
+                "bash", route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    job_twin, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    job_twin, route, hi_check, may=True),
+                route)
+
+    def test_nel_line_breaks_fail_closed(self):
+        """Mid-line NEL breaks refuse; trailing NELs decode.
+
+        The third r43p family: `\\x85` (NEL) vaporized through
+        blanket strips, so mid-line breaks carried and split
+        keys read as absent -- each carrying on docs PyYAML
+        rejects (`ScannerError`, verified in the dev
+        differential; the suite stays stdlib-only, so the pins
+        assert extractor verdicts). Post-fix the splitter reads
+        NEL as a line break (see `yaml_text_lines`): trailing
+        breaks decode exactly (valid -- pinned carrying below)
+        while mid-line breaks refuse through the shared guards.
+        Each row asserts the decoder value and the end-to-end
+        route match on every route in both `may` modes, with
+        clean twins asserting unchanged verdicts."""
+        for route in ("pr", "main", "push"):
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            pr_if = "github.ref != 'refs/heads/main'"
+            jobs_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  other:\n"
+                "    runs-on: ubuntu-latest\n%s"
+                "    steps:\n      - run: echo other\n"
+                "  probe:\n    runs-on: ubuntu-latest\n")
+            steps_tail = "    steps:\n      - run: echo hi\n"
+            # Reported: a leading-NEL `needs:` value vaporizes
+            # to the bare name pre-fix (pre-steps), plus the
+            # post-steps composition (the marked parent meets
+            # the found-line guard).
+            for wf in ((jobs_head % "") +
+                       "    needs: \x85other\n" + steps_tail,
+                       (jobs_head % "") + steps_tail +
+                       "    needs: \x85other\n"):
+                self.assertIsNone(
+                    self.job_needs(wf, "probe"), route)
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    route)
+            # Siblings: mid-line, trailing-key, and
+            # trailing-colon NELs in the `needs:` spelling.
+            for ifrag in ("    needs: oth\x85er\n",
+                          "    needs\x85: other\n",
+                          "    needs:\x85other\n"):
+                wf = (jobs_head % "") + ifrag + steps_tail
+                self.assertIsNone(
+                    self.job_needs(wf, "probe"), (ifrag, route))
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Reported: a split `needs:` key reads as no
+            # prerequisite pre-fix (a flip against the clean
+            # twin, whose unmet prerequisite blocks).
+            for wf in ((jobs_head % "    if: false\n") +
+                       "    need\x85s: other\n" + steps_tail,
+                       (jobs_head % "    if: false\n") +
+                       steps_tail + "    need\x85s: other\n"):
+                self.assertIsNone(
+                    self.job_needs(wf, "probe"), route)
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    route)
+            nelkey_twin_wf = (jobs_head % "    if: false\n") + \
+                "    needs: other\n" + steps_tail
+            self.assertEqual(
+                self.job_needs(nelkey_twin_wf, "probe"),
+                ["other"], route)
+            self.assertFalse(
+                self.job_runs_on_route(
+                    nelkey_twin_wf, "probe", route),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    nelkey_twin_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    nelkey_twin_wf, route, hi_check, may=True),
+                route)
+            # Sibling: a line-leading NEL (the fragment carries
+            # the key syntax at its level).
+            leadline_wf = (jobs_head % "") + \
+                "    \x85needs: other\n" + steps_tail
+            self.assertIsNone(
+                self.job_needs(leadline_wf, "probe"), route)
+            self.assertFalse(
+                self.job_runs_on_route(
+                    leadline_wf, "probe", route),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    leadline_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    leadline_wf, route, hi_check, may=True),
+                route)
+            # Reported: a split step `if:` key reads as no
+            # condition pre-fix (a full flip both modes). Both
+            # line orders refuse: the run-after order is
+            # rejected, while the run-before order parses with
+            # the steps swallowed (dead either way).
+            for ifrag in ("      - run: echo hi\n"
+                          "        i\x85f: false\n",
+                          "      -\n"
+                          "        i\x85f: false\n"
+                          "        run: echo hi\n"):
+                wf = (jobs_head % "") + "    steps:\n" + ifrag
+                triples = self.job_steps(wf, "probe")
+                self.assertEqual(len(triples), 1, (ifrag, route))
+                self.assertIsNone(triples[0][0], (ifrag, route))
+                self.assertIs(
+                    triples[0][1], self.BROKEN_IF, (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            iffalsenel_twin_wf = (jobs_head % "") + \
+                "    steps:\n      - run: echo hi\n" \
+                "        if: false\n"
+            iffalsenel_triples = self.job_steps(
+                iffalsenel_twin_wf, "probe")
+            self.assertEqual(
+                iffalsenel_triples[0][0], "echo hi", route)
+            self.assertEqual(
+                iffalsenel_triples[0][1], "false", route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    iffalsenel_twin_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    iffalsenel_twin_wf, route, hi_check, may=True),
+                route)
+            gatednel_twin_wf = (jobs_head % "") + \
+                "    steps:\n      - run: echo hi\n" \
+                "        if: %s\n" % pr_if
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    gatednel_twin_wf, route, hi_check),
+                route == "pr", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    gatednel_twin_wf, route, hi_check, may=True),
+                route in ("pr", "push"), route)
+            # Siblings: NELs in `if:` values (job plus step)
+            # and in wrapped expressions (job plus step).
+            ifval_shapes = [
+                ((jobs_head % "") + "    if: fals\x85e\n" +
+                 steps_tail, "job"),
+                ((jobs_head % "") + "    steps:\n" +
+                 "      - run: echo hi\n        if: fals\x85e\n",
+                 "step"),
+                ((jobs_head % "") +
+                 "    if: ${{ github.ref != 'x'\x85&& true }}\n" +
+                 steps_tail, "job"),
+                ((jobs_head % "") + "    steps:\n" +
+                 "      - run: echo hi\n" +
+                 "        if: ${{ github.ref != 'x'\x85&& true }}\n",
+                 "step"),
+            ]
+            for wf, level in ifval_shapes:
+                if level == "job":
+                    self.assertIs(
+                        self.job_condition(wf, "probe"),
+                        self.BROKEN_IF, route)
+                else:
+                    triples = self.job_steps(wf, "probe")
+                    self.assertIs(
+                        triples[0][1], self.BROKEN_IF, route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    route)
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    route)
+            wrap_twin_wf = (jobs_head % "") + \
+                "    if: ${{ github.ref != 'x' }}\n" + steps_tail
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    wrap_twin_wf, route, hi_check),
+                route in ("pr", "main"), route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    wrap_twin_wf, route, hi_check, may=True),
+                route)
+            wrap_step_twin_wf = (jobs_head % "") + \
+                "    steps:\n      - run: echo hi\n" \
+                "        if: ${{ github.ref != 'x' }}\n"
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    wrap_step_twin_wf, route, hi_check),
+                route in ("pr", "main"), route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    wrap_step_twin_wf, route, hi_check, may=True),
+                route)
+            # Sibling: a split `on:` key admits nothing (the
+            # `may` count stays trigger-blind, like its twin).
+            onkey_wf = (
+                "name: probe\no\x85n:\n  push:\n"
+                "    branches: [main]\n  pull_request:\n"
+                "jobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: echo hi\n")
+            self.assertEqual(
+                self.workflow_on_block(onkey_wf),
+                (set(), {}), route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    onkey_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    onkey_wf, route, hi_check, may=True),
+                route)
+            onkey_twin_wf = onkey_wf.replace("o\x85n:", "on:")
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    onkey_twin_wf, route, hi_check),
+                route in ("pr", "main"), route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    onkey_twin_wf, route, hi_check, may=True),
+                route)
+            # A mid-line NEL in a block scalar refuses (the
+            # break splits the content structure).
+            blocknel_wf = (jobs_head % "") + "    steps:\n" \
+                "      - run: |\n          echo a\x85b\n"
+            blocknel_triples = self.job_steps(
+                blocknel_wf, "probe")
+            self.assertIsNone(
+                blocknel_triples[0][0], route)
+            blocknel_check = lambda run: "echo a" in run  # noqa: E731
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    blocknel_wf, route, blocknel_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    blocknel_wf, route, blocknel_check, may=True),
+                route)
+            # Accepted residual, locked in: a folded NEL inside
+            # quotes reads dead (fail closed -- the quoted-tab
+            # precedent -- though PyYAML folds it valid): the
+            # marked dash never itemizes.
+            quotednel_wf = (jobs_head % "") + "    steps:\n" \
+                "      - run: 'a\x85b'\n"
+            quotednel_triples = self.job_steps(
+                quotednel_wf, "probe")
+            self.assertEqual(len(quotednel_triples), 0, route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    quotednel_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    quotednel_wf, route, hi_check, may=True),
+                route)
+            # A NEL-poisoned step never closes its clean tail
+            # (tails-normal holds through NEL breaks).
+            tailnel_wf = (jobs_head % "") + "    steps:\n" \
+                "      - run: echo\x85hi\n" \
+                "      - run: echo hi\n" \
+                "        if: %s\n" % pr_if
+            tailnel_triples = self.job_steps(
+                tailnel_wf, "probe")
+            self.assertEqual(len(tailnel_triples), 1, route)
+            self.assertEqual(
+                tailnel_triples[0][0], "echo hi", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    tailnel_wf, route, hi_check),
+                route == "pr", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    tailnel_wf, route, hi_check, may=True),
+                route in ("pr", "push"), route)
+            bodynel_wf = (jobs_head % "") + "    steps:\n" \
+                "      - run: echo hi\n" \
+                "        name: cana\x85ry\n" \
+                "      - run: echo hi\n" \
+                "        if: %s\n" % pr_if
+            bodynel_triples = self.job_steps(
+                bodynel_wf, "probe")
+            self.assertEqual(len(bodynel_triples), 2, route)
+            self.assertIsNone(bodynel_triples[0][0], route)
+            self.assertIs(
+                bodynel_triples[0][1], self.BROKEN_IF, route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    bodynel_wf, route, hi_check),
+                route == "pr", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    bodynel_wf, route, hi_check, may=True),
+                route in ("pr", "push"), route)
+            # Valid trailing-NEL controls (unchanged -- each
+            # parses in PyYAML): the break decodes exactly.
+            trailrun_wf = (jobs_head % "") + "    steps:\n" \
+                "      - run: echo hi\x85\n" \
+                "        if: %s\n" % pr_if
+            trailrun_triples = self.job_steps(
+                trailrun_wf, "probe")
+            self.assertEqual(
+                trailrun_triples[0][0], "echo hi", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    trailrun_wf, route, hi_check),
+                route == "pr", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    trailrun_wf, route, hi_check, may=True),
+                route in ("pr", "push"), route)
+            trailneeds_wf = (jobs_head % "") + \
+                "    needs: other\x85\n" + steps_tail
+            self.assertEqual(
+                self.job_needs(trailneeds_wf, "probe"),
+                ["other"], route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    trailneeds_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    trailneeds_wf, route, hi_check, may=True),
+                route)
+            trailcomment_wf = (jobs_head % "") + \
+                "    needs: other\x85  # c\n" + steps_tail
+            self.assertEqual(
+                self.job_needs(trailcomment_wf, "probe"),
+                ["other"], route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    trailcomment_wf, route, hi_check),
+                route)
+            trailblock_wf = (jobs_head % "") + "    steps:\n" \
+                "      - run: |\n" \
+                "          echo a\x85\n" \
+                "          echo b\n"
+            trailblock_triples = self.job_steps(
+                trailblock_wf, "probe")
+            self.assertEqual(
+                trailblock_triples[0][0], "echo a\n\necho b",
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    trailblock_wf, route, blocknel_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    trailblock_wf, route, blocknel_check,
+                    may=True),
                 route)
 
     def test_ci_suite_split_exact(self):
