@@ -3296,16 +3296,37 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
 
     def test_prepare_checker_handoff(self):
         # Through the REAL bank-run.sh: clone at pin + clean + export
-        # visible + absolute.
+        # visible + absolute -- consuming a BOOTSTRAPPED LOCAL
+        # MIRROR through `require_mirror_pin` (the same bootstrap
+        # path production uses): the shipped
+        # `scripts/bootstrap-test-mirror.sh` builds the fixture
+        # mirror, the helper gates on the pin, and the handoff
+        # clones the mirror it returns (never the generated
+        # repository directly -- an empty fixture home passes
+        # nothing without the mirror). The SAME fixture setup
+        # with a mirror lacking the pin fails closed with the
+        # bootstrap command in the message (asserted -- no
+        # silent skip, no network in-test).
+        home = self.tmp / "home"
+        home.mkdir()
         outer = self.make_outer()
         checker_remote, c1, c2 = self.make_checker()
+        bootstrap_env = dict(
+            self.env_base, HOME=str(home),
+            HASKOKI_CHECKER_REMOTE=checker_remote.as_uri())
+        proc = subprocess.run(
+            ["sh", str(BOOTSTRAP_MIRROR), c1],
+            cwd=str(self.tmp), env=bootstrap_env, capture_output=True,
+            text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        mirror = require_mirror_pin(c1, home=str(home))
         src = self.make_source(dict(self.baseline_files(c1),
                                     **{"app.txt": "v1\n"}), name="src")
         head = self.git(src, "rev-parse", "HEAD",
                         check=True).stdout.strip()
         runner = self.write_stub(self.tmp / "stub-run.sh", STUB_RUNNER)
         pair = self.make_pairdir("pair", b"shim-v1", b"proxy-v1")
-        env = self.standard_env(outer, runner, checker_remote, pair,
+        env = self.standard_env(outer, runner, mirror, pair,
                                 "sha256:" + "11" * 32)
         nonce = fresh_nonce()
         proc = subprocess.run(
@@ -3327,6 +3348,16 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         env_seen = self.parse_stub_log(ev / "stub-runner-log.txt")
         self.assertEqual(env_seen["PKCS11_CHECK_DIR"], str(provisioned))
         self.assertTrue(os.path.isabs(env_seen["PKCS11_CHECK_DIR"]))
+        # The same setup with a mirror lacking the pin fails
+        # closed (a pin from a second fixture remote -- real
+        # commit, absent from this mirror -- carries the
+        # bootstrap command in the message).
+        other_remote, other_c1, _ = self.make_checker()
+        with self.assertRaises(AssertionError) as ctx:
+            require_mirror_pin(other_c1, home=str(home))
+        self.assertIn("scripts/bootstrap-test-mirror.sh",
+                      str(ctx.exception))
+        self.assertIn(other_c1, str(ctx.exception))
 
     def test_prepare_checker_clears_inherited_path_when_unresolved(self):
         # No baseline at the classified rev (null pin): nothing is
@@ -5169,8 +5200,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def yaml_quoted_key(text):
         """`(key, rest)`: the decoded key + text past the key of a
         quoted mapping key opening `text` (single: `''` escapes a
-        quote; double: backslash escapes per `yaml_double_escape`),
-        or `(None, None)` when the quote never closes or no colon
+        quote -- the ONLY doubling there, never backslash
+        escapes; double: backslash escapes per
+        `yaml_double_escape`, with numeric escapes per
+        `yaml_double_numeric_escape` first), or `(None,
+        None)` when the quote never closes or no colon
         follows it (spaces may pad the colon)."""
         _T = TestMatrixRow0
         quote = text[0]
@@ -5183,6 +5217,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 i += 2
                 continue
             if quote == '"' and text[i] == "\\" and i + 1 < n:
+                decoded, end = _T.yaml_double_numeric_escape(
+                    text, i)
+                if decoded is not None:
+                    chars.append(decoded)
+                    i = end
+                    continue
                 chars.append(_T.yaml_double_escape(text[i + 1]))
                 i += 2
                 continue
@@ -5208,10 +5248,48 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         escape stands for (the common single-character escapes;
         anything else reads literally -- keys never carry
         exotic escapes, and a literal read keeps them
-        comparable)."""
+        comparable). Numeric escapes never reach here (the
+        caller decodes `\\x`/`\\u`/`\\U` first -- a bare
+        `x`/`u`/`U` arriving alone is a malformed numeric
+        reading literally)."""
         return {"n": "\n", "t": "\t", "r": "\r", "0": "\0",
                 "a": "\a", "b": "\b", "e": "\x1b", "f": "\f",
                 "v": "\v", " ": " ", "_": "\xa0"}.get(char, char)
+
+    @staticmethod
+    def yaml_double_numeric_escape(text, pos):
+        """`(char, end)` when `text[pos]` opens a VALID YAML
+        double-quoted numeric escape (`\\xNN`, `\\uNNNN`,
+        `\\UNNNNNNNN` -- 2/4/8 hex digits, either letter
+        case -- per YAML 1.1/1.2 escape rules, grounded
+        against PyYAML: every spelling of `-` decodes it)
+        -- the decoded character plus the offset just past
+        the digits -- else `(None, None)` (short or
+        non-hex digits, or an out-of-range code point:
+        the caller falls back to the single-character
+        read -- strictly the workflow is broken there,
+        but the key still reads literally and never
+        matches -- the same miss as before, never a
+        false key)."""
+        if pos + 1 >= len(text):
+            return (None, None)
+        lead = text[pos + 1]
+        if lead == "x":
+            size = 2
+        elif lead == "u":
+            size = 4
+        elif lead == "U":
+            size = 8
+        else:
+            return (None, None)
+        digits = text[pos + 2:pos + 2 + size]
+        if len(digits) != size \
+                or re.match(r"^[0-9a-fA-F]+$", digits) is None:
+            return (None, None)
+        try:
+            return (chr(int(digits, 16)), pos + 2 + size)
+        except ValueError:
+            return (None, None)
 
     @staticmethod
     def yaml_keyed_value(content, key):
@@ -5368,7 +5446,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def job_step_items(workflow_text, job):
-        """Raw `(dash_indent, first, body)` step items of `job`."""
+        """Raw `(dash_indent, first, body)` step items of `job`
+        (`first` retains the dash gap -- leading spaces --
+        so block-key indentation derives from the actual
+        sequence entry, never a fixed offset)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return []
@@ -5394,7 +5475,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             indent = len(line) - len(line.lstrip(" "))
             if indent <= 4:
                 break
-            dash = re.match(r"^(\s*)-\s+(.*)$", line)
+            dash = re.match(r"^(\s*)-(\s+.*)$", line)
             if dash and indent >= 6:
                 if cur is not None:
                     items.append(cur)
@@ -5406,6 +5487,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return items
 
     @staticmethod
+    def step_key_indent(dash_indent, first):
+        """The step mapping's block-key column: the dash
+        column plus the OBSERVED offset to the first key
+        (dash + 1 + the dash gap -- a `-   id:` entry
+        keys at dash + 4, aligned under the first key --
+        never a fixed +2, which alternate gaps evade). A
+        blank, comment-only, or gapless dash line (never
+        a real block-mapping start -- incl. hand-made
+        triples) falls back to dash + 2 (the historical
+        rule -- every staged layout)."""
+        stripped = first.strip()
+        if stripped == "" or stripped.startswith("#"):
+            return dash_indent + 2
+        gap = len(first) - len(first.lstrip(" "))
+        if gap == 0:
+            return dash_indent + 2
+        return dash_indent + 1 + gap
+
+    @staticmethod
     def step_run_text(dash_indent, first, body):
         """One step item's `run:` value (None when absent): the dash
         line's own `run:` or the step-indent `run:` line, in
@@ -5415,7 +5515,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         plain scalars; block-scalar lines are literal content. Only
         keys at the step's own indent count."""
         _T = TestMatrixRow0
-        key_indent = dash_indent + 2
+        key_indent = _T.step_key_indent(dash_indent, first)
         keyed = _T.yaml_keyed_value(first, "run")
         if keyed is not None:
             rest, follow = keyed, body
@@ -5484,7 +5584,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         keyed = TestMatrixRow0.yaml_keyed_value(first, "id")
         if keyed is not None:
             found.append(keyed)
-        key_indent = dash_indent + 2
+        key_indent = TestMatrixRow0.step_key_indent(
+            dash_indent, first)
         for body_line in body:
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 body_line, key_indent, "id")
@@ -5507,7 +5608,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         keyed = TestMatrixRow0.yaml_keyed_value(first, "if")
         if keyed is not None:
             found.append(keyed)
-        key_indent = dash_indent + 2
+        key_indent = TestMatrixRow0.step_key_indent(
+            dash_indent, first)
         for body_line in body:
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 body_line, key_indent, "if")
@@ -5535,7 +5637,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         keyed = TestMatrixRow0.yaml_keyed_value(first, "shell")
         if keyed is not None:
             found.append(keyed)
-        key_indent = dash_indent + 2
+        key_indent = TestMatrixRow0.step_key_indent(
+            dash_indent, first)
         for body_line in body:
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 body_line, key_indent, "shell")
@@ -5569,7 +5672,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             first, "working-directory")
         if keyed is not None:
             found.append(keyed)
-        key_indent = dash_indent + 2
+        key_indent = TestMatrixRow0.step_key_indent(
+            dash_indent, first)
         for body_line in body:
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 body_line, key_indent, "working-directory")
@@ -5591,18 +5695,39 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         """One step item's `name:` value (None when absent): the
         dash line's own `name:`, a step-indent `name:` body line
         (key order never matters -- `id:` before `name:` reads
-        the same, like every step key), or a single-line flow
-        map's `name` entry (`- {name: ..., run: ...}` -- keys
-        in any order there too), in document order. Keys match
-        in any spelling (plain or quoted, per
+        the same, like every step key -- and the key column
+        derives from the actual sequence entry, so a
+        `-   id:` entry keys at dash + 4, aligned under
+        the first key), or a flow map's `name` entry --
+        single-line (`- {name: ..., run: ...}`) or
+        multi-line (the complete `{...}` across the dash
+        line and its continuation body lines, all pairs --
+        keys in any order there too), in document order.
+        Keys match in any spelling (plain or quoted, per
         `yaml_split_key_value` -- the runner reads keys as
         decoded scalars); values unquote. Two `name:` keys
         yield a fresh unmatchable object (broken YAML -- the
-        name never matches, fail closed). Multi-line flow
-        maps stay unmodeled (no live/staged shape)."""
+        name never matches, fail closed). Flow content
+        lines never double as block keys (consumed lines
+        skip the block scan)."""
         _T = TestMatrixRow0
         found = []
         flowed = _T.yaml_flow_map_pairs(first)
+        consumed = 0
+        if flowed is None and first.strip().startswith("{"):
+            # A multi-line flow mapping: join continuation
+            # body lines until the braces balance, then
+            # parse the COMPLETE map (all pairs -- never
+            # the first line alone, which is not a mapping
+            # entry); consumed lines are flow content,
+            # never block keys.
+            for stop in range(1, len(body) + 1):
+                candidate = first + "\n" + "\n".join(
+                    body[:stop])
+                flowed = _T.yaml_flow_map_pairs(candidate)
+                if flowed is not None:
+                    consumed = stop
+                    break
         if flowed is not None:
             for key, value in flowed:
                 if key == "name":
@@ -5611,8 +5736,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             keyed = _T.yaml_keyed_value(first, "name")
             if keyed is not None:
                 found.append(keyed)
-        key_indent = dash_indent + 2
-        for body_line in body:
+        key_indent = _T.step_key_indent(dash_indent, first)
+        for body_line in body[consumed:]:
             keyed = _T.yaml_indented_keyed_value(
                 body_line, key_indent, "name")
             if keyed is not None:
@@ -5626,13 +5751,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def yaml_flow_map_pairs(content):
-        """`[(key, raw value), ...]` of a single-line flow mapping
+        """`[(key, raw value), ...]` of a flow mapping
         (`{k: v, ...}` -- keys decoded per `yaml_split_key_value`,
-        document order), or None when `content` is not one
-        (a block key line, an unclosed brace, or a pair that is
-        not a mapping entry -- callers fall back to block
-        parsing). Commas split at the top brace level only
-        (quote- and bracket-aware)."""
+        document order; callers pre-join multi-line maps
+        into one content string), or None when `content`
+        is not one (a block key line, an unclosed brace,
+        or a pair that is not a mapping entry -- callers
+        fall back to block parsing). Commas split at the
+        top brace level only (quote- and bracket-aware)."""
         _T = TestMatrixRow0
         text = content.strip()
         if not text.startswith("{") or not text.endswith("}"):
@@ -6042,11 +6168,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         script operand: a non-interactive shell never
         sources it -- probed silent -- and reads stdin
         instead); an `=`-attached value is an invalid
-        option (probed rc 2 -- nothing runs). A lone `-` /
-        `+` is inert
-        (probed: the following operand still runs as the
-        script; a lone `-` with nothing after reads
-        stdin -- option-ish, never the script).
+        option (probed rc 2 -- nothing runs). GNU long
+        options come BEFORE short options (the usage
+        grammar `bash [GNU long option] [option] ...`):
+        once short-option parsing has begun (any `-x` /
+        `+x` word consumed -- probed `-e`, `-o`, `-O`,
+        `-t`, `+e`, `+t`), a subsequent `--init-file` /
+        `--rcfile` (or any other `--long`) is an error
+        on bash (probed `bash: --: invalid option` --
+        nothing runs) -- so it reads `"none"` there,
+        while the valid orders (longs before shorts,
+        shorts only, longs only -- all probed running)
+        keep working; dash/sh keep the consume rule
+        (unprobed there -- uniformity residual). A lone
+        `-` ends option parsing on bash exactly like
+        `--` (probed: the following word is the script --
+        even a `-e`-shaped one -- and a lone `-` with
+        nothing after reads stdin); a lone `+` begins
+        short-option parsing instead (probed `+`
+        before `--init-file` erroring -- nothing runs).
         Syntax-only dump modes never execute either: `-D`
         / `+D` (exact or clustered, either sign -- probed
         dumping on bash (rc 0, a later `+n` does NOT
@@ -6136,6 +6276,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         noexec = False
         single = False
         script_seen = False
+        shorts_begun = False
         pos, total = 1, len(words)
         while pos < total:
             word = words[pos]
@@ -6145,7 +6286,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # options, even `-n`/`-c`-shaped ones).
                 pos += 1
                 continue
-            if word == "--":
+            if word == "--" \
+                    or (word == "-" and prog == "bash"):
+                # A lone `-` ends option parsing on bash
+                # exactly like `--` (probed -- the
+                # following word is the script, even a
+                # `-e`-shaped one; dash/sh keep the inert
+                # rule -- unprobed there).
                 rest = words[pos + 1:]
                 if not rest or rest[0] == "{0}":
                     if noexec:
@@ -6171,8 +6318,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # instead), and a missing value consumes the
                 # runner-appended script the same way (the
                 # round-33 missing-value-executes rule is
-                # SUPERSEDED -- probed silent).
+                # SUPERSEDED -- probed silent). After
+                # short-option parsing began, bash rejects
+                # the long option outright (probed `bash: --:
+                # invalid option` -- nothing runs -- so the
+                # consume rule never applies there).
                 if known:
+                    if prog == "bash" and shorts_begun:
+                        return "none"
                     if pos + 1 >= total:
                         return "none"
                     if words[pos + 1] == "{0}" \
@@ -6191,6 +6344,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 pos += 1
                 continue
             if word == "-o" or word == "+o":
+                shorts_begun = True
                 if not known:
                     return "none"
                 if pos + 1 >= total:
@@ -6203,6 +6357,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 pos += 2
                 continue
             if word == "-O" or word == "+O":
+                shorts_begun = True
                 if prog != "bash":
                     return "none"
                 if pos + 1 >= total:
@@ -6237,17 +6392,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # shells -- probed first-consumed-only);
                 # `+t` below clears it back (bash --
                 # probed).
+                shorts_begun = True
                 if known:
                     single = True
                 pos += 1
                 continue
             if word == "+t":
+                shorts_begun = True
                 if prog == "bash":
                     single = False
                 pos += 1
                 continue
             clustered = re.match(r"^([-+])[A-Za-z]+$", word)
             if clustered is not None:
+                shorts_begun = True
                 sign = clustered.group(1)
                 for letter in word[1:]:
                     if letter == "o":
@@ -6290,9 +6448,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             if word.startswith("-") or word.startswith("+"):
                 # Any other option shape (a no-value long
-                # option, a lone `-`/`+` (probed inert), a
-                # non-letter cluster): no separate value
-                # operand -- and never the script.
+                # option, a lone `+`, a non-letter cluster):
+                # no separate value operand -- and never
+                # the script. A lone `+` begins
+                # short-option parsing (probed erroring
+                # before a later long -- nothing runs);
+                # any other `--long` after shorts began
+                # is an error on bash (probed -- nothing
+                # runs -- longs stay inert only before
+                # any short word); a lone `-` on dash/sh
+                # stays inert (bash takes the `--` path
+                # above -- unprobed there).
+                if word == "+":
+                    shorts_begun = True
+                elif prog == "bash" and shorts_begun \
+                        and word.startswith("--"):
+                    return "none"
                 pos += 1
                 continue
             if word != "{0}":
@@ -9206,11 +9377,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         comparison decides with each side's OWN leading-`!`
         chain applied first (a `!` binds tighter than `==`,
         so it never crosses the comparison boundary) --
-        else None (indeterminate). Sides without a leading
-        `!` decide through `condition_literal_comparison_value`
-        (unchanged -- decidable literal pairs only); a side
-        carrying leading `!`s is a BOOLEAN (bangs normalize
-        to boolean -- the operand's truthiness through the
+        else None (indeterminate). Each side's TYPE reads
+        from its OUTER operator (past parens): a side whose
+        top level is `||`/`&&` yields the SELECTED VALUE
+        (faithful short-circuit per
+        `condition_argument_value` -- `!true || 'x'` IS
+        `'x'`, not boolean true -- a leading `!` there
+        binds ITS OWN operand only, never the chain, so
+        the value compares, never a truthiness-collapsed
+        boolean); a side carrying leading `!`s over a
+        SINGLE operand is a BOOLEAN (bangs normalize to
+        boolean -- the operand's truthiness through the
         parity, recursed via `condition_operand_truthiness`
         -- unknown operands stay indeterminate) compared
         against the far side per the bang-operand coercion
@@ -9221,52 +9398,212 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `==` is always false and `!=` always true; against
         a numeric (or empty, or numeric-literal) far side
         the booleans compare numerically; two banged sides
-        compare boolean-to-boolean; any other far side
+        compare boolean-to-boolean; selected values compare
+        per `condition_value_compares_equal` /
+        `condition_values_equal` (the same coercion rules,
+        lifted to known values); sides that are neither
+        (plain bangless singles) decide through
+        `condition_literal_comparison_value` (unchanged --
+        decidable literal pairs only); any other far side
         (unquoted non-numerics, keywords, a second
-        comparison) stays indeterminate."""
+        comparison, an indeterminate selection) stays
+        indeterminate."""
         _T = TestMatrixRow0
 
-        def side_boolean(side):
-            """`(boolean, True)` when the side leads (past
-            parens) with `!` -- its value IS a boolean (bangs
-            normalize to boolean), evaluated through the
-            main descent (which binds each `!` to its own
-            operand -- an inner `!` never leaks across a
-            `&&` here) -- else `(None, False)` (a bangless
-            side is not a boolean: a truthy string is not
-            `true`)."""
+        def side_typed(side):
+            """`("plain", None)` / `("bool", boolean)` /
+            `("value", value)`: the side's type from its
+            OUTER operator (past parens). A top-level
+            `||`/`&&` yields the selected VALUE (never a
+            boolean -- a leading `!` binds its own operand
+            only); leading `!`s over a single operand
+            yield a BOOLEAN; anything else stays plain (a
+            truthy string is not `true`). Unknown
+            selections/operands read None (indeterminate),
+            never a collapsed constant."""
             stripped = _T.condition_strip_parens(side.strip())
+            if _T.condition_has_top_or(stripped) \
+                    or len(_T.condition_split_top_and(
+                        stripped)) > 1:
+                return ("value", _T.condition_argument_value(
+                    stripped))
             if not stripped.startswith("!"):
-                return (None, False)
-            return (_T.condition_operand_truthiness(stripped),
-                    True)
+                return ("plain", None)
+            return ("bool", _T.condition_operand_truthiness(
+                stripped))
 
-        mine, mine_banged = side_boolean(left)
-        theirs, theirs_banged = side_boolean(right)
-        if not mine_banged and not theirs_banged:
+        mine_kind, mine_val = side_typed(left)
+        theirs_kind, theirs_val = side_typed(right)
+        if mine_kind == "plain" and theirs_kind == "plain":
             return _T.condition_literal_comparison_value(
                 left, op, right)
-        if mine_banged and theirs_banged:
-            if mine is None or theirs is None:
+        if mine_kind == "bool" and theirs_kind == "bool":
+            if mine_val is None or theirs_val is None:
                 return None
-            equal = (mine == theirs)
-        elif mine_banged:
-            if mine is None:
+            equal = (mine_val == theirs_val)
+        elif mine_kind == "value" and theirs_kind == "value":
+            equal = _T.condition_values_equal(
+                mine_val, theirs_val)
+            if equal is None:
+                return None
+        elif mine_kind == "bool" and theirs_kind == "value":
+            if mine_val is None:
+                return None
+            equal = _T.condition_values_equal(
+                ("bool", mine_val), theirs_val)
+            if equal is None:
+                return None
+        elif mine_kind == "value" and theirs_kind == "bool":
+            if theirs_val is None:
+                return None
+            equal = _T.condition_values_equal(
+                mine_val, ("bool", theirs_val))
+            if equal is None:
+                return None
+        elif mine_kind == "bool":
+            if mine_val is None:
                 return None
             equal = _T.condition_boolean_compares_equal(
-                mine, right)
+                mine_val, right)
+            if equal is None:
+                return None
+        elif theirs_kind == "bool":
+            if theirs_val is None:
+                return None
+            equal = _T.condition_boolean_compares_equal(
+                theirs_val, left)
+            if equal is None:
+                return None
+        elif mine_kind == "value":
+            equal = _T.condition_value_compares_equal(
+                mine_val, right)
             if equal is None:
                 return None
         else:
-            if theirs is None:
-                return None
-            equal = _T.condition_boolean_compares_equal(
-                theirs, left)
+            equal = _T.condition_value_compares_equal(
+                theirs_val, left)
             if equal is None:
                 return None
         if op == "!=":
             equal = not equal
         return equal
+
+    @staticmethod
+    def condition_value_compares_equal(value, far):
+        """True/False when the KNOWN selected value (see
+        `condition_argument_value`) against the far-side
+        text decides per the grounded coercion rules --
+        else None (indeterminate). A boolean value follows
+        `condition_boolean_compares_equal`; a string value
+        against a quoted literal compares case-insensitively
+        (with the literal evaluator's numeric-divergence
+        rule), against a bare numeric coerces per
+        `condition_coerce_number` (non-numeric reads NaN --
+        `==` never); a numeric value mirrors both; a null
+        value stays indeterminate (its equality coercion is
+        ungrounded -- never a constant); any other far side
+        (unquoted non-numerics, keywords, a missing side)
+        stays indeterminate."""
+        _T = TestMatrixRow0
+        if value is None:
+            return None
+        kind, payload = value
+        if kind == "bool":
+            return _T.condition_boolean_compares_equal(
+                payload, far)
+        if kind == "null":
+            return None
+        literal = _T.condition_quoted_literal(far)
+        if kind == "str":
+            if literal is not None:
+                string_eq = payload.lower() == literal.lower()
+                mine_num = _T.condition_coerce_number(payload)
+                theirs_num = _T.condition_coerce_number(
+                    literal)
+                if mine_num is not None \
+                        and theirs_num is not None \
+                        and (mine_num == theirs_num) \
+                        != string_eq:
+                    return None  # readings diverge: undecided
+                return string_eq
+            if far.strip() == "":
+                return None  # a missing side: undecided
+            number = _T.condition_coerce_number(far)
+            if number is None:
+                return None  # the bare side is no literal
+            coerced = _T.condition_coerce_number(payload)
+            if coerced is None:
+                return False  # NaN equals nothing
+            return coerced == number
+        if kind == "num":
+            if literal is not None:
+                coerced = _T.condition_coerce_number(literal)
+                if coerced is None:
+                    return False  # NaN equals nothing
+                return payload == coerced
+            if far.strip() == "":
+                return None  # a missing side: undecided
+            number = _T.condition_coerce_number(far)
+            if number is None:
+                return None  # the bare side is no literal
+            return payload == number
+        return None
+
+    @staticmethod
+    def condition_values_equal(first, second):
+        """True/False when two KNOWN selected values (see
+        `condition_argument_value`) decide `==` per the
+        grounded coercion rules -- else None
+        (indeterminate). Same-kind pairs compare directly
+        (strings case-insensitively with the
+        numeric-divergence rule, like the literal
+        evaluator); string/number cross-pairs coerce the
+        string (non-numeric reads NaN -- never equal);
+        boolean/number cross-pairs compare numerically
+        (`false`->0, `true`->1, like the bang-operand
+        table); boolean/string cross-pairs coerce the
+        string the same way; null beside anything stays
+        indeterminate (ungrounded -- never a constant)."""
+        _T = TestMatrixRow0
+        if first is None or second is None:
+            return None
+        mine_kind, mine = first
+        theirs_kind, theirs = second
+        if mine_kind == "null" or theirs_kind == "null":
+            return None
+        if mine_kind == "bool" and theirs_kind == "bool":
+            return mine == theirs
+        if mine_kind == "num" and theirs_kind == "num":
+            return mine == theirs
+        if mine_kind == "str" and theirs_kind == "str":
+            string_eq = mine.lower() == theirs.lower()
+            mine_num = _T.condition_coerce_number(mine)
+            theirs_num = _T.condition_coerce_number(theirs)
+            if mine_num is not None \
+                    and theirs_num is not None \
+                    and (mine_num == theirs_num) != string_eq:
+                return None  # readings diverge: undecided
+            return string_eq
+        if mine_kind == "bool" or theirs_kind == "bool":
+            boolean = mine if mine_kind == "bool" else theirs
+            other, other_kind = (
+                (theirs, theirs_kind)
+                if mine_kind == "bool"
+                else (mine, mine_kind))
+            if other_kind == "num":
+                number = other
+            else:
+                number = _T.condition_coerce_number(other)
+                if number is None:
+                    return False  # NaN equals nothing
+            return (1.0 if boolean else 0.0) == number
+        text, number = (
+            (mine, theirs)
+            if mine_kind == "str" else (theirs, mine))
+        coerced = _T.condition_coerce_number(text)
+        if coerced is None:
+            return False  # NaN equals nothing
+        return coerced == number
 
     @staticmethod
     def condition_boolean_compares_equal(boolean, far):
@@ -11684,7 +12021,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `=`/`!=` comparison with both sides expansion-free
         then decides literally (a mode gate like
         `[ "${1:-}" = "--static-only" ]` takes exactly one
-        side per mode).
+        side per mode). The mode dependency survives
+        expansion: a `[`/`test` predicate referencing
+        `$1` (outside single quotes) whose expanded
+        remainder is an UNSUPPORTED shape reads
+        `"unproven"` (never `"unk"` -- unproven credits
+        NEITHER `if` arm, same discipline as `[[...]]`;
+        only a DECIDED-false condition credits `else`).
         """
         words = list(pairs)
         while words and not words[0][1] and re.match(
@@ -11693,7 +12036,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         while words and TestMatrixRow0.shell_is_redirect_word(
                 words[0][0], words[0][1]):
             words.pop(0)
+        mode_gate = False
         if argv1 is not None:
+            # The mode dependency BEFORE expansion (words
+            # feeding the test -- redirect words cut, like
+            # the argv below -- referencing `$1` outside
+            # single quotes): preserved through expansion
+            # so an unsupported mode-dependent `[`/`test`
+            # predicate reads unproven (never `unk`).
+            mode_gate = any(
+                TestMatrixRow0.shell_word_references_argv1(word)
+                for word, quoted in words
+                if not TestMatrixRow0.shell_is_redirect_word(
+                    word, quoted))
             words = TestMatrixRow0.shell_expand_argv1_words(
                 words, argv1)
         if not words:
@@ -11728,6 +12083,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     peeled, kind)
                 if decided is not None:
                     return decided, False
+                if mode_gate:
+                    return _T.SHELL_UNPROVEN, False
         if name in TestMatrixRow0.SHELL_STATIC_OK:
             return "ok", False
         if name in TestMatrixRow0.SHELL_STATIC_FAIL:
@@ -11819,43 +12176,66 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         ]`, where an unquoted empty expansion dropped the
         operand and the lone `-z` reads as a non-empty
         string: true), a lone single-word test (true iff
-        non-empty -- probed), or a string `=`/`!=`
+        non-empty -- probed), a string `=`/`!=`
         comparison with both sides free of `$` and
         backquotes -- either operand order, leading `!`
-        flips; `kind` is `"bracket"` (`[` -- requires the
-        closing `]`, POSIX `=`/`!=` only, like the
+        flips -- or a `-a`/`-o` compound of decidable
+        primaries (each conjunct/disjunct a lone word, a
+        `-z`/`-n` unary, or a `=`/`!=` comparison with
+        `$`/backquote-free sides; `-a` binds tighter
+        than `-o` -- probed -- a `!` binds its own
+        primary only -- probed -- and every primary
+        evaluates (no short-circuit past dynamic sides
+        -- probed erroring); an empty/malformed member,
+        a parenthesized group, or any dynamic side stays
+        unknown); `kind` is `"bracket"` (`[` -- requires
+        the closing `]`, POSIX `=`/`!=` only, like the
         event/ref testers) or `"test"` (same operators,
-        no bracket). Anything else -- multi-tests,
-        dynamic sides, an unclosed bracket -- stays
-        unknown (None)."""
+        no bracket). Anything else -- dynamic sides, an
+        unclosed bracket, an unmodeled operator -- stays
+        unknown (None -- the caller maps a mode-dependent
+        None to unproven, never `unk`)."""
+        _T = TestMatrixRow0
         words = list(argv[1:])
         if kind == "bracket":
             if not words or words[-1] != "]":
                 return None
             words = words[:-1]
+        # Simple shapes first (every previously-deciding
+        # verdict preserved exactly -- including `-a`/`-o`
+        # words in operand position, which never split).
+        here = list(words)
         negated = False
-        while words and words[0] == "!":
+        while here and here[0] == "!":
             negated = not negated
-            words = words[1:]
+            here = here[1:]
+        decided = _T.shell_test_primary_status(here)
+        if decided is not None:
+            if negated:
+                decided = "fail" if decided == "ok" else "ok"
+            return decided
+        if not any(word in ("-a", "-o") for word in words):
+            return None
+        return _T.shell_compound_test_status(words)
+
+    @staticmethod
+    def shell_test_primary_status(words):
+        """`"ok"`/`"fail"` when the `!`-stripped word list is
+        a decidable test primary -- a lone word (true iff
+        non-empty -- probed -- serving the `[ -z ]`
+        spillover too), a `-z`/`-n` unary test (decided by
+        emptiness -- probed), or a string `=`/`!=`
+        comparison (either operand order) -- every side
+        free of `$` and backquotes -- else None."""
         if len(words) == 1:
-            # A lone word (the one-argument form -- probed
-            # true iff non-empty -- serving the `[ -z ]`
-            # spillover too, where the operand dropped).
             if "$" in words[0] or "`" in words[0]:
                 return None
-            matched = words[0] != ""
-            if negated:
-                matched = not matched
-            return "ok" if matched else "fail"
+            return "ok" if words[0] != "" else "fail"
         if len(words) == 2 and words[0] in ("-z", "-n"):
-            # A `-z`/`-n` unary test (probed): the operand
-            # decides by emptiness.
             if "$" in words[1] or "`" in words[1]:
                 return None
             matched = (words[1] == "") \
                 if words[0] == "-z" else (words[1] != "")
-            if negated:
-                matched = not matched
             return "ok" if matched else "fail"
         if len(words) != 3:
             return None
@@ -11868,8 +12248,60 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         matched = (left == right)
         if op == "!=":
             matched = not matched
-        if negated:
-            matched = not matched
+        return "ok" if matched else "fail"
+
+    @staticmethod
+    def shell_compound_test_status(words):
+        """`"ok"`/`"fail"` when the word list is a `-a`/`-o`
+        compound of decidable primaries (see
+        `shell_test_primary_status`) -- else None. `-o`
+        splits first (`-a` binds tighter -- probed), then
+        `-a` within each disjunct; an empty member stays
+        unknown (bash errors there -- probed); each
+        conjunct strips its OWN leading `!`s (a `!` binds
+        its primary only -- probed -- never the chain),
+        and any remaining `!`/`(`/`)` word (a
+        parenthesized group, a mid-test negation) stays
+        unknown; every primary must decide (no
+        short-circuit -- bash evaluates all sides and
+        errors on a bad one -- probed)."""
+        _T = TestMatrixRow0
+        disjuncts = [[]]
+        for word in words:
+            if word == "-o":
+                disjuncts.append([])
+            else:
+                disjuncts[-1].append(word)
+        disjunct_values = []
+        for disjunct in disjuncts:
+            if not disjunct:
+                return None
+            conjuncts = [[]]
+            for word in disjunct:
+                if word == "-a":
+                    conjuncts.append([])
+                else:
+                    conjuncts[-1].append(word)
+            conjunct_values = []
+            for conjunct in conjuncts:
+                if not conjunct:
+                    return None
+                here = list(conjunct)
+                negated = False
+                while here and here[0] == "!":
+                    negated = not negated
+                    here = here[1:]
+                if any(word in ("!", "(", ")") for word in here):
+                    return None
+                decided = _T.shell_test_primary_status(here)
+                if decided is None:
+                    return None
+                matched = decided == "ok"
+                if negated:
+                    matched = not matched
+                conjunct_values.append(matched)
+            disjunct_values.append(all(conjunct_values))
+        matched = any(disjunct_values)
         return "ok" if matched else "fail"
 
     @staticmethod
@@ -11922,8 +12354,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return (value, quoted)
 
     # A mode-gate status for a genuinely UNSUPPORTED mode
-    # predicate (an unmodeled `[[...]]` operator/shape in
-    # mode-$1 analysis): DISTINCT from `"fail"` -- an
+    # predicate (an unmodeled `[[...]]` operator/shape or
+    # an unsupported mode-dependent `[`/`test` predicate
+    # in mode-$1 analysis): DISTINCT from `"fail"` -- an
     # unproven condition credits NEITHER arm (both arms
     # need execution evidence from elsewhere -- see
     # `shell_parse_if`), while only a DECIDED-false
@@ -16747,9 +17180,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # the tracker cannot prove at the staged path is not
     # the staged command.
     CHECKOUT_ROOT_CWD = "<checkout-root>"
+    # `cd` operand tuples establishing the proven checkout root
+    # in the local entry-path walk: exactly the runner's startup
+    # `cd "$(dirname "$0")/.."` in post-shlex spelling (the
+    # runner contract lands the script at the repo root
+    # however it was invoked -- the tracker cannot resolve
+    # the substitution, so the spelling establishes the
+    # root by rule, entry-only; any other spelling
+    # withholds -- fail closed).
+    ROOT_ESTABLISHING_CD_OPERANDS = (('$(dirname $0)/..',),)
 
     @staticmethod
-    def apply_cwd_frames(commands, spans, start_cwd):
+    def apply_cwd_frames(commands, spans, start_cwd,
+                         root_establishing=()):
         """`[(command, cwd), ...]`: the tracked working
         directory AT each reachable scoped command -- the
         scope-frame dance the sdist-rebuild walker
@@ -16766,7 +17209,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `cd` out conservatively poisons, fail closed).
         `cd` operands resolve through the shared
         `rebuild_cd_target` (absolute replaces, relative
-        resolves, unknown poisons); any `pushd`/`popd`
+        resolves, unknown poisons) -- except operand
+        tuples listed in `root_establishing`, which land
+        the proven checkout root by rule (the local
+        entry-path walk passes the runner's startup `cd`
+        there; every other caller leaves it empty);
+        any `pushd`/`popd`
         poisons the scope cwd to unknown (a stack-tracked
         jump the tracker cannot prove); `dirs` is
         display-only and changes nothing. Command
@@ -16808,8 +17256,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if argv:
                 exe = os.path.basename(argv[0])
                 if exe == "cd":
-                    frames[nested] = _T.rebuild_cd_target(
-                        argv[1:], frames.get(nested))
+                    if tuple(argv[1:]) in root_establishing:
+                        frames[nested] = _T.CHECKOUT_ROOT_CWD
+                    else:
+                        frames[nested] = _T.rebuild_cd_target(
+                            argv[1:], frames.get(nested))
                 elif exe == "pushd" or exe == "popd":
                     frames[nested] = None
                 # `dirs` is display-only: never moves.
@@ -16818,7 +17269,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def scoped_command_cwds(text, start_cwd, event=None, ref=None,
-                            argv1=None):
+                            argv1=None, root_establishing=()):
         """`[(command, cwd), ...]` of shell text through the
         shared preprocessing the callers apply first
         (continuation join, heredoc bodies removed, comments
@@ -16826,13 +17277,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         at these call sites): every reachable simple command
         (the same yield set -- same parser) with the tracked
         working directory AT it (`apply_cwd_frames` from
-        `start_cwd`). Serves the owned-cell invocation checks
+        `start_cwd`, with `root_establishing` threaded
+        through). Serves the owned-cell invocation checks
         (CI + local), which credit a staged spelling only at
         the proven checkout root."""
         _T = TestMatrixRow0
         commands, spans = _T.reachable_shell_commands_scoped(
             text, event, ref, argv1)
-        return _T.apply_cwd_frames(commands, spans, start_cwd)
+        return _T.apply_cwd_frames(
+            commands, spans, start_cwd,
+            root_establishing=root_establishing)
 
     def ci_static_step_invocations_on_route(self, parity, ci_text,
                                               route):
@@ -16862,9 +17316,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         since loops stay unmodeled). The `haskell` job must
         carry EXACTLY ONE step of that name (counted by parsed
         step name, in any YAML layout -- `id:` before or after
-        `name:`, block or single-line flow forms, any key
-        spelling -- never by raw marker text, which alternate
-        layouts evade): zero raises ValueError (missing --
+        `name:`, any dash gap, block or flow forms
+        (single- or multi-line), any key spelling --
+        never by raw marker text, which alternate layouts
+        evade): zero raises ValueError (missing --
         like the parity parser it gates) and two or more
         contribute [] on every route (a duplicate step means
         the workflow no longer runs ONE canonical static
@@ -17167,8 +17622,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         the `time` keyword (reserved-word POSITION is
         preserved: only a bare leading `time` token in
         command position is the keyword -- a prefixed
-        `FLAG=1 time ...` runs EXTERNAL `time`, which
-        cannot enter the function -- probed rc 127).
+        `FLAG=1 time ...` is a PLAIN COMMAND resolving
+        normally, entering a same-named function when
+        one is defined (probed) and running EXTERNAL
+        `time` -- a miss -- otherwise (probed rc 127)).
         An UNQUOTED leading `time` reserved word peels
         with its options (at most one `-p`, then at most
         one `--` -- the probed bash order, mirroring
@@ -17182,8 +17639,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         invokes external `time`, which cannot enter the
         function -- probed rc 127 -- so it resolves as an
         ordinary name and misses, like any undefined
-        callee); a bare `time` / `time -p` / `time --`
-        (nothing after the options) runs nothing (None);
+        callee); a TRULY bare leading `time` (no
+        assignment prefix consumed -- `time` / `time -p`
+        / `time --` with nothing after the options) runs
+        nothing (None);
         `command` / `exec` NEVER peel (both suppress
         function lookup -- probed rc 127: a `command fn` /
         `exec fn` invocation does NOT call shell function
@@ -17230,15 +17689,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 words.pop(0)
                 # Peeling is transparent to prefix
                 # accumulation: a `time` following an
-                # assignment prefix is still prefixed (an
-                # EXTERNAL `time` -- probed rc 127 -- never
-                # the keyword, so it never peels again).
+                # assignment prefix is still prefixed (a
+                # PLAIN COMMAND in non-keyword context --
+                # never the keyword, so it never peels
+                # again -- resolving normally, incl.
+                # function lookup).
                 prefixed = True
         if not words:
             return None
-        if len(words) == 1 and not words[0][1] \
+        if not prefixed and len(words) == 1 \
+                and not words[0][1] \
                 and _T.shell_unquote_word(words[0][0]) == "time":
-            return None  # a lone reserved word: runs nothing
+            # A TRULY bare leading `time` (no assignment
+            # prefix consumed): the keyword with nothing
+            # after it -- runs nothing. A prefixed lone
+            # `time` (`time -p FLAG+=1 time`, `FLAG=1
+            # time`) is a plain command resolving
+            # normally below (a same-named function
+            # counts -- probed entering it).
+            return None
         target = _T.shell_unquote_word(words[0][0])
         if "/" in target or "$" in target or "`" in target:
             return None
@@ -17268,6 +17737,42 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             command.startswith('echo "=== static gates')
             for command in self.reachable_shell_commands(
                 code, argv1=argv1))
+
+    def local_entry_path_cwd_at_marker(self, run_gates_text,
+                                       argv1=None):
+        """The tracked working directory AT the first
+        region-start marker: the whole runner text walks
+        the shared scope-frame tracker from an UNKNOWN
+        start (the caller's cwd -- unprovable), with the
+        runner's startup `cd "$(dirname "$0")/.."`
+        establishing the proven checkout root (the runner
+        contract -- the same root the region walk
+        historically assumed blindly); every later
+        entry-path `cd`/`pushd`/`popd` and every open
+        subshell then tracks normally (a subshell
+        inherits the current cwd at entry -- the marker
+        INSIDE a still-open subshell reads that shell's
+        cwd, and a sealed subshell-internal `cd` never
+        leaks back out). The region walk seeds from this
+        state (never resetting to the root): an entry
+        `cd /tmp` -- before the marker, around the
+        region, or enclosing it in a subshell closed
+        after it -- resolves the region's relative
+        spellings away from the staged files. Falls back
+        to the checkout root when the marker never yields
+        (defensive -- the reached-from-entry gate runs
+        first, and the same parser on the same text
+        yields the same set)."""
+        code = re.sub(r"\\\n", "", run_gates_text)
+        code = self.strip_heredoc_bodies(code)
+        code = self.strip_shell_comments(code)
+        for command, cwd in self.scoped_command_cwds(
+                code, None, argv1=argv1,
+                root_establishing=self
+                .ROOT_ESTABLISHING_CD_OPERANDS):
+            if command.startswith('echo "=== static gates'):
+                return cwd
+        return self.CHECKOUT_ROOT_CWD
 
     def local_region_invocations_reachable(self, parity,
                                            run_gates_text,
@@ -17299,23 +17804,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         command), and each called body inherits its
         CALL-SITE cwd (a `cd /tmp` inside the body, or a
         call reached after a top-level `cd /tmp`, drops
-        the body's invocations). Directory changes on the
-        ENTRY PATH before the region markers stay
-        unmodeled (the region walk starts at the proven
-        runner root -- the startup `cd` to `$(dirname
-        $0)/..`). Invocation spelling mirrors the parity
-        parser exactly (`python3`/`sh`/`bash` with the `-I`
-        strip). Raises ValueError when the region markers
-        are missing (like the parity parser it filters)."""
+        the body's invocations). The walk starts from the
+        ENTRY-PATH cwd+scope state AT the region-start
+        marker (tracked from the script entry -- the
+        startup `cd` establishes the proven root, every
+        later entry `cd` and open subshell tracks
+        normally -- an entry `cd /tmp` enclosing the
+        region in a still-open subshell resolves the
+        region's invocations there, so they never
+        credit) -- never resetting to the checkout
+        root. A region CLOSING an entry-opened subshell
+        (a `)` inside the region) stays unmodeled (the
+        region parses standalone -- a miss, fail-closed
+        for credit). Invocation spelling mirrors the
+        parity parser exactly (`python3`/`sh`/`bash`
+        with the `-I` strip). Raises ValueError when the
+        region markers are missing (like the parity
+        parser it filters)."""
         region = self.local_static_region_text(run_gates_text)
         if not self.local_region_reached_from_entry(
                 run_gates_text, argv1):
             return []
+        entry_cwd = self.local_entry_path_cwd_at_marker(
+            run_gates_text, argv1)
         code = re.sub(r"\\\n", "", region)
         code = self.strip_heredoc_bodies(code)
         code = self.strip_shell_comments(code)
         top = self.scoped_command_cwds(
-            code, self.CHECKOUT_ROOT_CWD, argv1=argv1)
+            code, entry_cwd, argv1=argv1)
         bodies = self.local_region_function_bodies(code)
         body_scoped = {
             name: self.reachable_shell_commands_scoped(
@@ -17797,6 +18313,85 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.ci_static_step_invocations_on_route(
                 parity, dupe_key_step, "main"),
             [])
+        # Mutations: the SAME `/tmp` working directory under
+        # NUMERIC-ESCAPE key spellings --
+        # `"working\x2ddirectory":` and
+        # `"working\u002ddirectory":` both decode to
+        # `working-directory` per YAML (grounded against
+        # PyYAML), so BOTH routes' proven sets are EMPTY
+        # (an escape-blind matcher drops the backslash
+        # without decoding the code point and credits
+        # the text instead); a numeric-escape key beside
+        # its plain twin is a DUPLICATE (broken, never
+        # executes -- escape-aware duplicate detection).
+        escape_x_step = ci_text.replace(
+            static_head,
+            static_head
+            + '        "working\\x2ddirectory": /tmp\n')
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escape_x_step, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escape_x_step, "main"),
+            [])
+        escape_u_step = ci_text.replace(
+            static_head,
+            static_head
+            + '        "working\\u002ddirectory": /tmp\n')
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escape_u_step, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escape_u_step, "main"),
+            [])
+        escape_dupe_step = ci_text.replace(
+            static_head,
+            static_head
+            + "        working-directory: .\n"
+            '        "working\\x2ddirectory": /tmp\n')
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escape_dupe_step, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, escape_dupe_step, "main"),
+            [])
+        # Unit pins for double-quoted numeric escapes in
+        # mapping keys: `\xNN`, `\uNNNN`, `\UNNNNNNNN`
+        # (either hex case) decode before lookup; a short
+        # or non-hex escape, or an out-of-range code
+        # point, reads literally (never matching -- the
+        # same miss as before, never a false key);
+        # single-quoted scalars decode NOTHING (only the
+        # `''` doubling).
+        escape_cases = [
+            ('"working\\x2ddirectory": /tmp',
+             "working-directory"),
+            ('"working\\u002ddirectory": /tmp',
+             "working-directory"),
+            ('"working\\U0000002ddirectory": /tmp',
+             "working-directory"),
+            ('"working\\x2Ddirectory": /tmp',
+             "working-directory"),
+            ('"A\\x41B": 1', "AAB"),
+            ('"\\x2": 1', "x2"),
+            ('"\\xZZ": 1', "xZZ"),
+            ('"\\u12": 1', "u12"),
+            ('"\\UFFFFFFFF": 1', "UFFFFFFFF"),
+            ("'working\\x2ddirectory': /tmp",
+             "working\\x2ddirectory"),
+            ("'it''s': 1", "it's"),
+        ]
+        for content, want_key in escape_cases:
+            with self.subTest(content=content):
+                self.assertEqual(
+                    self.yaml_split_key_value(content)[0],
+                    want_key)
         # Mutation: a SECOND `Static gates (build-free)` step
         # after an intervening step, with `id:` BEFORE
         # `name:` and the static commands copied -- CI must
@@ -17843,13 +18438,71 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             [])
         self.assertIn(
             want, parity.parse_ci_step(dupe_text))
+        # Mutations (layout-sensitive second steps -- the
+        # reported evasions): a SECOND `Static gates
+        # (build-free)` step with `-   id: extra` plus
+        # `name:` aligned under `id:` (dash gap 3 --
+        # keys at dash + 4, from the actual sequence
+        # entry), and one as a MULTILINE flow mapping
+        # (the complete `{...}` across the dash line and
+        # its continuation lines, all pairs) -- both
+        # evade a fixed `dash_indent + 2` lookup plus
+        # single-line flow parsing (the parsed count sees
+        # one and credits the first instead). The parsed
+        # count sees two (asserted) and BOTH routes'
+        # proven sets are EMPTY (fail closed); the parity
+        # parser still carries the suite from the FIRST
+        # step (asserted -- same first-match residual).
+        gap3_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      -   id: static-gap3\n"
+            "          name: Static gates (build-free)\n"
+            "          run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(gap3_text), 2)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, gap3_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, gap3_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(gap3_text))
+        flow_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - {id: static-flow,\n"
+            "         name: Static gates (build-free),\n"
+            "         run: echo hi}\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(flow_text), 2)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, flow_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, flow_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(flow_text))
         # Unit pins for parsed step names (any layout): the
         # dash line's own `name:`, a body-line `name:`
         # after `id:` (key order never matters), a
         # single-line flow map's `name` entry (keys in any
-        # order there too), and quoted key/value spellings
-        # all read; two `name:` keys never match (broken
-        # YAML -- fail closed).
+        # order there too), a wide-gap entry's `name:`
+        # aligned under its first key (dash gap 3 -- keys
+        # at dash + 4), a multi-line flow map's `name`
+        # entry (all pairs parsed), and quoted key/value
+        # spellings all read; two `name:` keys never
+        # match (broken YAML -- fail closed).
         name_cases = [
             ("name: Static gates (build-free)", [],
              "Static gates (build-free)"),
@@ -17862,6 +18515,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              [], "Static gates (build-free)"),
             ("{run: echo, name: Static gates (build-free)}",
              [], "Static gates (build-free)"),
+            ("   id: extra",
+             ["          name: Static gates (build-free)",
+              "          run: echo hi"],
+             "Static gates (build-free)"),
+            (" {id: extra,",
+             ["         name: Static gates (build-free),",
+              "         run: echo hi}"],
+             "Static gates (build-free)"),
             ("'name': Static gates (build-free)", [],
              "Static gates (build-free)"),
             ("name: 'Static gates (build-free)'", [],
@@ -18024,10 +18685,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # `time -p FLAG="1" time` call does NOT count
         # (peeling is transparent to prefix accumulation
         # -- the second `time` follows an assignment, so
-        # it is external too -- probed rc 127), while a
-        # `FLAG+=1` call DOES (the append form assigns --
-        # probed) and a `time time` call DOES (repeats
-        # with no assignment between still peel).
+        # it is a plain command missing its lookup --
+        # external `time` with no same-named function --
+        # probed rc 127), while a `FLAG+=1` call DOES
+        # (the append form assigns -- probed) and a
+        # `time time` call DOES (repeats with no
+        # assignment between still peel); but a
+        # `time -p FLAG+=1 time` call DOES count when a
+        # function named `time` IS defined (the prefix
+        # establishes non-keyword context -- the second
+        # `time` is a plain command entering the
+        # function -- probed -- in BOTH modes), as does
+        # a leading-prefix `FLAG=1 time` call (same
+        # rule -- probed entering it).
         scoped_line = ("python3 scripts/test-gate-modes.py"
                        " TestControllerContract TestMatrixRow0\n")
         self.assertEqual(run_gates_text.count(scoped_line), 1)
@@ -18214,6 +18884,39 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, repeat_time_fn))
+        time_named_fn = run_gates_text.replace(
+            scoped_line,
+            "function time {\n"
+            "  " + scoped_line +
+            "}\n"
+            "time -p FLAG+=1 time\n")
+        self.assertIn(
+            want, parity.parse_local_region(time_named_fn))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, time_named_fn,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, time_named_fn, self.ARGV1_UNSET))
+        prefixed_time_named_fn = run_gates_text.replace(
+            scoped_line,
+            "function time {\n"
+            "  " + scoped_line +
+            "}\n"
+            "FLAG=1 time\n")
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, prefixed_time_named_fn,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, prefixed_time_named_fn,
+                self.ARGV1_UNSET))
         # Mutation (entry-point reachability per mode): BOTH
         # region markers + contents wrapped in
         # `if [ "${1:-}" = "--static-only" ]; then` -- the
@@ -18420,6 +19123,261 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, regex_tail, self.ARGV1_UNSET))
+        # Mutation (a `-a`-compound else wrapper -- the
+        # reported shape): BOTH region markers + contents
+        # in the ELSE arm of
+        # `if [ "${1:-}" = "--static-only" -a 1 = 1 ];
+        # then :` -- the parsed parity list still carries
+        # the suite (asserted), the full-mode reachable
+        # list keeps it (the compound is DECIDED-false
+        # there -- the mode word expands per mode, then
+        # the remainder evaluates -- so the else arm runs
+        # -- full credit only via the decided path), but
+        # the static-mode reachable list EXCLUDES it (the
+        # compound holds there, so the then arm runs -- a
+        # mode-blind `unk` fallback credits both modes
+        # instead); a `-o` then-wrapper decides the other
+        # way (static keeps, full drops), a mixed
+        # `-o`/`-a` gate honors `-a`-binds-tighter
+        # (probed), and a per-conjunct `!` negates its
+        # own primary only (probed) -- while a compound
+        # with a dynamic side, a parenthesized group, or
+        # the `test` (no-bracket) spelling of a dynamic
+        # compound credits NEITHER mode (unsupported
+        # mode-dependent predicates read unproven --
+        # DISTINCT from fail -- same discipline as
+        # `[[...]]`), and a mode-FREE unsupported test
+        # (`[ -f x ]`) keeps may-both `unk` in both arms.
+        and_else = run_gates_text.replace(
+            static_marker,
+            'if [ "${1:-}" = "--static-only" -a 1 = 1 ]; then\n'
+            ':\nelse\n'
+            + static_marker)
+        and_else = and_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(and_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, and_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, and_else, self.ARGV1_UNSET))
+        or_then = run_gates_text.replace(
+            static_marker,
+            'if [ "${1:-}" = "--static-only" -o 1 = 2 ]; then\n'
+            + static_marker)
+        or_then = or_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(or_then))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, or_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, or_then, self.ARGV1_UNSET))
+        prec_then = run_gates_text.replace(
+            static_marker,
+            'if [ 1 = 2 -o "${1:-}" = "--static-only"'
+            ' -a 1 = 1 ]; then\n'
+            + static_marker)
+        prec_then = prec_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(prec_then))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, prec_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, prec_then, self.ARGV1_UNSET))
+        bang_then = run_gates_text.replace(
+            static_marker,
+            'if [ ! "${1:-}" = "--static-only" -a 1 = 1 ]; then\n'
+            + static_marker)
+        bang_then = bang_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(bang_then))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, bang_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, bang_then, self.ARGV1_UNSET))
+        dyn_then = run_gates_text.replace(
+            static_marker,
+            'if [ "${1:-}" = "--static-only" -a $DYNAMIC = 1 ];'
+            ' then\n'
+            + static_marker)
+        dyn_then = dyn_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(dyn_then))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, dyn_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, dyn_then, self.ARGV1_UNSET))
+        dyn_else = run_gates_text.replace(
+            static_marker,
+            'if [ "${1:-}" = "--static-only" -a $DYNAMIC = 1 ];'
+            ' then\n:\nelse\n'
+            + static_marker)
+        dyn_else = dyn_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(dyn_else))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, dyn_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, dyn_else, self.ARGV1_UNSET))
+        paren_then = run_gates_text.replace(
+            static_marker,
+            'if [ "(" "${1:-}" = "--static-only" ")" -a 1 = 1 ];'
+            ' then\n'
+            + static_marker)
+        paren_then = paren_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(paren_then))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, paren_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, paren_then, self.ARGV1_UNSET))
+        test_dyn_then = run_gates_text.replace(
+            static_marker,
+            'if test "${1:-}" = "--static-only" -a $DYNAMIC = 1;'
+            ' then\n'
+            + static_marker)
+        test_dyn_then = test_dyn_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(test_dyn_then))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, test_dyn_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, test_dyn_then, self.ARGV1_UNSET))
+        plain_then = run_gates_text.replace(
+            static_marker,
+            'if [ -f x ]; then\n'
+            + static_marker)
+        plain_then = plain_then.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(plain_then))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, plain_then,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, plain_then, self.ARGV1_UNSET))
+        plain_else = run_gates_text.replace(
+            static_marker,
+            'if [ -f x ]; then\n:\nelse\n'
+            + static_marker)
+        plain_else = plain_else.replace(
+            end_marker, end_marker + "fi\n")
+        self.assertIn(
+            want, parity.parse_local_region(plain_else))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, plain_else,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, plain_else, self.ARGV1_UNSET))
+        # Unit pins for the literal `[`/`test` evaluator
+        # (unquoted argvs -- the exact `ok`/`fail`/None
+        # table): simple shapes (lone words incl. the
+        # `-z` spillover, `-z`/`-n`, `=`/`!=` both
+        # orders, leading-`!` parity, `-a` in operand
+        # position never splitting), `-a`/`-o`
+        # compounds (per-conjunct `!` binding, `-a`
+        # tighter than `-o` -- both probed), and the
+        # unknown shapes (dynamic sides, parens, empty
+        # members, unclosed brackets, unmodeled
+        # operators -- the caller maps mode-dependent
+        # Nones to unproven).
+        literal_cases = [
+            (["[", "-z", "", "]"], "bracket", "ok"),
+            (["[", "-z", "]"], "bracket", "ok"),
+            (["[", "-n", "x", "]"], "bracket", "ok"),
+            (["[", "a", "=", "b", "]"], "bracket", "fail"),
+            (["[", "!", "a", "=", "a", "]"], "bracket",
+             "fail"),
+            (["[", "!", "!", "a", "=", "a", "]"], "bracket",
+             "ok"),
+            (["[", "x", "=", "-a", "]"], "bracket", "fail"),
+            (["[", "", "=", "--static-only", "-a", "1", "=",
+              "1", "]"], "bracket", "fail"),
+            (["[", "--static-only", "=", "--static-only",
+              "-a", "1", "=", "1", "]"], "bracket", "ok"),
+            (["[", "a", "=", "a", "-o", "b", "=", "b", "-a",
+              "c", "=", "d", "]"], "bracket", "ok"),
+            (["[", "!", "a", "=", "b", "-a", "c", "=", "d",
+              "]"], "bracket", "fail"),
+            (["[", "a", "=", "a", "-a", "!", "b", "=", "b",
+              "]"], "bracket", "fail"),
+            (["[", "-n", "x", "-a", "-z", "", "]"], "bracket",
+             "ok"),
+            (["[", "x", "-a", "", "]"], "bracket", "fail"),
+            (["test", "", "=", "--static-only", "-a", "1",
+              "=", "1"], "test", "fail"),
+            (["[", "(", "a", "=", "a", ")", "-a", "1", "=",
+              "1", "]"], "bracket", None),
+            (["[", "1", "=", "2", "-a", "x", "-gt", "1",
+              "]"], "bracket", None),
+            (["[", "-a", "1", "=", "1", "]"], "bracket",
+             None),
+            (["[", "1", "=", "1", "-a", "]"], "bracket",
+             None),
+            (["[", "$x", "=", "y", "]"], "bracket", None),
+            (["[", "a", "=", "b"], "bracket", None),
+            (["[", "a", "-eq", "b", "]"], "bracket", None),
+        ]
+        for argv, kind, verdict in literal_cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(
+                    self.shell_literal_test_status(argv, kind),
+                    verdict)
         # Unit pins for effective-shell resolution (minimal
         # workflow texts): step `shell:` wins over the job
         # default, the job default over the workflow default,
@@ -18588,9 +19546,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # while words after `{0}` are `$0`/arguments --
         # probed), `--init-file`/`--rcfile` consume their
         # value (an `=`-attached value errors -- probed),
-        # a lone `-`/`+` is inert (probed), and unknown
-        # binaries latch `-n` while missing `-D`, the
-        # `-s`/`-c`/`-t` family, and positional operands.
+        # a startup-file (or any `--long`) option AFTER
+        # short-option parsing began errors on bash
+        # (probed -- nothing runs -- while longs before
+        # shorts, shorts only, and longs only all run),
+        # a lone `-` ends option parsing on bash like
+        # `--` (probed -- a lone `+` begins short parsing
+        # instead), and unknown binaries latch `-n` while
+        # missing `-D`, the `-s`/`-c`/`-t` family, and
+        # positional operands.
         o_cases = [
             ("bash -o noexec {0}", True),
             ("bash --noprofile --norc -e -o pipefail {0}",
@@ -18681,6 +19645,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ("bash --rcfile {0}", True),
             ("bash --init-file {0} {0}", False),
             ("dash --init-file {0}", True),
+            ("bash -e --init-file /dev/null {0}", True),
+            ("bash -e --rcfile /dev/null {0}", True),
+            ("bash -o errexit --init-file /dev/null {0}",
+             True),
+            ("bash +e --init-file /dev/null {0}", True),
+            ("bash -t --init-file /dev/null {0}", True),
+            ("bash + --init-file /dev/null {0}", True),
+            ("bash -e --noprofile {0}", True),
+            ("bash --init-file /dev/null -e {0}", False),
+            ("bash --init-file /dev/null -o errexit {0}",
+             False),
+            ("bash -e {0}", False),
+            ("bash - --init-file /dev/null {0}", True),
+            ("bash -- --init-file /dev/null {0}", True),
             ("bash - {0}", False),
             ("bash + {0}", False),
             ("bash -n /dev/null {0}", True),
@@ -19374,6 +20352,74 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.local_region_invocations_reachable(
                 parity, call_after_cd, self.ARGV1_UNSET))
+        # Mutation (entry-path scope -- the reported
+        # spanning shape): `cd /tmp` plus an opening `(`
+        # immediately BEFORE the start marker, the
+        # subshell closed with `) || :` AFTER the region
+        # -- the parity list still carries the suite
+        # (asserted), the region stays REACHED from the
+        # entry in both modes (asserted -- the drop is
+        # directory scope, not reachability), but BOTH
+        # modes' reachable lists EXCLUDE it (the region
+        # walk starts from the entry-path cwd+scope at
+        # the marker -- the invocation inside the
+        # still-open subshell inherits /tmp, so the
+        # relative spelling resolves there -- a walk
+        # resetting to the checkout root credits it
+        # instead); a plain entry `cd /tmp` (no
+        # subshell) drops it the same way, while a
+        # SEALED entry subshell-internal `cd` keeps both
+        # modes crediting (the exit-depth frame -- not
+        # the last command's -- seeds the walk).
+        entry_span = run_gates_text.replace(
+            static_marker, "cd /tmp\n(\n" + static_marker)
+        entry_span = entry_span.replace(
+            end_marker, end_marker + ") || :\n")
+        self.assertIn(
+            want, parity.parse_local_region(entry_span))
+        self.assertTrue(
+            self.local_region_reached_from_entry(
+                entry_span, self.RUN_GATES_STATIC_ARGV1))
+        self.assertTrue(
+            self.local_region_reached_from_entry(
+                entry_span, self.ARGV1_UNSET))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, entry_span,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, entry_span, self.ARGV1_UNSET))
+        entry_plain_cd = run_gates_text.replace(
+            static_marker, "cd /tmp\n" + static_marker)
+        self.assertIn(
+            want, parity.parse_local_region(entry_plain_cd))
+        self.assertTrue(
+            self.local_region_reached_from_entry(
+                entry_plain_cd, self.ARGV1_UNSET))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, entry_plain_cd,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, entry_plain_cd, self.ARGV1_UNSET))
+        entry_sealed_cd = run_gates_text.replace(
+            static_marker,
+            "(cd /tmp; echo probe)\n" + static_marker)
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, entry_sealed_cd,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, entry_sealed_cd, self.ARGV1_UNSET))
         # Unit pins for the owned-cell cwd walk (minimal
         # shell texts -- exact `[(command, cwd), ...]`): a
         # subshell inherits the CURRENT cwd at entry (a
@@ -25369,7 +26415,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # $0), `bash --init-file {0}` / `bash --rcfile {0}`
         # consume the script as the startup-file OPERAND (a
         # non-interactive shell never sources it -- probed
-        # silent -- and reads stdin instead), and `bash -t
+        # silent -- and reads stdin instead); `bash -e
+        # --init-file /dev/null {0}` errors on the option
+        # order (a startup-file long after shorts began --
+        # probed -- nothing runs); and `bash -t
         # {0}` reads one command then exits -- the `-t`
         # legs carry a setup line, a comment line, or a
         # blank line ahead of the bench line (a
@@ -25382,6 +26431,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("bash -c true {0}", None),
                 ("bash --init-file {0}", None),
                 ("bash --rcfile {0}", None),
+                ("bash -e --init-file /dev/null {0}", None),
                 ("bash -t {0}", "echo setup"),
                 ("bash -t {0}", "# setup note"),
                 ("bash -t {0}", "")):
@@ -27032,6 +28082,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              {"push": True, "pr": True, "main": True}),
             ("${{ !((!'a' == 'b') && true) == '0' }}",
              {"push": False, "pr": False, "main": False}),
+            ("${{ !((!true || 'x') == 'x' && true) == '0' }}",
+             {"push": True, "pr": True, "main": True}),
+            ("${{ !((!true || 'x') == 'x' && true) == '1' }}",
+             {"push": False, "pr": False, "main": False}),
         ]
         for text, want in may_cases:
             for route, verdict in want.items():
@@ -27122,6 +28176,67 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.condition_status_expr_states(
                 "!cancelled() != 'x'"),
             self.RUN_STATES_ALL)
+        # Direct pins for `||`/`&&` value preservation in
+        # comparisons: a side whose outer operator is
+        # `||`/`&&` yields the SELECTED VALUE (a leading
+        # `!` binds its own operand only -- `!true || 'x'`
+        # IS `'x'`, never boolean true), so the value
+        # compares (the reported shape folds to `true`;
+        # the companion `'1'` shape to `false`); both
+        # operand orders decide, `&&` selections
+        # (`'x' && !true` is false) compare numerically,
+        # and `!=` flips; unknown selections stay
+        # indeterminate (never a collapsed constant),
+        # while a genuine whole-group negation
+        # (`!(!true || 'x')`) stays boolean.
+        self.assertEqual(
+            self.condition_argument_value("!true || 'x'"),
+            ("str", "x"))
+        self.assertEqual(
+            self.condition_argument_value("'x' && !true"),
+            ("bool", False))
+        self.assertEqual(
+            self.condition_rewrite_bang_operand_comparisons(
+                "!((!true || 'x') == 'x' && true) == '0'"),
+            "true")
+        self.assertEqual(
+            self.condition_rewrite_bang_operand_comparisons(
+                "!((!true || 'x') == 'x' && true) == '1'"),
+            "false")
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "(!true || 'x') == 'x'"),
+            True)
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "'x' == (!true || 'x')"),
+            True)
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "(!true || 'x') == 'y'"),
+            False)
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "('x' && !true) == '0'"),
+            True)
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "(!true || 'x') != 'x'"),
+            False)
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "(!true || 'x') == (!false && 'x')"),
+            True)
+        self.assertIsNone(
+            self.condition_operand_truthiness(
+                "(unknown() || 'x') == 'x'"))
+        self.assertIsNone(
+            self.condition_operand_truthiness(
+                "(!true || unknown()) == 'x'"))
+        self.assertEqual(
+            self.condition_operand_truthiness(
+                "!(!true || 'x') == '0'"),
+            True)
 
     def test_kat_fuzz_rows_ci_owned(self):
         # KAT/fuzz rows: local `none`, CI owned.
