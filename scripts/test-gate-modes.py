@@ -5536,9 +5536,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         collecting each step's `run:` value in its single-line, quoted,
         and literal (`|`) / folded (`>`) block forms (chomping and indent
         indicators admitted; block content dedented) PLUS the step's
-        `if:` condition (None when absent; the raw single-line value
-        otherwise -- comment-stripped and unquoted, exactly like
-        single-line `run:` values). YAML `#` comments terminate
+        `if:` condition (None when absent; the COMPLETE scalar
+        value otherwise -- folded continuations, quoted
+        complete-or-split, block scalars decoded, undecodable
+        shapes BROKEN_IF). YAML `#` comments terminate
         single-line plain scalars; block-scalar lines are literal content
         (shell comment handling happens at match time). Only keys at
         the step's own indent count (`if:` inside deeper block content
@@ -5773,27 +5774,38 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     def haskell_step_condition(dash_indent, first, body):
         """One step item's `if:` value (None when absent): the dash
         line's own `if:` or the step-indent `if:` line, whichever the
-        item carries (deeper lines are block content, never keys).
-        Two `if:` keys yield DUPLICATE_IF (broken YAML); a quoted
-        value strict-decodes (see `yaml_decode_if_value` --
-        undecodable reads BROKEN_IF, fail closed)."""
+        item carries (a sibling-or-above line ends the value;
+        deeper lines past a complete value are undecodable).
+        Two `if:` keys yield DUPLICATE_IF (broken YAML);
+        otherwise the COMPLETE scalar decodes (a single-line
+        value exactly as before; a value with deeper content
+        trailing it folds through `yaml_decode_if_complete` --
+        plain continuations join, quoted values read
+        complete-or-split, block scalars decode -- and an
+        undecodable shape reads BROKEN_IF, fail closed, never
+        truncated)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "if")
         if keyed is not None:
-            found.append(keyed)
+            found.append((keyed, body))
         key_indent = TestMatrixRow0.step_key_indent(
             dash_indent, first, body)
-        for body_line in body:
+        for pos, body_line in enumerate(body):
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 body_line, key_indent, "if")
             if keyed is not None:
-                found.append(keyed)
+                found.append((keyed, body[pos + 1:]))
         if len(found) > 1:
             return TestMatrixRow0.DUPLICATE_IF
         if not found:
             return None
-        return TestMatrixRow0.yaml_decode_if_value(
-            TestMatrixRow0.strip_yaml_comment(found[0]))
+        raw, follow = found[0]
+        if not TestMatrixRow0.yaml_block_value_has_trailing_content(
+                follow, key_indent):
+            return TestMatrixRow0.yaml_decode_if_value(
+                TestMatrixRow0.strip_yaml_comment(raw))
+        return TestMatrixRow0.yaml_decode_if_complete(
+            raw, follow, key_indent)
 
     @staticmethod
     def haskell_step_shell(dash_indent, first, body):
@@ -7352,24 +7364,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         never matters -- a job-level `if:` after `steps:` reads
         the same as one before it; step-level `if:` lines sit
         deeper and never match the 4-space key). Two `if:` keys
-        yield DUPLICATE_IF (broken YAML); a quoted value
-        strict-decodes (see `yaml_decode_if_value` --
-        undecodable reads BROKEN_IF, fail closed)."""
+        yield DUPLICATE_IF (broken YAML); otherwise the COMPLETE
+        scalar decodes (a single-line value exactly as before;
+        a value with deeper content trailing it folds through
+        `yaml_decode_if_complete` -- plain continuations join,
+        quoted values read complete-or-split, block scalars
+        decode -- and an undecodable shape reads BROKEN_IF,
+        fail closed, never truncated)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
+        lines = section.splitlines()
         found = []
-        for line in section.splitlines():
+        for pos, line in enumerate(lines):
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 line, 4, "if")
             if keyed is not None:
-                found.append(keyed)
+                found.append((pos, keyed))
         if len(found) > 1:
             return TestMatrixRow0.DUPLICATE_IF
         if not found:
             return None
-        return TestMatrixRow0.yaml_decode_if_value(
-            TestMatrixRow0.strip_yaml_comment(found[0]))
+        pos, keyed = found[0]
+        follow = lines[pos + 1:]
+        if not TestMatrixRow0.yaml_block_value_has_trailing_content(
+                follow, 4):
+            return TestMatrixRow0.yaml_decode_if_value(
+                TestMatrixRow0.strip_yaml_comment(keyed))
+        return TestMatrixRow0.yaml_decode_if_complete(
+            keyed, follow, 4)
 
     @staticmethod
     def haskell_job_condition(workflow_text):
@@ -11609,6 +11632,135 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 return _T.BROKEN_IF
             return value
         return stripped
+
+    @staticmethod
+    def yaml_decode_if_complete(raw, follow, key_indent):
+        """The COMPLETE `if:` value for same-line raw value text
+        `raw` with `follow` (lines after the key line) carrying
+        deeper content past it -- the same complete-scalar
+        discipline step names use (see `haskell_step_name`),
+        through the SAME shared machinery (never a second
+        folder): quoted values decode complete-or-split, block
+        headers decode through the shared block machinery, and
+        plain values fold WITH their deeper continuations per
+        `yaml_plain_join_lines`. Anything undecodable reads
+        BROKEN_IF (fail closed -- a truncated read would decide
+        on a prefix GitHub never evaluates). A value already
+        complete on its own line (a closed quote, a flow value)
+        with deeper content trailing it is broken (a complete
+        scalar absorbs nothing past its line -- probed); an
+        empty same-line value locates its first value line past
+        the key line (or reads `""` when none follows -- the
+        historical empty-`if:` read)."""
+        _T = TestMatrixRow0
+        text = raw.lstrip(" ")
+        if text == "" or text.startswith("#"):
+            status, first, rest, indent = \
+                _T.yaml_locate_block_value_line(
+                    follow, key_indent, False)
+            if status == "broken":
+                return _T.BROKEN_IF
+            if status == "none":
+                return ""
+            return _T.yaml_decode_located_if(
+                first, rest, key_indent, indent)
+        if text.startswith("'") or text.startswith('"'):
+            end = _T.yaml_quoted_span_end(text, 0)
+            if end is None:
+                ok, value = _T.yaml_join_split_quote(
+                    text, follow)
+                return value if ok else _T.BROKEN_IF
+            return _T.BROKEN_IF  # closed on its line, yet deeper
+            # content trails the complete scalar: broken (the
+            # single-line path serves closed quotes with no
+            # trailing content -- this path only runs past it).
+        header = _T.yaml_block_scalar_header(text)
+        if header is not None:
+            decoded = _T.yaml_decode_block_scalar(
+                header[0], header[1], header[2], follow,
+                key_indent)
+            return decoded if decoded is not None else _T.BROKEN_IF
+        if text.startswith("|") or text.startswith(">"):
+            return _T.BROKEN_IF
+        if text.startswith("*") or text.startswith("!"):
+            return _T.BROKEN_IF
+        if text.startswith("{") or text.startswith("["):
+            return _T.BROKEN_IF
+        if text == "-" or text.startswith("- ") \
+                or text == "?" or text.startswith("? "):
+            return _T.BROKEN_IF
+        if re.search(r":([ \t]|$)", text):
+            return _T.BROKEN_IF
+        if "\t" in text:
+            return _T.BROKEN_IF
+        cut, had = _T.yaml_plain_comment_cut(text)
+        ok, value = _T.yaml_plain_join_lines(
+            cut.strip(), had, follow, key_indent)
+        return value if ok else _T.BROKEN_IF
+
+    @staticmethod
+    def yaml_decode_located_if(first, rest, key_indent,
+                               line_indent):
+        """An `if:` value starting on its first value line past
+        an empty key line: `first` is the located line
+        (anchor-stripped, lstripped, non-empty, non-comment --
+        see `yaml_locate_block_value_line`), `rest` the lines
+        after it, `key_indent` the key column, and `line_indent`
+        the first line's own indent (a block header there
+        decodes against it -- content must clear the header
+        line, probed). Quoted values decode complete-or-split;
+        block headers decode through the shared block
+        machinery; nested and flow collections and explicit
+        `?` keys read BROKEN_IF (a list/map `if:` is never a
+        runnable condition -- fail closed); aliases and tags
+        read literally (an alias can resolve to a runnable
+        string, so the undecodable sentinels would wrongly
+        unprove liveness there -- while a literal never
+        enables, since the evaluator only proves recognized
+        shapes); anything else is plain (continuations folded
+        per `yaml_plain_join_lines`)."""
+        _T = TestMatrixRow0
+        if first.startswith("'") or first.startswith('"'):
+            end = _T.yaml_quoted_span_end(first, 0)
+            if end is None:
+                ok, value = _T.yaml_join_split_quote(
+                    first, rest)
+                return value if ok else _T.BROKEN_IF
+            trailing = first[end:]
+            if "\t" in trailing:
+                return _T.BROKEN_IF
+            if _T.strip_yaml_comment(trailing).strip() != "":
+                return _T.BROKEN_IF
+            if _T.yaml_block_value_has_trailing_content(
+                    rest, key_indent):
+                return _T.BROKEN_IF
+            ok, value = _T.yaml_decode_quoted_scalar(
+                first[:end])
+            return value if ok else _T.BROKEN_IF
+        header = _T.yaml_block_scalar_header(first)
+        if header is not None:
+            decoded = _T.yaml_decode_block_scalar(
+                header[0], header[1], header[2], rest,
+                line_indent)
+            return decoded if decoded is not None else _T.BROKEN_IF
+        if first.startswith("|") or first.startswith(">"):
+            return _T.BROKEN_IF
+        if first.startswith("*") or first.startswith("!"):
+            if _T.yaml_block_value_has_trailing_content(
+                    rest, key_indent):
+                return _T.BROKEN_IF
+            return _T.strip_yaml_comment(first).strip()
+        if first.startswith("{") or first.startswith("[") \
+                or first == "?" or first.startswith("? ") \
+                or first == "-" or first.startswith("- ") \
+                or re.search(r":([ \t]|$)", first):
+            return _T.BROKEN_IF
+        if "\t" in first:
+            return _T.BROKEN_IF
+        cut, had = _T.yaml_plain_comment_cut(first)
+        ok, value = _T.yaml_plain_join_lines(
+            cut.strip(), had, rest, key_indent)
+        return value if ok else _T.BROKEN_IF
 
     @staticmethod
     def yaml_quoted_span_end(text, start):
@@ -29102,6 +29254,169 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.assertFalse(
                 self.condition_has_inner_double_quote(
                     "github.ref != ''"))
+            # The r43j multi-line `if:` family: the extractors
+            # decode the COMPLETE scalar (plain continuations
+            # folded per the YAML rules, quoted values
+            # complete-or-split, block scalars decoded), so the
+            # folded text flows through the same gate/evaluator
+            # as single-line values -- while any undecodable
+            # continuation shape reads BROKEN_IF (fail closed,
+            # never truncated). Every expected fold below is the
+            # PyYAML-decoded scalar for its shape (verified
+            # against PyYAML 6.0.3 -- the committed agreement
+            # pin).
+            fold_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n")
+            fold_job_wf = fold_head + "%s    steps:\n" \
+                "      - run: echo hi\n"
+            fold_step_wf = fold_head + "    steps:\n" \
+                "      - run: echo hi\n%s" \
+                "      - run: echo tail\n"
+            fold_never_job = [
+                # The reported shape (folds to the
+                # adjacent-literal parse error -- truncated
+                # pre-fix, carrying pr+main there).
+                "    if: github.ref != 'a'\n      'b'\n",
+                # The `&& false` continuation (folds to a
+                # failing conjunct -- truncated pre-fix,
+                # carrying there).
+                "    if: github.ref != 'refs/heads/main'\n"
+                "      && false\n",
+                # A wrapped fold staying unbalanced
+                # (unbalanced before and after -- kept safe).
+                "    if: (github.ref != 'x'\n      && true\n",
+                # Split quotes (decoded now, unrecognized text
+                # -- kept safe).
+                "    if: 'foo\n      bar'\n",
+                "    if: \"foo\n      bar\"\n",
+                # Undecodable continuation shapes (BROKEN_IF --
+                # kept safe).
+                "    if: 'foo\n      bar\n",
+                "    if: 'foo\n      bar' baz\n",
+                "    if: 'foo'\n      bar\n",
+                "    if: foo\n      bar: baz\n",
+                "    if: foo\n      # note\n      bar\n",
+                "    if: foo # c\n      bar\n",
+                "    if: foo\n\tbar\n",
+                "    if: | foo\n      bar\n",
+                "    if:\n      - a\n",
+                "    if:\n      foo: bar\n",
+                "    if: |\n      false\n",
+            ]
+            for ifrag in fold_never_job:
+                self.assertFalse(
+                    self.job_runs_on_route(
+                        fold_job_wf % ifrag, "probe", route),
+                    (ifrag, route))
+            fold_never_step = [
+                "        if: github.ref != 'a'\n          'b'\n",
+                "        if: github.ref != 'refs/heads/main'\n"
+                "          && false\n",
+                "        if: 'foo\n          bar'\n",
+                "        if: |\n          false\n",
+                "        if: 'foo'\n          bar\n",
+            ]
+            for ifrag in fold_never_step:
+                triples = self.job_steps(
+                    fold_step_wf % ifrag, "probe")
+                self.assertEqual(len(triples), 2)
+                self.assertFalse(
+                    self.step_condition_enabled(
+                        triples[0][1], route),
+                    (ifrag, route))
+            # Correct carries (well-formed folds of carrying
+            # conditions -- the fix decodes, never over-closes).
+            fold_carry_job = [
+                "    if: github.ref !=\n"
+                "      'refs/heads/main'\n",
+                "    if: |\n"
+                "      github.ref != 'refs/heads/main'\n",
+                "    if: >\n"
+                "      github.ref !=\n"
+                "      'refs/heads/main'\n",
+                "    if:\n"
+                "      github.ref != 'refs/heads/main'\n",
+            ]
+            for ifrag in fold_carry_job:
+                self.assertEqual(
+                    self.job_runs_on_route(
+                        fold_job_wf % ifrag, "probe", route),
+                    route == "pr",
+                    (ifrag, route))
+            carry_triples = self.job_steps(
+                fold_step_wf % "        if: github.ref !=\n"
+                "          'refs/heads/main'\n",
+                "probe")
+            self.assertEqual(
+                self.step_condition_enabled(
+                    carry_triples[0][1], route),
+                route == "pr",
+                route)
+            # The extractor outputs ARE the PyYAML-decoded
+            # scalars on the new shapes (fold agreement).
+            fold_outputs = [
+                ("    if: github.ref != 'a'\n      'b'\n",
+                 "github.ref != 'a' 'b'"),
+                ("    if: github.ref != 'refs/heads/main'\n"
+                 "      && false\n",
+                 "github.ref != 'refs/heads/main' && false"),
+                ("    if: github.ref !=\n"
+                 "      'refs/heads/main'\n",
+                 "github.ref != 'refs/heads/main'"),
+                ("    if: (github.ref != 'x'\n      && true\n",
+                 "(github.ref != 'x' && true"),
+                ("    if: 'foo\n      bar'\n",
+                 "foo bar"),
+                ("    if: \"foo\n      bar\"\n",
+                 "foo bar"),
+                ("    if: |\n"
+                 "      github.ref != 'refs/heads/main'\n",
+                 "github.ref != 'refs/heads/main'\n"),
+                ("    if: >\n"
+                 "      github.ref !=\n"
+                 "      'refs/heads/main'\n",
+                 "github.ref != 'refs/heads/main'\n"),
+                ("    if:\n"
+                 "      github.ref != 'refs/heads/main'\n",
+                 "github.ref != 'refs/heads/main'"),
+            ]
+            for ifrag, want in fold_outputs:
+                self.assertEqual(
+                    self.job_condition(
+                        fold_job_wf % ifrag, "probe"),
+                    want, ifrag)
+            fold_broken = [
+                "    if: 'foo\n      bar\n",
+                "    if: 'foo\n      bar' baz\n",
+                "    if: 'foo'\n      bar\n",
+                "    if: foo\n      bar: baz\n",
+                "    if: foo\n      # note\n      bar\n",
+                "    if: foo # c\n      bar\n",
+                "    if: foo\n\tbar\n",
+                "    if: | foo\n      bar\n",
+                "    if:\n      - a\n",
+                "    if:\n      foo: bar\n",
+                "    if:\n      {a: b}\n",
+            ]
+            for ifrag in fold_broken:
+                self.assertIs(
+                    self.job_condition(
+                        fold_job_wf % ifrag, "probe"),
+                    self.BROKEN_IF, ifrag)
+            fold_step_out = self.job_steps(
+                fold_step_wf % "        if: github.ref != 'a'\n"
+                "          'b'\n",
+                "probe")
+            self.assertEqual(
+                fold_step_out[0][1], "github.ref != 'a' 'b'")
+            fold_step_broken = self.job_steps(
+                fold_step_wf % "        if: 'foo'\n          bar\n",
+                "probe")
+            self.assertIs(
+                fold_step_broken[0][1], self.BROKEN_IF)
         # Unit pins for reachability (raw run texts): statically-dead
         # commands never yield (`false &&`, `true ||`, `if false`,
         # post-`exit`/`exec` in the same scope (including inside a
