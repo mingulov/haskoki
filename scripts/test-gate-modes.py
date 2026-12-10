@@ -5290,6 +5290,91 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # immutable by type or documented read-only at the
     # function.
     @staticmethod
+    def yaml_text_lines(text):
+        """Workflow/source `text` as lines: split on `\\n` ONLY (never
+        `splitlines()` -- which ALSO splits on `\\x0b`, `\\x0c`,
+        `\\r`, `\\x85` and friends, silently vaporizing the very
+        characters the decoders must refuse: a `\\x0b`-led
+        continuation vanished into a clean fragment that then
+        broke the block, truncating the scalar to a carrying
+        prefix while PyYAML rejects the doc). One trailing
+        `\\r` per line strips (a CRLF line break -- valid YAML,
+        decoded exactly like LF; a lone trailing `\\r` normalizes
+        the same way, probed). Otherwise byte-identical to
+        `splitlines()` (no phantom trailing line, empty reads
+        empty), so control-free texts scan exactly as before."""
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        return [line[:-1] if line.endswith("\r") else line
+                for line in lines]
+
+    @staticmethod
+    def yaml_has_rejected_control(text):
+        """True when `text` bears a control character PyYAML rejects
+        outright (`\\x0b`/`\\x0c` -- `ReaderError`, probed -- anywhere,
+        or a `\\r` past the line split (a bare carriage return --
+        the reader normalizes it to a break the decoders never
+        validate, probed `ScannerError` on the pinned shapes)).
+        Tabs are NOT in this set: they need comment-aware
+        handling (valid inside comment text, scan-errors
+        elsewhere -- probed), which the value/line poison
+        helpers layer on top."""
+        return "\x0b" in text or "\x0c" in text or "\r" in text
+
+    @staticmethod
+    def yaml_line_has_block_breaker(line):
+        """True when `line` must never terminate a YAML block scan:
+        rejected control anywhere (see
+        `yaml_has_rejected_control`), or a tab anywhere (a tab
+        anywhere in block context scan-errors -- probed: after
+        the colon, value-internal, in the dash gap, padding a
+        blank -- so routing such a line into the body is exact,
+        never over-broad, and keeps the item list from silently
+        shrinking). Block scans route these lines into the
+        current body (or skip them before the first item) and
+        keep scanning; scalar decoders refuse them (fail
+        closed)."""
+        return "\t" in line \
+            or TestMatrixRow0.yaml_has_rejected_control(line)
+
+    @staticmethod
+    def yaml_value_text_is_poisoned(text):
+        """True when scalar value text `text` (a same-line value,
+        possibly carrying a trailing `#` comment) evidences a
+        doc PyYAML rejects: rejected control anywhere (see
+        `yaml_has_rejected_control` -- even inside the trailing
+        comment, where the reader still trips over it), or a tab
+        outside the trailing comment (a tab inside comment TEXT
+        is valid -- comments skip scanning, probed -- but a tab
+        anywhere else in block context scan-errors, probed --
+        including the separator tab before the `#` itself, which
+        the cut keeps)."""
+        _T = TestMatrixRow0
+        if _T.yaml_has_rejected_control(text):
+            return True
+        cut, _ = _T.yaml_plain_comment_cut(text)
+        return "\t" in cut
+
+    @staticmethod
+    def yaml_scan_line_is_poisoned(line):
+        """True when a scalar-scan line evidences a doc PyYAML
+        rejects: a blank bearing a breaker (a tab-only blank
+        scan-errors, probed -- tabs never pad a blank line), a
+        spaces-indented `#` comment bearing rejected control (a
+        tab inside comment TEXT is valid -- skipped scanning,
+        probed -- so comments test control only), or any other
+        line bearing a breaker anywhere (tab-led, tab-bearing,
+        or control-bearing content -- all probed scanner/reader
+        errors, never a clean block end)."""
+        _T = TestMatrixRow0
+        if line.strip() == "":
+            return _T.yaml_line_has_block_breaker(line)
+        if re.match(r" *#", line):
+            return _T.yaml_has_rejected_control(line)
+        return _T.yaml_line_has_block_breaker(line)
+
+    @staticmethod
     def yaml_split_key_value(content):
         """`(key, value)`: the decoded mapping key + raw value text
         of a one-line `key: value` mapping entry, or None when
@@ -5304,9 +5389,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         callers' broken sentinels). A quoted key must close
         before the colon (spaces may pad it); a plain key runs
         to the first `:` (the historical matchers accept
-        `key:value` too, so no space is required)."""
+        `key:value` too, so no space is required). Padding
+        strips spaces ONLY (never a blanket `strip()`, which
+        would silently vaporize a trailing tab or control
+        character the value decoders must refuse -- probed
+        scanner/reader errors)."""
         _T = TestMatrixRow0
-        text = content.strip()
+        text = content.strip(" ")
         if text.startswith("'") or text.startswith('"'):
             key, after = _T.yaml_quoted_key(text)
             if key is None:
@@ -5462,14 +5551,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         two-space job key or top-level key (the real ci.yml shape:
         `jobs:` at column 0, job names at column 2, bodies deeper).
         Blank and comment lines never terminate the section (the real
-        job carries a two-space comment block before the next job)."""
+        job carries a two-space comment block before the next job).
+        Lines bearing block-breaking control (see
+        `yaml_line_has_block_breaker`) never terminate it either:
+        they join the body, where the scalar decoders refuse them
+        (a silent break there truncated scalars to carrying
+        prefixes and dropped trailing steps while PyYAML rejects
+        the doc)."""
         _T = TestMatrixRow0
-        lines = workflow_text.splitlines()
+        lines = _T.yaml_text_lines(workflow_text)
         start = None
         for i, line in enumerate(lines):
             value = _T.yaml_indented_keyed_value(line, 2, job)
-            if value is not None and _T.strip_yaml_comment(
-                    value).strip() == "":
+            if value is None:
+                continue
+            if _T.yaml_value_text_is_poisoned(line):
+                return ""  # a poisoned job-key line never
+                # opens the section (probed scanner/reader
+                # errors -- fail closed, no section at all)
+            if _T.strip_yaml_comment(value).strip() == "":
                 start = i
                 break
         if start is None:
@@ -5477,6 +5577,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         body = []
         for line in lines[start + 1:]:
             if line.strip() == "" or re.match(r"\s*#", line):
+                body.append(line)
+                continue
+            if _T.yaml_line_has_block_breaker(line):
                 body.append(line)
                 continue
             if re.match(r"  \S|^\S", line):
@@ -5588,18 +5691,28 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         sequence entry, never a fixed offset; a bare `-`
         alone on its line starts an entry too (with an
         empty `first` -- its key column derives from the
-        entry's first mapping key, never dash + 2)."""
+        entry's first mapping key, never dash + 2). Lines
+        bearing block-breaking control (see
+        `yaml_line_has_block_breaker`) never end the block:
+        they join the open body (or are skipped before the
+        first item) so trailing steps still itemize."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return []
-        lines = section.splitlines()
+        lines = TestMatrixRow0.yaml_text_lines(section)
         start = None
         for i, line in enumerate(lines):
             value = TestMatrixRow0.yaml_indented_keyed_value(
                 line, 4, "steps")
-            if value is not None \
-                    and TestMatrixRow0.strip_yaml_comment(
-                        value).strip() == "":
+            if value is None:
+                continue
+            if TestMatrixRow0.yaml_value_text_is_poisoned(line):
+                return []  # a poisoned `steps:`-key line
+                # never opens the block (probed
+                # scanner/reader errors -- fail closed, no
+                # items at all, never a partial list)
+            if TestMatrixRow0.strip_yaml_comment(value).strip() \
+                    == "":
                 start = i
                 break
         if start is None:
@@ -5612,22 +5725,38 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     cur[2].append(line)
                 continue
             indent = len(line) - len(line.lstrip(" "))
-            if indent <= 4:
-                break
             dash = re.match(r"^(\s*)-(\s+.*)$", line)
             bare = re.match(r"^(\s*)-(?:\s+#.*|\s*)$", line)
-            if dash and indent >= 6:
-                if cur is not None:
-                    items.append(cur)
-                cur = [indent, dash.group(2), []]
-            elif bare and indent >= 6:
+            first = dash.group(2) if dash else ""
+            if (dash or bare) and indent >= 6 \
+                    and not TestMatrixRow0.yaml_value_text_is_poisoned(
+                        line):
                 # A bare `-` alone on its line (trailing
                 # whitespace/comment at most -- probed via
-                # PyYAML: a real sequence entry): starts an
-                # item whose keys live in the body.
+                # PyYAML: a real sequence entry -- `first` is ""
+                # then; a dash line carries its remainder in
+                # `first`): starts an item. A poisoned dash line
+                # (rejected control, or a tab outside its
+                # trailing comment -- probed scanner/reader
+                # errors, including the dash gap) never starts
+                # one: it routes into the body below instead, so
+                # no item decodes garbage as run, condition, or id.
                 if cur is not None:
                     items.append(cur)
-                cur = [indent, "", []]
+                cur = [indent, first, []]
+            elif TestMatrixRow0.yaml_line_has_block_breaker(line):
+                # A block-breaking control line never ends the
+                # steps block (a silent break there truncated the
+                # open scalar to a carrying prefix and dropped the
+                # line plus every following step while PyYAML
+                # rejects the doc): it joins the open item's body
+                # -- where the scalar decoders refuse it -- or,
+                # before the first item, is skipped while scanning
+                # continues, so trailing steps still itemize.
+                if cur is not None:
+                    cur[2].append(line)
+            elif indent <= 4:
+                break
             elif cur is not None:
                 cur[2].append(line)
         if cur is not None:
@@ -5685,7 +5814,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         forms (chomping and indent indicators admitted; block
         content dedented). YAML `#` comments terminate single-line
         plain scalars; block-scalar lines are literal content. Only
-        keys at the step's own indent count."""
+        keys at the step's own indent count. A poisoned value, a
+        poisoned follow line before the next sibling-or-above
+        line (single-line form), or a rejected-control,
+        tab-indented, or tab-bearing sibling line (block form --
+        deeper interior tabs stay literal content, probed) reads
+        None (broken YAML -- the step never runs, fail closed)."""
         _T = TestMatrixRow0
         key_indent = _T.step_key_indent(dash_indent, first, body)
         keyed = _T.yaml_keyed_value(first, "run")
@@ -5702,20 +5836,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if found is None:
                 return None
             rest, follow = found
+        if _T.yaml_value_text_is_poisoned(rest):
+            return None
         rest = rest.strip()
         block = re.match(r"^[|>][+-]?\d?\s*(#.*)?$", rest)
         if block is not None:
             content = []
             for follow_line in follow:
+                if _T.yaml_has_rejected_control(follow_line):
+                    return None
                 if follow_line.strip() == "":
+                    if follow_line.startswith("\t"):
+                        return None  # a tab-led blank is
+                        # broken (probed scanner errors) --
+                        # fail closed (spaces-led blanks stay
+                        # content, tabs included -- probed)
                     content.append("")
                     continue
-                if re.match(r"\s*#", follow_line):
+                stripped_ws = follow_line.lstrip(" \t")
+                if "\t" in follow_line[
+                        :len(follow_line) - len(stripped_ws)]:
+                    return None
+                if re.match(r" *#", follow_line):
                     content.append(follow_line)
                     continue
                 findent = (len(follow_line)
                            - len(follow_line.lstrip(" ")))
                 if findent <= key_indent:
+                    if "\t" in follow_line:
+                        return None
                     break
                 content.append(follow_line)
             indents = [len(c) - len(c.lstrip(" ")) for c in content
@@ -5741,6 +5890,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         elif rest == "":
             return None
         else:
+            for follow_line in follow:
+                if _T.yaml_scan_line_is_poisoned(follow_line):
+                    return None
+                if follow_line.strip() == "":
+                    continue
+                stripped_ws = follow_line.lstrip(" \t")
+                if stripped_ws.startswith("#"):
+                    continue
+                if len(follow_line) - len(
+                        follow_line.lstrip(" ")) <= key_indent:
+                    break
             run = _T.unquote_scalar(
                 _T.strip_yaml_comment(rest))
         return run
@@ -5751,24 +5911,44 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         line's own `id:` or the step-indent `id:` line, whichever the
         item carries (deeper lines are block content, never keys).
         Two `id:` keys yield a fresh unmatchable object (broken
-        YAML -- the id never resolves, fail closed)."""
+        YAML -- the id never resolves, fail closed), as does a
+        poisoned value or a poisoned follow line before the next
+        sibling-or-above line (see `yaml_value_text_is_poisoned`
+        / `yaml_scan_line_is_poisoned` -- a resolvable id would
+        let a later prerequisite carry in a doc PyYAML rejects;
+        later keys' own block regions never poison it)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "id")
         if keyed is not None:
-            found.append(keyed)
+            found.append((keyed, body))
         key_indent = TestMatrixRow0.step_key_indent(
             dash_indent, first, body)
-        for body_line in body:
+        for pos, body_line in enumerate(body):
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 body_line, key_indent, "id")
             if keyed is not None:
-                found.append(keyed)
+                found.append((keyed, body[pos + 1:]))
         if len(found) > 1:
             return object()
         if not found:
             return None
+        raw, follow = found[0]
+        if TestMatrixRow0.yaml_value_text_is_poisoned(raw):
+            return object()
+        for follow_line in follow:
+            if TestMatrixRow0.yaml_scan_line_is_poisoned(
+                    follow_line):
+                return object()
+            if follow_line.strip() == "":
+                continue
+            stripped_ws = follow_line.lstrip(" \t")
+            if stripped_ws.startswith("#"):
+                continue
+            if len(follow_line) - len(follow_line.lstrip(" ")) \
+                    <= key_indent:
+                break
         return TestMatrixRow0.unquote_scalar(
-            TestMatrixRow0.strip_yaml_comment(found[0]))
+            TestMatrixRow0.strip_yaml_comment(raw))
 
     @staticmethod
     def haskell_step_condition(dash_indent, first, body):
@@ -5783,7 +5963,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         plain continuations join, quoted values read
         complete-or-split, block scalars decode -- and an
         undecodable shape reads BROKEN_IF, fail closed, never
-        truncated)."""
+        truncated). A poisoned same-line value (see
+        `yaml_value_text_is_poisoned`) reads BROKEN_IF on every
+        path -- even the single-line one, where a trailing
+        control character would otherwise strip away (or a tab
+        parse through) and leave a carrying prefix of a doc
+        PyYAML rejects."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "if")
         if keyed is not None:
@@ -5800,6 +5985,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not found:
             return None
         raw, follow = found[0]
+        if TestMatrixRow0.yaml_value_text_is_poisoned(raw):
+            return TestMatrixRow0.BROKEN_IF
         if not TestMatrixRow0.yaml_block_value_has_trailing_content(
                 follow, key_indent):
             return TestMatrixRow0.yaml_decode_if_value(
@@ -5953,8 +6140,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         tabs, `: ` inside a plain scalar, `- `/`? ` and
         `>`/`|`-led non-header same-line values, aliases, tags,
         interior comments, non-last comments, bad anchors,
-        structurally undecodable block scalars -- each grounded
-        in PyYAML): the name never matches AND the route gate
+        rejected control, structurally undecodable block scalars
+        -- each grounded in PyYAML): the name never matches AND
+        the route gate
         withholds every route while any step carries one (fail
         closed -- an undecodable name never silently counts as
         non-canonical). A missing key reads None and a null
@@ -6054,7 +6242,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     text, follow)
                 return value if ok else object()
             trailing = text[end:]
-            if "\t" in trailing:
+            if _T.yaml_value_text_is_poisoned(trailing):
                 return object()
             if _T.strip_yaml_comment(trailing).strip() != "":
                 return object()
@@ -6074,7 +6262,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if text.startswith("*") or text.startswith("!"):
             return object()
         if text.startswith("{") or text.startswith("["):
-            if "\t" in text:
+            if _T.yaml_value_text_is_poisoned(text):
                 return object()
             if _T.yaml_block_value_has_trailing_content(
                     follow, key_indent):
@@ -6086,7 +6274,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return object()
         if re.search(r":([ \t]|$)", text):
             return object()
-        if "\t" in text:
+        if _T.yaml_value_text_is_poisoned(text):
             return object()
         cut, had = _T.yaml_plain_comment_cut(text)
         ok, value = _T.yaml_plain_join_lines(
@@ -6230,7 +6418,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         section = _T.job_section(workflow_text, job)
         if not section:
             return None
-        lines = section.splitlines()
+        lines = _T.yaml_text_lines(section)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 4, "defaults") is not None]
@@ -6302,7 +6490,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         section = _T.job_section(workflow_text, job)
         if not section:
             return None
-        lines = section.splitlines()
+        lines = _T.yaml_text_lines(section)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 4, "defaults") is not None]
@@ -6371,7 +6559,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         yields BROKEN_SHELL (broken -- steps under it never
         execute, fail closed)."""
         _T = TestMatrixRow0
-        lines = workflow_text.splitlines()
+        lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 0, "defaults") is not None]
@@ -6440,7 +6628,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         value yields BROKEN_WORKDIR (broken -- the
         directory is unresolvable, fail closed)."""
         _T = TestMatrixRow0
-        lines = workflow_text.splitlines()
+        lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 0, "defaults") is not None]
@@ -7370,11 +7558,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `yaml_decode_if_complete` -- plain continuations join,
         quoted values read complete-or-split, block scalars
         decode -- and an undecodable shape reads BROKEN_IF,
-        fail closed, never truncated)."""
+        fail closed, never truncated). A poisoned same-line
+        value reads BROKEN_IF on every path (see
+        `haskell_step_condition`)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
-        lines = section.splitlines()
+        lines = TestMatrixRow0.yaml_text_lines(section)
         found = []
         for pos, line in enumerate(lines):
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
@@ -7387,6 +7577,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return None
         pos, keyed = found[0]
         follow = lines[pos + 1:]
+        if TestMatrixRow0.yaml_value_text_is_poisoned(keyed):
+            return TestMatrixRow0.BROKEN_IF
         if not TestMatrixRow0.yaml_block_value_has_trailing_content(
                 follow, 4):
             return TestMatrixRow0.yaml_decode_if_value(
@@ -7413,7 +7605,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not section:
             return None
         found = []
-        for line in section.splitlines():
+        for line in TestMatrixRow0.yaml_text_lines(section):
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 line, 4, "continue-on-error")
             if keyed is not None:
@@ -7621,7 +7813,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         section = _T.job_section(workflow_text, job)
         if not section:
             return []
-        lines = section.splitlines()
+        lines = _T.yaml_text_lines(section)
         found = None
         block_start = None
         for pos, line in enumerate(lines):
@@ -7831,7 +8023,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         values) reads as `(set(), {})` -- an invalid workflow
         never runs, so no route is admitted (fail closed)."""
         _T = TestMatrixRow0
-        lines = workflow_text.splitlines()
+        lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 0, "on") is not None]
@@ -11691,7 +11883,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return _T.BROKEN_IF
         if re.search(r":([ \t]|$)", text):
             return _T.BROKEN_IF
-        if "\t" in text:
+        if _T.yaml_value_text_is_poisoned(text):
             return _T.BROKEN_IF
         cut, had = _T.yaml_plain_comment_cut(text)
         ok, value = _T.yaml_plain_join_lines(
@@ -11727,7 +11919,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     first, rest)
                 return value if ok else _T.BROKEN_IF
             trailing = first[end:]
-            if "\t" in trailing:
+            if _T.yaml_value_text_is_poisoned(trailing):
                 return _T.BROKEN_IF
             if _T.strip_yaml_comment(trailing).strip() != "":
                 return _T.BROKEN_IF
@@ -11755,7 +11947,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 or first == "-" or first.startswith("- ") \
                 or re.search(r":([ \t]|$)", first):
             return _T.BROKEN_IF
-        if "\t" in first:
+        if _T.yaml_value_text_is_poisoned(first):
             return _T.BROKEN_IF
         cut, had = _T.yaml_plain_comment_cut(first)
         ok, value = _T.yaml_plain_join_lines(
@@ -11902,25 +12094,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         reads `broken`: each node carries at most one, probed).
         `text` is the anchor-stripped first line (lstripped,
         non-empty, non-comment), `rest` the lines after it, and
-        `indent` its space indent. Tabs fail the scan: a
-        tab-indented line (content OR comment) and even a
-        tab-only blank line read `broken` (all probed scanner
-        errors -- tabs never indent YAML and never pad a blank
-        line). `none` (no next-line value: the name is null) and
-        `broken` (fail closed) carry no text."""
+        `indent` its space indent. A poisoned scan line (see
+        `yaml_scan_line_is_poisoned` -- refused before any
+        blank/comment/content test, so a tab- or control-bearing
+        line never ends the search cleanly -- all probed
+        scanner/reader errors) reads `broken`. `none` (no
+        next-line value: the name is null) and `broken` (fail
+        closed) carry no text."""
         _T = TestMatrixRow0
         lines = list(follow)
         pos = 0
         while pos < len(lines):
             line = lines[pos]
+            if _T.yaml_scan_line_is_poisoned(line):
+                return ("broken", None, None, None)
             if line.strip() == "":
-                if "\t" in line:
-                    return ("broken", None, None, None)
                 pos += 1
                 continue
             stripped_ws = line.lstrip(" \t")
-            if "\t" in line[:len(line) - len(stripped_ws)]:
-                return ("broken", None, None, None)
             if stripped_ws.startswith("#"):
                 pos += 1
                 continue
@@ -11953,17 +12144,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         ends the scalar cleanly (False), and any deeper content
         line is content the complete scalar cannot absorb (True:
         probed ParserErrors for quoted, flow, and comment-then-
-        content shapes alike); a tab-bearing blank, comment, or
-        content line reads True too (all probed scanner errors --
-        the caller fails closed)."""
+        content shapes alike); a poisoned scan line (see
+        `yaml_scan_line_is_poisoned` -- refused before any
+        blank/comment/content test, so a tab- or control-bearing
+        line never ends the scalar cleanly -- all probed
+        scanner/reader errors) reads True too (the caller fails
+        closed)."""
+        _T = TestMatrixRow0
         for line in follow:
+            if _T.yaml_scan_line_is_poisoned(line):
+                return True
             if line.strip() == "":
-                if "\t" in line:
-                    return True
                 continue
             stripped_ws = line.lstrip(" \t")
-            if "\t" in line[:len(line) - len(stripped_ws)]:
-                return True
             if stripped_ws.startswith("#"):
                 continue
             if len(line) - len(line.lstrip(" ")) <= key_indent:
@@ -11982,13 +12175,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         one spelling decodes one way however laid out). A `#`
         inside the open span is literal (never a comment --
         probed). `ok` is False when the quote never closes, when
-        non-comment text trails the closing quote, or when a tab
-        trails it (all broken YAML -- fail closed)."""
+        non-comment text trails the closing quote, when a tab
+        trails it, or when a scanned line bears rejected control
+        (see `yaml_has_rejected_control` -- probed
+        `ReaderError`/`ScannerError`; a tab inside the span stays
+        literal content, as before -- all broken YAML otherwise
+        -- fail closed)."""
         _T = TestMatrixRow0
         quote = first[0]
         acc = [first]
         joined = end = None
         for line in rest:
+            if _T.yaml_has_rejected_control(line):
+                return (False, None)
             acc.append(line)
             joined = "\n".join(acc)
             end = _T.yaml_quoted_span_end(joined, 0)
@@ -11997,7 +12196,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if end is None:
             return (False, None)
         trailing = joined[end:]
-        if "\t" in trailing:
+        if _T.yaml_value_text_is_poisoned(trailing):
             return (False, None)
         if _T.strip_yaml_comment(trailing).strip() != "":
             return (False, None)
@@ -12019,10 +12218,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         canonical prefix as a duplicate), and trailing
         spaces-only blanks and space-indented trailing comments
         strip silently (probed). `ok` is False (fail closed) when
-        any scanned line bears a tab where YAML forbids it (a
-        content line's tab, a tab-indented line -- which reads
-        broken rather than ending the scalar -- and even a
-        tab-only blank line -- all probed scanner errors), when
+        a scanned line is poisoned (see
+        `yaml_scan_line_is_poisoned` -- refused before any
+        blank/comment/indent test, so a tab- or control-bearing
+        line never ends the scalar cleanly -- all probed
+        scanner/reader errors), when
         a continuation carries `: ` (colon plus space/tab/end --
         a mapping entry inside the scalar -- probed
         ScannerError),
@@ -12031,27 +12231,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         trailing comment (a comment may only close the scalar --
         probed ParserError); quote-/dash-/bracket-/alias-/tag-led
         continuations fold literally (probed -- the scalar's style
-        is set by its first line alone), and a sibling-or-above
-        line ends the scalar (whole-document validity past it is
-        out of scope, as before)."""
+        is set by its first line alone), and a clean
+        sibling-or-above line ends the scalar (whole-document
+        validity past it is out of scope, as before)."""
         _T = TestMatrixRow0
         items = [("text", first, first_had)]
         for line in follow:
+            if _T.yaml_scan_line_is_poisoned(line):
+                return (False, None)
             if line.strip() == "":
-                if "\t" in line:
-                    return (False, None)
                 items.append(("blank",))
                 continue
             stripped_ws = line.lstrip(" \t")
-            if "\t" in line[:len(line) - len(stripped_ws)]:
-                return (False, None)
             if stripped_ws.startswith("#"):
                 items.append(("comment",))
                 continue
             if len(line) - len(line.lstrip(" ")) <= key_indent:
                 break
-            if "\t" in line:
-                return (False, None)
             content = line.strip()
             if re.search(r":([ \t]|$)", content):
                 return (False, None)
@@ -12121,7 +12317,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ok, value = _T.yaml_join_split_quote(first, rest)
                 return value if ok else object()
             trailing = first[end:]
-            if "\t" in trailing:
+            if _T.yaml_value_text_is_poisoned(trailing):
                 return object()
             if _T.strip_yaml_comment(trailing).strip() != "":
                 return object()
@@ -12141,7 +12337,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return object()
         if first.startswith("{") or first.startswith("[") \
                 or first == "?" or first.startswith("? "):
-            if "\t" in first:
+            if _T.yaml_value_text_is_poisoned(first):
                 return object()
             if _T.yaml_block_value_has_trailing_content(
                     rest, key_indent):
@@ -12151,7 +12347,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if first == "-" or first.startswith("- ") \
                 or re.search(r":([ \t]|$)", first):
             return ""
-        if "\t" in first:
+        if _T.yaml_value_text_is_poisoned(first):
             return object()
         cut, had = _T.yaml_plain_comment_cut(first)
         ok, value = _T.yaml_plain_join_lines(
@@ -12172,9 +12368,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         marks a broken doc -- probed -- indistinguishable
         post-strip, so fail closed), a `- `/`? ` lead, or a `: `
         inside (all probed flow errors -- fail closed). An empty
-        value reads `""` (null: never canonical). Tabs scan-error
-        anywhere in the scalar region (probed) -- except inside a
-        quoted span, where they are literal. A fresh unmatchable
+        value reads `""` (null: never canonical). A poisoned
+        value or trailing text (see
+        `yaml_value_text_is_poisoned` -- tabs scan-error
+        anywhere in the scalar region, probed) fails closed --
+        except inside a quoted span, where tabs are literal. A
+        fresh unmatchable
         object marks every fail-closed shape (never matching, and
         the route gate withholds every route while any step
         carries one)."""
@@ -12190,7 +12389,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if end is None:
                 return object()
             trailing = text[end:]
-            if "\t" in trailing:
+            if _T.yaml_value_text_is_poisoned(trailing):
                 return object()
             if _T.strip_yaml_comment(trailing).strip() != "":
                 return object()
@@ -12198,7 +12397,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 text[0] + _T.yaml_fold_flow_lines(
                     text[1:end - 1], text[0]) + text[0])
             return value if ok else object()
-        if "\t" in text:
+        if _T.yaml_value_text_is_poisoned(text):
             return object()
         if text.startswith("*") or text.startswith("!"):
             return object()
@@ -12221,7 +12420,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         EITHER order, then spaces and an optional `#`
         comment -- else None. (A `>`/`|`-led value with
         other trailing text is not a header -- the caller
-        reads it single-line.)"""
+        reads it single-line.) A poisoned `rest` (see
+        `yaml_value_text_is_poisoned` -- a tab after the
+        indicator scan-errors, probed) is not a header either
+        (the caller fails closed)."""
+        if TestMatrixRow0.yaml_value_text_is_poisoned(rest):
+            return None
         text = rest.strip()
         if not text.startswith("|") and not text.startswith(">"):
             return None
@@ -12272,12 +12476,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         lines keep literally with newlines around; leading
         blanks yield newlines; trailing breaks chomp
         (`-` none, clip exactly one, `+` all); an empty
-        scalar reads `""` under every chomping."""
+        scalar reads `""` under every chomping. A scanned line
+        bearing rejected control (see
+        `yaml_has_rejected_control`) is undecodable too (probed
+        `ReaderError`/`ScannerError` -- it never ends the block
+        cleanly, which would decode a carrying prefix)."""
         _T = TestMatrixRow0
         cut = key_indent + indent if indent is not None else None
         raw = []
         for line in follow:
+            if _T.yaml_has_rejected_control(line):
+                return None
             if line.strip() == "":
+                if line.startswith("\t"):
+                    return None  # a tab-led blank is broken
+                    # (probed scanner errors) -- fail closed,
+                    # never content (a spaces-led blank keeps
+                    # its raw text, tabs included -- probed
+                    # literal content)
                 # A whitespace-only line keeps its RAW text
                 # (spaces AND tabs -- the content pass
                 # reads the full post-indent text, so the
@@ -12304,6 +12520,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     # indent terminates (probed)
                 continue
             if findent <= key_indent:
+                if "\t" in line:
+                    return None  # a tab-bearing sibling ends
+                    # nothing cleanly: the doc is broken
+                    # (probed scanner errors) -- fail closed
                 break
             raw.append(line)
         if cut is None:
@@ -17982,7 +18202,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         tests membership, so the sequence type never matters)."""
         _T = TestMatrixRow0
         names = []
-        lines = workflow_text.splitlines()
+        lines = _T.yaml_text_lines(workflow_text)
         start = None
         for pos, line in enumerate(lines):
             value = _T.yaml_indented_keyed_value(line, 0, "jobs")
@@ -23315,6 +23535,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "name: a\tb",
             "name: &a\tfoo",
             "name: 'foo'\t# note",
+            # The r43l rejected-control twins (a blanket strip
+            # ghost-matched these pre-fix -- probed E2E carry
+            # via prerequisite resolution for the `id:` twin):
+            # undecodable, like every tab above.
+            "name: canary\x0b",
+            "name: canary\x0c",
+            "name: canary\rmore",
             "name: \"a\\qb\"",
             "name: \"a\\sb\"",
             "name: \"a\\'b\"",
@@ -30234,6 +30461,263 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             [targets for targets, _ in
              self.local_cabal_test_targets_in_text(run_gates_text)],
             [["all"]])
+
+    def test_block_breaker_lines_fail_closed(self):
+        """Block-breaking control lines never truncate or shrink.
+
+        The r43l family: a step/job `if:` line followed by a
+        tab-indented, VT/FF-led, or bare-CR continuation (plus
+        same-line poison and block-form poison-after-content).
+        Pre-fix the poison line silently ended the block scan, so
+        the extractor returned the truncated carrying prefix and
+        dropped the poison line plus every following step --
+        while PyYAML rejects every pinned doc (`ScannerError` /
+        `ReaderError`, verified in the dev differential; the
+        suite stays stdlib-only, so the pins assert extractor
+        verdicts). Post-fix the poison line routes into the body
+        (or is skipped before the first item), the affected
+        scalar reads BROKEN_IF, and trailing steps still
+        itemize: every row asserts the step count, the BROKEN_IF
+        identity, never-enabled on the route, and a dead
+        end-to-end route match (both `may` modes)."""
+        for route in ("pr", "main", "push"):
+            breaker_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n")
+            step_wf = breaker_head + "    steps:\n" \
+                "      - run: echo hi\n%s" \
+                "      - run: echo tail\n"
+            job_wf = breaker_head + "%s    steps:\n" \
+                "      - run: echo hi\n"
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            step_never = [
+                # The reported shape (tab continuation).
+                "        if: github.ref != 'refs/heads/main'\n"
+                "\t&& false\n",
+                # Space-then-tab continuation.
+                "        if: github.ref != 'refs/heads/main'\n"
+                "  \t&& false\n",
+                # VT/FF-led continuations.
+                "        if: github.ref != 'refs/heads/main'\n"
+                "\x0b&& false\n",
+                "        if: github.ref != 'refs/heads/main'\n"
+                "\x0c&& false\n",
+                # Bare carriage returns (mid-line and led).
+                "        if: github.ref != 'refs/heads/main'"
+                "\r&& false\n",
+                "        if: github.ref != 'refs/heads/main'\n"
+                "\r&& false\n",
+                # The adjacent-literal twin.
+                "        if: github.ref != 'a'\n\t'b'\n",
+                # Same-line trailing control (a blanket strip
+                # vaporized it pre-fix, leaving a carrying
+                # prefix of a rejected doc).
+                "        if: github.ref != 'refs/heads/main'"
+                "\x0b\n",
+                "        if: github.ref != 'refs/heads/main'"
+                "\x0c\n",
+                # Same-line tabs (parsed through pre-fix).
+                "        if: github.ref !=\t'refs/heads/main'\n",
+                "        if: true\t&&\ttrue\n",
+                # Block form with poison after valid content.
+                "        if: |\n"
+                "          github.ref != 'refs/heads/main'\n"
+                "\tgarbage\n",
+                "        if: |\n"
+                "          github.ref != 'refs/heads/main'\n"
+                "\x0bgarbage\n",
+            ]
+            for ifrag in step_never:
+                wf = step_wf % ifrag
+                triples = self.job_steps(wf, "probe")
+                self.assertEqual(len(triples), 2, (ifrag, route))
+                self.assertIs(
+                    triples[0][1], self.BROKEN_IF, (ifrag, route))
+                self.assertFalse(
+                    self.step_condition_enabled(
+                        triples[0][1], route),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # A dash-line `if:` with a tab continuation (the
+            # poison sits in the dash item's body).
+            dash_if_wf = breaker_head + "    steps:\n" \
+                "      - if: github.ref != 'refs/heads/main'\n" \
+                "\t&& false\n" \
+                "      - run: echo tail\n"
+            dash_triples = self.job_steps(dash_if_wf, "probe")
+            self.assertEqual(len(dash_triples), 2, route)
+            self.assertIs(
+                dash_triples[0][1], self.BROKEN_IF, route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    dash_triples[0][1], route),
+                route)
+            # A step with NO `if:` and a poison continuation
+            # fails closed through run refusal (its `run:`
+            # reads None, so the route match skips it).
+            noif_wf = breaker_head + "    steps:\n" \
+                "      - run: echo hi\n" \
+                "\t&& false\n" \
+                "      - run: echo tail\n"
+            noif_triples = self.job_steps(noif_wf, "probe")
+            self.assertEqual(len(noif_triples), 2, route)
+            self.assertIsNone(noif_triples[0][0], route)
+            self.assertIsNone(noif_triples[0][1], route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    noif_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    noif_wf, route, hi_check, may=True),
+                route)
+            # Job-level mirrors (the same root cause lived in
+            # the section scan; the tab twins were already
+            # closed and stay silent).
+            job_never = [
+                "    if: github.ref != 'refs/heads/main'\n"
+                "\x0b&& false\n",
+                "    if: github.ref != 'refs/heads/main'\n"
+                "\x0c&& false\n",
+                "    if: github.ref != 'refs/heads/main'"
+                "\r&& false\n",
+                "    if: github.ref != 'refs/heads/main'\n"
+                "\r&& false\n",
+                "    if: github.ref != 'a'\n\t'b'\n",
+                "    if: github.ref != 'refs/heads/main'\n"
+                "  \t&& false\n",
+            ]
+            for ifrag in job_never:
+                wf = job_wf % ifrag
+                self.assertIs(
+                    self.job_condition(wf, "probe"),
+                    self.BROKEN_IF, (ifrag, route))
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    (ifrag, route))
+            # A poisoned `id:` never resolves, so a later
+            # prerequisite on it never holds (probed E2E carry
+            # pre-fix: the id ghost-matched).
+            ghost_wf = breaker_head + "    steps:\n" \
+                "      - run: echo build\n" \
+                "        id: builder\x0b\n" \
+                "      - run: echo use\n" \
+                "        if: steps.builder.outcome == 'success'" \
+                " && github.ref != 'refs/heads/main'\n"
+            ghost_triples = self.job_steps(ghost_wf, "probe")
+            self.assertEqual(len(ghost_triples), 2, route)
+            ghost_id = ghost_triples[0][2]
+            self.assertIsNotNone(ghost_id, route)
+            self.assertNotIsInstance(ghost_id, str, route)
+            ghost_steps = [
+                (cond_id, cond)
+                for _, cond, cond_id in ghost_triples]
+            self.assertFalse(
+                self.step_condition_enabled(
+                    ghost_triples[1][1], route, ghost_steps, 1),
+                route)
+            # A poisoned job-key or `steps:`-key line never
+            # opens its block (fail closed, no partial list).
+            jobkey_wf = breaker_head.replace(
+                "  probe:\n", "  probe:\t\n") + \
+                "    steps:\n      - run: echo hi\n"
+            self.assertEqual(
+                self.job_steps(jobkey_wf, "probe"), [], route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    jobkey_wf, route, hi_check),
+                route)
+            stepskey_wf = breaker_head + "    steps:\t\n" \
+                "      - run: echo hi\n"
+            self.assertEqual(
+                self.job_steps(stepskey_wf, "probe"), [], route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    stepskey_wf, route, hi_check),
+                route)
+            # A poisoned dash line never starts an item (its
+            # own line is garbage), while trailing steps still
+            # itemize around it.
+            dashgap_wf = breaker_head + "    steps:\n" \
+                "      -\trun: echo hi\n" \
+                "      - run: echo tail\n"
+            self.assertEqual(
+                len(self.job_steps(dashgap_wf, "probe")), 1,
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    dashgap_wf, route, hi_check),
+                route)
+            dashvt_wf = breaker_head + "    steps:\n" \
+                "      - run: echo hi\x0b\n" \
+                "      - run: echo tail\n"
+            self.assertEqual(
+                len(self.job_steps(dashvt_wf, "probe")), 1,
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    dashvt_wf, route, hi_check),
+                route)
+            # Valid shapes the fix must NOT close (each parses
+            # in PyYAML -- the anti-over-broad rows).
+            crlf_wf = step_wf % (
+                "        if: github.ref != 'refs/heads/main'\r\n")
+            crlf_triples = self.job_steps(crlf_wf, "probe")
+            self.assertEqual(len(crlf_triples), 2, route)
+            self.assertEqual(
+                crlf_triples[0][1],
+                "github.ref != 'refs/heads/main'", route)
+            self.assertEqual(
+                self.step_condition_enabled(
+                    crlf_triples[0][1], route),
+                route == "pr", route)
+            comment_tab_wf = step_wf % (
+                "        if: github.ref != 'refs/heads/main'"
+                " # note\twith-tab\n")
+            comment_tab_triples = self.job_steps(
+                comment_tab_wf, "probe")
+            self.assertEqual(len(comment_tab_triples), 2, route)
+            self.assertEqual(
+                self.step_condition_enabled(
+                    comment_tab_triples[0][1], route),
+                route == "pr", route)
+            block_tab_wf = breaker_head + "    steps:\n" \
+                "      - run: |\n" \
+                "          echo a\tb\n" \
+                "      - run: echo tail\n"
+            block_tab_triples = self.job_steps(
+                block_tab_wf, "probe")
+            self.assertEqual(len(block_tab_triples), 2, route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    block_tab_wf, route,
+                    lambda run: "echo a" in run),  # noqa: E731
+                route)
+            # A literal tab inside a quoted scalar is valid YAML
+            # (probed) but reads BROKEN_IF here (conservative --
+            # verdict-identical, since the decoded value never
+            # enables either): verdicts only, by design.
+            quoted_tab_wf = step_wf % "        if: 'a\tb'\n"
+            quoted_tab_triples = self.job_steps(
+                quoted_tab_wf, "probe")
+            self.assertEqual(len(quoted_tab_triples), 2, route)
+            self.assertFalse(
+                self.step_condition_enabled(
+                    quoted_tab_triples[0][1], route),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    quoted_tab_wf, route, hi_check),
+                route)
 
     def test_ci_suite_split_exact(self):
         # The frozen CI suite split: 7 NAMED Cabal targets + the normal
