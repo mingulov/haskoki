@@ -7656,7 +7656,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         A disjunctive, empty, or unbalanced condition never
         qualifies (the enabled evaluator disables disjunctions
         outright, so an `always()` hiding behind `||` enables
-        nothing)."""
+        nothing) -- and neither does one carrying an
+        expression-INNER double-quoted literal (see
+        `condition_has_inner_double_quote`: the whole
+        expression parse-errors on GitHub, so even `always()`
+        runs nothing)."""
         _T = TestMatrixRow0
         if condition is None or condition is _T.DUPLICATE_IF \
                 or condition is _T.BROKEN_IF:
@@ -7669,6 +7673,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False
         if text == "":
             return False
+        if _T.condition_has_inner_double_quote(text):
+            return False  # parse error: even `always()` runs nothing
         if _T.condition_has_top_or(text):
             return False
         return any(
@@ -8106,7 +8112,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `failure()`/`cancelled()` (which run only off the
         normal path), and anything else unrecognized disables
         everywhere (fail closed -- the step is not proven to
-        run).
+        run). An expression carrying an INNER double-quoted
+        string literal (any `"` outside single-quoted strings
+        -- see `condition_has_inner_double_quote`) disables
+        on EVERY route: GitHub parse-errors such an
+        expression (the expressions docs' Literals table,
+        `string` row, requires single quotes -- double-quote
+        wrapping throws), so the step error-fails and its
+        `run:` never executes -- the decode-and-decide read
+        is SUPERSEDED (it carried mutants that never run).
 
         A `steps.<id>.outcome == 'success'` prerequisite term
         RESOLVES its id to an EARLIER step of the SAME job (same
@@ -8160,6 +8174,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return False  # unbalanced wrapper: broken expression
         if text == "":
             return False
+        if _T.condition_has_inner_double_quote(text):
+            return False  # parse error: never executes, any route
         text = _T.condition_rewrite_bang_operand_comparisons(text)
         if text.lower() == "true":
             return True
@@ -8378,11 +8394,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         tri-state rule).
         Operands must be non-empty (a missing operand is
         a broken expression -- GitHub errors -- never a
-        selected value). String literals read strict-decoded
-        (either quote style, via `condition_quoted_literal`
-        -- the historical raw-inner prefix capture is
-        SUPERSEDED: an undecodable literal stays
-        indeterminate); `true`/`false`/`null` read
+        selected value). Single-quoted string literals read
+        strict-decoded (via `condition_quoted_literal` -- the
+        historical raw-inner prefix capture is SUPERSEDED:
+        an undecodable literal stays indeterminate) while
+        DOUBLE-quoted ones stay indeterminate too (an
+        expression-INNER double-quoted literal parse-errors
+        on GitHub -- see
+        `condition_has_inner_double_quote` -- so no value
+        is ever selected there); `true`/`false`/`null` read
         lowercase-only (the runner lexer matches
         `Ordinal` -- an uppercase spelling is not a
         keyword); numbers read per
@@ -8477,9 +8497,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     if truth is not None else None
             elif len(single) >= 2 and single[0] == single[-1] \
                     and single[0] in ("'", '"'):
-                literal = _T.condition_quoted_literal(single)
-                value = ("str", literal) \
-                    if literal is not None else None
+                if single[0] == '"':
+                    # An expression-INNER double-quoted
+                    # literal parse-errors on GitHub (see
+                    # `condition_has_inner_double_quote`) --
+                    # never a known value.
+                    value = None
+                else:
+                    literal = _T.condition_quoted_literal(single)
+                    value = ("str", literal) \
+                        if literal is not None else None
             elif single == "true":
                 value = ("bool", True)
             elif single == "false":
@@ -10097,6 +10124,49 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return tuple(seg.lower() for seg in segs)
 
     @staticmethod
+    def condition_has_inner_double_quote(text):
+        """True when the (YAML-decoded, `${{ }}`-unwrapped)
+        expression `text` carries a `"` OUTSIDE single-quoted
+        strings -- an expression-INNER double-quoted literal
+        (a comparison side, a `startsWith` argument, an index
+        segment, a bang far side -- any position the runner
+        lexes as a token). Such an expression is a PARSE
+        ERROR on real GitHub: the expressions docs' Literals
+        table (`string` row) says single quotes are required
+        and double-quote wrapping throws, and the runner's
+        `LexicalAnalyzer` has no `"` case (the char falls
+        into `ReadKeywordToken`, fails `IsLegalKeyword`,
+        and raises `ParseException` -- the step errors and
+        its `run:` never executes; job level runs the same
+        engine family, so those steps never run either).
+        A `"` INSIDE a single-quoted string is content, not
+        a token (the lexer reads it as string bytes), so
+        the scan tracks single-quoted spans (`''` escapes;
+        backslashes literal -- a lone `'` always closes).
+        Serves the carry (enabled) verdicts, which fail
+        closed to never-executing on such text."""
+        in_single = False
+        i, n = 0, len(text)
+        while i < n:
+            char = text[i]
+            if in_single:
+                if text.startswith("''", i):
+                    i += 2
+                    continue
+                if char == "'":
+                    in_single = False
+                i += 1
+                continue
+            if char == "'":
+                in_single = True
+                i += 1
+                continue
+            if char == '"':
+                return True
+            i += 1
+        return False
+
+    @staticmethod
     def condition_quoted_literal(text):
         """The DECODED value when `text` is ONE WHOLE quoted
         string literal (either quote style, matching quotes,
@@ -10746,8 +10816,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         unary-`!` run whose operand (bare or parenthesized --
         the group evaluates first, then `!` applies) is
         followed by a top-level `==`/`!=` comparison against a
-        string literal (strict-decoded -- an undecodable far
-        side folds nothing) or a typed numeric literal (see
+        SINGLE-quoted string literal (strict-decoded -- an
+        undecodable far side folds nothing; a DOUBLE-quoted
+        far side folds nothing either -- it parse-errors on
+        GitHub (see `condition_has_inner_double_quote`),
+        so no constant may fold over it) or a typed numeric
+        literal (see
         `condition_rewrite_bang_operand_comparisons`) -- the
         GitHub replacement (a constant, or the operand
         comparison restated) plus the offset just past the far
@@ -10847,7 +10921,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return None  # no comparison after the operand
         while i < n and text[i] in " \t\n":
             i += 1
-        if i < n and (text[i] == "'" or text[i] == '"'):
+        if i < n and text[i] == '"':
+            # A double-quoted far side parse-errors on GitHub
+            # (see `condition_has_inner_double_quote`) -- no
+            # fold over it (the text passes through to the
+            # downstream fail-closed deciders).
+            return None
+        if i < n and text[i] == "'":
             literal_quote = text[i]
             i += 1
             literal_chars = []
@@ -20713,19 +20793,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.ci_static_step_invocations_on_route(
                 parity, plain_ne_job, "main"),
             [])
-        # Mutation: the step conditioned `!= "p\x75sh"` -- the
-        # escape decodes to `push`, so PR carries and main
-        # skips (identical to the plain control -- a verbatim
-        # literal reads `p\x75sh` and carries BOTH instead).
-        # Same at job level (the shared deciders).
+        # Mutation: the step conditioned `!= "p\x75sh"` -- an
+        # expression-INNER double-quoted literal PARSE-ERRORS
+        # on GitHub (single quotes required -- double-quote
+        # wrapping throws), so the step error-fails and its
+        # `run:` NEVER executes on ANY route (BOTH skip --
+        # the decode-and-decide pr-carry is WRONG). Same at
+        # job level (the same engine family -- steps never
+        # run there either).
         escaped_ne = ci_text.replace(
             static_head,
             static_head
             + "        if: github.event_name != \"p\\x75sh\"\n")
-        self.assertIn(
-            want,
+        self.assertEqual(
             self.ci_static_step_invocations_on_route(
-                parity, escaped_ne, "pr"))
+                parity, escaped_ne, "pr"),
+            [])
         self.assertEqual(
             self.ci_static_step_invocations_on_route(
                 parity, escaped_ne, "main"),
@@ -20735,25 +20818,26 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "  haskell:\n"
             "    if: github.event_name != \"p\\x75sh\"\n"
             "    needs: release-request\n")
-        self.assertIn(
-            want,
+        self.assertEqual(
             self.ci_static_step_invocations_on_route(
-                parity, escaped_ne_job, "pr"))
+                parity, escaped_ne_job, "pr"),
+            [])
         self.assertEqual(
             self.ci_static_step_invocations_on_route(
                 parity, escaped_ne_job, "main"),
             [])
-        # Mutation: the symmetric `== "p\x75sh"` -- main
-        # carries, PR skips (step and job level -- a verbatim
-        # literal skips BOTH instead).
+        # Mutation: the symmetric `== "p\x75sh"` -- the same
+        # INNER double-quoted parse error, so BOTH routes skip
+        # (step and job level -- the main-carry is WRONG for
+        # the same reason: the step never executes).
         escaped_eq = ci_text.replace(
             static_head,
             static_head
             + "        if: github.event_name == \"p\\x75sh\"\n")
-        self.assertIn(
-            want,
+        self.assertEqual(
             self.ci_static_step_invocations_on_route(
-                parity, escaped_eq, "main"))
+                parity, escaped_eq, "main"),
+            [])
         self.assertEqual(
             self.ci_static_step_invocations_on_route(
                 parity, escaped_eq, "pr"),
@@ -20763,18 +20847,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             "  haskell:\n"
             "    if: github.event_name == \"p\\x75sh\"\n"
             "    needs: release-request\n")
-        self.assertIn(
-            want,
+        self.assertEqual(
             self.ci_static_step_invocations_on_route(
-                parity, escaped_eq_job, "main"))
+                parity, escaped_eq_job, "main"),
+            [])
         self.assertEqual(
             self.ci_static_step_invocations_on_route(
                 parity, escaped_eq_job, "pr"),
             [])
         # Mutation: the step conditioned on BOTH events via
-        # escaped `!=` conjuncts -- each route falsifies one
-        # conjunct, so BOTH routes skip (step and job level --
-        # verbatim literals carry BOTH instead).
+        # escaped `!=` conjuncts -- INNER double quotes parse-
+        # error, so BOTH routes skip (step and job level --
+        # never-executing, not per-route falsification).
         escaped_both = ci_text.replace(
             static_head,
             static_head
@@ -28182,7 +28266,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     " && %s" % skip_term, route,
                     enabled_build, 1),
                 route)
-            self.assertTrue(
+            # An INNER double-quoted literal (`"success"`,
+            # wrapped form) parse-errors on GitHub -- the step
+            # never executes on ANY route (fail closed).
+            self.assertFalse(
                 self.step_condition_enabled(
                     "${{ (success()) && (steps['build'].outcome"
                     ' == "success") }}',
@@ -28363,17 +28450,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     [("setup", "true"), ("build", "true"),
                      ("BUILD", "true")], 3),
                 route)
-            # Event/ref terms decide per route (==/!=, either quote
-            # style, either operand order, ${{ }}-wrapped and
-            # parenthesized forms); ref terms share the shell
-            # evaluator's unknown-ref rule (the PR merge-ref shape
-            # and the push route's unknown branch ref fail closed
-            # to disabled).
+            # Event/ref terms decide per route (==/!=, either
+            # operand order, ${{ }}-wrapped and parenthesized
+            # forms -- single-quoted literals only: an INNER
+            # double-quoted literal parse-errors on GitHub, so
+            # it disables on EVERY route, never-carrying);
+            # ref terms share the shell evaluator's
+            # unknown-ref rule (the PR merge-ref shape and the
+            # push route's unknown branch ref fail closed to
+            # disabled).
             event_cases = [
                 ("github.event_name == 'pull_request'",
                  route == "pr"),
                 ('github.event_name != "push"',
-                 route == "pr"),
+                 False),
                 ("'push' == github.event_name",
                  route in ("main", "push")),
                 ("${{ github.event_name == 'push' }}",
@@ -28391,11 +28481,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("GitHub['EVENT_NAME'] == 'PUSH'",
                  route in ("main", "push")),
                 ('"PUSH" == github["event_name"]',
-                 route in ("main", "push")),
+                 False),
                 ('github.event_name != "p\\x75sh"',
-                 route == "pr"),
+                 False),
                 ('github.event_name == "p\\x75sh"',
-                 route in ("main", "push")),
+                 False),
                 ("github.event_name != 'p\\x75sh'",
                  True),
                 ('github.event_name != "\\q"',
@@ -28407,8 +28497,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("github['event_nam\\e'] == 'push'",
                  False),
                 ("github[\"event_nam\\x65\"] == 'push'",
-                 route in ("main", "push")),
+                 False),
                 ("github[\"event_nam\\e\"] == 'push'",
+                 False),
+                # A bang-restatement over a double-quoted far
+                # side (`!(E) == "\x31"`) never carries either
+                # (the far side parse-errors -- no restated
+                # `(E-flipped)` carry on any route).
+                ("(!(github.event_name == 'push') == \"\\x31\"",
                  False),
             ]
             for text, want in event_cases:
@@ -28421,7 +28517,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("github.ref != 'refs/heads/main'",
                  route == "pr"),
                 ('"refs/heads/main" == github.ref',
-                 route == "main"),
+                 False),
                 ("${{ github.ref == 'refs/heads/main' }}",
                  route == "main"),
                 ("github.ref == 'refs/pull/7/merge'",
@@ -28431,9 +28527,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("github.ref == 'refs/heads/other'",
                  False),
                 ('github.ref == "refs/heads/mai\\x6e"',
-                 route == "main"),
+                 False),
                 ('github.ref != "refs/heads/mai\\x6e"',
-                 route == "pr"),
+                 False),
                 ("success() && github.ref != 'refs/heads/main'",
                  route == "pr"),
                 ("GitHub.REF == 'REFS/HEADS/MAIN'",
@@ -28458,7 +28554,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     self.step_condition_enabled(text, route),
                     want, (text, route))
             # `startsWith(github.ref, ...)` terms decide per route
-            # (either quote style, ${{ }}-wrapped and
+            # (single-quoted prefixes -- a double-quoted one
+            # parse-errors, never-carrying -- ${{ }}-wrapped and
             # parenthesized forms, `&&` conjuncts, `!`-negation):
             # the main ref decides exactly, the PR merge-ref
             # shape decides by prefix fit, and push refs (branch
@@ -28478,11 +28575,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("startsWith(github.ref, 'refs/pull/')",
                  route == "pr"),
                 ('startsWith(github.ref, "refs/heads/")',
-                 route in ("main", "push")),
+                 False),
                 ('startsWith(github.ref, "refs/heads/mai\\x6e")',
-                 route == "main"),
+                 False),
                 ('!startsWith(github.ref, "refs/heads/mai\\x6e")',
-                 route == "pr"),
+                 False),
                 ("startsWith(github.ref, 'refs/heads/mai\\x6e')",
                  False),
                 ("startsWith(github.ref, 'refs/tags/v')",
@@ -28626,6 +28723,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.assertFalse(
                 self.condition_has_always_term(
                     self.BROKEN_IF),
+                route)
+            # An INNER double-quoted literal parse-errors the
+            # whole expression -- even `always()` runs nothing.
+            self.assertFalse(
+                self.condition_has_always_term(
+                    "always() && github.event_name != \"push\""),
                 route)
         # Unit pins for reachability (raw run texts): statically-dead
         # commands never yield (`false &&`, `true ||`, `if false`,
@@ -34767,35 +34870,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertEqual(
             self.condition_argument_value("'x' && !true"),
             ("bool", False))
-        # String literals strict-decode (either quote style):
-        # double-quoted escapes decode, single-quoted
-        # backslashes stay literal, undecodable stays
-        # indeterminate (fail closed downstream).
-        self.assertEqual(
-            self.condition_argument_value('"p\\x75sh"'),
-            ("str", "push"))
+        # String literals: single-quoted strict-decodes
+        # (backslashes literal), undecodable stays
+        # indeterminate (fail closed downstream) -- and
+        # DOUBLE-quoted stays indeterminate too (an
+        # expression-INNER double-quoted literal
+        # parse-errors on GitHub -- never a known value).
+        self.assertIsNone(
+            self.condition_argument_value('"p\\x75sh"'))
         self.assertEqual(
             self.condition_argument_value("'p\\x75sh'"),
             ("str", "p\\x75sh"))
         self.assertIsNone(
             self.condition_argument_value('"\\q"'))
         # The far-side literal of a bang-operand comparison
-        # strict-decodes before the numeric coercion: the
-        # escaped digit follows the SAME path as the plain
-        # digit (the status-operand restatement -- a verbatim
-        # read misfolds the `==` to `false` instead); an
-        # undecodable far side folds nothing (fail closed --
-        # the text passes through to the downstream
-        # tri-state deciders).
+        # must be SINGLE-quoted to fold: a DOUBLE-quoted far
+        # side (escaped digit or plain) parse-errors on
+        # GitHub, so it folds nothing (fail closed -- the
+        # text passes through to the downstream fail-closed
+        # deciders, which never carry it); an undecodable
+        # far side folds nothing either.
         self.assertEqual(
             self.condition_rewrite_bang_operand_comparisons(
                 '!false == "\\x31"'),
-            self.condition_rewrite_bang_operand_comparisons(
-                '!false == "1"'))
+            '!false == "\\x31"')
         self.assertEqual(
             self.condition_rewrite_bang_operand_comparisons(
-                '!false == "\\x31"'),
-            '!(false)')
+                '!false == "1"'),
+            '!false == "1"')
         self.assertEqual(
             self.condition_rewrite_bang_operand_comparisons(
                 '!false == "\\q"'),
