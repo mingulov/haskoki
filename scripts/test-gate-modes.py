@@ -301,6 +301,26 @@ log="${HASKOKI_TEST_SUITE_CALL_LOG:?missing call log}"
 exit 0
 """
 
+# Presence-only docker (fixture only): the propagation fixture's local
+# legs execute the REAL `scripts/run-gates.sh --static-only`, whose host
+# prerequisite loop (`command -v docker`) runs BEFORE the static region --
+# in a Docker-less environment (the CI job's package setup installs no
+# docker) the run would exit 2 on the prerequisite instead of proving the
+# suite's failure propagates. This stub satisfies the presence check and
+# is NEVER called (the static region invokes no docker -- asserted empty
+# after every leg, and `command -v docker` under the fixture env resolves
+# to the stub itself, proving the prerequisite is met without a daemon).
+STUB_SUITE_DOCKER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: presence-only docker (fixture only).
+log="${HASKOKI_TEST_SUITE_CALL_LOG:?missing call log}"
+{
+  printf 'DOCKER:'
+  for a in "$@"; do printf ' <%s>' "$a"; done
+  printf '\\n'
+} >> "$log"
+exit 0
+"""
+
 # Stub docker (fixture only): the shipped controller inspects the FROZEN
 # names (haskoki-dev:ghc-9.10.3 / ubuntu:26.04) with NO override, so
 # fixtures put this stub FIRST on PATH. Served IDs come from the test-only
@@ -3349,7 +3369,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
                      STUB_BYTES_PROBE, STUB_TREE_PROBE,
                      STUB_CHECKER_BYTES_PROBE, STUB_SUITE_FAIL_PYTHON,
-                     STUB_SH_PASS):
+                     STUB_SH_PASS, STUB_SUITE_DOCKER):
             self.assertIn(STUB_SENTINEL, stub)
         # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
         # data in test_task0_scripts_shape_snapshot, not pinned live --
@@ -5853,34 +5873,40 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         misses the entry), in document order.
         Keys match in any spelling (plain or quoted, per
         `yaml_split_key_value` -- the runner reads keys as
-        decoded scalars); values unquote -- EXCEPT block
-        scalars (`name: >-` / `|` with content lines --
-        DECODED per `yaml_decode_block_scalar`, folded and
-        literal forms with chomping/indent indicators in
-        either order, grounded in PyYAML -- the raw
-        single-line read is SUPERSEDED: decode-then-compare
-        for every step name, so a folded duplicate reads
-        its decoded value) and multiline quoted scalars
-        (a quote opening on the `name:` line -- or, when
-        that line carries no value, on a LATER indented
-        line (the scalar's first value line) -- and
-        closing there or on a later one -- DECODED per
-        `yaml_multiline_quoted_value`, folding breaks to
-        spaces, grounded in PyYAML -- so a split-across-
-        lines duplicate reads its decoded value too, as
-        does a next-line complete one) and plain
-        next-line scalars (an unquoted value starting on
-        the scalar's first value line, with
-        deeper-indented continuations folded to spaces --
-        DECODED per `yaml_plain_nextline_value`, grounded
-        in PyYAML -- so a plain next-line duplicate reads
-        its decoded value too).
-        Two `name:` keys yield a fresh
-        unmatchable object (broken YAML -- the name never
-        matches, fail closed), as does a structurally
-        undecodable block scalar. Flow content
-        lines never double as block keys (consumed lines
-        skip the block scan)."""
+        decoded scalars); the COMPLETE scalar value decodes
+        before comparison (the raw single-line read is
+        SUPERSEDED throughout): one leading `&anchor` strips
+        (same-line or next-line -- a malformed or second one
+        fails closed, grounded in PyYAML); quoted values decode
+        complete-or-split (a split joins at any indent and folds
+        breaks to spaces -- a same-line value, or, when the key
+        line carries no value, the scalar's first value line per
+        `yaml_locate_block_value_line`); block headers decode on
+        the key line or the first value line (folded and literal
+        forms with chomping/indent indicators in either order);
+        flow-map `name` entries decode anchor-aware with breaks
+        folded; and plain values decode WITH their deeper
+        continuations whether they start on the key line or the
+        first value line (breaks to spaces, blank runs to
+        newlines, per `yaml_plain_join_lines` -- so a folded
+        same-line duplicate reads its decoded value too).
+        Two `name:` keys yield a fresh unmatchable object, as
+        does every undecodable shape (unclosed quotes, trailing
+        garbage or trailing content after a complete scalar,
+        tabs, `: ` inside a plain scalar, `- `/`? ` and
+        `>`/`|`-led non-header same-line values, aliases, tags,
+        interior comments, non-last comments, bad anchors,
+        structurally undecodable block scalars -- each grounded
+        in PyYAML): the name never matches AND the route gate
+        withholds every route while any step carries one (fail
+        closed -- an undecodable name never silently counts as
+        non-canonical). A missing key reads None and a null
+        value reads `""` (provably not canonical); valid
+        non-string values (nested collections, flow collections,
+        numbers -- never the canonical string under any
+        coercion) read literally. Flow content lines never
+        double as block keys (consumed lines skip the block
+        scan)."""
         _T = TestMatrixRow0
         found = []
         flowed = _T.yaml_flow_map_pairs(first)
@@ -5943,31 +5969,71 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not found:
             return None
         raw, follow = found[0]
-        if follow is not None:
-            multi = _T.yaml_multiline_quoted_value(
-                raw, follow, key_indent)
-            if multi[0]:
-                if multi[1] is None:
-                    return object()  # undecodable: never matches
-                return multi[1]
-            plain = _T.yaml_plain_nextline_value(
-                raw, follow, key_indent)
-            if plain[0]:
-                if plain[1] is None:
-                    return object()  # undecodable: never matches
-                return plain[1]
-        header = None
-        if follow is not None:
-            header = _T.yaml_block_scalar_header(raw)
-        if header is None:
+        if follow is None:
+            # A flow-map `name` entry: one content string, no
+            # body lines -- anchor-aware, folded, fail-closed.
+            return _T.yaml_flow_name_value(raw)
+        text, ok = _T.yaml_strip_anchor_prefix(raw.lstrip(" "))
+        if not ok or text.startswith("&"):
+            return object()  # bad/second anchor: fail closed
+        seen_anchor = raw.lstrip(" ").startswith("&")
+        if text == "" or text.startswith("#"):
+            # No same-line value: the scalar starts on its
+            # first value line past the key line (or nowhere
+            # at all -- a null name, provably not canonical).
+            status, first, rest, indent = \
+                _T.yaml_locate_block_value_line(
+                    follow, key_indent, seen_anchor)
+            if status == "broken":
+                return object()
+            if status == "none":
+                return ""
+            return _T.yaml_decode_located_name(
+                first, rest, key_indent, indent)
+        if text.startswith("'") or text.startswith('"'):
+            end = _T.yaml_quoted_span_end(text, 0)
+            if end is None:
+                ok, value = _T.yaml_join_split_quote(
+                    text, follow)
+                return value if ok else object()
+            trailing = text[end:]
+            if "\t" in trailing:
+                return object()
+            if _T.strip_yaml_comment(trailing).strip() != "":
+                return object()
+            if _T.yaml_block_value_has_trailing_content(
+                    follow, key_indent):
+                return object()
+            return _T.unquote_scalar(text[:end])
+        header = _T.yaml_block_scalar_header(text)
+        if header is not None:
+            decoded = _T.yaml_decode_block_scalar(
+                header[0], header[1], header[2], follow,
+                key_indent)
+            return decoded if decoded is not None else object()
+        if text.startswith("|") or text.startswith(">"):
+            return object()
+        if text.startswith("*") or text.startswith("!"):
+            return object()
+        if text.startswith("{") or text.startswith("["):
+            if "\t" in text:
+                return object()
+            if _T.yaml_block_value_has_trailing_content(
+                    follow, key_indent):
+                return object()
             return _T.unquote_scalar(
-                _T.strip_yaml_comment(raw))
-        decoded = _T.yaml_decode_block_scalar(
-            header[0], header[1], header[2], follow,
-            key_indent)
-        if decoded is None:
-            return object()  # undecodable: never matches
-        return decoded
+                _T.strip_yaml_comment(text))
+        if text == "-" or text.startswith("- ") \
+                or text == "?" or text.startswith("? "):
+            return object()
+        if re.search(r":([ \t]|$)", text):
+            return object()
+        if "\t" in text:
+            return object()
+        cut, had = _T.yaml_plain_comment_cut(text)
+        ok, value = _T.yaml_plain_join_lines(
+            cut.strip(), had, follow, key_indent)
+        return value if ok else object()
 
     @staticmethod
     def yaml_strip_flow_comments(content):
@@ -10987,99 +11053,223 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return "".join(parts)
 
     @staticmethod
-    def yaml_multiline_quoted_value(raw, follow, key_indent=None):
-        """`(found, value)` for a block step-key value whose
-        first-line text is `raw` with `follow` the lines
-        after it: when `raw` opens a single/double-quoted
-        scalar that never closes on its own line, the
-        scalar continues onto `follow` (at any indent --
-        probed -- less-indented lines fold the same) until
-        its closing quote, and `value` is the folded
-        decoding (line breaks fold to spaces with
-        break-adjacent whitespace stripped -- see
-        `yaml_fold_flow_lines` -- then the SAME escape
-        layer the single-line path applies, so one
-        spelling decodes one way however laid out). When
-        the key line carries NO value (blank or
-        comment-only -- probed), the scalar may START on
-        a later line: the FIRST VALUE LINE (the first
-        non-blank non-comment line deeper than
-        `key_indent` -- blank/comment lines never end
-        the search, while a sibling-or-above line does)
-        opens it, and decoding runs from there exactly
-        as above (a non-quote there is no quoted scalar
-        -- the caller decodes plain next-line values
-        separately per `yaml_plain_nextline_value`).
-        `found` is False when the value is no such
-        scalar (the caller reads it single-line as
-        before); `value` is None when the quote never
-        closes or non-space text trails the closing
-        quote (broken YAML -- fail closed: the caller
-        never matches it). A `#` inside the open span is
-        literal (never a comment -- probed). A scalar
-        COMPLETE on its first value line (closing on
-        that same line) decodes from there too -- never
-        falling back to the empty key line (probed)."""
+    def yaml_strip_anchor_prefix(text):
+        """`(rest, ok)`: `text` (a stripped scalar value) with ONE
+        leading `&anchor` prefix removed -- `rest` is the remainder
+        past the name and its separating spaces (possibly empty: a
+        bare `&anchor` carries its value on a later line, or none
+        at all (null)). Anchor names scan `[A-Za-z0-9_-]+` and end
+        at a space, at end-of-text, or at a `:` (which stays in the
+        remainder -- `&a:b foo` reads `:b foo`, probed); anything
+        else there (`&` with no name, a tab, `,`, `/`, `.` -- all
+        probed scanner/parser errors) reads `ok` False (broken --
+        fail closed). Only ONE prefix strips here: a remainder
+        still starting with `&` is a second anchor (probed
+        ParserError -- the caller refuses it, fail closed)."""
+        if not text.startswith("&"):
+            return (text, True)
+        i, n = 1, len(text)
+        while i < n and (text[i].isascii() and (
+                text[i].isalnum() or text[i] in "_-")):
+            i += 1
+        if i == 1:
+            return (text, False)
+        if i < n and text[i] != " " and text[i] != ":":
+            return (text, False)
+        if i < n and text[i] == ":":
+            return (text[i:], True)
+        return (text[i:].lstrip(" "), True)
+
+    @staticmethod
+    def yaml_locate_block_value_line(follow, key_indent,
+                                     seen_anchor=False):
+        """`(status, text, rest, indent)` locating a block step-key
+        value that starts past its key line: the FIRST VALUE LINE
+        (the first non-blank non-comment line deeper than
+        `key_indent` -- blank/comment lines never end the search,
+        while a sibling-or-above line does -- probed), anchor-aware:
+        a leading `&anchor` strips (a malformed one reads
+        `broken`), and a BARE `&anchor` (possibly with a trailing
+        comment -- probed) consumes the anchor and keeps scanning
+        for the value past it (a second anchor anywhere -- same
+        line plus located, two located, or two on one line --
+        reads `broken`: each node carries at most one, probed).
+        `text` is the anchor-stripped first line (lstripped,
+        non-empty, non-comment), `rest` the lines after it, and
+        `indent` its space indent. Tabs fail the scan: a
+        tab-indented line (content OR comment) and even a
+        tab-only blank line read `broken` (all probed scanner
+        errors -- tabs never indent YAML and never pad a blank
+        line). `none` (no next-line value: the name is null) and
+        `broken` (fail closed) carry no text."""
         _T = TestMatrixRow0
-        text = raw.lstrip(" \t")
-        located = False
-        if text == "" or text.startswith("#"):
-            # The key line carries no value: locate the
-            # scalar's FIRST VALUE LINE before decoding
-            # it (the value may begin on a following
-            # indented line, not the key line -- probed).
-            if key_indent is None:
-                return (False, None)
-            text, rest = None, None
-            for pos, line in enumerate(follow):
-                if line.strip() == "":
-                    continue
-                if line.lstrip(" \t").startswith("#"):
-                    continue
-                if len(line) - len(line.lstrip(" ")) \
-                        <= key_indent:
-                    return (False, None)  # a sibling-or-
-                    # above line: no next-line value
-                text = line.lstrip(" \t")
-                rest = follow[pos + 1:]
-                break
-            if text is None:
-                return (False, None)
-            follow = rest
-            located = True
-        if not text.startswith("'") \
-                and not text.startswith('"'):
-            return (False, None)
-        quote = text[0]
-        end = _T.yaml_quoted_span_end(text, 0)
-        if end is not None:
-            if not located:
-                return (False, None)
-            # The scalar located on a LATER line is
-            # COMPLETE on that one line: decode it (a
-            # fallback to the empty key line would read
-            # `''` and miss the duplicate -- probed).
-            if _T.strip_yaml_comment(
-                    text[end:]).strip() != "":
-                return (True, None)
-            return (True, _T.unquote_scalar(
-                quote + text[1:end - 1] + quote))
-        acc = [text]
-        joined = end = None
+        lines = list(follow)
+        pos = 0
+        while pos < len(lines):
+            line = lines[pos]
+            if line.strip() == "":
+                if "\t" in line:
+                    return ("broken", None, None, None)
+                pos += 1
+                continue
+            stripped_ws = line.lstrip(" \t")
+            if "\t" in line[:len(line) - len(stripped_ws)]:
+                return ("broken", None, None, None)
+            if stripped_ws.startswith("#"):
+                pos += 1
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent <= key_indent:
+                return ("none", None, None, None)
+            text, ok = _T.yaml_strip_anchor_prefix(stripped_ws)
+            if not ok:
+                return ("broken", None, None, None)
+            had_here = stripped_ws.startswith("&")
+            if text.startswith("&"):
+                return ("broken", None, None, None)
+            if seen_anchor and had_here:
+                return ("broken", None, None, None)
+            if text == "" or text.startswith("#"):
+                seen_anchor = True
+                pos += 1
+                continue
+            return ("value", text, lines[pos + 1:], indent)
+        return ("none", None, None, None)
+
+    @staticmethod
+    def yaml_block_value_has_trailing_content(follow, key_indent):
+        """True when `follow` (lines after a COMPLETE single-line
+        block scalar -- a closed quote, a flow value) carries
+        step-scalar content before the next sibling key: spaces-only
+        blank lines and space-indented comment lines never decide
+        (skipped -- a comment alone after the scalar is valid,
+        probed), the first content line at or above `key_indent`
+        ends the scalar cleanly (False), and any deeper content
+        line is content the complete scalar cannot absorb (True:
+        probed ParserErrors for quoted, flow, and comment-then-
+        content shapes alike); a tab-bearing blank, comment, or
+        content line reads True too (all probed scanner errors --
+        the caller fails closed)."""
         for line in follow:
+            if line.strip() == "":
+                if "\t" in line:
+                    return True
+                continue
+            stripped_ws = line.lstrip(" \t")
+            if "\t" in line[:len(line) - len(stripped_ws)]:
+                return True
+            if stripped_ws.startswith("#"):
+                continue
+            if len(line) - len(line.lstrip(" ")) <= key_indent:
+                return False
+            return True
+        return False
+
+    @staticmethod
+    def yaml_join_split_quote(first, rest):
+        """`(ok, value)`: `first` opens a single/double-quoted scalar
+        that never closes on its own line, so the scalar continues
+        onto `rest` (at any indent -- probed -- less-indented lines
+        fold the same) until its closing quote, and `value` is the
+        folded decoding (breaks folded per `yaml_fold_flow_lines`,
+        then the SAME escape layer the single-line path applies, so
+        one spelling decodes one way however laid out). A `#`
+        inside the open span is literal (never a comment --
+        probed). `ok` is False when the quote never closes, when
+        non-comment text trails the closing quote, or when a tab
+        trails it (all broken YAML -- fail closed)."""
+        _T = TestMatrixRow0
+        quote = first[0]
+        acc = [first]
+        joined = end = None
+        for line in rest:
             acc.append(line)
             joined = "\n".join(acc)
             end = _T.yaml_quoted_span_end(joined, 0)
             if end is not None:
                 break
         if end is None:
-            return (True, None)
-        if _T.strip_yaml_comment(joined[end:]).strip() != "":
-            return (True, None)
-        folded = _T.yaml_fold_flow_lines(
-            joined[1:end - 1], quote)
-        return (True, _T.unquote_scalar(
-            quote + folded + quote))
+            return (False, None)
+        trailing = joined[end:]
+        if "\t" in trailing:
+            return (False, None)
+        if _T.strip_yaml_comment(trailing).strip() != "":
+            return (False, None)
+        folded = _T.yaml_fold_flow_lines(joined[1:end - 1], quote)
+        return (True, _T.unquote_scalar(quote + folded + quote))
+
+    @staticmethod
+    def yaml_plain_join_lines(first, first_had, follow, key_indent):
+        """`(ok, value)`: the plain scalar starting as `first`
+        (already comment-cut and stripped; `first_had` whether a
+        trailing comment closed it) continued over `follow` -- the
+        ONE continuation scanner serving same-line-start and
+        next-line-start plain values alike: every deeper-indented
+        content line joins (stripped, breaks folding to spaces --
+        probed one-to-three lines, deeper-indented and URL/time
+        shapes included), blank runs of `k` fold to `k` newlines
+        (probed -- an interior blank decodes exactly, never
+        truncated: a prefix-truncating read false-counts a
+        canonical prefix as a duplicate), and trailing
+        spaces-only blanks and space-indented trailing comments
+        strip silently (probed). `ok` is False (fail closed) when
+        any scanned line bears a tab where YAML forbids it (a
+        content line's tab, a tab-indented line -- which reads
+        broken rather than ending the scalar -- and even a
+        tab-only blank line -- all probed scanner errors), when
+        a continuation carries `: ` (colon plus space/tab/end --
+        a mapping entry inside the scalar -- probed
+        ScannerError),
+        when a comment line sits INSIDE the scalar (probed
+        ParserError), or when a NON-LAST content line carries a
+        trailing comment (a comment may only close the scalar --
+        probed ParserError); quote-/dash-/bracket-/alias-/tag-led
+        continuations fold literally (probed -- the scalar's style
+        is set by its first line alone), and a sibling-or-above
+        line ends the scalar (whole-document validity past it is
+        out of scope, as before)."""
+        _T = TestMatrixRow0
+        items = [("text", first, first_had)]
+        for line in follow:
+            if line.strip() == "":
+                if "\t" in line:
+                    return (False, None)
+                items.append(("blank",))
+                continue
+            stripped_ws = line.lstrip(" \t")
+            if "\t" in line[:len(line) - len(stripped_ws)]:
+                return (False, None)
+            if stripped_ws.startswith("#"):
+                items.append(("comment",))
+                continue
+            if len(line) - len(line.lstrip(" ")) <= key_indent:
+                break
+            if "\t" in line:
+                return (False, None)
+            content = line.strip()
+            if re.search(r":([ \t]|$)", content):
+                return (False, None)
+            cut, had = _T.yaml_plain_comment_cut(content)
+            items.append(("text", cut.strip(), had))
+        while len(items) > 1 and items[-1][0] != "text":
+            items.pop()
+        for kind in items:
+            if kind[0] == "comment":
+                return (False, None)
+        texts = [entry for entry in items if entry[0] == "text"]
+        for _, _, had in texts[:-1]:
+            if had:
+                return (False, None)
+        parts = [texts[0][1]]
+        blanks = 0
+        for entry in items[1:]:
+            if entry[0] == "blank":
+                blanks += 1
+                continue
+            parts.append("\n" * blanks if blanks else " ")
+            parts.append(entry[1])
+            blanks = 0
+        return (True, "".join(parts))
 
     @staticmethod
     def yaml_plain_comment_cut(text):
@@ -11096,111 +11286,123 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return (text, False)
 
     @staticmethod
-    def yaml_plain_nextline_value(raw, follow, key_indent):
-        """`(found, value)` for a block step-key value whose
-        first-line text is `raw` with `follow` the lines
-        after it: when the key line carries NO value (blank
-        or comment-only) and the scalar's FIRST VALUE LINE
-        (located exactly as in `yaml_multiline_quoted_value`
-        -- the first non-blank non-comment line deeper than
-        `key_indent`, a sibling-or-above line ending the
-        search) carries an UNQUOTED (plain) scalar, `value`
-        is its decoded text -- the first line plus every
-        deeper-indented continuation line, each stripped of
-        surrounding spaces and joined with single spaces
-        (plain breaks fold to spaces -- probed, one to
-        three lines, deeper-indented and URL/time shapes
-        included), with a trailing ` #` comment cut per
-        `yaml_plain_comment_cut` (quotes literal -- probed
-        `it's x`). A same-line value never reaches here
-        (single-line read, unchanged -- same-line-start
-        continuations stay undecoded, a recorded
-        residual). `found` is False when the key line
-        carries a value, when no first value line exists,
-        or when the first value line is no plain scalar (a
-        quote opens the quoted path instead -- claimed by
-        the caller first -- while a `key: value` / `key:`
-        / `:`-alone shape (a nested mapping, never a
-        string -- probed) or a `- ` sequence entry (never
-        a string -- probed) falls back to the single-line
-        read, as before). `value` is None (fail closed:
-        the caller never matches it) when a content line
-        carries a tab (PyYAML errors -- probed three
-        ways), when a continuation line carries `: `
-        (colon plus space/tab/end -- a mapping entry
-        inside the scalar -- PyYAML errors -- probed four
-        ways), when a blank or comment line sits INSIDE
-        the scalar (an interior blank folds a newline, so
-        the value can never equal the single-line
-        canonical -- probed three ways; a comment there
-        breaks the doc -- probed twice), or when a
-        NON-LAST content line carries a trailing comment
-        (a comment may only close the scalar -- probed
-        twice); trailing blanks/comments (nothing follows)
-        strip silently (probed five ways), and
-        quote-/dash-/bracket-/alias-/tag-led continuations
-        fold literally (probed eight ways -- the scalar's
-        style is set by its first line alone). An
-        `&anchor`-prefixed first line reads literally (a
-        stated residual -- YAML strips the anchor)."""
+    def yaml_decode_located_name(first, rest, key_indent, line_indent):
+        """A next-line step-`name:` value: `first` is the located
+        first value line (anchor-stripped, lstripped, non-empty,
+        non-comment -- see `yaml_locate_block_value_line`), `rest`
+        the lines after it, `key_indent` the step-key column, and
+        `line_indent` the first line's own indent (a block header
+        there decodes against it -- content must clear the header
+        line, probed). Quoted values decode complete-or-split (a
+        split joins at any indent, like same-line splits); block
+        headers decode through the shared block machinery (a
+        `|`/`>`-led non-header scan-errors -- probed -- fail
+        closed); aliases (`*`, unresolvable without a file-wide
+        anchor table) and tags (`!`, semantics unknown) fail
+        closed; flow values (`{`/`[`) and explicit-key values
+        (`? `) read literally when no deeper content trails them
+        (a trailing deeper line breaks the doc -- probed -- fail
+        closed); nested collections (`- `, `: `, `:`-alone --
+        valid non-strings, never the canonical name) read `""`;
+        anything else is plain (continuations folded per
+        `yaml_plain_join_lines`). A fresh unmatchable object marks
+        every fail-closed shape (never matching, and the route
+        gate withholds every route while any step carries one)."""
         _T = TestMatrixRow0
-        text = raw.lstrip(" \t")
-        if not (text == "" or text.startswith("#")):
-            return (False, None)
-        if key_indent is None:
-            return (False, None)
-        start = None
-        for pos, line in enumerate(follow):
-            if line.strip() == "":
-                continue
-            if line.lstrip(" \t").startswith("#"):
-                continue
-            if len(line) - len(line.lstrip(" ")) <= key_indent:
-                return (False, None)  # a sibling-or-
-                # above line: no next-line value
-            start = pos
-            break
-        if start is None:
-            return (False, None)
-        if "\t" in follow[start]:
-            return (True, None)
-        first = follow[start].strip()
         if first.startswith("'") or first.startswith('"'):
-            return (False, None)  # the quoted path claims these
-        if re.search(r":([ \t]|$)", first):
-            return (False, None)  # a nested mapping: not a string
-        if first == "-" or first.startswith("- "):
-            return (False, None)  # a sequence entry: not a string
-        items = []
+            end = _T.yaml_quoted_span_end(first, 0)
+            if end is None:
+                ok, value = _T.yaml_join_split_quote(first, rest)
+                return value if ok else object()
+            trailing = first[end:]
+            if "\t" in trailing:
+                return object()
+            if _T.strip_yaml_comment(trailing).strip() != "":
+                return object()
+            if _T.yaml_block_value_has_trailing_content(
+                    rest, key_indent):
+                return object()
+            return _T.unquote_scalar(first[:end])
+        header = _T.yaml_block_scalar_header(first)
+        if header is not None:
+            decoded = _T.yaml_decode_block_scalar(
+                header[0], header[1], header[2], rest, line_indent)
+            return decoded if decoded is not None else object()
+        if first.startswith("|") or first.startswith(">"):
+            return object()
+        if first.startswith("*") or first.startswith("!"):
+            return object()
+        if first.startswith("{") or first.startswith("[") \
+                or first == "?" or first.startswith("? "):
+            if "\t" in first:
+                return object()
+            if _T.yaml_block_value_has_trailing_content(
+                    rest, key_indent):
+                return object()
+            return _T.unquote_scalar(
+                _T.strip_yaml_comment(first))
+        if first == "-" or first.startswith("- ") \
+                or re.search(r":([ \t]|$)", first):
+            return ""
+        if "\t" in first:
+            return object()
         cut, had = _T.yaml_plain_comment_cut(first)
-        items.append(("text", cut.strip(), had))
-        for line in follow[start + 1:]:
-            if line.strip() == "" \
-                    or line.lstrip(" \t").startswith("#"):
-                items.append(("gap",))
-                continue
-            if len(line) - len(line.lstrip(" ")) <= key_indent:
-                break
-            if "\t" in line:
-                return (True, None)
-            content = line.strip()
-            if re.search(r":([ \t]|$)", content):
-                return (True, None)
-            cut, had = _T.yaml_plain_comment_cut(content)
-            items.append(("text", cut.strip(), had))
-        while len(items) > 1 and items[-1][0] == "gap":
-            items.pop()
-        for kind in items:
-            if kind[0] == "gap":
-                return (True, None)  # an interior gap: a
-                # newline (blank -- the value can never equal
-                # the single-line canonical) or a broken doc
-                # (comment) -- never matching, fail closed
-        for kind, _, had in items[:-1]:
-            if had:
-                return (True, None)  # a comment may only
-                # close the scalar, never a middle line
-        return (True, " ".join(value for _, value, _ in items))
+        ok, value = _T.yaml_plain_join_lines(
+            cut.strip(), had, rest, key_indent)
+        return value if ok else object()
+
+    @staticmethod
+    def yaml_flow_name_value(raw):
+        """A flow-map `name` entry's value (the raw pair text from a
+        single- or multi-line `{...}` step): anchor-aware (one
+        `&anchor` strips -- a malformed or second one fails
+        closed), then quoted values decode complete-or-split
+        (breaks folded per `yaml_fold_flow_lines` -- probed) with
+        trailing garbage refused (probed), aliases and tags fail
+        closed (unresolvable/unknown), and plain values fold
+        breaks to spaces -- except a value holding an EMPTY line
+        (a real blank folds `\n` while a stripped comment line
+        marks a broken doc -- probed -- indistinguishable
+        post-strip, so fail closed), a `- `/`? ` lead, or a `: `
+        inside (all probed flow errors -- fail closed). An empty
+        value reads `""` (null: never canonical). Tabs scan-error
+        anywhere in the scalar region (probed) -- except inside a
+        quoted span, where they are literal. A fresh unmatchable
+        object marks every fail-closed shape (never matching, and
+        the route gate withholds every route while any step
+        carries one)."""
+        _T = TestMatrixRow0
+        text = raw.strip()
+        text, ok = _T.yaml_strip_anchor_prefix(text)
+        if not ok or text.startswith("&"):
+            return object()
+        if text == "":
+            return ""
+        if text.startswith("'") or text.startswith('"'):
+            end = _T.yaml_quoted_span_end(text, 0)
+            if end is None:
+                return object()
+            trailing = text[end:]
+            if "\t" in trailing:
+                return object()
+            if _T.strip_yaml_comment(trailing).strip() != "":
+                return object()
+            return _T.unquote_scalar(
+                text[0] + _T.yaml_fold_flow_lines(
+                    text[1:end - 1], text[0]) + text[0])
+        if "\t" in text:
+            return object()
+        if text.startswith("*") or text.startswith("!"):
+            return object()
+        if text == "-" or text.startswith("- ") \
+                or text == "?" or text.startswith("? "):
+            return object()
+        if re.search(r":([ \t]|$)", text):
+            return object()
+        lines = text.split("\n")
+        if any(line.strip() == "" for line in lines):
+            return object()
+        return " ".join(line.strip() for line in lines)
 
     @staticmethod
     def yaml_block_scalar_header(rest):
@@ -19140,17 +19342,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         contribute [] on every route (a duplicate step means
         the workflow no longer runs ONE canonical static
         step -- fail closed, never the first match's
-        set)."""
+        set). An UNDECODABLE step name anywhere in the job
+        (a name the parser cannot decode -- never silently a
+        non-match) withholds every route the same way: the
+        workflow no longer provably runs ONE canonical
+        static step."""
         job = "haskell"
         items = self.job_step_items(ci_text, job)
         triples = self.job_steps(ci_text, job)
         steps = [(step_id, condition)
                  for _, condition, step_id in triples]
-        found = [
-            pos for pos, (dash_indent, first, body) in enumerate(
-                items)
-            if self.haskell_step_name(
-                dash_indent, first, body) == self.STATIC_STEP_NAME]
+        names = [
+            self.haskell_step_name(dash_indent, first, body)
+            for dash_indent, first, body in items]
+        if any(nm is not None and not isinstance(nm, str)
+               for nm in names):
+            return []  # an undecodable step name: not provably ONE
+        found = [pos for pos, nm in enumerate(names)
+                 if nm == self.STATIC_STEP_NAME]
         if not found:
             raise ValueError("CI static-gates step not found")
         if len(found) > 1:
@@ -19193,6 +19402,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if self.haskell_step_name(
                 dash_indent, first, body)
             == self.STATIC_STEP_NAME)
+
+    def static_step_undecodable_count(self, ci_text):
+        """How many `haskell`-job steps carry an UNDECODABLE
+        `name:` (a name the parser cannot decode -- neither
+        a canonical match nor silently a non-match): the
+        fail-closed flag -- the route gate withholds every
+        route while this is nonzero (see
+        `ci_static_step_invocations_on_route`)."""
+        return sum(
+            1 for dash_indent, first, body in
+            self.job_step_items(ci_text, "haskell")
+            for nm in [self.haskell_step_name(
+                dash_indent, first, body)]
+            if nm is not None and not isinstance(nm, str))
 
     def static_invocation_reachable(self, invocation, run_text,
                                      route):
@@ -19972,6 +20195,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         static_head = "      - name: Static gates (build-free)\n"
         self.assertEqual(ci_text.count(static_head), 1)
         self.assertEqual(self.static_step_name_count(ci_text), 1)
+        self.assertEqual(self.static_step_undecodable_count(ci_text), 0)
         conditioned = ci_text.replace(
             static_head,
             static_head
@@ -21103,6 +21327,163 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             want,
             self.ci_static_step_invocations_on_route(
                 parity, plainblank_text, "main"))
+        # Mutation (folded same-line plain step name -- the reported
+        # layout): a SECOND `Static gates (build-free)` step with
+        # `name: Static gates` on the key line and the INDENTED
+        # `(build-free)` continuation on the next line -- PyYAML
+        # folds the break to a space (probed), so the COMPLETE
+        # scalar decodes before comparison (a first-line-only read
+        # sees `Static gates` and counts one, crediting the first
+        # instead). The parsed count sees two (asserted) and BOTH
+        # routes' proven sets are EMPTY (fail closed); the parity
+        # parser still carries the suite from the FIRST step
+        # (asserted -- same first-match residual).
+        foldsameline_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-foldsameline\n"
+            "        name: Static gates\n"
+            "          (build-free)\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(foldsameline_text), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(foldsameline_text), 0)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, foldsameline_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, foldsameline_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(foldsameline_text))
+        # Mutation (anchored step name -- the reported layout): a
+        # SECOND `Static gates (build-free)` step with
+        # `name: &static-dupe-anchor Static gates (build-free)` --
+        # PyYAML strips the anchor and reads the canonical name
+        # (probed), so anchored forms resolve to their effective
+        # value before comparison (a literal read sees the
+        # `&anchor` prefix and counts one, crediting the first
+        # instead). The parsed count sees two (asserted) and BOTH
+        # routes' proven sets are EMPTY (fail closed); the parity
+        # parser still carries the suite from the FIRST step
+        # (asserted -- same first-match residual).
+        anchored_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-anchored\n"
+            "        name: &static-dupe-anchor"
+            " Static gates (build-free)\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(anchored_text), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(anchored_text), 0)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, anchored_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, anchored_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(anchored_text))
+        # Acceptance (anchored non-canonical name): a second step
+        # with `name: &static-other-anchor Some other name` keeps
+        # the count at one with BOTH routes crediting the canonical
+        # step (anchor resolution is exact -- decoding never
+        # invents duplicates).
+        anchorother_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-anchorother\n"
+            "        name: &static-other-anchor Some other name\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(anchorother_text), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(anchorother_text), 0)
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, anchorother_text, "pr"))
+        self.assertIn(
+            want,
+            self.ci_static_step_invocations_on_route(
+                parity, anchorother_text, "main"))
+        # Fail-closed mutants (undecodable step names -- never
+        # silently non-canonical): each twin below carries a name
+        # the parser cannot decode (an alias, a tag, a same-line
+        # `: ` value, a double anchor, an interior comment inside
+        # a plain value -- each grounded in PyYAML), so the
+        # canonical count stays one (asserted -- the twin is not
+        # a decoded duplicate) while the undecodable flag trips
+        # (asserted) and BOTH routes' proven sets are EMPTY (the
+        # uniqueness gate fails rather than quietly passing a
+        # name it cannot read).
+        failclosed_texts = {
+            "alias": "        name: *static-alias\n",
+            "tag": "        name: !ci-static Static gates\n",
+            "colon": "        name: Static gates: probe\n",
+            "doubleanchor": "        name: &a &b Static gates"
+                            " (build-free)\n",
+        }
+        for label, twin_line in failclosed_texts.items():
+            with self.subTest(twin=label):
+                twin_text = (
+                    ci_text[:next_dash + 1]
+                    + "      - name: intervening probe\n"
+                    "        run: echo probe\n"
+                    "      - id: static-%s\n" % label
+                    + twin_line
+                    + "        run: echo hi\n"
+                    + ci_text[next_dash + 1:])
+                self.assertEqual(
+                    self.static_step_name_count(twin_text), 1)
+                self.assertEqual(
+                    self.static_step_undecodable_count(twin_text),
+                    1)
+                self.assertEqual(
+                    self.ci_static_step_invocations_on_route(
+                        parity, twin_text, "pr"),
+                    [])
+                self.assertEqual(
+                    self.ci_static_step_invocations_on_route(
+                        parity, twin_text, "main"),
+                    [])
+        commentinside_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-commentinside\n"
+            "        name:\n"
+            "          Static gates\n"
+            "          # a comment\n"
+            "          (build-free)\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(commentinside_text), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(commentinside_text),
+            1)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, commentinside_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, commentinside_text, "main"),
+            [])
         # Unit pins for parsed step names (any layout): the
         # dash line's own `name:`, a body-line `name:`
         # after `id:` (key order never matters), a
@@ -21131,20 +21512,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # after the close, quotes opening on a LATER
         # indented line past blank/comment gaps (split
         # or COMPLETE there -- every value grounded in
-        # PyYAML), as do PLAIN NEXT-LINE names (the
-        # unquoted value on the first value line, one to
-        # three folded lines, trailing comments,
-        # key-line comments, blank/comment gaps,
-        # colon-without-space and `#`-without-space
-        # shapes, literal quote-/dash-led continuations
-        # -- every value grounded in PyYAML); two `name:`
-        # keys never match (broken YAML -- fail closed),
-        # as does a structurally undecodable block scalar
-        # (incl. a tab inside the block indent),
-        # an unclosed/trailing-garbage quoted span,
-        # an interior blank/comment or non-last comment
+        # PyYAML), as do PLAIN values WITH continuations
+        # whether they start on the key line or the first
+        # value line (one to three folded lines, trailing
+        # comments, key-line comments, blank/comment gaps,
+        # blank runs folding to newlines, colon-without-
+        # space and `#`-without-space shapes, literal
+        # quote-/dash-led continuations -- every value
+        # grounded in PyYAML), as do ANCHORED values (one
+        # `&anchor` stripped same-line or next-line, over
+        # plain, quoted, split, folded, and block scalars
+        # -- every value grounded in PyYAML), as do
+        # next-line BLOCK scalars (headers on the first
+        # value line, decoded against it) and multi-line
+        # FLOW values (plain and quoted breaks folded);
+        # two `name:` keys never match (broken YAML -- fail
+        # closed), as does a structurally undecodable block
+        # scalar (incl. a tab inside the block indent),
+        # an unclosed/trailing-garbage quoted span (incl.
+        # same-line trailing garbage and trailing deeper
+        # content), an interior comment or non-last comment
         # or tab or `: ` continuation in a plain value, a
-        # nested-mapping or sequence next line, or an
+        # same-line `: `/tab/`- `/`? `/`>`-led-non-header
+        # value, an alias, a tag, a bad or second anchor,
+        # or a flow value holding an empty line (every one
+        # flagged undecodable -- the route gate withholds
+        # every route while any step carries one); a
+        # nested-mapping or sequence next line reads `""`
+        # (a valid non-string, never canonical), as does an
         # empty value followed by a sibling key.
         name_cases = [
             ("name: Static gates (build-free)", [],
@@ -21455,6 +21850,191 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
               "            bbb",
               "        run: echo hi"],
              "aaa bbb"),
+            ("name: Static gates",
+             ["          (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: aaa",
+             ["          bbb",
+              "          ccc",
+              "        run: echo hi"],
+             "aaa bbb ccc"),
+            ("name: at 12:30",
+             ["          sharp",
+              "        run: echo hi"],
+             "at 12:30 sharp"),
+            ("name: see http://x",
+             ["          end",
+              "        run: echo hi"],
+             "see http://x end"),
+            ("name: a#b",
+             ["          c",
+              "        run: echo hi"],
+             "a#b c"),
+            ("name: it's x",
+             ["          y",
+              "        run: echo hi"],
+             "it's x y"),
+            ("name: foo",
+             ["          - item",
+              "        run: echo hi"],
+             "foo - item"),
+            ("name: foo",
+             ["          'bar baz'",
+              "        run: echo hi"],
+             "foo 'bar baz'"),
+            ("name: aaa",
+             ["            bbb",
+              "        run: echo hi"],
+             "aaa bbb"),
+            ("name: foo  # note",
+             ["        run: echo hi"],
+             "foo"),
+            ("name: foo",
+             ["",
+              "        run: echo hi"],
+             "foo"),
+            ("name: foo",
+             ["          # just a comment",
+              "        run: echo hi"],
+             "foo"),
+            ("name: foo # note",
+             ["",
+              "        run: echo hi"],
+             "foo"),
+            ("name: foo",
+             ["",
+              "",
+              "          bar",
+              "        run: echo hi"],
+             "foo\n\nbar"),
+            ("name: -foo",
+             ["        run: echo hi"],
+             "-foo"),
+            ("name: ?foo",
+             ["        run: echo hi"],
+             "?foo"),
+            ("name: &static-anchor Static gates (build-free)",
+             ["        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &a 'Static gates (build-free)'",
+             ["        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &a",
+             ["          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &a # comment",
+             ["          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &a",
+             ["",
+              "          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-anchornext",
+              "        name:",
+              "          &a Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &a Static gates",
+             ["          (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-anchorfoldnext",
+              "        name:",
+              "          &a Static gates",
+              "          (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &a 'Static gates",
+             ["          (build-free)'",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &a >-",
+             ["          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("name: &my-anchor_1 foo",
+             ["        run: echo hi"],
+             "foo"),
+            ("name: &a:b foo",
+             ["        run: echo hi"],
+             ":b foo"),
+            ("run: echo",
+             ["        id: static-bareanchornext",
+              "        name:",
+              "          &a",
+              "          Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-nextblockfold",
+              "        name:",
+              "          >-",
+              "            Static gates (build-free)",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-nextblocklit",
+              "        name:",
+              "          |",
+              "            foo",
+              "        run: echo hi"],
+             "foo\n"),
+            ("run: echo",
+             ["        id: static-nextblockempty",
+              "        name:",
+              "          |",
+              "        run: echo hi"],
+             ""),
+            (" {id: x, name: Static gates",
+             ["         (build-free),",
+              "         run: echo hi}"],
+             "Static gates (build-free)"),
+            (" {id: x, name: 'Static gates",
+             ["         (build-free)',",
+              "         run: echo hi}"],
+             "Static gates (build-free)"),
+            ("{id: x, name: &a Static gates (build-free),"
+             " run: echo}",
+             [], "Static gates (build-free)"),
+            (" {id: x, name: &a 'Static gates",
+             ["         (build-free)',",
+              "         run: echo hi}"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-plainblankone",
+              "        name:",
+              "          foo",
+              "",
+              "          bar",
+              "        run: echo hi"],
+             "foo\nbar"),
+            ("run: echo",
+             ["        id: static-plainblanktwo",
+              "        name:",
+              "          foo",
+              "",
+              "",
+              "          bar",
+              "        run: echo hi"],
+             "foo\n\nbar"),
+            ("name: 123",
+             ["        run: echo hi"],
+             "123"),
+            ("name: {a: b}",
+             ["        run: echo hi"],
+             "{a: b}"),
+            ("run: echo",
+             ["        id: static-plainintnext",
+              "        name:",
+              "          123",
+              "        run: echo hi"],
+             "123"),
         ]
         for first, body, want_name in name_cases:
             self.assertEqual(
@@ -21579,6 +22159,97 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
              "          aaa\tbbb",
              "        run: echo hi"])
         self.assertNotEqual(plain_tabbed, self.STATIC_STEP_NAME)
+        # Undecodable unit pins (every shape grounded in PyYAML):
+        # each name below is NEITHER a canonical match NOR silently
+        # a non-match -- it reads undecodable (not None, not a
+        # string), which trips `static_step_undecodable_count` and
+        # withholds every route in
+        # `ci_static_step_invocations_on_route`.
+        undecodable_singles = [
+            "name: *static-alias",
+            "name: !ci-static Static gates",
+            "name: &a &b foo",
+            "name: & foo",
+            "name: &a,b",
+            "name: &a/b",
+            "name: &a.b",
+            "name: a: b",
+            "name: a:",
+            "name: - foo",
+            "name: -",
+            "name: ? foo",
+            "name: ?",
+            "name: >foo",
+            "name: | bar",
+            "name: 'foo' garbage",
+            'name: "foo" garbage',
+            "name: a\tb",
+            "name: &a\tfoo",
+            "name: 'foo'\t# note",
+        ]
+        for first in undecodable_singles:
+            with self.subTest(name=first):
+                undecodable = self.haskell_step_name(
+                    6, first, ["        run: echo hi"])
+                self.assertIsNotNone(undecodable)
+                self.assertNotIsInstance(undecodable, str)
+                self.assertNotEqual(
+                    undecodable, self.STATIC_STEP_NAME)
+        undecodable_multis = [
+            ("name: 'foo'",
+             ["          bar",
+              "        run: echo hi"]),
+            ("name: {a: b}",
+             ["          junk",
+              "        run: echo hi"]),
+            ("name: foo # note",
+             ["          bar",
+              "        run: echo hi"]),
+            ("name: foo",
+             ["          bar: baz",
+              "        run: echo hi"]),
+            ("name: foo",
+             ["\t",
+              "          bar",
+              "        run: echo hi"]),
+            ("name: foo",
+             ["\t# comment",
+              "        run: echo hi"]),
+            ("name: &a",
+             ["          &b foo",
+              "        run: echo hi"]),
+            ("run: echo",
+             ["        id: static-qmarkjunk",
+              "        name:",
+              "          ? foo",
+              "          junk",
+              "        run: echo hi"]),
+            ("run: echo",
+             ["        id: static-flowjunk",
+              "        name:",
+              "          {a: b}",
+              "          junk",
+              "        run: echo hi"]),
+            ("run: echo",
+             ["        id: static-pipetext",
+              "        name:",
+              "          | bar",
+              "        run: echo hi"]),
+            (" {id: x, name: foo",
+             ["",
+              "         bar,",
+              "         run: echo hi}"]),
+            ("{id: x, name: a: b, run: echo}", []),
+            ("{id: x, name: - foo, run: echo}", []),
+        ]
+        for first, body in undecodable_multis:
+            with self.subTest(name=first):
+                undecodable = self.haskell_step_name(
+                    6, first, body)
+                self.assertIsNotNone(undecodable)
+                self.assertNotIsInstance(undecodable, str)
+                self.assertNotEqual(
+                    undecodable, self.STATIC_STEP_NAME)
         self.assertIsNone(
             self.haskell_step_name(6, "run: echo", []))
         for root in (".", "${{ github.workspace }}"):
@@ -24646,29 +25317,48 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # exact -- a nonzero-but-other code would pass vacuously past
         # a prerequisite failure instead of proving propagation),
         # with the suite call the LAST logged call (nothing runs
-        # after it -- the `sh` leaf stays unreached, asserted). The
-        # suppression legs then insert the reviewer's exact `set +e`
-        # / `set -e` pair around the suite line in scratch copies
-        # (the local copy reached via a transient symlink inside
-        # scripts/, so its `dirname`-based self-location still lands
-        # the real tree) and assert exit 0 with execution CONTINUING
-        # past the suite (later calls logged, the `sh` leaf reached
-        # locally) -- proving the live legs discriminate: a future
-        # suppression insertion flips them from 23 to 0 and fails
-        # this fixture. Route-independent by construction (the
+        # after it -- the `sh` leaf stays unreached, asserted). A
+        # fixture-only presence-only `docker` stub rides on PATH
+        # (the runner's host prerequisite loop runs BEFORE the
+        # static region, and the CI package setup installs no
+        # docker -- without the stub a Docker-less run exits 2 on
+        # the prerequisite instead of proving propagation); the
+        # stub resolves as `docker` under the fixture env
+        # (asserted) and is NEVER called (the static region
+        # invokes no docker -- asserted empty after every leg).
+        # The suppression legs then insert the reviewer's exact
+        # `set +e` / `set -e` pair around the suite line in scratch
+        # copies (the local copy runs from a SCRATCH checkout --
+        # a git-initialized scratch root carrying the mutated
+        # runner at `scripts/run-gates.sh`, so its
+        # `dirname`-based self-location lands the scratch tree;
+        # stubbed `python3`/`sh` need no other tree files) and
+        # assert exit 0 with execution CONTINUING past the suite
+        # (later calls logged, the `sh` leaf reached locally) --
+        # proving the live legs discriminate: a future suppression
+        # insertion flips them from 23 to 0 and fails this
+        # fixture. Nothing here writes to the source checkout
+        # (all fixture mutation goes to scratch dirs -- the
+        # scripts listing is identical before and after,
+        # asserted). Route-independent by construction (the
         # step's run text carries no route conditionals --
         # enablement per route stays the owned-cells test's job),
         # so one extraction covers both CI routes.
+        scripts_before = sorted(p.name for p in SCRIPTS.iterdir())
         bindir = self.fresh_path("suite-fail-bin")
         bindir.mkdir()
         self.write_stub(bindir / "python3", STUB_SUITE_FAIL_PYTHON)
         self.write_stub(bindir / "sh", STUB_SH_PASS)
+        self.write_stub(bindir / "docker", STUB_SUITE_DOCKER)
         call_log = self.fresh_path("suite-calls.log")
         env = dict(
             self.env_base,
             PATH="%s%s%s" % (bindir, os.pathsep,
                              os.environ.get("PATH", "")),
             HASKOKI_TEST_SUITE_CALL_LOG=str(call_log))
+        self.assertEqual(
+            shutil.which("docker", path=env["PATH"]),
+            str(bindir / "docker"))
         suite_line = ("python3 scripts/test-gate-modes.py"
                       " TestControllerContract TestMatrixRow0")
         want_call = ("CALL: <scripts/test-gate-modes.py>"
@@ -24687,34 +25377,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertEqual(calls[-1], want_call)
         self.assertFalse(
             any(line.startswith("SH: ") for line in calls))
+        self.assertFalse(
+            any(line.startswith("DOCKER: ") for line in calls))
         mutated = run_gates_text.replace(
             suite_line + "\n",
             "set +e\n" + suite_line + "\nset -e\n")
-        mut_path = self.fresh_path("mut-run-gates.sh")
-        mut_path.write_text(mutated)
-        mut_path.chmod(0o755)
-        link = SCRIPTS / (".t0-mut-%s.sh" % fresh_nonce())
-        if link.exists() or link.is_symlink():
-            link.unlink()
-        link.symlink_to(mut_path)
-        try:
-            if call_log.exists():
-                call_log.unlink()
-            proc = subprocess.run(
-                ["bash", "scripts/%s" % link.name, "--static-only"],
-                cwd=str(REPO), env=env, capture_output=True, text=True,
-                timeout=300)
-            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
-            calls = call_log.read_text().splitlines()
-            self.assertIn(want_call, calls)
-            self.assertNotEqual(calls[-1], want_call)
-            self.assertTrue(
-                any(line.startswith("SH: ") for line in calls))
-        finally:
-            if link.exists() or link.is_symlink():
-                link.unlink()
+        scratch = self.fresh_path("suite-suppress-root")
+        (scratch / "scripts").mkdir(parents=True)
+        runner_copy = scratch / "scripts" / "run-gates.sh"
+        runner_copy.write_text(mutated)
+        runner_copy.chmod(0o755)
+        self.git(scratch, "-c", "init.defaultBranch=main", "init", "-q",
+                 check=True)
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", "scripts/run-gates.sh", "--static-only"],
+            cwd=str(scratch), env=env, capture_output=True, text=True,
+            timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertNotEqual(calls[-1], want_call)
+        self.assertTrue(
+            any(line.startswith("SH: ") for line in calls))
+        self.assertFalse(
+            any(line.startswith("DOCKER: ") for line in calls))
         ci_text = (REPO / ".github" / "workflows" / "ci.yml").read_text()
         self.assertEqual(self.static_step_name_count(ci_text), 1)
+        self.assertEqual(self.static_step_undecodable_count(ci_text), 0)
         items = self.job_step_items(ci_text, "haskell")
         positions = [
             pos for pos, (dash_indent, first, body) in enumerate(items)
@@ -24741,6 +25432,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         calls = call_log.read_text().splitlines()
         self.assertIn(want_call, calls)
         self.assertEqual(calls[-1], want_call)
+        self.assertFalse(
+            any(line.startswith("DOCKER: ") for line in calls))
         mut_step = self.fresh_path("ci-static-step-mut.sh")
         mut_step.write_text(
             consumed.replace(suite_line + "\n",
@@ -24755,6 +25448,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         calls = call_log.read_text().splitlines()
         self.assertIn(want_call, calls)
         self.assertNotEqual(calls[-1], want_call)
+        self.assertFalse(
+            any(line.startswith("DOCKER: ") for line in calls))
+        self.assertEqual(
+            sorted(p.name for p in SCRIPTS.iterdir()), scripts_before)
 
     def test_task0_funnel_shape_snapshot(self):
         # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0
