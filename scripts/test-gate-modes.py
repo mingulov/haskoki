@@ -10377,7 +10377,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 if command.strip()]
 
     @staticmethod
-    def reachable_shell_commands_scoped(text, event=None, ref=None):
+    def reachable_shell_commands_scoped(text, event=None, ref=None,
+                                        argv1=None):
         """`([(command, depth, guaranteed)], [(index, depth)])` of
         shell run text: every reachable simple command with its
         subshell nesting AND whether it runs on every path from
@@ -10388,15 +10389,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         pipeline element of a real pipe (the index
         its first yielded command would take, or the next
         command's when the body yields nothing). Same yield set
-        as `reachable_shell_commands_with_depths`; serves the
-        launch-env fold (which latches `readonly` marks only
-        where guaranteed) and the sdist-rebuild cwd tracker
-        (which gives each subshell body its own directory
-        frame)."""
+        as `reachable_shell_commands_with_depths` (plus the
+        mode's `$1` when `argv1` is given -- threaded to the
+        shared parser, so a mode gate takes exactly one side
+        per mode there too); serves the launch-env fold (which
+        latches `readonly` marks only where guaranteed), the
+        sdist-rebuild cwd tracker (which gives each subshell
+        body its own directory frame), and the owned-cell cwd
+        walk (same frames, plus the local modes)."""
         out, scopes, guarantees, spans = [], [], [], []
         TestMatrixRow0.shell_parse_list(
             TestMatrixRow0.shell_tokens(text), [0], True, True, out, (),
-            event, ref, 0, scopes, [False], spans, guarantees)
+            event, ref, 0, scopes, [False], spans, guarantees, argv1)
         kept = [(command, depth, sure)
                 for command, depth, sure in zip(out, scopes, guarantees)
                 if command.strip()]
@@ -16727,6 +16731,109 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # step executing in every mode -- the design contract).
     STATIC_STEP_NAME = "Static gates (build-free)"
 
+    # The symbolic tracked cwd of the checkout root: its
+    # ABSOLUTE spelling is unknowable statically (a
+    # runner-side path), so the owned-cell cwd walk starts
+    # here and credits a staged spelling only while the
+    # track still EQUALS this value. Through the shared
+    # `rebuild_cd_target` only no-op (`cd` with several
+    # operands, `cd ""`) and dot-cancellation (`cd .`, `cd
+    # sub/..` -- logical, as the tracker resolves) `cd`s
+    # return to it; an absolute `cd` (even to the true
+    # root -- unprovable), an unknown operand (`$HOME`,
+    # `-`, `~`, `$`-carrying, dashed), or any
+    # `pushd`/`popd` leaves it forever. Every such
+    # departure withholds credit (fail closed): a command
+    # the tracker cannot prove at the staged path is not
+    # the staged command.
+    CHECKOUT_ROOT_CWD = "<checkout-root>"
+
+    @staticmethod
+    def apply_cwd_frames(commands, spans, start_cwd):
+        """`[(command, cwd), ...]`: the tracked working
+        directory AT each reachable scoped command -- the
+        scope-frame dance the sdist-rebuild walker
+        (`rebuild_payload_builds_and_tests`) uses, factored
+        for the owned-cell invocation checks: every
+        `(...)` / command-substitution body and pipeline
+        element gets its own directory frame
+        (fresh-inherited from its parent shell at the span
+        start -- a subshell inherits the CURRENT cwd at
+        entry, a subshell-internal `cd` never leaks back
+        out, and sibling bodies never see each other's),
+        while `{ ...; }` groups and `if` branches share
+        their shell's frame (transparent -- a conditional
+        `cd` out conservatively poisons, fail closed).
+        `cd` operands resolve through the shared
+        `rebuild_cd_target` (absolute replaces, relative
+        resolves, unknown poisons); any `pushd`/`popd`
+        poisons the scope cwd to unknown (a stack-tracked
+        jump the tracker cannot prove); `dirs` is
+        display-only and changes nothing. Command
+        recognition mirrors the rebuild walker (leading
+        `VAR=` strip, then the shared `time` / `command` /
+        `exec` peel -- a `cd` wrapped in any of those still
+        moves the tracker). Unlike the rebuild walker,
+        interpreter `-c` strings stay OPAQUE (never
+        recursed): the owned-cell spelling stage never
+        looks inside them, and a `cd` hiding in one cannot
+        move the outer shell (matching bash -- `sh -c 'cd
+        /tmp'` leaves the parent where it was)."""
+        _T = TestMatrixRow0
+        frames = {0: start_cwd}
+        starts = {}
+        for index, want in spans:
+            starts.setdefault(index, []).append(want)
+        prev = 0
+        out = []
+        for pos, (command, nested, _) in enumerate(commands):
+            reset_here = set()
+            for want in sorted(starts.get(pos, ())):
+                if want <= nested and want - 1 in frames:
+                    frames[want] = frames[want - 1]
+                    reset_here.add(want)
+            if nested not in reset_here and (
+                    nested > prev or nested not in frames):
+                frames[nested] = frames.get(nested - 1)
+            prev = nested
+            try:
+                argv = shlex.split(
+                    _T.strip_redirections(command), posix=True)
+            except ValueError:
+                argv = []
+            while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*\+?=",
+                                   argv[0]):
+                argv.pop(0)
+            argv, _, _ = _T.peel_time_command(argv)
+            if argv:
+                exe = os.path.basename(argv[0])
+                if exe == "cd":
+                    frames[nested] = _T.rebuild_cd_target(
+                        argv[1:], frames.get(nested))
+                elif exe == "pushd" or exe == "popd":
+                    frames[nested] = None
+                # `dirs` is display-only: never moves.
+            out.append((command, frames.get(nested)))
+        return out
+
+    @staticmethod
+    def scoped_command_cwds(text, start_cwd, event=None, ref=None,
+                            argv1=None):
+        """`[(command, cwd), ...]` of shell text through the
+        shared preprocessing the callers apply first
+        (continuation join, heredoc bodies removed, comments
+        cut -- the same contract as `reachable_shell_commands`
+        at these call sites): every reachable simple command
+        (the same yield set -- same parser) with the tracked
+        working directory AT it (`apply_cwd_frames` from
+        `start_cwd`). Serves the owned-cell invocation checks
+        (CI + local), which credit a staged spelling only at
+        the proven checkout root."""
+        _T = TestMatrixRow0
+        commands, spans = _T.reachable_shell_commands_scoped(
+            text, event, ref, argv1)
+        return _T.apply_cwd_frames(commands, spans, start_cwd)
+
     def ci_static_step_invocations_on_route(self, parity, ci_text,
                                               route):
         """The `Static gates (build-free)` step's parsed
@@ -16825,16 +16932,31 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         removed, comments cut, per-route reachability,
         redirections cut) spells exactly `<interp> <script>
         <argv...>` with an interpreter the parity parser
-        accepts (`python3`/`sh`/`bash`). A dead-on-arrival
-        invocation (past an `exit 0`, behind a route gate that
-        kills the tail) never counts."""
+        accepts (`python3`/`sh`/`bash`) WHILE the tracked
+        working directory AT it is the proven checkout root
+        (the step starts there -- the workdir gate proves it
+        -- and the walk tracks every `cd`/`pushd`/`popd`
+        into subshell bodies: a `cd /tmp` before the
+        invocation -- around it, or enclosing it in a
+        subshell inheriting the moved cwd -- resolves the
+        RELATIVE staged spelling elsewhere, so it is not
+        the staged command). A dead-on-arrival invocation
+        (past an `exit 0`, behind a route gate that kills
+        the tail) never counts."""
         script, argv = invocation
         event = self.ROUTE_EVENTS[route]
         ref = self.ROUTE_REFS[route]
         code = re.sub(r"\\\n", "", run_text)
         code = self.strip_heredoc_bodies(code)
-        for command in self.reachable_shell_commands(
-                self.strip_shell_comments(code), event, ref):
+        for command, cwd in self.scoped_command_cwds(
+                self.strip_shell_comments(code),
+                self.CHECKOUT_ROOT_CWD, event, ref):
+            if cwd != self.CHECKOUT_ROOT_CWD:
+                # A moved or unknown cwd resolves the
+                # RELATIVE staged spelling away from the
+                # staged file (or nowhere provable) -- not
+                # the staged command.
+                continue
             try:
                 words = shlex.split(
                     self.strip_redirections(command), posix=True)
@@ -17166,11 +17288,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         transitively, so a helper calling the suite through
         a wrapper counts too; an UNCALLED function
         contributes nothing, as does anything
-        dynamic/unknown -- fail closed). Invocation spelling
-        mirrors the parity parser exactly (`python3`/`sh`/
-        `bash` with the `-I` strip). Raises ValueError when
-        the region markers are missing (like the parity
-        parser it filters)."""
+        dynamic/unknown -- fail closed). Every counted
+        command -- top-level or called-body -- must ALSO
+        sit at the proven runner root: the walk tracks
+        every `cd`/`pushd`/`popd` through the region into
+        subshell bodies (a `cd /tmp` before the invocation
+        -- around it, or enclosing it in a subshell
+        inheriting the moved cwd -- resolves the RELATIVE
+        staged spelling elsewhere, so it is not the staged
+        command), and each called body inherits its
+        CALL-SITE cwd (a `cd /tmp` inside the body, or a
+        call reached after a top-level `cd /tmp`, drops
+        the body's invocations). Directory changes on the
+        ENTRY PATH before the region markers stay
+        unmodeled (the region walk starts at the proven
+        runner root -- the startup `cd` to `$(dirname
+        $0)/..`). Invocation spelling mirrors the parity
+        parser exactly (`python3`/`sh`/`bash` with the `-I`
+        strip). Raises ValueError when the region markers
+        are missing (like the parity parser it filters)."""
         region = self.local_static_region_text(run_gates_text)
         if not self.local_region_reached_from_entry(
                 run_gates_text, argv1):
@@ -17178,24 +17314,42 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         code = re.sub(r"\\\n", "", region)
         code = self.strip_heredoc_bodies(code)
         code = self.strip_shell_comments(code)
-        top = self.reachable_shell_commands(code, argv1=argv1)
+        top = self.scoped_command_cwds(
+            code, self.CHECKOUT_ROOT_CWD, argv1=argv1)
         bodies = self.local_region_function_bodies(code)
-        body_cmds = {
-            name: self.reachable_shell_commands(body, argv1=argv1)
+        body_scoped = {
+            name: self.reachable_shell_commands_scoped(
+                body, argv1=argv1)
             for name, body in bodies.items()}
-        reached = set()
-        agenda = list(top)
-        while agenda:
-            target = self.local_region_call_target(
-                agenda.pop(), bodies)
-            if target is not None and target not in reached:
-                reached.add(target)
-                agenda.extend(body_cmds[target])
         pool = list(top)
-        for name in reached:
-            pool.extend(body_cmds[name])
+        walked = set()
+        agenda = []
+        for command, cwd in top:
+            target = self.local_region_call_target(
+                command, bodies)
+            if target is not None:
+                agenda.append((target, cwd))
+        while agenda:
+            name, entry = agenda.pop()
+            if (name, entry) in walked:
+                continue
+            walked.add((name, entry))
+            scoped, spans = body_scoped[name]
+            for command, cwd in self.apply_cwd_frames(
+                    scoped, spans, entry):
+                pool.append((command, cwd))
+                target = self.local_region_call_target(
+                    command, bodies)
+                if target is not None:
+                    agenda.append((target, cwd))
         spelled = []
-        for command in pool:
+        for command, cwd in pool:
+            if cwd != self.CHECKOUT_ROOT_CWD:
+                # A moved or unknown cwd resolves the
+                # RELATIVE staged spelling away from the
+                # staged file (or nowhere provable) -- not
+                # the staged command.
+                continue
             try:
                 words = shlex.split(
                     self.strip_redirections(command), posix=True)
@@ -19078,6 +19232,194 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     self.assertEqual(
                         self.workflow_admits_route(text, route),
                         verdict)
+        # Mutation (CI subshell directory -- the reported
+        # shape): the scoped invocation moves into a
+        # SUBSHELL after `cd /tmp`, with `|| :` on the
+        # subshell (multi-line -- the suite line still
+        # starts with `python3`, so the parity parser
+        # still carries it, asserted): bash tries
+        # `/tmp/scripts/test-gate-modes.py` (missing --
+        # probed) and the step CONTINUES via `|| :`
+        # WITHOUT running the suite -- so BOTH routes'
+        # proven sets must DROP it (a directory-blind
+        # spelling check still passes instead). Earlier
+        # invocations stay proven (asserted non-empty --
+        # the drop is cwd-scoped, not a wholesale empty).
+        # The plain `cd /tmp` on its own line before the
+        # intact suite line drops it the same way, as does
+        # a subshell-INTERNAL `cd /tmp` (the subshell
+        # inherits the root cwd, then moves itself --
+        # probed); a sealed subshell-internal `cd` BEFORE
+        # the intact suite line keeps BOTH routes crediting
+        # (the move never leaks back out -- probed -- and
+        # the suite still runs at the root).
+        subshell_cd = ci_text.replace(
+            scoped_run_line,
+            "          cd /tmp; (\n"
+            + scoped_run_line
+            + "          ) || :\n")
+        self.assertIn(
+            "python3 scripts/test-gate-modes.py TestControllerContract"
+            " TestMatrixRow0",
+            subshell_cd)
+        self.assertIn(want, parity.parse_ci_step(subshell_cd))
+        for route in ("pr", "main"):
+            with self.subTest(shape="subshell-cd", route=route):
+                proven = self.ci_static_step_invocations_on_route(
+                    parity, subshell_cd, route)
+                self.assertNotIn(want, proven)
+                self.assertTrue(proven)
+        plain_cd = ci_text.replace(
+            scoped_run_line,
+            "          cd /tmp\n" + scoped_run_line)
+        self.assertIn(want, parity.parse_ci_step(plain_cd))
+        for route in ("pr", "main"):
+            with self.subTest(shape="plain-cd", route=route):
+                proven = self.ci_static_step_invocations_on_route(
+                    parity, plain_cd, route)
+                self.assertNotIn(want, proven)
+                self.assertTrue(proven)
+        inner_cd = ci_text.replace(
+            scoped_run_line,
+            "          (cd /tmp;\n"
+            + scoped_run_line
+            + "          ) || :\n")
+        self.assertIn(want, parity.parse_ci_step(inner_cd))
+        for route in ("pr", "main"):
+            with self.subTest(shape="inner-cd", route=route):
+                proven = self.ci_static_step_invocations_on_route(
+                    parity, inner_cd, route)
+                self.assertNotIn(want, proven)
+                self.assertTrue(proven)
+        sealed_cd = ci_text.replace(
+            scoped_run_line,
+            "          (cd /tmp; echo probe)\n" + scoped_run_line)
+        for route in ("pr", "main"):
+            with self.subTest(shape="sealed-cd", route=route):
+                self.assertIn(
+                    want,
+                    self.ci_static_step_invocations_on_route(
+                        parity, sealed_cd, route))
+        # Mutation (local subshell directory -- the same
+        # defect on the local route): `cd /tmp; ( suite )
+        # || :` in the static region drops the scoped suite
+        # from BOTH modes' reachable lists (the parity list
+        # still carries it, asserted), while a sealed
+        # subshell-internal `cd` before the intact line
+        # keeps both modes crediting; a `cd /tmp` INSIDE a
+        # called function body (before the suite) and a
+        # call reached AFTER a top-level `cd /tmp` both
+        # drop it (the body inherits the call-site cwd --
+        # probed).
+        local_suite_line = ("python3 scripts/test-gate-modes.py"
+                            " TestControllerContract TestMatrixRow0\n")
+        self.assertEqual(run_gates_text.count(local_suite_line), 1)
+        local_subshell_cd = run_gates_text.replace(
+            local_suite_line,
+            "cd /tmp; (\n" + local_suite_line + ") || :\n")
+        self.assertIn(
+            want, parity.parse_local_region(local_subshell_cd))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, local_subshell_cd,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, local_subshell_cd, self.ARGV1_UNSET))
+        local_sealed_cd = run_gates_text.replace(
+            local_suite_line,
+            "(cd /tmp; echo probe)\n" + local_suite_line)
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, local_sealed_cd,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, local_sealed_cd, self.ARGV1_UNSET))
+        body_cd = run_gates_text.replace(
+            local_suite_line,
+            "run_task0_suite() {\n"
+            "  cd /tmp\n"
+            "  " + local_suite_line +
+            "}\n"
+            "run_task0_suite\n")
+        self.assertIn(want, parity.parse_local_region(body_cd))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_cd, self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, body_cd, self.ARGV1_UNSET))
+        call_after_cd = run_gates_text.replace(
+            local_suite_line,
+            "run_task0_suite() {\n"
+            "  " + local_suite_line +
+            "}\n"
+            "cd /tmp\n"
+            "run_task0_suite\n")
+        self.assertIn(
+            want, parity.parse_local_region(call_after_cd))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, call_after_cd,
+                self.RUN_GATES_STATIC_ARGV1))
+        self.assertNotIn(
+            want,
+            self.local_region_invocations_reachable(
+                parity, call_after_cd, self.ARGV1_UNSET))
+        # Unit pins for the owned-cell cwd walk (minimal
+        # shell texts -- exact `[(command, cwd), ...]`): a
+        # subshell inherits the CURRENT cwd at entry (a
+        # `cd` before it moves the body too); a
+        # subshell-internal `cd` never leaks back out
+        # (the parent keeps the root); any `pushd`/`popd`
+        # poisons to unknown while `dirs` never moves;
+        # no-op and dot `cd`s keep the root (a bare `cd`
+        # -- `$HOME` -- poisons, and `cd sub/..` cancels
+        # back logically, as the shared tracker resolves);
+        # wrapped (`time`/`command`/env-prefixed) and
+        # grouped (`{ ...; }`) `cd`s still move.
+        root = self.CHECKOUT_ROOT_CWD
+        cwd_cases = [
+            ("cd /tmp\npwd",
+             [("cd /tmp", "/tmp"), ("pwd", "/tmp")]),
+            ("cd /tmp; (pwd) || :",
+             [("cd /tmp", "/tmp"), ("pwd", "/tmp"),
+              (":", "/tmp")]),
+            ("(cd /tmp; pwd); pwd",
+             [("cd /tmp", "/tmp"), ("pwd", "/tmp"),
+              ("pwd", root)]),
+            ("pushd /tmp\npwd",
+             [("pushd /tmp", None), ("pwd", None)]),
+            ("popd\npwd",
+             [("popd", None), ("pwd", None)]),
+            ("dirs\npwd",
+             [("dirs", root), ("pwd", root)]),
+            ("cd .\ncd\npwd",
+             [("cd .", root), ("cd", None), ("pwd", None)]),
+            ("cd sub/..\npwd",
+             [("cd sub/..", root), ("pwd", root)]),
+            ("time cd /tmp\npwd",
+             [("time cd /tmp", "/tmp"), ("pwd", "/tmp")]),
+            ("command cd /tmp\npwd",
+             [("command cd /tmp", "/tmp"), ("pwd", "/tmp")]),
+            ("FOO=1 cd /tmp\npwd",
+             [("FOO=1 cd /tmp", "/tmp"), ("pwd", "/tmp")]),
+            ("{ cd /tmp; }\npwd",
+             [("cd /tmp", "/tmp"), ("pwd", "/tmp")]),
+        ]
+        for text, want_cwds in cwd_cases:
+            with self.subTest(walk=text):
+                self.assertEqual(
+                    self.scoped_command_cwds(text, root),
+                    want_cwds)
 
     def test_task0_funnel_shape_snapshot(self):
         # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0
