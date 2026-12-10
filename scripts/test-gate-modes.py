@@ -5375,6 +5375,285 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return _T.yaml_line_has_block_breaker(line)
 
     @staticmethod
+    def yaml_body_line_is_poisoned(line):
+        """True when one mapping-body line evidences a doc PyYAML
+        rejects: a blank bearing a breaker (a tab-only blank
+        scan-errors, probed -- tabs never pad a blank line), a
+        `#` comment bearing rejected control (a tab inside
+        comment TEXT is valid -- skipped scanning, probed --
+        so comments test control only), or any other line
+        bearing rejected control anywhere or a tab outside its
+        trailing comment (see `yaml_value_text_is_poisoned` --
+        a tab inside comment text stays valid, which
+        `yaml_scan_line_is_poisoned` does not allow: owned
+        continuation scans keep that stricter read, while
+        region scans spanning unread keys must not mistake a
+        valid trailing comment for poison)."""
+        _T = TestMatrixRow0
+        if line.strip() == "":
+            return _T.yaml_line_has_block_breaker(line)
+        if re.match(r" *#", line):
+            return _T.yaml_has_rejected_control(line)
+        return _T.yaml_value_text_is_poisoned(line)
+
+    @staticmethod
+    def yaml_lines_have_poison(lines):
+        """True when a mapping-body line list evidences a doc
+        PyYAML rejects -- rejected control anywhere, or a tab
+        outside comment text -- read with region discipline:
+        block-scalar content lines (past a `|`/`>` header at any
+        column, down to the next line at or above the entry
+        column -- an explicit-indent under-cut line refuses,
+        like the decoders) and multi-line quoted-span lines
+        (past an unclosed quote, down to its close) skip
+        interior tabs (literal content, probed -- the
+        block-tab pins stay valid); every other line reads
+        comment-aware (see `yaml_body_line_is_poisoned`), so
+        valid trailing comments never trip it. A poisoned line
+        ANYWHERE in the list refuses the owning decode (fail
+        closed -- never a carrying prefix or a silent
+        absent-default)."""
+        return TestMatrixRow0.yaml_cached_lines_have_poison(
+            tuple(lines))[0]
+
+    @staticmethod
+    def yaml_lines_hide_key(lines):
+        """True when a mapping-body line list may hide the
+        sought key: some colon-bearing structural line is
+        poisoned (a poisoned `i\\x0bf:` may BE a hidden `if:`
+        -- indistinguishable without vaporizing the poison,
+        which is the bug -- so fail closed), while a
+        poisoned line WITHOUT key syntax (a stray
+        continuation or garbage line) cannot hide one (a
+        genuinely absent key reads absent there). Block
+        content and quoted-span interiors never hide (they
+        cannot carry key syntax either -- valid content tabs
+        stay sheltered)."""
+        return TestMatrixRow0.yaml_cached_lines_have_poison(
+            tuple(lines))[1]
+
+    @staticmethod
+    @functools.lru_cache(maxsize=4096)
+    def yaml_cached_lines_have_poison(lines):
+        """The memoized core of `yaml_lines_have_poison` and
+        `yaml_lines_hide_key` (`lines` a tuple -- every
+        region precheck routes through here so repeated
+        decodes of one body scan once): `(poison, hide)`
+        (hide implies poison -- a hidden key needs a
+        poisoned line)."""
+        _T = TestMatrixRow0
+        poison = False
+        hide = False
+        block_indent = None
+        block_cut = None
+        span = None
+        for line in lines:
+            if poison and hide:
+                return (True, True)
+            if span is not None:
+                if _T.yaml_has_rejected_control(line):
+                    poison = True
+                span = span + "\n" + line
+                end = _T.yaml_quoted_span_end(span, 0)
+                if end is not None:
+                    trailing = span[end:]
+                    if _T.yaml_value_text_is_poisoned(trailing):
+                        poison = True
+                        if ":" in trailing:
+                            hide = True
+                    span = None
+                continue
+            if block_indent is not None:
+                if line.strip() == "":
+                    if _T.yaml_has_rejected_control(line):
+                        poison = True
+                    limit = block_cut if block_cut is not None \
+                        else block_indent + 1
+                    if "\t" in line[:limit]:
+                        poison = True
+                    continue
+                findent = len(line) - len(line.lstrip(" "))
+                if findent <= block_indent:
+                    block_indent = None
+                    block_cut = None
+                elif block_cut is not None and findent < block_cut:
+                    if line.lstrip(" ").startswith("#"):
+                        block_indent = None
+                        block_cut = None
+                    else:
+                        poison = True
+                        hide = True
+                        continue
+                elif _T.yaml_has_rejected_control(line):
+                    poison = True
+                    continue
+                else:
+                    continue
+            if line.strip() == "":
+                if _T.yaml_line_has_block_breaker(line):
+                    poison = True
+                continue
+            if re.match(r" *#", line):
+                if _T.yaml_has_rejected_control(line):
+                    poison = True
+                continue
+            if _T.yaml_value_text_is_poisoned(line):
+                poison = True
+                if ":" in line:
+                    hide = True
+            content = line.lstrip(" ")
+            pair = _T.yaml_split_key_value(content)
+            if pair is None:
+                continue
+            text, ok = _T.yaml_strip_anchor_prefix(
+                pair[1].lstrip(" "))
+            if not ok or text.startswith("&"):
+                continue
+            header = _T.yaml_block_scalar_header(text)
+            if header is not None:
+                block_indent = len(line) - len(content)
+                block_cut = (block_indent + header[2]
+                             if header[2] is not None else None)
+                continue
+            if text.startswith("'") or text.startswith('"'):
+                if _T.yaml_quoted_span_end(text, 0) is None:
+                    span = text
+        return (poison, hide)
+
+    @staticmethod
+    def yaml_step_item_has_poison(dash_indent, first, body):
+        """True when one step item evidences a doc PyYAML
+        rejects: its dash remainder or any body line does (see
+        `yaml_lines_have_poison` -- the dash remainder seeds
+        the region scan at the step-key column, so a
+        dash-carried block header (`- run: |`) or split quote
+        still shelters its valid content tabs, while poison
+        anywhere else in the item -- before the first key,
+        past a clean sibling, or in an unread key -- refuses
+        every decoder of the item, fail closed)."""
+        _T = TestMatrixRow0
+        column = _T.step_key_indent(dash_indent, first, body)
+        seed = " " * column + first.lstrip(" ")
+        return _T.yaml_lines_have_poison([seed] + list(body))
+
+    @staticmethod
+    def yaml_step_item_hides_key(dash_indent, first, body):
+        """True when one step item may hide the sought key --
+        some colon-bearing dash/body line is poisoned (see
+        `yaml_lines_hide_key`): a present key reads broken
+        on ANY item poison (see
+        `yaml_step_item_has_poison`), while an absent key
+        reads broken only here (a poisoned line without key
+        syntax cannot hide one -- a genuinely absent key
+        reads absent there)."""
+        _T = TestMatrixRow0
+        column = _T.step_key_indent(dash_indent, first, body)
+        seed = " " * column + first.lstrip(" ")
+        return _T.yaml_lines_hide_key([seed] + list(body))
+
+    @staticmethod
+    @functools.lru_cache(maxsize=1024)
+    def yaml_job_header_has_poison(workflow_text, job):
+        """True when the `job` header (its mapping lines outside
+        the steps block -- before `steps:` plus any 4-space keys
+        past it, with the steps interior left to the step-item
+        scans so trailing steps still itemize) evidences a doc
+        PyYAML rejects (see `yaml_lines_have_poison`): a
+        poisoned `runs-on:`, unknown key, nested block, or
+        job-key line refuses the job-level verdicts, fail
+        closed -- never a silent absent-default."""
+        _T = TestMatrixRow0
+        section = _T.job_section(workflow_text, job)
+        if not section:
+            return False
+        lines = _T.yaml_text_lines(section)
+        start = None
+        for pos, line in enumerate(lines):
+            value = _T.yaml_indented_keyed_value(line, 4, "steps")
+            if value is None:
+                continue
+            if _T.strip_yaml_comment(value).strip() == "":
+                start = pos
+                break
+        if start is None:
+            return _T.yaml_lines_have_poison(lines)
+        end = None
+        for stop in range(start + 1, len(lines)):
+            line = lines[stop]
+            if line.strip() == "" or re.match(r"\s*#", line):
+                continue
+            if _T.yaml_line_has_block_breaker(line):
+                continue  # step-region poison: the item scans
+                # own it (it never ends the block there
+                # either -- trailing steps still itemize)
+            if len(line) - len(line.lstrip(" ")) <= 4:
+                end = stop
+                break
+        if end is None:
+            return _T.yaml_lines_have_poison(lines[:start + 1])
+        return _T.yaml_lines_have_poison(
+            lines[:start + 1] + lines[end:])
+
+    @staticmethod
+    def yaml_defaults_block_has_poison(lines, at, level):
+        """True when the `defaults:` block opening at `lines[at]`
+        (down to, not including, the next line at indent
+        `level` or shallower) evidences a doc PyYAML rejects
+        (see `yaml_lines_have_poison`): a poisoned `run:` /
+        `shell:` / `working-directory:` key or value line
+        refuses the level, fail closed -- never a silent
+        fall-through to a farther default."""
+        _T = TestMatrixRow0
+        end = len(lines)
+        for stop in range(at + 1, len(lines)):
+            line = lines[stop]
+            if line.strip() == "" or re.match(r"\s*#", line):
+                continue
+            if _T.yaml_line_has_block_breaker(line):
+                continue  # a poisoned line never ends the
+                # block early (it stays inside the scanned
+                # slice, where it refuses the level)
+            if len(line) - len(line.lstrip(" ")) <= level:
+                end = stop
+                break
+        return _T.yaml_lines_have_poison(lines[at:end])
+
+    @staticmethod
+    @functools.lru_cache(maxsize=1024)
+    def yaml_on_region_has_poison(workflow_text):
+        """True when the workflow's top-level `on:` region (or a
+        poisoned top-level key line, which may BE a hidden
+        `on:` -- indistinguishable without guessing, so fail
+        closed) evidences a doc PyYAML rejects: any poisoned
+        column-0 line, or any poisoned line under the `on:` key
+        down to the next column-0 line (see
+        `yaml_lines_have_poison`). Indented lines outside the
+        `on:` region belong to their own region scans (a
+        poisoned step never closes the triggers -- trailing
+        steps still itemize)."""
+        _T = TestMatrixRow0
+        lines = _T.yaml_text_lines(workflow_text)
+        for line in lines:
+            if line == "" or line[0] in " \t":
+                continue
+            if _T.yaml_body_line_is_poisoned(line):
+                return True
+        start = None
+        for pos, line in enumerate(lines):
+            if _T.yaml_indented_keyed_value(line, 0, "on") \
+                    is not None:
+                start = pos
+                break
+        if start is None:
+            return False
+        region = []
+        for line in lines[start + 1:]:
+            if line != "" and line[0] not in " \t":
+                break
+            region.append(line)
+        return _T.yaml_lines_have_poison(region)
+
+    @staticmethod
     def yaml_split_key_value(content):
         """`(key, value)`: the decoded mapping key + raw value text
         of a one-line `key: value` mapping entry, or None when
@@ -5389,13 +5668,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         callers' broken sentinels). A quoted key must close
         before the colon (spaces may pad it); a plain key runs
         to the first `:` (the historical matchers accept
-        `key:value` too, so no space is required). Padding
-        strips spaces ONLY (never a blanket `strip()`, which
-        would silently vaporize a trailing tab or control
-        character the value decoders must refuse -- probed
-        scanner/reader errors)."""
+        `key:value` too, so no space is required). Key and
+        outer padding strip spaces and newlines ONLY
+        (newlines from multi-line flow joins -- never a
+        blanket `strip()`, which would silently vaporize a
+        trailing tab or control character the value decoders
+        must refuse -- probed scanner/reader errors -- and
+        ghost-match a poisoned key to its clean twin)."""
         _T = TestMatrixRow0
-        text = content.strip(" ")
+        text = content.strip(" \n")
         if text.startswith("'") or text.startswith('"'):
             key, after = _T.yaml_quoted_key(text)
             if key is None:
@@ -5405,7 +5686,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             cut = text.find(":")
             if cut <= 0:
                 return None
-            key, rest = text[:cut].strip(), text[cut + 1:]
+            key, rest = text[:cut].strip(" \n"), text[cut + 1:]
             if key == "":
                 return None
         return (key, rest)
@@ -5450,7 +5731,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return (None, None)
         rest = text[i:]
         pad = 0
-        while pad < len(rest) and rest[pad] in " \t":
+        while pad < len(rest) and rest[pad] == " ":
             pad += 1
         if pad >= len(rest) or rest[pad] != ":":
             return (None, None)
@@ -5819,7 +6100,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         line (single-line form), or a rejected-control,
         tab-indented, or tab-bearing sibling line (block form --
         deeper interior tabs stay literal content, probed) reads
-        None (broken YAML -- the step never runs, fail closed)."""
+        None (broken YAML -- the step never runs, fail closed). A
+        poisoned line anywhere else in the item (see
+        `yaml_step_item_has_poison`) reads None too (an absent
+        `run:` reads None either way)."""
         _T = TestMatrixRow0
         key_indent = _T.step_key_indent(dash_indent, first, body)
         keyed = _T.yaml_keyed_value(first, "run")
@@ -5836,6 +6120,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if found is None:
                 return None
             rest, follow = found
+        if _T.yaml_step_item_has_poison(dash_indent, first, body):
+            return None
         if _T.yaml_value_text_is_poisoned(rest):
             return None
         rest = rest.strip()
@@ -5912,11 +6198,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         item carries (deeper lines are block content, never keys).
         Two `id:` keys yield a fresh unmatchable object (broken
         YAML -- the id never resolves, fail closed), as does a
-        poisoned value or a poisoned follow line before the next
+        poisoned value, a poisoned follow line before the next
         sibling-or-above line (see `yaml_value_text_is_poisoned`
-        / `yaml_scan_line_is_poisoned` -- a resolvable id would
-        let a later prerequisite carry in a doc PyYAML rejects;
-        later keys' own block regions never poison it)."""
+        / `yaml_scan_line_is_poisoned`), or a poisoned line
+        anywhere else in the item (see
+        `yaml_step_item_has_poison` -- a resolvable id would
+        let a later prerequisite carry in a doc PyYAML
+        rejects). An absent `id:` reads None unless the item
+        may hide the key (see `yaml_step_item_hides_key`)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "id")
         if keyed is not None:
@@ -5931,7 +6220,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(found) > 1:
             return object()
         if not found:
+            if TestMatrixRow0.yaml_step_item_hides_key(
+                    dash_indent, first, body):
+                return object()
             return None
+        if TestMatrixRow0.yaml_step_item_has_poison(
+                dash_indent, first, body):
+            return object()
         raw, follow = found[0]
         if TestMatrixRow0.yaml_value_text_is_poisoned(raw):
             return object()
@@ -5968,7 +6263,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         path -- even the single-line one, where a trailing
         control character would otherwise strip away (or a tab
         parse through) and leave a carrying prefix of a doc
-        PyYAML rejects."""
+        PyYAML rejects. A poisoned line anywhere else in the
+        item (see `yaml_step_item_has_poison`) reads BROKEN_IF
+        too. An absent `if:` reads None unless the item may
+        hide the key (see `yaml_step_item_hides_key`)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "if")
         if keyed is not None:
@@ -5983,7 +6281,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(found) > 1:
             return TestMatrixRow0.DUPLICATE_IF
         if not found:
+            if TestMatrixRow0.yaml_step_item_hides_key(
+                    dash_indent, first, body):
+                return TestMatrixRow0.BROKEN_IF
             return None
+        if TestMatrixRow0.yaml_step_item_has_poison(
+                dash_indent, first, body):
+            return TestMatrixRow0.BROKEN_IF
         raw, follow = found[0]
         if TestMatrixRow0.yaml_value_text_is_poisoned(raw):
             return TestMatrixRow0.BROKEN_IF
@@ -6004,7 +6308,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         unset and falls through to the job default). Two
         `shell:` keys, or a block-scalar (`|`/`>`) value,
         yield BROKEN_SHELL (broken/unmodeled -- the step
-        never executes, fail closed)."""
+        never executes, fail closed). A poisoned line anywhere
+        else in the item (see `yaml_step_item_has_poison`)
+        yields BROKEN_SHELL too (never a silent
+        fall-through). An absent `shell:` reads None unless
+        the item may hide the key (see
+        `yaml_step_item_hides_key`)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "shell")
         if keyed is not None:
@@ -6019,7 +6328,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(found) > 1:
             return TestMatrixRow0.BROKEN_SHELL
         if not found:
+            if TestMatrixRow0.yaml_step_item_hides_key(
+                    dash_indent, first, body):
+                return TestMatrixRow0.BROKEN_SHELL
             return None
+        if TestMatrixRow0.yaml_step_item_has_poison(
+                dash_indent, first, body):
+            return TestMatrixRow0.BROKEN_SHELL
         rest = TestMatrixRow0.strip_yaml_comment(found[0]).strip()
         if rest.startswith("|") or rest.startswith(">"):
             return TestMatrixRow0.BROKEN_SHELL
@@ -6038,7 +6353,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         Two `working-directory:` keys, or a block-scalar
         (`|`/`>`) value, yield BROKEN_WORKDIR (broken/
         unmodeled -- the directory is unresolvable, fail
-        closed)."""
+        closed). A poisoned line anywhere else in the item
+        (see `yaml_step_item_has_poison`) yields
+        BROKEN_WORKDIR too. An absent `working-directory:`
+        reads None unless the item may hide the key (see
+        `yaml_step_item_hides_key`)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(
             first, "working-directory")
@@ -6054,7 +6373,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(found) > 1:
             return TestMatrixRow0.BROKEN_WORKDIR
         if not found:
+            if TestMatrixRow0.yaml_step_item_hides_key(
+                    dash_indent, first, body):
+                return TestMatrixRow0.BROKEN_WORKDIR
             return None
+        if TestMatrixRow0.yaml_step_item_has_poison(
+                dash_indent, first, body):
+            return TestMatrixRow0.BROKEN_WORKDIR
         rest = TestMatrixRow0.strip_yaml_comment(found[0]).strip()
         if rest.startswith("|") or rest.startswith(">"):
             return TestMatrixRow0.BROKEN_WORKDIR
@@ -6071,7 +6396,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         Two keys, a block-scalar (`|`/`>`) value, or an empty
         value yield BROKEN_CONTINUE (broken/unmodeled -- the
         failure policy is unproven, fail closed, never
-        blocking)."""
+        blocking). A poisoned line anywhere else in the item
+        (see `yaml_step_item_has_poison`) yields
+        BROKEN_CONTINUE too. An absent `continue-on-error:`
+        reads None unless the item may hide the key (see
+        `yaml_step_item_hides_key`)."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(
             first, "continue-on-error")
@@ -6087,7 +6416,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(found) > 1:
             return TestMatrixRow0.BROKEN_CONTINUE
         if not found:
+            if TestMatrixRow0.yaml_step_item_hides_key(
+                    dash_indent, first, body):
+                return TestMatrixRow0.BROKEN_CONTINUE
             return None
+        if TestMatrixRow0.yaml_step_item_has_poison(
+                dash_indent, first, body):
+            return TestMatrixRow0.BROKEN_CONTINUE
         rest = TestMatrixRow0.strip_yaml_comment(found[0]).strip()
         if rest.startswith("|") or rest.startswith(">"):
             return TestMatrixRow0.BROKEN_CONTINUE
@@ -6151,7 +6486,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         numbers -- never the canonical string under any
         coercion) read literally. Flow content lines never
         double as block keys (consumed lines skip the block
-        scan)."""
+        scan). A poisoned line anywhere in the item (see
+        `yaml_step_item_has_poison`) yields a fresh unmatchable
+        object too. An absent `name:` reads None unless the
+        item may hide the key (see
+        `yaml_step_item_hides_key`)."""
         _T = TestMatrixRow0
         found = []
         flowed = _T.yaml_flow_map_pairs(first)
@@ -6212,7 +6551,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if len(found) > 1:
             return object()
         if not found:
+            if _T.yaml_step_item_hides_key(
+                    dash_indent, first, body):
+                return object()
             return None
+        if _T.yaml_step_item_has_poison(dash_indent, first, body):
+            return object()
         raw, follow = found[0]
         if follow is None:
             # A flow-map `name` entry: one content string, no
@@ -6413,7 +6757,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         default). A duplicated `defaults:`/`run:`/`shell:`
         key, a non-map `defaults:`/`run:` value, or a
         block-scalar `shell:` yields BROKEN_SHELL (broken --
-        steps under it never execute, fail closed)."""
+        steps under it never execute, fail closed). A poisoned
+        line anywhere else in the `defaults:` block (see
+        `yaml_defaults_block_has_poison`) yields BROKEN_SHELL
+        too."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
@@ -6425,6 +6772,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not hits:
             return None
         if len(hits) > 1:
+            return _T.BROKEN_SHELL
+        if _T.yaml_defaults_block_has_poison(lines, hits[0], 4):
             return _T.BROKEN_SHELL
         rest = _T.strip_yaml_comment(
             _T.yaml_indented_keyed_value(
@@ -6485,7 +6834,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         duplicated `defaults:`/`run:`/`working-directory:`
         key, a non-map `defaults:`/`run:` value, or a
         block-scalar value yields BROKEN_WORKDIR (broken --
-        the directory is unresolvable, fail closed)."""
+        the directory is unresolvable, fail closed). A poisoned
+        line anywhere else in the `defaults:` block (see
+        `yaml_defaults_block_has_poison`) yields BROKEN_WORKDIR
+        too."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
@@ -6497,6 +6849,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not hits:
             return None
         if len(hits) > 1:
+            return _T.BROKEN_WORKDIR
+        if _T.yaml_defaults_block_has_poison(lines, hits[0], 4):
             return _T.BROKEN_WORKDIR
         rest = _T.strip_yaml_comment(
             _T.yaml_indented_keyed_value(
@@ -6557,7 +6911,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `defaults:`/`run:`/`shell:` key, a non-map
         `defaults:`/`run:` value, or a block-scalar `shell:`
         yields BROKEN_SHELL (broken -- steps under it never
-        execute, fail closed)."""
+        execute, fail closed). A poisoned line anywhere else
+        in the `defaults:` block (see
+        `yaml_defaults_block_has_poison`) yields BROKEN_SHELL
+        too."""
         _T = TestMatrixRow0
         lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
@@ -6566,6 +6923,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not hits:
             return None
         if len(hits) > 1:
+            return _T.BROKEN_SHELL
+        if _T.yaml_defaults_block_has_poison(lines, hits[0], 0):
             return _T.BROKEN_SHELL
         rest = _T.strip_yaml_comment(
             _T.yaml_indented_keyed_value(
@@ -6626,7 +6985,10 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `defaults:`/`run:`/`working-directory:` key, a
         non-map `defaults:`/`run:` value, or a block-scalar
         value yields BROKEN_WORKDIR (broken -- the
-        directory is unresolvable, fail closed)."""
+        directory is unresolvable, fail closed). A poisoned
+        line anywhere else in the `defaults:` block (see
+        `yaml_defaults_block_has_poison`) yields BROKEN_WORKDIR
+        too."""
         _T = TestMatrixRow0
         lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
@@ -6635,6 +6997,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if not hits:
             return None
         if len(hits) > 1:
+            return _T.BROKEN_WORKDIR
+        if _T.yaml_defaults_block_has_poison(lines, hits[0], 0):
             return _T.BROKEN_WORKDIR
         rest = _T.strip_yaml_comment(
             _T.yaml_indented_keyed_value(
@@ -7560,10 +7924,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         decode -- and an undecodable shape reads BROKEN_IF,
         fail closed, never truncated). A poisoned same-line
         value reads BROKEN_IF on every path (see
-        `haskell_step_condition`)."""
+        `haskell_step_condition`), as does a poisoned line
+        anywhere else in the job header (see
+        `yaml_job_header_has_poison` -- never a silent
+        absent-default)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
+        if TestMatrixRow0.yaml_job_header_has_poison(
+                workflow_text, job):
+            return TestMatrixRow0.BROKEN_IF
         lines = TestMatrixRow0.yaml_text_lines(section)
         found = []
         for pos, line in enumerate(lines):
@@ -7600,10 +7970,15 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         and never match the 4-space key). Two keys, a
         block-scalar (`|`/`>`) value, or an empty value yield
         BROKEN_CONTINUE (broken -- the failure policy is
-        unproven, fail closed, never blocking)."""
+        unproven, fail closed, never blocking), as does a
+        poisoned line anywhere else in the job header (see
+        `yaml_job_header_has_poison`)."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
+        if TestMatrixRow0.yaml_job_header_has_poison(
+                workflow_text, job):
+            return TestMatrixRow0.BROKEN_CONTINUE
         found = []
         for line in TestMatrixRow0.yaml_text_lines(section):
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
@@ -7808,11 +8183,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         unquote; every name must be a plain job id. A duplicated
         `needs:` key, an unparseable value, a wrong-indent item,
         or a non-id name yields None (broken -- the job never
-        runs, fail closed)."""
+        runs, fail closed), as does a poisoned line anywhere
+        else in the job header (see
+        `yaml_job_header_has_poison` -- never a silent empty
+        list)."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
             return []
+        if _T.yaml_job_header_has_poison(workflow_text, job):
+            return None
         lines = _T.yaml_text_lines(section)
         found = None
         block_start = None
@@ -8021,8 +8401,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         like `paths` ignored). A malformed block (unclosed flow
         list, duplicated `on:`/event/filter keys, garbage event
         values) reads as `(set(), {})` -- an invalid workflow
-        never runs, so no route is admitted (fail closed)."""
+        never runs, so no route is admitted (fail closed). A
+        poisoned line in the `on:` region (see
+        `yaml_on_region_has_poison`) reads as `(set(), {})`
+        too -- never a silent admit-all."""
         _T = TestMatrixRow0
+        if _T.yaml_on_region_has_poison(workflow_text):
+            return (set(), {})
         lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
@@ -30717,6 +31102,750 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.assertFalse(
                 self.workflow_step_matches_on_route(
                     quoted_tab_wf, route, hi_check),
+                route)
+
+    def test_step_item_body_poison_fails_closed(self):
+        """Poison anywhere in a step item refuses the item.
+
+        The first r43n family: follow-scans covered only
+        key-to-next-clean-sibling, so a breaker before the
+        first key or past a clean sibling was invisible and
+        the poisoned step's own run plus condition carried.
+        Every pinned doc is rejected by PyYAML (`ScannerError`
+        / `ReaderError`, verified in the dev differential;
+        the suite stays stdlib-only, so the pins assert
+        extractor verdicts). Post-fix the whole-item precheck
+        refuses every decoder of the item: each row asserts
+        run None, a broken condition, and a dead end-to-end
+        route match on every route in both `may` modes, with
+        clean twins asserting unchanged verdicts."""
+        for route in ("pr", "main", "push"):
+            poison_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n")
+            pr_if = "github.ref != 'refs/heads/main'"
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            step_wf = poison_head + "    steps:\n%s"
+            dead_shapes = [
+                # Reported: bare dash plus tab garbage before
+                # run/if, plus the VT twin.
+                "      -\n        \tgarbage\n"
+                "        run: echo hi\n        if: %s\n" % pr_if,
+                "      -\n        \x0bgarbage\n"
+                "        run: echo hi\n        if: %s\n" % pr_if,
+                # Reported: clean sibling, then a poisoned
+                # shell line, condition last.
+                "      - run: echo hi\n"
+                "        id: builder\n"
+                "        shell: bash\t\n"
+                "        if: %s\n" % pr_if,
+                # Reported twin: a flow value carrying VT.
+                "      - run: echo hi\n"
+                "        id: builder\n"
+                "        env: {A: b\x0b}\n"
+                "        if: %s\n" % pr_if,
+                # Sibling: a poisoned `name:` past a clean
+                # sibling (the name window).
+                "      - run: echo hi\n"
+                "        id: builder\n"
+                "        name: canary\t\n"
+                "        if: %s\n" % pr_if,
+                # Sibling: a poisoned nested `env:` block
+                # (an unread-key region).
+                "      - run: echo hi\n"
+                "        env:\n"
+                "          A: b\x0b\n"
+                "        if: %s\n" % pr_if,
+            ]
+            for ifrag in dead_shapes:
+                wf = step_wf % ifrag
+                triples = self.job_steps(wf, "probe")
+                self.assertEqual(len(triples), 1, (ifrag, route))
+                self.assertIsNone(triples[0][0], (ifrag, route))
+                self.assertIs(
+                    triples[0][1], self.BROKEN_IF, (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Sibling: pre-first-key VT in the `id:` window --
+            # the id never resolves, so a later prerequisite
+            # on it never holds.
+            ghost_wf = step_wf % (
+                "      -\n        \x0bgarbage\n"
+                "        run: echo build\n"
+                "        id: builder\n"
+                "      - run: echo use\n"
+                "        if: steps.builder.outcome == 'success'"
+                " && %s\n" % pr_if)
+            ghost_triples = self.job_steps(ghost_wf, "probe")
+            self.assertEqual(len(ghost_triples), 2, route)
+            ghost_id = ghost_triples[0][2]
+            self.assertIsNotNone(ghost_id, route)
+            self.assertNotIsInstance(ghost_id, str, route)
+            ghost_steps = [
+                (cond_id, cond)
+                for _, cond, cond_id in ghost_triples]
+            self.assertFalse(
+                self.step_condition_enabled(
+                    ghost_triples[1][1], route, ghost_steps, 1),
+                route)
+            use_check = lambda run: "echo use" in run  # noqa: E731
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    ghost_wf, route, use_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    ghost_wf, route, use_check, may=True),
+                route)
+            # Clean twins (verdicts unchanged): a bare dash
+            # plus run/if, and a clean nested `env:` block.
+            twin_wf = step_wf % (
+                "      -\n"
+                "        run: echo hi\n        if: %s\n" % pr_if)
+            twin_triples = self.job_steps(twin_wf, "probe")
+            self.assertEqual(
+                twin_triples[0][0], "echo hi", route)
+            self.assertEqual(twin_triples[0][1], pr_if, route)
+            env_twin_wf = step_wf % (
+                "      - run: echo hi\n"
+                "        env:\n"
+                "          A: b\n"
+                "        if: %s\n" % pr_if)
+            for twin in (twin_wf, env_twin_wf):
+                self.assertEqual(
+                    self.workflow_step_matches_on_route(
+                        twin, route, hi_check),
+                    route == "pr", (twin, route))
+                self.assertEqual(
+                    self.workflow_step_matches_on_route(
+                        twin, route, hi_check, may=True),
+                    route in ("pr", "push"), (twin, route))
+            # A clean `name:` past a clean sibling still
+            # decodes (the name-twin control).
+            name_twin_wf = step_wf % (
+                "      - run: echo hi\n"
+                "        id: builder\n"
+                "        name: canary\n"
+                "        if: %s\n" % pr_if)
+            name_items = self.job_step_items(
+                name_twin_wf, "probe")
+            self.assertEqual(
+                self.haskell_step_name(*name_items[0]),
+                "canary", route)
+            # Anti-over-broad rows (each parses in PyYAML):
+            # block content tabs stay literal, including
+            # explicit-indent and folded headers.
+            bar2_wf = step_wf % (
+                "      - run: |2\n"
+                "          echo a\tb\n")
+            fold_wf = step_wf % (
+                "      - run: >\n"
+                "          echo a\tb\n")
+            tab_check = lambda run: "echo a" in run  # noqa: E731
+            for ok_wf in (bar2_wf, fold_wf):
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        ok_wf, route, tab_check),
+                    (ok_wf, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        ok_wf, route, tab_check, may=True),
+                    (ok_wf, route))
+            # Accepted residual, locked in: a poisoned step
+            # never closes its clean tail (step-level
+            # tails-normal -- the precheck is per-item).
+            tail_wf = step_wf % (
+                "      - run: echo hi\n"
+                "        if: %s\n"
+                "\t&& false\n"
+                "      - run: echo hi\n"
+                "        if: %s\n" % (pr_if, pr_if))
+            tail_triples = self.job_steps(tail_wf, "probe")
+            self.assertEqual(len(tail_triples), 2, route)
+            self.assertIs(
+                tail_triples[0][1], self.BROKEN_IF, route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    tail_wf, route, hi_check),
+                route == "pr", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    tail_wf, route, hi_check, may=True),
+                route in ("pr", "push"), route)
+
+    def test_key_name_poison_fails_closed(self):
+        """Poisoned key names never match and never default.
+
+        The second r43n family: the key-side blanket strip
+        vaporized trailing poison, ghost-matching `if\\x0b:`
+        to `if:`, while a poisoned mid-key name (`i\\x0bf:`)
+        read as an absent key -- both carried on docs PyYAML
+        rejects (`ScannerError` / `ReaderError`, verified in
+        the dev differential; the suite stays stdlib-only, so
+        the pins assert extractor verdicts). Post-fix keys
+        strip spaces only and a poisoned key line refuses the
+        owning decode: each row asserts the broken sentinel
+        and a dead end-to-end route match on every route in
+        both `may` modes, with clean twins asserting
+        unchanged verdicts."""
+        for route in ("pr", "main", "push"):
+            key_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n")
+            pr_if = "github.ref != 'refs/heads/main'"
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            step_wf = key_head + "    steps:\n%s"
+            dead_step_shapes = [
+                # Reported: vaporized step `if` keys.
+                "      -\n        if\x0b: %s\n"
+                "        run: echo hi\n" % pr_if,
+                "      -\n        if\t: %s\n"
+                "        run: echo hi\n" % pr_if,
+                # Reported: a hidden step `if` key.
+                "      -\n        i\x0bf: %s\n"
+                "        run: echo hi\n" % pr_if,
+                # Sibling: a tab-padded quoted `if` key.
+                "      -\n        \"if\"\t: %s\n"
+                "        run: echo hi\n" % pr_if,
+                # Sibling: a hidden step `run` key.
+                "      -\n        run\x0b: echo hi\n"
+                "        if: %s\n" % pr_if,
+            ]
+            for ifrag in dead_step_shapes:
+                wf = step_wf % ifrag
+                triples = self.job_steps(wf, "probe")
+                self.assertEqual(len(triples), 1, (ifrag, route))
+                self.assertIsNone(triples[0][0], (ifrag, route))
+                self.assertIs(
+                    triples[0][1], self.BROKEN_IF, (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Reported: a hidden step `shell` key flips a
+            # first-only shell to full execution pre-fix.
+            shellkey_wf = step_wf % (
+                "      -\n"
+                "        she\x0bll: sh -t\n"
+                "        run: echo one; echo hi\n")
+            shell_items = self.job_step_items(
+                shellkey_wf, "probe")
+            self.assertIs(
+                self.haskell_step_shell(*shell_items[0]),
+                self.BROKEN_SHELL, route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    shellkey_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    shellkey_wf, route, hi_check, may=True),
+                route)
+            shell_twin_wf = step_wf % (
+                "      -\n"
+                "        shell: sh -t\n"
+                "        run: echo one; echo hi\n")
+            twin_items = self.job_step_items(
+                shell_twin_wf, "probe")
+            self.assertEqual(
+                self.haskell_step_shell(*twin_items[0]),
+                "sh -t", route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    shell_twin_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    shell_twin_wf, route, hi_check, may=True),
+                route)
+            # Reported: vaporized and hidden job `if` keys.
+            job_shapes = [
+                "    if\x0b: %s\n" % pr_if,
+                "    if\t: %s\n" % pr_if,
+                "    i\x0bf: %s\n" % pr_if,
+                # Sibling: a poisoned quoted unknown job key.
+                "    \"custom\x0b\": x\n",
+            ]
+            for ifrag in job_shapes:
+                wf = key_head + ifrag + "    steps:\n" \
+                    "      - run: echo hi\n"
+                self.assertIs(
+                    self.job_condition(wf, "probe"),
+                    self.BROKEN_IF, (ifrag, route))
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Clean twins (verdicts unchanged): quoted key
+            # spellings still match, quoted unknown keys
+            # still skip.
+            quoted_if_wf = step_wf % (
+                "      -\n        \"if\" : %s\n"
+                "        run: echo hi\n" % pr_if)
+            quoted_if_triples = self.job_steps(
+                quoted_if_wf, "probe")
+            self.assertEqual(
+                quoted_if_triples[0][1], pr_if, route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    quoted_if_wf, route, hi_check),
+                route == "pr", route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    quoted_if_wf, route, hi_check, may=True),
+                route in ("pr", "push"), route)
+            quoted_unknown_wf = key_head + "    \"custom\": x\n" \
+                "    steps:\n      - run: echo hi\n"
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    quoted_unknown_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    quoted_unknown_wf, route, hi_check,
+                    may=True),
+                route)
+
+    def test_job_header_poison_fails_closed(self):
+        """Poison anywhere in a job header refuses the job.
+
+        The third r43n family: the job-condition read tested
+        only its own value line, so poison in `runs-on:`, an
+        unknown key, a nested block, or past `steps:` carried
+        on docs PyYAML rejects (`ScannerError` / `ReaderError`,
+        verified in the dev differential; the suite stays
+        stdlib-only, so the pins assert extractor verdicts).
+        Post-fix the header-region precheck refuses the
+        job-level verdicts: each row asserts a broken job
+        condition, a non-running job, and a dead end-to-end
+        route match on every route in both `may` modes, with
+        clean twins asserting unchanged verdicts."""
+        for route in ("pr", "main", "push"):
+            header_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  probe:\n")
+            pr_if = "github.ref != 'refs/heads/main'"
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            dead_shapes = [
+                # Reported: a poisoned `runs-on:` value plus
+                # a clean job condition.
+                "    runs-on: ubuntu-la\ttest\n"
+                "    if: %s\n" % pr_if,
+                # Reported: a naked poisoned unknown key, no
+                # job condition at all.
+                "    runs-on: ubuntu-latest\n"
+                "    \x0bgarbage: x\n",
+                # Sibling: a poisoned unknown key between
+                # known keys.
+                "    runs-on: ubuntu-latest\n"
+                "    \x0bcustom: x\n"
+                "    if: %s\n" % pr_if,
+                # Sibling: a poisoned nested `env:` block.
+                "    runs-on: ubuntu-latest\n"
+                "    env:\n"
+                "      A: b\x0b\n"
+                "    if: %s\n" % pr_if,
+                # Sibling: a poisoned tail past `steps:` and
+                # past a clean post-steps key.
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n"
+                "      - run: echo hi\n"
+                "    env:\n"
+                "      A: b\n"
+                "    \x0bcustom: x\n",
+            ]
+            for ifrag in dead_shapes:
+                if "steps:" in ifrag:
+                    wf = header_head + ifrag
+                else:
+                    wf = header_head + ifrag + "    steps:\n" \
+                        "      - run: echo hi\n"
+                self.assertIs(
+                    self.job_condition(wf, "probe"),
+                    self.BROKEN_IF, (ifrag, route))
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Clean twins (verdicts unchanged): a clean
+            # `runs-on:` plus condition, a post-steps
+            # condition, and a post-steps `env:` block.
+            twin_shapes = [
+                ("    runs-on: ubuntu-latest\n"
+                 "    if: %s\n" % pr_if,
+                 "      - run: echo hi\n"),
+                ("    runs-on: ubuntu-latest\n"
+                 "    steps:\n"
+                 "      - run: echo hi\n"
+                 "    if: %s\n" % pr_if,
+                 None),
+                ("    runs-on: ubuntu-latest\n"
+                 "    steps:\n"
+                 "      - run: echo hi\n"
+                 "    env:\n"
+                 "      A: b\n",
+                 None),
+            ]
+            for ifrag, tail in twin_shapes:
+                if tail is None:
+                    wf = header_head + ifrag
+                else:
+                    wf = header_head + ifrag + "    steps:\n" \
+                        + tail
+                if "if: %s" % pr_if in ifrag:
+                    self.assertEqual(
+                        self.job_condition(wf, "probe"),
+                        pr_if, (ifrag, route))
+                    self.assertEqual(
+                        self.workflow_step_matches_on_route(
+                            wf, route, hi_check),
+                        route == "pr", (ifrag, route))
+                    self.assertEqual(
+                        self.workflow_step_matches_on_route(
+                            wf, route, hi_check, may=True),
+                        route in ("pr", "push"), (ifrag, route))
+                else:
+                    self.assertTrue(
+                        self.workflow_step_matches_on_route(
+                            wf, route, hi_check),
+                        (ifrag, route))
+                    self.assertTrue(
+                        self.workflow_step_matches_on_route(
+                            wf, route, hi_check, may=True),
+                        (ifrag, route))
+            # Accepted residual, locked in: a poisoned job
+            # never closes its clean sibling (job-level
+            # tails-normal -- the precheck is per-job).
+            tail_wf = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\njobs:\n  bad:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    if: %s\n\t&& false\n"
+                "    steps:\n"
+                "      - run: echo hi\n"
+                "  probe:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n"
+                "      - run: echo hi\n" % pr_if)
+            self.assertIs(
+                self.job_condition(tail_wf, "bad"),
+                self.BROKEN_IF, route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    tail_wf, route, hi_check),
+                route)
+
+    def test_trigger_needs_defaults_poison_fails_closed(self):
+        """Poison in triggers, needs, or defaults refuses them.
+
+        The fourth r43n family: the `needs:` and top-level
+        `on:` decoders vaporized trailing poison through
+        blanket strips, and poisoned `needs:` / `on:` /
+        defaults-shell keys read as absent -- each carried on
+        docs PyYAML rejects (`ReaderError`, verified in the
+        dev differential; the suite stays stdlib-only, so the
+        pins assert extractor verdicts). Post-fix the poisoned
+        reads refuse: `needs:` yields None, the `on:` block
+        admits nothing, and defaults levels read broken. Each
+        row asserts the broken decoder value and a dead
+        end-to-end route match on every route, with clean
+        twins asserting unchanged verdicts. (`may` stays
+        trigger-blind by design: an `on:` refusal still
+        counts there, exactly like its clean twin.)"""
+        for route in ("pr", "main", "push"):
+            trig_head = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main, feature-x]\n"
+                "  pull_request:\n")
+            hi_check = lambda run: "echo hi" in run  # noqa: E731
+            jobs_head = trig_head + "jobs:\n  other:\n" \
+                "    runs-on: ubuntu-latest\n%s" \
+                "    steps:\n      - run: echo other\n" \
+                "  probe:\n    runs-on: ubuntu-latest\n"
+            # Reported: a poisoned `needs:` value reads the
+            # bare name pre-fix.
+            needs_shapes = [
+                "    needs: other\x0b\n",
+                # Sibling: a poisoned flow-list value.
+                "    needs: [other]\x0b\n",
+                # Sibling: a poisoned block-list item.
+                "    needs:\n      - other\x0b\n",
+            ]
+            for ifrag in needs_shapes:
+                wf = (jobs_head % "") + ifrag + "    steps:\n" \
+                    "      - run: echo hi\n"
+                self.assertIsNone(
+                    self.job_needs(wf, "probe"), (ifrag, route))
+                self.assertFalse(
+                    self.job_runs_on_route(wf, "probe", route),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Clean twins (verdicts unchanged): every `needs:`
+            # spelling still resolves when met.
+            for ifrag in ("    needs: other\n",
+                          "    needs: [other]\n",
+                          "    needs:\n      - other\n"):
+                wf = (jobs_head % "") + ifrag + "    steps:\n" \
+                    "      - run: echo hi\n"
+                self.assertEqual(
+                    self.job_needs(wf, "probe"), ["other"],
+                    (ifrag, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Reported: a hidden `needs:` key reads as no
+            # prerequisite pre-fix (a flip against the clean
+            # twin, whose unmet prerequisite blocks).
+            needkey_wf = (jobs_head % "    if: false\n") + \
+                "    need\x0bs: other\n" \
+                "    steps:\n      - run: echo hi\n"
+            self.assertIsNone(
+                self.job_needs(needkey_wf, "probe"), route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    needkey_wf, route, hi_check),
+                route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    needkey_wf, route, hi_check, may=True),
+                route)
+            needkey_twin_wf = (jobs_head % "    if: false\n") + \
+                "    needs: other\n" \
+                "    steps:\n      - run: echo hi\n"
+            self.assertEqual(
+                self.job_needs(needkey_twin_wf, "probe"),
+                ["other"], route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    needkey_twin_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    needkey_twin_wf, route, hi_check, may=True),
+                route)
+            # Reported: a hidden `on:` key admits every route
+            # pre-fix (a flip against the clean twin).
+            onkey_wf = (
+                "name: probe\no\x0bn:\n  push:\n"
+                "    branches: [main]\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: echo hi\n")
+            self.assertEqual(
+                self.workflow_on_block(onkey_wf),
+                (set(), {}), route)
+            self.assertFalse(
+                self.workflow_step_matches_on_route(
+                    onkey_wf, route, hi_check),
+                route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    onkey_wf, route, hi_check, may=True),
+                route)
+            onkey_twin_wf = onkey_wf.replace("o\x0bn:", "on:")
+            self.assertEqual(
+                self.workflow_on_block(onkey_twin_wf),
+                ({"push"}, {"branches": ["main"]}), route)
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    onkey_twin_wf, route, hi_check),
+                route == "main", route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    onkey_twin_wf, route, hi_check, may=True),
+                route)
+            # Reported: a poisoned filter value carries
+            # pre-fix, plus block-item and filter-key
+            # siblings.
+            filter_shapes = [
+                ("name: probe\non:\n  push:\n"
+                 "    branches: [main]\x0b\n"
+                 "  pull_request:\njobs:\n  probe:\n"
+                 "    runs-on: ubuntu-latest\n    steps:\n"
+                 "      - run: echo hi\n"),
+                ("name: probe\non:\n  push:\n"
+                 "    branches:\n"
+                 "      - main\x0b\n"
+                 "  pull_request:\njobs:\n  probe:\n"
+                 "    runs-on: ubuntu-latest\n    steps:\n"
+                 "      - run: echo hi\n"),
+                ("name: probe\non:\n  push:\n"
+                 "    branches: [main]\n"
+                 "    branches-ign\x0bore: [main]\n"
+                 "  pull_request:\njobs:\n  probe:\n"
+                 "    runs-on: ubuntu-latest\n    steps:\n"
+                 "      - run: echo hi\n"),
+            ]
+            for wf in filter_shapes:
+                self.assertEqual(
+                    self.workflow_on_block(wf),
+                    (set(), {}), (wf, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (wf, route))
+                self.assertTrue(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (wf, route))
+            # Clean twins (verdicts unchanged).
+            branches_twin_wf = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main]\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: echo hi\n")
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    branches_twin_wf, route, hi_check),
+                route in ("pr", "main"), route)
+            item_twin_wf = (
+                "name: probe\non:\n  push:\n"
+                "    branches:\n"
+                "      - main\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: echo hi\n")
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    item_twin_wf, route, hi_check),
+                route in ("pr", "main"), route)
+            ignore_twin_wf = (
+                "name: probe\non:\n  push:\n"
+                "    branches: [main]\n"
+                "    branches-ignore: [main]\n"
+                "  pull_request:\njobs:\n  probe:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: echo hi\n")
+            self.assertEqual(
+                self.workflow_step_matches_on_route(
+                    ignore_twin_wf, route, hi_check),
+                route == "pr", route)
+            # Reported: a hidden job-defaults `shell` key
+            # flips a first-only shell to full execution
+            # pre-fix -- plus the workflow-level sibling.
+            defaults_shapes = [
+                ("    defaults:\n      run:\n"
+                 "        she\x0bll: sh -t\n"
+                 "    steps:\n"
+                 "      - run: echo one; echo hi\n",
+                 None),
+                ("    steps:\n"
+                 "      - run: echo one; echo hi\n",
+                 "defaults:\n  run:\n    she\x0bll: sh -t\n"),
+            ]
+            trig_jobs = trig_head + "%s" + "jobs:\n  probe:\n" \
+                "    runs-on: ubuntu-latest\n"
+            for ifrag, top in defaults_shapes:
+                if top is None:
+                    wf = trig_jobs % "" + ifrag
+                    self.assertIs(
+                        self.job_shell_default(wf, "probe"),
+                        self.BROKEN_SHELL, (ifrag, route))
+                else:
+                    wf = trig_jobs % top + ifrag
+                    self.assertIs(
+                        self.workflow_shell_default(wf),
+                        self.BROKEN_SHELL, (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (ifrag, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (ifrag, route))
+            # Clean twins (verdicts unchanged): first-only
+            # shells suppress on every route.
+            job_shell_twin_wf = trig_jobs % "" + \
+                "    defaults:\n      run:\n" \
+                "        shell: sh -t\n" \
+                "    steps:\n" \
+                "      - run: echo one; echo hi\n"
+            self.assertEqual(
+                self.job_shell_default(
+                    job_shell_twin_wf, "probe"),
+                "sh -t", route)
+            wf_shell_twin_wf = trig_jobs % (
+                "defaults:\n  run:\n    shell: sh -t\n") + \
+                "    steps:\n" \
+                "      - run: echo one; echo hi\n"
+            self.assertEqual(
+                self.workflow_shell_default(wf_shell_twin_wf),
+                "sh -t", route)
+            for wf in (job_shell_twin_wf, wf_shell_twin_wf):
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check),
+                    (wf, route))
+                self.assertFalse(
+                    self.workflow_step_matches_on_route(
+                        wf, route, hi_check, may=True),
+                    (wf, route))
+            # Sibling: a hidden job-defaults
+            # `working-directory` key reads broken (never a
+            # silent checkout-root default).
+            workdir_wf = trig_jobs % "" + \
+                "    defaults:\n      run:\n" \
+                "        working-director\x0by: /tmp\n" \
+                "    steps:\n" \
+                "      - run: echo hi\n"
+            self.assertIs(
+                self.job_workdir_default(workdir_wf, "probe"),
+                self.BROKEN_WORKDIR, route)
+            workdir_twin_wf = trig_jobs % "" + \
+                "    defaults:\n      run:\n" \
+                "        working-directory: /tmp\n" \
+                "    steps:\n" \
+                "      - run: echo hi\n"
+            self.assertEqual(
+                self.job_workdir_default(
+                    workdir_twin_wf, "probe"),
+                "/tmp", route)
+            self.assertTrue(
+                self.workflow_step_matches_on_route(
+                    workdir_twin_wf, route, hi_check),
                 route)
 
     def test_ci_suite_split_exact(self):
