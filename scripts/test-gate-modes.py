@@ -7660,7 +7660,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         expression-INNER double-quoted literal (see
         `condition_has_inner_double_quote`: the whole
         expression parse-errors on GitHub, so even `always()`
-        runs nothing)."""
+        runs nothing -- as do adjacent literals, unclosed
+        strings, and stray backslashes under the same
+        gate)."""
         _T = TestMatrixRow0
         if condition is None or condition is _T.DUPLICATE_IF \
                 or condition is _T.BROKEN_IF:
@@ -8121,6 +8123,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         wrapping throws), so the step error-fails and its
         `run:` never executes -- the decode-and-decide read
         is SUPERSEDED (it carried mutants that never run).
+        The same gate also disables whitespace-separated
+        adjacent string literals (two operands -- the
+        runner's `ExpressionParser.CreateTree` throws on
+        the leftover), unclosed strings, and stray
+        backslashes (all GitHub lex/parse errors -- never
+        executing on any route).
 
         A `steps.<id>.outcome == 'success'` prerequisite term
         RESOLVES its id to an EARLIER step of the SAME job (same
@@ -10167,7 +10175,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         '\'' == "q" || null)` -- GitHub-faithful reads the
         `"` as content of an unclosed string (parse error,
         never executes) while the splitters still split
-        and carry) is a FALSE GREEN. The gate ALSO fires
+        and carry) is a wrong carry. The gate ALSO fires
         when the GitHub-faithful scan ends inside a
         single-quoted string (an UNCLOSED string -- a lex
         error on GitHub whatever follows, so the step
@@ -10185,10 +10193,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         step never executes -- while the splitters read
         their `\'` skips and carry, e.g.
         `startsWith(github.ref, '\\\'' == 'a\'' || null)`).
-        Firing on all four conditions keeps gate and
+        The gate ALSO fires on whitespace-separated
+        ADJACENT string literals (same scan -- a
+        single-quote CLOSE followed by `[ \t\n]+` then a
+        single-quote OPEN, e.g.
+        `github.ref != 'refs/tags/v' 'push'`): TWO
+        string operands with no operator between them,
+        which GitHub's expression parser rejects --
+        `ExpressionParser.CreateTree` ends with
+        `context.Operands.Single()` (actions/runner
+        src/Sdk/Expressions/ExpressionParser.cs), which
+        throws on the leftover operand, so the step
+        never executes on any route -- while the
+        downstream squash deletes the separator and the
+        `''`-escape-aware decoders read the pair as ONE
+        literal (implicit concatenation GitHub never
+        performs), carrying e.g. pr+main above. The
+        separator set is exactly the set the squash
+        deletes, so the gate fires wherever a merge
+        could form.
+        Firing on all five conditions keeps gate and
         splitters in AGREEMENT by construction: gate-blind
         means GitHub lexes the text cleanly (balanced
-        single-quoted strings, no stray backslash) AND
+        single-quoted strings, no stray backslash, no
+        adjacent literals) AND
         every `"` sits inside single-quoted regions under
         BOTH scans, so no downstream walk can lex one as
         a token (every sub-parse -- split parts, paren-
@@ -10200,11 +10228,27 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         offset; the strict single-quote validators only
         narrow, never widen, tokenhood -- and an S-top-
         level split falling INSIDE a GitHub string yields
-        pieces the strict validators reject).
-        Newly-gated shapes are all GitHub lex errors
+        pieces the strict validators reject). A
+        squash-merged single literal implies a
+        gate-visible adjacency by construction (a merge
+        joins across removed whitespace, which the
+        squash strips only outside ITS quotes -- and
+        splitter-outside/inside-a-GitHub-string spans
+        are zero-width (between `''` halves), so every
+        removed run sits GitHub-outside too; the quote
+        just before such a run must CLOSE (an open
+        would put the run inside), and the quote just
+        after must OPEN -- the gated shape), so no
+        merged literal ever decodes on the carry path.
+        Newly-gated shapes are all GitHub lex/parse errors
         (a `"` token under either reading, an unclosed
-        string, or a stray backslash) -- correct-closed,
-        never over-fire; legit expressions (balanced
+        string, a stray backslash, or adjacent
+        literals) -- correct-closed,
+        never over-fire (no valid GitHub expression
+        holds two adjacent operands -- and a DIRECTLY
+        abutting `''` is the escape, not adjacency, so
+        `'it''s'`-style literals still decide normally);
+        legit expressions (balanced
         single quotes, backslashes only as string
         content, `"` only as single-quoted content) read
         identically under both scans and decide normally.
@@ -10220,6 +10264,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     continue
                 if char == "'":
                     in_single = False
+                    # Adjacent string literals: a close
+                    # followed by squash-deleted whitespace
+                    # then an open is TWO operands --
+                    # GitHub's `ExpressionParser.CreateTree`
+                    # (`context.Operands.Single()`) throws
+                    # on the leftover, so the step never
+                    # executes (the downstream squash would
+                    # otherwise merge the pair into one
+                    # `''`-escaped literal).
+                    j = i + 1
+                    while j < n and text[j] in " \t\n":
+                        j += 1
+                    if j < n and text[j] == "'":
+                        return True
                 i += 1
                 continue
             if char == "'":
@@ -28613,6 +28671,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # (no `\'` prefix, so both quote readings agree).
                 ("github.event_name != 'say \"hi\"'",
                  True),
+                # The r43g adjacent-literal family: TWO string
+                # operands with no operator between them
+                # parse-error on GitHub (the runner's
+                # `ExpressionParser.CreateTree` throws on the
+                # leftover operand), so every shape
+                # never-carries on EVERY route -- while the
+                # squash would otherwise merge the pair into
+                # one `''`-escaped literal and carry.
+                ("github.event_name == 'pu' 'sh'",
+                 False),
+                ("github.event_name != 'p' 'ush'",
+                 False),
             ]
             for text, want in event_cases:
                 self.assertEqual(
@@ -28655,6 +28725,49 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                  False),
                 ("github[('x'+'y')] == 'refs/heads/main'",
                  False),
+                # The r43g adjacent-literal family (see the
+                # event-cases note): the reported `!=` shape
+                # (carried pr+main pre-fix), the `==` twin, the
+                # wrapped form, triple-adjacent, tab/newline
+                # separators, the empty pair, the restatement
+                # shapes (a bang-operand comparison and a
+                # restated group -- both carried pre-fix), and
+                # the `always()` conjunction -- all
+                # never-carry on EVERY route. The legit
+                # lookalikes still decide normally (a DIRECTLY
+                # abutting `''` is the escape, not adjacency;
+                # single literals, empty literals, and
+                # in-string spaces are unaffected).
+                ("github.ref != 'refs/tags/v' 'push'",
+                 False),
+                ("github.ref == 'refs/heads/m' 'ain'",
+                 False),
+                ("${{ github.ref != 'refs/tags/v' 'push' }}",
+                 False),
+                ("github.ref != 'a' 'b' 'c'",
+                 False),
+                ("github.ref != 'a'\t'b'",
+                 False),
+                ("github.ref != 'a'\n'b'",
+                 False),
+                ("github.ref != '' ''",
+                 False),
+                ("!(github.ref == 'a' 'b') == 1",
+                 False),
+                ("!github.ref != 'a' 'b'",
+                 False),
+                ("always() && github.ref != 'a' 'b'",
+                 False),
+                ("github.ref == 'it''s'",
+                 False),
+                ("github.ref != 'it''s'",
+                 route in ("pr", "main")),
+                ("github.ref != ''",
+                 route in ("pr", "main")),
+                ("'' == ''",
+                 False),
+                ("github.ref != 'a  b'",
+                 route in ("pr", "main")),
             ]
             for text, want in ref_cases:
                 self.assertEqual(
@@ -28841,6 +28954,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 ("startsWith(github.ref,"
                  " '\\\\\\'' == 'a\\'' || null)",
                  False),
+                # The r43g adjacent-literal family in
+                # function-argument position (see the
+                # event-cases note): the plain, negated (carried
+                # on ALL routes pre-fix), wrapped,
+                # parenthesized, and `||`-tail-selecting shapes
+                # -- all never-carry on EVERY route.
+                ("startsWith(github.ref, 'refs/hea' 'ds/')",
+                 False),
+                ("!startsWith(github.ref, 'refs/hea' 'ds/')",
+                 False),
+                ("${{ startsWith(github.ref, 'refs/hea' 'ds/') }}",
+                 False),
+                ("startsWith(github.ref, ('a' 'b'))",
+                 False),
+                ("startsWith(github.ref, 'a' 'b' || '')",
+                 False),
             ]
             for text, want in startswith_cases:
                 self.assertEqual(
@@ -28897,7 +29026,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     "startsWith('\\'' == \"q\" || null, github.ref)",
                     "startsWith(github.ref, '\"' == '\\'' || null)",
                     "startsWith(github.ref,"
-                    " '\\\\\\'' == 'a\\'' || null)"):
+                    " '\\\\\\'' == 'a\\'' || null)",
+                    # The r43g adjacent-literal family at job level
+                    # (the shared gate -- never-carry on EVERY
+                    # route; the negated function-argument shape
+                    # carried on ALL routes pre-fix).
+                    "github.ref != 'refs/tags/v' 'push'",
+                    "!startsWith(github.ref, 'refs/hea' 'ds/')",
+                    "${{ github.ref != 'a'\t'b' }}"):
                 self.assertFalse(
                     self.job_runs_on_route(
                         gate_job_wf % gate_cond, "probe", route),
@@ -28906,6 +29042,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 self.condition_has_always_term(
                     "always() && startsWith(github.ref,"
                     " '\\'' == \"q\" || null)"),
+                route)
+            # The r43g adjacent-literal family under `always()`
+            # (the whole expression parse-errors, so even
+            # `always()` runs nothing) plus the legit positive
+            # control.
+            self.assertFalse(
+                self.condition_has_always_term(
+                    "always() && github.ref != 'a' 'b'"),
+                route)
+            self.assertTrue(
+                self.condition_has_always_term("always()"),
                 route)
             self.assertTrue(
                 self.condition_has_inner_double_quote(
@@ -28931,6 +29078,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.assertFalse(
                 self.condition_has_inner_double_quote(
                     "github.event_name != 'p\\x75sh'"))
+            # The r43g adjacent-literal gate-unit pins (firing)
+            # plus the legit non-firing lookalikes (a DIRECTLY
+            # abutting `''` is the escape, not adjacency).
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "github.ref != 'refs/tags/v' 'push'"))
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "github.ref != 'a' 'b' 'c'"))
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "github.ref != 'a'\t'b'"))
+            self.assertTrue(
+                self.condition_has_inner_double_quote(
+                    "github.ref != 'a'\n'b'"))
+            self.assertFalse(
+                self.condition_has_inner_double_quote(
+                    "github.ref == 'it''s'"))
+            self.assertFalse(
+                self.condition_has_inner_double_quote(
+                    "'' == ''"))
+            self.assertFalse(
+                self.condition_has_inner_double_quote(
+                    "github.ref != ''"))
         # Unit pins for reachability (raw run texts): statically-dead
         # commands never yield (`false &&`, `true ||`, `if false`,
         # post-`exit`/`exec` in the same scope (including inside a
