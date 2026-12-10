@@ -5826,10 +5826,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (a quote opening on the `name:` line -- or, when
         that line carries no value, on a LATER indented
         line (the scalar's first value line) -- and
-        closing on a later one -- DECODED per
+        closing there or on a later one -- DECODED per
         `yaml_multiline_quoted_value`, folding breaks to
         spaces, grounded in PyYAML -- so a split-across-
-        lines duplicate reads its decoded value too).
+        lines duplicate reads its decoded value too, as
+        does a next-line complete one).
         Two `name:` keys yield a fresh
         unmatchable object (broken YAML -- the name never
         matches, fail closed), as does a structurally
@@ -10965,9 +10966,13 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         closes or non-space text trails the closing
         quote (broken YAML -- fail closed: the caller
         never matches it). A `#` inside the open span is
-        literal (never a comment -- probed)."""
+        literal (never a comment -- probed). A scalar
+        COMPLETE on its first value line (closing on
+        that same line) decodes from there too -- never
+        falling back to the empty key line (probed)."""
         _T = TestMatrixRow0
         text = raw.lstrip(" \t")
+        located = False
         if text == "" or text.startswith("#"):
             # The key line carries no value: locate the
             # scalar's FIRST VALUE LINE before decoding
@@ -10991,12 +10996,24 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if text is None:
                 return (False, None)
             follow = rest
+            located = True
         if not text.startswith("'") \
                 and not text.startswith('"'):
             return (False, None)
         quote = text[0]
-        if _T.yaml_quoted_span_end(text, 0) is not None:
-            return (False, None)
+        end = _T.yaml_quoted_span_end(text, 0)
+        if end is not None:
+            if not located:
+                return (False, None)
+            # The scalar located on a LATER line is
+            # COMPLETE on that one line: decode it (a
+            # fallback to the empty key line would read
+            # `''` and miss the duplicate -- probed).
+            if _T.strip_yaml_comment(
+                    text[end:]).strip() != "":
+                return (True, None)
+            return (True, _T.unquote_scalar(
+                quote + text[1:end - 1] + quote))
         acc = [text]
         joined = end = None
         for line in follow:
@@ -20759,6 +20776,41 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             [])
         self.assertIn(
             want, parity.parse_ci_step(splitnext_text))
+        # Mutation (next-line COMPLETE quoted step name --
+        # the reported layout): a SECOND `Static gates
+        # (build-free)` step with `name:` carrying NO
+        # value on its own line and the single-quoted
+        # name COMPLETE on the following indented line
+        # -- PyYAML decodes it to the canonical name
+        # (probed), so the gate must decode the located
+        # line (a closed-span early return discards it
+        # and reads the empty key line instead, counting
+        # one and crediting the first). The parsed count
+        # sees two (asserted) and BOTH routes' proven
+        # sets are EMPTY (fail closed); the parity
+        # parser still carries the suite from the FIRST
+        # step (asserted -- same first-match residual).
+        closednext_text = (
+            ci_text[:next_dash + 1]
+            + "      - name: intervening probe\n"
+            "        run: echo probe\n"
+            "      - id: static-closednext\n"
+            "        name:\n"
+            "          'Static gates (build-free)'\n"
+            "        run: echo hi\n"
+            + ci_text[next_dash + 1:])
+        self.assertEqual(
+            self.static_step_name_count(closednext_text), 2)
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, closednext_text, "pr"),
+            [])
+        self.assertEqual(
+            self.ci_static_step_invocations_on_route(
+                parity, closednext_text, "main"),
+            [])
+        self.assertIn(
+            want, parity.parse_ci_step(closednext_text))
         # Unit pins for parsed step names (any layout): the
         # dash line's own `name:`, a body-line `name:`
         # after `id:` (key order never matters), a
@@ -20785,8 +20837,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # three-line joins, blank-line newlines, `''`
         # escapes, backslash-newline exclusion, comments
         # after the close, quotes opening on a LATER
-        # indented line past blank/comment gaps -- every
-        # value grounded in PyYAML); two `name:` keys
+        # indented line past blank/comment gaps (split
+        # or COMPLETE there -- every value grounded in
+        # PyYAML); two `name:` keys
         # never match (broken YAML -- fail closed), as
         # does a structurally undecodable block scalar
         # (incl. a tab inside the block indent),
@@ -20953,6 +21006,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
               '          (build-free)"',
               "        run: echo hi"],
              "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-closednext",
+              "        name:",
+              "          'Static gates (build-free)'",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-closednext-dq",
+              "        name:  # value on the next line",
+              '          "Static gates (build-free)"',
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-closednext-comment",
+              "        name:",
+              "          'Static gates (build-free)'  # note",
+              "        run: echo hi"],
+             "Static gates (build-free)"),
+            ("run: echo",
+             ["        id: static-closednext-esc",
+              "        name:",
+              "          'it''s x'",
+              "        run: echo hi"],
+             "it's x"),
             ("name: 'Static gates",
              ["          (build-free)'",
               "        run: echo hi"],
@@ -21023,6 +21100,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ["          (build-free)' garbage",
              "        run: echo hi"])
         self.assertNotEqual(garbage_quote, self.STATIC_STEP_NAME)
+        garbage_closednext = self.haskell_step_name(
+            6, "run: echo",
+            ["        id: static-closednext-garbage",
+             "        name:",
+             "          'Static gates (build-free)' garbage",
+             "        run: echo hi"])
+        self.assertNotEqual(
+            garbage_closednext, self.STATIC_STEP_NAME)
         self.assertIsNone(
             self.haskell_step_name(6, "run: echo", []))
         for root in (".", "${{ github.workspace }}"):
