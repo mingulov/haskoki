@@ -527,6 +527,36 @@ fi
 exec "@REAL_GIT@" "$@"
 """
 
+# Git wrapper (fixture only): fails the handed-checker RESTORE re-clone while
+# letting the initial provision succeed. Counts `-C */checkout ... clone`
+# invocations (the provisioned-checker clones -- the seed clone runs under
+# `-C <evidence-dir>` and never matches) in the stub-only
+# HASKOKI_TEST_GIT_CLONE_COUNT file: the FIRST delegates, subsequent ones
+# exit 128, so the controller's restore re-clone fails and it must refuse
+# the launch. Unset count file = pure pass-through (misconfigured = never
+# fail, like the Nth-serve docker stub). The real git path is baked in by
+# the fixture (@REAL_GIT@); every other invocation delegates.
+STUB_GIT_FAIL_RESTORE_CLONE = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: git wrapper failing the restore re-clone.
+if [ "$1" = "-C" ] && [ -n "${HASKOKI_TEST_GIT_CLONE_COUNT:-}" ]; then
+  case "$2" in
+    */checkout)
+      for _t0_arg in "$@"; do
+        if [ "$_t0_arg" = "clone" ]; then
+          _t0_n=$(cat "$HASKOKI_TEST_GIT_CLONE_COUNT" 2>/dev/null || echo 0)
+          _t0_n=$((_t0_n + 1))
+          printf '%s' "$_t0_n" > "$HASKOKI_TEST_GIT_CLONE_COUNT"
+          if [ "$_t0_n" -ge 2 ]; then
+            exit 128
+          fi
+          break
+        fi
+      done ;;
+  esac
+fi
+exec "@REAL_GIT@" "$@"
+"""
+
 # Mid-run hook header (fixture only): HASKOKI_TEST_MIDRUN_HOOK scripts mutate
 # the live inputs (fixture baseline bytes, proxy files, docker-shim state)
 # between PRE capture and launch-time re-resolution. Each hook takes the
@@ -2468,6 +2498,385 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "task")
         self.assert_handoff_matches_final(ev)
 
+    def assert_handed_drift_restores_full(self, fix):
+        """Handed-input drift during the observability re-classification
+        (the classifier stub mutates a HANDED input on its SECOND call --
+        past every caller-input sample): the handed-input validation
+        observes it, restores the verified PRE inputs, latches full, and
+        full executes with the task verdict preserved. The stub ran
+        EXACTLY twice (the count file proves the drift landed between the
+        launch-time sample and the handed validation -- the samples
+        necessarily saw clean caller inputs, so ONLY the handed
+        validation can fire here)."""
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        clf_log = (ev / "stub-classifier-log.txt").read_text()
+        self.assertEqual(clf_log.count("mode=task"), 2)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(),
+            "2")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        # The restored path still runs the PRE inputs: handoff == FINAL.
+        self.assert_handoff_matches_final(ev)
+        return ev, proc
+
+    def test_handed_input_drift_restores_and_latches_full(self):
+        # The identity samples re-read the CALLER inputs, never the inputs
+        # actually HANDED to the runner -- so a handed-input mutation
+        # during the second classifier call sailed through every sample
+        # and dispatched task with the latch clear. The controller now
+        # validates the ACTUAL handed inputs after the last classifier
+        # call and restores the verified PRE inputs (latching full), or
+        # refuses the launch when restoration fails.
+        # Proxy leg: the prepared snapshot bytes are rewritten DURING the
+        # second call (v1 at PRE, v2 after) while the caller pair stays
+        # v1 -- the validation observes the snapshot drift, restores v1
+        # from the caller dir (verified byte-equal to PRE), latches, and
+        # dispatches full with the handed bytes == PRE bytes.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'test "$(cat "$(dirname "$1")/proxy-pair/'
+                'libpkcs11_proxy_ng_shim.so")" = "shim-v1" && '
+                'printf \'shim-v2\' > "$(dirname "$1")/proxy-pair/'
+                'libpkcs11_proxy_ng_shim.so"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev, proc = self.assert_handed_drift_restores_full(fix)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["proxy_pair_hash"],
+                         self.pair_hash(b"shim-v1", b"proxy-v1"))
+        self.assertEqual(
+            (fix["pair"] / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+            b"shim-v1")
+        self.assertEqual(
+            (ev / "proxy-pair"
+             / "libpkcs11_proxy_ng_shim.so").read_bytes(), b"shim-v1")
+        self.assertIn("handed proxy snapshot drifted", proc.stderr)
+        self.assertIn("handed proxy inputs restored from PRE",
+                      proc.stderr)
+        # Checker leg (content change): a tracked file in the provisioned
+        # checkout is modified DURING the second call -- the validation
+        # observes the dirty checkout, re-provisions at the PRE pin,
+        # latches, and dispatches full with the handed checkout clean at
+        # the PRE HEAD.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'test "$(cat "$(dirname "$1")/checkout/pkcs11-check/'
+                'check.py")" = "# c2" && '
+                'printf \'# drifted\\n\' >> "$(dirname "$1")/checkout/'
+                'pkcs11-check/check.py"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev, proc = self.assert_handed_drift_restores_full(fix)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertEqual((provisioned / "check.py").read_text(), "# c2\n")
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Checker leg (untracked file): an untracked file is planted in
+        # the provisioned checkout DURING the second call -- same
+        # restore (the plant is gone), same latch, same full.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'test ! -e "$(dirname "$1")/checkout/pkcs11-check/'
+                'planted.txt" && '
+                'printf \'planted\' > "$(dirname "$1")/checkout/'
+                'pkcs11-check/planted.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev, proc = self.assert_handed_drift_restores_full(fix)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertFalse((provisioned / "planted.txt").exists())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Clean twin: the same second-call mechanism with a no-op body
+        # dispatches task with the latch clear (the handed validation
+        # never false-fires on an honest run).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(":\n"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        self.assertNotIn("handed proxy snapshot drifted", proc.stderr)
+        self.assertNotIn("handed checker checkout drifted", proc.stderr)
+        # Proxy refuse leg: the snapshot AND the caller pair are both
+        # rewritten DURING the second call -- restoration cannot
+        # reproduce the PRE bytes, so the controller REFUSES the launch
+        # (loud, nonzero, no FINAL, the runner never executes).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'test "$(cat "$(dirname "$1")/proxy-pair/'
+                'libpkcs11_proxy_ng_shim.so")" = "shim-v1" && '
+                'test "$(cat "$HASKOKI_PROXY_DIR/'
+                'libpkcs11_proxy_ng_shim.so")" = "shim-v1" && '
+                'printf \'shim-v2\' > "$(dirname "$1")/proxy-pair/'
+                'libpkcs11_proxy_ng_shim.so" && '
+                'printf \'shim-v2\' > "$HASKOKI_PROXY_DIR/'
+                'libpkcs11_proxy_ng_shim.so"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (fix["pair"] / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+            b"shim-v2")
+        self.assertIn("handed proxy snapshot drifted", proc.stderr)
+        self.assertIn("cannot restore verified proxy inputs",
+                      proc.stderr)
+        self.assertIn("refusing launch", proc.stderr)
+        self.assertFalse((ev / "run-request.json").exists())
+        self.assertFalse((ev / "stub-runner-log.txt").exists())
+        self.assertFalse((ev / "stub-executed.txt").exists())
+        # Checker refuse leg: the checkout is dirtied DURING the second
+        # call while the restore re-clone fails (the git wrapper passes
+        # the provision clone and fails the second pkcs11-check clone)
+        # -- the controller REFUSES the launch (loud, nonzero, the
+        # runner never executes).
+        real_git = shutil.which("git")
+        self.assertTrue(real_git)
+        fix = self.task_setup(classifier=None)
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        self.write_stub(
+            bindir / "git",
+            STUB_GIT_FAIL_RESTORE_CLONE.replace("@REAL_GIT@",
+                                                real_git))
+        clone_count = self.fresh_path("git-clone-count")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_TEST_GIT_CLONE_COUNT=str(clone_count))
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'test "$(cat "$(dirname "$1")/checkout/pkcs11-check/'
+                'check.py")" = "# c2" && '
+                'printf \'# drifted\\n\' >> "$(dirname "$1")/checkout/'
+                'pkcs11-check/check.py"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(clone_count.read_text().strip(), "2")
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("cannot restore verified checker inputs",
+                      proc.stderr)
+        self.assertIn("refusing launch", proc.stderr)
+        self.assertFalse((ev / "run-request.json").exists())
+        self.assertFalse((ev / "stub-runner-log.txt").exists())
+        self.assertFalse((ev / "stub-executed.txt").exists())
+
+    def copy_shape_classifier(self, body):
+        """Always-task classifier that FIRST reshapes the COPIED previous
+        receipt (the copy's path arrives as prev_receipt.path in the PRE
+        file it is given): the body runs before the verdict is printed.
+        The caller commits the result into the classified rev."""
+        return (
+            "#!/bin/sh\n# %s: copy-shape classifier (fixture only).\n"
+            "pre=\"$1\"\n"
+            "log=\"$(dirname \"$pre\")/stub-classifier-log.txt\"\n"
+            "printf 'saw=%%s\\n' \"$pre\" > \"$log\"\n"
+            "path=$(python3 - \"$pre\" <<'PYEOF'\n"
+            "import json, sys\n"
+            "print(json.load(open(sys.argv[1]))"
+            "[\"prev_receipt\"][\"path\"])\n"
+            "PYEOF\n"
+            ")\n%s\n"
+            "printf 'mode=task\\n' | tee -a \"$log\"\n") % (
+                STUB_SENTINEL, body)
+
+    def test_fifo_prev_copy_never_hangs_integrity_check(self):
+        # A copied-receipt member replaced by a FIFO (symlink-to-FIFO, or
+        # directory) under the same name: the integrity check opens
+        # NONBLOCKING and validates the descriptor as a regular file, so
+        # the copy resolves to unhashable and flows through the EXISTING
+        # integrity-failure latch (full) instead of hanging the
+        # controller on a blocking read with no writer. Bounded by
+        # construction -- no writer ever appears and no blocking read
+        # runs; the generous timeout only converts a regression hang into
+        # a failure instead of wedging the suite (a hang guard, not a
+        # timing assertion -- it never constrains a passing run's speed).
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        # FIFO leg: the copy's receipt.txt becomes a FIFO (no writer ever
+        # appears) while the task verdict stands -- the latch sets via
+        # the integrity check and full dispatches within the normal run.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.copy_shape_classifier(
+                'test -f "$path" && rm -f "$path" && mkfifo "$path"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung hashing a FIFO prev-copy member")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISFIFO(os.stat(
+            ev / "prev" / "receipt.txt").st_mode))
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        self.assertIn("previous receipt copy failed integrity check",
+                      proc.stderr)
+        self.assertNotIn("banked checker pin differs", proc.stderr)
+        self.assertNotIn("banked proxy pair differs", proc.stderr)
+        self.assertNotIn("banked toolchain id differs", proc.stderr)
+        # Symlink-to-FIFO leg: receipt.txt becomes a symlink at an
+        # unwritten FIFO -- same latch (the descriptor validation sees
+        # through the link), same full.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.copy_shape_classifier(
+                'test -f "$path" && rm -f "$path" && '
+                'mkfifo "$(dirname "$pre")/fifo-target" && '
+                'ln -s "$(dirname "$pre")/fifo-target" "$path"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung hashing a symlinked FIFO member")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISLNK(os.lstat(
+            ev / "prev" / "receipt.txt").st_mode))
+        self.assertTrue(stat.S_ISFIFO(os.stat(
+            ev / "prev" / "receipt.txt").st_mode))
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        self.assertIn("previous receipt copy failed integrity check",
+                      proc.stderr)
+        # Directory leg: receipt.txt becomes a directory -- same latch
+        # (a directory is not a regular file), same full.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.copy_shape_classifier(
+                'test -f "$path" && rm -f "$path" && mkdir "$path"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung hashing a directory member")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISDIR(os.stat(
+            ev / "prev" / "receipt.txt").st_mode))
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        self.assertIn("previous receipt copy failed integrity check",
+                      proc.stderr)
+        # Regular-file control: the same world with an untouched copy
+        # dispatches task end to end (the descriptor validation never
+        # false-fires on regular members).
+        fix = self.task_setup()
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on a regular prev-copy member")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "prev" / "receipt.txt").st_mode))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+
     def test_fifo_proxy_member_never_hangs_controller(self):
         # A valid proxy member replaced by a FIFO under the same name: both
         # samplers open NONBLOCKING and validate the descriptor as a regular
@@ -3880,6 +4289,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_DOCKER_MUTATE_ON_LANE,
                      STUB_DOCKER_MUTATE_ON_TOOLCHAIN_N,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
+                     STUB_GIT_FAIL_RESTORE_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
                      STUB_BYTES_PROBE, STUB_TREE_PROBE,
@@ -9248,6 +9658,432 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if level:
                 merged.update(level)
         return merged
+
+    @staticmethod
+    def env_expr_split_spans(text):
+        """`[("lit", s) | ("expr", e)]` over one env value's text, or None
+        when a `${{` span never closes: literal text plus each `${{ }}`
+        span's INNER text (quote-aware -- a `}}` inside a single- or
+        double-quoted literal does not close the span; the expression
+        evaluator rejects inner doubles itself, but the splitter must
+        still find the true close). A nested `${{` survives into the
+        inner text (the tokenizer rejects `$`, so it fails loud
+        downstream, never silently). Stray `}}` or `${` outside a span
+        stay literal."""
+        parts = []
+        i, n = 0, len(text)
+        while True:
+            opener = text.find("${{", i)
+            if opener < 0:
+                parts.append(("lit", text[i:]))
+                return parts
+            if opener > i:
+                parts.append(("lit", text[i:opener]))
+            j = opener + 3
+            quote = None
+            closed = None
+            while j < n:
+                char = text[j]
+                if quote == "'":
+                    if text.startswith("''", j):
+                        j += 2
+                        continue
+                    if char == "'":
+                        quote = None
+                    j += 1
+                    continue
+                if quote == '"':
+                    if char == "\\":
+                        j += 2
+                        continue
+                    if char == '"':
+                        quote = None
+                    j += 1
+                    continue
+                if char == "'":
+                    quote = "'"
+                elif char == '"':
+                    quote = '"'
+                elif text.startswith("}}", j):
+                    closed = j
+                    break
+                j += 1
+            if closed is None:
+                return None
+            parts.append(("expr", text[opener + 3:closed]))
+            i = closed + 2
+
+    @staticmethod
+    def env_expr_tokenize(text):
+        """The expression's token list, or None when it carries anything
+        outside the supported subset (calls, indexing, arithmetic,
+        comparisons beyond `==`/`!=`, inner double-quoted literals --
+        which parse-error on GitHub -- stray punctuation). Tokens:
+        `("op", s)` for `||`/`&&`/`==`/`!=`/`!`/`(`/`)`/`.`,
+        `("str", s)` for strict-decoded single-quoted literals (see
+        `condition_quoted_literal`), `("word", w)` for
+        keywords/idents/numbers (classified at parse). Whitespace
+        separates (never significant)."""
+        _T = TestMatrixRow0
+        tokens = []
+        i, n = 0, len(text)
+        while i < n:
+            char = text[i]
+            if char in " \t\r\n":
+                i += 1
+                continue
+            two = text[i:i + 2]
+            if two in ("||", "&&", "==", "!="):
+                tokens.append(("op", two))
+                i += 2
+                continue
+            if char in "!().":
+                tokens.append(("op", char))
+                i += 1
+                continue
+            if char == "'":
+                j = i + 1
+                while j < n:
+                    if text.startswith("''", j):
+                        j += 2
+                        continue
+                    if text[j] == "'":
+                        break
+                    j += 1
+                if j >= n:
+                    return None
+                literal = _T.condition_quoted_literal(text[i:j + 1])
+                if literal is None:
+                    return None
+                tokens.append(("str", literal))
+                i = j + 1
+                continue
+            if char == '"':
+                # An expression-INNER double-quoted literal
+                # parse-errors on GitHub (see
+                # `condition_argument_value`) -- never a value.
+                return None
+            if char.isascii() and (char.isalpha() or char == "_"):
+                j = i + 1
+                while j < n and text[j].isascii() \
+                        and (text[j].isalnum() or text[j] == "_"):
+                    j += 1
+                tokens.append(("word", text[i:j]))
+                i = j
+                continue
+            if char.isascii() and char.isdigit():
+                j = i + 1
+                while j < n and text[j].isascii() and (
+                        text[j].isalnum() or text[j] in "_.+-"):
+                    j += 1
+                tokens.append(("word", text[i:j]))
+                i = j
+                continue
+            return None
+        return tokens
+
+    @staticmethod
+    def env_expr_parse(tokens):
+        """The expression AST, or None when it is not a supported
+        expression (bad arity, empty operands, misplaced dots or
+        parens, unknown words). AST nodes: `("lit", value)` with a KNOWN
+        GitHub value (see `condition_argument_value` -- `("str", s)` /
+        `("bool", b)` / `("null", None)` / `("num", f)`), `("path",
+        tuple)` for dotted context paths, `("not", node)`,
+        `("or"/"and", left, right)`, `("eq"/"ne", left, right)`.
+        Precedence: `||` under `&&` under `==`/`!=` under prefix `!`
+        (each `!` binds its own operand only -- the runner's precedence
+        16 over 10 over 6 over 5). Keywords read lowercase-only (the
+        runner lexer matches `Ordinal` -- an uppercase spelling is not
+        a keyword); bare numerics read per `condition_coerce_number`."""
+        _T = TestMatrixRow0
+        pos = [0]
+
+        def peek():
+            if pos[0] < len(tokens):
+                return tokens[pos[0]]
+            return None
+
+        def parse_or():
+            left = parse_and()
+            if left is None:
+                return None
+            while peek() == ("op", "||"):
+                pos[0] += 1
+                right = parse_and()
+                if right is None:
+                    return None
+                left = ("or", left, right)
+            return left
+
+        def parse_and():
+            left = parse_equality()
+            if left is None:
+                return None
+            while peek() == ("op", "&&"):
+                pos[0] += 1
+                right = parse_equality()
+                if right is None:
+                    return None
+                left = ("and", left, right)
+            return left
+
+        def parse_equality():
+            left = parse_unary()
+            if left is None:
+                return None
+            while peek() in (("op", "=="), ("op", "!=")):
+                kind = "eq" if peek()[1] == "==" else "ne"
+                pos[0] += 1
+                right = parse_unary()
+                if right is None:
+                    return None
+                left = (kind, left, right)
+            return left
+
+        def parse_unary():
+            if peek() == ("op", "!"):
+                pos[0] += 1
+                operand = parse_unary()
+                if operand is None:
+                    return None
+                return ("not", operand)
+            return parse_primary()
+
+        def parse_primary():
+            token = peek()
+            if token is None:
+                return None
+            if token == ("op", "("):
+                pos[0] += 1
+                node = parse_or()
+                if node is None or peek() != ("op", ")"):
+                    return None
+                pos[0] += 1
+                return node
+            if token[0] == "str":
+                pos[0] += 1
+                return ("lit", ("str", token[1]))
+            if token[0] == "word":
+                word = token[1]
+                if word == "true":
+                    pos[0] += 1
+                    return ("lit", ("bool", True))
+                if word == "false":
+                    pos[0] += 1
+                    return ("lit", ("bool", False))
+                if word == "null":
+                    pos[0] += 1
+                    return ("lit", ("null", None))
+                number = _T.condition_coerce_number(word)
+                if number is not None:
+                    pos[0] += 1
+                    return ("lit", ("num", number))
+                if not (word[0].isalpha() or word[0] == "_"):
+                    return None
+                segments = [word]
+                pos[0] += 1
+                while peek() == ("op", "."):
+                    pos[0] += 1
+                    token = peek()
+                    if token is None or token[0] != "word":
+                        return None
+                    segment = token[1]
+                    if not (segment[0].isalpha() or segment[0] == "_"):
+                        return None
+                    segments.append(segment)
+                    pos[0] += 1
+                return ("path", tuple(segments))
+            return None
+
+        node = parse_or()
+        if node is None or pos[0] != len(tokens):
+            return None
+        return node
+
+    @staticmethod
+    def env_expr_context_lookup(path, route, workspace):
+        """The KNOWN GitHub value for the dotted context `path` (see
+        `condition_argument_value` for the value shape), or None when the
+        path is outside the supported subset (anything but the contexts
+        the live workflow env reads, plus the two per-route scalars).
+        Context names read case-insensitively (the runner's
+        `OrdinalIgnoreCase` lookups). `inputs.*` reads null on both
+        modeled routes (dispatch-only inputs -- neither route dispatches;
+        `github.event.inputs.*` likewise -- the event payload carries no
+        inputs on push/pull_request); `github.workspace` is the emulation
+        workspace; `github.event_name` / `github.ref` read the route's
+        known values (the PR merge-ref shape has no single rendering --
+        loud, never guessed)."""
+        _T = TestMatrixRow0
+        lowered = tuple(segment.lower() for segment in path)
+        if lowered[:1] == ("inputs",) and len(lowered) == 2:
+            return ("null", None)
+        if lowered == ("github", "workspace"):
+            return ("str", workspace)
+        if lowered == ("github", "event_name"):
+            return ("str", _T.ROUTE_EVENTS[route])
+        if lowered == ("github", "ref"):
+            ref = _T.ROUTE_REFS[route]
+            if not isinstance(ref, str):
+                return None
+            return ("str", ref)
+        if lowered[:3] == ("github", "event", "inputs") \
+                and len(lowered) == 4:
+            return ("null", None)
+        return None
+
+    @staticmethod
+    def env_expr_values_equal(first, second):
+        """True/False when the `==` between two KNOWN GitHub values
+        decides -- else None (the caller fails loud, never guesses).
+        Non-null pairs decide per `condition_values_equal` (its None --
+        a numeric-vs-string divergence -- stays loud here); null beside
+        null is true; null beside a non-null is false EXCEPT where the
+        null coercion is ungrounded (beside false, numeric zero, or a
+        string coercing to zero -- any of which the runner might read as
+        null's equal -- which stays loud, like the tree's may-analysis).
+        A non-numeric string beside null is decidedly false (the grounded
+        bang-operand table reads that side NaN, and NaN equals nothing)."""
+        _T = TestMatrixRow0
+        kinds = {first[0], second[0]}
+        if kinds == {"null"}:
+            return True
+        if "null" in kinds:
+            other = second if first[0] == "null" else first
+            kind, payload = other
+            if kind == "bool":
+                if not payload:
+                    return None
+                return False
+            if kind == "num":
+                if payload == 0.0:
+                    return None
+                return False
+            # A string: certain-false unless it coerces to zero (where a
+            # null-as-zero reading would agree -- loud there).
+            coerced = _T.condition_coerce_number(payload)
+            if coerced is not None and coerced == 0.0:
+                return None
+            return False
+        return _T.condition_values_equal(first, second)
+
+    @staticmethod
+    def env_expr_evaluate(node, route, workspace):
+        """The KNOWN GitHub value for the parsed AST `node`, or None when
+        it cannot be evaluated (an unsupported context path, a divergent
+        or ungrounded comparison -- the caller fails loud). `||`/`&&`
+        short-circuit over VALUES (the runner's `Or`/`And` nodes return
+        the first truthy/falsy value without evaluating past it); every
+        `!` forces boolean context (see `condition_argument_value`)."""
+        _T = TestMatrixRow0
+        kind = node[0]
+        if kind == "lit":
+            return node[1]
+        if kind == "path":
+            return _T.env_expr_context_lookup(node[1], route, workspace)
+        if kind == "not":
+            value = _T.env_expr_evaluate(node[1], route, workspace)
+            if value is None:
+                return None
+            return ("bool", not _T.condition_known_truthy(value))
+        if kind == "or":
+            first = _T.env_expr_evaluate(node[1], route, workspace)
+            if first is None:
+                return None
+            if _T.condition_known_truthy(first):
+                return first
+            return _T.env_expr_evaluate(node[2], route, workspace)
+        if kind == "and":
+            first = _T.env_expr_evaluate(node[1], route, workspace)
+            if first is None:
+                return None
+            if not _T.condition_known_truthy(first):
+                return first
+            return _T.env_expr_evaluate(node[2], route, workspace)
+        first = _T.env_expr_evaluate(node[1], route, workspace)
+        second = _T.env_expr_evaluate(node[2], route, workspace)
+        if first is None or second is None:
+            return None
+        equal = _T.env_expr_values_equal(first, second)
+        if equal is None:
+            return None
+        if kind == "ne":
+            equal = not equal
+        return ("bool", equal)
+
+    @staticmethod
+    def env_value_render_for_route(text, route, workspace):
+        """The env VALUE with every `${{ }}` span evaluated for `route`
+        (a plain string), or BROKEN_ENV when any span is unbalanced,
+        unparsable, or unrenderable (fail loud -- an expression the
+        renderer cannot evaluate must never pass literal text silently).
+        Values stringify per the runner's `ConvertToString` (see
+        `condition_string_value`: null -> "", booleans -> "true"/"false",
+        numbers -> G15, strings -> themselves). An unknown route or an
+        empty workspace reads BROKEN_ENV too (fail closed)."""
+        _T = TestMatrixRow0
+        if route not in ("pr", "main"):
+            return _T.BROKEN_ENV
+        if not isinstance(workspace, str) or workspace == "":
+            return _T.BROKEN_ENV
+        parts = _T.env_expr_split_spans(text)
+        if parts is None:
+            return _T.BROKEN_ENV
+        rendered = []
+        for kind, payload in parts:
+            if kind == "lit":
+                rendered.append(payload)
+                continue
+            try:
+                tokens = _T.env_expr_tokenize(payload)
+                if tokens is None:
+                    return _T.BROKEN_ENV
+                node = _T.env_expr_parse(tokens)
+                if node is None:
+                    return _T.BROKEN_ENV
+                value = _T.env_expr_evaluate(node, route, workspace)
+            except RecursionError:
+                return _T.BROKEN_ENV
+            if value is None:
+                return _T.BROKEN_ENV
+            name, data = value
+            if name == "str":
+                rendered.append(data)
+            elif name == "null":
+                rendered.append("")
+            elif name == "bool":
+                rendered.append("true" if data else "false")
+            else:
+                rendered.append(format(data, ".15g"))
+        return "".join(rendered)
+
+    @staticmethod
+    def step_effective_env_for_route(workflow_text, job, pos, route,
+                                     workspace):
+        """The step's EFFECTIVE `env:` mapping RENDERED for `route` (a
+        FRESH dict per call, or BROKEN_ENV): the declared merge (see
+        `step_effective_env`) with every `${{ }}` value evaluated
+        per-route with the route's inputs/context values (see
+        `env_value_render_for_route`). A BROKEN_ENV merge, an unknown
+        route, an empty workspace, or ANY unrenderable value wins
+        immediately (fail loud -- the emulation legs run what the runner
+        computes, never the declared literal text)."""
+        _T = TestMatrixRow0
+        if route not in ("pr", "main"):
+            return _T.BROKEN_ENV
+        if not isinstance(workspace, str) or workspace == "":
+            return _T.BROKEN_ENV
+        merged = _T.step_effective_env(workflow_text, job, pos)
+        if merged is _T.BROKEN_ENV:
+            return _T.BROKEN_ENV
+        rendered = {}
+        for name, text in merged.items():
+            value = _T.env_value_render_for_route(text, route, workspace)
+            if value is _T.BROKEN_ENV:
+                return _T.BROKEN_ENV
+            rendered[name] = value
+        return rendered
 
     @staticmethod
     def step_effective_shell_spec(workflow_text, job, pos):
@@ -29102,28 +29938,39 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # asserted). Route-independent by construction (the
         # step's run text carries no route conditionals --
         # enablement per route stays the owned-cells test's job),
-        # so one extraction covers both CI routes. Both CI legs
-        # run under the step's EFFECTIVE workflow shell AND its
-        # startup flags (the same resolution the ownership path
-        # uses -- never a bare default: a bare `bash` proved
-        # propagation under a shell/flags combo the container
-        # step never uses). The trap leg pins it: an exit trap
-        # enabled only when `-e` was present AT STARTUP must
-        # behave IDENTICALLY in the fixture and under the
+        # so one extraction covers both CI routes -- but the
+        # ENVIRONMENT renders per route (see below), so the
+        # env-sensitive legs run under BOTH rendered route envs.
+        # Both CI legs run under the step's EFFECTIVE workflow
+        # shell AND its startup flags (the same resolution the
+        # ownership path uses -- never a bare default: a bare
+        # `bash` proved propagation under a shell/flags combo the
+        # container step never uses). The trap leg pins it: an
+        # exit trap enabled only when `-e` was present AT STARTUP
+        # must behave IDENTICALLY in the fixture and under the
         # effective shell (while bare bash observably differs --
         # the sharpness leg). Every CI leg ALSO runs under the
-        # step's EFFECTIVE workflow/job/step `env:` (the same
-        # resolution the ownership path uses -- never env-blind:
-        # an env-blind extraction proved propagation while the
-        # step under its declared environment swallowed the
-        # failure). The env control pins it: a step-level `env:`
-        # value arming an env-gated `set +e` / `set -e` pair
-        # around the suite must behave IDENTICALLY in the fixture
-        # and under the effective environment (exit 0 with the
-        # suite swallowed -- the fixture catches the 23-to-0
-        # swallow), while the same text WITHOUT the environment
-        # exits 23 (the old env-blind shape false-passes there --
-        # the sharpness leg). The local side additionally runs the
+        # step's EFFECTIVE env RENDERED per route (the declared
+        # workflow/job/step merge with every `${{ }}` evaluated
+        # for the route, as the runner computes it -- never the
+        # literal text: a literal-text extraction proved
+        # propagation while the step under its evaluated
+        # environment swallowed the failure). The env control pins
+        # it: a step-level `env:` value arming an env-gated
+        # `set +e` / `set -e` pair around the suite must behave
+        # IDENTICALLY in the fixture and under the effective
+        # environment (exit 0 with the suite swallowed -- the
+        # fixture catches the 23-to-0 swallow), while the same
+        # text WITHOUT the environment exits 23 (the old
+        # env-blind shape false-passes there -- the sharpness
+        # leg). The release-mode control pins the evaluation
+        # itself: a guard arming `set +e` on the workflow's own
+        # RELEASE_MODE (which the runner evaluates to `build` on
+        # PR and main) must exit 0 with the suite swallowed under
+        # BOTH rendered route envs, while the same text under the
+        # declared literal text exits 23 (the old literal-text
+        # shape false-passes there -- the sharpness leg). The
+        # local side additionally runs the
         # REAL no-argument entry point (the static region is
         # IDENTICAL in all modes): it exits 23 with the suite call
         # last (container launches stubbed, Docker-less like the
@@ -29313,47 +30160,60 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.step_effective_shell_spec(
                 ci_text, "haskell", positions[0]),
             "sh -e {0}")
-        # The step's EFFECTIVE environment (workflow overlaid by
-        # job overlaid by step): the live step carries no step
-        # `env:` of its own, so the workflow (locale pair,
-        # release quartet) plus the job (`CABAL_DIR`, literal
-        # `${{ }}` -- runner-evaluated) merge untouched. Every CI
-        # leg below runs under it (declared names overlay the
-        # fixture base -- except the fixture plumbing itself,
-        # which a declared collision would void, so the disjoint
-        # reads fail the fixture LOUD instead of mis-emulating).
-        eff_env = self.step_effective_env(
-            ci_text, "haskell", positions[0])
-        self.assertIsNot(eff_env, self.BROKEN_ENV)
+        # The step's EFFECTIVE environment RENDERED per route (the
+        # workflow merge (locale pair, release quartet) plus the job
+        # (`CABAL_DIR`) -- the live step carries no step `env:` of its
+        # own -- with every `${{ }}` value evaluated for the route, as
+        # the runner computes it: inputs read null on PR and main, so
+        # RELEASE_MODE is `build` on both (never the declared literal
+        # text). Every CI leg below runs under a rendered route env
+        # (rendered names overlay the fixture base -- except the fixture
+        # plumbing itself, which a declared collision would void, so the
+        # disjoint reads fail the fixture LOUD instead of
+        # mis-emulating). The emulation workspace is the emulation cwd
+        # (the checkout root -- what `github.workspace` names on the
+        # runner, and the step's proven workdir).
         self.assertIsNone(
             self.step_env_map(*items[positions[0]]))
-        self.assertEqual(eff_env["LANG"], "C.UTF-8")
-        self.assertEqual(eff_env["LC_ALL"], "C.UTF-8")
-        self.assertEqual(eff_env["CABAL_DIR"],
-                         "${{ github.workspace }}/.cabal")
-        for name in ("PKCS11_CHECK_DATA_DIR", "FRAMEWORK_REF",
-                     "RELEASE_MODE", "RELEASE_VERSION"):
-            self.assertIn(name, eff_env)
-        for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
-            self.assertNotIn(plumbing, eff_env)
-        ci_env = dict(env, **eff_env)
+        emu_ws = str(REPO)
+        ci_env = {}
+        for route in ("pr", "main"):
+            eff = self.step_effective_env_for_route(
+                ci_text, "haskell", positions[0], route, emu_ws)
+            self.assertIsNot(eff, self.BROKEN_ENV)
+            self.assertEqual(eff["RELEASE_MODE"], "build")
+            self.assertEqual(eff["RELEASE_VERSION"], "")
+            self.assertEqual(
+                eff["FRAMEWORK_REF"],
+                "3d75c264569f195e2b90417dd8b792ffdac012a3")
+            self.assertEqual(eff["CABAL_DIR"], emu_ws + "/.cabal")
+            self.assertEqual(
+                eff["PKCS11_CHECK_DATA_DIR"], emu_ws + "/data")
+            self.assertEqual(eff["LANG"], "C.UTF-8")
+            self.assertEqual(eff["LC_ALL"], "C.UTF-8")
+            for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
+                self.assertNotIn(plumbing, eff)
+            ci_env[route] = dict(env, **eff)
         step_path = self.fresh_path("ci-static-step.sh")
         step_path.write_text(consumed + "\n")
         step_argv = self.step_effective_shell_argv(
             ci_text, "haskell", positions[0], step_path,
             path=real_path)
         self.assertEqual(step_argv, [real_sh, "-e", str(step_path)])
-        if call_log.exists():
-            call_log.unlink()
-        proc = subprocess.run(
-            step_argv, cwd=str(REPO), env=ci_env,
-            capture_output=True, text=True, timeout=300)
-        self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
-        calls = call_log.read_text().splitlines()
-        self.assertIn(want_call, calls)
-        self.assertEqual(calls[-1], want_call)
-        self.assertFalse(
-            any(line.startswith("DOCKER: ") for line in calls))
+        for route in ("pr", "main"):
+            with self.subTest(route=route):
+                if call_log.exists():
+                    call_log.unlink()
+                proc = subprocess.run(
+                    step_argv, cwd=str(REPO), env=ci_env[route],
+                    capture_output=True, text=True, timeout=300)
+                self.assertEqual(proc.returncode, 23,
+                                 proc.stderr[-2000:])
+                calls = call_log.read_text().splitlines()
+                self.assertIn(want_call, calls)
+                self.assertEqual(calls[-1], want_call)
+                self.assertFalse(
+                    any(line.startswith("DOCKER: ") for line in calls))
         mut_step = self.fresh_path("ci-static-step-mut.sh")
         mut_step.write_text(
             consumed.replace(suite_line + "\n",
@@ -29363,24 +30223,29 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             ci_text, "haskell", positions[0], mut_step,
             path=real_path)
         self.assertEqual(mut_argv, [real_sh, "-e", str(mut_step)])
-        if call_log.exists():
-            call_log.unlink()
-        proc = subprocess.run(
-            mut_argv, cwd=str(REPO), env=ci_env,
-            capture_output=True, text=True, timeout=300)
-        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
-        calls = call_log.read_text().splitlines()
-        self.assertIn(want_call, calls)
-        self.assertNotEqual(calls[-1], want_call)
-        self.assertFalse(
-            any(line.startswith("DOCKER: ") for line in calls))
+        for route in ("pr", "main"):
+            with self.subTest(route=route):
+                if call_log.exists():
+                    call_log.unlink()
+                proc = subprocess.run(
+                    mut_argv, cwd=str(REPO), env=ci_env[route],
+                    capture_output=True, text=True, timeout=300)
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stderr[-2000:])
+                calls = call_log.read_text().splitlines()
+                self.assertIn(want_call, calls)
+                self.assertNotEqual(calls[-1], want_call)
+                self.assertFalse(
+                    any(line.startswith("DOCKER: ") for line in calls))
         # Negative control: an exit trap enabled ONLY when `-e`
         # was present AT STARTUP (before the step's own `set`
         # line runs) must behave IDENTICALLY in the fixture and
         # under the effective shell -- while bare `bash` (the old
         # stub default, no `-e` at startup) observably differs.
         # The suite RAN in all three (the call log proves the rc
-        # difference is the trap, not a skip).
+        # difference is the trap, not a skip). The trap pins shell
+        # flags (env-orthogonal -- the text reads no variable), so
+        # one rendered route env suffices here.
         trap_step = self.fresh_path("ci-static-step-trap.sh")
         trap_step.write_text(
             "case $- in *e*) trap 'exit 0' EXIT;; esac\n"
@@ -29392,7 +30257,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            trap_argv, cwd=str(REPO), env=ci_env,
+            trap_argv, cwd=str(REPO), env=ci_env["pr"],
             capture_output=True, text=True, timeout=300)
         fixture_rc = proc.returncode
         fixture_calls = call_log.read_text().splitlines()
@@ -29400,13 +30265,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             call_log.unlink()
         proc = subprocess.run(
             [real_sh, "-e", str(trap_step)], cwd=str(REPO),
-            env=ci_env, capture_output=True, text=True, timeout=300)
+            env=ci_env["pr"], capture_output=True, text=True,
+            timeout=300)
         effective_rc = proc.returncode
         effective_calls = call_log.read_text().splitlines()
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            ["bash", str(trap_step)], cwd=str(REPO), env=ci_env,
+            ["bash", str(trap_step)], cwd=str(REPO), env=ci_env["pr"],
             capture_output=True, text=True, timeout=300)
         bare_rc = proc.returncode
         bare_calls = call_log.read_text().splitlines()
@@ -29463,15 +30329,16 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.step_effective_shell_spec(
                 mutant_ci, "haskell", mutant_pos),
             "sh -e {0}")
-        mutant_eff = self.step_effective_env(
-            mutant_ci, "haskell", mutant_pos)
-        self.assertIsNot(mutant_eff, self.BROKEN_ENV)
-        self.assertEqual(mutant_eff["T0_RELAX_GATES"], "1")
-        for name, value in eff_env.items():
-            self.assertEqual(mutant_eff[name], value)
-        for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
-            self.assertNotIn(plumbing, mutant_eff)
-        mutant_env = dict(env, **mutant_eff)
+        mutant_env = {}
+        for route in ("pr", "main"):
+            mutant_eff = self.step_effective_env_for_route(
+                mutant_ci, "haskell", mutant_pos, route, emu_ws)
+            self.assertIsNot(mutant_eff, self.BROKEN_ENV)
+            self.assertEqual(mutant_eff["T0_RELAX_GATES"], "1")
+            self.assertEqual(mutant_eff["RELEASE_MODE"], "build")
+            for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
+                self.assertNotIn(plumbing, mutant_eff)
+            mutant_env[route] = dict(env, **mutant_eff)
         mutant_path = self.fresh_path("ci-static-step-env.sh")
         mutant_path.write_text(mutant_consumed + "\n")
         mutant_argv = self.step_effective_shell_argv(
@@ -29479,40 +30346,143 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             path=real_path)
         self.assertEqual(
             mutant_argv, [real_sh, "-e", str(mutant_path)])
+        for route in ("pr", "main"):
+            with self.subTest(route=route):
+                if call_log.exists():
+                    call_log.unlink()
+                proc = subprocess.run(
+                    mutant_argv, cwd=str(REPO),
+                    env=mutant_env[route],
+                    capture_output=True, text=True, timeout=300)
+                env_fixture_rc = proc.returncode
+                env_fixture_calls = call_log.read_text().splitlines()
+                if call_log.exists():
+                    call_log.unlink()
+                proc = subprocess.run(
+                    [real_sh, "-e", str(mutant_path)], cwd=str(REPO),
+                    env=mutant_env[route], capture_output=True,
+                    text=True, timeout=300)
+                env_effective_rc = proc.returncode
+                env_effective_calls = call_log.read_text().splitlines()
+                self.assertEqual(env_fixture_rc, 0)
+                self.assertEqual(env_effective_rc, 0)
+                for seen in (env_fixture_calls, env_effective_calls):
+                    self.assertIn(want_call, seen)
+                    self.assertNotEqual(seen[-1], want_call)
+                self.assertFalse(
+                    any(line.startswith("DOCKER: ") for line in
+                        env_fixture_calls + env_effective_calls))
+        # Sharpness: the same mutant text WITHOUT the declared variable
+        # (the T0-less rendered env -- one route suffices, since the
+        # variable's ABSENCE is what matters) exits 23 with the suite
+        # last, proving the old env-blind shape false-passes there.
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            mutant_argv, cwd=str(REPO), env=mutant_env,
-            capture_output=True, text=True, timeout=300)
-        env_fixture_rc = proc.returncode
-        env_fixture_calls = call_log.read_text().splitlines()
-        if call_log.exists():
-            call_log.unlink()
-        proc = subprocess.run(
-            [real_sh, "-e", str(mutant_path)], cwd=str(REPO),
-            env=mutant_env, capture_output=True, text=True,
-            timeout=300)
-        env_effective_rc = proc.returncode
-        env_effective_calls = call_log.read_text().splitlines()
-        if call_log.exists():
-            call_log.unlink()
-        proc = subprocess.run(
-            mutant_argv, cwd=str(REPO), env=ci_env,
+            mutant_argv, cwd=str(REPO), env=ci_env["pr"],
             capture_output=True, text=True, timeout=300)
         env_blind_rc = proc.returncode
         env_blind_calls = call_log.read_text().splitlines()
-        self.assertEqual(env_fixture_rc, 0)
-        self.assertEqual(env_effective_rc, 0)
         self.assertEqual(env_blind_rc, 23)
-        for seen in (env_fixture_calls, env_effective_calls):
-            self.assertIn(want_call, seen)
-            self.assertNotEqual(seen[-1], want_call)
         self.assertIn(want_call, env_blind_calls)
         self.assertEqual(env_blind_calls[-1], want_call)
         self.assertFalse(
             any(line.startswith("DOCKER: ") for line in
-                env_fixture_calls + env_effective_calls
-                + env_blind_calls))
+                env_blind_calls))
+        # Negative control: a RELEASE_MODE-gated `set +e` before the
+        # suite (cleared by `set -e` after it) arms on the WORKFLOW's
+        # own RELEASE_MODE -- which the runner evaluates to `build` on
+        # PR and main. Under the RENDERED route envs the guard fires
+        # and the suite's 23 is swallowed (exit 0, suite not last --
+        # the fixture catches the swallow on both routes), while the
+        # SAME text under the DECLARED literal text (the old fixture's
+        # env) never arms and exits 23 with the suite last (the old
+        # literal-text shape false-passes there -- the sharpness leg).
+        # The mutant still carries the suite invocation and the blocking
+        # policy on both routes (the route checks pass it -- propagation
+        # is this fixture's job alone).
+        build_guard = ('if [ "${RELEASE_MODE:-}" = "build" ]; then '
+                       'set +e; fi\n')
+        build_ci = ci_text.replace(
+            suite_line + "\n",
+            "          " + build_guard
+            + "          " + suite_line + "\n          set -e\n")
+        build_items = self.job_step_items(build_ci, "haskell")
+        build_positions = [
+            pos for pos, (dash_indent, first, body)
+            in enumerate(build_items)
+            if self.haskell_step_name(dash_indent, first, body)
+            == self.STATIC_STEP_NAME]
+        self.assertEqual(len(build_positions), 1)
+        build_pos = build_positions[0]
+        build_run, _, _ = self.job_steps(
+            build_ci, "haskell")[build_pos]
+        self.assertIsNotNone(build_run)
+        build_consumed = self.step_consumed_run_text(
+            build_ci, "haskell", build_pos, build_run)
+        self.assertEqual(build_consumed, build_run)
+        self.assertEqual(
+            build_consumed.count(suite_line + "\n"), 1)
+        self.assertIn(build_guard, build_consumed)
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            build_ci, "haskell", build_pos, "pr"))
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            build_ci, "haskell", build_pos, "main"))
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                build_ci, "haskell", build_pos),
+            "sh -e {0}")
+        build_env = {}
+        for route in ("pr", "main"):
+            build_eff = self.step_effective_env_for_route(
+                build_ci, "haskell", build_pos, route, emu_ws)
+            self.assertIsNot(build_eff, self.BROKEN_ENV)
+            self.assertEqual(build_eff["RELEASE_MODE"], "build")
+            for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
+                self.assertNotIn(plumbing, build_eff)
+            build_env[route] = dict(env, **build_eff)
+        build_path = self.fresh_path("ci-static-step-release.sh")
+        build_path.write_text(build_consumed + "\n")
+        build_argv = self.step_effective_shell_argv(
+            build_ci, "haskell", build_pos, build_path,
+            path=real_path)
+        self.assertEqual(
+            build_argv, [real_sh, "-e", str(build_path)])
+        for route in ("pr", "main"):
+            with self.subTest(route=route):
+                if call_log.exists():
+                    call_log.unlink()
+                proc = subprocess.run(
+                    build_argv, cwd=str(REPO), env=build_env[route],
+                    capture_output=True, text=True, timeout=300)
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stderr[-2000:])
+                calls = call_log.read_text().splitlines()
+                self.assertIn(want_call, calls)
+                self.assertNotEqual(calls[-1], want_call)
+                self.assertFalse(
+                    any(line.startswith("DOCKER: ") for line in calls))
+        # Sharpness: the same guard text under the DECLARED literal env
+        # (RELEASE_MODE still `${{ inputs.mode || 'build' }}` -- the old
+        # fixture's shape) never arms: the run exits 23 with the suite
+        # last, proving the old legs were blind to this mutant.
+        literal_eff = self.step_effective_env(
+            build_ci, "haskell", build_pos)
+        self.assertIsNot(literal_eff, self.BROKEN_ENV)
+        self.assertEqual(literal_eff["RELEASE_MODE"],
+                         "${{ inputs.mode || 'build' }}")
+        literal_env = dict(env, **literal_eff)
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            build_argv, cwd=str(REPO), env=literal_env,
+            capture_output=True, text=True, timeout=300)
+        self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertEqual(calls[-1], want_call)
+        self.assertFalse(
+            any(line.startswith("DOCKER: ") for line in calls))
         self.assertEqual(
             sorted(p.name for p in SCRIPTS.iterdir()), scripts_before)
 
@@ -29883,6 +30853,253 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertIs(
             self.step_effective_env(poisoned, "haskell", 0),
             self.BROKEN_ENV)
+
+    def test_effective_env_rendering(self):
+        # The RENDERED effective env (see
+        # `step_effective_env_for_route` -- what the emulation legs run
+        # under): the declared merge with every `${{ }}` span evaluated
+        # per-route with the route's inputs/context values. An expression
+        # the renderer cannot evaluate reads BROKEN_ENV (fail loud --
+        # the legs assert renderable, so an unsupported live expression
+        # fails the gate instead of passing literal text silently).
+        ws = "/emulation/workspace"
+        render = self.env_value_render_for_route
+        # The live static step renders on BOTH routes (the workflow env
+        # plus the job CABAL_DIR -- no step env of its own): inputs read
+        # null on PR and main (dispatch-only), so RELEASE_MODE is `build`
+        # and RELEASE_VERSION empty on both; the workspace interpolates.
+        ci_text = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        items = self.job_step_items(ci_text, "haskell")
+        positions = [
+            pos for pos, (dash_indent, first, body) in enumerate(items)
+            if self.haskell_step_name(dash_indent, first, body)
+            == self.STATIC_STEP_NAME]
+        self.assertEqual(len(positions), 1)
+        for route in ("pr", "main"):
+            with self.subTest(route=route):
+                eff = self.step_effective_env_for_route(
+                    ci_text, "haskell", positions[0], route, ws)
+                self.assertIsNot(eff, self.BROKEN_ENV)
+                self.assertEqual(eff["RELEASE_MODE"], "build")
+                self.assertEqual(eff["RELEASE_VERSION"], "")
+                self.assertEqual(
+                    eff["FRAMEWORK_REF"],
+                    "3d75c264569f195e2b90417dd8b792ffdac012a3")
+                self.assertEqual(eff["CABAL_DIR"], ws + "/.cabal")
+                self.assertEqual(
+                    eff["PKCS11_CHECK_DATA_DIR"], ws + "/data")
+                self.assertEqual(eff["LANG"], "C.UTF-8")
+                self.assertEqual(eff["LC_ALL"], "C.UTF-8")
+        # The declared text keeps the literal (see
+        # `test_effective_env_resolution`); the rendered env evaluates
+        # it -- the finding's core divergence.
+        declared = self.step_effective_env(
+            ci_text, "haskell", positions[0])
+        self.assertEqual(declared["RELEASE_MODE"],
+                         "${{ inputs.mode || 'build' }}")
+        # Rendering composes with precedence (a tighter level's
+        # expression renders too) and a step override wins.
+        base = (
+            "env:\n  MODE: ${{ inputs.mode || 'wf' }}\n"
+            "jobs:\n  haskell:\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - run: echo hi\n"
+            "        env:\n          MODE: ${{ inputs.mode || 'step' }}\n")
+        for route in ("pr", "main"):
+            eff = self.step_effective_env_for_route(
+                base, "haskell", 0, route, ws)
+            self.assertIsNot(eff, self.BROKEN_ENV)
+            self.assertEqual(eff, {"MODE": "step"})
+        # An unrenderable step value poisons the merged render (the
+        # declared merge itself stays literal and fine).
+        bad_step = base.replace("MODE: ${{ inputs.mode || 'step' }}",
+                                "MODE: ${{ github.sha }}")
+        self.assertIsNot(
+            self.step_effective_env(bad_step, "haskell", 0),
+            self.BROKEN_ENV)
+        self.assertIs(
+            self.step_effective_env_for_route(bad_step, "haskell", 0,
+                                              "pr", ws),
+            self.BROKEN_ENV)
+        # A broken declared level wins before rendering.
+        dup = ("env:\n  A: 1\nenv:\n  B: 2\njobs:\n  haskell:\n"
+               "    runs-on: x\n    steps:\n      - run: echo hi\n")
+        self.assertIs(self.step_effective_env(dup, "haskell", 0),
+                      self.BROKEN_ENV)
+        self.assertIs(
+            self.step_effective_env_for_route(dup, "haskell", 0,
+                                              "pr", ws),
+            self.BROKEN_ENV)
+        # Value semantics (route-independent -- pinned on both).
+        values = [
+            # Literals pass through; stray braces stay literal.
+            ("plain", "plain"),
+            ("", ""),
+            ("a}}b", "a}}b"),
+            ("${x}", "${x}"),
+            # Full-value and embedded spans; multiple spans.
+            ("${{ 'v' }}", "v"),
+            ("${{'v'}}", "v"),
+            ("pre-${{ 'v' }}-post", "pre-v-post"),
+            ("${{ 'a' }}${{ 'b' }}", "ab"),
+            # `||` / `&&` return VALUES (first truthy / falsy or last).
+            ("${{ '' || 'b' }}", "b"),
+            ("${{ 'a' || 'b' }}", "a"),
+            ("${{ 'a' && 'b' }}", "b"),
+            ("${{ '' && 'b' }}", ""),
+            ("${{ null || 'b' }}", "b"),
+            ("${{ false || null }}", ""),
+            # Short-circuit skips the unknown side (never evaluated).
+            ("${{ 'a' || github.sha }}", "a"),
+            ("${{ false && github.sha }}", "false"),
+            # `!` forces boolean context (even counts too).
+            ("${{ !'' }}", "true"),
+            ("${{ !'a' }}", "false"),
+            ("${{ !!'a' }}", "true"),
+            ("${{ !inputs.mode }}", "true"),
+            # `==` / `!=` (case-insensitive strings; null == null).
+            ("${{ 'a' == 'A' }}", "true"),
+            ("${{ 'a' != 'A' }}", "false"),
+            ("${{ 'a' == 'b' }}", "false"),
+            ("${{ null == null }}", "true"),
+            ("${{ inputs.mode == 'release' }}", "false"),
+            ("${{ inputs.mode != 'release' }}", "true"),
+            ("${{ 'release' == inputs.mode }}", "false"),
+            # Groups and precedence (`!` over `==` over `&&` over `||`).
+            ("${{ ('a' || 'b') == 'a' }}", "true"),
+            ("${{ !'a' == 'b' }}", "false"),
+            ("${{ !('a' == 'b') }}", "true"),
+            ("${{ '' || 'a' && 'b' }}", "b"),
+            ("${{ 'a' && 'b' || '' }}", "b"),
+            # Bare numerics (the grounded ParseNumber) and their
+            # falsiness/stringification.
+            ("${{ 42 }}", "42"),
+            ("${{ 0 || 'b' }}", "b"),
+            ("${{ 0x10 }}", "16"),
+            # String escapes (single-quote doubling) and quoted `}}`.
+            ("${{ 'it''s' }}", "it's"),
+            ("${{ 'a}}b' }}", "a}}b"),
+            # The documented literal-`${{ }}` escape evaluates to text.
+            ("${{ '${{ }}' }}", "${{ }}"),
+            # Contexts (case-insensitive paths, like the runner).
+            ("${{ INPUTS.MODE || 'build' }}", "build"),
+            ("${{ GitHub.Workspace }}", ws),
+            ("${{ github.event.inputs.framework_ref || 'fb' }}", "fb"),
+        ]
+        for text, want in values:
+            with self.subTest(text=text):
+                for route in ("pr", "main"):
+                    self.assertEqual(render(text, route, ws), want)
+        # Per-route scalars (the route parameter is load-bearing).
+        self.assertEqual(render("${{ github.event_name }}", "pr", ws),
+                         "pull_request")
+        self.assertEqual(render("${{ github.event_name }}", "main", ws),
+                         "push")
+        self.assertEqual(render("${{ github.ref }}", "main", ws),
+                         "refs/heads/main")
+        # Unsupported shapes (every one fails loud on both routes --
+        # never literal text, never a guessed value).
+        broken = [
+            # Unbalanced / empty spans.
+            "${{ 'a' }",
+            "${{ }}",
+            "${{}}",
+            "${{  }}",
+            # Inner double quotes parse-error on GitHub.
+            '${{ "a" }}',
+            # Uppercase keywords are not keywords (Ordinal lexer).
+            "${{ True }}",
+            "${{ NULL }}",
+            "${{ False || 'b' }}",
+            # Calls, indexing, arithmetic, ordering comparisons.
+            "${{ format('x') }}",
+            "${{ startsWith(github.ref, 'x') }}",
+            "${{ github['ref'] }}",
+            "${{ 'a' + 'b' }}",
+            "${{ 'a' > 'b' }}",
+            "${{ 'a' <= 'b' }}",
+            "${{ -1 }}",
+            # Single `|`/`&`/`=` (GitHub needs doubled).
+            "${{ 'a' | 'b' }}",
+            "${{ 'a' & 'b' }}",
+            "${{ 'a' = 'b' }}",
+            # Bad arity / empty operands / misplaced punctuation.
+            "${{ || 'b' }}",
+            "${{ 'a' || }}",
+            "${{ (('a') }}",
+            "${{ 'a')) }}",
+            "${{ .github }}",
+            "${{ github. }}",
+            "${{ github..ref }}",
+            "${{ github.5 }}",
+            "${{ 3d }}",
+            "${{ , }}",
+            # Unterminated literal (the span never closes).
+            "${{ 'a }}",
+            # Unknown / out-of-subset contexts (never guessed).
+            "${{ github.sha }}",
+            "${{ github.actor }}",
+            "${{ github.ref_name }}",
+            "${{ github.event }}",
+            "${{ github.event.inputs }}",
+            "${{ inputs }}",
+            "${{ inputs.mode.extra }}",
+            "${{ env.FOO }}",
+            "${{ secrets.TOKEN }}",
+            "${{ steps.x.outputs.y }}",
+            "${{ matrix.os }}",
+            "${{ job.status }}",
+            "${{ needs.build.result }}",
+            # Null beside false/zero/zero-coercing (ungrounded).
+            "${{ null == false }}",
+            "${{ null != false }}",
+            "${{ inputs.mode == '' }}",
+            "${{ inputs.mode == 0 }}",
+            "${{ inputs.mode == '0' }}",
+            "${{ null == 0 }}",
+            # Numeric-vs-string divergence (ungrounded -- loud).
+            "${{ '01' == '1' }}",
+            "${{ '1.0' == '1' }}",
+            # Evaluated (not short-circuited away) unknowns.
+            "${{ '' || github.sha }}",
+            "${{ 'a' && github.sha }}",
+            "${{ !github.sha }}",
+            "${{ github.sha == 'x' }}",
+            # Nested spans never evaluate silently.
+            "${{ ${{ 'a' }} }}",
+        ]
+        for text in broken:
+            with self.subTest(text=text):
+                for route in ("pr", "main"):
+                    self.assertIs(render(text, route, ws),
+                                  self.BROKEN_ENV)
+        # The PR merge-ref shape has no single rendering (loud on pr,
+        # exact on main -- pinned above).
+        self.assertIs(render("${{ github.ref }}", "pr", ws),
+                      self.BROKEN_ENV)
+        # Route and workspace guards (fail closed).
+        self.assertIs(render("${{ 'a' }}", "push", ws),
+                      self.BROKEN_ENV)
+        self.assertIs(render("${{ 'a' }}", "dispatch", ws),
+                      self.BROKEN_ENV)
+        self.assertIs(render("${{ 'a' }}", "", ws), self.BROKEN_ENV)
+        self.assertIs(render("${{ 'a' }}", "pr", ""), self.BROKEN_ENV)
+        self.assertIs(render("plain", "push", ws), self.BROKEN_ENV)
+        self.assertIs(
+            self.step_effective_env_for_route(
+                ci_text, "haskell", positions[0], "push", ws),
+            self.BROKEN_ENV)
+        self.assertIs(
+            self.step_effective_env_for_route(
+                ci_text, "haskell", positions[0], "pr", ""),
+            self.BROKEN_ENV)
+        # A bad step index resolves nothing (the declared discipline).
+        self.assertIs(
+            self.step_effective_env_for_route(ci_text, "haskell",
+                                              len(items), "pr", ws),
+            self.BROKEN_ENV)
+        # Pathological nesting fails loud (never a crash).
+        deep = "${{ " + "(" * 500 + "'a'" + ")" * 500 + " }}"
+        self.assertIs(render(deep, "pr", ws), self.BROKEN_ENV)
 
     def test_explicit_mapping_keys_decode_or_fail_closed(self):
         # Explicit-mapping keys (`? key` / `: value`) must neither

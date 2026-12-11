@@ -21,8 +21,11 @@
 # invocation AFTER re-resolution, observing the final pre-launch state --
 # it CANNOT clear or override the latch, which stays authoritative), then
 # resolves the lane image BEFORE the final identity sample (drift during
-# that lookup is still observed by the sample), validates the
-# three banked identity headers against the current values (parsed +
+# that lookup is still observed by the sample), validates the ACTUAL
+# handed inputs (the prepared proxy snapshot re-hashed against PRE, the
+# provisioned checker HEAD + cleanliness -- drift restores the verified
+# PRE inputs and latches full, unrestorable drift refuses the launch),
+# validates the three banked identity headers against the current values (parsed +
 # retained IMMEDIATELY after the coherent read, before any classifier call
 # can touch the copy, and never re-read for identity; the copy's
 # integrity is re-verified before handoff -- a banked-vs-current mismatch
@@ -426,15 +429,23 @@ print(pin if isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{40}", pin)
 PYEOF
 }
 
-# Fresh read of the CURRENT caller pair dir (launch-time observation only;
-# never snapshotted, never handed off). Every member is opened NONBLOCKING
-# and validated as a REGULAR FILE via its descriptor: a FIFO swapped in
-# under a valid member name (before or during sampling) resolves to null
-# instead of hanging the controller on a blocking read with no writer.
+# Fresh read of a proxy pair dir: called bare it reads the CURRENT caller
+# pair dir (launch-time observation only; never snapshotted, never handed
+# off), and called with an explicit dir + `strict` it re-hashes the
+# PRE-time evidence snapshot for the handed-input validation below. Every
+# member is opened NONBLOCKING and validated as a REGULAR FILE via its
+# descriptor: a FIFO swapped in under a valid member name (before or
+# during sampling) resolves to null instead of hanging the controller on
+# a blocking read with no writer. Strict mode additionally requires the
+# PRE-state SHAPE (a real dir holding real files -- symlinks rejected via
+# lstat): the handed snapshot must be controller-owned bytes, never a
+# classifier-planted pointer at outside bytes. (No live swapper can race
+# the lstat-then-open: both classifier calls are finished when strict
+# runs -- external races only.)
 resolve_proxy_hash() {
-  python3 - "${HASKOKI_PROXY_DIR:-}" <<'PYEOF'
+  python3 - "${1:-${HASKOKI_PROXY_DIR:-}}" "${2:-}" <<'PYEOF'
 import hashlib, os, stat, sys
-pairdir = sys.argv[1]
+pairdir, strict = sys.argv[1], sys.argv[2]
 want = ("libpkcs11_proxy_ng_shim.so", "pkcs11-proxy-ng")
 def read_regular(path):
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
@@ -451,12 +462,18 @@ def read_regular(path):
     finally:
         os.close(fd)
 try:
+    if strict != "":
+        if not stat.S_ISDIR(os.lstat(pairdir).st_mode):
+            raise SystemExit(0)
     if sorted(os.listdir(pairdir)) != sorted(want):
         raise SystemExit(0)
     digests = []
     for name in sorted(want):
+        member = os.path.join(pairdir, name)
+        if strict != "" and stat.S_ISLNK(os.lstat(member).st_mode):
+            raise SystemExit(0)
         digests.append(hashlib.sha256(
-            read_regular(os.path.join(pairdir, name))).hexdigest())
+            read_regular(member)).hexdigest())
 except OSError:
     raise SystemExit(0)
 print(digests[0] + ":" + digests[1])
@@ -663,19 +680,38 @@ PYEOF
 # IMMEDIATELY after the coherent read and re-verified before handoff, so
 # a classifier that rewrites the copy mid-run (the PRE file hands it the
 # copy's path) is detected even when the rewritten values still parse.
+# Each member is opened NONBLOCKING and validated as a REGULAR FILE via
+# its descriptor (open first, then fstat the descriptor -- never
+# stat-then-open, so no TOCTOU): a FIFO (or symlink-to-FIFO, or
+# directory) swapped under a member name resolves to unhashable instead
+# of hanging the controller on a blocking read with no writer, and flows
+# through the EXISTING integrity-failure latch like a hash mismatch.
 hash_prev_copy() {
   python3 - "$1" <<'PYEOF'
-import hashlib, os, sys
+import hashlib, os, stat, sys
 root = sys.argv[1]
 digest = hashlib.sha256()
+def read_regular(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file: %s" % path)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 try:
     names = sorted(os.listdir(root))
 except OSError:
     raise SystemExit(0)
 try:
     for name in names:
-        with open(os.path.join(root, name), "rb") as handle:
-            data = handle.read()
+        data = read_regular(os.path.join(root, name))
         encoded = name.encode("utf-8", "surrogateescape")
         digest.update(len(encoded).to_bytes(8, "big"))
         digest.update(encoded)
@@ -989,6 +1025,110 @@ if [ "$CHECKER_POST" != "$CHECKER_PRE" ] \
     || [ "$TOOLCHAIN_POST" != "$TOOLCHAIN_PRE" ]; then
   IDENTITY_CHANGED="true"
   printf 'bank-run: identity changed during reclassification; sticky full latched\n' >&2
+fi
+
+# Validates the ACTUAL handed checker checkout (the provisioned dir the
+# runner receives): exit 0 when it is exactly the verified PRE state (a
+# real dir, HEAD at the pin, status clean), nonzero on ANY deviation. The
+# non-regular walk runs FIRST and never opens a file (lstat only): a FIFO
+# planted under .git (verified: FIFO HEAD/index hang rev-parse/status
+# with no writer) drifts to restore instead of hanging, and a
+# git-invisible untracked FIFO in the worktree (verified: status stays
+# clean) drifts instead of passing. Under .git only files/dirs pass (a
+# symlink there could point git's reads at an outside FIFO); in the
+# worktree symlinks pass (tracked ones are pinned bytes, untracked ones
+# are status-visible dirt). Both classifier calls are finished here, so
+# no live adversary can swap between the walk and the git queries
+# (external races only).
+validate_handed_checker() {
+  python3 - "$1" <<'PYEOF' || return 1
+import os, stat, sys
+top = sys.argv[1]
+def ok_member(path, under_git):
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return False
+    if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+        return True
+    if stat.S_ISLNK(mode):
+        return not under_git
+    return False
+try:
+    if not stat.S_ISDIR(os.lstat(top).st_mode):
+        raise SystemExit(1)
+    gitdir = os.path.join(top, ".git")
+    if not stat.S_ISDIR(os.lstat(gitdir).st_mode):
+        raise SystemExit(1)
+    errors = []
+    for root, dirs, files in os.walk(top, onerror=errors.append):
+        under_git = root == gitdir or root.startswith(gitdir + os.sep)
+        for name in list(dirs) + list(files):
+            if not ok_member(os.path.join(root, name), under_git):
+                raise SystemExit(1)
+    if errors:
+        raise SystemExit(1)
+except OSError:
+    raise SystemExit(1)
+PYEOF
+  if ! _vh_head=$(git -C "$1" rev-parse HEAD 2>/dev/null); then
+    return 1
+  fi
+  [ "$_vh_head" = "$2" ] || return 1
+  if ! _vh_status=$(git -C "$1" status --porcelain 2>/dev/null); then
+    return 1
+  fi
+  [ -z "$_vh_status" ] || return 1
+  return 0
+}
+
+# --- handed-input validation + restore (after the LAST classifier call) ---
+# The identity samples above re-read the CALLER inputs (checkout baseline,
+# caller pair dir, builder tag) -- NOT the inputs actually HANDED to the
+# runner. Both classifier calls learned every handed path from the PRE file
+# (evidence_dir reveals the PRE-time proxy snapshot; checkout_dir the
+# provisioned checker), and the SECOND call runs after the launch sample:
+# a snapshot rewrite or a dirtied checker checkout during that call
+# dispatched task with the latch clear while the handed bytes differed
+# from FINAL. So AFTER the last classifier call (and after the lane lookup
+# + final sample, whose docker calls share the window) the controller
+# validates the ACTUAL handed inputs: the prepared snapshot re-hashed
+# (strict shape) against the retained PRE hash, and the provisioned
+# checkout's HEAD + cleanliness. On drift the controller RESTORES the
+# verified PRE inputs and LATCHES full (proxy: re-snapshot from the caller
+# dir, verified byte-equal to PRE -- restored mode bits ride the caller
+# dir, which only ever fails a full run closed; checker: fresh
+# re-provision at the PRE pin -- a re-clone, since the dirtied .git itself
+# is untrusted); when restoration cannot reproduce the verified PRE state
+# it REFUSES the launch (loud, nonzero, no dispatch -- unrecoverable
+# inputs never run). Unresolved PRE inputs skip validation (unrecorded
+# bytes cannot be handed, so there is nothing to verify); the handed
+# toolchain .Id is an in-memory string no classifier call can mutate.
+if [ -n "$PROXY_PRE" ]; then
+  _snap_now=$(resolve_proxy_hash "$EVIDENCE_DIR/proxy-pair" strict)
+  if [ "$_snap_now" != "$PROXY_PRE" ]; then
+    printf 'bank-run: handed proxy snapshot drifted; restoring PRE inputs\n' >&2
+    rm -rf "$EVIDENCE_DIR/proxy-pair"
+    _snap_restored=$(snapshot_proxy_and_hash)
+    if [ "$_snap_restored" != "$PROXY_PRE" ]; then
+      printf 'bank-run: cannot restore verified proxy inputs; refusing launch\n' >&2
+      exit 1
+    fi
+    IDENTITY_CHANGED="true"
+    printf 'bank-run: handed proxy inputs restored from PRE; sticky full latched\n' >&2
+  fi
+fi
+if [ -n "$CHECKER_PRE" ]; then
+  if ! validate_handed_checker "$CHECKOUT_DIR/pkcs11-check" "$CHECKER_PRE"; then
+    printf 'bank-run: handed checker checkout drifted; restoring PRE inputs\n' >&2
+    rm -rf "$CHECKOUT_DIR/pkcs11-check"
+    if ! prepare_checker; then
+      printf 'bank-run: cannot restore verified checker inputs; refusing launch\n' >&2
+      exit 1
+    fi
+    IDENTITY_CHANGED="true"
+    printf 'bank-run: handed checker inputs restored from PRE; sticky full latched\n' >&2
+  fi
 fi
 
 # --- banked-identity validation + comparison (controller-owned forcing) ---
