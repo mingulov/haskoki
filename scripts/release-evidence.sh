@@ -154,6 +154,22 @@ case "$EVIDENCE_DIR" in
   /*) ;;
   *) EVIDENCE_DIR="$PWD/$EVIDENCE_DIR" ;;
 esac
+# Pre-prerequisite invalidation (stale refusal): EVERY valid emit
+# invocation (standalone --emit-bundle AND no-arg dispatch, which
+# contains the emit phase) invalidates the prior handoff BEFORE any
+# prerequisite check (rev validation, inventory, image identity). A
+# failed emit must never leave the previous handoff usable: without
+# this, an inspect failure exits before phase_emit_bundle's cleanup
+# and a later --evidence-only resumes the stale bytes. Evidence-only
+# never invalidates (it consumes the handoff).
+case "$PHASES" in
+  *emit*)
+    rm -rf "$EVIDENCE_DIR/bundle-handoff.env" \
+      "$EVIDENCE_DIR/make-release.sh.rc" \
+      "$EVIDENCE_DIR/make-release.sh.cmd" \
+      "$EVIDENCE_DIR/tree.manifest" 2>/dev/null
+    ;;
+esac
 # Banked source rev (run-gates derives it from run-request.json; the
 # manifest + bundle build use it instead of rev-parse when set).
 case "${HASKOKI_SOURCE_REV:-}" in
@@ -1899,6 +1915,22 @@ validate_handoff() {
   [ -f "$VH_BUILDLOG" ] \
     || fail "bundle handoff validation failed: build log missing: $VH_BUILDLOG"
   if [ "$VH_STATUS" = "ok" ]; then
+    # Path binding: the bundle is BOUND to THIS run's output (path +
+    # digest recorded). The expected paths derive from the current
+    # checkout (version) + evidence dir -- never from the handoff
+    # itself -- so a foreign or rewritten BUNDLE_TREE refuses EVEN
+    # when byte-identical.
+    _VH_VER=$(grep -m1 '^version:' haskoki.cabal 2>/dev/null | awk '{print $2}')
+    [ -n "$_VH_VER" ] \
+      || fail "bundle handoff validation failed: cannot parse version from haskoki.cabal"
+    [ "$VH_TREE" = "dist-release/haskoki-$_VH_VER" ] \
+      || fail "bundle handoff validation failed: bundle tree not from this emit: $VH_TREE"
+    [ "$VH_STAGED" = "$EVIDENCE_DIR/staged/haskoki-$_VH_VER-linux-x86_64.tar.gz" ] \
+      || fail "bundle handoff validation failed: staged archive not from this emit: $VH_STAGED"
+    [ "$VH_MANIFEST" = "$EVIDENCE_DIR/tree.manifest" ] \
+      || fail "bundle handoff validation failed: tree manifest not from this emit: $VH_MANIFEST"
+    [ "$VH_BUILDLOG" = "$EVIDENCE_DIR/make-release.sh.log" ] \
+      || fail "bundle handoff validation failed: build log not from this emit: $VH_BUILDLOG"
     [ "$VH_TREE" != "none" ] && [ -d "$VH_TREE" ] \
       || fail "bundle handoff validation failed: bundle tree missing: $VH_TREE"
     [ -f "$VH_MANIFEST" ] \
@@ -1930,14 +1962,46 @@ validate_handoff() {
 }
 # BUNDLE-HANDOFF-END
 
+emit_fail_before_build() {
+  # $1 = diagnostic. A pre-build failure (fallback files, pre-build
+  # cleanup): publish a failed:build handoff with a usable
+  # diagnostic log + consistent rc/cmd records, so the consumer
+  # records the install BLOCKED and independent collection
+  # continues. Never exits handoff-less (only a truly unwritable
+  # evidence dir still fails hard via fail).
+  _EFB_WHY="$1"
+  TREE="none"
+  STAGED="none"
+  ARCH_SHA="none"
+  printf '%s\n' "emit pre-build failure: $_EFB_WHY" \
+    >"$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null \
+    || fail "cannot write make-release.sh.log"
+  printf '%s\n' "1" >"$EVIDENCE_DIR/make-release.sh.rc" \
+    || fail "cannot write make-release.sh.rc"
+  printf '%s\n' "no build launched: $_EFB_WHY" \
+    >"$EVIDENCE_DIR/make-release.sh.cmd" \
+    || fail "cannot write make-release.sh.cmd"
+  printf '%s\n' "emit pre-build failure: $_EFB_WHY" \
+    >"$EVIDENCE_DIR/stage-archive.log" 2>/dev/null || true
+  write_handoff_failed build
+  return 1
+}
+
 phase_emit_bundle() {
   # Build + stage only (the single-build callee). ALWAYS writes the
-  # handoff (ok or failed:<stage>) and returns honestly; pre-launch
-  # environment failures (fallback files, evidence writes) fail hard.
-  rm -f "$EVIDENCE_DIR/bundle-handoff.env" "$EVIDENCE_DIR/make-release.sh.rc" \
+  # handoff (ok or failed:<stage>) and returns honestly; only a
+  # truly unwritable evidence dir still fails hard.
+  # Own every emit output path up front (rm -rf, never rm -f: a
+  # DIRECTORY at any of these file paths must not survive to fail a
+  # later write or, worse, leave a failed handoff pointing at a
+  # directory the consumer rejects before the waves run).
+  rm -rf "$EVIDENCE_DIR/bundle-handoff.env" "$EVIDENCE_DIR/make-release.sh.rc" \
     "$EVIDENCE_DIR/make-release.sh.cmd" "$EVIDENCE_DIR/tree.manifest" \
+    "$EVIDENCE_DIR/make-release.sh.log" "$EVIDENCE_DIR/stage-archive.log" \
     "$EVIDENCE_DIR/.tree-manifest.list" "$EVIDENCE_DIR/.tree-manifest.sorted" \
-    "$EVIDENCE_DIR/.tree-manifest.check"
+    "$EVIDENCE_DIR/.tree-manifest.check" \
+    "$EVIDENCE_DIR/.tree-manifest-consumer.py" \
+    "$EVIDENCE_DIR/.bundle-snapshot"
   rm -rf "$EVIDENCE_DIR/staged"
   # Fallback two-root layout (active only when HASKOKI_BUNDLE_FALLBACK
   # is 1, i.e. only if the overwrite proof ever fails): a generated
@@ -1947,18 +2011,35 @@ phase_emit_bundle() {
   _EMIT_EXTRA_ARGS=""
   if [ "${HASKOKI_BUNDLE_FALLBACK:-0}" = "1" ]; then
     printf 'import: cabal.project\n' >cabal.bundle.project \
-      || fail "cannot write cabal.bundle.project"
-    [ -f cabal.project.freeze ] \
-      || fail "fallback needs cabal.project.freeze (frozen set missing)"
+      || { emit_fail_before_build "cannot write cabal.bundle.project"; return 1; }
+    if [ ! -f cabal.project.freeze ]; then
+      emit_fail_before_build "fallback needs cabal.project.freeze (frozen set missing)"
+      return 1
+    fi
     cp cabal.project.freeze cabal.bundle.project.freeze \
-      || fail "cannot write cabal.bundle.project.freeze"
+      || { emit_fail_before_build "cannot write cabal.bundle.project.freeze"; return 1; }
     cmp -s cabal.project.freeze cabal.bundle.project.freeze \
-      || fail "fallback freeze copy mismatch"
+      || { emit_fail_before_build "fallback freeze copy mismatch"; return 1; }
     _EMIT_EXTRA_ARGS=" --project-file cabal.bundle.project --builddir dist-bundle"
   fi
   if [ -n "${HASKOKI_SOURCE_REV:-}" ]; then
     _EMIT_EXTRA_ARGS=" --source-rev $HASKOKI_SOURCE_REV$_EMIT_EXTRA_ARGS"
   fi
+  # Pre-build output cleanup (stale refusal): the packager MUST
+  # recreate the expected tree. Clear it BEFORE the build so an
+  # exit-0 packager that writes nothing (stale bytes, no fresh
+  # build) fails closed below instead of re-staging old bytes.
+  _EMIT_PRE_VER=$(grep -m1 '^version:' haskoki.cabal 2>/dev/null | awk '{print $2}')
+  case "$_EMIT_PRE_VER" in
+    ""|*/*|.*) ;;
+    *)
+      if [ -e "dist-release/haskoki-$_EMIT_PRE_VER" ] \
+          && ! rm -rf "dist-release/haskoki-$_EMIT_PRE_VER"; then
+        emit_fail_before_build "cannot clear pre-build output tree: dist-release/haskoki-$_EMIT_PRE_VER"
+        return 1
+      fi
+      ;;
+  esac
   echo "--- release build: make-release.sh"
   BUILD_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE scripts/make-release.sh$_EMIT_EXTRA_ARGS"
   printf '%s\n' "$BUILD_CMD" >"$EVIDENCE_DIR/make-release.sh.cmd" \
@@ -1972,6 +2053,14 @@ phase_emit_bundle() {
   BUILD_RC=$?
   printf '%s\n' "$BUILD_RC" >"$EVIDENCE_DIR/make-release.sh.rc" \
     || fail "cannot write make-release.sh.rc"
+  # Belt: the build log path was owned above, so the redirection
+  # landed; if it somehow did not, leave a diagnostic file rather
+  # than a handoff pointing at nothing.
+  if [ ! -f "$EVIDENCE_DIR/make-release.sh.log" ]; then
+    rm -rf "$EVIDENCE_DIR/make-release.sh.log"
+    echo "build log missing after build (rc=$BUILD_RC)" \
+      >"$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null || true
+  fi
   # Stage one fresh tarball from the just-built bundle for the install
   # leg. A stale archive at the old default path can never satisfy this:
   # the path below is created fresh this run and passed explicitly.
@@ -1998,22 +2087,52 @@ phase_emit_bundle() {
     return 1
   fi
   TREE="dist-release/haskoki-$VER"
+  # ONE STABLE SNAPSHOT: freeze the just-built tree bytes NOW; the
+  # staged archive AND the tree manifest below both derive from this
+  # snapshot, never from the live tree. Two independent live reads
+  # (tar, then manifest) could straddle a mid-emit mutation and
+  # publish divergent artifacts that still validate; a single frozen
+  # source makes that impossible. Evidence-only later recomputes
+  # from the LIVE tree and byte-compares against this manifest, so
+  # any post-emit live mutation still refuses.
+  _SNAP_PARENT="$EVIDENCE_DIR/.bundle-snapshot"
+  rm -rf "$_SNAP_PARENT"
+  if ! mkdir -p "$_SNAP_PARENT" 2>/dev/null; then
+    echo "bundle snapshot failed: cannot create $_SNAP_PARENT" >>"$STAGE_LOG"
+    write_handoff_failed stage
+    return 1
+  fi
+  if ! cp -a "$TREE" "$_SNAP_PARENT/" 2>>"$STAGE_LOG"; then
+    echo "bundle snapshot failed: cannot freeze $TREE" >>"$STAGE_LOG"
+    rm -rf "$_SNAP_PARENT"
+    write_handoff_failed stage
+    return 1
+  fi
+  _SNAP_TREE="$_SNAP_PARENT/haskoki-$VER"
+  if [ ! -f "$_SNAP_TREE/lib/libhaskoki.so" ]; then
+    echo "bundle snapshot incomplete: $_SNAP_TREE" >>"$STAGE_LOG"
+    rm -rf "$_SNAP_PARENT"
+    write_handoff_failed stage
+    return 1
+  fi
   STAGE_DIR="$EVIDENCE_DIR/staged"
   # Staging failures route through the failed handoff (install BLOCKED,
   # independent collection continues), never a bare exit.
   if ! mkdir -p "$STAGE_DIR" 2>>"$STAGE_LOG"; then
     echo "cannot create staging dir: $STAGE_DIR" >>"$STAGE_LOG"
+    rm -rf "$_SNAP_PARENT"
     write_handoff_failed stage
     return 1
   fi
   STAGED="$STAGE_DIR/haskoki-$VER-linux-x86_64.tar.gz"
-  if tar czf "$STAGED" -C dist-release "haskoki-$VER" \
+  if tar czf "$STAGED" -C "$_SNAP_PARENT" "haskoki-$VER" \
       >"$STAGE_LOG" 2>&1 \
       && tar tzf "$STAGED" >/dev/null 2>&1; then
     ARCH_SHA=$(sha_of_file "$STAGED") || ARCH_SHA=""
     if ! valid_digest "$ARCH_SHA"; then
       printf '%s\n' "fresh-archive hash failed: $STAGED" >>"$STAGE_LOG"
       rm -f "$STAGED"
+      rm -rf "$_SNAP_PARENT"
       STAGED="none"
       ARCH_SHA="none"
       write_handoff_failed stage
@@ -2023,14 +2142,16 @@ phase_emit_bundle() {
   else
     printf '%s\n' "fresh-archive staging failed: $STAGED" >>"$STAGE_LOG"
     rm -f "$STAGED"
+    rm -rf "$_SNAP_PARENT"
     STAGED="none"
     ARCH_SHA="none"
     write_handoff_failed stage
     return 1
   fi
-  if ! write_tree_manifest "$TREE" "$EVIDENCE_DIR/tree.manifest"; then
+  if ! write_tree_manifest "$_SNAP_TREE" "$EVIDENCE_DIR/tree.manifest"; then
     echo "tree digest failed: $TREE" >>"$STAGE_LOG"
     rm -f "$STAGED" "$EVIDENCE_DIR/tree.manifest"
+    rm -rf "$_SNAP_PARENT"
     STAGED="none"
     ARCH_SHA="none"
     write_handoff_failed stage
@@ -2040,11 +2161,13 @@ phase_emit_bundle() {
   if ! valid_digest "$TREE_DIGEST"; then
     echo "tree digest invalid: $TREE" >>"$STAGE_LOG"
     rm -f "$STAGED" "$EVIDENCE_DIR/tree.manifest"
+    rm -rf "$_SNAP_PARENT"
     STAGED="none"
     ARCH_SHA="none"
     write_handoff_failed stage
     return 1
   fi
+  rm -rf "$_SNAP_PARENT"
   write_handoff_ok
   return 0
 }

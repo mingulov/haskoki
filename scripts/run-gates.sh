@@ -272,19 +272,15 @@ run_fast_lane() {
   _FAST_RESULTS="$_FAST_DIR/pkcs11-fast-results.json"
   _FAST_LOG="$_FAST_DIR/fast-lane.log"
   _FAST_ERRLOG="$_FAST_DIR/fast-lane.stderr.log"
-  _FAST_MARK="$_FAST_DIR/.fastlane-start"
   # Pre-build output cleanup: remove any prior-run handoff + build
   # records BEFORE emitting, so a failed emit can never resume old
   # evidence (a pre-launch failure writes nothing at all). The lane
   # runs only after a successful CURRENT emit (rc 0 + fresh ok).
-  rm -f "$_FAST_DIR/bundle-handoff.env" "$_FAST_DIR/make-release.sh.rc" \
+  rm -rf "$_FAST_DIR/bundle-handoff.env" "$_FAST_DIR/make-release.sh.rc" \
     "$_FAST_DIR/make-release.sh.cmd" "$_FAST_DIR/tree.manifest"
   _FAST_EMIT_RC=0
   bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full \
     || _FAST_EMIT_RC=$?
-  if ! touch "$_FAST_MARK" 2>/dev/null; then
-    _FAST_MARK="/nonexistent-fastlane-start"
-  fi
   _FAST_HANDOFF="$_FAST_DIR/bundle-handoff.env"
   _FAST_STATUS=""
   if [ -f "$_FAST_HANDOFF" ]; then
@@ -373,6 +369,17 @@ PYEOF
     fi
   fi
   if [ -z "$_FAST_GATE_FAIL" ]; then
+    # Prior results are REMOVED before launch; the current invocation
+    # must PUBLISH the result (presence after verified removal proves
+    # this-run provenance -- no mtime comparison, which future dates
+    # defeat). Unremovable priors fail without launching (never
+    # proceed over them).
+    rm -f "$_FAST_RESULTS"
+    if [ -e "$_FAST_RESULTS" ]; then
+      printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='stale results unremovable'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
     set +e
     # Stdout and stderr stay SEPARATE: the raw checker status is a
     # STDOUT line, so a merged stream could satisfy (or duplicate) the
@@ -402,11 +409,9 @@ PYEOF
       echo "fast-lane FAIL lane-error"
       return 1
     fi
-    _FAST_FRESH=""
-    if [ -f "$_FAST_RESULTS" ] && [ -n "$(find "$_FAST_RESULTS" -newer "$_FAST_MARK" 2>/dev/null)" ]; then
-      _FAST_FRESH=1
-    fi
-    if [ -z "$_FAST_FRESH" ] || [ -z "$_FAST_RAW" ]; then
+    # Presence (not mtime): priors were removed above, so an
+    # existing results file was published by THIS invocation.
+    if [ ! -f "$_FAST_RESULTS" ] || [ -z "$_FAST_RAW" ]; then
       printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='missing results or raw status'"
       echo "fast-lane FAIL lane-error"
       return 1

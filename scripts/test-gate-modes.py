@@ -26,6 +26,7 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -667,6 +668,23 @@ for _t0_arg in "$@"; do
   printf 'T0ARGV %s\\n' "$_t0_arg" >> "$T0_DOCKER_LOG"
 done
 printf 'T0ARGV-END\\n' >> "$T0_DOCKER_LOG"
+rebuild_bundle() {
+  # $1 = build rc (fixture only). A stubbed SUCCESSFUL packager MUST
+  # recreate the output tree (the emit cleared it pre-build):
+  # restore the fixture template captured pre-run (identical
+  # bytes). A failed build writes nothing;
+  # FAKE_MAKE_RELEASE_NOWRITE=1 models a no-op exit-0 packager
+  # (success without output: must fail closed downstream).
+  _RB_RC="$1"
+  if [ "$_RB_RC" = "0" ] \\
+      && [ "${FAKE_MAKE_RELEASE_NOWRITE:-0}" != "1" ] \\
+      && [ -n "${FAKE_BUNDLE_TEMPLATE:-}" ] \\
+      && [ -d "$FAKE_BUNDLE_TEMPLATE" ]; then
+    rm -rf ./dist-release
+    cp -a "$FAKE_BUNDLE_TEMPLATE" ./dist-release || exit 99
+  fi
+  exit "$_RB_RC"
+}
 case "$*" in
   *'{{.Id}}'*)
     printf '%s\\n' "@TOOLCHAIN_ID@"
@@ -678,13 +696,14 @@ case "$1" in
 esac
 printf '%s\\n' "$*"
 # Stage-1 knob: the bundle-build launch answers the injected rc (unset
-# answers 0, exactly the old behavior); every other launch succeeds.
-# The hook-gate probe (make-release.sh --check-hooks-only) is NOT a
-# bundle build and always succeeds.
+# answers 0, exactly the old behavior) and, on success, recreates the
+# cleared output tree from FAKE_BUNDLE_TEMPLATE; every other launch
+# succeeds. The hook-gate probe (make-release.sh --check-hooks-only)
+# is NOT a bundle build and always succeeds.
 if [ "$1" = "run" ]; then
   case "$*" in
     *--check-hooks-only*) ;;
-    *scripts/make-release.sh*) exit "${FAKE_MAKE_RELEASE_RC:-0}" ;;
+    *scripts/make-release.sh*) rebuild_bundle "${FAKE_MAKE_RELEASE_RC:-0}" ;;
   esac
 fi
 exit 0
@@ -1395,24 +1414,54 @@ class FixtureMixin:
             {"tool": "pkcs11-check", "kind": "test-run",
              "provenance": {"framework": {"commit": SYNTH_CHECKER_PIN}},
              "summary": {"total": 1, "passed": 1}}))
+        bundle_template = self.fresh_path("bundle-template")
+        self.snapshot_bundle_template(dev, bundle_template)
         env = dict(self.env_base,
                    PATH=str(bindir) + os.pathsep
                    + self.env_base.get("PATH", ""),
                    T0_CALL_LOG=str(call_log),
                    T0_DOCKER_LOG=str(docker_log),
                    FAKE_LANE_RESULTS_SRC=str(canned),
+                   FAKE_BUNDLE_TEMPLATE=str(bundle_template),
                    HASKOKI_MAX_SLOTS="64",
                    PKCS11_CHECK_DIR=str(ambient))
         self.assertNotIn("HASKOKI_REQUIRE_CLEAN_TREE", env)
         return {"dev": dev, "outer": outer, "env": env,
                 "call_log": call_log, "docker_log": docker_log,
                 "region": region, "drivers": drivers,
-                "ambient": ambient, "ambient_head": ambient_head}
+                "ambient": ambient, "ambient_head": ambient_head,
+                "bundle_template": bundle_template}
 
     def run_direct(self, dev, env):
+        if env.get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                dev, env["FAKE_BUNDLE_TEMPLATE"])
         return subprocess.run(
             ["bash", "scripts/run-gates.sh"],
             cwd=str(dev), env=env, capture_output=True, text=True)
+
+    @staticmethod
+    def snapshot_bundle_template(dev, template):
+        """Capture dev/dist-release for the stubbed packager rebuild.
+
+        The emit clears the output tree pre-build; a stubbed
+        successful build restores these pre-run bytes (identical
+        content -- the stub models a faithful packager, not a stale
+        one). Refreshed before EVERY runner invocation, so
+        pre-run mutations are captured and post-clear rebuilds are
+        exact. A missing dist-release snapshots to no template (a
+        stubbed success then still finds no tree: staging fails).
+        """
+        template = Path(template)
+        if template.exists() or template.is_symlink():
+            if template.is_dir() and not template.is_symlink():
+                shutil.rmtree(template)
+            else:
+                template.unlink()
+        src = Path(dev) / "dist-release"
+        if src.is_dir() and not src.is_symlink():
+            shutil.copytree(src, template, symlinks=True,
+                            copy_function=shutil.copy2)
 
     def make_ambient_checker(self, dirty=False):
         """Ambient checker checkout at a fixture-minted pin + that pin.
@@ -44201,6 +44250,9 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         return self.run_direct(fix["dev"], fix["env"])
 
     def run_phase(self, fix, *argv):
+        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
         return subprocess.run(
             ["bash", "scripts/release-evidence.sh", *argv],
             cwd=str(fix["dev"]), env=fix["env"],
@@ -44483,7 +44535,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "esac")
         variant = variant.replace(
             "*scripts/make-release.sh*)"
-            " exit \"${FAKE_MAKE_RELEASE_RC:-0}\" ;;",
+            " rebuild_bundle \"${FAKE_MAKE_RELEASE_RC:-0}\" ;;",
             "*scripts/make-release.sh*)"
             " translate_make_release \"$@\"; exit \"$?\" ;;")
         self.assertNotIn("@TOOLCHAIN_ID@", variant)
@@ -44496,6 +44548,114 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                 .replace("@REALDOCKER@", real_docker)
                 .replace("@IMGPATH@", img_path)
                 .replace("@IMAGE@", image))
+
+    def identity_translator_stub(self, ws, dev):
+        """Stock docker stub + REAL toolchain for the runner's ACTUAL
+        packager + wave-prebuild launches: the packager runs the REAL
+        `make-release.sh` in the shared workspace container and the
+        produced tree is transplanted back; the wave prebuild runs
+        the REAL `cabal build all --enable-tests --enable-benchmarks`
+        there and the three verified artifacts are transplanted back
+        at their workspace-relative paths. Identity probes go to the
+        REAL docker; every other launch keeps stock stub behavior.
+        Both translations log the real commands' output to the
+        workspace translate log (freshness proof) and fail closed
+        when the build or transplant finds nothing.
+        """
+        translog = ws["ws"] / "identity-translate.log"
+        if translog.exists():
+            translog.unlink()
+        xlate = (
+            "translate_identity_packager() {\n"
+            "  _SEEN=0\n"
+            "  _PKG_ARGS=\"\"\n"
+            "  for _a in \"$@\"; do\n"
+            "    if [ \"$_SEEN\" = \"1\" ]; then\n"
+            "      _PKG_ARGS=\"$_PKG_ARGS $_a\"\n"
+            "    elif [ \"$_a\" = \"scripts/make-release.sh\" ]; then\n"
+            "      _SEEN=1\n"
+            "    fi\n"
+            "  done\n"
+            "  [ \"$_SEEN\" = \"1\" ] || return 99\n"
+            "  \"@REALDOCKER@\" run --rm --network host"
+            " -v \"@WS@:/work\" -w /work/src \\\n"
+            "    -e HOME=/work/home \"@IMAGE@\" \\\n"
+            "    scripts/make-release.sh $_PKG_ARGS"
+            " >>\"@TRANSLOG@\" 2>&1 || return $?\n"
+            "  _VER=$(grep -m1 '^version:' \"@WSSRC@/haskoki.cabal\""
+            " | awk '{print $2}')\n"
+            "  [ -n \"$_VER\" ] || return 1\n"
+            "  [ -f \"@WSSRC@/dist-release/haskoki-$_VER"
+            "/lib/libhaskoki.so\" ] || return 1\n"
+            "  rm -rf \"@FIXDEV@/dist-release/haskoki-$_VER\"\n"
+            "  mkdir -p \"@FIXDEV@/dist-release\" || return 1\n"
+            "  cp -a \"@WSSRC@/dist-release/haskoki-$_VER\""
+            " \"@FIXDEV@/dist-release/haskoki-$_VER\" || return 1\n"
+            "  return 0\n"
+            "}\n"
+            "translate_identity_prebuild() {\n"
+            "  \"@REALDOCKER@\" run --rm --network host"
+            " -v \"@WS@:/work\" -w /work/src \\\n"
+            "    -e HOME=/work/home \"@IMAGE@\" \\\n"
+            "    cabal build all --enable-tests --enable-benchmarks"
+            " >>\"@TRANSLOG@\" 2>&1 || return $?\n"
+            "  _SO=$(find \"@WSSRC@/dist-newstyle\""
+            " -name 'libhaskoki*.so' 2>/dev/null | sort)\n"
+            "  _N=$(printf '%s' \"$_SO\" | grep -c . || true)\n"
+            "  [ -n \"$_SO\" ] && [ \"$_N\" -eq 1 ] || return 1\n"
+            "  _CLI=$(find \"@WSSRC@/dist-newstyle\""
+            " -path '*haskoki-client/haskoki-client' -type f"
+            " 2>/dev/null | sort | head -1)\n"
+            "  [ -n \"$_CLI\" ] || return 1\n"
+            "  _PROBE=$(find \"@WSSRC@/dist-newstyle\""
+            " -name 'lifecycle-probe' -type f"
+            " 2>/dev/null | sort | head -1)\n"
+            "  [ -n \"$_PROBE\" ] || return 1\n"
+            "  for _F in \"$_SO\" \"$_CLI\" \"$_PROBE\"; do\n"
+            "    _REL=${_F#@WSSRC@/dist-newstyle/}\n"
+            "    mkdir -p \"@FIXDEV@/dist-newstyle/$(dirname \"$_REL\")\""
+            " || return 1\n"
+            "    cp -a \"$_F\" \"@FIXDEV@/dist-newstyle/$_REL\""
+            " || return 1\n"
+            "  done\n"
+            "  return 0\n"
+            "}\n")
+        variant = STUB_DIRECT_DOCKER.replace(
+            "case \"$*\" in\n"
+            "  *'{{.Id}}'*)\n"
+            "    printf '%s\\n' \"@TOOLCHAIN_ID@\"\n"
+            "    exit 0\n"
+            "    ;;\n"
+            "esac",
+            "case \"$*\" in\n"
+            "  *'{{.Id}}'*) exec \"@REALDOCKER@\" \"$@\" ;;\n"
+            "esac")
+        variant = variant.replace(
+            "*scripts/make-release.sh*)"
+            " rebuild_bundle \"${FAKE_MAKE_RELEASE_RC:-0}\" ;;",
+            "*scripts/make-release.sh*)"
+            " translate_identity_packager \"$@\"; exit \"$?\" ;;")
+        variant = variant.replace(
+            "    *--check-hooks-only*) ;;",
+            "    *--check-hooks-only*) ;;\n"
+            "    *cabal\\ build\\ all\\ --enable-tests\\"
+            " --enable-benchmarks*)"
+            " translate_identity_prebuild \"$@\"; exit \"$?\" ;;")
+        self.assertNotIn("@TOOLCHAIN_ID@", variant)
+        self.assertNotIn("rebuild_bundle \"${FAKE_MAKE_RELEASE_RC",
+                         variant)
+        self.assertIn("translate_identity_packager", variant)
+        self.assertIn("translate_identity_prebuild", variant)
+        variant = variant.replace(
+            "#!/bin/sh\n", "#!/bin/sh\n" + xlate, 1)
+        real_docker = shutil.which("docker")
+        self.assertIsNotNone(real_docker)
+        return (variant.replace("@WS@", str(ws["ws"]))
+                .replace("@WSSRC@", str(ws["src"]))
+                .replace("@FIXDEV@", str(dev))
+                .replace("@REALDOCKER@", real_docker)
+                .replace("@TRANSLOG@", str(translog))
+                .replace("@IMAGE@", ws["image"]))
 
     @staticmethod
     def cabal_argvs(log_text):
@@ -44773,6 +44933,32 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(self.step_lines(proc.stdout),
                          ["fast-lane FAIL lane-error"])
 
+    def test_fast_lane_future_dated_stale_results_refused(self):
+        # Priors are REMOVED before launch and the current invocation
+        # must PUBLISH the result: a future-mtime plant plus the
+        # lane stub's exit-0/no-write mode must FAIL (an mtime
+        # comparison would accept the untouched future file).
+        evar = self.fresh_path("ev")
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_SKIP_WRITE": "1", "FAKE_LANE_RAW": "0"})
+        stale = self.planted_stale_results(fix)
+        future = time.time() + 86400
+        os.utime(stale, (future, future))
+        self.assertGreater(stale.stat().st_mtime, time.time())
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(stale.exists(),
+                         "future-dated priors must be removed pre-launch")
+        rows = self.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("FAIL lane-error", rows[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("baseline-argv:", calls)
+
     def test_fast_lane_doctor_failure_fails(self):
         # Doctor failure: no test line at all, and the real lane does
         # not delete on this path (exit before the STAGE handling).
@@ -44990,6 +45176,9 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         (ev / "run-request.json").write_text(json.dumps(
             {"rev": rev, "checkout_dir": str(linked)}))
         env = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(ev))
+        linked_template = self.fresh_path("linked-bundle-template")
+        self.snapshot_bundle_template(linked, linked_template)
+        env = dict(env, FAKE_BUNDLE_TEMPLATE=str(linked_template))
         proc = subprocess.run(
             ["bash", "scripts/run-gates.sh"], cwd=str(linked), env=env,
             capture_output=True, text=True)
@@ -45165,6 +45354,25 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(hand["BUILD_STATUS"], "failed:build")
         self.assertFalse((evar / "staged").exists(),
                          "stale staged bytes must be cleaned")
+        # No-op success: the packager exits 0 WITHOUT writing (stale
+        # tree bytes, no fresh build): the pre-build cleanup deleted
+        # the tree and nothing recreated it, so staging fails (the
+        # old code accepted the pre-existing bytes as fresh).
+        evar = self.fresh_path("ev-noop")
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_MAKE_RELEASE_NOWRITE": "1"})
+        self.assertTrue((fix["dev"] / "dist-release" / "haskoki-0.0.0"
+                         / "lib" / "libhaskoki.so").is_file())
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        self.assertEqual(self.handoff_of(fix)["BUILD_STATUS"],
+                         "failed:stage")
+        self.assertIn("bundle tree incomplete",
+                      (evar / "stage-archive.log").read_text())
 
     def test_failed_emit_cannot_resume_old_evidence(self):
         # A prior run's ok handoff sits in the dir, then the CURRENT
@@ -45200,6 +45408,54 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         if handoff.is_file():
             self.assertNotEqual(
                 self.read_handoff(handoff)["BUILD_STATUS"], "ok")
+
+    def break_toolchain_inspect(self, fix):
+        """Stub docker's toolchain-identity probe down (fixture only)."""
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        variant = STUB_DIRECT_DOCKER.replace(
+            "    printf '%s\\n' \"@TOOLCHAIN_ID@\"\n    exit 0",
+            "    exit 1")
+        self.assertIn("    exit 1", variant)
+        self.assertNotIn("@TOOLCHAIN_ID@", variant)
+        (bindir / "docker").write_text(variant)
+
+    def test_failed_standalone_emit_invalidates_prior_handoff(self):
+        # DIRECT retry: a successful standalone emit, then a failed
+        # emit (inspect down) MUST invalidate the prior handoff, so
+        # the evidence-only retry refuses instead of resuming stale
+        # bytes (the old split interface inspected before clearing
+        # and left the handoff byte-identical). The no-arg dispatch
+        # invalidates the same way (no entry-point exception).
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        before = (evar / "bundle-handoff.env").read_bytes()
+        self.break_toolchain_inspect(fix)
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0)
+        handoff = evar / "bundle-handoff.env"
+        self.assertFalse(handoff.is_file(),
+                         "failed emit must invalidate the prior handoff")
+        (Path(fix["env"]["PATH"].split(os.pathsep)[0])
+         / "docker").write_text(STUB_DIRECT_DOCKER.replace(
+             "@TOOLCHAIN_ID@", DIRECT_FIXED_IMAGE_ID))
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("handoff missing", proc.stdout + proc.stderr)
+        self.assertFalse((evar / "MANIFEST.txt").exists())
+        # No-arg dispatch: a planted ok handoff plus a pre-cleanup
+        # inspect failure invalidates before failing.
+        evar = self.fresh_path("ev-noarg")
+        evar.mkdir()
+        (evar / "bundle-handoff.env").write_bytes(before)
+        fix = self.fast_setup(
+            env_extra={"HASKOKI_EVIDENCE_DIR": str(evar)})
+        self.break_toolchain_inspect(fix)
+        proc = self.run_phase(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse((evar / "bundle-handoff.env").exists())
+        self.assertFalse((evar / "MANIFEST.txt").exists())
 
     def test_evidence_dir_allocated_exclusively(self):
         # With the clock frozen, a pre-existing timestamp dir must NOT
@@ -45647,6 +45903,88 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assert_evidence_refuses(fix, evar)
 
+    def test_emit_snapshot_divergence_refuses(self):
+        # A mid-emit live-tree mutation AFTER tar creation: the
+        # archive and manifest both derive from the ONE pre-mutation
+        # snapshot, so the evidence phase recomputes the mutated
+        # live tree and REFUSES (the old code hashed tar-then-live
+        # independently and exited 0 with divergent artifacts).
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        live_lib = (dev / "dist-release" / "haskoki-0.0.0"
+                    / "lib" / "libhaskoki.so")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_tar = shutil.which("tar")
+        self.assertIsNotNone(real_tar)
+        self.write_stub(
+            bindir / "tar",
+            "#!/bin/sh\n# %s: mid-emit live-tree mutator "
+            "(fixture only).\n"
+            "\"%s\" \"$@\"\n_rc=$?\n"
+            "case \" $* \" in *\" czf \"*)\n"
+            "  [ $_rc -eq 0 ] && "
+            "echo '# mid-emit mutation' >> \"%s\";;\n"
+            "esac\nexit $_rc\n"
+            % (STUB_SENTINEL, real_tar, live_lib))
+        evar = self.fresh_path("ev")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        # Sensitivity: the run really is divergent (archived bytes
+        # pre-mutation, live bytes mutated).
+        out = subprocess.run(
+            ["tar", "xzOf", hand["STAGED_ARCHIVE"],
+             "haskoki-0.0.0/lib/libhaskoki.so"],
+            capture_output=True)
+        self.assertEqual(out.returncode, 0)
+        self.assertNotEqual(out.stdout, live_lib.read_bytes())
+        self.assertIn(b"mid-emit mutation", live_lib.read_bytes())
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("tree digest mismatch", proc.stdout + proc.stderr)
+
+    def test_foreign_bundle_tree_refused(self):
+        # A byte-identical FOREIGN copy at a rewritten BUNDLE_TREE:
+        # the handoff path binding refuses it (the old code
+        # recomputed from the rewritten path and accepted). The
+        # foreign bytes are proven identical, so the refusal is
+        # path-based, never content-based. Same for a foreign
+        # STAGED_ARCHIVE path.
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        foreign = self.fresh_path("foreign-tree")
+        shutil.copytree(fix["dev"] / hand["BUNDLE_TREE"], foreign,
+                        symlinks=True, copy_function=shutil.copy2)
+        self.assert_trees_same_content(
+            fix["dev"] / hand["BUNDLE_TREE"], foreign)
+        lines = (evar / "bundle-handoff.env").read_text().splitlines()
+        (evar / "bundle-handoff.env").write_text(
+            "\n".join("BUNDLE_TREE=%s" % foreign
+                      if line.startswith("BUNDLE_TREE=") else line
+                      for line in lines) + "\n")
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("not from this emit", proc.stdout + proc.stderr)
+        # Foreign staged archive, same binding.
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        foreign_arch = self.fresh_path("foreign.tar.gz")
+        shutil.copy(hand["STAGED_ARCHIVE"], foreign_arch)
+        self.assertEqual(
+            hashlib.sha256(foreign_arch.read_bytes()).hexdigest(),
+            hand["ARCHIVE_DIGEST"])
+        lines = (evar / "bundle-handoff.env").read_text().splitlines()
+        (evar / "bundle-handoff.env").write_text(
+            "\n".join("STAGED_ARCHIVE=%s" % foreign_arch
+                      if line.startswith("STAGED_ARCHIVE=") else line
+                      for line in lines) + "\n")
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("not from this emit", proc.stdout + proc.stderr)
+
     def test_emit_find_failure_routes_failed_stage(self):
         # The manifest walk's find fails (the tree itself tars fine,
         # so only the walk faults): the emit routes failed:stage -- no
@@ -45728,6 +46066,78 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("test-loader.sh PASS", manifest)
         self.assertIn("test-release-install.sh BLOCKED", manifest)
 
+    def test_build_log_directory_routes_failed_handoff_with_usable_log(self):
+        # A DIRECTORY at make-release.sh.log: the emit owns the log
+        # path first, so the failed build still publishes a failed
+        # handoff with a USABLE diagnostic log file (the old code
+        # pointed BUILD_LOG at the directory and the consumer
+        # rejected it before the waves ran). Install BLOCKED, waves
+        # continue.
+        evar = self.fresh_path("ev")
+        evar.mkdir()
+        (evar / "make-release.sh.log").mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_MAKE_RELEASE_RC": "1"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        build_log = Path(hand["BUILD_LOG"])
+        self.assertTrue(build_log.is_file(),
+                        "BUILD_LOG must be a usable file, not a dir")
+        self.assertTrue(build_log.stat().st_size > 0)
+        manifest = self.manifest_of(fix)
+        self.assertIn("make-release.sh MISS", manifest)
+        self.assertIn("reason='bundle build failed'", manifest)
+        self.assertIn("test-release-install.sh BLOCKED", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertIn("blocked: 1", manifest)
+
+    def test_fallback_freeze_missing_routes_failed_handoff(self):
+        # An UNAVAILABLE fallback freeze file: the emit still writes
+        # a failed handoff (never exits handoff-less), so the
+        # consumer records the install BLOCKED while the waves
+        # continue (the old code failed hard with no handoff and no
+        # manifest). Control: freeze present + failing build takes
+        # the same failed:build path through the launched build.
+        fix = self.fast_setup(
+            env_extra={"HASKOKI_BUNDLE_FALLBACK": "1"})
+        self.assertFalse((fix["dev"] / "cabal.project.freeze").exists())
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        build_log = Path(hand["BUILD_LOG"])
+        self.assertTrue(build_log.is_file())
+        self.assertIn("cabal.project.freeze", build_log.read_text())
+        ev = self.evidence_dir_of(fix)
+        self.assertEqual((ev / "make-release.sh.rc").read_text().strip(),
+                         "1")
+        self.assertTrue(
+            (ev / "make-release.sh.cmd").read_text().strip())
+        manifest = self.manifest_of(fix)
+        self.assertIn("reason='bundle build failed'", manifest)
+        self.assertIn("test-release-install.sh BLOCKED", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Control: the freeze present, the build launched and failed.
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_BUNDLE_FALLBACK": "1",
+            "FAKE_MAKE_RELEASE_RC": "1"})
+        (fix["dev"] / "cabal.project.freeze").write_text(
+            "constraints: any.Cabal == 3.12.1.0\n")
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.handoff_of(fix)["BUILD_STATUS"],
+                         "failed:build")
+        manifest = self.manifest_of(fix)
+        self.assertIn("reason='bundle build failed'", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
     # -- artifact identity + fallback + overwrite -----------------------
 
     def wave_module_receipt(self, fix):
@@ -45739,63 +46149,93 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         return match.group(1), match.group(2)
 
     def test_artifact_identity_wave_and_bundle(self):
-        # REAL builds + REAL entry: the ACTUAL default wave build
-        # produces the wave-consumed .so (NO USDT notes) while the
-        # ACTUAL bundle (+usdt) build produces the lane/install-
-        # consumed .so (notes present) -- readelf -n on the RECORDED
-        # opened paths of THOSE outputs (byte-identity between built
-        # and consumed is asserted at every handoff).
+        # REAL builds through the RUNNER's OWN launches: the fixture
+        # docker routes the runner's ACTUAL packager + wave-prebuild
+        # invocations to the real toolchain (identity probes go to
+        # the real daemon too -- no stubbed bytes on the identity
+        # path). Planted fakes are REMOVED upfront and the
+        # workspace outputs are ABSENT before the run, so the
+        # translated builds are the SOLE source of the consumed .so
+        # bytes: a prebuild that does nothing leaves no module and
+        # the wave fails (the old test copied prebuilt bytes in and
+        # passed vacuously). readelf -n on the RECORDED opened paths
+        # of THAT execution proves wave <- default (no notes) and
+        # lane/install <- bundle +usdt (notes present).
         ws = self.realbuild_workspace()
         src = ws["src"]
         self.realbuild_update()
-        self.realbuild_run(
-            "src",
-            ["cabal", "build", "all", "--enable-tests",
-             "--enable-benchmarks"],
-            "wave-default-build")
-        default_so = self.realbuild_exactly_one_so(
-            src / "dist-newstyle")
-        self.assertNotIn("stapsdt", self.readelf_notes(default_so))
-        # Snapshot the BYTES now: the +usdt build below overwrites this
-        # same path (overwrite semantics), so the path cannot be
-        # re-read afterwards.
-        default_snap = self.fresh_path("default-libhaskoki.so")
-        shutil.copy(default_so, default_snap)
-        self.realbuild_run("src", ["scripts/make-release.sh"],
-                           "bundle-usdt-build")
+        # Freshness: the translators must BUILD (not copy stale
+        # workspace outputs): the outputs are absent before the run.
+        shutil.rmtree(src / "dist-newstyle", ignore_errors=True)
+        shutil.rmtree(src / "dist-release", ignore_errors=True)
         ver = next(
             line.split()[1]
             for line in (src / "haskoki.cabal").read_text().splitlines()
             if line.startswith("version:"))
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        (dev / "haskoki.cabal").write_text(
+            "cabal-version: 2.4\nname: haskoki\nversion: %s\n" % ver)
+        # No planted bytes anywhere on the identity path: the
+        # translators below are the sole source.
+        shutil.rmtree(dev / "dist-release")
+        shutil.rmtree(dev / "dist-newstyle")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        (bindir / "docker").write_text(
+            self.identity_translator_stub(ws, dev))
+        self.use_real_lane(fix, self.restamp_recorded(fix))
+        proc = self.run_fast(fix)
+        if proc.returncode != 0:
+            try:
+                ev = self.evidence_dir_of(fix)
+                for name in ("make-release.sh.log",
+                             "stage-archive.log", "driver-wave.log"):
+                    path = ev / name
+                    if path.is_file():
+                        print("--- %s tail ---\n%s"
+                              % (name, path.read_text()[-2000:]))
+                translog = ws["ws"] / "identity-translate.log"
+                if translog.is_file():
+                    print("--- translate tail ---\n%s"
+                          % translog.read_text()[-2000:])
+            except Exception as exc:
+                print("diagnostic dump failed: %s" % exc)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # The runner REALLY launched both builds (translator
+        # invocations, not absorbed stubs).
+        vectors = TestMatrixRow0.docker_argvs(
+            fix["docker_log"].read_text())
+        builds = [argv for argv in vectors
+                  if "scripts/make-release.sh" in argv]
+        self.assertEqual(len(builds), 1)
+        prebuilds = [argv for argv in vectors
+                     if argv[-5:] == ["cabal", "build", "all",
+                                     "--enable-tests",
+                                     "--enable-benchmarks"]]
+        self.assertEqual(len(prebuilds), 1)
+        # ... and the real toolchain produced fresh outputs for them.
+        translog = ws["ws"] / "identity-translate.log"
+        self.assertTrue(translog.is_file())
+        self.assertTrue(translog.stat().st_size > 0)
         bundle_so = (src / "dist-release" / ("haskoki-%s" % ver)
                      / "lib" / "libhaskoki.so")
         self.assertTrue(bundle_so.is_file())
         self.assertIn("NT_STAPSDT", self.readelf_notes(bundle_so))
-        # The entry consumes THOSE bytes (verified identical below).
-        fix = self.fast_setup()
-        dev = fix["dev"]
-        wave_slot = dev / "dist-newstyle" / "build" / "libhaskoki.so"
-        for old in (dev / "dist-newstyle").rglob("libhaskoki*.so"):
-            old.unlink()
-        shutil.copy(default_snap, wave_slot)
-        self.assertEqual(
-            hashlib.sha256(wave_slot.read_bytes()).hexdigest(),
-            hashlib.sha256(default_snap.read_bytes()).hexdigest())
-        tree = self.bundle_tree_of(fix)
-        shutil.rmtree(tree)
-        shutil.copytree(src / "dist-release" / ("haskoki-%s" % ver),
-                        tree)
-        self.assert_trees_same_content(
-            src / "dist-release" / ("haskoki-%s" % ver), tree)
-        self.use_real_lane(fix, self.restamp_recorded(fix))
-        proc = self.run_fast(fix)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        default_so = self.realbuild_exactly_one_so(
+            src / "dist-newstyle")
+        self.assertNotIn("stapsdt", self.readelf_notes(default_so))
+        # Consumption on the RECORDED opened paths of that execution.
         hand = self.handoff_of(fix)
+        self.assert_trees_same_content(
+            src / "dist-release" / ("haskoki-%s" % ver),
+            dev / hand["BUNDLE_TREE"])
         wave_path, wave_digest = self.wave_module_receipt(fix)
         self.assertIn("dist-newstyle", wave_path)
         self.assertEqual(
             wave_digest,
-            hashlib.sha256(default_snap.read_bytes()).hexdigest())
+            hashlib.sha256(default_so.read_bytes()).hexdigest())
+        self.assertEqual(
+            (dev / wave_path).read_bytes(), default_so.read_bytes())
         self.assertNotIn("stapsdt",
                          self.readelf_notes(dev / wave_path))
         calls = fix["call_log"].read_text()
@@ -45815,7 +46255,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
         out = subprocess.run(
             ["tar", "xzOf", hand["STAGED_ARCHIVE"],
-             "haskoki-0.0.0/lib/libhaskoki.so"],
+             "haskoki-%s/lib/libhaskoki.so" % ver],
             capture_output=True)
         self.assertEqual(out.returncode, 0)
         self.assertEqual(out.stdout, bundle_so.read_bytes())
@@ -45867,6 +46307,15 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
         (bindir / "docker").write_text(
             self.fallback_translator_stub(ws, dev))
+        # The REAL install driver (not the arg-ignoring stub): its
+        # two docker input mounts must point at the fallback tree +
+        # archive (wrong install paths fail here even with a correct
+        # receipt).
+        installer = dev / "scripts" / "test-release-install.sh"
+        installer.write_bytes(
+            (SCRIPTS / "test-release-install.sh").read_bytes())
+        self.assertEqual(installer.read_bytes(),
+                         (SCRIPTS / "test-release-install.sh").read_bytes())
         self.use_real_lane(fix, self.restamp_recorded(fix))
         proc = self.run_fast(fix)
         if proc.returncode != 0:
@@ -45957,6 +46406,24 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                     if line.startswith("test-release-install.sh "))
         self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
         self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
+        # The REAL install driver opened the fallback inputs: its
+        # two docker input mounts point at the fallback tree +
+        # archive (both roots present: neither mount strays into
+        # the default root).
+        mounts = []
+        for argv in vectors:
+            for pos, arg in enumerate(argv):
+                if arg == "-v" and pos + 1 < len(argv):
+                    mounts.append(argv[pos + 1])
+        tree_abs = str(dev / hand["BUNDLE_TREE"])
+        self.assertIn("%s:/art:ro" % tree_abs, mounts)
+        self.assertIn("%s:/bundle.tar.gz:ro" % hand["STAGED_ARCHIVE"],
+                      mounts)
+        self.assertNotIn("dist-newstyle", "%s:/art:ro" % tree_abs)
+        install_line = next(
+            line for line in self.manifest_of(fix).splitlines()
+            if line.startswith("test-release-install.sh "))
+        self.assertIn("PASS rc=0", install_line)
         out = subprocess.run(
             ["tar", "xzOf", hand["STAGED_ARCHIVE"],
              "haskoki-%s/lib/libhaskoki.so" % ver],
@@ -46149,6 +46616,8 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         status = self.git(src, "status", "--porcelain",
                           check=True).stdout.strip()
         self.assertEqual(status, "", "fail-closed-test: clean setup")
+        verdict_template = self.fresh_path("verdict-bundle-template")
+        self.snapshot_bundle_template(src, verdict_template)
         runner_bin = self.fresh_path("runnerbin")
         runner_bin.mkdir()
         (runner_bin / "docker").write_text(
@@ -46174,9 +46643,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "exec env PATH=\"%s:$PATH\" T0_CALL_LOG=\"%s\" "
             "T0_DOCKER_LOG=\"%s\" HASKOKI_MAX_SLOTS=64 "
             "PKCS11_CHECK_DATA_DIR=\"%s\" FAKE_REPLAY_SRC=\"%s\" "
-            "FAKE_REPLAY_RC=1 bash scripts/run-gates.sh\n"
+            "FAKE_REPLAY_RC=1 FAKE_BUNDLE_TEMPLATE=\"%s\" "
+            "bash scripts/run-gates.sh\n"
             % (STUB_SENTINEL, call_log, call_log, runner_bin, call_log,
-               docker_log, data, replay_src))
+               docker_log, data, replay_src, verdict_template))
         pair = self.make_pairdir("pair", b"shim-v1", b"proxy-v1")
         env = self.standard_env(outer, probe, mirror, pair,
                                 "sha256:" + "ee" * 32)
