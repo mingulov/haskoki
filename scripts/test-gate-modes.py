@@ -21,9 +21,11 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -2919,6 +2921,27 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             "if [ \"$count\" -eq 1 ]; then\n" + plant_body +
             "\nfi\n") % STUB_SENTINEL
 
+    def plant_on_call_classifier(self, plant_call, plant_body):
+        """Always-task classifier that runs PLANT_BODY (FIFO/symlink/dir
+        plants at controller-owned paths) on its PLANT_CALL-th invocation,
+        after printing -- then answers task on every call. Models a
+        returned classifier salting frozen paths the controller opens
+        later (the FINAL run-request.json path, the graft path): no
+        controller open may hang. The caller commits the result into the
+        classified rev."""
+        return (
+            "#!/bin/sh\n# %s: plant-on-call classifier (fixture only).\n"
+            "ev=\"$(dirname \"$1\")\"\n"
+            "count_file=\"$ev/stub-classifier-count\"\n"
+            "count=$(cat \"$count_file\" 2>/dev/null || echo 0)\n"
+            "count=$((count + 1))\n"
+            "printf '%%s' \"$count\" > \"$count_file\"\n"
+            "log=\"$ev/stub-classifier-log.txt\"\n"
+            "printf 'saw=%%s\\n' \"$1\" >> \"$log\"\n"
+            "printf 'mode=task\\n' | tee -a \"$log\"\n"
+            "if [ \"$count\" -eq %d ]; then\n" + plant_body +
+            "\nfi\n") % (STUB_SENTINEL, plant_call)
+
     def test_fifo_classifier_stdout_never_hangs_controller(self):
         # A returned classifier prints its verdict to the open fd, then
         # swaps the capture path for a FIFO and exits 0: the controller's
@@ -3251,6 +3274,643 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             fix["src"], "classified rev carries the classifier")
         proc, nonce = self.run_bank(fix["bank"], fix["head"],
                                     fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        self.assertNotIn("handed checker checkout drifted", proc.stderr)
+
+    def test_fifo_final_path_never_hangs_controller(self):
+        # A FIFO planted at the frozen FINAL path (evidence_dir/
+        # run-request.json) by either classifier call: the controller
+        # clears the path immediately before writing and creates the file
+        # exclusive + nonblocking with a post-open regular-file validation,
+        # so the FINAL write completes with the exact 13-field schema (task
+        # stands -- the plant is removed before the write, so the FINAL
+        # bytes are the retained values, trustworthy) instead of blocking
+        # forever with no reader. Symlink/dir plants clear the same way
+        # (no outside write, no abort). Bounded by construction -- no
+        # writer ever appears and no blocking open runs; the generous
+        # timeout only converts a regression hang into a failure instead
+        # of wedging the suite (a hang guard, not a timing assertion --
+        # it never constrains a passing run's speed).
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        final_keys = ["checker_pin", "checkout_dir", "evidence_dir",
+                      "forced", "identity_changed", "lane_image_id",
+                      "mode", "nonce", "prev_receipt", "proxy_pair_hash",
+                      "rev", "run_id", "toolchain_image_id"]
+        # Call-1 FIFO leg: planted during the first call, sitting at the
+        # FINAL path through provisioning, reclassification, and every
+        # sample -- the FINAL write still lands exactly.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(
+                1,
+                'rm -f "$ev/run-request.json" && '
+                'mkfifo "$ev/run-request.json" && '
+                'printf \'planted=final-fifo-1\\n\' >> "$log"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung writing a FIFO-planted FINAL path")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        clf_log = (ev / "stub-classifier-log.txt").read_text()
+        self.assertIn("planted=final-fifo-1", clf_log)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "run-request.json").st_mode))
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(sorted(final.keys()), final_keys)
+        self.assertEqual(final["rev"], fix["head"])
+        self.assertEqual(final["checker_pin"], fix["c2"])
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Call-2 FIFO leg: planted during the observability
+        # reclassification, after every identity sample -- same exact
+        # FINAL, same task.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(
+                2,
+                'rm -f "$ev/run-request.json" && '
+                'mkfifo "$ev/run-request.json" && '
+                'printf \'planted=final-fifo-2\\n\' >> "$log"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung writing a call-2 FIFO-planted FINAL")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        clf_log = (ev / "stub-classifier-log.txt").read_text()
+        self.assertIn("planted=final-fifo-2", clf_log)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "run-request.json").st_mode))
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(sorted(final.keys()), final_keys)
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Symlink leg: the FINAL path re-pointed OUTSIDE the evidence dir
+        # -- the controller unlinks the plant (never follows it), so the
+        # outside file keeps its bytes and the FINAL lands fresh inside.
+        fix = self.task_setup(classifier=None)
+        outside = self.fresh_path("final-outside.txt")
+        outside.write_text("outside-marker\n")
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(
+                1,
+                'rm -f "$ev/run-request.json" && '
+                'ln -s "%s" "$ev/run-request.json" && '
+                'printf \'planted=final-symlink\\n\' >> "$log"\n'
+                % outside))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung writing a symlinked FINAL path")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertIn("planted=final-symlink",
+                      (ev / "stub-classifier-log.txt").read_text())
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(outside.read_text(), "outside-marker\n")
+        self.assertFalse(os.path.islink(ev / "run-request.json"))
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "run-request.json").st_mode))
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(sorted(final.keys()), final_keys)
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Directory leg: a directory at the FINAL path -- cleared and
+        # replaced by the exact FINAL (task stands).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(
+                1,
+                'rm -f "$ev/run-request.json" && '
+                'mkdir "$ev/run-request.json" && '
+                'printf \'planted=final-dir\\n\' >> "$log"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung writing a directory-planted FINAL")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertIn("planted=final-dir",
+                      (ev / "stub-classifier-log.txt").read_text())
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "run-request.json").st_mode))
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(sorted(final.keys()), final_keys)
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Regular-path control: the same counting classifier with no plant
+        # (plant call 0 never fires) dispatches task end to end with the
+        # exact FINAL (the clear + exclusive create never false-fire on
+        # an honest run).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(0, ":\n"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung writing an unplanted FINAL path")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertEqual(sorted(final.keys()), final_keys)
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+
+    def test_fifo_graft_path_never_hangs_controller(self):
+        # A FIFO planted at the forced graft path (evidence_dir/no-grafts)
+        # by either classifier call: the controller re-establishes the
+        # missing-file view before every git operation that can run after
+        # a classifier call (checker provisioning + handed validation),
+        # so each git invocation reads zero grafts SILENTLY (no hint, no
+        # hang, no fake ancestry) and the run completes with correct
+        # behavior (task stands -- selection predates the plant and the
+        # plant is gone before the next git open). A graft-CONTENT plant
+        # clears the same way (task-intact -- content never reaches git).
+        # Bounded by construction -- no writer ever appears and no git
+        # command opens a FIFO; the generous timeout only converts a
+        # regression hang into a failure instead of wedging the suite (a
+        # hang guard, not a timing assertion -- it never constrains a
+        # passing run's speed).
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        # Call-1 FIFO leg: planted during the first call -- the very next
+        # git user (the checker clone, which opens the graft file) would
+        # block forever without the clear.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(
+                1,
+                'rm -f "$ev/no-grafts" && mkfifo "$ev/no-grafts" && '
+                'printf \'planted=graft-fifo-1\\n\' >> "$log"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on a FIFO graft path (call 1)")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("grafts is deprecated", proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertIn("planted=graft-fifo-1",
+                      (ev / "stub-classifier-log.txt").read_text())
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertFalse(os.path.lexists(ev / "no-grafts"))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Call-2 FIFO leg: planted during the observability
+        # reclassification -- the handed validation's status/ls-tree
+        # queries (which open the graft file) would block forever
+        # without the clear.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(
+                2,
+                'rm -f "$ev/no-grafts" && mkfifo "$ev/no-grafts" && '
+                'printf \'planted=graft-fifo-2\\n\' >> "$log"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on a FIFO graft path (call 2)")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("grafts is deprecated", proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertIn("planted=graft-fifo-2",
+                      (ev / "stub-classifier-log.txt").read_text())
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertFalse(os.path.lexists(ev / "no-grafts"))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Content-plant control: a REGULAR graft file carrying plausible
+        # ancestry-rewriting content -- cleared before git ever opens it,
+        # so the run stays task-intact (no hang, no latch, no hint).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(
+                1,
+                'rm -f "$ev/no-grafts" && '
+                'printf \'%s %s\\n\' > "$ev/no-grafts" && '
+                'printf \'planted=graft-content\\n\' >> "$log"\n'
+                % (fix["head"], fix["parent"])))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on a content-planted graft path")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("grafts is deprecated", proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertIn("planted=graft-content",
+                      (ev / "stub-classifier-log.txt").read_text())
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertFalse(os.path.lexists(ev / "no-grafts"))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Regular control: the same counting classifier with no plant
+        # (plant call 0 never fires) dispatches task end to end (the
+        # graft path stays missing, the silence never breaks).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.plant_on_call_classifier(0, ":\n"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung with no graft plant")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("grafts is deprecated", proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertFalse(os.path.lexists(ev / "no-grafts"))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+
+    @staticmethod
+    def hold_open_server():
+        """Localhost TCP server that accepts and never responds (fixture
+        only): a promisor URL pointing here stalls any fetch attempt, so
+        a validator that reaches out hangs (hang-guarded) while one that
+        rejects promisor config completes without contacting it. Returns
+        (port, hits, stop, thread): hits records accepted connections."""
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(5)
+        port = srv.getsockname()[1]
+        hits = []
+        stop = threading.Event()
+
+        def hold():
+            srv.settimeout(0.5)
+            conns = []
+            while not stop.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                hits.append(1)
+                conns.append(conn)
+            for conn in conns:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            try:
+                srv.close()
+            except OSError:
+                pass
+
+        thread = threading.Thread(target=hold, daemon=True)
+        thread.start()
+        return port, hits, stop, thread
+
+    def test_handed_checker_alternates_never_hangs_validator(self):
+        # The handed checker's objects wiped (packs + loose, info/ kept)
+        # with a REGULAR info/alternates file pointing at an
+        # outside-evidence FIFO at the pin commit's loose path: the lstat
+        # walk alone passes (deletions are invisible to it, the file is
+        # regular), but the validator must never follow the pointer --
+        # alternates presence is drift evidence decided BEFORE any git
+        # command runs, the pin commit's LOCAL presence is verified
+        # explicitly, and the run fails closed (restore + latch + full)
+        # with completion. A promisor remote stalling fetches is the same
+        # reach-out defect and fails closed the same way. Bounded by
+        # construction -- no git command opens the FIFO or contacts the
+        # stalled server; the generous timeout only converts a regression
+        # hang into a failure instead of wedging the suite (a hang guard,
+        # not a timing assertion -- it never constrains a passing run's
+        # speed).
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        # Main leg: wipe + regular alternates -> outside FIFO at the pin
+        # commit's loose path -- full + latch + completion (never a hang,
+        # never silent task).
+        fix = self.task_setup(classifier=None)
+        alt = self.fresh_path("alt-objects")
+        pin2, pinrest = fix["c2"][:2], fix["c2"][2:]
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'mkdir -p "%s/%s" && '
+                'mkfifo "%s/%s/%s" && '
+                'rm -rf "$dir/.git/objects/pack" '
+                '"$dir"/.git/objects/?? && '
+                'mkdir -p "$dir/.git/objects/info" && '
+                'printf \'%%s\\n\' "%s" > '
+                '"$dir/.git/objects/info/alternates" && '
+                'printf \'drifted=alt-fifo\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'
+                % (alt, pin2, alt, pin2, pinrest, alt)))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung following alternates to a FIFO")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=alt-fifo\n")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertEqual((provisioned / "check.py").read_text(), "# c2\n")
+        self.assertFalse((provisioned / ".git" / "objects" / "info"
+                          / "alternates").exists())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Wipe-only control: the same wipe with NO alternates file --
+        # full + latch (the pre-existing fail-closed path, kept).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'rm -rf "$dir/.git/objects/pack" '
+                '"$dir"/.git/objects/?? && '
+                'printf \'drifted=wipe-only\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung on wiped objects without alternates")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=wipe-only\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Wipe + empty-alternates control: an EMPTY alternates file --
+        # full + latch (presence alone is drift evidence).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'rm -rf "$dir/.git/objects/pack" '
+                '"$dir"/.git/objects/?? && '
+                'mkdir -p "$dir/.git/objects/info" && '
+                ': > "$dir/.git/objects/info/alternates" && '
+                'printf \'drifted=empty-alt\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung on wiped objects + empty alternates")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=empty-alt\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Promisor leg: the same wipe plus a promisor remote pointing at
+        # a stalled server -- the validator rejects the promisor config
+        # before any object read, so the run fails closed fast (full +
+        # latch) without contacting the server once (a validator that
+        # reached out would hang on the hold-open socket).
+        port, hits, stop, thread = self.hold_open_server()
+        try:
+            fix = self.task_setup(classifier=None)
+            self.write_stub(
+                fix["src"] / "scripts" / "decide-mode.sh",
+                self.drifting_classifier(
+                    'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                    'test -d "$dir/.git/objects" && '
+                    'rm -rf "$dir/.git/objects/pack" '
+                    '"$dir"/.git/objects/?? && '
+                    'git -C "$dir" config --local remote.origin.promisor '
+                    'true && '
+                    'git -C "$dir" config --local remote.origin.url '
+                    '"http://127.0.0.1:%d/" && '
+                    'printf \'drifted=promisor\\n\' > '
+                    '"$(dirname "$1")/stub-drift-witness.txt"\n' % port))
+            fix["head"] = self.commit_all(
+                fix["src"], "classified rev carries the classifier")
+            try:
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], fix["env"],
+                                            timeout=300)
+            except subprocess.TimeoutExpired:
+                self.fail("validator hung fetching from a promisor remote")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(hits, [])
+            ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+            self.assertEqual(
+                (ev / "stub-classifier-count").read_text().strip(), "2")
+            self.assertEqual(
+                (ev / "stub-drift-witness.txt").read_text(),
+                "drifted=promisor\n")
+            final = self.read_json(ev / "run-request.json")
+            self.assertIs(final["identity_changed"], True)
+            self.assertEqual(final["mode"], "full")
+            self.assertEqual(
+                (ev / "stub-executed.txt").read_text().strip(), "full")
+            self.assert_handoff_matches_final(ev)
+            provisioned = ev / "checkout" / "pkcs11-check"
+            self.assertEqual(
+                self.git(provisioned, "rev-parse", "HEAD",
+                         check=True).stdout.strip(), fix["c2"])
+            self.assertIn("handed checker checkout drifted", proc.stderr)
+            self.assertIn("handed checker inputs restored from PRE",
+                          proc.stderr)
+        finally:
+            stop.set()
+            thread.join(timeout=10)
+        # Clean control: the same second-call mechanism with a no-op body
+        # dispatches task with the latch clear (the alternates/promisor
+        # rejections never false-fire on an honest checkout).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(":\n"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung on an honest checkout")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
         self.assertEqual(
@@ -5147,7 +5807,17 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         # referenced NOWHERE else). An existing file is NOT the target:
         # git prints a deprecation hint to stderr on EVERY invocation
         # when the graft file opens -- including /dev/null and an empty
-        # file -- while the missing path reads as zero grafts silently.
+        # file -- while the missing path reads as zero grafts silently;
+        # (d) RE-ESTABLISH the missing-file view before every git
+        # operation that can run after a classifier call (a returned
+        # classifier learns the evidence dir from PRE and can plant a
+        # FIFO at the graft path -- git commands that open it would hang
+        # forever): exactly one clear helper (best-effort rm of the
+        # variable's target, never aborting under set -e) with exactly
+        # two call sites (checker provisioning + handed validation --
+        # the only post-classifier git users). (See
+        # test_fifo_graft_path_never_hangs_controller for the behavioral
+        # proof, including the silence + placement legs.)
         lines = BANK_RUN.read_text().splitlines()
         code = [line.split("#", 1)[0] for line in lines]
         first_git = next(n for n, ln in enumerate(code)
@@ -5165,6 +5835,78 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
             forced, "forced graft path never created elsewhere")
         self.assertNotIn("GIT_GRAFT_FILE=/dev/null",
                          BANK_RUN.read_text())
+        defs = [n for n, ln in enumerate(code)
+                if re.search(r"\bclear_graft_plant\(\)", ln)]
+        self.assertEqual(len(defs), 1, "one graft-clear helper")
+        self.assertIn('rm -rf "$GIT_GRAFT_FILE"', code[defs[0] + 1])
+        calls = [n for n, ln in enumerate(code)
+                 if ln.strip() == "clear_graft_plant"]
+        self.assertEqual(
+            len(calls), 2, "clear before each post-call git user")
+
+    def test_final_write_hang_proof(self):
+        # Audit pin: the FINAL write must never block on a
+        # classifier-planted FIFO/symlink/dir at the frozen
+        # run-request.json path (both classifier calls learned the
+        # evidence dir from PRE). The shipped controller must: (a) clear
+        # the FINAL path immediately before writing (best-effort rm,
+        # never aborting under set -e); (b) create the file EXCLUSIVE
+        # (a surviving plant -- FIFO, symlink, dir -- fails the create
+        # instead of hanging the open or writing through) and NONBLOCKING
+        # with a post-open regular-file validation that fails LOUD
+        # (nonzero exit, no FINAL, no dispatch -- never a hang, never a
+        # partial FINAL presented as success). (See
+        # test_fifo_final_path_never_hangs_controller for the behavioral
+        # proof.)
+        text = BANK_RUN.read_text()
+        code = [line.split("#", 1)[0] for line in text.splitlines()]
+        clears = [n for n, ln in enumerate(code)
+                  if 'rm -rf "$FINAL_FILE"' in ln]
+        self.assertEqual(len(clears), 1, "FINAL path cleared before write")
+        excl = [n for n, ln in enumerate(code) if "os.O_EXCL" in ln]
+        self.assertEqual(len(excl), 1, "FINAL create is exclusive")
+        self.assertLess(clears[0], excl[0], "clear precedes the create")
+        self.assertIn("os.O_NONBLOCK", code[excl[0] + 1])
+        self.assertIn("cannot create FINAL path; refusing", text)
+        self.assertIn("FINAL path is not a regular file; refusing", text)
+
+    def test_handed_checker_neutralizes_object_reachout(self):
+        # Audit pin: validator git commands must never reach OUTSIDE the
+        # handed store (an alternates file, a promisor remote, or a graft
+        # FIFO planted by a returned classifier must fail closed, never
+        # hang). The shipped controller must: (a) scrub the inherited
+        # GIT_ALTERNATE_OBJECT_DIRECTORIES before the first git
+        # invocation; (b) reject any `alternates` file under the handed
+        # .git in the lstat walk (before any git command); (c) reject any
+        # promisor remote via the include-resolved local config (before
+        # any object read -- a config query reads files only); (d) verify
+        # the pin commit's LOCAL presence (cat-file -e) before status
+        # runs. (See
+        # test_handed_checker_alternates_never_hangs_validator for the
+        # behavioral proof, including the wipe/promisor/clean legs.)
+        lines = BANK_RUN.read_text().splitlines()
+        code = [line.split("#", 1)[0] for line in lines]
+        first_git = next(n for n, ln in enumerate(code)
+                         if re.search(r"(^|[^\w-])git ", ln))
+        scrubbed = [n for n in range(first_git)
+                    if re.search(r"\bunset\b", code[n])
+                    and "GIT_ALTERNATE_OBJECT_DIRECTORIES" in code[n]]
+        self.assertEqual(len(scrubbed), 1, "inherited alternates cleared")
+        self.assertEqual(
+            sum(1 for ln in code if '== "alternates"' in ln), 1,
+            "alternates file rejected in the walk")
+        self.assertEqual(
+            sum(1 for ln in code if "config --local --list" in ln), 1,
+            "promisor decided via resolved local config")
+        self.assertEqual(
+            sum(1 for ln in code if "\\.promisor=" in ln), 1,
+            "promisor line rejected")
+        cat = [n for n, ln in enumerate(code) if "cat-file -e" in ln]
+        self.assertEqual(len(cat), 1, "one local-presence check")
+        statuses = [n for n, ln in enumerate(code)
+                    if "status --porcelain" in ln]
+        self.assertLess(cat[0], statuses[-1],
+                        "presence check before validator status")
 
     def test_checkout_hooks_cannot_inject_unclassified_inputs(self):
         # The checkout is materialized from controller-owned metadata (an

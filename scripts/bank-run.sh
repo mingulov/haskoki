@@ -148,6 +148,14 @@ export GIT_NO_REPLACE_OBJECTS=1
 # clones carry none), and the classifier + runner (children inheriting
 # the export).
 unset GIT_GRAFT_FILE
+# An inherited GIT_ALTERNATE_OBJECT_DIRECTORIES would attach an outside
+# object store to EVERY git operation below (the handed-checker validator
+# included): objects the validator must read locally could be satisfied --
+# or hung on -- outside dirs instead. No controller operation uses
+# alternates, so the inherited channel is cleared here, before the FIRST
+# git operation (the handed validator additionally rejects any alternates
+# FILE under its .git, so neither channel can reach it).
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES
 # Inherited repository/object-store selection would redirect discovery and
 # the runner's git queries out of the fresh checkout (GIT_WORK_TREE wins
 # over even `git -C`), so it is cleared here, before source discovery;
@@ -202,6 +210,25 @@ FINAL_FILE="$EVIDENCE_DIR/run-request.json"
 # operation below. Nothing ever creates this path (pinned by
 # test_graft_file_neutralized), so every git invocation reads zero grafts.
 export GIT_GRAFT_FILE="$EVIDENCE_DIR/no-grafts"
+# A returned classifier learns the evidence dir from its PRE input, so it
+# can plant a FIFO (or any file) at the graft path AFTER the export above:
+# git commands that OPEN the graft file (status/ls-tree/merge-base/clone --
+# verified: each blocks on a FIFO with no reader, while
+# rev-parse/config/cat-file never open it) would then hang the controller
+# forever. The missing path is deliberately NOT replaced by a created
+# empty file: git prints a deprecation hint to stderr on EVERY invocation
+# when the graft file OPENS (verified: 311 bytes for an empty file, 0 for
+# the missing path), which would pollute runner git output -- and a
+# created file would not stop a plant anyway (the classifier can remove
+# and replace it). Instead the missing-file view is RE-ESTABLISHED before
+# every git operation that can run after a classifier call (the two call
+# sites below): the missing path reads as zero grafts silently -- no hint,
+# no hang, no fake ancestry. (No live swapper can race the clear-then-use:
+# both classifier calls are finished when these run -- external races
+# only, the same model as the handed-input strict checks.)
+clear_graft_plant() {
+  rm -rf "$GIT_GRAFT_FILE" 2>/dev/null || true
+}
 
 # --- source tree = the repository enclosing CWD ---
 SRC_TOP=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || {
@@ -932,6 +959,10 @@ fi
 # cleared so the runner never sees a stale ambient dir. The clean check
 # requires the status query to SUCCEED with EMPTY output.
 prepare_checker() {
+  # The first classifier call already ran (provisioning follows it, and the
+  # handed-input restore below calls here after the second): re-establish
+  # the missing graft view BEFORE the clone, which opens the graft file.
+  clear_graft_plant
   if [ -z "$CHECKER_PRE" ]; then
     printf 'bank-run: checker pin unresolved; skipping checker prepare\n' >&2
     unset PKCS11_CHECK_DIR
@@ -1104,7 +1135,20 @@ fi
 # (verified: status stays clean) drifts instead of passing. Under .git
 # only files/dirs pass (a symlink there could point git's reads at an
 # outside FIFO); in the worktree symlinks pass the walk (the byte check
-# below decides them against the pin). The worktree is then BYTE-VERIFIED
+# below decides them against the pin). The walk ALSO rejects any
+# `alternates` file under .git: the fresh clone carries none (verified),
+# so its presence is drift evidence -- and it must be decided BEFORE any
+# git command runs, because git follows it OUTSIDE the handed store (a
+# wiped objects dir plus an alternates file pointing at an outside FIFO
+# hangs status with no writer -- verified -- while the lstat walk alone
+# passes: deletions are invisible to it and the file itself is regular).
+# A promisor remote is rejected the same way (any `*.promisor=` line in
+# the include-resolved local config -- the fresh clone carries none):
+# with objects wiped, a promisor pointing at a stalled server hangs every
+# object read the same way (verified). The pin commit's LOCAL presence is
+# then verified explicitly (cat-file -e, alternates/promisor already
+# neutralized, lazy fetch additionally disabled): wiped objects fail
+# closed HERE instead of reaching out. The worktree is then BYTE-VERIFIED
 # against the pin blobs with EXACT SET MATCH -- every tracked path's
 # worktree bytes hash-equal to its pin blob (symlink targets and +x bits
 # included), no extras, no missing -- because `status` on the
@@ -1119,6 +1163,9 @@ fi
 # Both classifier calls are finished here, so no live adversary can swap
 # between the walk and the queries below (external races only).
 validate_handed_checker() {
+  # Both classifier calls already ran: re-establish the missing graft view
+  # BEFORE the status/ls-tree queries below, which open the graft file.
+  clear_graft_plant
   python3 - "$1" <<'PYEOF' || return 1
 import os, stat, sys
 top = sys.argv[1]
@@ -1142,6 +1189,8 @@ try:
     for root, dirs, files in os.walk(top, onerror=errors.append):
         under_git = root == gitdir or root.startswith(gitdir + os.sep)
         for name in list(dirs) + list(files):
+            if under_git and name == "alternates":
+                raise SystemExit(1)
             if not ok_member(os.path.join(root, name), under_git):
                 raise SystemExit(1)
     if errors:
@@ -1149,11 +1198,32 @@ try:
 except OSError:
     raise SystemExit(1)
 PYEOF
+  # Promisor remotes are drift evidence (the fresh clone carries none):
+  # decided here, before any object read, via the include-resolved local
+  # config (a `config` query reads files only -- it never fetches and
+  # never opens the graft file -- so it cannot stall or hang).
+  if ! _vh_config=$(git -C "$1" config --local --list 2>/dev/null); then
+    return 1
+  fi
+  if printf '%s\n' "$_vh_config" | grep -i -q '\.promisor='; then
+    return 1
+  fi
   if ! _vh_head=$(git -C "$1" rev-parse HEAD 2>/dev/null); then
     return 1
   fi
   [ "$_vh_head" = "$2" ] || return 1
-  if ! _vh_status=$(git -C "$1" status --porcelain 2>/dev/null); then
+  # Deletion-aware object presence: the pin commit must exist LOCALLY
+  # (alternates already rejected above, the inherited alternates channel
+  # scrubbed in the hermetic block, no promisor remote, and lazy fetch
+  # disabled for this query -- verified honored -- so nothing outside the
+  # handed store can satisfy it): wiped objects fail closed HERE instead
+  # of hanging status on a planted outside FIFO.
+  if ! GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file -e "$2^{commit}" \
+      2>/dev/null; then
+    return 1
+  fi
+  if ! _vh_status=$(GIT_NO_LAZY_FETCH=1 git -C "$1" status --porcelain \
+      2>/dev/null); then
     return 1
   fi
   [ -z "$_vh_status" ] || return 1
@@ -1167,8 +1237,12 @@ top, pin = sys.argv[1], sys.argv[2]
 def blob_sha(data):
     return hashlib.sha1(
         b"blob %d\0" % len(data) + data).hexdigest().encode("ascii")
+# (Lazy fetch stays disabled for this read too: the promisor rejection
+# above already guarantees no promisor remote, so this is redundant --
+# kept as defense in depth, matching the status query.)
 proc = subprocess.run(["git", "-C", top, "ls-tree", "-r", "-z", pin],
-                      capture_output=True)
+                      capture_output=True,
+                      env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
 if proc.returncode != 0:
     raise SystemExit(1)
 expected = {}
@@ -1408,12 +1482,21 @@ fi
 # reread emitted a 5-field FINAL and launched on garbage). The lane ID
 # below is the value retained from the lookup BEFORE the final identity
 # sample (resolving it here, past every sample, would hide drift during
-# the lookup).
+# the lookup). The FINAL path itself is controller-owned scratch, always
+# fully rewritten: it is cleared FIRST (both classifier calls learned the
+# evidence dir from PRE, so either could have planted a FIFO, symlink, or
+# dir here -- a FIFO would block the write open forever with no reader),
+# and the write below creates the file EXCLUSIVE and NONBLOCKING and
+# validates the descriptor as a regular file -- so even if the clear
+# cannot run, a surviving plant fails LOUD (nonzero exit, no FINAL, no
+# dispatch -- never a hang, never a write through a symlink, never a
+# partial FINAL presented as success).
+rm -rf "$FINAL_FILE" 2>/dev/null || true
 python3 - "$FINAL_FILE" "$REV" "$NONCE" "$CHECKOUT_DIR" "$EVIDENCE_DIR" \
   "$PREV_PATH" "$PREV_REV" "$PREV_MODE" "$CHECKER_PRE" "$PROXY_PRE" \
   "$TOOLCHAIN_PRE" "$MODE" "$RUN_ID" "$FORCED" \
   "$IDENTITY_CHANGED" "$LANE_ID" <<'PYEOF'
-import json, sys
+import json, os, stat, sys
 (path, rev, nonce, checkout, evidence, ppath, prev, pmode, checker,
  proxy, toolchain, mode, run_id, forced, changed, lane) = sys.argv[1:17]
 final = {"rev": rev, "nonce": nonce, "checkout_dir": checkout,
@@ -1427,9 +1510,27 @@ final = {"rev": rev, "nonce": nonce, "checkout_dir": checkout,
        "forced": (forced == "true"),
        "identity_changed": (changed == "true"),
        "lane_image_id": lane or None}
-with open(path, "w") as handle:
-    json.dump(final, handle, indent=2, sort_keys=True)
-    handle.write("\n")
+try:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | os.O_NONBLOCK, 0o644)
+except OSError:
+    print("bank-run: cannot create FINAL path; refusing", file=sys.stderr)
+    raise SystemExit(1)
+try:
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        print("bank-run: FINAL path is not a regular file; refusing",
+              file=sys.stderr)
+        raise SystemExit(1)
+    with os.fdopen(fd, "w") as handle:
+        fd = None
+        json.dump(final, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+finally:
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 PYEOF
 
 # --- FROZEN two-step runner invocation (env-carried, NO positional args) ---
