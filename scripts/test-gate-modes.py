@@ -137,6 +137,54 @@ printf 'saw=%s\\n' "$1" > "$log"
 printf 'mode=task\\n' | tee -a "$log"
 """
 
+# Copy-doctoring classifier: rewrites the COPIED previous receipt's
+# `image id:` line to the PRE toolchain value (both read from the PRE
+# file it is given -- the copy's path arrives as prev_receipt.path),
+# then answers always-task. Models a classifier aligning the copy with
+# PRE mid-run to hide banked-side drift: the controller parses + retains
+# the banked headers BEFORE either classifier call and re-verifies the
+# copy's integrity before handoff, so the doctoring latches full instead
+# of buying task mode.
+STUB_CLASSIFIER_DOCTOR_COPY = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: copy-doctoring classifier (fixture only).
+pre="$1"
+log="$(dirname "$pre")/stub-classifier-log.txt"
+printf 'saw=%s\\n' "$pre" > "$log"
+python3 - "$pre" <<'PYEOF'
+import json, sys
+pre = json.load(open(sys.argv[1]))
+path = pre["prev_receipt"]["path"]
+current = pre["toolchain_image_id"]
+lines = open(path).read().splitlines(keepends=True)
+with open(path, "w") as handle:
+    for line in lines:
+        if line.startswith("image id:"):
+            handle.write("image id: %s\\n" % current)
+        else:
+            handle.write(line)
+PYEOF
+printf 'mode=task\\n' | tee -a "$log"
+"""
+
+# Copy-appending classifier: appends a comment line (no header semantics)
+# to the COPIED previous receipt, then answers always-task. Models a
+# mid-run copy mutation that leaves every parsed identity value intact:
+# the retained banked comparison stays clean, so ONLY the copy-integrity
+# check can latch full (isolating it as the load-bearing guard).
+STUB_CLASSIFIER_APPEND_COPY = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: copy-appending classifier (fixture only).
+pre="$1"
+log="$(dirname "$pre")/stub-classifier-log.txt"
+printf 'saw=%s\\n' "$pre" > "$log"
+python3 - "$pre" <<'PYEOF'
+import json, sys
+pre = json.load(open(sys.argv[1]))
+with open(pre["prev_receipt"]["path"], "a") as handle:
+    handle.write("# fixture-only copy mutation\\n")
+PYEOF
+printf 'mode=task\\n' | tee -a "$log"
+"""
+
 # Stub runner + stub receipt writer: records the frozen two-step invocation
 # (env-carried evidence dir + stub hook + env inputs, no positional args
 # ever), mirrors the frozen latch rule (identity_changed=true executes full
@@ -348,6 +396,44 @@ if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
     exit 0
   fi
   if [ "$name" = "ubuntu:26.04" ]; then
+    [ -n "${HASKOKI_TEST_DOCKER_LANE_ID:-}" ] || exit 1
+    printf '%s\\n' "$HASKOKI_TEST_DOCKER_LANE_ID"
+    exit 0
+  fi
+fi
+exit 1
+"""
+
+# Stub docker mutating the pair on the lane inspect (fixture only):
+# behaves exactly like STUB_DOCKER, except serving the LANE name FIRST
+# rewrites the caller pair's shim to drifted bytes, and every served
+# inspect appends its name to $HASKOKI_TEST_DOCKER_CALL_LOG (consumed
+# ONLY here, never by bank-run.sh). Models an input replaced DURING
+# the lane-image lookup: the controller resolves the lane image BEFORE
+# its final identity sample, so that sample must observe the drift and
+# latch full.
+STUB_DOCKER_MUTATE_ON_LANE = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: docker mutating pair on lane inspect.
+if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+  name=""
+  for arg in "$@"; do name="$arg"; done
+  if [ -n "${HASKOKI_TEST_DOCKER_CALL_LOG:-}" ]; then
+    printf '%s\\n' "$name" >> "$HASKOKI_TEST_DOCKER_CALL_LOG"
+  fi
+  if [ "$name" = "haskoki-dev:ghc-9.10.3" ]; then
+    state_dir="${HASKOKI_TEST_DOCKER_STATE_DIR:-}"
+    if [ -n "$state_dir" ] && [ -f "$state_dir/toolchain_id" ]; then
+      served="$(cat "$state_dir/toolchain_id")"
+      [ -n "$served" ] || exit 1
+      printf '%s\\n' "$served"
+      exit 0
+    fi
+    [ -n "${HASKOKI_TEST_DOCKER_TOOLCHAIN_ID:-}" ] || exit 1
+    printf '%s\\n' "$HASKOKI_TEST_DOCKER_TOOLCHAIN_ID"
+    exit 0
+  fi
+  if [ "$name" = "ubuntu:26.04" ]; then
+    printf 'shim-v2' > "$HASKOKI_PROXY_DIR/libpkcs11_proxy_ng_shim.so"
     [ -n "${HASKOKI_TEST_DOCKER_LANE_ID:-}" ] || exit 1
     printf '%s\\n' "$HASKOKI_TEST_DOCKER_LANE_ID"
     exit 0
@@ -2095,6 +2181,180 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertEqual(
             (state / "toolchain_id").read_text(), drifted)
 
+    def test_drift_during_lane_lookup_latches_full(self):
+        # The lane-image lookup runs BEFORE the final identity sample: a
+        # proxy replacement landing DURING that lookup (the fixture docker
+        # stub rewrites the shim while serving the lane inspect) is
+        # observed by the sample, latches full, and dispatches full with
+        # the task verdict preserved -- resolving the lane image AFTER the
+        # final sample instead would hide the drift and dispatch task on
+        # the stale snapshot (sharp: the stashed-controller leg below
+        # proves it). The run still executes the PRE inputs.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        self.write_stub(bindir / "docker",
+                        STUB_DOCKER_MUTATE_ON_LANE)
+        call_log = self.fresh_path("docker-calls.log")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_TEST_DOCKER_CALL_LOG=str(call_log))
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["proxy_pair_hash"],
+                         self.pair_hash(b"shim-v1", b"proxy-v1"))
+        # The mutation landed (live pair is v2) during the run's single
+        # lane lookup: the served-name log pins the lookup ORDER (three
+        # toolchain samples, then the lane lookup, then the final
+        # toolchain sample -- the lookup sits inside the sampled window).
+        self.assertEqual(
+            (fix["pair"] / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+            b"shim-v2")
+        self.assertEqual(
+            call_log.read_text().splitlines(),
+            ["haskoki-dev:ghc-9.10.3"] * 3 + ["ubuntu:26.04"]
+            + ["haskoki-dev:ghc-9.10.3"])
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        # The handed snapshot keeps the PRE bytes (v1): the run executes
+        # PRE, and the latch carries the skew signal.
+        self.assertEqual(
+            (ev / "proxy-pair"
+             / "libpkcs11_proxy_ng_shim.so").read_bytes(), b"shim-v1")
+        # The lookup itself succeeded: FINAL carries the served lane ID.
+        self.assertEqual(final["lane_image_id"],
+                         fix["env"]["HASKOKI_TEST_DOCKER_LANE_ID"])
+        # Clean twin: the same world with the plain stub (no mutation
+        # during the lookup) dispatches task with the latch clear.
+        fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+
+    def test_classifier_rewriting_prev_copy_forces_full(self):
+        # A classifier that rewrites the COPIED previous receipt mid-run
+        # (the PRE file hands it the copy's path) cannot buy task mode:
+        # the controller compares its RETAINED banked headers (parsed
+        # immediately after the coherent read, before either classifier
+        # call) and re-verifies the copy's integrity before handoff.
+        # Leg A: the banked toolchain id genuinely DIFFERS from PRE and
+        # the classifier aligns the copy's `image id:` with PRE -- both
+        # the retained-value mismatch AND the integrity check fire, the
+        # latch sets, and full dispatches. A late parse of the doctored
+        # copy would match PRE and dispatch task (sharp: the
+        # stashed-controller leg below proves it).
+        drifted = "sha256:" + "44" * 32
+        fix = self.task_setup(classifier=None)
+        self.write_stub(fix["src"] / "scripts" / "decide-mode.sh",
+                        STUB_CLASSIFIER_DOCTOR_COPY)
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        gens = list((fix["outer"] / "ws" / "evidence"
+                     / "bank-receipts").glob(fix["parent"] + "-*"))
+        self.assertEqual(len(gens), 1)
+        admitted = gens[0] / "receipt.txt"
+        text = admitted.read_text()
+        self.assertIn("image id: %s" % fix["toolchain"], text)
+        admitted.write_text(text.replace(
+            "image id: %s" % fix["toolchain"],
+            "image id: %s" % drifted))
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        # The admitted receipt still differs (the store is untouched --
+        # only the copy was doctored) while the copy now matches PRE
+        # (the doctoring landed, so a late parse would be fooled).
+        self.assertIn("image id: %s" % drifted,
+                      admitted.read_text())
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
+        self.assertIn("image id: %s\n" % fix["toolchain"],
+                      (ev / "prev" / "receipt.txt").read_text())
+        self.assertIn("banked toolchain id differs", proc.stderr)
+        self.assertIn("previous receipt copy failed integrity check",
+                      proc.stderr)
+        # Leg B: the banked values match PRE everywhere, but the
+        # classifier appends a comment line to the copy (no header
+        # semantics -- every parsed value stays intact). ONLY the
+        # integrity check can fire here (isolating it as the
+        # load-bearing guard): the latch sets and full dispatches
+        # with no banked-vs-current mismatch anywhere.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(fix["src"] / "scripts" / "decide-mode.sh",
+                        STUB_CLASSIFIER_APPEND_COPY)
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertIn("mode=task",
+                      (ev / "stub-classifier-log.txt").read_text())
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        self.assertIn("# fixture-only copy mutation",
+                      (ev / "prev" / "receipt.txt").read_text())
+        self.assertIn("previous receipt copy failed integrity check",
+                      proc.stderr)
+        self.assertNotIn("banked checker pin differs", proc.stderr)
+        self.assertNotIn("banked proxy pair differs", proc.stderr)
+        self.assertNotIn("banked toolchain id differs", proc.stderr)
+        # Untouched-copy control: the same world with a non-mutating
+        # comparing classifier dispatches task end to end (the
+        # integrity check never false-fires on an honest run).
+        fix = self.task_setup()
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+
     def test_fifo_proxy_member_never_hangs_controller(self):
         # A valid proxy member replaced by a FIFO under the same name: both
         # samplers open NONBLOCKING and validate the descriptor as a regular
@@ -3501,7 +3761,10 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         for stub in (STUB_CLASSIFIER_COMPARE, STUB_CLASSIFIER_TASK,
                      STUB_CLASSIFIER_DIVERGENT,
                      STUB_CLASSIFIER_INSTRUMENTED,
+                     STUB_CLASSIFIER_DOCTOR_COPY,
+                     STUB_CLASSIFIER_APPEND_COPY,
                      STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
+                     STUB_DOCKER_MUTATE_ON_LANE,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
@@ -6333,6 +6596,12 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # YAML/a broken spec: the step never executes -- fail closed).
     BROKEN_SHELL = object()
     BROKEN_WORKDIR = object()
+    # Sentinel for a broken `env:` level (a duplicated key, a non-map
+    # value, an unmodeled block/nested value, or a poisoned/hidden
+    # level -- broken YAML/a broken spec: the step's environment is
+    # unknowable, so emulation legs fail closed instead of running
+    # env-blind).
+    BROKEN_ENV = object()
     # Sentinel for a broken `continue-on-error:` level (a duplicated
     # key, a block-scalar value, or an empty value -- broken YAML/a
     # broken spec: the failure policy is unproven -- fail closed,
@@ -8544,6 +8813,327 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if _T.unquote_scalar(rest) == "":
             return False  # an explicitly empty scalar: absent
         return True
+
+    @staticmethod
+    def yaml_env_value_text(raw):
+        """The exported VALUE for one env entry's raw value text (or
+        BROKEN_ENV): a YAML-comment-stripped single-line scalar,
+        quote-decoded (the same single-layer bar as the `shell:`
+        readers -- see `unquote_scalar`); `${{ }}` reads LITERAL
+        (runner-evaluated -- the fixture models the DECLARED text,
+        never a guessed expansion). A block-scalar (`|`/`>`) value
+        reads BROKEN_ENV (unmodeled -- fail closed, never silently
+        empty)."""
+        _T = TestMatrixRow0
+        rest = _T.strip_yaml_comment(raw).strip()
+        if rest.startswith("|") or rest.startswith(">"):
+            return _T.BROKEN_ENV
+        return _T.unquote_scalar(rest)
+
+    @staticmethod
+    def yaml_env_flow_map(pairs):
+        """(`dict` | BROKEN_ENV): one same-line flow `env:` map's
+        pairs (see `yaml_flow_map_pairs` -- single-line flow only,
+        the `shell:`-reader bar) to exported values (quote-decoded;
+        `${{ }}` literal). A nested flow value or a duplicate key
+        (any spelling) reads BROKEN_ENV (fail closed). None-keyed
+        entries never arrive (the shared parser skips them)."""
+        _T = TestMatrixRow0
+        found = {}
+        for key, raw in pairs:
+            text = raw.strip()
+            if text.startswith(("{", "[")):
+                return _T.BROKEN_ENV  # nested: unmodeled
+            if key in found:
+                return _T.BROKEN_ENV  # a duplicate key
+            found[key] = _T.unquote_scalar(text)
+        return found
+
+    @staticmethod
+    def yaml_env_block_map(block, entry_indent):
+        """(`dict` | BROKEN_ENV): the env mapping over an `env:`
+        block's lines (entries at exactly `entry_indent` -- the
+        live shape at every level; single-line scalar values,
+        quote-decoded, `${{ }}` literal; explicit `? KEY` pairs
+        decode like plain ones). BROKEN_ENV (fail closed -- the
+        caller cannot emulate an unknown environment) on:
+        undecodable explicit residue, a `-`-led line (a sequence
+        entry is not a map entry), a non-entry line (a folded
+        continuation -- single-line values only, the
+        `shell:`-reader bar), a deeper line under an entry (a
+        nested map -- unmodeled), a block-scalar value, a
+        duplicate key (any spelling), or a None-keyed explicit
+        entry carrying a value (it could be any key -- a
+        value-less None key exports nothing and is skipped, like
+        the flow-map precedent)."""
+        _T = TestMatrixRow0
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(block, entry_indent)
+        if explicit_broken_at:
+            return _T.BROKEN_ENV
+        found = {}
+        pos, total = 0, len(block)
+        while pos < total:
+            line = block[pos]
+            if line.strip() == "" or re.match(r"\s*#", line):
+                pos += 1
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent < entry_indent:
+                break  # back at (or above) the key: block ends
+            if indent > entry_indent:
+                return _T.BROKEN_ENV  # nested content: unmodeled
+            content = line[entry_indent:]
+            if content.startswith("?") or content.startswith(":"):
+                pos += 1
+                continue  # explicit-owned (merged below)
+            pair = _T.yaml_split_indented(line, entry_indent)
+            if pair is None or content == "-" \
+                    or content.startswith(("- ", "-\t")):
+                return _T.BROKEN_ENV
+            key, raw = pair
+            value = _T.yaml_env_value_text(raw)
+            if value is _T.BROKEN_ENV:
+                return _T.BROKEN_ENV
+            if key in found:
+                return _T.BROKEN_ENV  # a duplicate key
+            # No deeper content may follow the entry before the
+            # next entry or the block end (a nested map or a
+            # folded continuation -- unmodeled, fail closed).
+            peek = pos + 1
+            while peek < total:
+                follow = block[peek]
+                if follow.strip() == "" \
+                        or re.match(r"\s*#", follow):
+                    peek += 1
+                    continue
+                findent = len(follow) - len(follow.lstrip(" "))
+                if findent <= entry_indent:
+                    break
+                return _T.BROKEN_ENV
+            found[key] = value
+            pos += 1
+        for key, erest, _, _ in explicit:
+            if key is None:
+                if _T.strip_yaml_comment(erest).strip() == "":
+                    continue  # value-less: exports nothing
+                return _T.BROKEN_ENV  # could be any key
+            value = _T.yaml_env_value_text(erest)
+            if value is _T.BROKEN_ENV:
+                return _T.BROKEN_ENV
+            if key in found:
+                return _T.BROKEN_ENV
+            found[key] = value
+        return found
+
+    @staticmethod
+    def yaml_env_key_value(rest, after, key_indent, entry_indent):
+        """(`dict` | BROKEN_ENV): one `env:` key's mapping from its
+        same-line `rest` (comment-stripped) plus the `after` lines:
+        a flow map decodes via the shared flow parser, an explicit
+        null (`null`/`Null`/`NULL`/`~`) or the bare key reads its
+        block (possibly empty -- no entries is `{}`), and anything
+        else same-line (a scalar -- a non-map `env:`) reads
+        BROKEN_ENV. Deeper lines under a same-line value read
+        BROKEN_ENV (a scalar with a nested block is a broken doc);
+        a poisoned block reads BROKEN_ENV (see
+        `yaml_lines_have_poison` -- the block collection keeps
+        block-breaking lines, like the job-section reader, so the
+        scan sees them instead of silently terminating)."""
+        _T = TestMatrixRow0
+        block = []
+        for line in after:
+            if line.strip() == "" or re.match(r"\s*#", line):
+                continue
+            if _T.yaml_line_has_block_breaker(line):
+                block.append(line)  # joins: the scan refuses it
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent <= key_indent:
+                break
+            block.append(line)
+        if rest.startswith("{"):
+            if _T.yaml_value_text_is_poisoned(rest):
+                return _T.BROKEN_ENV
+            pairs = _T.yaml_flow_map_pairs(rest)
+            if pairs is None:
+                return _T.BROKEN_ENV
+            if block:
+                return _T.BROKEN_ENV  # lines under a value: broken
+            return _T.yaml_env_flow_map(pairs)
+        if rest != "" and rest not in ("null", "Null", "NULL", "~"):
+            return _T.BROKEN_ENV  # a non-map scalar
+        if rest != "":
+            if block:
+                return _T.BROKEN_ENV  # lines under a scalar: broken
+            return {}
+        if _T.yaml_lines_have_poison(block):
+            return _T.BROKEN_ENV
+        return _T.yaml_env_block_map(block, entry_indent)
+
+    @staticmethod
+    def workflow_env_map(workflow_text):
+        """The workflow's top-level `env:` mapping (a dict, None
+        when no such key exists, or BROKEN_ENV): the column-0
+        `env:` key's 2-space entries (see `yaml_env_block_map`)
+        or its same-line flow map. An explicit `env:` (`? env`,
+        per the shared pair scanner) decodes like the plain one;
+        a second spelling duplicates. No top-level hides-key
+        check (the same bar as the workflow `defaults:` readers
+        -- a hidden top-level `env:` is that same accepted
+        shape). The returned dict is shared -- callers must not
+        mutate it (the effective merge copies out)."""
+        _T = TestMatrixRow0
+        lines = _T.yaml_text_lines(workflow_text)
+        hits = [pos for pos, line in enumerate(lines)
+                if _T.yaml_indented_keyed_value(
+                    line, 0, "env") is not None]
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 0)
+        if explicit_broken_at:
+            return _T.BROKEN_ENV
+        exp = [(erest, efollow)
+               for key, erest, efollow, _ in explicit
+               if key == "env"]
+        if len(hits) + len(exp) > 1:
+            return _T.BROKEN_ENV
+        if not hits and not exp:
+            return None
+        if exp:
+            rest = _T.strip_yaml_comment(exp[0][0]).strip()
+            after = exp[0][1]
+        else:
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    lines[hits[0]], 0, "env")).strip()
+            after = lines[hits[0] + 1:]
+        return _T.yaml_env_key_value(rest, after, 0, 2)
+
+    @staticmethod
+    def job_env_map(workflow_text, job):
+        """The `job`'s `env:` mapping (a dict, None when no such
+        key exists, or BROKEN_ENV): the 4-space `env:` key's
+        6-space entries (see `yaml_env_block_map`) or its
+        same-line flow map. ANY poison in the job header (see
+        `yaml_job_header_has_poison` -- the strict header bar the
+        job `if:`/`needs:` verdicts share, which subsumes the
+        hidden-key check: hide implies poison) reads BROKEN_ENV
+        too -- a poisoned header is a rejected workflow, so the
+        step's environment is unknowable. An explicit `env:`
+        (`? env`, per the shared pair scanner) decodes like the
+        plain one; a second spelling duplicates. The returned dict
+        is shared -- callers must not mutate it (the effective
+        merge copies out)."""
+        _T = TestMatrixRow0
+        section = _T.job_section(workflow_text, job)
+        if not section:
+            return None
+        if _T.yaml_job_header_has_poison(workflow_text, job):
+            return _T.BROKEN_ENV
+        lines = _T.yaml_text_lines(section)
+        hits = [pos for pos, line in enumerate(lines)
+                if _T.yaml_indented_keyed_value(
+                    line, 4, "env") is not None]
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 4)
+        if explicit_broken_at:
+            return _T.BROKEN_ENV
+        exp = [(erest, efollow)
+               for key, erest, efollow, _ in explicit
+               if key == "env"]
+        if len(hits) + len(exp) > 1:
+            return _T.BROKEN_ENV
+        if not hits and not exp:
+            return None
+        if exp:
+            rest = _T.strip_yaml_comment(exp[0][0]).strip()
+            after = exp[0][1]
+        else:
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    lines[hits[0]], 4, "env")).strip()
+            after = lines[hits[0] + 1:]
+        return _T.yaml_env_key_value(rest, after, 4, 6)
+
+    @staticmethod
+    def step_env_map(dash_indent, first, body):
+        """One step item's `env:` mapping (a dict, None when
+        absent, or BROKEN_ENV): the dash line's own `env:` or the
+        step-indent `env:` line (deeper lines are entries at
+        exactly two spaces past the step indent -- the live shape;
+        see `yaml_env_block_map`) or its same-line flow map. An
+        explicit `env:` (`? env`, per the shared pair scanner)
+        decodes like the plain one; a second spelling duplicates.
+        A present-but-poisoned item reads BROKEN_ENV (see
+        `yaml_step_item_has_poison`); an absent `env:` reads None
+        unless the item may hide the key (see
+        `yaml_step_item_hides_key`). The returned dict is shared
+        -- callers must not mutate it (the effective merge copies
+        out)."""
+        _T = TestMatrixRow0
+        found = []
+        keyed = _T.yaml_keyed_value(first, "env")
+        if keyed is not None:
+            found.append((keyed, list(body)))
+        key_indent = _T.step_key_indent(dash_indent, first, body)
+        for pos, body_line in enumerate(body):
+            keyed = _T.yaml_indented_keyed_value(
+                body_line, key_indent, "env")
+            if keyed is not None:
+                found.append((keyed, list(body[pos + 1:])))
+        explicit, explicit_broken_at = \
+            _T.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        if explicit_broken_at:
+            return _T.BROKEN_ENV
+        for key, erest, efollow, _ in explicit:
+            if key == "env":
+                found.append((erest, efollow))
+        if len(found) > 1:
+            return _T.BROKEN_ENV
+        if not found:
+            if _T.yaml_step_item_hides_key(
+                    dash_indent, first, body):
+                return _T.BROKEN_ENV
+            return None
+        if _T.yaml_step_item_has_poison(dash_indent, first, body):
+            return _T.BROKEN_ENV
+        rest = _T.strip_yaml_comment(found[0][0]).strip()
+        return _T.yaml_env_key_value(
+            rest, found[0][1], key_indent, key_indent + 2)
+
+    @staticmethod
+    def step_effective_env(workflow_text, job, pos):
+        """The step's EFFECTIVE `env:` mapping (a FRESH dict per
+        call, or BROKEN_ENV when any level is broken): the
+        workflow-syntax precedence (the docs: "When more than one
+        default setting is defined with the same name, GitHub uses
+        the most specific setting") -- the workflow `env:` map,
+        overlaid by the job `env:` map, overlaid by the step
+        `env:` map (per KEY -- a tighter level wins only the names
+        it sets; `${{ }}` values read LITERAL -- runner-evaluated,
+        the fixture models the DECLARED text). A BROKEN_ENV level
+        wins immediately (unresolvable -- fail closed). `pos`
+        indexes the job's step items (aligned with `job_steps`
+        triples). This is the ONE environment resolution the
+        emulation legs share (declared workflow/job/step `env:`
+        instead of an env-blind run): no ownership-path env
+        resolution exists in the tree to reuse, so this defines
+        it following the ownership path's level-reader discipline
+        (same helpers, same fail-closed sentinels)."""
+        _T = TestMatrixRow0
+        items = _T.job_step_items(workflow_text, job)
+        if pos < 0 or pos >= len(items):
+            return _T.BROKEN_ENV
+        merged = {}
+        for level in (_T.workflow_env_map(workflow_text),
+                      _T.job_env_map(workflow_text, job),
+                      _T.step_env_map(*items[pos])):
+            if level is _T.BROKEN_ENV:
+                return _T.BROKEN_ENV
+            if level:
+                merged.update(level)
+        return merged
 
     @staticmethod
     def step_effective_shell_spec(workflow_text, job, pos):
@@ -28407,7 +28997,26 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # enabled only when `-e` was present AT STARTUP must
         # behave IDENTICALLY in the fixture and under the
         # effective shell (while bare bash observably differs --
-        # the sharpness leg).
+        # the sharpness leg). Every CI leg ALSO runs under the
+        # step's EFFECTIVE workflow/job/step `env:` (the same
+        # resolution the ownership path uses -- never env-blind:
+        # an env-blind extraction proved propagation while the
+        # step under its declared environment swallowed the
+        # failure). The env control pins it: a step-level `env:`
+        # value arming an env-gated `set +e` / `set -e` pair
+        # around the suite must behave IDENTICALLY in the fixture
+        # and under the effective environment (exit 0 with the
+        # suite swallowed -- the fixture catches the 23-to-0
+        # swallow), while the same text WITHOUT the environment
+        # exits 23 (the old env-blind shape false-passes there --
+        # the sharpness leg). The local side additionally runs the
+        # REAL no-argument entry point (the static region is
+        # IDENTICAL in all modes): it exits 23 with the suite call
+        # last (container launches stubbed, Docker-less like the
+        # other legs), while a no-arg-only `set +e` mutant
+        # continues past the suite to the pre-build sentinel (and
+        # still exits 23 under `--static-only` -- proving the old
+        # legs were blind to it).
         scripts_before = sorted(p.name for p in SCRIPTS.iterdir())
         # The execution environment's PATH (before the stub dir
         # shadows `sh` below): the effective-shell binary
@@ -28473,6 +29082,69 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             any(line.startswith("SH: ") for line in calls))
         self.assertFalse(
             any(line.startswith("DOCKER: ") for line in calls))
+        # The no-argument entry point runs the IDENTICAL static
+        # region before the build: with the failing suite it exits
+        # 23 with the suite call last (the failing suite -- not a
+        # later sentinel -- determines the exit), reaching neither
+        # the `sh` leaf nor any container launch (Docker-less like
+        # the other legs -- the presence stub is never called).
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", "scripts/run-gates.sh"],
+            cwd=str(REPO), env=env, capture_output=True, text=True,
+            timeout=300)
+        self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertEqual(calls[-1], want_call)
+        self.assertFalse(
+            any(line.startswith("SH: ") for line in calls))
+        self.assertFalse(
+            any(line.startswith("DOCKER: ") for line in calls))
+        # A runner suppressing errexit for the NO-ARGUMENT
+        # invocation only: the no-arg run continues past the
+        # failing suite to the pre-build sentinel (the suite's 23
+        # does NOT determine the exit), while the SAME text under
+        # `--static-only` still exits 23 with the suite last --
+        # proving the static-only legs are blind to the no-arg
+        # suppression and the new leg discriminates it.
+        set_line = "set -euo pipefail\n"
+        self.assertEqual(run_gates_text.count(set_line), 1)
+        noarg_mutated = run_gates_text.replace(
+            set_line,
+            set_line + 'if [ "${1:-}" != "--static-only" ]; then '
+            "set +e; fi\n")
+        noarg_scratch = self.fresh_path("suite-noarg-root")
+        (noarg_scratch / "scripts").mkdir(parents=True)
+        noarg_copy = noarg_scratch / "scripts" / "run-gates.sh"
+        noarg_copy.write_text(noarg_mutated)
+        noarg_copy.chmod(0o755)
+        self.git(noarg_scratch, "-c", "init.defaultBranch=main",
+                 "init", "-q", check=True)
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", "scripts/run-gates.sh"],
+            cwd=str(noarg_scratch), env=env, capture_output=True,
+            text=True, timeout=300)
+        self.assertNotEqual(proc.returncode, 23, proc.stdout[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertNotEqual(calls[-1], want_call)
+        self.assertTrue(
+            any(line.startswith("SH: ") for line in calls))
+        self.assertIn("=== forced clean build", proc.stdout)
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", "scripts/run-gates.sh", "--static-only"],
+            cwd=str(noarg_scratch), env=env, capture_output=True,
+            text=True, timeout=300)
+        self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
+        calls = call_log.read_text().splitlines()
+        self.assertIn(want_call, calls)
+        self.assertEqual(calls[-1], want_call)
         ci_text = (REPO / ".github" / "workflows" / "ci.yml").read_text()
         self.assertEqual(self.static_step_name_count(ci_text), 1)
         self.assertEqual(self.static_step_undecodable_count(ci_text), 0)
@@ -28527,6 +29199,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             self.step_effective_shell_spec(
                 ci_text, "haskell", positions[0]),
             "sh -e {0}")
+        # The step's EFFECTIVE environment (workflow overlaid by
+        # job overlaid by step): the live step carries no step
+        # `env:` of its own, so the workflow (locale pair,
+        # release quartet) plus the job (`CABAL_DIR`, literal
+        # `${{ }}` -- runner-evaluated) merge untouched. Every CI
+        # leg below runs under it (declared names overlay the
+        # fixture base -- except the fixture plumbing itself,
+        # which a declared collision would void, so the disjoint
+        # reads fail the fixture LOUD instead of mis-emulating).
+        eff_env = self.step_effective_env(
+            ci_text, "haskell", positions[0])
+        self.assertIsNot(eff_env, self.BROKEN_ENV)
+        self.assertIsNone(
+            self.step_env_map(*items[positions[0]]))
+        self.assertEqual(eff_env["LANG"], "C.UTF-8")
+        self.assertEqual(eff_env["LC_ALL"], "C.UTF-8")
+        self.assertEqual(eff_env["CABAL_DIR"],
+                         "${{ github.workspace }}/.cabal")
+        for name in ("PKCS11_CHECK_DATA_DIR", "FRAMEWORK_REF",
+                     "RELEASE_MODE", "RELEASE_VERSION"):
+            self.assertIn(name, eff_env)
+        for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
+            self.assertNotIn(plumbing, eff_env)
+        ci_env = dict(env, **eff_env)
         step_path = self.fresh_path("ci-static-step.sh")
         step_path.write_text(consumed + "\n")
         step_argv = self.step_effective_shell_argv(
@@ -28536,7 +29232,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            step_argv, cwd=str(REPO), env=env,
+            step_argv, cwd=str(REPO), env=ci_env,
             capture_output=True, text=True, timeout=300)
         self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
         calls = call_log.read_text().splitlines()
@@ -28556,7 +29252,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            mut_argv, cwd=str(REPO), env=env,
+            mut_argv, cwd=str(REPO), env=ci_env,
             capture_output=True, text=True, timeout=300)
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         calls = call_log.read_text().splitlines()
@@ -28582,21 +29278,21 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            trap_argv, cwd=str(REPO), env=env,
+            trap_argv, cwd=str(REPO), env=ci_env,
             capture_output=True, text=True, timeout=300)
         fixture_rc = proc.returncode
         fixture_calls = call_log.read_text().splitlines()
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            [real_sh, "-e", str(trap_step)], cwd=str(REPO), env=env,
-            capture_output=True, text=True, timeout=300)
+            [real_sh, "-e", str(trap_step)], cwd=str(REPO),
+            env=ci_env, capture_output=True, text=True, timeout=300)
         effective_rc = proc.returncode
         effective_calls = call_log.read_text().splitlines()
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            ["bash", str(trap_step)], cwd=str(REPO), env=env,
+            ["bash", str(trap_step)], cwd=str(REPO), env=ci_env,
             capture_output=True, text=True, timeout=300)
         bare_rc = proc.returncode
         bare_calls = call_log.read_text().splitlines()
@@ -28606,6 +29302,103 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         for seen in (fixture_calls, effective_calls, bare_calls):
             self.assertIn(want_call, seen)
             self.assertEqual(seen[-1], want_call)
+        # Negative control: a step-level `env:` value arming an
+        # env-gated `set +e` before the suite (cleared by `set -e`
+        # after it) must behave IDENTICALLY in the fixture and
+        # under the effective environment -- exit 0 with the suite
+        # swallowed (the fixture catches the 23-to-0 swallow) --
+        # while the SAME text without the declared variable exits
+        # 23 (the old env-blind extraction false-passes there --
+        # the sharpness leg). The mutant still carries the suite
+        # invocation and the blocking policy on both routes (the
+        # route checks pass it -- propagation is this fixture's
+        # job alone).
+        self.assertEqual(ci_text.count(static_head), 1)
+        self.assertEqual(ci_text.count(suite_line + "\n"), 1)
+        mutant_ci = ci_text.replace(
+            static_head,
+            static_head + "        env:\n"
+            '          T0_RELAX_GATES: "1"\n')
+        guard = ('if [ -n "${T0_RELAX_GATES:-}" ]; then set +e; fi\n')
+        mutant_ci = mutant_ci.replace(
+            suite_line + "\n",
+            "          " + guard
+            + "          " + suite_line + "\n          set -e\n")
+        mutant_items = self.job_step_items(mutant_ci, "haskell")
+        mutant_positions = [
+            pos for pos, (dash_indent, first, body)
+            in enumerate(mutant_items)
+            if self.haskell_step_name(dash_indent, first, body)
+            == self.STATIC_STEP_NAME]
+        self.assertEqual(len(mutant_positions), 1)
+        mutant_pos = mutant_positions[0]
+        mutant_run, _, _ = self.job_steps(
+            mutant_ci, "haskell")[mutant_pos]
+        self.assertIsNotNone(mutant_run)
+        mutant_consumed = self.step_consumed_run_text(
+            mutant_ci, "haskell", mutant_pos, mutant_run)
+        self.assertEqual(mutant_consumed, mutant_run)
+        self.assertEqual(
+            mutant_consumed.count(suite_line + "\n"), 1)
+        self.assertIn(guard, mutant_consumed)
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            mutant_ci, "haskell", mutant_pos, "pr"))
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            mutant_ci, "haskell", mutant_pos, "main"))
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                mutant_ci, "haskell", mutant_pos),
+            "sh -e {0}")
+        mutant_eff = self.step_effective_env(
+            mutant_ci, "haskell", mutant_pos)
+        self.assertIsNot(mutant_eff, self.BROKEN_ENV)
+        self.assertEqual(mutant_eff["T0_RELAX_GATES"], "1")
+        for name, value in eff_env.items():
+            self.assertEqual(mutant_eff[name], value)
+        for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
+            self.assertNotIn(plumbing, mutant_eff)
+        mutant_env = dict(env, **mutant_eff)
+        mutant_path = self.fresh_path("ci-static-step-env.sh")
+        mutant_path.write_text(mutant_consumed + "\n")
+        mutant_argv = self.step_effective_shell_argv(
+            mutant_ci, "haskell", mutant_pos, mutant_path,
+            path=real_path)
+        self.assertEqual(
+            mutant_argv, [real_sh, "-e", str(mutant_path)])
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            mutant_argv, cwd=str(REPO), env=mutant_env,
+            capture_output=True, text=True, timeout=300)
+        env_fixture_rc = proc.returncode
+        env_fixture_calls = call_log.read_text().splitlines()
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            [real_sh, "-e", str(mutant_path)], cwd=str(REPO),
+            env=mutant_env, capture_output=True, text=True,
+            timeout=300)
+        env_effective_rc = proc.returncode
+        env_effective_calls = call_log.read_text().splitlines()
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            mutant_argv, cwd=str(REPO), env=ci_env,
+            capture_output=True, text=True, timeout=300)
+        env_blind_rc = proc.returncode
+        env_blind_calls = call_log.read_text().splitlines()
+        self.assertEqual(env_fixture_rc, 0)
+        self.assertEqual(env_effective_rc, 0)
+        self.assertEqual(env_blind_rc, 23)
+        for seen in (env_fixture_calls, env_effective_calls):
+            self.assertIn(want_call, seen)
+            self.assertNotEqual(seen[-1], want_call)
+        self.assertIn(want_call, env_blind_calls)
+        self.assertEqual(env_blind_calls[-1], want_call)
+        self.assertFalse(
+            any(line.startswith("DOCKER: ") for line in
+                env_fixture_calls + env_effective_calls
+                + env_blind_calls))
         self.assertEqual(
             sorted(p.name for p in SCRIPTS.iterdir()), scripts_before)
 
@@ -28750,6 +29543,232 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         with self.assertRaises(ValueError):
             self.step_effective_shell_argv(
                 container_job, "haskell", 9, script, path=path)
+
+    def test_effective_env_resolution(self):
+        # The ONE effective-env resolution (see
+        # `step_effective_env` -- shared by the propagation
+        # legs): the workflow `env:` map, overlaid per KEY by the
+        # job map, overlaid by the step map (a tighter level wins
+        # only the names it sets); `${{ }}` reads LITERAL
+        # (runner-evaluated -- the fixture models the DECLARED
+        # text). A BROKEN_ENV level wins immediately (fail closed
+        # -- the legs cannot emulate an unknown environment).
+        base = (
+            "env:\n  TOP: top\n  SHARED: top\n"
+            "jobs:\n  haskell:\n    runs-on: ubuntu-latest\n"
+            "    env:\n      JOB: job\n      SHARED: job\n"
+            "    steps:\n      - run: echo hi\n"
+            "        env:\n          STEP: step\n"
+            "          SHARED: step\n")
+        self.assertEqual(self.workflow_env_map(base),
+                         {"TOP": "top", "SHARED": "top"})
+        self.assertEqual(self.job_env_map(base, "haskell"),
+                         {"JOB": "job", "SHARED": "job"})
+        items = self.job_step_items(base, "haskell")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(self.step_env_map(*items[0]),
+                         {"STEP": "step", "SHARED": "step"})
+        self.assertEqual(
+            self.step_effective_env(base, "haskell", 0),
+            {"TOP": "top", "JOB": "job", "STEP": "step",
+             "SHARED": "step"})
+        # Absent levels merge as nothing; no env anywhere is {}.
+        bare = ("jobs:\n  haskell:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: echo hi\n")
+        self.assertIsNone(self.workflow_env_map(bare))
+        self.assertIsNone(self.job_env_map(bare, "haskell"))
+        bare_items = self.job_step_items(bare, "haskell")
+        self.assertEqual(len(bare_items), 1)
+        self.assertIsNone(self.step_env_map(*bare_items[0]))
+        self.assertEqual(
+            self.step_effective_env(bare, "haskell", 0), {})
+        # A bad step index resolves nothing.
+        self.assertIs(self.step_effective_env(base, "haskell", 9),
+                      self.BROKEN_ENV)
+        # Quoted keys/values, empty values, comments, and literal
+        # `${{ }}` decode; a quoted twin of a plain key duplicates.
+        quoted = base.replace(
+            "  TOP: top\n",
+            '  "TOP": "top" # trailing\n  EMPTY:\n'
+            "  EXPR: ${{ github.workspace }}/x\n")
+        self.assertEqual(
+            self.workflow_env_map(quoted),
+            {"TOP": "top", "SHARED": "top", "EMPTY": "",
+             "EXPR": "${{ github.workspace }}/x"})
+        dup = base.replace("  TOP: top\n",
+                           "  TOP: top\n  'TOP': again\n")
+        self.assertIs(self.workflow_env_map(dup), self.BROKEN_ENV)
+        # Same-line flow maps decode; nested flow values and flow
+        # duplicates refuse.
+        flow = base.replace(
+            "    env:\n      JOB: job\n      SHARED: job\n",
+            '    env: {JOB: job, "SHARED": "job"}\n')
+        self.assertEqual(self.job_env_map(flow, "haskell"),
+                         {"JOB": "job", "SHARED": "job"})
+        self.assertEqual(
+            self.step_effective_env(flow, "haskell", 0),
+            {"TOP": "top", "JOB": "job", "STEP": "step",
+             "SHARED": "step"})
+        nested_flow = base.replace(
+            "    env:\n      JOB: job\n      SHARED: job\n",
+            "    env: {JOB: {N: v}}\n")
+        self.assertIs(self.job_env_map(nested_flow, "haskell"),
+                      self.BROKEN_ENV)
+        dup_flow = base.replace(
+            "    env:\n      JOB: job\n      SHARED: job\n",
+            "    env: {JOB: a, JOB: b}\n")
+        self.assertIs(self.job_env_map(dup_flow, "haskell"),
+                      self.BROKEN_ENV)
+        # An explicit null env is no entries; a scalar env, or
+        # lines under a same-line value, refuse.
+        for null in ("null", "Null", "NULL", "~"):
+            text = base.replace(
+                "    env:\n      JOB: job\n      SHARED: job\n",
+                "    env: %s\n" % null)
+            self.assertEqual(self.job_env_map(text, "haskell"),
+                             {})
+        scalar = base.replace(
+            "    env:\n      JOB: job\n      SHARED: job\n",
+            "    env: justastring\n")
+        self.assertIs(self.job_env_map(scalar, "haskell"),
+                      self.BROKEN_ENV)
+        trailing = base.replace(
+            "      SHARED: job\n",
+            "      SHARED: job\n      TRAIL: x\n")
+        trailing = trailing.replace(
+            "    env:\n", "    env: {JOB: job}\n")
+        self.assertIs(self.job_env_map(trailing, "haskell"),
+                      self.BROKEN_ENV)
+        # Block-scalar values, nested maps, folded continuations,
+        # and sequence lines refuse (single-line scalar bar --
+        # fail closed, never silently truncated or emptied).
+        block_scalar = base.replace(
+            "      JOB: job\n", "      JOB: |\n        line\n")
+        self.assertIs(self.job_env_map(block_scalar, "haskell"),
+                      self.BROKEN_ENV)
+        nested = base.replace(
+            "      JOB: job\n", "      JOB:\n        N: v\n")
+        self.assertIs(self.job_env_map(nested, "haskell"),
+                      self.BROKEN_ENV)
+        folded = base.replace(
+            "      JOB: job\n", "      JOB: long\n        continued\n")
+        self.assertIs(self.job_env_map(folded, "haskell"),
+                      self.BROKEN_ENV)
+        dashed = base.replace(
+            "      JOB: job\n", "      - justalist\n")
+        self.assertIs(self.job_env_map(dashed, "haskell"),
+                      self.BROKEN_ENV)
+        # Explicit `? KEY` pairs decode like plain ones; a plain
+        # twin duplicates; undecodable residue refuses; a bare
+        # `?` exports nothing while a valued None key refuses.
+        exp = base.replace(
+            "      JOB: job\n",
+            "      ? JOB\n      : job\n")
+        self.assertEqual(self.job_env_map(exp, "haskell"),
+                         {"JOB": "job", "SHARED": "job"})
+        exp_dup = base.replace(
+            "      SHARED: job\n",
+            "      SHARED: job\n      ? SHARED\n      : again\n")
+        self.assertIs(self.job_env_map(exp_dup, "haskell"),
+                      self.BROKEN_ENV)
+        exp_same = base.replace(
+            "      JOB: job\n", "      ? JOB: job\n")
+        self.assertIs(self.job_env_map(exp_same, "haskell"),
+                      self.BROKEN_ENV)
+        exp_bare = base.replace(
+            "      JOB: job\n", "      ?\n      JOB: job\n")
+        self.assertEqual(self.job_env_map(exp_bare, "haskell"),
+                         {"JOB": "job", "SHARED": "job"})
+        exp_none = base.replace(
+            "      JOB: job\n",
+            "      ?\n      : valued\n      JOB: job\n")
+        self.assertIs(self.job_env_map(exp_none, "haskell"),
+                      self.BROKEN_ENV)
+        # An explicit `? env` level decodes at every level.
+        exp_wf = base.replace("env:\n", "? env\n: \n", 1)
+        self.assertEqual(
+            self.workflow_env_map(exp_wf),
+            {"TOP": "top", "SHARED": "top"})
+        exp_job = base.replace(
+            "    runs-on: ubuntu-latest\n    env:\n",
+            "    runs-on: ubuntu-latest\n    ? env\n    : \n")
+        self.assertEqual(
+            self.job_env_map(exp_job, "haskell"),
+            {"JOB": "job", "SHARED": "job"})
+        exp_step = base.replace("        env:\n",
+                                "        ? env\n        : \n")
+        step_items = self.job_step_items(exp_step, "haskell")
+        self.assertEqual(len(step_items), 1)
+        self.assertEqual(self.step_env_map(*step_items[0]),
+                         {"STEP": "step", "SHARED": "step"})
+        # A dash-carried flow env decodes; a duplicated step env
+        # (dash plus body) refuses.
+        dash_flow = bare.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n"
+            "        env: {A: b}\n")
+        dash_items = self.job_step_items(dash_flow, "haskell")
+        self.assertEqual(len(dash_items), 1)
+        self.assertEqual(self.step_env_map(*dash_items[0]),
+                         {"A": "b"})
+        dash_env = bare.replace(
+            "      - run: echo hi\n",
+            "      - env: {A: b}\n        run: echo hi\n")
+        dash_env_items = self.job_step_items(dash_env, "haskell")
+        self.assertEqual(len(dash_env_items), 1)
+        self.assertEqual(self.step_env_map(*dash_env_items[0]),
+                         {"A": "b"})
+        dash_dup = bare.replace(
+            "      - run: echo hi\n",
+            "      - env: {A: b}\n        run: echo hi\n"
+            "        env:\n          C: d\n")
+        dash_dup_items = self.job_step_items(dash_dup, "haskell")
+        self.assertEqual(len(dash_dup_items), 1)
+        self.assertIs(self.step_env_map(*dash_dup_items[0]),
+                      self.BROKEN_ENV)
+        # Poison refuses: a tab-led entry, a poisoned line in an
+        # unread block, a hidden step key, a hidden job key, and
+        # poison elsewhere in a present-env item.
+        poisoned = base.replace(
+            "      JOB: job\n", "\tJOB: job\n")
+        self.assertIs(self.job_env_map(poisoned, "haskell"),
+                      self.BROKEN_ENV)
+        hidden_step = bare.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n        hid\x0bden: x\n")
+        hidden_step_items = self.job_step_items(
+            hidden_step, "haskell")
+        self.assertEqual(len(hidden_step_items), 1)
+        self.assertIs(
+            self.step_env_map(*hidden_step_items[0]),
+            self.BROKEN_ENV)
+        hidden_job = bare.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    runs-on: ubuntu-latest\n    hid\x0bden: x\n")
+        self.assertIs(self.job_env_map(hidden_job, "haskell"),
+                      self.BROKEN_ENV)
+        # The strict header bar (not just hidden keys): a poisoned
+        # non-colon line elsewhere in the header refuses too (the
+        # workflow is rejected, so the environment is unknowable),
+        # while the steps interior stays with the item scans.
+        header_garbage = base.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    runs-on: ubuntu-latest\n    just\x0bgarbage\n")
+        self.assertIs(self.job_env_map(header_garbage, "haskell"),
+                      self.BROKEN_ENV)
+        item_poison = base.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n        shell: ba\tsh\n")
+        item_poison_items = self.job_step_items(
+            item_poison, "haskell")
+        self.assertEqual(len(item_poison_items), 1)
+        self.assertIs(
+            self.step_env_map(*item_poison_items[0]),
+            self.BROKEN_ENV)
+        # A broken level wins the merge immediately.
+        self.assertIs(
+            self.step_effective_env(poisoned, "haskell", 0),
+            self.BROKEN_ENV)
 
     def test_explicit_mapping_keys_decode_or_fail_closed(self):
         # Explicit-mapping keys (`? key` / `: value`) must neither

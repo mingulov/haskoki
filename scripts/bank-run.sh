@@ -19,11 +19,15 @@
 # during classification, provisioning, or re-classification is still
 # observed), runs the observability re-classification (a SECOND classifier
 # invocation AFTER re-resolution, observing the final pre-launch state --
-# it CANNOT clear or override the latch, which stays authoritative),
-# validates the
-# three banked identity headers from the coherent receipt copy against the
-# current values (a banked-vs-current mismatch latches too, so banked-side
-# forcing never depends on the classifier), decides FINAL
+# it CANNOT clear or override the latch, which stays authoritative), then
+# resolves the lane image BEFORE the final identity sample (drift during
+# that lookup is still observed by the sample), validates the
+# three banked identity headers against the current values (parsed +
+# retained IMMEDIATELY after the coherent read, before any classifier call
+# can touch the copy, and never re-read for identity; the copy's
+# integrity is re-verified before handoff -- a banked-vs-current mismatch
+# or a mid-run copy mutation latches too, so banked-side forcing never
+# depends on the classifier), decides FINAL
 # mode through the
 # bankability gates (verdict=task stands ONLY with the activation marker
 # present at the classified rev, a previous receipt selected, all three
@@ -623,7 +627,9 @@ PYEOF
 # shape match are required, mirroring the comparing classifier's rule
 # (missing/duplicated/malformed/unparseable -> unresolved -> full). An
 # unreadable copy resolves all three to unresolved (fail closed through
-# the banked gate below, never an abort before FINAL).
+# the banked gate below, never an abort before FINAL). Called ONCE,
+# immediately after the coherent read -- the handoff comparison below
+# uses the retained values, never a re-read.
 parse_banked_identities() {
   python3 - "$1" <<'PYEOF'
 import re, sys
@@ -651,9 +657,44 @@ for prefix, shape in shapes:
 PYEOF
 }
 
+# Integrity snapshot of the coherent previous-receipt copy: a sha256 over
+# the copy dir's sorted (name, bytes) pairs (empty output = unhashable,
+# which fails closed at the check below like a mismatch). Taken
+# IMMEDIATELY after the coherent read and re-verified before handoff, so
+# a classifier that rewrites the copy mid-run (the PRE file hands it the
+# copy's path) is detected even when the rewritten values still parse.
+hash_prev_copy() {
+  python3 - "$1" <<'PYEOF'
+import hashlib, os, sys
+root = sys.argv[1]
+digest = hashlib.sha256()
+try:
+    names = sorted(os.listdir(root))
+except OSError:
+    raise SystemExit(0)
+try:
+    for name in names:
+        with open(os.path.join(root, name), "rb") as handle:
+            data = handle.read()
+        encoded = name.encode("utf-8", "surrogateescape")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+except OSError:
+    raise SystemExit(0)
+print(digest.hexdigest())
+PYEOF
+}
+
 PREV_REV=""
 PREV_PATH=""
 PREV_MODE=""
+PREV_COPY=""
+PREV_COPY_HASH=""
+BANKED_CHECKER=""
+BANKED_PROXY=""
+BANKED_TOOLCHAIN=""
 if [ "$FORCED" != "true" ]; then
   PREV_REV=$(select_prev_rev)
   if [ -n "$PREV_REV" ]; then
@@ -663,6 +704,20 @@ if [ "$FORCED" != "true" ]; then
       PREV_MODE=$(parse_receipt_mode "$PREV_COPY/receipt.txt")
       if [ -n "$PREV_MODE" ]; then
         PREV_PATH="$PREV_COPY/receipt.txt"
+        # The banked identity headers are parsed + RETAINED HERE,
+        # immediately after the coherent read -- BEFORE either
+        # classifier call can touch the copy (the PRE file below
+        # hands the classifier the copy's path). The comparison
+        # before handoff uses ONLY these retained values (the copy
+        # is NEVER re-read for identity) and re-verifies the
+        # snapshot hash first: a classifier that aligns the copy's
+        # headers with PRE mid-run trips BOTH the retained-value
+        # mismatch AND the integrity check.
+        _banked_out=$(parse_banked_identities "$PREV_PATH")
+        BANKED_CHECKER=$(printf '%s\n' "$_banked_out" | sed -n '1p')
+        BANKED_PROXY=$(printf '%s\n' "$_banked_out" | sed -n '2p')
+        BANKED_TOOLCHAIN=$(printf '%s\n' "$_banked_out" | sed -n '3p')
+        PREV_COPY_HASH=$(hash_prev_copy "$PREV_COPY")
       else
         printf 'bank-run: previous receipt has no usable mode; treating as no previous\n' >&2
         PREV_REV=""
@@ -905,12 +960,23 @@ if [ -x "$CLASSIFIER" ]; then
     "$RECLASSIFY_RC" "$RECLASSIFY_OUT" >&2
 fi
 
+# --- lane-image lookup (BEFORE the final identity sample) ---
+# The LANE image (ubuntu:26.04) is resolved HERE, before the final
+# identity sample below -- NOT after the mode decision: the lookup shells
+# out to docker, and an input replaced DURING that lookup (a proxy swap
+# under the same window) would otherwise land past every sample and
+# dispatch task mode on the stale snapshot with the latch clear. Resolving
+# first keeps the lookup inside the sampled window (the sample below
+# observes drift the lookup raced with); the retained ID feeds FINAL.
+LANE_ID=$(resolve_lane_id)
+
 # --- post-reclassification identity sample (third latch observation) ---
-# Sampled AFTER the observability re-classification above: drift that
-# STARTED during that second classifier call (past the launch-time sample,
-# which precedes it) is observed here. The latch only ever SETS -- a set
-# latch never clears, so drift observed at any sample sticks -- and the
-# run still executes the PRE inputs (the latch carries the skew signal).
+# Sampled AFTER the observability re-classification AND the lane-image
+# lookup above: drift that STARTED during that second classifier call
+# (past the launch-time sample, which precedes it) or DURING the lane
+# lookup is observed here. The latch only ever SETS -- a set latch never
+# clears, so drift observed at any sample sticks -- and the run still
+# executes the PRE inputs (the latch carries the skew signal).
 CHECKER_POST=$(resolve_checker_pin)
 PROXY_POST=$(resolve_proxy_hash)
 TOOLCHAIN_POST=$(resolve_toolchain_id)
@@ -923,22 +989,29 @@ fi
 
 # --- banked-identity validation + comparison (controller-owned forcing) ---
 # Task dispatch must not depend on the classifier for banked-side forcing:
-# the controller validates all three banked identity headers from the
-# COHERENT receipt copy (read once, under the store lock) and compares them
-# against the current PRE values BEFORE the gates below decide FINAL mode.
-# A missing/malformed/unparseable banked header (with current resolved)
-# refuses task through the banked gate (latch clear -- unresolved on the
-# banked side, like an unresolved PRE identity); a banked-vs-current
-# MISMATCH sets the sticky latch (identity_changed=true -- the runner
-# re-checks it and executes full regardless of the verdict). Identities
-# with an unresolved CURRENT side skip this comparison (the null gate
-# below already refuses those with the latch clear).
+# the controller compares the RETAINED banked identity headers (parsed
+# immediately after the coherent read, before any classifier call -- the
+# copy is NEVER re-read for identity here) against the current PRE values
+# BEFORE the gates below decide FINAL mode. FIRST the copy's integrity is
+# re-verified against the coherent-read snapshot: the classifier learned
+# the copy's path from the PRE file, so a mid-run rewrite (aligning the
+# copy's headers with PRE to hide drift) latches full even when the
+# rewritten values still parse. A missing/malformed/unparseable banked
+# header (with current resolved) refuses task through the banked gate
+# (latch clear -- unresolved on the banked side, like an unresolved PRE
+# identity); a banked-vs-current MISMATCH sets the sticky latch
+# (identity_changed=true -- the runner re-checks it and executes full
+# regardless of the verdict). Identities with an unresolved CURRENT side
+# skip this comparison (the null gate below already refuses those with the
+# latch clear).
 BANKED_UNRESOLVED="false"
 if [ -n "$PREV_REV" ]; then
-  _banked_out=$(parse_banked_identities "$PREV_PATH")
-  BANKED_CHECKER=$(printf '%s\n' "$_banked_out" | sed -n '1p')
-  BANKED_PROXY=$(printf '%s\n' "$_banked_out" | sed -n '2p')
-  BANKED_TOOLCHAIN=$(printf '%s\n' "$_banked_out" | sed -n '3p')
+  _copy_now=$(hash_prev_copy "$PREV_COPY")
+  if [ -z "$PREV_COPY_HASH" ] || [ -z "$_copy_now" ] \
+      || [ "$_copy_now" != "$PREV_COPY_HASH" ]; then
+    IDENTITY_CHANGED="true"
+    printf 'bank-run: previous receipt copy failed integrity check; sticky full latched\n' >&2
+  fi
   if [ -n "$CHECKER_PRE" ]; then
     if [ -z "$BANKED_CHECKER" ]; then
       BANKED_UNRESOLVED="true"
@@ -997,13 +1070,15 @@ if [ "$MODE" = "task" ]; then
 fi
 
 # --- FINAL run-request.json (PRE 8 + 5 = 13 fields) ---
-# FINAL is built ONLY from the controller-owned PRE values RETAINED IN
+# Final is built ONLY from the controller-owned PRE values RETAINED IN
 # MEMORY (the shell variables captured when PRE was written) plus the
 # computed launch fields -- the classifier-accessible PRE file is NEVER
 # reread here: a classifier that replaces it (even with `{}`) cannot
 # corrupt the FINAL schema or smuggle values into the run (the old
-# reread emitted a 5-field FINAL and launched on garbage).
-LANE_ID=$(resolve_lane_id)
+# reread emitted a 5-field FINAL and launched on garbage). The lane ID
+# below is the value retained from the lookup BEFORE the final identity
+# sample (resolving it here, past every sample, would hide drift during
+# the lookup).
 python3 - "$FINAL_FILE" "$REV" "$NONCE" "$CHECKOUT_DIR" "$EVIDENCE_DIR" \
   "$PREV_PATH" "$PREV_REV" "$PREV_MODE" "$CHECKER_PRE" "$PROXY_PRE" \
   "$TOOLCHAIN_PRE" "$MODE" "$RUN_ID" "$FORCED" \
