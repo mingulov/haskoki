@@ -58,10 +58,12 @@ export HASKOKI_IMAGE="$IMAGE"
 # Banked source rev: under bank-run the run-request beside the evidence
 # dir carries the PRE rev; thread it to the bundle build + manifest so
 # the record never depends on in-container rev-parse (a worktree .git
-# file's gitdir pointer does not resolve inside the container). An
-# explicit export wins; otherwise derive only when the request names
-# THIS checkout (realpath-compared) with a 40-hex rev, else unset.
-if [ -z "${HASKOKI_SOURCE_REV:-}" ] && [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] \
+# file's gitdir pointer does not resolve inside the container). The
+# checkout-bound request is AUTHORITATIVE when present (an inherited
+# ambient export never overrides the banked PRE rev); without a bound
+# request the ambient value (if any) stands, and release-evidence fails
+# closed on malformed values.
+if [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] \
     && [ -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
   _RR_REV=$(HASKOKI_RR_CWD="$PWD" python3 - "$HASKOKI_EVIDENCE_DIR/run-request.json" <<'PYEOF' 2>/dev/null
 import json, os, sys
@@ -79,7 +81,7 @@ except Exception:
 PYEOF
 ) || _RR_REV=""
   case "$_RR_REV" in
-    "") unset HASKOKI_SOURCE_REV ;;
+    "") ;; # no bound request: the ambient value (if any) stands
     *) export HASKOKI_SOURCE_REV="$_RR_REV" ;;
   esac
 fi
@@ -100,7 +102,7 @@ if [ -n "$dirt" ]; then
   echo "GATES: warning: dirty tree — results are dev-only"
   printf '%s\n' "$dirt" | head -n 20 || true
 fi
-for tool in python3 git docker openssl cc nm strip timeout; do
+for tool in python3 git docker openssl cc nm strip timeout mktemp; do
   command -v "$tool" >/dev/null 2>&1 || { echo "GATES: $tool required but not found (host prerequisite)"; exit 2; }
 done
 echo "=== static gates (build-free; parity first) ==="
@@ -269,8 +271,17 @@ run_fast_lane() {
   _FAST_DIR="$HASKOKI_EVIDENCE_DIR"
   _FAST_RESULTS="$_FAST_DIR/pkcs11-fast-results.json"
   _FAST_LOG="$_FAST_DIR/fast-lane.log"
+  _FAST_ERRLOG="$_FAST_DIR/fast-lane.stderr.log"
   _FAST_MARK="$_FAST_DIR/.fastlane-start"
-  bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full || true
+  # Pre-build output cleanup: remove any prior-run handoff + build
+  # records BEFORE emitting, so a failed emit can never resume old
+  # evidence (a pre-launch failure writes nothing at all). The lane
+  # runs only after a successful CURRENT emit (rc 0 + fresh ok).
+  rm -f "$_FAST_DIR/bundle-handoff.env" "$_FAST_DIR/make-release.sh.rc" \
+    "$_FAST_DIR/make-release.sh.cmd" "$_FAST_DIR/tree.manifest"
+  _FAST_EMIT_RC=0
+  bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full \
+    || _FAST_EMIT_RC=$?
   if ! touch "$_FAST_MARK" 2>/dev/null; then
     _FAST_MARK="/nonexistent-fastlane-start"
   fi
@@ -279,7 +290,7 @@ run_fast_lane() {
   if [ -f "$_FAST_HANDOFF" ]; then
     _FAST_STATUS=$(grep '^BUILD_STATUS=' "$_FAST_HANDOFF" 2>/dev/null | cut -d= -f2-)
   fi
-  if [ "$_FAST_STATUS" != "ok" ]; then
+  if [ "$_FAST_EMIT_RC" -ne 0 ] || [ "$_FAST_STATUS" != "ok" ]; then
     printf '%s\n' "bundle Ashford: BUILD_STATUS=[${_FAST_STATUS:-missing}] (see $_FAST_DIR/make-release.sh.log and $_FAST_DIR/stage-archive.log)"
     echo "fast-lane FAIL bundle-error"
     return 1
@@ -298,12 +309,16 @@ run_fast_lane() {
     echo "fast-lane FAIL bundle-error"
     return 1
   fi
-  # No-arg checker path: ambient PKCS11_CHECK_DIR is honored (the lane
-  # behaves byte-identically) but must be clean and pinned before the
-  # lane runs; anything else fails checker-unverifiable.
+  # Checker gate: the lane runs only on a PROVEN checkout (clean HEAD
+  # matching the tree's exactly-one fast baseline pin). An unset or
+  # empty PKCS11_CHECK_DIR fails checker-unverifiable (the lane never
+  # starts unproven); anything else failing fails the same way.
   _FAST_GATE_FAIL=""
   _FAST_GATE_WHY=""
-  if [ -n "${PKCS11_CHECK_DIR:-}" ]; then
+  if [ -z "${PKCS11_CHECK_DIR:-}" ]; then
+    _FAST_GATE_WHY="checker checkout required (PKCS11_CHECK_DIR unset or empty)"
+    _FAST_GATE_FAIL=1
+  else
     _FAST_GATE_WHY="checker checkout unusable"
     _FAST_GLOB=(spec/pkcs11-check/baseline-fast-*-openssl-memory.json)
     if [ "${#_FAST_GLOB[@]}" -eq 1 ] && [ -f "${_FAST_GLOB[0]}" ]; then
@@ -337,7 +352,9 @@ PYEOF
           _FAST_GATE_WHY="checker HEAD does not match baseline pin"
         else
           _FAST_PORC=""
-          if _FAST_PORC=$(git -c "safe.directory=$PKCS11_CHECK_DIR" -C "$PKCS11_CHECK_DIR" status --porcelain 2>/dev/null); then
+          # Forced untracked enumeration: a checkout configured with
+          # status.showUntrackedFiles=no must not read as clean.
+          if _FAST_PORC=$(git -c "safe.directory=$PKCS11_CHECK_DIR" -C "$PKCS11_CHECK_DIR" status --porcelain --untracked-files=normal 2>/dev/null); then
             if [ -z "$_FAST_PORC" ]; then
               _FAST_GATE_WHY=""
             else
@@ -357,7 +374,10 @@ PYEOF
   fi
   if [ -z "$_FAST_GATE_FAIL" ]; then
     set +e
-    bash scripts/ci-pkcs11-lane.sh fast "$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>&1 | tee "$_FAST_LOG"
+    # Stdout and stderr stay SEPARATE: the raw checker status is a
+    # STDOUT line, so a merged stream could satisfy (or duplicate) the
+    # check from stderr. Stderr is retained for diagnostics.
+    bash scripts/ci-pkcs11-lane.sh fast "$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>"$_FAST_ERRLOG" | tee "$_FAST_LOG"
     _FAST_PIPE=( "${PIPESTATUS[@]}" )
     set -e
     _FAST_LANE_RC="${_FAST_PIPE[0]:-1}"
@@ -447,7 +467,21 @@ PYEOF
 # The fast lane owns the bundle: emit -> lane -> verdict first, then the
 # evidence phase consumes the SAME dir. Evidence runs even when the fast
 # step fails (independent collection continues); either failing fails.
-HASKOKI_EVIDENCE_DIR="${HASKOKI_EVIDENCE_DIR:-$PWD/dist-release-evidence/$(date -u +%Y%m%dT%H%M%SZ)}"
+# The default dir is allocated EXCLUSIVELY (mktemp): a timestamp-only
+# name lets two same-second runs share one dir. A relative dir (default
+# or inherited) resolves against this checkout, absolutely.
+if [ -z "${HASKOKI_EVIDENCE_DIR:-}" ]; then
+  _EV_PARENT="$PWD/dist-release-evidence"
+  mkdir -p "$_EV_PARENT" \
+    || { echo "GATES: cannot create $_EV_PARENT" >&2; exit 2; }
+  HASKOKI_EVIDENCE_DIR=$(mktemp -d \
+    "$_EV_PARENT/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") \
+    || { echo "GATES: cannot allocate evidence dir" >&2; exit 2; }
+fi
+case "$HASKOKI_EVIDENCE_DIR" in
+  /*) ;;
+  *) HASKOKI_EVIDENCE_DIR="$PWD/$HASKOKI_EVIDENCE_DIR" ;;
+esac
 export HASKOKI_EVIDENCE_DIR
 FAST_RC=0
 run_fast_lane || FAST_RC=$?

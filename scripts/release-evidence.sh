@@ -110,7 +110,7 @@ cd "$PKG" || exit 1
 IMAGE="${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"
 INSTALL_IMAGE="${HASKOKI_INSTALL_IMAGE:-ubuntu:26.04}"
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-EVIDENCE_DIR="${HASKOKI_EVIDENCE_DIR:-$PWD/dist-release-evidence/$STAMP}"
+EVIDENCE_DIR="${HASKOKI_EVIDENCE_DIR:-}"
 DRIVER_TIMEOUT=1800
 INVENTORY="scripts/driver-inventory.json"
 
@@ -139,7 +139,21 @@ fi
 [ "$SCOPE_REQ" = "full" ] || fail "scope mismatch: want full, got [$SCOPE_REQ]"
 if [ -n "$PHASE_DIR" ]; then
   EVIDENCE_DIR="$PHASE_DIR"
+elif [ -z "$EVIDENCE_DIR" ]; then
+  # Exclusive allocation: a timestamp-only name lets two same-second
+  # runs share one dir.
+  mkdir -p "$PWD/dist-release-evidence" \
+    || fail "cannot create $PWD/dist-release-evidence"
+  EVIDENCE_DIR=$(mktemp -d "$PWD/dist-release-evidence/$STAMP.XXXXXX") \
+    || fail "cannot allocate evidence dir"
 fi
+# A relative dir (flag or env) resolves against this checkout (the cd
+# above), absolutely, BEFORE any phase cds elsewhere: the digest
+# helper + manifest outputs must not resolve against the bundle tree.
+case "$EVIDENCE_DIR" in
+  /*) ;;
+  *) EVIDENCE_DIR="$PWD/$EVIDENCE_DIR" ;;
+esac
 # Banked source rev (run-gates derives it from run-request.json; the
 # manifest + bundle build use it instead of rev-parse when set).
 case "${HASKOKI_SOURCE_REV:-}" in
@@ -531,8 +545,13 @@ run_demo_phase() {
   fi
   rm -f "$_DP_LOG" "$_DP_RCFILE"
   _DP_START=$(date +%s)
+  # Single-bundle-owner: the demo build consumes the VALIDATED handoff
+  # tree through the driver's staged-bundle path (never a second
+  # make-release build over the live tree, which the lane and install
+  # digests already bind).
   run_demo_guarded "$_DP_LOG" "${DEMO_GUARD_SECS:-5400}" env \
     "HASKOKI_DEMO_IMAGE=$_DP_IMAGE" "HASKOKI_DEMO_TEST_OUT=$_DP_OUT" \
+    "HASKOKI_DEMO_USE_STAGED=1" \
     bash scripts/test-demo-image.sh "$_DP_PHASE"
   DEMO_PHASE_RC=$DEMO_GUARD_RC
   echo "$DEMO_PHASE_RC" >"$_DP_RCFILE"
@@ -556,6 +575,7 @@ run_demo_phase_bg() {
   _BG_START=$(date +%s)
   run_demo_guarded "$_BG_LOG" "${DEMO_GUARD_SECS:-5400}" env \
     "HASKOKI_DEMO_IMAGE=$_BG_IMAGE" "HASKOKI_DEMO_TEST_OUT=$_BG_OUT" \
+    "HASKOKI_DEMO_USE_STAGED=1" \
     bash scripts/test-demo-image.sh "$_BG_PHASE"
   _BG_RC_VAL=$DEMO_GUARD_RC
   echo "$_BG_RC_VAL" >"$_BG_RCFILE"
@@ -882,7 +902,7 @@ run_demo_image_phases() {
   fi
   _DI_VER=$(grep -m1 '^version:' haskoki.cabal 2>/dev/null | awk '{print $2}')
   _DI_TAG="${HASKOKI_DEMO_IMAGE:-haskoki-demo:${_DI_VER:-unknown}}"
-  DEMO_CMD="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build && { HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts & p1=\$!; HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full & p2=\$!; HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; [ \$r1 -eq 0 ] && [ \$r2 -eq 0 ] && [ \$r3 -eq 0 ]; }"
+  DEMO_CMD="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build && { HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts & p1=\$!; HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full & p2=\$!; HASKOKI_DEMO_IMAGE='<frozen-id>' HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; [ \$r1 -eq 0 ] && [ \$r2 -eq 0 ] && [ \$r3 -eq 0 ]; }"
   mkdir -p "$_DI_DIR" || return 0
   # A retry over a reused evidence dir must not see prior-run phase
   # evidence: clear every phase out dir, log and rc file up front, so a
@@ -936,14 +956,14 @@ run_demo_image_phases() {
     _DI_SLOTS=3
   fi
   echo "slots: $_DI_SLOTS in flight (decision: gate-concurrency.log)" >>"$DEMO_LOG"
-  _DI_B="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build"
+  _DI_B="HASKOKI_DEMO_IMAGE=$_DI_TAG HASKOKI_DEMO_TEST_OUT=$_DI_DIR/build HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh build"
   # The recorded test phases read the REBUILT image id back from the
   # replay build's own output: baking this run's id in would test the
   # previous image on replay.
   _DI_FRESH="\$(cat \"$_DI_DIR/build/image.id\")"
-  _DI_C="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts"
-  _DI_F="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full"
-  _DI_K="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare"
+  _DI_C="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/contracts HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh contracts"
+  _DI_F="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/full HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh full"
+  _DI_K="HASKOKI_DEMO_IMAGE=$_DI_FRESH HASKOKI_DEMO_TEST_OUT=$_DI_DIR/compare HASKOKI_DEMO_USE_STAGED=1 timeout -s KILL $DEMO_GUARD_SECS bash scripts/test-demo-image.sh compare"
   _DI_PROP='[ $r1 -eq 0 ] && [ $r2 -eq 0 ] && [ $r3 -eq 0 ]'
   if [ "$_DI_SLOTS" -ge 3 ]; then
     DEMO_CMD="$_DI_B && { $_DI_C & p1=\$!; $_DI_F & p2=\$!; $_DI_K & p3=\$!; wait \$p1; r1=\$?; wait \$p2; r2=\$?; wait \$p3; r3=\$?; $_DI_PROP; }"
@@ -1723,6 +1743,25 @@ run_driver_waves() {
 # BUNDLE-HANDOFF-BEGIN -- the NUL-safe tree digest + handoff writers +
 # validator shared by both phases (single recomputation mechanism: the
 # producer writes, evidence-only recomputes + byte-compares).
+valid_digest() {
+  # $1 = candidate. True iff 64 lowercase hex (a usable sha256: a
+  # failed hash yields EMPTY, which must never validate).
+  case "$1" in
+    ""|*[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#1}" -eq 64 ]
+}
+
+sha_of_file() {
+  # $1 = path. Prints the file's sha256, else nothing (rc nonzero).
+  # No pipeline: the hash operation's own status is the verdict (a
+  # `sha256sum | awk` pipe would report awk's success on failure).
+  _SOF_RAW=$(sha256sum -z "$1" 2>/dev/null) || return 1
+  _SOF_HEX=${_SOF_RAW%% *}
+  [ -n "$_SOF_HEX" ] || return 1
+  printf '%s' "$_SOF_HEX"
+}
+
 write_tree_manifest() {
   # $1 = tree, $2 = manifest out (absolute). Writes EXACTLY the
   # concatenated typed NUL-framed records for every regular file and
@@ -1761,8 +1800,23 @@ with open(out, "wb") as handle:
     for rec in recs:
         handle.write(rec)
 PYEOF
+  # STAGED, never piped: POSIX sh has no pipefail, so a find|sort
+  # pipeline would hide a failed find/sort behind the consumer's
+  # success. Every stage's own status is checked; the stage files are
+  # recreated per walk (never reused).
+  _WTM_LIST="$EVIDENCE_DIR/.tree-manifest.list"
+  _WTM_SORTED="$EVIDENCE_DIR/.tree-manifest.sorted"
+  rm -f "$_WTM_LIST" "$_WTM_SORTED"
   ( cd "$_WTM_TREE" && find . \( -type f -o -type l \) -print0 \
-    | LC_ALL=C sort -z | python3 "$_WTM_PY" "$_WTM_OUT" ) || return 1
+    >"$_WTM_LIST" ) || return 1
+  LC_ALL=C sort -z "$_WTM_LIST" -o "$_WTM_SORTED" || return 1
+  # The consumer runs with cwd INSIDE the tree (entry names are
+  # tree-relative); the helper + outputs are absolute (resolved
+  # against the checkout before the walk), so they stay addressable.
+  ( cd "$_WTM_TREE" && python3 "$_WTM_PY" "$_WTM_OUT" \
+    <"$_WTM_SORTED" ) || return 1
+  rm -f "$_WTM_LIST" "$_WTM_SORTED"
+  return 0
 }
 
 write_handoff_ok() {
@@ -1855,12 +1909,20 @@ validate_handoff() {
     cmp -s "$_VH_TMP" "$VH_MANIFEST" \
       || fail "bundle handoff validation failed: tree digest mismatch"
     rm -f "$_VH_TMP"
-    _VH_MD=$(sha256sum -z "$VH_MANIFEST" | awk '{print $1}')
+    valid_digest "$VH_TREE_DIGEST" \
+      || fail "bundle handoff validation failed: manifest digest malformed"
+    _VH_MD=$(sha_of_file "$VH_MANIFEST") || _VH_MD=""
+    valid_digest "$_VH_MD" \
+      || fail "bundle handoff validation failed: manifest rehash failed"
     [ "$_VH_MD" = "$VH_TREE_DIGEST" ] \
       || fail "bundle handoff validation failed: manifest digest mismatch"
     [ -f "$VH_STAGED" ] \
       || fail "bundle handoff validation failed: staged archive missing: $VH_STAGED"
-    _VH_AD=$(sha256sum -z "$VH_STAGED" | awk '{print $1}')
+    valid_digest "$VH_ARCH_DIGEST" \
+      || fail "bundle handoff validation failed: archive digest malformed"
+    _VH_AD=$(sha_of_file "$VH_STAGED") || _VH_AD=""
+    valid_digest "$_VH_AD" \
+      || fail "bundle handoff validation failed: archive rehash failed"
     [ "$_VH_AD" = "$VH_ARCH_DIGEST" ] \
       || fail "bundle handoff validation failed: archive digest mismatch"
   fi
@@ -1873,7 +1935,9 @@ phase_emit_bundle() {
   # handoff (ok or failed:<stage>) and returns honestly; pre-launch
   # environment failures (fallback files, evidence writes) fail hard.
   rm -f "$EVIDENCE_DIR/bundle-handoff.env" "$EVIDENCE_DIR/make-release.sh.rc" \
-    "$EVIDENCE_DIR/make-release.sh.cmd" "$EVIDENCE_DIR/tree.manifest"
+    "$EVIDENCE_DIR/make-release.sh.cmd" "$EVIDENCE_DIR/tree.manifest" \
+    "$EVIDENCE_DIR/.tree-manifest.list" "$EVIDENCE_DIR/.tree-manifest.sorted" \
+    "$EVIDENCE_DIR/.tree-manifest.check"
   rm -rf "$EVIDENCE_DIR/staged"
   # Fallback two-root layout (active only when HASKOKI_BUNDLE_FALLBACK
   # is 1, i.e. only if the overwrite proof ever fails): a generated
@@ -1935,12 +1999,26 @@ phase_emit_bundle() {
   fi
   TREE="dist-release/haskoki-$VER"
   STAGE_DIR="$EVIDENCE_DIR/staged"
-  mkdir -p "$STAGE_DIR" || fail "cannot create $STAGE_DIR"
+  # Staging failures route through the failed handoff (install BLOCKED,
+  # independent collection continues), never a bare exit.
+  if ! mkdir -p "$STAGE_DIR" 2>>"$STAGE_LOG"; then
+    echo "cannot create staging dir: $STAGE_DIR" >>"$STAGE_LOG"
+    write_handoff_failed stage
+    return 1
+  fi
   STAGED="$STAGE_DIR/haskoki-$VER-linux-x86_64.tar.gz"
   if tar czf "$STAGED" -C dist-release "haskoki-$VER" \
       >"$STAGE_LOG" 2>&1 \
       && tar tzf "$STAGED" >/dev/null 2>&1; then
-    ARCH_SHA=$(sha256sum -z "$STAGED" | awk '{print $1}')
+    ARCH_SHA=$(sha_of_file "$STAGED") || ARCH_SHA=""
+    if ! valid_digest "$ARCH_SHA"; then
+      printf '%s\n' "fresh-archive hash failed: $STAGED" >>"$STAGE_LOG"
+      rm -f "$STAGED"
+      STAGED="none"
+      ARCH_SHA="none"
+      write_handoff_failed stage
+      return 1
+    fi
     printf '%s\n' "staged fresh archive: $STAGED ($ARCH_SHA)" | tee -a "$STAGE_LOG"
   else
     printf '%s\n' "fresh-archive staging failed: $STAGED" >>"$STAGE_LOG"
@@ -1958,9 +2036,9 @@ phase_emit_bundle() {
     write_handoff_failed stage
     return 1
   fi
-  TREE_DIGEST=$(sha256sum -z "$EVIDENCE_DIR/tree.manifest" | awk '{print $1}')
-  if [ -z "$TREE_DIGEST" ]; then
-    echo "tree digest empty: $TREE" >>"$STAGE_LOG"
+  TREE_DIGEST=$(sha_of_file "$EVIDENCE_DIR/tree.manifest") || TREE_DIGEST=""
+  if ! valid_digest "$TREE_DIGEST"; then
+    echo "tree digest invalid: $TREE" >>"$STAGE_LOG"
     rm -f "$STAGED" "$EVIDENCE_DIR/tree.manifest"
     STAGED="none"
     ARCH_SHA="none"

@@ -703,8 +703,11 @@ SYNTH_CHECKER_PIN = "aa" * 20
 # default the exit code), FAKE_LANE_DELETE (rm -f $OUT on failure;
 # default 1 -- 0 models a dishonest lane for the runner belt),
 # FAKE_LANE_PRINT_RAW (emit the raw-status line; default 1),
-# FAKE_LANE_SKIP_WRITE (exit 0 without writing results; default 0 --
-# models a missing-output lane for the runner belt).
+# FAKE_LANE_RAW_STREAM (stdout|stderr|both: which stream carries the
+# raw-status line; default stdout -- stderr/both model a lane whose
+# diagnostics leak the status shape off-stdout), FAKE_LANE_SKIP_WRITE
+# (exit 0 without writing results; default 0 -- models a missing-output
+# lane for the runner belt).
 STUB_FAST_LANE = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: controllable fast-lane stub (stage-1 fixture only).
 echo "lane-argv: $*" >> "$T0_CALL_LOG"
@@ -725,7 +728,12 @@ else
   if [ "${FAKE_LANE_DELETE:-1}" = "1" ]; then rm -f "$_OUT"; fi
 fi
 if [ "${FAKE_LANE_PRINT_RAW:-1}" = "1" ]; then
-  echo "pkcs11-check exit code: ${FAKE_LANE_RAW:-$_RC}"
+  _RAW_LINE="pkcs11-check exit code: ${FAKE_LANE_RAW:-$_RC}"
+  case "${FAKE_LANE_RAW_STREAM:-stdout}" in
+    stderr) echo "$_RAW_LINE" >&2 ;;
+    both) echo "$_RAW_LINE"; echo "$_RAW_LINE" >&2 ;;
+    *) echo "$_RAW_LINE" ;;
+  esac
 fi
 exit "$_RC"
 """
@@ -1338,10 +1346,16 @@ class FixtureMixin:
                         STUB_FAST_LANE)
         self.write_stub(dev / "scripts" / "check-pkcs11-baseline.py",
                         STUB_BASELINE_GATE)
+        # Checker-gate default: a clean lane-ready ambient checkout at
+        # a fixture-minted pin, with the tree's exactly-one baseline
+        # content-pinned to it (planted BEFORE the commit, so the tree
+        # stays clean). Legs proving gate REFUSALS override
+        # PKCS11_CHECK_DIR / repin afterwards.
+        ambient, ambient_head = self.make_ambient_checker()
         self.write_files(dev, {
             "spec/pkcs11-check/baseline-fast-%s-openssl-memory.json"
-            % SYNTH_CHECKER_PIN: json.dumps(
-                {"schema_version": 1, "checker_pin": SYNTH_CHECKER_PIN,
+            % ambient_head: json.dumps(
+                {"schema_version": 1, "checker_pin": ambient_head,
                  "lane": "fast", "backend": "openssl-memory"}),
         })
         self.commit_all(dev, "dev checkout with runner")
@@ -1387,16 +1401,55 @@ class FixtureMixin:
                    T0_CALL_LOG=str(call_log),
                    T0_DOCKER_LOG=str(docker_log),
                    FAKE_LANE_RESULTS_SRC=str(canned),
-                   HASKOKI_MAX_SLOTS="64")
+                   HASKOKI_MAX_SLOTS="64",
+                   PKCS11_CHECK_DIR=str(ambient))
         self.assertNotIn("HASKOKI_REQUIRE_CLEAN_TREE", env)
         return {"dev": dev, "outer": outer, "env": env,
                 "call_log": call_log, "docker_log": docker_log,
-                "region": region, "drivers": drivers}
+                "region": region, "drivers": drivers,
+                "ambient": ambient, "ambient_head": ambient_head}
 
     def run_direct(self, dev, env):
         return subprocess.run(
             ["bash", "scripts/run-gates.sh"],
             cwd=str(dev), env=env, capture_output=True, text=True)
+
+    def make_ambient_checker(self, dirty=False):
+        """Ambient checker checkout at a fixture-minted pin + that pin.
+
+        The clone carries committed pyproject.toml + src/pkcs11_check/
+        (the REAL lane's gated-launch prerequisites), so it proves the
+        run-gates checker gate AND feeds uv-shape replay legs.
+        """
+        remote, _, head = self.make_checker()
+        clone = self.fresh_path("ambient-checker")
+        self.git(self.tmp, "clone", "-q", str(remote), str(clone),
+                 check=True)
+        self.git(clone, "checkout", "-q", head, check=True)
+        (clone / "pyproject.toml").write_text(
+            "[project]\nname = \"pkcs11-check-fixture\"\n"
+            "version = \"0.0.0\"\n")
+        pkg = clone / "src" / "pkcs11_check"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("# fixture checker package\n")
+        head = self.commit_all(clone, "lane-ready layout")
+        if dirty:
+            (clone / "check.py").write_text("# dirty\n")
+        got = self.git(clone, "rev-parse", "HEAD",
+                       check=True).stdout.strip()
+        self.assertEqual(got, head)
+        return clone, head
+
+    def repin_tree_baseline(self, fix, file_pin, content_pin=None):
+        """Exactly-one tree baseline with chosen filename/content pins."""
+        basedir = fix["dev"] / "spec" / "pkcs11-check"
+        for old in basedir.glob("baseline-fast-*-openssl-memory.json"):
+            old.unlink()
+        (basedir
+         / ("baseline-fast-%s-openssl-memory.json" % file_pin)).write_text(
+             json.dumps({"schema_version": 1,
+                         "checker_pin": content_pin or file_pin,
+                         "lane": "fast", "backend": "openssl-memory"}))
 
 
 class TestControllerContract(FixtureMixin, unittest.TestCase):
@@ -44101,14 +44154,13 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
         recorded = sorted(
-            (SCRIPTS / "testdata").glob("lane-results-*-openssl-memory.json"))
+            (SCRIPTS / "testdata").glob("lane-results-*.json"))
         if len(recorded) != 1:
             raise AssertionError(
                 "want exactly one recorded lane-results file, found %d"
                 % len(recorded))
         cls.recorded = recorded[0]
-        pin = recorded[0].name[len("lane-results-"):
-                               -len("-openssl-memory.json")]
+        pin = recorded[0].name[len("lane-results-"):-len(".json")]
         if re.fullmatch(r"[0-9a-f]{40}", pin) is None:
             raise AssertionError("recorded filename carries no pin: %s"
                                  % recorded[0].name)
@@ -44199,11 +44251,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         return [line for line in text.splitlines()
                 if re.fullmatch(r"fast-lane (PASS|FAIL) [a-z-]+", line)]
 
-    def use_real_lane(self, fix, replay_src, replay_rc="1", shape="uv"):
-        """Swap the lane stub for the REAL lane + replay checker binary.
-
-        shape uv: the leg sets PKCS11_CHECK_DIR (gated `uv run` argv);
-        shape ad-hoc: the replay stub poses as bare `pkcs11-check`.
+    def use_real_lane(self, fix, replay_src, replay_rc="1"):
+        """Swap the lane stub for the REAL lane + replay checker binary
+        (gated `uv run` shape: the leg's PKCS11_CHECK_DIR must be a
+        clean lane-ready checkout, which the default provisioning is).
         """
         dev = fix["dev"]
         lane = dev / "scripts" / "ci-pkcs11-lane.sh"
@@ -44216,8 +44267,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                          (SCRIPTS / "ci-backend.toml").read_bytes())
         uvbin = self.fresh_path("uvbin")
         uvbin.mkdir()
-        self.write_stub(uvbin / ("uv" if shape == "uv" else "pkcs11-check"),
-                        STUB_REPLAY_CHECKER)
+        self.write_stub(uvbin / "uv", STUB_REPLAY_CHECKER)
         env = fix["env"]
         env["PATH"] = str(uvbin) + os.pathsep + env["PATH"]
         env["FAKE_REPLAY_SRC"] = str(replay_src)
@@ -44233,31 +44283,276 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(comp.read_bytes(),
                          (SCRIPTS / "check-pkcs11-baseline.py").read_bytes())
 
+    def freeze_clock(self, fix):
+        """Shadow `date` with a frozen clock (fixture only): stamps,
+        run-id epochs and phase durations become deterministic; PIDs
+        still vary, so run-id normalization stays exercised."""
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        self.write_stub(
+            bindir / "date",
+            "#!/bin/sh\n# %s: frozen clock (fixture only).\n"
+            "case \"$*\" in *%%s*) echo 1750000000;; "
+            "*%%Y*) echo 20260601T000000Z;; *) echo 20260601T000000Z;; esac\n"
+            % STUB_SENTINEL)
+
+    def docker_stub_with_build(self):
+        """STUB_DIRECT_DOCKER + `docker build --iidfile` emulation.
+
+        The REAL demo build phase needs its image id from the build's
+        own output; every other launch keeps the stock stub behavior
+        (identity probe, make-release rc knob, argv logging).
+        """
+        hook = (
+            "if [ \"$1\" = \"build\" ]; then\n"
+            "  _prev=\"\"\n"
+            "  for _arg in \"$@\"; do\n"
+            "    if [ \"$_prev\" = \"--iidfile\" ]; then\n"
+            "      printf '%s\\n' \"" + DEMO_FIXED_IMAGE_ID + "\""
+            " >\"$_arg\" || exit 1\n"
+            "    fi\n"
+            "    _prev=\"$_arg\"\n"
+            "  done\n"
+            "fi\n")
+        variant = STUB_DIRECT_DOCKER.replace(
+            "fi\nexit 0\n", "fi\n" + hook + "exit 0\n")
+        self.assertIn(DEMO_FIXED_IMAGE_ID, variant)
+        self.assertIn("@TOOLCHAIN_ID@", variant)
+        return variant.replace("@TOOLCHAIN_ID@",
+                               DIRECT_FIXED_IMAGE_ID)
+
+    _realbuild_ws = None
+
+    @classmethod
+    def realbuild_workspace(cls):
+        """Shared real haskoki checkout + container toolchain state.
+
+        ONE cold build amortized across the real-build legs: a `git
+        clone` of the tree under test @ HEAD (whole workspace mounted
+        at /work; CWD selects src vs linked dirs) plus a mounted
+        container HOME (the cabal store + index persist across docker
+        runs). The sharing is cache-only: every leg runs its OWN
+        build commands and asserts on THEIR outputs. Fails closed on
+        missing docker/image (these legs prove real-build behavior;
+        a yield would pass vacuously).
+        """
+        if cls._realbuild_ws is not None:
+            return cls._realbuild_ws
+        if shutil.which("docker") is None:
+            raise AssertionError(
+                "real-build legs need docker (fail closed)")
+        image = os.environ.get("HASKOKI_IMAGE",
+                               "haskoki-dev:ghc-9.10.3")
+        probe = subprocess.run(
+            ["docker", "inspect", image, "--format", "{{.Id}}"],
+            capture_output=True, text=True)
+        if probe.returncode != 0:
+            raise AssertionError(
+                "real-build legs need the toolchain image %s: %s"
+                % (image, probe.stderr.strip()))
+        for rel in ("haskoki.cabal", "cabal.project",
+                    "cabal.project.freeze",
+                    "scripts/make-release.sh"):
+            if not (REPO / rel).is_file():
+                raise AssertionError(
+                    "real-build input missing: %s" % rel)
+        ws = Path(tempfile.mkdtemp(prefix="t1r1-realbuild-"))
+        cls.addClassCleanup(shutil.rmtree, ws, True)
+        src = ws / "src"
+        proc = subprocess.run(
+            ["git", "clone", "-q", str(REPO), str(src)],
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise AssertionError(
+                "real-build clone failed: %s" % proc.stderr.strip())
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=str(src),
+            capture_output=True, text=True)
+        if head.returncode != 0:
+            raise AssertionError("real-build clone has no HEAD")
+        (ws / "home").mkdir()
+        (ws / "wrap").mkdir()
+        cls._realbuild_ws = {"ws": ws, "src": src, "home": ws / "home",
+                             "image": image,
+                             "head": head.stdout.strip(),
+                             "updated": False}
+        return cls._realbuild_ws
+
+    @classmethod
+    def realbuild_run(cls, subdir, container_cmd, label, timeout=3600):
+        """Run container_cmd in the toolchain image (CWD=/work/<subdir>,
+        shared mounted HOME). Asserts rc 0 (fail closed). The timeout
+        is a hang-guard that only fails on infinite blocking, never a
+        timing assertion. Returns the completed proc (stdout logged by
+        the caller for provenance)."""
+        ws = cls._realbuild_ws
+        try:
+            proc = subprocess.run(
+                ["docker", "run", "--rm", "--network", "host",
+                 "-v", "%s:/work" % ws["ws"], "-w", "/work/%s" % subdir,
+                 "-e", "HOME=/work/home", ws["image"], *container_cmd],
+                capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(
+                "real-build %s hung (hang-guard %ss)" % (label, timeout))
+        if proc.returncode != 0:
+            raise AssertionError(
+                "real-build %s failed (rc=%d): %s"
+                % (label, proc.returncode,
+                   (proc.stdout + proc.stderr)[-3000:]))
+        return proc
+
+    @classmethod
+    def realbuild_update(cls):
+        ws = cls._realbuild_ws
+        if ws["updated"]:
+            return
+        cls.realbuild_run("src", ["cabal", "update"], "cabal-update",
+                          timeout=1800)
+        ws["updated"] = True
+
+    def fallback_translator_stub(self, ws, dev):
+        """Stock docker stub + make-release translation to the shared
+        real-build workspace: the REAL emit fallback code launches the
+        REAL packager in the container (CWD=/work/src) with a
+        PATH-injected cabal argv recorder below it (records, then execs
+        the real cabal); the produced tree is transplanted back to the
+        fixture dev world (byte-verified by the caller). Identity
+        probes go to the REAL docker; every other launch keeps stock
+        stub behavior."""
+        image = ws["image"]
+        proc = subprocess.run(
+            ["docker", "run", "--rm", image, "sh", "-c",
+             "echo $PATH; command -v cabal"],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        img_path, real_cabal = proc.stdout.strip().splitlines()
+        self.assertTrue(real_cabal.startswith("/"), real_cabal)
+        wrap = ws["ws"] / "wrap"
+        (wrap / "cabal.log").unlink(missing_ok=True)
+        (wrap / "cabal").write_text(
+            "#!/bin/sh\n"
+            "# T1R1-FIXTURE-WRAP: cabal argv recorder (fixture only).\n"
+            "printf '%%s\\n' \"cabal-argv: $*\" >> /work/wrap/cabal.log\n"
+            "for _a in \"$@\"; do\n"
+            "  printf 'CABARGV %%s\\n' \"$_a\" >> /work/wrap/cabal.log\n"
+            "done\n"
+            "printf 'CABARGV-END\\n' >> /work/wrap/cabal.log\n"
+            "exec \"%s\" \"$@\"\n" % real_cabal)
+        (wrap / "cabal").chmod(0o755)
+        real_docker = shutil.which("docker")
+        self.assertIsNotNone(real_docker)
+        xlate = (
+            "translate_make_release() {\n"
+            "  _SEEN=0\n"
+            "  _PKG_ARGS=\"\"\n"
+            "  for _a in \"$@\"; do\n"
+            "    if [ \"$_SEEN\" = \"1\" ]; then\n"
+            "      _PKG_ARGS=\"$_PKG_ARGS $_a\"\n"
+            "    elif [ \"$_a\" = \"scripts/make-release.sh\" ]; then\n"
+            "      _SEEN=1\n"
+            "    fi\n"
+            "  done\n"
+            "  [ \"$_SEEN\" = \"1\" ] || return 99\n"
+            "  cp \"@FIXDEV@/cabal.bundle.project\""
+            " \"@WSSRC@/cabal.bundle.project\" || return 1\n"
+            "  cp \"@FIXDEV@/cabal.bundle.project.freeze\""
+            " \"@WSSRC@/cabal.bundle.project.freeze\" || return 1\n"
+            "  \"@REALDOCKER@\" run --rm --network host"
+            " -v \"@WS@:/work\" -w /work/src \\\n"
+            "    -e HOME=/work/home -e \"PATH=/work/wrap:@IMGPATH@\""
+            " \"@IMAGE@\" \\\n"
+            "    scripts/make-release.sh $_PKG_ARGS || return $?\n"
+            "  _VER=$(grep -m1 '^version:' \"@WSSRC@/haskoki.cabal\""
+            " | awk '{print $2}')\n"
+            "  [ -n \"$_VER\" ] || return 1\n"
+            "  rm -rf \"@FIXDEV@/dist-release/haskoki-$_VER\"\n"
+            "  mkdir -p \"@FIXDEV@/dist-release\" || return 1\n"
+            "  cp -a \"@WSSRC@/dist-release/haskoki-$_VER\""
+            " \"@FIXDEV@/dist-release/haskoki-$_VER\" || return 1\n"
+            "  return 0\n"
+            "}\n")
+        variant = STUB_DIRECT_DOCKER.replace(
+            "case \"$*\" in\n"
+            "  *'{{.Id}}'*)\n"
+            "    printf '%s\\n' \"@TOOLCHAIN_ID@\"\n"
+            "    exit 0\n"
+            "    ;;\n"
+            "esac",
+            "case \"$*\" in\n"
+            "  *'{{.Id}}'*) exec \"@REALDOCKER@\" \"$@\" ;;\n"
+            "esac")
+        variant = variant.replace(
+            "*scripts/make-release.sh*)"
+            " exit \"${FAKE_MAKE_RELEASE_RC:-0}\" ;;",
+            "*scripts/make-release.sh*)"
+            " translate_make_release \"$@\"; exit \"$?\" ;;")
+        self.assertNotIn("@TOOLCHAIN_ID@", variant)
+        self.assertNotIn("FAKE_MAKE_RELEASE_RC", variant)
+        variant = variant.replace(
+            "#!/bin/sh\n", "#!/bin/sh\n" + xlate, 1)
+        return (variant.replace("@WS@", str(ws["ws"]))
+                .replace("@WSSRC@", str(ws["src"]))
+                .replace("@FIXDEV@", str(dev))
+                .replace("@REALDOCKER@", real_docker)
+                .replace("@IMGPATH@", img_path)
+                .replace("@IMAGE@", image))
+
+    @staticmethod
+    def cabal_argvs(log_text):
+        vectors, cur = [], None
+        for line in log_text.splitlines():
+            if line.startswith("CABARGV "):
+                if cur is None:
+                    cur = []
+                cur.append(line[len("CABARGV "):])
+            elif line == "CABARGV-END":
+                vectors.append(cur)
+                cur = None
+        if cur is not None:
+            raise AssertionError("unterminated cabal argv vector")
+        return vectors
+
+    @staticmethod
+    def realbuild_exactly_one_so(builddir):
+        found = sorted(builddir.glob("**/libhaskoki*.so"))
+        if len(found) != 1:
+            raise AssertionError(
+                "want exactly one libhaskoki*.so under %s, found %d: %s"
+                % (builddir, len(found),
+                   [str(p) for p in found][:5]))
+        return found[0]
+
+    @staticmethod
+    def assert_trees_same_content(want_root, got_root):
+        """Byte-identity between two trees (relpath + sha256 per file)."""
+        def snap(root):
+            return sorted(
+                (str(p.relative_to(root)),
+                 hashlib.sha256(p.read_bytes()).hexdigest())
+                for p in Path(root).rglob("*") if p.is_file())
+        want, got = snap(want_root), snap(got_root)
+        if want != got:
+            wset, gset = dict(want), dict(got)
+            raise AssertionError(
+                "tree bytes differ: only-want=%s only-got=%s "
+                "changed=%s" % (
+                    sorted(set(wset) - set(gset))[:5],
+                    sorted(set(gset) - set(wset))[:5],
+                    sorted(k for k in set(wset) & set(gset)
+                           if wset[k] != gset[k])[:5]))
+        if not want:
+            raise AssertionError("empty tree snapshot: %s" % want_root)
+
     def plant_real_baseline(self, fix):
-        """Replace the synth tree baseline with the REAL baseline bytes."""
+        """Replace the fixture tree baseline with the REAL baseline bytes."""
         dev = fix["dev"]
-        old = (dev / "spec" / "pkcs11-check"
-               / ("baseline-fast-%s-openssl-memory.json"
-                  % SYNTH_CHECKER_PIN))
-        old.unlink()
+        for old in (dev / "spec" / "pkcs11-check").glob(
+                "baseline-fast-*-openssl-memory.json"):
+            old.unlink()
         dst = (dev / "spec" / "pkcs11-check"
                / ("baseline-fast-%s-openssl-memory.json" % self.pin))
         dst.write_bytes(self.baseline.read_bytes())
         self.assertEqual(dst.read_bytes(), self.baseline.read_bytes())
-
-    def repin_tree_baseline(self, fix, file_pin, content_pin=None):
-        """Exactly-one tree baseline with chosen filename/content pins."""
-        dev = fix["dev"]
-        old = (dev / "spec" / "pkcs11-check"
-               / ("baseline-fast-%s-openssl-memory.json"
-                  % SYNTH_CHECKER_PIN))
-        if old.exists():
-            old.unlink()
-        (dev / "spec" / "pkcs11-check"
-         / ("baseline-fast-%s-openssl-memory.json" % file_pin)).write_text(
-             json.dumps({"schema_version": 1,
-                         "checker_pin": content_pin or file_pin,
-                         "lane": "fast", "backend": "openssl-memory"}))
 
     def write_stub_results(self, pin=SYNTH_CHECKER_PIN,
                            name="stub-results.json"):
@@ -44270,6 +44565,19 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
              "provenance": {"framework": fw},
              "summary": {"total": 1, "passed": 1}}))
         return path
+
+    def restamp_recorded(self, fix, name="restamped-results.json"):
+        """Recorded bytes re-stamped with the leg checker's HEAD.
+
+        The REAL lane refuses bytes stamped with a foreign commit, so
+        legs replaying the recording under a fixture-minted checker
+        re-stamp a COPY (the committed bytes are untouched).
+        """
+        data = json.loads(self.recorded.read_text())
+        data["provenance"]["framework"]["commit"] = fix["ambient_head"]
+        dst = self.fresh_path(name)
+        dst.write_text(json.dumps(data, indent=1))
+        return dst
 
     def mutate_recorded_to_drift(self, dst=None):
         """Recorded bytes with the first xfailed record flipped to failed
@@ -44296,55 +44604,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         dst.write_text(json.dumps(data, indent=1))
         return dst
 
-    def make_ambient_checker(self, dirty=False):
-        """Ambient checker checkout at a fixture-minted pin + that pin."""
-        remote, _, head = self.make_checker()
-        clone = self.fresh_path("ambient-checker")
-        self.git(self.tmp, "clone", "-q", str(remote), str(clone),
-                 check=True)
-        self.git(clone, "checkout", "-q", head, check=True)
-        if dirty:
-            (clone / "check.py").write_text("# dirty\n")
-        got = self.git(clone, "rev-parse", "HEAD",
-                       check=True).stdout.strip()
-        self.assertEqual(got, head)
-        return clone, head
-
-    def build_elf_pair(self, dst):
-        """Real fixture ELFs: plain (no USDT notes) + noted (NT_STAPSDT)."""
-        self.assertIsNotNone(shutil.which("cc"),
-                             "cc required: fixture ELFs")
-        self.assertIsNotNone(shutil.which("readelf"),
-                             "readelf required: fixture ELFs")
-        dst.mkdir(parents=True, exist_ok=True)
-        (dst / "plain.c").write_text("void C_GetFunctionList(void) {}\n")
-        (dst / "noted.c").write_text(
-            "__asm__(\".pushsection .note.stapsdt,\\\"a\\\",@note\\n\"\n"
-            "        \".balign 4\\n\"\n"
-            "        \".long 8, 15, 3\\n\"\n"
-            "        \".asciz \\\"stapsdt\\\"\\n\"\n"
-            "        \".asciz \\\"prov\\\"\\n\"\n"
-            "        \".asciz \\\"probe\\\"\\n\"\n"
-            "        \".asciz \\\"arg\\\"\\n\"\n"
-            "        \".balign 4\\n\"\n"
-            "        \".popsection\\n\");\n"
-            "void C_GetFunctionList(void) {}\n")
-        for name in ("plain", "noted"):
-            proc = subprocess.run(
-                ["cc", "-shared", "-fPIC", "-o", "%s.so" % name,
-                 "%s.c" % name], cwd=str(dst), capture_output=True,
-                text=True)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-        plain, noted = dst / "plain.so", dst / "noted.so"
-        self.assertNotIn("stapsdt", self.readelf_notes(plain))
-        self.assertIn("NT_STAPSDT", self.readelf_notes(noted))
-        return plain, noted
-
     def readelf_notes(self, path):
-        # No rc assertion: readelf's strict stapdt parser exits 1 on
-        # the hand-rolled desc while still printing its presence --
-        # presence (NT_STAPSDT shown or not) is the signal, and an
-        # unreadable file fails the positive assertion loud anyway.
+        # No rc assertion: presence (NT_STAPSDT shown or not) is the
+        # signal, and an unreadable file fails the positive assertion
+        # loud anyway.
         proc = subprocess.run(["readelf", "-n", str(path)],
                               capture_output=True, text=True)
         return proc.stdout
@@ -44441,6 +44704,39 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                          ["fast-lane FAIL lane-error"])
         self.assertEqual(self.verdict_rows(proc.stdout), [])
 
+    def test_fast_lane_stderr_only_status_refused(self):
+        # The raw checker status is a STDOUT line: a lane printing it
+        # to stderr only must NOT satisfy the check (a merged 2>&1
+        # stream would accept it). Stderr stays retained for
+        # diagnostics while stdout carries no status.
+        fix = self.fast_setup(env_extra={"FAKE_LANE_RAW_STREAM": "stderr"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        rows = self.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("FAIL lane-error", rows[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        ev = self.evidence_dir_of(fix)
+        self.assertNotIn("pkcs11-check exit code:",
+                         (ev / "fast-lane.log").read_text())
+        err = (ev / "fast-lane.stderr.log").read_text()
+        self.assertIn("pkcs11-check exit code: 0", err)
+
+    def test_fast_lane_duplicate_stderr_status_accepted_once(self):
+        # The same status line on BOTH streams: stdout parses
+        # separately (counted once), so the run still passes (a merged
+        # stream would see a duplicate and refuse).
+        fix = self.fast_setup(env_extra={"FAKE_LANE_RAW_STREAM": "both"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        ev = self.evidence_dir_of(fix)
+        out = (ev / "fast-lane.log").read_text()
+        self.assertEqual(out.count("pkcs11-check exit code: 0"), 1)
+        self.assertIn("pkcs11-check exit code: 0",
+                      (ev / "fast-lane.stderr.log").read_text())
+
     def planted_stale_results(self, fix):
         out = self.evidence_dir_of(fix) / "pkcs11-fast-results.json"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -44527,17 +44823,23 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
 
     def test_fast_lane_wrong_pin_baseline_drift(self):
         # Results pin X selects the X-named file, but its CONTENT pins
-        # Y: the REAL comparator reports skew (exit 1, drift). Ad-hoc
-        # REAL lane replays the recorded bytes (no gate without a
-        # checker dir); no mirror needed.
-        fix = self.fast_setup()
-        self.use_real_lane(fix, self.recorded, shape="ad-hoc")
+        # Y: the REAL comparator reports skew (exit 1, drift). The
+        # content pin is the ambient checker's HEAD (still != the
+        # filename pin, so the skew stands) so the checker gate passes.
+        # The lane is stubbed: a REAL gated lane refuses bytes whose
+        # stamp differs from the checkout HEAD, so pin-skew is
+        # untestable through it (the verdict legs cover real-lane +
+        # real-comparator agreement instead); no mirror needed.
+        fix = self.fast_setup(env_extra={
+            "FAKE_LANE_RESULTS_SRC": str(self.recorded),
+            "FAKE_LANE_RAW": "1"})
         self.use_real_baseline(fix)
         self.plant_real_baseline(fix)
         tampered = (fix["dev"] / "spec" / "pkcs11-check"
                     / ("baseline-fast-%s-openssl-memory.json" % self.pin))
         content = json.loads(self.baseline.read_text())
-        content["checker_pin"] = SYNTH_CHECKER_PIN
+        content["checker_pin"] = fix["ambient_head"]
+        self.assertNotEqual(fix["ambient_head"], self.pin)
         tampered.write_text(json.dumps(content))
         proc = self.run_fast(fix)
         self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -44595,10 +44897,9 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         clone, head = self.make_ambient_checker()
         # Zero baselines: no pin to match against.
         fix = self.fast_setup(env_extra={"PKCS11_CHECK_DIR": str(clone)})
-        synth = (fix["dev"] / "spec" / "pkcs11-check"
-                 / ("baseline-fast-%s-openssl-memory.json"
-                    % SYNTH_CHECKER_PIN))
-        synth.unlink()
+        for old in (fix["dev"] / "spec" / "pkcs11-check").glob(
+                "baseline-fast-*-openssl-memory.json"):
+            old.unlink()
         proc = self.run_fast(fix)
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(self.step_lines(proc.stdout),
@@ -44616,18 +44917,60 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(self.step_lines(proc.stdout),
                          ["fast-lane FAIL checker-unverifiable"])
 
+    def assert_gate_refusal(self, fix, proc):
+        self.assertNotEqual(proc.returncode, 0)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=checker-unverifiable", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL checker-unverifiable"])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("baseline-argv:", calls)
+
+    def test_fast_lane_gate_requires_checker_dir_unset(self):
+        # Unset PKCS11_CHECK_DIR: the lane never starts unproven (the
+        # old code launched it without any checkout or pin proof).
+        fix = self.fast_setup()
+        del fix["env"]["PKCS11_CHECK_DIR"]
+        proc = self.run_fast(fix)
+        self.assert_gate_refusal(fix, proc)
+
+    def test_fast_lane_gate_requires_checker_dir_empty(self):
+        # Empty PKCS11_CHECK_DIR refuses exactly like unset.
+        fix = self.fast_setup(
+            env_extra={"PKCS11_CHECK_DIR": ""})
+        proc = self.run_fast(fix)
+        self.assert_gate_refusal(fix, proc)
+
+    def test_fast_lane_gate_refuses_hidden_untracked(self):
+        # A checkout hiding untracked files (showUntrackedFiles=no)
+        # with a concealed extra file: forced untracked enumeration
+        # still sees the dirt and the lane never starts.
+        clone, head = self.make_ambient_checker()
+        self.git(clone, "config", "status.showUntrackedFiles", "no",
+                 check=True)
+        (clone / "concealed.bin").write_bytes(b"hidden input")
+        bare = self.git(clone, "status", "--porcelain",
+                        check=True).stdout
+        self.assertNotIn("concealed.bin", bare)
+        forced = self.git(clone, "status", "--porcelain",
+                          "--untracked-files=normal",
+                          check=True).stdout
+        self.assertIn("concealed.bin", forced)
+        fix = self.fast_setup(env_extra={"PKCS11_CHECK_DIR": str(clone)})
+        self.repin_tree_baseline(fix, head)
+        proc = self.run_fast(fix)
+        self.assert_gate_refusal(fix, proc)
+
     # -- bundle plumbing (REAL entry / REAL phases) ----------------------
 
     def test_bundle_build_on_worktree_checkout(self):
         # Bank-run checks out into a WORKTREE (.git is a FILE, whose
-        # gitdir pointer does not resolve in-container): the toolchain
-        # record + manifest rev use the PASSED --source-rev. The real
-        # packager cannot run build-free, so its record logic is pinned
-        # STATICALLY (exact construct) while the plumbing is behavioral.
-        text = (SCRIPTS / "make-release.sh").read_text()
-        self.assertIn(
-            "echo \"git SHA: ${SOURCE_REV:-$(git rev-parse HEAD "
-            "2>/dev/null || echo unknown)}\"", text)
+        # gitdir pointer does not resolve in-container): the run
+        # threads the PASSED --source-rev (behavioral half) and the
+        # REAL packager stamps it into the produced record (record
+        # half: the toolchain SHA equals the passed rev).
         fix = self.fast_setup()
         dev = fix["dev"]
         self.commit_all(dev, "fast overlays")
@@ -44642,11 +44985,6 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         rev = self.git(linked, "rev-parse", "HEAD~1",
                        check=True).stdout.strip()
         self.assertNotEqual(rev, head)
-        (linked / "dist-release" / "haskoki-0.0.0"
-         / "toolchain-record.txt").write_text(
-             "toolchain record -- haskoki 0.0.0\n"
-             "built: 2026-06-01T00:00:00Z\n"
-             "git SHA: %s\ngit branch: detached\n" % rev)
         ev = self.fresh_path("bank-ev")
         ev.mkdir()
         (ev / "run-request.json").write_text(json.dumps(
@@ -44656,25 +44994,68 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             ["bash", "scripts/run-gates.sh"], cwd=str(linked), env=env,
             capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        record = (linked / "dist-release" / "haskoki-0.0.0"
-                  / "toolchain-record.txt").read_text()
-        self.assertIn("git SHA: %s\n" % rev, record)
-        self.assertIn("git branch: ", record)
         docker_calls = fix["docker_log"].read_text()
         self.assertIn("--source-rev %s" % rev, docker_calls)
         manifest = (ev / "MANIFEST.txt").read_text()
         self.assertIn("rev: %s\n" % rev, manifest)
+        # Record half: the REAL packager in a linked worktree stamps
+        # the passed rev (in-container rev-parse cannot: the gitdir
+        # pointer does not resolve there -- the worktree premise,
+        # proven first).
+        ws = self.realbuild_workspace()
+        src = ws["src"]
+        self.realbuild_update()
+        rb_linked = ws["ws"] / "linked"
+        if rb_linked.exists() or rb_linked.is_symlink():
+            self.git(src, "worktree", "remove", "--force",
+                     str(rb_linked), check=True)
+        self.git(src, "worktree", "add", "--detach", str(rb_linked),
+                 "HEAD", check=True)
+        self.assertTrue((rb_linked / ".git").is_file())
+        premise = subprocess.run(
+            ["docker", "run", "--rm", "-v", "%s:/work" % ws["ws"],
+             "-w", "/work/linked", ws["image"],
+             "git", "rev-parse", "HEAD"],
+            capture_output=True, text=True)
+        self.assertNotEqual(premise.returncode, 0)
+        passed = "bb" * 20
+        self.assertNotEqual(passed, ws["head"])
+        self.realbuild_run("linked",
+                           ["scripts/make-release.sh",
+                            "--source-rev", passed],
+                           "worktree-packager")
+        ver = next(
+            line.split()[1]
+            for line in (rb_linked / "haskoki.cabal").read_text()
+            .splitlines() if line.startswith("version:"))
+        record = (rb_linked / "dist-release" / ("haskoki-%s" % ver)
+                  / "toolchain-record.txt").read_text()
+        self.assertIn("git SHA: %s\n" % passed, record)
+        self.assertIn("git branch: ", record)
+
+    def test_banked_rev_overrides_inherited_export(self):
+        # A conflicting inherited HASKOKI_SOURCE_REV never overrides
+        # the checkout-bound run-request PRE rev: the request is
+        # authoritative when present.
+        ambient_rev = "cc" * 20
+        banked_rev = "bb" * 20
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_SOURCE_REV": ambient_rev})
+        ev = self.fresh_path("rev-ev")
+        ev.mkdir()
+        (ev / "run-request.json").write_text(json.dumps(
+            {"rev": banked_rev, "checkout_dir": str(fix["dev"])}))
+        fix["env"]["HASKOKI_EVIDENCE_DIR"] = str(ev)
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        self.assertIn("rev: %s\n" % banked_rev, manifest)
+        self.assertNotIn(ambient_rev, manifest)
+        docker_calls = fix["docker_log"].read_text()
+        self.assertIn("--source-rev %s" % banked_rev, docker_calls)
+        self.assertNotIn("--source-rev %s" % ambient_rev, docker_calls)
 
     def test_ci_noarg_packager_unchanged(self):
-        # Static: the no-arg record lines are byte-identical to the
-        # frozen rev-parse commands (grounded make-release.sh:437-438).
-        text = (SCRIPTS / "make-release.sh").read_text()
-        self.assertIn(
-            "echo \"git SHA: ${SOURCE_REV:-$(git rev-parse HEAD "
-            "2>/dev/null || echo unknown)}\"", text)
-        self.assertIn(
-            "echo \"git branch: $(git rev-parse --abbrev-ref HEAD "
-            "2>/dev/null || echo unknown)\"", text)
         # Behavioral: the no-arg path passes no --source-rev and the
         # manifest records rev-parse output byte-identically.
         fix = self.fast_setup()
@@ -44686,6 +45067,31 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                        check=True).stdout.strip()
         manifest = self.manifest_of(fix)
         self.assertIn("rev: %s\n" % sha, manifest)
+        # Record half: the REAL no-arg packager records BOTH rev-parse
+        # command outputs byte-identically in the produced record.
+        ws = self.realbuild_workspace()
+        src = ws["src"]
+        self.realbuild_update()
+        self.realbuild_run("src", ["scripts/make-release.sh"],
+                           "noarg-packager")
+        sha_proc = self.realbuild_run(
+            "src", ["git", "rev-parse", "HEAD"], "noarg-expected-sha",
+            timeout=120)
+        branch_proc = self.realbuild_run(
+            "src", ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            "noarg-expected-branch", timeout=120)
+        sha, branch = (sha_proc.stdout.strip(),
+                       branch_proc.stdout.strip())
+        self.assertRegex(sha, r"^[0-9a-f]{40}$")
+        self.assertTrue(branch)
+        ver = next(
+            line.split()[1]
+            for line in (src / "haskoki.cabal").read_text().splitlines()
+            if line.startswith("version:"))
+        record = (src / "dist-release" / ("haskoki-%s" % ver)
+                  / "toolchain-record.txt").read_text()
+        self.assertIn("git SHA: %s\n" % sha, record)
+        self.assertIn("git branch: %s\n" % branch, record)
 
     def test_no_show_toplevel_in_container_scripts(self):
         # In-container rev-parse --show-toplevel is never relied upon:
@@ -44727,7 +45133,8 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(argv[0], "phase-argv:")
         self.assertEqual(argv[1], "--emit-bundle")
         self.assertRegex(
-            argv[2], r"dist-release-evidence/[0-9]{8}T[0-9]{6}Z$")
+            argv[2],
+            r"dist-release-evidence/[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]+$")
         self.assertEqual(argv[3:], ["--scope", "full"])
         self.assertIn(argv[2], onlys[0])
         self.assertTrue((Path(argv[2]) / "bundle-handoff.env").is_file())
@@ -44758,6 +45165,98 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(hand["BUILD_STATUS"], "failed:build")
         self.assertFalse((evar / "staged").exists(),
                          "stale staged bytes must be cleaned")
+
+    def test_failed_emit_cannot_resume_old_evidence(self):
+        # A prior run's ok handoff sits in the dir, then the CURRENT
+        # emit hard-fails before writing anything (toolchain-identity
+        # probe down): the lane must NOT run on the stale bytes (the
+        # old code discarded the emit status and resumed them).
+        evar = self.fresh_path("ev")
+        evar.mkdir()
+        (evar / "bundle-handoff.env").write_text(
+            "BUNDLE_TREE=dist-release/haskoki-0.0.0\n"
+            "STAGED_ARCHIVE=%s\nTREE_DIGEST=%s\nTREE_MANIFEST=%s\n"
+            "ARCHIVE_DIGEST=%s\nBUILD_STATUS=ok\nBUILD_LOG=%s\n"
+            % (evar / "staged" / "old.tar.gz", "0" * 64,
+               evar / "tree.manifest", "1" * 64,
+               evar / "make-release.sh.log"))
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar)})
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        variant = STUB_DIRECT_DOCKER.replace(
+            "    printf '%s\\n' \"@TOOLCHAIN_ID@\"\n    exit 0",
+            "    exit 1")
+        self.assertIn("    exit 1", variant)
+        self.assertNotIn("@TOOLCHAIN_ID@", variant)
+        (bindir / "docker").write_text(variant)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("baseline-argv:", calls)
+        handoff = evar / "bundle-handoff.env"
+        if handoff.is_file():
+            self.assertNotEqual(
+                self.read_handoff(handoff)["BUILD_STATUS"], "ok")
+
+    def test_evidence_dir_allocated_exclusively(self):
+        # With the clock frozen, a pre-existing timestamp dir must NOT
+        # be reused: the default dir is allocated exclusively (the old
+        # timestamp-only name collided same-second runs).
+        fix = self.fast_setup()
+        self.freeze_clock(fix)
+        dev = fix["dev"]
+        taken = dev / "dist-release-evidence" / "20260601T000000Z"
+        taken.mkdir(parents=True)
+        (taken / "sentinel.txt").write_text("prior run\n")
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane PASS baseline-match"])
+        self.assertFalse((taken / "MANIFEST.txt").exists(),
+                         "the taken dir must not be reused")
+        self.assertFalse((taken / "bundle-handoff.env").exists())
+        cands = sorted(p for p in (dev / "dist-release-evidence").iterdir()
+                       if p.is_dir() and (p / "MANIFEST.txt").is_file())
+        self.assertEqual(len(cands), 1)
+        ev = cands[0]
+        self.assertNotEqual(ev, taken)
+        self.assertTrue((ev / "MANIFEST.txt").is_file())
+        self.assertTrue(
+            ev.name.startswith("20260601T000000Z."),
+            ev.name)
+
+    def test_relative_evidence_dir_run_gates(self):
+        # A relative HASKOKI_EVIDENCE_DIR through the REAL run-gates
+        # entry: the digest helper + outputs resolve against the
+        # checkout (the old code resolved them against the bundle tree
+        # after cd, failing the stage).
+        rel = "dist-release-evidence/rel-gates"
+        fix = self.fast_setup(env_extra={"HASKOKI_EVIDENCE_DIR": rel})
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane PASS baseline-match"])
+        manifest = (fix["dev"] / rel / "MANIFEST.txt").read_text()
+        self.assertIn("miss: 0", manifest)
+        hand = self.read_handoff(fix["dev"] / rel / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        self.assertRegex(hand["TREE_DIGEST"], r"^[0-9a-f]{64}$")
+        self.assertRegex(hand["ARCHIVE_DIGEST"], r"^[0-9a-f]{64}$")
+
+    def test_relative_evidence_dir_noarg(self):
+        # A relative HASKOKI_EVIDENCE_DIR through no-arg
+        # release-evidence (the qualification fallback call shape):
+        # same checkout-relative resolution, manifest passing.
+        rel = "dist-release-evidence/rel-noarg"
+        fix = self.fast_setup(env_extra={"HASKOKI_EVIDENCE_DIR": rel})
+        proc = self.run_phase(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (fix["dev"] / rel / "MANIFEST.txt").read_text()
+        self.assertIn("release evidence manifest", manifest)
+        self.assertIn("miss: 0", manifest)
 
     def test_install_argv_pinned_to_handoff(self):
         fix = self.fast_setup()
@@ -44815,6 +45314,59 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("test-demo-image.sh PASS", manifest)
         self.assertIn("blocked: 1", manifest)
 
+    def test_demo_build_consumes_validated_tree_without_rebuild(self):
+        # REAL entry + REAL demo dispatch + the REAL
+        # test-demo-image.sh driver: with the validated tree present,
+        # the demo build consumes it through the staged-bundle path
+        # (HASKOKI_DEMO_USE_STAGED from the dispatcher) instead of
+        # invoking make-release.sh a second time over the live handoff
+        # tree. The packager runs exactly ONCE (the emit build); the
+        # tree bytes are unchanged afterwards; independent collection
+        # continues (the emulated test phases MISS, the rest passes).
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        tree = self.bundle_tree_of(fix)
+        ctl = tree / "bin" / "haskoki-ctl"
+        ctl.parent.mkdir(parents=True, exist_ok=True)
+        ctl.write_text("#!/bin/sh\nexit 0\n")
+        ctl.chmod(0o755)
+        before = sorted(
+            (str(path.relative_to(tree)),
+             hashlib.sha256(path.read_bytes()).hexdigest())
+            for path in tree.rglob("*") if path.is_file())
+        self.assertTrue(before)
+        driver = dev / "scripts" / "test-demo-image.sh"
+        driver.write_bytes((SCRIPTS / "test-demo-image.sh").read_bytes())
+        self.assertEqual(driver.read_bytes(),
+                         (SCRIPTS / "test-demo-image.sh").read_bytes())
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        (bindir / "docker").write_text(self.docker_stub_with_build())
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane PASS baseline-match"])
+        vectors = TestMatrixRow0.docker_argvs(
+            fix["docker_log"].read_text())
+        builds = [argv for argv in vectors
+                  if "scripts/make-release.sh" in argv]
+        self.assertEqual(len(builds), 1)
+        ev = self.evidence_dir_of(fix)
+        build_log = (ev / "demo-image" / "build.log").read_text()
+        self.assertIn("using staged bundle", build_log)
+        after = sorted(
+            (str(path.relative_to(tree)),
+             hashlib.sha256(path.read_bytes()).hexdigest())
+            for path in tree.rglob("*") if path.is_file())
+        self.assertEqual(before, after)
+        self.assertEqual(self.handoff_of(fix)["BUILD_STATUS"], "ok")
+        manifest = self.manifest_of(fix)
+        self.assertIn("test-demo-image.sh MISS", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertIn("test-release-install.sh PASS", manifest)
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-demo-image.sh "))
+        self.assertIn("HASKOKI_DEMO_USE_STAGED=1", line)
+
     def test_build_vs_staging_failures_separate(self):
         fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
         proc = self.run_fast(fix)
@@ -44866,20 +45418,47 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertFalse((ev / "MANIFEST.txt").exists())
         self.assertFalse((ev / "driver-wave.log").exists())
 
+    def normalized_manifest(self, evdir):
+        """Manifest bytes with ONLY stamp/run-id normalized.
+
+        Volatile fixture inputs are frozen by the caller (clock, gzip
+        header); run-id values are normalized in BOTH the manifest
+        text and the underlying log bytes (with the affected log
+        digests rehashed back into the text). EVERY remaining byte --
+        the archive sha, every log digest -- must compare exactly.
+        """
+        evdir = Path(evdir)
+        text = (evdir / "MANIFEST.txt").read_text()
+        text = re.sub(r"(?m)^stamp: .*$", "stamp: NORM", text)
+        for log in sorted(evdir.rglob("*.log")):
+            raw = log.read_bytes()
+            norm = re.sub(rb"haskoki-wave-[0-9]+-[0-9]+",
+                          b"haskoki-wave-NORM", raw)
+            old = hashlib.sha256(raw).hexdigest()
+            new = hashlib.sha256(norm).hexdigest()
+            if old != new and old in text:
+                text = text.replace(old, new)
+        text = re.sub(r"haskoki-wave-[0-9]+-[0-9]+",
+                      "haskoki-wave-NORM", text)
+        return text
+
     def test_noarg_dispatch_equivalence(self):
-        # release-evidence no-arg == emit + evidence-only: same
-        # manifest bytes modulo stamp/run-id (+ the archive sha, whose
-        # gzip header mtime is a per-run timestamp of the same class,
-        # + the log digests of run-id/duration-bearing lines: wave
-        # units embed the run container name and the demo combined log
-        # embeds phase durations, so their rehashed digests cannot
-        # match across runs; verdict/rc/cmd/shape still compare
-        # exactly, and every other digest compares byte-exact).
+        # release-evidence no-arg == emit + evidence-only: the SAME
+        # manifest bytes modulo stamp/run-id ONLY (no archive-sha or
+        # log-digest masking: those compare byte-exact).
         evar = self.fresh_path("ev")
-        fix = self.fast_setup(env_extra={"HASKOKI_EVIDENCE_DIR": str(evar)})
+        # Frozen volatile inputs: clock (stamps/epochs/durations),
+        # gzip header (archive bytes), slot width 1 (the concurrent
+        # demo phases append receipt lines in completion order, so a
+        # wide fan-out is order-nondeterministic; serial is exact).
+        fix = self.fast_setup(env_extra={"HASKOKI_EVIDENCE_DIR": str(evar),
+                                         "GZIP": "-n",
+                                         "HASKOKI_MAX_SLOTS": "1"})
+        self.freeze_clock(fix)
         proc = self.run_phase(fix)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        first = (evar / "MANIFEST.txt").read_text()
+        snap = self.fresh_path("ev-snap")
+        shutil.copytree(evar, snap)
         proc = self.run_phase(fix, "--emit-bundle", str(evar),
                               "--scope", "full")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -44888,26 +45467,38 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         second = (evar / "MANIFEST.txt").read_text()
 
-        def norm(text):
-            text = re.sub(r"(?m)^stamp: .*$", "stamp: NORM", text)
-            text = re.sub(r"haskoki-wave-[0-9]+-[0-9]+",
-                           "haskoki-wave-NORM", text)
-            text = re.sub(r"archive sha256: [0-9a-f]{64}",
-                           "archive sha256: NORM", text)
-            out = []
-            for line in text.splitlines():
-                if re.match(r"^(test-\S+\.sh( --negative)?|"
-                             r"test-demo-image\.sh) (PASS|MISS|BLOCKED)",
-                             line) \
-                        and not line.startswith(
-                            "test-release-install.sh ") \
-                        and " SUBRUN " not in line:
-                    line = re.sub(r" log=[0-9a-f]{64}\b", " log=NORM",
-                                  line)
-                out.append(line)
-            return "\n".join(out)
+        def arch(text):
+            return next(line for line in text.splitlines()
+                        if line.startswith("archive sha256: "))
 
-        self.assertEqual(norm(first), norm(second))
+        # The frozen restage is byte-identical (no normalization).
+        self.assertEqual(arch((snap / "MANIFEST.txt").read_text()),
+                         arch(second))
+        first = self.normalized_manifest(snap)
+        normed_second = self.normalized_manifest(evar)
+        self.assertEqual(first, normed_second)
+        # Sensitivity controls: a one-char change to the archive sha
+        # or to any log digest breaks the equality (the old
+        # normalizer masked both).
+        tampered = self.fresh_path("ev-tamper")
+        shutil.copytree(snap, tampered)
+        manifest = tampered / "MANIFEST.txt"
+        text = manifest.read_text()
+        old_arch = arch(text)
+        flip = "0" if old_arch[-1] != "0" else "1"
+        manifest.write_text(text.replace(old_arch, old_arch[:-1] + flip))
+        self.assertNotEqual(self.normalized_manifest(tampered),
+                            normed_second)
+        manifest.write_text(text)
+        logged = next(line for line in text.splitlines()
+                      if " log=" in line and "test-loader.sh PASS" in line)
+        old_log = re.search(r" log=([0-9a-f]{64})\b", logged).group(1)
+        flip = "0" if old_log[-1] != "0" else "1"
+        manifest.write_text(
+            text.replace(" log=%s" % old_log,
+                         " log=%s" % (old_log[:-1] + flip)))
+        self.assertNotEqual(self.normalized_manifest(tampered),
+                            normed_second)
 
     def test_handoff_scope_mismatch_fails_closed(self):
         evar = self.fresh_path("ev")
@@ -45056,6 +45647,87 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assert_evidence_refuses(fix, evar)
 
+    def test_emit_find_failure_routes_failed_stage(self):
+        # The manifest walk's find fails (the tree itself tars fine,
+        # so only the walk faults): the emit routes failed:stage -- no
+        # silent partial manifest (the old find|sort pipe hid the
+        # failure behind the consumer's success). The fast step fails
+        # bundle-error and independent collection continues with the
+        # install BLOCKED. (-print0 is the walk's alone: no other
+        # find in the run carries it.)
+        fix = self.fast_setup()
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_find = shutil.which("find")
+        self.assertIsNotNone(real_find)
+        self.write_stub(
+            bindir / "find",
+            "#!/bin/sh\n# %s: manifest-walk find fault (fixture only).\n"
+            "case \"$*\" in *-print0*) exit 1;; esac\n"
+            "exec \"%s\" \"$@\"\n" % (STUB_SENTINEL, real_find))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        self.assertEqual(self.lane_rows(proc.stdout), [])
+        self.assertEqual(self.handoff_of(fix)["BUILD_STATUS"],
+                         "failed:stage")
+        manifest = self.manifest_of(fix)
+        self.assertIn("reason='bundle staging failed'", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_evidence_refuses_empty_archive_digest(self):
+        # An ok handoff with an EMPTY archive digest plus an unreadable
+        # staged archive: the validator requires a well-formed digest
+        # (the old code hashed to empty on both sides and accepted
+        # empty == empty).
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        lines = (evar / "bundle-handoff.env").read_text().splitlines()
+        (evar / "bundle-handoff.env").write_text(
+            "\n".join("ARCHIVE_DIGEST=" if line.startswith(
+                "ARCHIVE_DIGEST=") else line for line in lines) + "\n")
+        staged = Path(hand["STAGED_ARCHIVE"])
+        os.chmod(staged, 0)
+        self.addCleanup(os.chmod, staged, 0o644)
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("archive digest malformed",
+                      proc.stdout + proc.stderr)
+        # Control: a well-formed handoff digest with an unreadable
+        # archive refuses at the rehash (never mismatch-accepted).
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        staged = Path(hand["STAGED_ARCHIVE"])
+        os.chmod(staged, 0)
+        self.addCleanup(os.chmod, staged, 0o644)
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("archive rehash failed", proc.stdout + proc.stderr)
+
+    def test_staging_mkdir_failure_routes_failed_stage(self):
+        # The staging dir cannot be created: the emit routes
+        # failed:stage with the install BLOCKED and collection
+        # continuing (the old code exited with no handoff at all).
+        fix = self.fast_setup()
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_mkdir = shutil.which("mkdir")
+        self.assertIsNotNone(real_mkdir)
+        self.write_stub(
+            bindir / "mkdir",
+            "#!/bin/sh\n# %s: staging-mkdir fault (fixture only).\n"
+            "case \"$*\" in */staged) exit 1;; esac\n"
+            "exec \"%s\" \"$@\"\n" % (STUB_SENTINEL, real_mkdir))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        self.assertEqual(self.handoff_of(fix)["BUILD_STATUS"],
+                         "failed:stage")
+        manifest = self.manifest_of(fix)
+        self.assertIn("reason='bundle staging failed'", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertIn("test-release-install.sh BLOCKED", manifest)
+
     # -- artifact identity + fallback + overwrite -----------------------
 
     def wave_module_receipt(self, fix):
@@ -45067,27 +45739,63 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         return match.group(1), match.group(2)
 
     def test_artifact_identity_wave_and_bundle(self):
-        # REAL emit -> wave -> lane/install through the REAL entry:
-        # the wave opens the default root's .so (no USDT notes) while
-        # lane/install open the bundle tree's .so (notes present) --
-        # readelf -n on the RECORDED opened paths.
+        # REAL builds + REAL entry: the ACTUAL default wave build
+        # produces the wave-consumed .so (NO USDT notes) while the
+        # ACTUAL bundle (+usdt) build produces the lane/install-
+        # consumed .so (notes present) -- readelf -n on the RECORDED
+        # opened paths of THOSE outputs (byte-identity between built
+        # and consumed is asserted at every handoff).
+        ws = self.realbuild_workspace()
+        src = ws["src"]
+        self.realbuild_update()
+        self.realbuild_run(
+            "src",
+            ["cabal", "build", "all", "--enable-tests",
+             "--enable-benchmarks"],
+            "wave-default-build")
+        default_so = self.realbuild_exactly_one_so(
+            src / "dist-newstyle")
+        self.assertNotIn("stapsdt", self.readelf_notes(default_so))
+        # Snapshot the BYTES now: the +usdt build below overwrites this
+        # same path (overwrite semantics), so the path cannot be
+        # re-read afterwards.
+        default_snap = self.fresh_path("default-libhaskoki.so")
+        shutil.copy(default_so, default_snap)
+        self.realbuild_run("src", ["scripts/make-release.sh"],
+                           "bundle-usdt-build")
+        ver = next(
+            line.split()[1]
+            for line in (src / "haskoki.cabal").read_text().splitlines()
+            if line.startswith("version:"))
+        bundle_so = (src / "dist-release" / ("haskoki-%s" % ver)
+                     / "lib" / "libhaskoki.so")
+        self.assertTrue(bundle_so.is_file())
+        self.assertIn("NT_STAPSDT", self.readelf_notes(bundle_so))
+        # The entry consumes THOSE bytes (verified identical below).
         fix = self.fast_setup()
         dev = fix["dev"]
-        plain, noted = self.build_elf_pair(self.fresh_path("elfs"))
+        wave_slot = dev / "dist-newstyle" / "build" / "libhaskoki.so"
         for old in (dev / "dist-newstyle").rglob("libhaskoki*.so"):
             old.unlink()
-        shutil.copy(plain, dev / "dist-newstyle" / "build"
-                    / "libhaskoki.so")
-        shutil.copy(noted,
-                    self.bundle_tree_of(fix) / "lib" / "libhaskoki.so")
-        self.use_real_lane(fix, self.recorded, shape="ad-hoc")
+        shutil.copy(default_snap, wave_slot)
+        self.assertEqual(
+            hashlib.sha256(wave_slot.read_bytes()).hexdigest(),
+            hashlib.sha256(default_snap.read_bytes()).hexdigest())
+        tree = self.bundle_tree_of(fix)
+        shutil.rmtree(tree)
+        shutil.copytree(src / "dist-release" / ("haskoki-%s" % ver),
+                        tree)
+        self.assert_trees_same_content(
+            src / "dist-release" / ("haskoki-%s" % ver), tree)
+        self.use_real_lane(fix, self.restamp_recorded(fix))
         proc = self.run_fast(fix)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         hand = self.handoff_of(fix)
         wave_path, wave_digest = self.wave_module_receipt(fix)
         self.assertIn("dist-newstyle", wave_path)
         self.assertEqual(
-            wave_digest, hashlib.sha256(plain.read_bytes()).hexdigest())
+            wave_digest,
+            hashlib.sha256(default_snap.read_bytes()).hexdigest())
         self.assertNotIn("stapsdt",
                          self.readelf_notes(dev / wave_path))
         calls = fix["call_log"].read_text()
@@ -45097,90 +45805,169 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         lane_so = Path(mods[0].split("checker-module: ", 1)[1])
         self.assertEqual(
             lane_so, dev / hand["BUNDLE_TREE"] / "lib" / "libhaskoki.so")
+        self.assertEqual(
+            hashlib.sha256(lane_so.read_bytes()).hexdigest(),
+            hashlib.sha256(bundle_so.read_bytes()).hexdigest())
         self.assertIn("NT_STAPSDT", self.readelf_notes(lane_so))
-        self.assertNotEqual(wave_digest, hand["TREE_DIGEST"])
         line = next(line for line in self.manifest_of(fix).splitlines()
                     if line.startswith("test-release-install.sh "))
         self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
         self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
-        staged = Path(hand["STAGED_ARCHIVE"])
         out = subprocess.run(
-            ["tar", "xzOf", str(staged),
+            ["tar", "xzOf", hand["STAGED_ARCHIVE"],
              "haskoki-0.0.0/lib/libhaskoki.so"],
             capture_output=True)
         self.assertEqual(out.returncode, 0)
-        self.assertEqual(out.stdout, noted.read_bytes())
+        self.assertEqual(out.stdout, bundle_so.read_bytes())
 
     def test_fallback_two_root_bundle_build(self):
-        # Fallback active: ONE bundle build with --project-file +
-        # --builddir, ZERO default-project usdt builds (build-command
-        # recorder); freeze copy byte-equal; wave opens the default
-        # root's .so while lane/install open bundle-root bytes; the
-        # fallback .so opens inside the REAL container via the
-        # checkout-relative path.
+        # Fallback active through the REAL entry + REAL phase code:
+        # the emit generates the bundle project + frozen freeze copy,
+        # then the REAL fallback packager runs in the container with
+        # a Cabal argv recorder below it: exactly ONE fallback Cabal
+        # build carrying BOTH flags, ZERO default-project USDT
+        # builds. Wave opens the default root's real .so (no notes)
+        # while lane/install open the module the fallback phase
+        # selected (read from INSIDE that phase, byte-chained).
+        ws = self.realbuild_workspace()
+        src = ws["src"]
+        self.realbuild_update()
+        self.realbuild_run(
+            "src",
+            ["cabal", "build", "all", "--enable-tests",
+             "--enable-benchmarks"],
+            "fallback-wave-default-build")
+        default_so = self.realbuild_exactly_one_so(
+            src / "dist-newstyle")
+        self.assertNotIn("stapsdt", self.readelf_notes(default_so))
+        # Snapshot the BYTES now: later workspace builds must never
+        # change what the wave-consumption assertions compare.
+        default_snap = self.fresh_path("fallback-default-lib.so")
+        shutil.copy(default_so, default_snap)
+        ver = next(
+            line.split()[1]
+            for line in (src / "haskoki.cabal").read_text().splitlines()
+            if line.startswith("version:"))
         fix = self.fast_setup(env_extra={"HASKOKI_BUNDLE_FALLBACK": "1"})
         dev = fix["dev"]
-        (dev / "cabal.project.freeze").write_text("fixture-freeze-v1\n")
-        plain, noted = self.build_elf_pair(self.fresh_path("elfs"))
+        # Fixture version tracks the real tree (the translated
+        # packager produces the real version).
+        (dev / "haskoki.cabal").write_text(
+            "cabal-version: 2.4\nname: haskoki\nversion: %s\n" % ver)
+        shutil.rmtree(dev / "dist-release")
+        (dev / "cabal.project.freeze").write_bytes(
+            (src / "cabal.project.freeze").read_bytes())
+        wave_slot = dev / "dist-newstyle" / "build" / "libhaskoki.so"
         for old in (dev / "dist-newstyle").rglob("libhaskoki*.so"):
             old.unlink()
-        shutil.copy(plain, dev / "dist-newstyle" / "build"
-                    / "libhaskoki.so")
-        bdir = dev / "dist-bundle" / "build"
-        bdir.mkdir(parents=True)
-        shutil.copy(noted, bdir / "libhaskoki.so")
-        shutil.copy(noted,
-                    self.bundle_tree_of(fix) / "lib" / "libhaskoki.so")
-        self.use_real_lane(fix, self.recorded, shape="ad-hoc")
+        shutil.copy(default_snap, wave_slot)
+        self.assertEqual(
+            hashlib.sha256(wave_slot.read_bytes()).hexdigest(),
+            hashlib.sha256(default_snap.read_bytes()).hexdigest())
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        (bindir / "docker").write_text(
+            self.fallback_translator_stub(ws, dev))
+        self.use_real_lane(fix, self.restamp_recorded(fix))
         proc = self.run_fast(fix)
+        if proc.returncode != 0:
+            # failure diagnostics (silent when passing): the translated
+            # packager output + staging log explain build vs
+            # transplant faults.
+            try:
+                ev = self.evidence_dir_of(fix)
+                for name in ("make-release.sh.log",
+                             "stage-archive.log"):
+                    path = ev / name
+                    if path.is_file():
+                        print("--- %s tail ---\n%s"
+                              % (name, path.read_text()[-2000:]))
+            except Exception as exc:
+                print("diagnostic dump failed: %s" % exc)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # Outer argv: ONE packager launch, BOTH flags.
         vectors = TestMatrixRow0.docker_argvs(
             fix["docker_log"].read_text())
         builds = [argv for argv in vectors
                   if "scripts/make-release.sh" in argv]
         self.assertEqual(len(builds), 1)
         self.assertEqual(
-            builds[0][-4:],
-            ["--project-file", "cabal.bundle.project",
-             "--builddir", "dist-bundle"])
+            builds[0][-5:],
+            ["scripts/make-release.sh", "--project-file",
+             "cabal.bundle.project", "--builddir", "dist-bundle"])
+        # Emit-side artifacts from the REAL phase code.
         self.assertEqual(
             (dev / "cabal.bundle.project").read_bytes(),
             b"import: cabal.project\n")
         self.assertEqual(
             (dev / "cabal.bundle.project.freeze").read_bytes(),
-            (dev / "cabal.project.freeze").read_bytes())
+            (src / "cabal.project.freeze").read_bytes())
+        # Recorder: ONE fallback Cabal build with BOTH flags, ZERO
+        # default-project USDT builds.
+        cabal_log = (ws["ws"] / "wrap" / "cabal.log").read_text()
+        cab_vectors = self.cabal_argvs(cabal_log)
+        self.assertTrue(
+            any(vec == ["--version"] for vec in cab_vectors),
+            cabal_log)
+        cab_builds = [vec for vec in cab_vectors if vec[:1] == ["build"]]
+        self.assertEqual(len(cab_builds), 1)
+        self.assertIn("--flags=+usdt", cab_builds[0])
+        self.assertIn("--project-file=cabal.bundle.project",
+                      cab_builds[0])
+        self.assertIn("--builddir=dist-bundle", cab_builds[0])
+        default_usdt = [
+            vec for vec in cab_builds
+            if "--flags=+usdt" in vec
+            and not any(a.startswith("--project-file=") for a in vec)]
+        self.assertEqual(default_usdt, [])
+        # In-phase visibility: the packager itself opened the
+        # checkout-relative dist-bundle .so (its own log says so).
+        ev = self.evidence_dir_of(fix)
+        packager_log = (ev / "make-release.sh.log").read_text()
+        self.assertIn("module under test: dist-bundle/",
+                      packager_log)
+        bundle_so = (src / "dist-release" / ("haskoki-%s" % ver)
+                     / "lib" / "libhaskoki.so")
+        self.assertIn("NT_STAPSDT", self.readelf_notes(bundle_so))
         hand = self.handoff_of(fix)
+        self.assert_trees_same_content(
+            src / "dist-release" / ("haskoki-%s" % ver),
+            dev / hand["BUNDLE_TREE"])
+        # Consumption: wave <- default bytes; lane/install <-
+        # fallback-selected bytes, both on RECORDED opened paths.
         wave_path, wave_digest = self.wave_module_receipt(fix)
         self.assertIn("dist-newstyle", wave_path)
         self.assertNotIn("dist-bundle", wave_path)
         self.assertEqual(
-            wave_digest, hashlib.sha256(plain.read_bytes()).hexdigest())
-        tree_so = dev / hand["BUNDLE_TREE"] / "lib" / "libhaskoki.so"
-        self.assertEqual(tree_so.read_bytes(), noted.read_bytes())
-        self.assertEqual((bdir / "libhaskoki.so").read_bytes(),
-                         noted.read_bytes())
-        image = fix["env"].get("HASKOKI_IMAGE",
-                               "haskoki-dev:ghc-9.10.3")
-        probe = subprocess.run(
-            ["docker", "inspect", image, "--format", "{{.Id}}"],
-            capture_output=True, text=True)
-        if probe.returncode != 0:
-            self.fail("container-visibility proof needs the toolchain "
-                      "image %s: %s" % (image, probe.stderr.strip()))
-        cproc = subprocess.run(
-            ["docker", "run", "--rm", "-v", "%s:/work" % dev,
-             "-w", "/work", image, "sh", "-c",
-             "readelf -n dist-bundle/build/libhaskoki.so"],
-            capture_output=True, text=True)
-        # No rc assertion (the hand-rolled desc trips readelf's
-        # strict parser); NT_STAPSDT in stdout proves the .so opened
-        # via the checkout-relative path with its notes present.
-        self.assertIn("NT_STAPSDT", cproc.stdout)
+            wave_digest,
+            hashlib.sha256(default_snap.read_bytes()).hexdigest())
+        self.assertNotIn("stapsdt",
+                         self.readelf_notes(dev / wave_path))
+        calls = fix["call_log"].read_text()
+        mods = [line for line in calls.splitlines()
+                if line.startswith("checker-module: ")]
+        self.assertEqual(len(mods), 1)
+        lane_so = Path(mods[0].split("checker-module: ", 1)[1])
+        self.assertEqual(
+            lane_so, dev / hand["BUNDLE_TREE"] / "lib" / "libhaskoki.so")
+        self.assertEqual(
+            hashlib.sha256(lane_so.read_bytes()).hexdigest(),
+            hashlib.sha256(bundle_so.read_bytes()).hexdigest())
+        self.assertIn("NT_STAPSDT", self.readelf_notes(lane_so))
+        line = next(line for line in self.manifest_of(fix).splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
+        out = subprocess.run(
+            ["tar", "xzOf", hand["STAGED_ARCHIVE"],
+             "haskoki-%s/lib/libhaskoki.so" % ver],
+            capture_output=True)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout, bundle_so.read_bytes())
 
     def test_flag_rebuild_keeps_single_so(self):
-        # Side-by-side .so bytes fail the wave pre-verify LOUD through
-        # the REAL phase code (the guard that forces the fallback if
-        # cabal ever stops overwriting in place).
+        # Clean-twin control: side-by-side .so bytes fail the wave
+        # pre-verify LOUD through the REAL phase code (the guard that
+        # forces the fallback if cabal ever stops overwriting).
         fix = self.fast_setup()
         dev = fix["dev"]
         shutil.copy(dev / "dist-newstyle" / "build" / "libhaskoki.so",
@@ -45191,47 +45978,32 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("expected exactly one libhaskoki*.so, found 2",
                       proc.stdout + proc.stderr)
-        # Real-cabal overwrite probe: best-effort where a toolchain
-        # exists, reported-and-yielded otherwise (the guard above is
-        # the load-bearing assertion; a passing CI run proves
-        # overwrite on the real build).
-        if shutil.which("cabal") is None or shutil.which("ghc") is None:
-            print("stage-1 overwrite probe: no cabal/ghc (yielding; "
-                  "guard legs above always run)")
-            return
-        toy = self.fresh_path("toy")
-        (toy / "src").mkdir(parents=True)
-        (toy / "src" / "Toy.hs").write_text("module Toy where\nx = 1\n")
-        (toy / "toy.cabal").write_text(
-            "cabal-version: 2.4\nname: toy\nversion: 0.1.0\n"
-            "flag usdt\n  description: probe flag\n"
-            "  default: False\n  manual: True\nlibrary\n"
-            "  hs-source-dirs: src\n  exposed-modules: Toy\n"
-            "  build-depends: base\n  if flag(usdt)\n    cpp-options: -DUSDT\n")
-        home = self.fresh_path("cabalhome")
-        home.mkdir()
-        env = dict(self.env_base, CABAL_DIR=str(home / "cabal"),
-                   HOME=str(home))
-        for flags in ([], ["--flags=+usdt"], []):
-            try:
-                proc = subprocess.run(
-                    ["cabal", "build", "--enable-shared", "lib:toy",
-                     *flags], cwd=str(toy), env=env, capture_output=True,
-                    text=True, timeout=300)
-            except subprocess.TimeoutExpired:
-                print("stage-1 overwrite probe: cabal timed out "
-                      "(yielding)")
-                return
-            if proc.returncode != 0:
-                print("stage-1 overwrite probe: cabal unusable here "
-                      "(yielding): %s" % proc.stderr.strip()[-200:])
-                return
-            found = sorted(toy.glob("dist-newstyle/**/*.so"))
-            if not found:
-                print("stage-1 overwrite probe: no shared output "
-                      "(yielding)")
-                return
-            self.assertEqual(len(found), 1, [str(p) for p in found])
+        # REAL overwrite proof on the Haskoki shared module with the
+        # PINNED toolchain: default -> exactly-one -> +usdt ->
+        # exactly-one -> default -> exactly-one (the frozen
+        # sequence). EVERY build and EVERY count must succeed (fail
+        # closed on any failure: no yields, no silent returns). The
+        # alternating USDT notes prove each step really rebuilt (a
+        # stale .so would keep the previous step's notes).
+        ws = self.realbuild_workspace()
+        src = ws["src"]
+        self.realbuild_update()
+        for flags, tag, want_notes in (
+                ([], "default", False),
+                (["--flags=+usdt"], "usdt", True),
+                ([], "default-again", False)):
+            self.realbuild_run(
+                "src",
+                ["cabal", "build", "all", "--enable-tests",
+                 "--enable-benchmarks", *flags],
+                "overwrite-%s-build" % tag)
+            found = self.realbuild_exactly_one_so(
+                src / "dist-newstyle")
+            notes = self.readelf_notes(found)
+            if want_notes:
+                self.assertIn("NT_STAPSDT", notes, tag)
+            else:
+                self.assertNotIn("stapsdt", notes, tag)
 
     # -- baseline verdict end to end (REAL everything) -------------------
 
@@ -45266,7 +46038,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                  "baseline-drift")):
             fix = self.fast_setup(
                 env_extra={"PKCS11_CHECK_DIR": str(clone)})
-            self.use_real_lane(fix, replay, shape="uv")
+            self.use_real_lane(fix, replay)
             self.use_real_baseline(fix)
             self.plant_real_baseline(fix)
             self.commit_all(fix["dev"], "noarg verdict overlays")
@@ -45516,6 +46288,19 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             self.assertEqual(cell["owner"], 1, (key, column))
             self.assertEqual(shlex.split(cell["cmd"]), self.SCOPED_ARGV,
                              (key, column))
+        # Exact command + inputs + receipt key per owned row (Step 4):
+        # independent literals, not read back from the file.
+        self.assertEqual(
+            by_key["fast-lane"]["inputs"],
+            ["scripts/ci-pkcs11-lane.sh",
+             "spec/pkcs11-check/baseline-fast-*"])
+        self.assertEqual(by_key["fast-lane"]["receipt_key"], "fast-lane")
+        self.assertEqual(
+            by_key["baseline-verdict"]["inputs"],
+            ["scripts/check-pkcs11-baseline.py",
+             "spec/pkcs11-check/baseline-fast-*"])
+        self.assertEqual(by_key["baseline-verdict"]["receipt_key"],
+                         "baseline-verdict")
         filled1 = [(row["key"], column)
                    for row in matrix["rows"]
                    for column, cell in row["cells"].items()
@@ -45537,6 +46322,44 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             cwd=str(REPO), capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn(self.expected_match_line(), proc.stdout)
+
+    def test_recorded_results_are_real_lane_output(self):
+        # Provenance: the committed bytes are ACTUAL pinned-checker
+        # lane output (real per-test executions with durations,
+        # locations, checker version + data provenance), not
+        # aggregate-derived synthesis (which carries nodeid+outcome
+        # records only). Capture command + provenance are recorded in
+        # the stage-1 fix report.
+        data = json.loads(self.recorded.read_text())
+        self.assertEqual(data["tool"], "pkcs11-check")
+        self.assertEqual(data["kind"], "test-run")
+        self.assertIn("call_counters", data)
+        self.assertIn("coverage", data)
+        fw = data["provenance"]["framework"]
+        self.assertEqual(fw["commit"], self.pin)
+        self.assertEqual(fw["commit_source"],
+                         "ci-pkcs11-lane.sh PKCS11_CHECK_DIR rev-parse")
+        self.assertIn("version", fw)
+        self.assertFalse(fw["dirty"])
+        self.assertIn("source", fw)
+        self.assertTrue(data["provenance"]["test_data"])
+        self.assertTrue(data["units"])
+        seen = 0
+        outcomes = {}
+        for unit in data["units"]:
+            self.assertIn("duration_s", unit, unit.get("target"))
+            self.assertIn("executions", unit, unit.get("target"))
+            for tst in unit.get("tests", []):
+                self.assertIn("duration", tst, tst.get("nodeid"))
+                self.assertIn("location", tst, tst.get("nodeid"))
+                outcomes[tst["outcome"]] = \
+                    outcomes.get(tst["outcome"], 0) + 1
+                seen += 1
+        # The real lane lists exactly the non-passing records, each
+        # with per-execution instrumentation (aggregate-derived
+        # synthesis carries the same ids but nodeid+outcome only).
+        self.assertEqual(outcomes, {"xfailed": 631, "failed": 24})
+        self.assertEqual(seen, 655)
 
     def test_recorded_drift_mutation_exits_one(self):
         drift = self.mutate_recorded_to_drift()
