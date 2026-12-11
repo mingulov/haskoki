@@ -12,13 +12,15 @@
 # mode=full reason=classifier-error; a divergent caller-tree copy can never
 # decide the run), provisions the checker at the PRE pin,
 # THEN re-resolves all three out-of-tree identities pre-launch with a
-# STICKY-FULL latch (sampled BEFORE classification and AGAIN after
-# provisioning; a change or newly-unresolvable value at EITHER point sets
+# STICKY-FULL latch (sampled BEFORE classification, AGAIN after
+# provisioning, and AGAIN after the observability re-classification; a
+# change or newly-unresolvable value at ANY point sets
 # identity_changed=true and a change-back does NOT clear it, so drift
-# during classification or provisioning is still observed), runs the
-# observability re-classification (a SECOND classifier invocation AFTER
-# re-resolution, observing the final pre-launch state -- it CANNOT clear
-# or override the latch, which stays authoritative), validates the
+# during classification, provisioning, or re-classification is still
+# observed), runs the observability re-classification (a SECOND classifier
+# invocation AFTER re-resolution, observing the final pre-launch state --
+# it CANNOT clear or override the latch, which stays authoritative),
+# validates the
 # three banked identity headers from the coherent receipt copy against the
 # current values (a banked-vs-current mismatch latches too, so banked-side
 # forcing never depends on the classifier), decides FINAL
@@ -702,9 +704,9 @@ PYEOF
 # PRE-vs-launch differences through this hook (HASKOKI_TEST_MIDRUN_HOOK, an
 # executable taking the checkout dir as $1) that MUTATES the inputs (fixture
 # baseline bytes, proxy files, docker-shim state) after PRE capture; the
-# two comparisons below (one before classification, one after provisioning)
-# re-resolve the live inputs and detect any drift. Production never sets
-# the hook.
+# three comparisons below (before classification, after provisioning, and
+# after re-classification) re-resolve the live inputs and detect any
+# drift. Production never sets the hook.
 if [ -n "${HASKOKI_TEST_MIDRUN_HOOK:-}" ]; then
   "$HASKOKI_TEST_MIDRUN_HOOK" "$CHECKOUT_DIR" || {
     printf 'bank-run: mid-run hook failed\n' >&2
@@ -715,9 +717,10 @@ fi
 # --- identity sample BEFORE classification (first latch observation) ---
 # Sampled AFTER the mid-run hook and BEFORE the classifier runs: drift
 # introduced before classification is observed here even if the input is
-# restored before dispatch. EITHER this sample or the FINAL post-provision
-# sample disagreeing with PRE sets the sticky latch below (a change-back
-# does NOT clear it); the identity samples exist ONLY to set the latch.
+# restored before dispatch. ANY sample disagreeing with PRE (this one, the
+# post-provision one, or the post-reclassification one) sets the sticky
+# latch (a change-back does NOT clear it); the identity samples exist ONLY
+# to set the latch.
 CHECKER_MID=$(resolve_checker_pin)
 PROXY_MID=$(resolve_proxy_hash)
 TOOLCHAIN_MID=$(resolve_toolchain_id)
@@ -847,19 +850,20 @@ prepare_checker() {
 prepare_checker || exit 1
 
 # --- LAUNCH-TIME RE-RESOLUTION with STICKY FULL ---
-# This FINAL comparison runs AFTER classification and checker provisioning
+# This comparison runs AFTER classification and checker provisioning
 # (still pre-launch): a proxy replacement or builder retag during either
 # operation is detected here, while the pre-classify sample above catches
-# drift the FINAL sample can no longer see (an input changed and changed
-# BACK during classification). Resolution genuinely RE-RUNS against the
-# live inputs -- the checkout baseline re-read, the CURRENT caller pair
-# re-hashed (no second snapshot), the builder tag re-inspected -- and BOTH
-# samples are compared against the PRE values; ANY change or
-# newly-unresolvable value at EITHER point SETS the latch, which never
-# clears (a change-back does NOT reopen task mode). The launch observations
-# exist ONLY to set this latch: the run executes the PRE inputs (PRE
-# snapshot + PRE-resolved .Id), so FINAL still records the run's own
-# identities.
+# drift this sample can no longer see (an input changed and changed BACK
+# during classification); a THIRD sample after the observability
+# re-classification below catches drift during that second classifier
+# call. Resolution genuinely RE-RUNS against the live inputs -- the
+# checkout baseline re-read, the CURRENT caller pair re-hashed (no second
+# snapshot), the builder tag re-inspected -- and EVERY sample is compared
+# against the PRE values; ANY change or newly-unresolvable value at ANY
+# point SETS the latch, which never clears (a change-back does NOT reopen
+# task mode). The launch observations exist ONLY to set this latch: the
+# run executes the PRE inputs (PRE snapshot + PRE-resolved .Id), so FINAL
+# still records the run's own identities.
 CHECKER_LAUNCH=$(resolve_checker_pin)
 PROXY_LAUNCH=$(resolve_proxy_hash)
 TOOLCHAIN_LAUNCH=$(resolve_toolchain_id)
@@ -899,6 +903,22 @@ if [ -x "$CLASSIFIER" ]; then
   RECLASSIFY_OUT=$(cat "$EVIDENCE_DIR/reclassify.stdout")
   printf 'bank-run: reclassify rc=%s out=%s\n' \
     "$RECLASSIFY_RC" "$RECLASSIFY_OUT" >&2
+fi
+
+# --- post-reclassification identity sample (third latch observation) ---
+# Sampled AFTER the observability re-classification above: drift that
+# STARTED during that second classifier call (past the launch-time sample,
+# which precedes it) is observed here. The latch only ever SETS -- a set
+# latch never clears, so drift observed at any sample sticks -- and the
+# run still executes the PRE inputs (the latch carries the skew signal).
+CHECKER_POST=$(resolve_checker_pin)
+PROXY_POST=$(resolve_proxy_hash)
+TOOLCHAIN_POST=$(resolve_toolchain_id)
+if [ "$CHECKER_POST" != "$CHECKER_PRE" ] \
+    || [ "$PROXY_POST" != "$PROXY_PRE" ] \
+    || [ "$TOOLCHAIN_POST" != "$TOOLCHAIN_PRE" ]; then
+  IDENTITY_CHANGED="true"
+  printf 'bank-run: identity changed during reclassification; sticky full latched\n' >&2
 fi
 
 # --- banked-identity validation + comparison (controller-owned forcing) ---

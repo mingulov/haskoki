@@ -796,6 +796,32 @@ class FixtureMixin:
             "printf 'mode=task\\n' | tee -a \"$log\"\n") % (
                 STUB_SENTINEL, restore_body)
 
+    def drifting_classifier(self, drift_body):
+        """Always-task classifier that drifts an input on its SECOND call.
+
+        The body runs before the verdict is printed, but ONLY when the
+        invocation count (kept in the evidence dir, which the PRE path
+        reveals) reaches 2 -- i.e. DURING the observability
+        re-classification (after the launch-time identity sample,
+        before the post-reclassification one). Both calls print
+        `mode=task`. The caller commits the result into the
+        classified rev (the controller resolves decide-mode.sh from
+        the classified checkout).
+        """
+        return (
+            "#!/bin/sh\n# " + STUB_SENTINEL
+            + ": second-call drifting classifier (fixture only).\n"
+            "ev=\"$(dirname \"$1\")\"\n"
+            "count_file=\"$ev/stub-classifier-count\"\n"
+            "count=$(cat \"$count_file\" 2>/dev/null || echo 0)\n"
+            "count=$((count + 1))\n"
+            "printf '%s' \"$count\" > \"$count_file\"\n"
+            "log=\"$ev/stub-classifier-log.txt\"\n"
+            "printf 'saw=%s\\n' \"$1\" >> \"$log\"\n"
+            "if [ \"$count\" -ge 2 ]; then\n" + drift_body
+            + "\nfi\n"
+            "printf 'mode=task\\n' | tee -a \"$log\"\n")
+
     def run_store_read(self, outer, rev, tmpdir):
         """Direct store_read call (sources the shipped reader under flock)."""
         env = dict(self.env_base, HASKOKI_WS_ROOT=str(outer))
@@ -1956,6 +1982,118 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         ev = self.assert_changeback_still_full(fix, hook)
         pre = self.read_json(ev / "pre-request.json")
         self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
+
+    def assert_reclassify_drift_still_full(self, fix):
+        """Drift that STARTS during the observability re-classification
+        (the classifier stub mutates the input on its SECOND call --
+        past the launch-time sample): the post-reclassification sample
+        observes it, the latch sets, and full executes even though both
+        classifier calls said task and the world otherwise stands. The
+        stub ran EXACTLY twice (the count file proves the drift landed
+        between the launch-time and post-reclassification samples --
+        the earlier samples necessarily saw clean inputs). Without the
+        post-reclassification sample this dispatches task (sharp)."""
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        clf_log = (ev / "stub-classifier-log.txt").read_text()
+        self.assertEqual(clf_log.count("mode=task"), 2)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(),
+            "2")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        # The drift path still runs the PRE inputs: handoff == FINAL.
+        self.assert_handoff_matches_final(ev)
+        return ev
+
+    def test_drift_during_reclassify_latches_full(self):
+        # Checker leg: the baseline pin drifts DURING the second
+        # classifier call (c2 at PRE, c1 after) -- the last
+        # pre-reclassification sample precedes that call, so only
+        # the post-reclassification sample observes the drift. The
+        # checker stays provisioned at the PRE pin (c2): execution
+        # runs PRE while the latch carries the skew signal.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'python3 - "$(dirname "$1")/checkout" "%s" "%s"'
+                ' <<\'PYEOF\'\n'
+                'import glob, json, sys\n'
+                'checkout, old, new = sys.argv[1], sys.argv[2], sys.argv[3]\n'
+                'files = glob.glob(checkout + "/spec/pkcs11-check/"\n'
+                '                   "baseline-fast-*-openssl-memory.json")\n'
+                'assert len(files) == 1, files\n'
+                'doc = json.load(open(files[0]))\n'
+                'assert doc["checker_pin"] == old, doc\n'
+                'doc["checker_pin"] = new\n'
+                'json.dump(doc, open(files[0], "w"))\n'
+                'PYEOF\n' % (fix["c2"], fix["c1"])))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev = self.assert_reclassify_drift_still_full(fix)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["checker_pin"], fix["c2"])
+        checkout = Path(pre["checkout_dir"])
+        drifted = json.loads(next(iter(
+            (checkout / "spec" / "pkcs11-check").glob("*.json"))
+        ).read_text())["checker_pin"]
+        self.assertEqual(drifted, fix["c1"])
+        provisioned = checkout / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        # Proxy leg: the shim bytes drift DURING the second call
+        # (v1 at PRE, v2 after) -- same latch, same full.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'test "$(cat "$HASKOKI_PROXY_DIR/'
+                'libpkcs11_proxy_ng_shim.so")" = "shim-v1" && '
+                'printf \'shim-v2\' > "$HASKOKI_PROXY_DIR/'
+                'libpkcs11_proxy_ng_shim.so"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev = self.assert_reclassify_drift_still_full(fix)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["proxy_pair_hash"],
+                         self.pair_hash(b"shim-v1", b"proxy-v1"))
+        self.assertEqual(
+            (fix["pair"] / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+            b"shim-v2")
+        self.assertEqual(
+            (ev / "proxy-pair"
+             / "libpkcs11_proxy_ng_shim.so").read_bytes(), b"shim-v1")
+        # Toolchain leg: the shim state drifts DURING the second
+        # call (env ID at PRE, published ID after).
+        fix = self.task_setup(classifier=None)
+        state = self.fresh_path("docker-state")
+        state.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_TEST_DOCKER_STATE_DIR=str(state))
+        drifted = "sha256:" + "22" * 32
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'test ! -e "$HASKOKI_TEST_DOCKER_STATE_DIR/'
+                'toolchain_id" && printf \'%s\' "' + drifted
+                + '" > "$HASKOKI_TEST_DOCKER_STATE_DIR/'
+                'toolchain_id"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev = self.assert_reclassify_drift_still_full(fix)
+        pre = self.read_json(ev / "pre-request.json")
+        self.assertEqual(pre["toolchain_image_id"], fix["toolchain"])
+        self.assertEqual(
+            (state / "toolchain_id").read_text(), drifted)
 
     def test_fifo_proxy_member_never_hangs_controller(self):
         # A valid proxy member replaced by a FIFO under the same name: both
@@ -5901,6 +6039,236 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return pair[1]
 
     @staticmethod
+    def yaml_scan_explicit_quoted_key(text):
+        """`(key, trailing)`: the decoded key + text past the key of
+        a quoted explicit key opening `text` (the twin of
+        `yaml_quoted_key` past its colon demand: single quotes
+        decode `''` escapes only, double quotes decode backslash
+        escapes through the SAME leaf helpers the plain
+        quoted-key path uses -- `yaml_double_numeric_escape`
+        first, then `yaml_double_escape` -- so one spelling
+        decodes one way however laid out), or `(None, None)`
+        when the quote never closes. The caller checks the
+        trailing text (spaces plus an optional comment -- a
+        same-line `: value` there is a probed ConstructorError,
+        fail closed)."""
+        _T = TestMatrixRow0
+        quote = text[0]
+        chars = []
+        i, n = 1, len(text)
+        closed = False
+        while i < n:
+            if quote == "'" and text.startswith("''", i):
+                chars.append("'")
+                i += 2
+                continue
+            if quote == '"' and text[i] == "\\" and i + 1 < n:
+                decoded, end = _T.yaml_double_numeric_escape(
+                    text, i)
+                if decoded is not None:
+                    chars.append(decoded)
+                    i = end
+                    continue
+                chars.append(_T.yaml_double_escape(text[i + 1]))
+                i += 2
+                continue
+            if text[i] == quote:
+                closed = True
+                i += 1
+                break
+            chars.append(text[i])
+            i += 1
+        if not closed:
+            return (None, None)
+        return ("".join(chars), text[i:])
+
+    @staticmethod
+    def yaml_parse_explicit_key(content):
+        """`("key", key)` / `("bare",)` / `("broken",)` for explicit
+        key text `content` (one `?`-led line past its indent, or a
+        dash remainder stripped of leading spaces): a clean plain
+        or quoted key decodes (quoted keys share the plain
+        quoted-key escape table -- see
+        `yaml_scan_explicit_quoted_key` -- and trailing text past
+        one must be spaces plus an optional comment); a bare `?`
+        (empty or comment-only rest -- a None key, probed -- never
+        a sought key) reads `bare`; anything else reads `broken`
+        (fail closed -- every shape probed against PyYAML 6.0.3):
+        `?` + tab/nonspace (ScannerError), an unclosed quote, a
+        same-line `: value` or trailing garbage past the key
+        (ConstructorError -- the key node swallows the pair), a
+        poisoned key, or a complex key node (`*`/`&`/`!`/`|`/
+        `>`/`{`/`[`/`?`/sequence -- composite keys are
+        unhashable, anchors/tags need a file-wide table). A `-`
+        + nonspace reads literally (mirroring the value-side
+        plain rule -- it never equals a sought key)."""
+        _T = TestMatrixRow0
+        if not content.startswith("?"):
+            return ("broken",)
+        rest = content[1:]
+        if rest == "":
+            return ("bare",)
+        if not rest.startswith(" "):
+            return ("broken",)
+        rest = rest.lstrip(" ")
+        if rest == "" or rest.startswith("#"):
+            return ("bare",)
+        if rest.startswith("\t"):
+            return ("broken",)
+        if rest.startswith("'") or rest.startswith('"'):
+            key, trailing = _T.yaml_scan_explicit_quoted_key(rest)
+            if key is None:
+                return ("broken",)
+            if re.match(r"^[ ]*(#.*)?$", trailing) is None:
+                return ("broken",)
+            return ("key", key)
+        if rest.startswith(("*", "&", "!", "|", ">", "{", "[",
+                            "?")):
+            return ("broken",)
+        if rest == "-" or rest.startswith("- "):
+            return ("broken",)
+        if _T.yaml_value_text_is_poisoned(rest):
+            return ("broken",)
+        text = _T.strip_yaml_comment(rest).strip(" ")
+        if text == "":
+            return ("bare",)
+        if re.search(r":([ \t]|$)", text):
+            return ("broken",)
+        return ("key", text)
+
+    @staticmethod
+    def yaml_split_explicit_value(content):
+        """The raw value text when `content` (one line past its
+        indent) is an explicit VALUE line (`:` + space/EOL -- the
+        raw rest, like `yaml_split_key_value`'s), else None (`:`
+        + tab/nonspace is a probed ScannerError -- the pair
+        scanner flags the line broken)."""
+        if not content.startswith(":"):
+            return None
+        rest = content[1:]
+        if rest != "" and not rest.startswith(" "):
+            return None
+        return rest
+
+    @staticmethod
+    def yaml_explicit_pair_scan(slots, key_indent):
+        """(`pairs`, `broken_at`): the explicit-mapping entries
+        (`? key` / `: value`, YAML 1.2 explicit keys) over `slots`
+        -- [(raw, keypos, content, follow), ...] in document
+        order (`raw` the full line, `keypos` whether it sits at
+        the scanned key column, `content` the line past that
+        column, `follow` the lines after it) at key column
+        `key_indent`. `pairs` holds (key-or-None, rest, follow,
+        at) in document order (`at` the `?` slot index; a bare
+        `?` pairs a None key -- never a sought key, probed);
+        `broken_at` lists the residue slot indexes (fail closed
+        -- every rule probed against PyYAML 6.0.3): a same-line
+        `: value` or otherwise undecodable `?` line
+        (ConstructorError -- the `?` slot), a `: ` value line
+        with no `?` opener (ParserError -- the `:` slot), a
+        `:`-led value line off the key column
+        (misindented -- ParserError -- the `:` slot), a deeper
+        content line directly after a `?` (the key node
+        continues -- undecodable here -- the deeper slot), or
+        a `:` + tab/nonspace line (ScannerError -- the `:`
+        slot). A `?` whose next content line is a plain
+        sibling, another `?`, shallower, or absent pairs a null
+        value (probed -- the decoders read it exactly like a
+        plain empty key); deeper-than-column lines are block
+        content, never entries (the qualification.yml `: >`
+        content lines prove the discipline); blank and comment
+        lines never break a pair. Plain lines stay with the
+        plain matchers (never touched here)."""
+        _T = TestMatrixRow0
+        pairs = []
+        broken_at = []
+        consumed = set()
+        total = len(slots)
+        for pos in range(total):
+            raw, keypos, content, follow = slots[pos]
+            if not keypos:
+                continue
+            if content.startswith("?"):
+                parsed = _T.yaml_parse_explicit_key(content)
+                if parsed[0] == "broken":
+                    broken_at.append(pos)
+                    continue
+                key = None if parsed[0] == "bare" else parsed[1]
+                nxt = pos + 1
+                while nxt < total:
+                    candidate = slots[nxt][0]
+                    if candidate.strip() == "" \
+                            or re.match(r"\s*#", candidate):
+                        nxt += 1
+                        continue
+                    break
+                if nxt >= total:
+                    pairs.append((key, "", follow, pos))
+                    continue
+                raw2, keypos2, content2, follow2 = slots[nxt]
+                if raw2.lstrip(" \t").startswith(":"):
+                    if not keypos2:
+                        broken_at.append(nxt)
+                        continue
+                    rest = _T.yaml_split_explicit_value(content2)
+                    if rest is None:
+                        broken_at.append(nxt)
+                        continue
+                    pairs.append((key, rest, follow2, pos))
+                    consumed.add(nxt)
+                    continue
+                if len(raw2) - len(raw2.lstrip(" ")) > key_indent:
+                    broken_at.append(nxt)
+                    continue
+                pairs.append((key, "", follow, pos))
+                continue
+            if content.startswith(":"):
+                if pos in consumed:
+                    continue
+                broken_at.append(pos)
+                continue
+            # A plain line: the plain matchers own it.
+        return (pairs, broken_at)
+
+    @staticmethod
+    def yaml_step_item_explicit_pairs(dash_indent, first, body):
+        """(`pairs`, `broken_at`): the step item's explicit-mapping
+        entries at its key column (see `yaml_explicit_pair_scan`
+        -- the dash remainder opens the scan at slot 0, so a
+        `- ? key` pairs with its body `: value`; body line `k`
+        is slot `k + 1`)."""
+        _T = TestMatrixRow0
+        key_indent = _T.step_key_indent(dash_indent, first, body)
+        prefix = " " * key_indent
+        slots = [(first, True, first.lstrip(" "), list(body))]
+        for pos, line in enumerate(body):
+            keypos = line.startswith(prefix) \
+                and not line[len(prefix):].startswith((" ", "\t"))
+            content = line[len(prefix):] if keypos else None
+            slots.append(
+                (line, keypos, content, list(body[pos + 1:])))
+        return _T.yaml_explicit_pair_scan(slots, key_indent)
+
+    @staticmethod
+    def yaml_block_explicit_pairs(lines, indent):
+        """(`pairs`, `broken_at`): the explicit-mapping entries at
+        exactly `indent` over raw `lines` (see
+        `yaml_explicit_pair_scan` -- `at` is the `?` line's index
+        into `lines`, and `broken_at` holds line indexes too).
+        Serves every job-level and workflow-level key reader
+        (one shared root -- no blind twins)."""
+        _T = TestMatrixRow0
+        prefix = " " * indent
+        slots = []
+        for pos, line in enumerate(lines):
+            keypos = line.startswith(prefix) \
+                and not line[len(prefix):].startswith((" ", "\t"))
+            content = line[len(prefix):] if keypos else None
+            slots.append(
+                (line, keypos, content, list(lines[pos + 1:])))
+        return _T.yaml_explicit_pair_scan(slots, indent)
+
+    @staticmethod
     @functools.lru_cache(maxsize=1024)
     def job_section(workflow_text, job):
         """The `job` body of a CI workflow text: lines after the
@@ -5977,6 +6345,17 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
     # fallback when no `shell:`/defaults level names one (which
     # executes -- only an explicit noexec spec disables).
     RUNNER_DEFAULT_SHELL = "bash --noprofile --norc -eo pipefail {0}"
+    # The container-job default shell command (`sh -e {0}`): steps
+    # in a `container:` job with no `shell:`/defaults level run
+    # under the container's `sh` with `-e` at startup (grounded in
+    # the repo's own ci.yml comments -- "Container steps default
+    # to sh/dash" -- which the lane image bears out: its dash
+    # 0.5.12 runs `-e` with `pipefail`, so the checked-in step
+    # text executes there verbatim). Like the runner default it
+    # executes fully (no `-n`); unlike a bare `bash` it carries
+    # `-e` AT STARTUP, which startup-sensitive step text can
+    # observe (see the propagation fixture).
+    CONTAINER_DEFAULT_SHELL = "sh -e {0}"
 
     @staticmethod
     def haskell_step_runs(workflow_text):
@@ -6133,7 +6512,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         whose keys live in the body) derives the column
         from the entry's FIRST MAPPING KEY (the first body
         line past blanks/comments that nests deeper than
-        the dash and spells `key:`/`key: value` -- probed
+        the dash and spells `key:`/`key: value` or opens an
+        explicit `? key` / `: value` entry -- probed
         via PyYAML: a bare entry keys wherever its first
         key sits, never dash + 2); a gapless dash line,
         flow content, nested dashes, scalar content,
@@ -6158,6 +6538,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     break  # flow/nested content: no block keys
                 if re.match(r"^\s*\S[^:]*:(\s|$)", body_line):
                     return bindent
+                if re.match(r"^\s*[?:](\s|$)", body_line):
+                    return bindent  # an explicit entry opens here
                 break  # scalar content: no block keys either
             return dash_indent + 2
         gap = len(first) - len(first.lstrip(" "))
@@ -6173,7 +6555,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         forms (chomping and indent indicators admitted; block
         content dedented). YAML `#` comments terminate single-line
         plain scalars; block-scalar lines are literal content. Only
-        keys at the step's own indent count. A poisoned value, a
+        keys at the step's own indent count -- plain or explicit
+        (`? run` / `: value`, per the shared pair scanner: a first
+        plain match wins, else the first explicit one, mirroring
+        the plain first-read; an undecodable explicit entry reads
+        None, fail closed). A poisoned value, a
         poisoned follow line before the next sibling-or-above
         line (single-line form), or a rejected-control,
         tab-indented, or tab-bearing sibling line (block form --
@@ -6184,6 +6570,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `run:` reads None either way)."""
         _T = TestMatrixRow0
         key_indent = _T.step_key_indent(dash_indent, first, body)
+        explicit, explicit_broken_at = \
+            _T.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        if explicit_broken_at:
+            return None
         keyed = _T.yaml_keyed_value(first, "run")
         if keyed is not None:
             rest, follow = keyed, body
@@ -6195,6 +6586,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 if keyed is not None:
                     found = (keyed, body[j + 1:])
                     break
+            if found is None:
+                for key, erest, efollow, _ in explicit:
+                    if key == "run":
+                        found = (erest, efollow)
+                        break
             if found is None:
                 return None
             rest, follow = found
@@ -6283,7 +6679,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `yaml_step_item_has_poison` -- a resolvable id would
         let a later prerequisite carry in a doc PyYAML
         rejects). An absent `id:` reads None unless the item
-        may hide the key (see `yaml_step_item_hides_key`)."""
+        may hide the key (see `yaml_step_item_hides_key`).
+        Explicit spellings (`? id` / `: value`, per the shared
+        pair scanner) decode like plain ones -- a second
+        spelling beside a plain one duplicates, and an
+        undecodable explicit entry fails closed too."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "id")
         if keyed is not None:
@@ -6295,6 +6695,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 body_line, key_indent, "id")
             if keyed is not None:
                 found.append((keyed, body[pos + 1:]))
+        explicit, explicit_broken_at = \
+            TestMatrixRow0.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        if explicit_broken_at:
+            return object()
+        for key, erest, efollow, _ in explicit:
+            if key == "id":
+                found.append((erest, efollow))
         if len(found) > 1:
             return object()
         if not found:
@@ -6344,7 +6752,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         PyYAML rejects. A poisoned line anywhere else in the
         item (see `yaml_step_item_has_poison`) reads BROKEN_IF
         too. An absent `if:` reads None unless the item may
-        hide the key (see `yaml_step_item_hides_key`)."""
+        hide the key (see `yaml_step_item_hides_key`).
+        Explicit spellings (`? if` / `: value`, per the shared
+        pair scanner) decode like plain ones -- a second
+        spelling beside a plain one duplicates, and an
+        undecodable explicit entry reads BROKEN_IF too."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "if")
         if keyed is not None:
@@ -6356,6 +6768,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 body_line, key_indent, "if")
             if keyed is not None:
                 found.append((keyed, body[pos + 1:]))
+        explicit, explicit_broken_at = \
+            TestMatrixRow0.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        if explicit_broken_at:
+            return TestMatrixRow0.BROKEN_IF
+        for key, erest, efollow, _ in explicit:
+            if key == "if":
+                found.append((erest, efollow))
         if len(found) > 1:
             return TestMatrixRow0.DUPLICATE_IF
         if not found:
@@ -6391,7 +6811,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         yields BROKEN_SHELL too (never a silent
         fall-through). An absent `shell:` reads None unless
         the item may hide the key (see
-        `yaml_step_item_hides_key`)."""
+        `yaml_step_item_hides_key`). Explicit spellings
+        (`? shell` / `: value`, per the shared pair scanner)
+        decode like plain ones -- a second spelling beside a
+        plain one duplicates, and an undecodable explicit
+        entry yields BROKEN_SHELL too."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(first, "shell")
         if keyed is not None:
@@ -6403,6 +6827,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 body_line, key_indent, "shell")
             if keyed is not None:
                 found.append(keyed)
+        explicit, explicit_broken_at = \
+            TestMatrixRow0.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        if explicit_broken_at:
+            return TestMatrixRow0.BROKEN_SHELL
+        for key, erest, _, _ in explicit:
+            if key == "shell":
+                found.append(erest)
         if len(found) > 1:
             return TestMatrixRow0.BROKEN_SHELL
         if not found:
@@ -6435,7 +6867,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (see `yaml_step_item_has_poison`) yields
         BROKEN_WORKDIR too. An absent `working-directory:`
         reads None unless the item may hide the key (see
-        `yaml_step_item_hides_key`)."""
+        `yaml_step_item_hides_key`). Explicit spellings
+        (`? working-directory` / `: value`, per the shared
+        pair scanner) decode like plain ones -- a second
+        spelling beside a plain one duplicates, and an
+        undecodable explicit entry yields BROKEN_WORKDIR too."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(
             first, "working-directory")
@@ -6448,6 +6884,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 body_line, key_indent, "working-directory")
             if keyed is not None:
                 found.append(keyed)
+        explicit, explicit_broken_at = \
+            TestMatrixRow0.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        if explicit_broken_at:
+            return TestMatrixRow0.BROKEN_WORKDIR
+        for key, erest, _, _ in explicit:
+            if key == "working-directory":
+                found.append(erest)
         if len(found) > 1:
             return TestMatrixRow0.BROKEN_WORKDIR
         if not found:
@@ -6478,7 +6922,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (see `yaml_step_item_has_poison`) yields
         BROKEN_CONTINUE too. An absent `continue-on-error:`
         reads None unless the item may hide the key (see
-        `yaml_step_item_hides_key`)."""
+        `yaml_step_item_hides_key`). Explicit spellings
+        (`? continue-on-error` / `: value`, per the shared
+        pair scanner) decode like plain ones -- a second
+        spelling beside a plain one duplicates, and an
+        undecodable explicit entry yields BROKEN_CONTINUE too."""
         found = []
         keyed = TestMatrixRow0.yaml_keyed_value(
             first, "continue-on-error")
@@ -6491,6 +6939,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 body_line, key_indent, "continue-on-error")
             if keyed is not None:
                 found.append(keyed)
+        explicit, explicit_broken_at = \
+            TestMatrixRow0.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        if explicit_broken_at:
+            return TestMatrixRow0.BROKEN_CONTINUE
+        for key, erest, _, _ in explicit:
+            if key == "continue-on-error":
+                found.append(erest)
         if len(found) > 1:
             return TestMatrixRow0.BROKEN_CONTINUE
         if not found:
@@ -6528,8 +6984,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         (past blank/comment body lines -- the dash line
         itself carries no mapping text, so starting there
         misses the entry), in document order.
-        Keys match in any spelling (plain or quoted, per
-        `yaml_split_key_value` -- the runner reads keys as
+        Keys match in any spelling (plain, quoted, or explicit
+        (`? name` / `: value`, per the shared pair scanner --
+        a second spelling beside a plain one duplicates, and
+        an undecodable explicit entry fails closed too),
+        per `yaml_split_key_value` -- the runner reads keys as
         decoded scalars); the COMPLETE scalar value decodes
         before comparison (the raw single-line read is
         SUPERSEDED throughout): one leading `&anchor` strips
@@ -6564,7 +7023,8 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         numbers -- never the canonical string under any
         coercion) read literally. Flow content lines never
         double as block keys (consumed lines skip the block
-        scan). A poisoned line anywhere in the item (see
+        scan -- plain and explicit matches and explicit
+        residue alike). A poisoned line anywhere in the item (see
         `yaml_step_item_has_poison`) yields a fresh unmatchable
         object too. An absent `name:` reads None unless the
         item may hide the key (see
@@ -6626,6 +7086,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if keyed is not None:
                 found.append(
                     (keyed, body[consumed + pos + 1:]))
+        explicit, explicit_broken_at = \
+            _T.yaml_step_item_explicit_pairs(
+                dash_indent, first, body)
+        # Flow-consumed body lines (slots 1..consumed) are flow
+        # content, never block entries (see above): matches and
+        # residue there stay with the flow parse.
+        if any(at < 1 or at > consumed
+               for at in explicit_broken_at):
+            return object()
+        for key, erest, efollow, at in explicit:
+            if key == "name" and (at < 1 or at > consumed):
+                found.append((erest, efollow))
         if len(found) > 1:
             return object()
         if not found:
@@ -6762,7 +7234,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         flow entries, or trailing past the closing brace,
         never choke the parse -- probed via PyYAML).
         Commas split at the top brace level only (quote-
-        and bracket-aware)."""
+        and bracket-aware). A leading `?` per entry opens an
+        explicit pair (`{? name: v}` -- probed -- needs no
+        separation in flow, unlike block): it strips and the
+        rest splits as usual; a `?` entry without a colon
+        pairs a null value (`{? a, b: c}` -- probed), a bare
+        `?` or `? : v` (a None key -- probed) skips, and a
+        complex or undecodable `?` key fails the whole map
+        (fail closed -- it could be any key)."""
         _T = TestMatrixRow0
         text = _T.yaml_strip_flow_comments(content).strip()
         if not text.startswith("{") or not text.endswith("}"):
@@ -6819,6 +7298,34 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         for part in parts:
             if part.strip() == "":
                 continue
+            text = part.lstrip(" \t\n")
+            if text.startswith("?"):
+                text = text[1:]
+                pair = _T.yaml_split_key_value(text)
+                if pair is not None:
+                    pairs.append(pair)
+                    continue
+                keyed = text.strip(" \t\n")
+                if keyed == "":
+                    continue  # `{?}`: a None key -- never sought
+                if keyed.startswith(":"):
+                    after = keyed[1:]
+                    if after == "" or after.startswith(" "):
+                        continue  # `{? : v}`: a None key
+                    return None  # `{? :v}`: a ScannerError shape
+                if keyed.startswith("'") or keyed.startswith('"'):
+                    ok, key = _T.yaml_decode_quoted_scalar(keyed)
+                    if not ok:
+                        return None
+                    pairs.append((key, ""))
+                    continue
+                if keyed.startswith(("*", "&", "!", "|", ">",
+                                     "{", "[", "?", "-")):
+                    return None  # a complex key: fail closed
+                if _T.yaml_value_text_is_poisoned(keyed):
+                    return None
+                pairs.append((keyed, ""))
+                continue
             pair = _T.yaml_split_key_value(part)
             if pair is None:
                 return None
@@ -6839,7 +7346,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         line anywhere else in the `defaults:` block (see
         `yaml_defaults_block_has_poison`) yields BROKEN_SHELL
         too, as does a hidden `defaults:` key (see
-        `yaml_job_hides_key`)."""
+        `yaml_job_hides_key`). Explicit spellings at any level
+        (`? defaults` / `? run` / `? shell`, per the shared pair
+        scanner) decode like plain ones -- a second spelling
+        beside a plain one duplicates, and an undecodable
+        explicit entry yields BROKEN_SHELL too."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
@@ -6850,19 +7361,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 4, "defaults") is not None]
-        if not hits:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 4)
+        if explicit_broken_at:
+            return _T.BROKEN_SHELL
+        exp = [(erest, efollow, at)
+               for key, erest, efollow, at in explicit
+               if key == "defaults"]
+        if len(hits) + len(exp) > 1:
+            return _T.BROKEN_SHELL
+        if not hits and not exp:
             return None
-        if len(hits) > 1:
-            return _T.BROKEN_SHELL
-        if _T.yaml_defaults_block_has_poison(lines, hits[0], 4):
-            return _T.BROKEN_SHELL
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                lines[hits[0]], 4, "defaults")).strip()
+        if exp:
+            erest, efollow, eat = exp[0]
+            if _T.yaml_defaults_block_has_poison(lines, eat, 4):
+                return _T.BROKEN_SHELL
+            rest = _T.strip_yaml_comment(erest).strip()
+            after = efollow
+        else:
+            if _T.yaml_defaults_block_has_poison(
+                    lines, hits[0], 4):
+                return _T.BROKEN_SHELL
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    lines[hits[0]], 4, "defaults")).strip()
+            after = lines[hits[0] + 1:]
         if rest != "":
             return _T.BROKEN_SHELL  # a non-map value: broken
         block = []
-        for line in lines[hits[0] + 1:]:
+        for line in after:
             if line.strip() == "" or re.match(r"\s*#", line):
                 continue
             indent = len(line) - len(line.lstrip(" "))
@@ -6872,18 +7399,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         runs = [(pos, line) for pos, line in enumerate(block)
                 if _T.yaml_indented_keyed_value(
                     line, 6, "run") is not None]
-        if not runs:
-            return None
-        if len(runs) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(block, 6)
+        if explicit_broken_at:
             return _T.BROKEN_SHELL
-        run_at, run_line = runs[0]
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(run_line, 6, "run")
-        ).strip()
+        exprun = [(erest, efollow)
+                  for key, erest, efollow, _ in explicit
+                  if key == "run"]
+        if len(runs) + len(exprun) > 1:
+            return _T.BROKEN_SHELL
+        if not runs and not exprun:
+            return None
+        if exprun:
+            rest = _T.strip_yaml_comment(exprun[0][0]).strip()
+            run_after = exprun[0][1]
+        else:
+            run_at, run_line = runs[0]
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(run_line, 6, "run")
+            ).strip()
+            run_after = block[run_at + 1:]
         if rest != "":
             return _T.BROKEN_SHELL  # a non-map value: broken
         sub = []
-        for line in block[run_at + 1:]:
+        for line in run_after:
             indent = len(line) - len(line.lstrip(" "))
             if indent <= 6:
                 break
@@ -6891,13 +7430,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         shells = [line for line in sub
                   if _T.yaml_indented_keyed_value(
                       line, 8, "shell") is not None]
-        if not shells:
-            return None
-        if len(shells) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(sub, 8)
+        if explicit_broken_at:
             return _T.BROKEN_SHELL
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                shells[0], 8, "shell")).strip()
+        expshell = [erest for key, erest, _, _ in explicit
+                    if key == "shell"]
+        if len(shells) + len(expshell) > 1:
+            return _T.BROKEN_SHELL
+        if not shells and not expshell:
+            return None
+        if expshell:
+            rest = _T.strip_yaml_comment(expshell[0]).strip()
+        else:
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    shells[0], 8, "shell")).strip()
         if rest.startswith("|") or rest.startswith(">"):
             return _T.BROKEN_SHELL
         if rest == "":
@@ -6919,7 +7467,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         line anywhere else in the `defaults:` block (see
         `yaml_defaults_block_has_poison`) yields BROKEN_WORKDIR
         too, as does a hidden `defaults:` key (see
-        `yaml_job_hides_key`)."""
+        `yaml_job_hides_key`). Explicit spellings at any level
+        (`? defaults` / `? run` / `? working-directory`, per the
+        shared pair scanner) decode like plain ones -- a second
+        spelling beside a plain one duplicates, and an
+        undecodable explicit entry yields BROKEN_WORKDIR too."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
@@ -6930,19 +7482,35 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 4, "defaults") is not None]
-        if not hits:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 4)
+        if explicit_broken_at:
+            return _T.BROKEN_WORKDIR
+        exp = [(erest, efollow, at)
+               for key, erest, efollow, at in explicit
+               if key == "defaults"]
+        if len(hits) + len(exp) > 1:
+            return _T.BROKEN_WORKDIR
+        if not hits and not exp:
             return None
-        if len(hits) > 1:
-            return _T.BROKEN_WORKDIR
-        if _T.yaml_defaults_block_has_poison(lines, hits[0], 4):
-            return _T.BROKEN_WORKDIR
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                lines[hits[0]], 4, "defaults")).strip()
+        if exp:
+            erest, efollow, eat = exp[0]
+            if _T.yaml_defaults_block_has_poison(lines, eat, 4):
+                return _T.BROKEN_WORKDIR
+            rest = _T.strip_yaml_comment(erest).strip()
+            after = efollow
+        else:
+            if _T.yaml_defaults_block_has_poison(
+                    lines, hits[0], 4):
+                return _T.BROKEN_WORKDIR
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    lines[hits[0]], 4, "defaults")).strip()
+            after = lines[hits[0] + 1:]
         if rest != "":
             return _T.BROKEN_WORKDIR  # a non-map: broken
         block = []
-        for line in lines[hits[0] + 1:]:
+        for line in after:
             if line.strip() == "" or re.match(r"\s*#", line):
                 continue
             indent = len(line) - len(line.lstrip(" "))
@@ -6952,18 +7520,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         runs = [(pos, line) for pos, line in enumerate(block)
                 if _T.yaml_indented_keyed_value(
                     line, 6, "run") is not None]
-        if not runs:
-            return None
-        if len(runs) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(block, 6)
+        if explicit_broken_at:
             return _T.BROKEN_WORKDIR
-        run_at, run_line = runs[0]
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(run_line, 6, "run")
-        ).strip()
+        exprun = [(erest, efollow)
+                  for key, erest, efollow, _ in explicit
+                  if key == "run"]
+        if len(runs) + len(exprun) > 1:
+            return _T.BROKEN_WORKDIR
+        if not runs and not exprun:
+            return None
+        if exprun:
+            rest = _T.strip_yaml_comment(exprun[0][0]).strip()
+            run_after = exprun[0][1]
+        else:
+            run_at, run_line = runs[0]
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(run_line, 6, "run")
+            ).strip()
+            run_after = block[run_at + 1:]
         if rest != "":
             return _T.BROKEN_WORKDIR  # a non-map: broken
         sub = []
-        for line in block[run_at + 1:]:
+        for line in run_after:
             indent = len(line) - len(line.lstrip(" "))
             if indent <= 6:
                 break
@@ -6971,13 +7551,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         dirs = [line for line in sub
                 if _T.yaml_indented_keyed_value(
                     line, 8, "working-directory") is not None]
-        if not dirs:
-            return None
-        if len(dirs) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(sub, 8)
+        if explicit_broken_at:
             return _T.BROKEN_WORKDIR
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                dirs[0], 8, "working-directory")).strip()
+        expdir = [erest for key, erest, _, _ in explicit
+                  if key == "working-directory"]
+        if len(dirs) + len(expdir) > 1:
+            return _T.BROKEN_WORKDIR
+        if not dirs and not expdir:
+            return None
+        if expdir:
+            rest = _T.strip_yaml_comment(expdir[0]).strip()
+        else:
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    dirs[0], 8, "working-directory")).strip()
         if rest.startswith("|") or rest.startswith(">"):
             return _T.BROKEN_WORKDIR
         if rest == "":
@@ -6998,25 +7587,45 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         execute, fail closed). A poisoned line anywhere else
         in the `defaults:` block (see
         `yaml_defaults_block_has_poison`) yields BROKEN_SHELL
-        too."""
+        too. Explicit spellings at any level (`? defaults` /
+        `? run` / `? shell`, per the shared pair scanner)
+        decode like plain ones -- a second spelling beside a
+        plain one duplicates, and an undecodable explicit
+        entry yields BROKEN_SHELL too."""
         _T = TestMatrixRow0
         lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 0, "defaults") is not None]
-        if not hits:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 0)
+        if explicit_broken_at:
+            return _T.BROKEN_SHELL
+        exp = [(erest, efollow, at)
+               for key, erest, efollow, at in explicit
+               if key == "defaults"]
+        if len(hits) + len(exp) > 1:
+            return _T.BROKEN_SHELL
+        if not hits and not exp:
             return None
-        if len(hits) > 1:
-            return _T.BROKEN_SHELL
-        if _T.yaml_defaults_block_has_poison(lines, hits[0], 0):
-            return _T.BROKEN_SHELL
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                lines[hits[0]], 0, "defaults")).strip()
+        if exp:
+            erest, efollow, eat = exp[0]
+            if _T.yaml_defaults_block_has_poison(lines, eat, 0):
+                return _T.BROKEN_SHELL
+            rest = _T.strip_yaml_comment(erest).strip()
+            after = efollow
+        else:
+            if _T.yaml_defaults_block_has_poison(
+                    lines, hits[0], 0):
+                return _T.BROKEN_SHELL
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    lines[hits[0]], 0, "defaults")).strip()
+            after = lines[hits[0] + 1:]
         if rest != "":
             return _T.BROKEN_SHELL  # a non-map value: broken
         block = []
-        for line in lines[hits[0] + 1:]:
+        for line in after:
             if line.strip() == "" or re.match(r"\s*#", line):
                 continue
             if re.match(r"^\S", line):
@@ -7025,18 +7634,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         runs = [(pos, line) for pos, line in enumerate(block)
                 if _T.yaml_indented_keyed_value(
                     line, 2, "run") is not None]
-        if not runs:
-            return None
-        if len(runs) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(block, 2)
+        if explicit_broken_at:
             return _T.BROKEN_SHELL
-        run_at, run_line = runs[0]
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(run_line, 2, "run")
-        ).strip()
+        exprun = [(erest, efollow)
+                  for key, erest, efollow, _ in explicit
+                  if key == "run"]
+        if len(runs) + len(exprun) > 1:
+            return _T.BROKEN_SHELL
+        if not runs and not exprun:
+            return None
+        if exprun:
+            rest = _T.strip_yaml_comment(exprun[0][0]).strip()
+            run_after = exprun[0][1]
+        else:
+            run_at, run_line = runs[0]
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(run_line, 2, "run")
+            ).strip()
+            run_after = block[run_at + 1:]
         if rest != "":
             return _T.BROKEN_SHELL  # a non-map value: broken
         sub = []
-        for line in block[run_at + 1:]:
+        for line in run_after:
             indent = len(line) - len(line.lstrip(" "))
             if indent <= 2:
                 break
@@ -7044,13 +7665,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         shells = [line for line in sub
                   if _T.yaml_indented_keyed_value(
                       line, 4, "shell") is not None]
-        if not shells:
-            return None
-        if len(shells) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(sub, 4)
+        if explicit_broken_at:
             return _T.BROKEN_SHELL
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                shells[0], 4, "shell")).strip()
+        expshell = [erest for key, erest, _, _ in explicit
+                    if key == "shell"]
+        if len(shells) + len(expshell) > 1:
+            return _T.BROKEN_SHELL
+        if not shells and not expshell:
+            return None
+        if expshell:
+            rest = _T.strip_yaml_comment(expshell[0]).strip()
+        else:
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    shells[0], 4, "shell")).strip()
         if rest.startswith("|") or rest.startswith(">"):
             return _T.BROKEN_SHELL
         if rest == "":
@@ -7072,25 +7702,45 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         directory is unresolvable, fail closed). A poisoned
         line anywhere else in the `defaults:` block (see
         `yaml_defaults_block_has_poison`) yields BROKEN_WORKDIR
-        too."""
+        too. Explicit spellings at any level (`? defaults` /
+        `? run` / `? working-directory`, per the shared pair
+        scanner) decode like plain ones -- a second spelling
+        beside a plain one duplicates, and an undecodable
+        explicit entry yields BROKEN_WORKDIR too."""
         _T = TestMatrixRow0
         lines = _T.yaml_text_lines(workflow_text)
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 0, "defaults") is not None]
-        if not hits:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 0)
+        if explicit_broken_at:
+            return _T.BROKEN_WORKDIR
+        exp = [(erest, efollow, at)
+               for key, erest, efollow, at in explicit
+               if key == "defaults"]
+        if len(hits) + len(exp) > 1:
+            return _T.BROKEN_WORKDIR
+        if not hits and not exp:
             return None
-        if len(hits) > 1:
-            return _T.BROKEN_WORKDIR
-        if _T.yaml_defaults_block_has_poison(lines, hits[0], 0):
-            return _T.BROKEN_WORKDIR
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                lines[hits[0]], 0, "defaults")).strip()
+        if exp:
+            erest, efollow, eat = exp[0]
+            if _T.yaml_defaults_block_has_poison(lines, eat, 0):
+                return _T.BROKEN_WORKDIR
+            rest = _T.strip_yaml_comment(erest).strip()
+            after = efollow
+        else:
+            if _T.yaml_defaults_block_has_poison(
+                    lines, hits[0], 0):
+                return _T.BROKEN_WORKDIR
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    lines[hits[0]], 0, "defaults")).strip()
+            after = lines[hits[0] + 1:]
         if rest != "":
             return _T.BROKEN_WORKDIR  # a non-map: broken
         block = []
-        for line in lines[hits[0] + 1:]:
+        for line in after:
             if line.strip() == "" or re.match(r"\s*#", line):
                 continue
             if re.match(r"^\S", line):
@@ -7099,18 +7749,30 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         runs = [(pos, line) for pos, line in enumerate(block)
                 if _T.yaml_indented_keyed_value(
                     line, 2, "run") is not None]
-        if not runs:
-            return None
-        if len(runs) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(block, 2)
+        if explicit_broken_at:
             return _T.BROKEN_WORKDIR
-        run_at, run_line = runs[0]
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(run_line, 2, "run")
-        ).strip()
+        exprun = [(erest, efollow)
+                  for key, erest, efollow, _ in explicit
+                  if key == "run"]
+        if len(runs) + len(exprun) > 1:
+            return _T.BROKEN_WORKDIR
+        if not runs and not exprun:
+            return None
+        if exprun:
+            rest = _T.strip_yaml_comment(exprun[0][0]).strip()
+            run_after = exprun[0][1]
+        else:
+            run_at, run_line = runs[0]
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(run_line, 2, "run")
+            ).strip()
+            run_after = block[run_at + 1:]
         if rest != "":
             return _T.BROKEN_WORKDIR  # a non-map: broken
         sub = []
-        for line in block[run_at + 1:]:
+        for line in run_after:
             indent = len(line) - len(line.lstrip(" "))
             if indent <= 2:
                 break
@@ -7118,13 +7780,22 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         dirs = [line for line in sub
                 if _T.yaml_indented_keyed_value(
                     line, 4, "working-directory") is not None]
-        if not dirs:
-            return None
-        if len(dirs) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(sub, 4)
+        if explicit_broken_at:
             return _T.BROKEN_WORKDIR
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                dirs[0], 4, "working-directory")).strip()
+        expdir = [erest for key, erest, _, _ in explicit
+                  if key == "working-directory"]
+        if len(dirs) + len(expdir) > 1:
+            return _T.BROKEN_WORKDIR
+        if not dirs and not expdir:
+            return None
+        if expdir:
+            rest = _T.strip_yaml_comment(expdir[0]).strip()
+        else:
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    dirs[0], 4, "working-directory")).strip()
         if rest.startswith("|") or rest.startswith(">"):
             return _T.BROKEN_WORKDIR
         if rest == "":
@@ -7818,80 +8489,173 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         return TestMatrixRow0.shell_spec_execution(shell) == "first"
 
     @staticmethod
-    def step_shell_executes(workflow_text, job, pos):
-        """True when the step executes its `run:` text -- its
-        EFFECTIVE shell is not a noexec shell. Resolution
-        follows the custom-shell precedence (the workflow
-        docs: a step `shell:` overrides the job default and
-        the runner default; a job-set default overrides the
-        workflow-set one -- the most specific wins -- and the
-        runner's `ScriptHandler` falls back from the step
-        input to the job `run` defaults to its built-in):
-        step `shell:` wins, else the job
+    def job_has_container(workflow_text, job):
+        """True when the `job` runs in a container (its 4-space
+        `container:` key -- plain or explicit, per the shared
+        pair scanner -- carries a scalar image or a nested map),
+        False when the key is absent or null, None when the read
+        is undecidable (fail closed -- a duplicated key, deeper
+        content trailing a scalar value, a hidden key (see
+        `yaml_job_hides_key`), a poisoned value, or an
+        undecodable explicit entry): the shell default is
+        unresolvable then. Mirrors the defaults readers'
+        guards (hidden-key only -- the poison precheck lives
+        with the header scans)."""
+        _T = TestMatrixRow0
+        section = _T.job_section(workflow_text, job)
+        if not section:
+            return False
+        if _T.yaml_job_hides_key(workflow_text, job):
+            return None
+        lines = _T.yaml_text_lines(section)
+        found = []
+        for pos, line in enumerate(lines):
+            keyed = _T.yaml_indented_keyed_value(
+                line, 4, "container")
+            if keyed is not None:
+                found.append((keyed, lines[pos + 1:]))
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 4)
+        if explicit_broken_at:
+            return None
+        for key, erest, efollow, _ in explicit:
+            if key == "container":
+                found.append((erest, efollow))
+        if len(found) > 1:
+            return None
+        if not found:
+            return False
+        rest, follow = found[0]
+        if _T.yaml_value_text_is_poisoned(rest):
+            return None
+        rest = _T.strip_yaml_comment(rest).strip()
+        nested = None
+        for line in follow:
+            if line.strip() == "" or re.match(r"\s*#", line):
+                continue
+            nested = len(line) - len(line.lstrip(" ")) > 4
+            break
+        if rest == "":
+            # A nested map (`container:` + deeper `image:`) is a
+            # container; a bare empty key is null (absent).
+            return bool(nested)
+        if nested:
+            return None  # content trailing a scalar: broken
+        if _T.unquote_scalar(rest) == "":
+            return False  # an explicitly empty scalar: absent
+        return True
+
+    @staticmethod
+    def step_effective_shell_spec(workflow_text, job, pos):
+        """The step's EFFECTIVE shell SPEC STRING (or BROKEN_SHELL
+        when no level resolves): the ONE custom-shell precedence
+        every ownership verdict and every fixture execution
+        shares (step `shell:` wins, else the job
         `defaults.run.shell`, else the workflow
-        `defaults.run.shell`, else the runner default (which
-        executes). A level present-but-empty falls through
-        (the runner treats empty as unset); a BROKEN_SHELL
-        level, an unparseable spec, or a noexec spec (`-n`
-        or `-o noexec`, per `shell_spec_is_noexec`) never
-        executes (fail closed). `pos` indexes the job's
-        step items (aligned with `job_steps` triples)."""
+        `defaults.run.shell`, else the runner default -- or the
+        container default (`sh -e {0}`) when the job runs in a
+        container (see `job_has_container`); a level
+        present-but-empty falls through, a BROKEN_SHELL level
+        or an undecidable container read wins immediately).
+        `pos` indexes the job's step items (aligned with
+        `job_steps` triples)."""
         _T = TestMatrixRow0
         items = _T.job_step_items(workflow_text, job)
         if pos < 0 or pos >= len(items):
-            return False
+            return _T.BROKEN_SHELL
         dash_indent, first, body = items[pos]
         step = _T.haskell_step_shell(dash_indent, first, body)
         if step is _T.BROKEN_SHELL:
-            return False
+            return _T.BROKEN_SHELL
         if step is not None and step.strip() != "":
-            return not _T.shell_spec_is_noexec(step)
+            return step
         default = _T.job_shell_default(workflow_text, job)
         if default is _T.BROKEN_SHELL:
-            return False
+            return _T.BROKEN_SHELL
         if default is not None and default.strip() != "":
-            return not _T.shell_spec_is_noexec(default)
+            return default
         default = _T.workflow_shell_default(workflow_text)
         if default is _T.BROKEN_SHELL:
-            return False
+            return _T.BROKEN_SHELL
         if default is not None and default.strip() != "":
-            return not _T.shell_spec_is_noexec(default)
-        return True  # the runner default executes
+            return default
+        container = _T.job_has_container(workflow_text, job)
+        if container is None:
+            return _T.BROKEN_SHELL
+        if container:
+            return _T.CONTAINER_DEFAULT_SHELL
+        return _T.RUNNER_DEFAULT_SHELL
+
+    @staticmethod
+    def step_effective_shell_argv(workflow_text, job, pos, script,
+                                  path=None):
+        """The argv running `script` (a path) under the step's
+        EFFECTIVE shell (see `step_effective_shell_spec` -- the
+        same resolution the ownership path uses): the spec's
+        words with every `{0}` word replaced by the script (a
+        spec without one appends it, mirroring the ownership
+        walk's `appended` outcome), the program resolved through
+        `path` (None = the ambient PATH -- callers emulating a
+        step pass the execution environment's PATH, never a
+        stub-shadowed one). Raises ValueError when the spec is
+        broken or unparseable, or the program unresolvable (fail
+        closed -- the caller cannot emulate an unknown shell)."""
+        _T = TestMatrixRow0
+        spec = _T.step_effective_shell_spec(
+            workflow_text, job, pos)
+        if spec is _T.BROKEN_SHELL:
+            raise ValueError("step has no effective shell")
+        try:
+            words = shlex.split(spec, posix=True)
+        except ValueError as exc:
+            raise ValueError(
+                "unparseable shell spec: %r" % (spec,)) from exc
+        if not words:
+            raise ValueError("empty shell spec")
+        argv = [word if word != "{0}" else str(script)
+                for word in words]
+        if "{0}" not in words:
+            argv.append(str(script))
+        if "/" not in argv[0]:
+            resolved = shutil.which(argv[0], path=path)
+            if resolved is None:
+                raise ValueError(
+                    "shell not on PATH: %r" % (argv[0],))
+            argv[0] = resolved
+        return argv
+
+    @staticmethod
+    def step_shell_executes(workflow_text, job, pos):
+        """True when the step executes its `run:` text -- its
+        EFFECTIVE shell (see `step_effective_shell_spec` --
+        the one shared resolution) is not a noexec shell: a
+        BROKEN_SHELL spec, an unparseable spec, or a noexec
+        spec (`-n` or `-o noexec`, per `shell_spec_is_noexec`)
+        never executes (fail closed). `pos` indexes the job's
+        step items (aligned with `job_steps` triples)."""
+        _T = TestMatrixRow0
+        spec = _T.step_effective_shell_spec(
+            workflow_text, job, pos)
+        if spec is _T.BROKEN_SHELL:
+            return False
+        return not _T.shell_spec_is_noexec(spec)
 
     @staticmethod
     def step_shell_runs_first_command_only(workflow_text, job, pos):
-        """True when the step's EFFECTIVE shell runs EXACTLY the
-        first consumed command of its `run:` text -- a
-        single-step `-t` shell at the script operand (see
-        `shell_spec_runs_first_command_only`). Resolution
-        follows the same custom-shell precedence as
-        `step_shell_executes` (step `shell:` wins, else the
-        job default, else the workflow default, else the
-        runner default -- which executes fully, never
-        first-only); a BROKEN_SHELL level reads False (it
-        executes nothing at all). `pos` indexes the job's
-        step items (aligned with `job_steps` triples)."""
+        """True when the step's EFFECTIVE shell (see
+        `step_effective_shell_spec` -- the one shared
+        resolution) runs EXACTLY the first consumed command of
+        its `run:` text (see
+        `shell_spec_runs_first_command_only`); a BROKEN_SHELL
+        spec reads False (it executes nothing at all). `pos`
+        indexes the job's step items (aligned with `job_steps`
+        triples)."""
         _T = TestMatrixRow0
-        items = _T.job_step_items(workflow_text, job)
-        if pos < 0 or pos >= len(items):
+        spec = _T.step_effective_shell_spec(
+            workflow_text, job, pos)
+        if spec is _T.BROKEN_SHELL:
             return False
-        dash_indent, first, body = items[pos]
-        step = _T.haskell_step_shell(dash_indent, first, body)
-        if step is _T.BROKEN_SHELL:
-            return False
-        if step is not None and step.strip() != "":
-            return _T.shell_spec_runs_first_command_only(step)
-        default = _T.job_shell_default(workflow_text, job)
-        if default is _T.BROKEN_SHELL:
-            return False
-        if default is not None and default.strip() != "":
-            return _T.shell_spec_runs_first_command_only(default)
-        default = _T.workflow_shell_default(workflow_text)
-        if default is _T.BROKEN_SHELL:
-            return False
-        if default is not None and default.strip() != "":
-            return _T.shell_spec_runs_first_command_only(default)
-        return False  # the runner default executes fully
+        return _T.shell_spec_runs_first_command_only(spec)
 
     @staticmethod
     def step_consumed_run_text(workflow_text, job, pos, run):
@@ -8012,7 +8776,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         anywhere else in the job header (see
         `yaml_job_header_has_poison` -- never a silent
         absent-default), as does a hidden `if:` key (see
-        `yaml_job_hides_key`)."""
+        `yaml_job_hides_key`). Explicit spellings (`? if` /
+        `: value`, per the shared pair scanner) decode like
+        plain ones -- a second spelling beside a plain one
+        duplicates, and an undecodable explicit entry reads
+        BROKEN_IF too."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
@@ -8027,13 +8795,19 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 line, 4, "if")
             if keyed is not None:
-                found.append((pos, keyed))
+                found.append((keyed, lines[pos + 1:]))
+        explicit, explicit_broken_at = \
+            TestMatrixRow0.yaml_block_explicit_pairs(lines, 4)
+        if explicit_broken_at:
+            return TestMatrixRow0.BROKEN_IF
+        for key, erest, efollow, _ in explicit:
+            if key == "if":
+                found.append((erest, efollow))
         if len(found) > 1:
             return TestMatrixRow0.DUPLICATE_IF
         if not found:
             return None
-        pos, keyed = found[0]
-        follow = lines[pos + 1:]
+        keyed, follow = found[0]
         if TestMatrixRow0.yaml_value_text_is_poisoned(keyed):
             return TestMatrixRow0.BROKEN_IF
         if not TestMatrixRow0.yaml_block_value_has_trailing_content(
@@ -8061,7 +8835,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         poisoned line anywhere else in the job header (see
         `yaml_job_header_has_poison`), a poisoned same-line
         value (see `yaml_value_text_is_poisoned`), or a hidden
-        `continue-on-error:` key (see `yaml_job_hides_key`)."""
+        `continue-on-error:` key (see `yaml_job_hides_key`).
+        Explicit spellings (`? continue-on-error` / `: value`,
+        per the shared pair scanner) decode like plain ones --
+        a second spelling beside a plain one duplicates, and an
+        undecodable explicit entry yields BROKEN_CONTINUE too."""
         section = TestMatrixRow0.job_section(workflow_text, job)
         if not section:
             return None
@@ -8070,12 +8848,20 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return TestMatrixRow0.BROKEN_CONTINUE
         if TestMatrixRow0.yaml_job_hides_key(workflow_text, job):
             return TestMatrixRow0.BROKEN_CONTINUE
+        lines = TestMatrixRow0.yaml_text_lines(section)
         found = []
-        for line in TestMatrixRow0.yaml_text_lines(section):
+        for line in lines:
             keyed = TestMatrixRow0.yaml_indented_keyed_value(
                 line, 4, "continue-on-error")
             if keyed is not None:
                 found.append(keyed)
+        explicit, explicit_broken_at = \
+            TestMatrixRow0.yaml_block_explicit_pairs(lines, 4)
+        if explicit_broken_at:
+            return TestMatrixRow0.BROKEN_CONTINUE
+        for key, erest, _, _ in explicit:
+            if key == "continue-on-error":
+                found.append(erest)
         if len(found) > 1:
             return TestMatrixRow0.BROKEN_CONTINUE
         if not found:
@@ -8283,7 +9069,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         `yaml_value_text_is_poisoned` /
         `yaml_body_line_is_poisoned` -- the post-`steps:` lines
         that header scan never sees), or a hidden `needs:` key
-        (see `yaml_job_hides_key`)."""
+        (see `yaml_job_hides_key`). Explicit spellings
+        (`? needs` / `: value`, per the shared pair scanner)
+        decode like plain ones -- a second spelling beside a
+        plain one duplicates, and an undecodable explicit entry
+        yields None too."""
         _T = TestMatrixRow0
         section = _T.job_section(workflow_text, job)
         if not section:
@@ -8294,7 +9084,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             return None
         lines = _T.yaml_text_lines(section)
         found = None
-        block_start = None
+        block_lines = []
         for pos, line in enumerate(lines):
             keyed = _T.yaml_indented_keyed_value(line, 4, "needs")
             if keyed is None:
@@ -8302,7 +9092,18 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if found is not None:
                 return None  # duplicated key: broken
             found = keyed
-            block_start = pos + 1
+            block_lines = lines[pos + 1:]
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 4)
+        if explicit_broken_at:
+            return None
+        for key, erest, efollow, _ in explicit:
+            if key != "needs":
+                continue
+            if found is not None:
+                return None  # duplicated key: broken
+            found = erest
+            block_lines = efollow
         if found is None:
             return []
         if _T.yaml_value_text_is_poisoned(found):
@@ -8319,7 +9120,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
         if rest == "":
             names = []
-            for line in lines[block_start:]:
+            for line in block_lines:
                 if line.strip() == "" or re.match(r"\s*#", line):
                     if _T.yaml_body_line_is_poisoned(line):
                         return None
@@ -8509,7 +9310,11 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         never runs, so no route is admitted (fail closed). A
         poisoned line in the `on:` region (see
         `yaml_on_region_has_poison`) reads as `(set(), {})`
-        too -- never a silent admit-all."""
+        too -- never a silent admit-all. An explicit spelling
+        (`? on` / `: value`, per the shared pair scanner)
+        decodes like the plain key -- a second spelling beside
+        a plain one duplicates, and an undecodable explicit
+        entry reads as `(set(), {})` too."""
         _T = TestMatrixRow0
         if _T.yaml_on_region_has_poison(workflow_text):
             return (set(), {})
@@ -8517,13 +9322,25 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         hits = [pos for pos, line in enumerate(lines)
                 if _T.yaml_indented_keyed_value(
                     line, 0, "on") is not None]
-        if not hits:
-            return None
-        if len(hits) > 1:
+        explicit, explicit_broken_at = \
+            _T.yaml_block_explicit_pairs(lines, 0)
+        if explicit_broken_at:
+            return (set(), {})
+        expon = [(erest, efollow)
+                 for key, erest, efollow, _ in explicit
+                 if key == "on"]
+        if len(hits) + len(expon) > 1:
             return (set(), {})  # duplicated `on:`: invalid
-        rest = _T.strip_yaml_comment(
-            _T.yaml_indented_keyed_value(
-                lines[hits[0]], 0, "on")).strip()
+        if not hits and not expon:
+            return None
+        if expon:
+            rest = _T.strip_yaml_comment(expon[0][0]).strip()
+            scan, start = expon[0][1], 0
+        else:
+            rest = _T.strip_yaml_comment(
+                _T.yaml_indented_keyed_value(
+                    lines[hits[0]], 0, "on")).strip()
+            scan, start = lines, hits[0] + 1
         if rest != "":
             if rest.startswith("["):
                 closed = re.match(r"^\[(.*)\]$", rest)
@@ -8555,9 +9372,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
 
         events, push = set(), {}
         seen_events = set()
-        pos, total = hits[0] + 1, len(lines)
+        pos, total = start, len(scan)
         while pos < total:
-            line = lines[pos]
+            line = scan[pos]
             if line.strip() == "" or re.match(r"\s*#", line):
                 pos += 1
                 continue
@@ -8579,7 +9396,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 # Other events' sub-keys (`inputs:`, base
                 # `branches:` -- presence only): skipped.
                 while pos < total:
-                    sub = lines[pos]
+                    sub = scan[pos]
                     if sub.strip() == "" \
                             or re.match(r"\s*#", sub):
                         pos += 1
@@ -8590,7 +9407,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 continue
             seen_filters = set()
             while pos < total:
-                sub = lines[pos]
+                sub = scan[pos]
                 if sub.strip() == "" or re.match(r"\s*#", sub):
                     pos += 1
                     continue
@@ -8620,7 +9437,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 else:
                     items = []
                     while pos < total:
-                        item = lines[pos]
+                        item = scan[pos]
                         if item.strip() == "" \
                                 or re.match(r"\s*#", item):
                             pos += 1
@@ -27581,8 +28398,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         # asserted). Route-independent by construction (the
         # step's run text carries no route conditionals --
         # enablement per route stays the owned-cells test's job),
-        # so one extraction covers both CI routes.
+        # so one extraction covers both CI routes. Both CI legs
+        # run under the step's EFFECTIVE workflow shell AND its
+        # startup flags (the same resolution the ownership path
+        # uses -- never a bare default: a bare `bash` proved
+        # propagation under a shell/flags combo the container
+        # step never uses). The trap leg pins it: an exit trap
+        # enabled only when `-e` was present AT STARTUP must
+        # behave IDENTICALLY in the fixture and under the
+        # effective shell (while bare bash observably differs --
+        # the sharpness leg).
         scripts_before = sorted(p.name for p in SCRIPTS.iterdir())
+        # The execution environment's PATH (before the stub dir
+        # shadows `sh` below): the effective-shell binary
+        # resolves through it, never through the stub `sh`.
+        real_path = self.env_base.get("PATH", "")
+        real_sh = shutil.which("sh", path=real_path)
+        self.assertIsNotNone(real_sh)
         bindir = self.fresh_path("suite-fail-bin")
         bindir.mkdir()
         self.write_stub(bindir / "python3", STUB_SUITE_FAIL_PYTHON)
@@ -27688,12 +28520,23 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertFalse(self.canonical_step_blocks_on_route(
             job_continued, "haskell", positions[0], "main"))
         self.assertEqual(consumed.count(suite_line + "\n"), 1)
+        # The canonical static step (a container step with no
+        # `shell:`/defaults level) runs under `sh -e`: the
+        # derived argv pins the binary AND the startup flags.
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                ci_text, "haskell", positions[0]),
+            "sh -e {0}")
         step_path = self.fresh_path("ci-static-step.sh")
         step_path.write_text(consumed + "\n")
+        step_argv = self.step_effective_shell_argv(
+            ci_text, "haskell", positions[0], step_path,
+            path=real_path)
+        self.assertEqual(step_argv, [real_sh, "-e", str(step_path)])
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            ["bash", str(step_path)], cwd=str(REPO), env=env,
+            step_argv, cwd=str(REPO), env=env,
             capture_output=True, text=True, timeout=300)
         self.assertEqual(proc.returncode, 23, proc.stderr[-2000:])
         calls = call_log.read_text().splitlines()
@@ -27706,10 +28549,14 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             consumed.replace(suite_line + "\n",
                              "set +e\n" + suite_line + "\nset -e\n")
             + "\n")
+        mut_argv = self.step_effective_shell_argv(
+            ci_text, "haskell", positions[0], mut_step,
+            path=real_path)
+        self.assertEqual(mut_argv, [real_sh, "-e", str(mut_step)])
         if call_log.exists():
             call_log.unlink()
         proc = subprocess.run(
-            ["bash", str(mut_step)], cwd=str(REPO), env=env,
+            mut_argv, cwd=str(REPO), env=env,
             capture_output=True, text=True, timeout=300)
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         calls = call_log.read_text().splitlines()
@@ -27717,8 +28564,676 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
         self.assertNotEqual(calls[-1], want_call)
         self.assertFalse(
             any(line.startswith("DOCKER: ") for line in calls))
+        # Negative control: an exit trap enabled ONLY when `-e`
+        # was present AT STARTUP (before the step's own `set`
+        # line runs) must behave IDENTICALLY in the fixture and
+        # under the effective shell -- while bare `bash` (the old
+        # stub default, no `-e` at startup) observably differs.
+        # The suite RAN in all three (the call log proves the rc
+        # difference is the trap, not a skip).
+        trap_step = self.fresh_path("ci-static-step-trap.sh")
+        trap_step.write_text(
+            "case $- in *e*) trap 'exit 0' EXIT;; esac\n"
+            + consumed + "\n")
+        trap_argv = self.step_effective_shell_argv(
+            ci_text, "haskell", positions[0], trap_step,
+            path=real_path)
+        self.assertEqual(trap_argv, [real_sh, "-e", str(trap_step)])
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            trap_argv, cwd=str(REPO), env=env,
+            capture_output=True, text=True, timeout=300)
+        fixture_rc = proc.returncode
+        fixture_calls = call_log.read_text().splitlines()
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            [real_sh, "-e", str(trap_step)], cwd=str(REPO), env=env,
+            capture_output=True, text=True, timeout=300)
+        effective_rc = proc.returncode
+        effective_calls = call_log.read_text().splitlines()
+        if call_log.exists():
+            call_log.unlink()
+        proc = subprocess.run(
+            ["bash", str(trap_step)], cwd=str(REPO), env=env,
+            capture_output=True, text=True, timeout=300)
+        bare_rc = proc.returncode
+        bare_calls = call_log.read_text().splitlines()
+        self.assertEqual(fixture_rc, 0)
+        self.assertEqual(effective_rc, 0)
+        self.assertEqual(bare_rc, 23)
+        for seen in (fixture_calls, effective_calls, bare_calls):
+            self.assertIn(want_call, seen)
+            self.assertEqual(seen[-1], want_call)
         self.assertEqual(
             sorted(p.name for p in SCRIPTS.iterdir()), scripts_before)
+
+    def test_effective_shell_resolution(self):
+        # The ONE effective-shell resolution (see
+        # `step_effective_shell_spec` -- shared by the ownership
+        # verdicts and the propagation legs): step `shell:` wins,
+        # else the job default, else the workflow default, else
+        # the runner default -- or the container default
+        # (`sh -e {0}`) when the job runs in a container. Both
+        # defaults execute fully (no `-n`); the container default
+        # additionally carries `-e` AT STARTUP (see the trap
+        # control in the propagation fixture). The argv helper
+        # substitutes `{0}` (appending the script when the spec
+        # has none) and resolves the program -- raising (fail
+        # closed) when the spec is broken or the program is not
+        # on the given PATH.
+        path = self.env_base.get("PATH", "")
+        real_sh = shutil.which("sh", path=path)
+        self.assertIsNotNone(real_sh)
+        real_bash = shutil.which("bash", path=path)
+        self.assertIsNotNone(real_bash)
+        container_job = (
+            "jobs:\n  haskell:\n    runs-on: ubuntu-latest\n"
+            "    container:\n      image: ubuntu:26.04\n"
+            "    steps:\n      - run: echo hi\n")
+        plain_job = (
+            "jobs:\n  haskell:\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - run: echo hi\n")
+        script = str(self.fresh_path("probe.sh"))
+        self.assertTrue(
+            self.job_has_container(container_job, "haskell"))
+        self.assertFalse(
+            self.job_has_container(plain_job, "haskell"))
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                container_job, "haskell", 0),
+            "sh -e {0}")
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                plain_job, "haskell", 0),
+            self.RUNNER_DEFAULT_SHELL)
+        for text in (container_job, plain_job):
+            self.assertTrue(
+                self.step_shell_executes(text, "haskell", 0))
+            self.assertFalse(
+                self.step_shell_runs_first_command_only(
+                    text, "haskell", 0))
+        self.assertEqual(
+            self.step_effective_shell_argv(
+                container_job, "haskell", 0, script, path=path),
+            [real_sh, "-e", script])
+        # A scalar `container:` image counts too.
+        scalar = plain_job.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    runs-on: ubuntu-latest\n"
+            "    container: ubuntu:26.04\n")
+        self.assertTrue(self.job_has_container(scalar, "haskell"))
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                scalar, "haskell", 0),
+            "sh -e {0}")
+        # An explicit `? container` counts too (the reader rides
+        # the shared pair scanner).
+        explicit = plain_job.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    runs-on: ubuntu-latest\n"
+            "    ? container\n"
+            "    : ubuntu:26.04\n")
+        self.assertTrue(
+            self.job_has_container(explicit, "haskell"))
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                explicit, "haskell", 0),
+            "sh -e {0}")
+        # A bare empty `container:` is null (absent -- the runner
+        # default stands); a duplicated one is undecidable (the
+        # spec breaks -- fail closed).
+        empty = plain_job.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    runs-on: ubuntu-latest\n    container:\n")
+        self.assertFalse(self.job_has_container(empty, "haskell"))
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                empty, "haskell", 0),
+            self.RUNNER_DEFAULT_SHELL)
+        dup = plain_job.replace(
+            "    runs-on: ubuntu-latest\n",
+            "    runs-on: ubuntu-latest\n"
+            "    container: aaa\n    container: bbb\n")
+        self.assertIsNone(self.job_has_container(dup, "haskell"))
+        self.assertIs(
+            self.step_effective_shell_spec(dup, "haskell", 0),
+            self.BROKEN_SHELL)
+        self.assertFalse(
+            self.step_shell_executes(dup, "haskell", 0))
+        with self.assertRaises(ValueError):
+            self.step_effective_shell_argv(
+                dup, "haskell", 0, script, path=path)
+        # An explicit `? shell` wins like a plain one.
+        exp_shell = container_job.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n"
+            "        ? shell\n"
+            "        : bash --version {0}\n")
+        self.assertEqual(
+            self.step_effective_shell_spec(
+                exp_shell, "haskell", 0),
+            "bash --version {0}")
+        self.assertEqual(
+            self.step_effective_shell_argv(
+                exp_shell, "haskell", 0, script, path=path),
+            [real_bash, "--version", script])
+        # A spec without `{0}` appends the script; an absolute
+        # program stands as-is; an unresolvable program raises.
+        nosub = container_job.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n        shell: bash\n")
+        self.assertEqual(
+            self.step_effective_shell_argv(
+                nosub, "haskell", 0, script, path=path),
+            [real_bash, script])
+        abspath = container_job.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n        shell: /bin/sh {0}\n")
+        self.assertEqual(
+            self.step_effective_shell_argv(
+                abspath, "haskell", 0, script, path=path),
+            ["/bin/sh", script])
+        unknown = container_job.replace(
+            "      - run: echo hi\n",
+            "      - run: echo hi\n"
+            "        shell: nosuchshell-xyz {0}\n")
+        with self.assertRaises(ValueError):
+            self.step_effective_shell_argv(
+                unknown, "haskell", 0, script, path=path)
+        # A bad step index resolves nothing.
+        self.assertIs(
+            self.step_effective_shell_spec(
+                container_job, "haskell", 9),
+            self.BROKEN_SHELL)
+        with self.assertRaises(ValueError):
+            self.step_effective_shell_argv(
+                container_job, "haskell", 9, script, path=path)
+
+    def test_explicit_mapping_keys_decode_or_fail_closed(self):
+        # Explicit-mapping keys (`? key` / `: value`) must neither
+        # hide a canonical step name nor pass silently: the
+        # split-line forms decode (plain or quoted keys, dash or
+        # body position -- all probed valid in PyYAML 6.0.3), so
+        # an explicit canonical twin counts (count 2 -- a
+        # duplicate -- and BOTH routes' proven sets are EMPTY, a
+        # same-spelling-blind gate credits the text instead);
+        # the same-line form (`? name : ...` -- a probed
+        # ConstructorError: the key node swallows the pair, so
+        # no value is defined) reads UNDECODABLE (count stays 1
+        # but the gate withholds every route -- never a silent
+        # non-canonical). Every sibling key path shares the one
+        # pair scanner (same root -- step run/if/id/shell/name/
+        # workdir/continue-on-error, job if/needs/
+        # continue-on-error/shell/workdir, workflow shell/
+        # workdir, the top-level `on:`), pinned below; the
+        # structural readers (job names, the `steps:` opener)
+        # stay plain-only and fail LOUD on explicit spellings
+        # (no section/items -- never a silent credit).
+        parity = load_parity()
+        ci_text = (REPO / ".github" / "workflows" / "ci.yml"
+                   ).read_text()
+        want = ("scripts/test-gate-modes.py",
+                ("TestControllerContract", "TestMatrixRow0"))
+        static_head = "      - name: Static gates (build-free)\n"
+        self.assertEqual(ci_text.count(static_head), 1)
+        hlint_head = "      - name: HLint ratchet (no new hints)\n"
+        self.assertEqual(ci_text.count(hlint_head), 1)
+        scoped_line = ("python3 scripts/test-gate-modes.py"
+                       " TestControllerContract TestMatrixRow0")
+        self.assertIn(scoped_line, ci_text)
+
+        def twin(body):
+            # A second haskell step (`body` complete with its own
+            # dash line) ahead of the HLint step -- the static
+            # step itself stays byte-identical.
+            return ci_text.replace(hlint_head, body + hlint_head)
+
+        def routes_of(text):
+            return (
+                self.ci_static_step_invocations_on_route(
+                    parity, text, "pr"),
+                self.ci_static_step_invocations_on_route(
+                    parity, text, "main"))
+
+        # The reported shape: a split-line explicit-name twin --
+        # the workflow carries TWO canonical names (probed), so
+        # the count is 2 and BOTH routes prove nothing.
+        split_twin = twin(
+            "      - ? name\n"
+            "        : \"Static gates (build-free)\"\n"
+            "        run: echo twin\n")
+        self.assertIn(scoped_line, split_twin)
+        self.assertEqual(
+            self.static_step_name_count(split_twin), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(split_twin), 0)
+        pr, main = routes_of(split_twin)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # Quoted-key variants (single and double quotes) decode
+        # the same way (both probed valid).
+        for quote in ("'", '"'):
+            with self.subTest(quote=quote):
+                quoted = twin(
+                    "      - ? %sname%s\n"
+                    "        : \"Static gates (build-free)\"\n"
+                    "        run: echo twin\n" % (quote, quote))
+                self.assertEqual(
+                    self.static_step_name_count(quoted), 2)
+                self.assertEqual(
+                    self.static_step_undecodable_count(quoted), 0)
+                pr, main = routes_of(quoted)
+                self.assertEqual(pr, [])
+                self.assertEqual(main, [])
+        # The pair split across body lines (the dash carries an
+        # unrelated key) decodes too.
+        body_twin = twin(
+            "      - run: echo twin\n"
+            "        ? name\n"
+            "        : \"Static gates (build-free)\"\n")
+        self.assertEqual(
+            self.static_step_name_count(body_twin), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(body_twin), 0)
+        pr, main = routes_of(body_twin)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # A flow-map explicit twin (`{? name: ...}` -- probed
+        # valid, no separation needed in flow) counts as well.
+        flow_twin = twin(
+            "      - {? name: \"Static gates (build-free)\","
+            " run: echo twin}\n")
+        self.assertEqual(
+            self.static_step_name_count(flow_twin), 2)
+        self.assertEqual(
+            self.static_step_undecodable_count(flow_twin), 0)
+        pr, main = routes_of(flow_twin)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # The same-line forms (dash and body) carry no defined
+        # value (probed ConstructorError): UNDECODABLE -- the
+        # count stays 1 but BOTH routes prove nothing (never a
+        # silent non-canonical).
+        for same in ("      - ? name"
+                     " : \"Static gates (build-free)\"\n"
+                     "        run: echo twin\n",
+                     "      - run: echo twin\n"
+                     "        ? name"
+                     " : \"Static gates (build-free)\"\n"):
+            with self.subTest(same=same.splitlines()[0]):
+                text = twin(same)
+                self.assertEqual(
+                    self.static_step_name_count(text), 1)
+                self.assertEqual(
+                    self.static_step_undecodable_count(text), 1)
+                pr, main = routes_of(text)
+                self.assertEqual(pr, [])
+                self.assertEqual(main, [])
+        # A SOLO explicit canonical step (the static step's own
+        # name rewritten, its run block untouched) still counts
+        # ONE with nothing undecodable -- decoding preserves the
+        # name read on valid docs (a blanket fail-closed gate
+        # reports undecodable instead) -- and still blocks on
+        # both routes with its run text intact. The route
+        # invocation gate itself raises here (loud, never a
+        # silent credit OR a silent empty): its parity half finds
+        # the step by raw marker text, which the rewrite removed
+        # -- an explicit-named workflow is therefore unprovable
+        # end-to-end until that half learns the spelling.
+        solo = ci_text.replace(
+            static_head,
+            "      - ? name\n"
+            "        : \"Static gates (build-free)\"\n")
+        self.assertEqual(self.static_step_name_count(solo), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(solo), 0)
+        solo_items = self.job_step_items(solo, "haskell")
+        solo_pos = [
+            pos for pos, (dash_indent, first, body) in enumerate(
+                solo_items)
+            if self.haskell_step_name(dash_indent, first, body)
+            == self.STATIC_STEP_NAME]
+        self.assertEqual(len(solo_pos), 1)
+        run, _, _ = self.job_steps(solo, "haskell")[solo_pos[0]]
+        self.assertIn(
+            scoped_line,
+            self.step_consumed_run_text(
+                solo, "haskell", solo_pos[0], run))
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            solo, "haskell", solo_pos[0], "pr"))
+        self.assertTrue(self.canonical_step_blocks_on_route(
+            solo, "haskell", solo_pos[0], "main"))
+        with self.assertRaises(ValueError):
+            routes_of(solo)
+        # An explicit NULL name (`? name` with no `: value` --
+        # probed null, never canonical) disturbs nothing.
+        null_twin = twin(
+            "      - ? name\n"
+            "        run: echo twin\n")
+        self.assertEqual(
+            self.static_step_name_count(null_twin), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(null_twin), 0)
+        pr, main = routes_of(null_twin)
+        self.assertIn(want, pr)
+        self.assertIn(want, main)
+        # An explicit pair for an UNKNOWN key inside the static
+        # step disturbs nothing either (no over-close).
+        unknown = ci_text.replace(
+            static_head,
+            static_head
+            + "        ? odd-future-key\n"
+            + "        : some-value\n")
+        self.assertEqual(self.static_step_name_count(unknown), 1)
+        self.assertEqual(
+            self.static_step_undecodable_count(unknown), 0)
+        pr, main = routes_of(unknown)
+        self.assertIn(want, pr)
+        self.assertIn(want, main)
+        # A dangling `: value` (no `?` opener -- probed
+        # ParserError) inside the static step fails closed: the
+        # step's own name reads undecodable (count 0 -- like a
+        # poisoned plain item, whose present key breaks too).
+        dangling = ci_text.replace(
+            static_head,
+            static_head + "        : \"stray value\"\n")
+        self.assertEqual(
+            self.static_step_name_count(dangling), 0)
+        self.assertEqual(
+            self.static_step_undecodable_count(dangling), 1)
+        pr, main = routes_of(dangling)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # A plain name beside an explicit twin of the SAME step
+        # duplicates (broken -- the gate withholds).
+        dup = ci_text.replace(
+            static_head,
+            static_head
+            + "        ? name\n"
+            + "        : \"another name\"\n")
+        self.assertEqual(
+            self.static_step_undecodable_count(dup), 1)
+        pr, main = routes_of(dup)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # The structural readers stay plain-only and fail LOUD:
+        # an explicit `steps:` opener itemizes nothing (the
+        # invocation gate raises -- missing canonical step --
+        # never a silent credit), and an explicit job name opens
+        # no section.
+        job_at = ci_text.index("  haskell:\n")
+        steps_at = ci_text.index("    steps:\n", job_at)
+        no_steps = (ci_text[:steps_at] + "    ? steps\n    :\n"
+                    + ci_text[steps_at + len("    steps:\n"):])
+        self.assertNotEqual(no_steps, ci_text)
+        self.assertEqual(
+            self.job_step_items(no_steps, "haskell"), [])
+        with self.assertRaises(ValueError):
+            self.ci_static_step_invocations_on_route(
+                parity, no_steps, "pr")
+        no_job = ci_text.replace(
+            "  haskell:\n", "  ? haskell\n  :\n", 1)
+        self.assertNotEqual(no_job, ci_text)
+        self.assertEqual(self.job_section(no_job, "haskell"), "")
+
+        # Sibling paths decode through the shared scanner
+        # (direct triples -- dash indent 6, gap 1, key column 8).
+        self.assertEqual(
+            self.step_run_text(
+                6, " ? run", ["        : echo hi"]), "echo hi")
+        self.assertEqual(
+            self.step_run_text(
+                6, "run: echo plain",
+                ["        ? run", "        : echo twin"]),
+            "echo plain")
+        self.assertEqual(
+            self.haskell_step_id(
+                6, " ? id", ["        : build"]), "build")
+        self.assertEqual(
+            self.haskell_step_condition(
+                6, " ? if", ["        : false"]), "false")
+        self.assertEqual(
+            self.haskell_step_shell(
+                6, "run: echo", ["        ? shell",
+                                 "        : bash"]), "bash")
+        self.assertEqual(
+            self.haskell_step_workdir(
+                6, "run: echo", ["        ? working-directory",
+                                 "        : /tmp"]), "/tmp")
+        self.assertEqual(
+            self.haskell_step_continue_on_error(
+                6, " ? continue-on-error",
+                ["        : true"]), "true")
+        self.assertIs(
+            self.haskell_step_continue_on_error(
+                6, "continue-on-error: false",
+                ["        ? continue-on-error",
+                 "        : true"]),
+            self.BROKEN_CONTINUE)
+        same_line = self.haskell_step_name(
+            6, " ? name : stray", ["        run: echo"])
+        self.assertIsNotNone(same_line)
+        self.assertNotIsInstance(same_line, str)
+        # An explicit block-scalar run decodes through the shared
+        # block machinery (byte-identical to its plain twin).
+        self.assertEqual(
+            self.step_run_text(
+                6, " ? run",
+                ["        : |", "          echo a",
+                 "          echo b"]),
+            self.step_run_text(
+                6, "run: |",
+                ["          echo a", "          echo b"]))
+        self.assertEqual(
+            self.step_run_text(
+                6, " ? run",
+                ["        : |", "          echo a",
+                 "          echo b"]),
+            "echo a\necho b")
+        # Job-level readers decode too (constructed texts).
+        job = ("jobs:\n  haskell:\n    runs-on: x\n%s"
+               "    steps:\n      - run: echo\n")
+        self.assertEqual(
+            self.job_condition(
+                job % "    ? if\n    : false\n"), "false")
+        self.assertEqual(
+            self.job_continue_on_error(
+                job % "    ? continue-on-error\n    : true\n"),
+            "true")
+        self.assertEqual(
+            self.job_needs(
+                job % "    ? needs\n    : [aaa, bbb]\n",
+                "haskell"),
+            ["aaa", "bbb"])
+        self.assertEqual(
+            self.job_needs(
+                job % "    ? needs\n    :\n"
+                "      - aaa\n      - bbb\n",
+                "haskell"),
+            ["aaa", "bbb"])
+        self.assertEqual(
+            self.job_shell_default(
+                job % "    defaults:\n      run:\n"
+                "        ? shell\n        : bash\n",
+                "haskell"),
+            "bash")
+        self.assertEqual(
+            self.job_shell_default(
+                job % "    defaults:\n      ? run\n      :\n"
+                "        shell: bash\n",
+                "haskell"),
+            "bash")
+        self.assertEqual(
+            self.job_workdir_default(
+                job % "    ? defaults\n    :\n"
+                "      run:\n"
+                "        working-directory: /tmp\n",
+                "haskell"),
+            "/tmp")
+        self.assertEqual(
+            self.workflow_shell_default(
+                "? defaults\n:\n  run:\n    shell: bash\n"
+                "jobs:\n  haskell:\n    runs-on: x\n"),
+            "bash")
+        self.assertEqual(
+            self.workflow_workdir_default(
+                "defaults:\n  run:\n    ? working-directory\n"
+                "    : /tmp\n"
+                "jobs:\n  haskell:\n    runs-on: x\n"),
+            "/tmp")
+        # The top-level `on:` decodes (scalar and mapping); a
+        # same-line `? on : ...` admits nothing (fail closed,
+        # never admit-all).
+        self.assertEqual(
+            self.workflow_on_block(
+                "? on\n: push\njobs:\n  x:\n    runs-on: x\n"),
+            ({"push"}, {}))
+        self.assertEqual(
+            self.workflow_on_block(
+                "? on\n:\n  push:\n    branches: [main]\n"
+                "jobs:\n  x:\n    runs-on: x\n"),
+            ({"push"}, {"branches": ["main"]}))
+        self.assertEqual(
+            self.workflow_on_block(
+                "? on : push\njobs:\n  x:\n    runs-on: x\n"),
+            (set(), {}))
+
+    def test_explicit_failure_policy_fails_the_gate(self):
+        # An explicit `continue-on-error: true` -- at the step
+        # level or the job level -- must read NON-blocking on
+        # BOTH routes (negative controls for each route: the
+        # mutant fails the gate on PR and on main -- a
+        # same-spelling-blind gate keeps reporting blocking).
+        # The explicit-false twins stay blocking on both routes
+        # (decode precision -- a blanket fail-closed gate would
+        # fail them too). Same-line spellings read BROKEN (the
+        # probed ConstructorError) -- non-blocking, so the gate
+        # fails those as well.
+        parity = load_parity()
+        ci_text = (REPO / ".github" / "workflows" / "ci.yml"
+                   ).read_text()
+        want = ("scripts/test-gate-modes.py",
+                ("TestControllerContract", "TestMatrixRow0"))
+        static_head = "      - name: Static gates (build-free)\n"
+        self.assertEqual(ci_text.count(static_head), 1)
+        job_head = "  haskell:\n    needs: release-request\n"
+        self.assertEqual(ci_text.count(job_head), 1)
+        items = self.job_step_items(ci_text, "haskell")
+        positions = [
+            pos for pos, (dash_indent, first, body) in enumerate(
+                items)
+            if self.haskell_step_name(dash_indent, first, body)
+            == self.STATIC_STEP_NAME]
+        self.assertEqual(len(positions), 1)
+        pos = positions[0]
+        scoped_line = ("python3 scripts/test-gate-modes.py"
+                       " TestControllerContract TestMatrixRow0")
+
+        def routes_of(text):
+            return (
+                self.ci_static_step_invocations_on_route(
+                    parity, text, "pr"),
+                self.ci_static_step_invocations_on_route(
+                    parity, text, "main"))
+
+        def blocks(text, route):
+            return self.canonical_step_blocks_on_route(
+                text, "haskell", pos, route)
+
+        # The live workflow blocks on both routes (control).
+        self.assertTrue(blocks(ci_text, "pr"))
+        self.assertTrue(blocks(ci_text, "main"))
+        # Step-level explicit-true (split-line): non-blocking on
+        # BOTH routes, and both proven sets are EMPTY.
+        step_true = ci_text.replace(
+            static_head,
+            static_head
+            + "        ? continue-on-error\n"
+            + "        : true\n")
+        self.assertIn(scoped_line, step_true)
+        self.assertFalse(blocks(step_true, "pr"))
+        self.assertFalse(blocks(step_true, "main"))
+        pr, main = routes_of(step_true)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # Job-level explicit-true (split-line): same on both.
+        job_true = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    ? continue-on-error\n"
+            "    : true\n"
+            "    needs: release-request\n")
+        self.assertIn(scoped_line, job_true)
+        self.assertFalse(blocks(job_true, "pr"))
+        self.assertFalse(blocks(job_true, "main"))
+        pr, main = routes_of(job_true)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # Quoted-key explicit-true at both levels: same on both.
+        step_quoted = ci_text.replace(
+            static_head,
+            static_head
+            + '        ? "continue-on-error"\n'
+            + "        : true\n")
+        self.assertFalse(blocks(step_quoted, "pr"))
+        self.assertFalse(blocks(step_quoted, "main"))
+        pr, main = routes_of(step_quoted)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        job_quoted = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    ? 'continue-on-error'\n"
+            "    : true\n"
+            "    needs: release-request\n")
+        self.assertFalse(blocks(job_quoted, "pr"))
+        self.assertFalse(blocks(job_quoted, "main"))
+        pr, main = routes_of(job_quoted)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # Same-line explicit-true at both levels (undecodable --
+        # BROKEN reads non-blocking): the gate fails both too.
+        step_same = ci_text.replace(
+            static_head,
+            static_head
+            + "        ? continue-on-error : true\n")
+        self.assertFalse(blocks(step_same, "pr"))
+        self.assertFalse(blocks(step_same, "main"))
+        pr, main = routes_of(step_same)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        job_same = ci_text.replace(
+            job_head,
+            "  haskell:\n"
+            "    ? continue-on-error : true\n"
+            "    needs: release-request\n")
+        self.assertFalse(blocks(job_same, "pr"))
+        self.assertFalse(blocks(job_same, "main"))
+        pr, main = routes_of(job_same)
+        self.assertEqual(pr, [])
+        self.assertEqual(main, [])
+        # Explicit-false twins (decode precision): blocking on
+        # BOTH routes, and both proven sets still carry the
+        # scoped command.
+        for text in (
+                ci_text.replace(
+                    static_head,
+                    static_head
+                    + "        ? continue-on-error\n"
+                    + "        : false\n"),
+                ci_text.replace(
+                    job_head,
+                    "  haskell:\n"
+                    "    ? continue-on-error\n"
+                    "    : false\n"
+                    "    needs: release-request\n")):
+            self.assertTrue(blocks(text, "pr"))
+            self.assertTrue(blocks(text, "main"))
+            pr, main = routes_of(text)
+            self.assertIn(want, pr)
+            self.assertIn(want, main)
 
     def test_task0_funnel_shape_snapshot(self):
         # SNAPSHOT (fixture data ONLY -- no live reads): the stage-0
