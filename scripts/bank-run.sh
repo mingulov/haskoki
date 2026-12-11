@@ -723,6 +723,37 @@ print(digest.hexdigest())
 PYEOF
 }
 
+# Safe post-read of a classifier stdout capture file: the redirect creates
+# the path before the classifier runs, so a returned classifier can print
+# its verdict to the open fd, then swap the path for a FIFO and exit 0 --
+# a blocking by-path read would then hang the controller forever with no
+# writer. Open NONBLOCKING and validate the descriptor as a REGULAR FILE
+# post-open (never stat-then-open, the R46-2 pattern); print the bytes only
+# when regular, else print nothing. Always exits 0: callers map empty
+# output through their existing fail-closed paths (first call: the
+# classifier-error substitution; reclassify: skip).
+read_regular_stdout() {
+  python3 - "$1" <<'PYEOF'
+import os, stat, sys
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SystemExit(0)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        sys.stdout.buffer.write(b"".join(chunks))
+    finally:
+        os.close(fd)
+except OSError:
+    raise SystemExit(0)
+PYEOF
+}
+
 PREV_REV=""
 PREV_PATH=""
 PREV_MODE=""
@@ -827,22 +858,51 @@ TOOLCHAIN_MID=$(resolve_toolchain_id)
 # the bankability gates below; it cannot override any of them.
 CLASSIFIER="$CHECKOUT_DIR/scripts/decide-mode.sh"
 VERDICT_FILE="$EVIDENCE_DIR/classifier.verdict"
+# Capture paths are controller-owned scratch, always fully rewritten: clear
+# any planted FIFO/symlink/dir before each capture open, so nothing the
+# classifier left behind can hang a capture open (a FIFO at a redirect
+# target would block the open with no reader). The clear is best-effort
+# (if it cannot run, the redirect below fails instead -- substitution or
+# skip -- never a hang).
+rm -rf "$EVIDENCE_DIR/classifier.stdout" "$EVIDENCE_DIR/classifier.stderr" \
+  2>/dev/null || true
 if [ -x "$CLASSIFIER" ]; then
   # Capture to a FILE first: $(...) strips trailing newlines, which would
   # make the missing-newline case unobservable. The grammar below enforces
-  # the binding newline-exact shape (single line, one trailing \n).
+  # the binding newline-exact shape (single line, one trailing \n). The
+  # post-read opens NONBLOCKING and validates the descriptor as a REGULAR
+  # FILE (the R46-2 pattern): a FIFO swapped under the capture path by the
+  # returned classifier resolves to unreadable -- the existing
+  # classifier-error substitution -- instead of hanging the controller.
   set +e
   bash "$CLASSIFIER" "$PRE_FILE" >"$EVIDENCE_DIR/classifier.stdout" \
     2>"$EVIDENCE_DIR/classifier.stderr"
   CLF_RC=$?
   set -e
+  # The verdict path is cleared AFTER the classifier ran (it learned the
+  # evidence dir from its input, so it could have planted a FIFO there):
+  # the verdict write below must never block on a planted FIFO.
+  rm -rf "$VERDICT_FILE" 2>/dev/null || true
   MODE=$(python3 - "$CLF_RC" "$EVIDENCE_DIR/classifier.stdout" \
     "$VERDICT_FILE" <<'PYEOF'
-import re, sys
+import os, re, stat, sys
 rc = int(sys.argv[1])
+def read_regular(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file: %s" % path)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 try:
-    with open(sys.argv[2], "rb") as handle:
-        text = handle.read().decode("ascii")
+    text = read_regular(sys.argv[2]).decode("ascii")
 except (OSError, UnicodeDecodeError):
     text = ""
 match = re.fullmatch(r"mode=(full|task)( reason=([a-z0-9-]+))?\n", text)
@@ -856,7 +916,7 @@ print(re.fullmatch(r"mode=(full|task)( reason=[a-z0-9-]+)?\n",
                    verdict).group(1))
 PYEOF
 )
-  CLF_OUT=$(cat "$EVIDENCE_DIR/classifier.stdout")
+  CLF_OUT=$(read_regular_stdout "$EVIDENCE_DIR/classifier.stdout")
   printf 'bank-run: classifier rc=%s out=%s\n' "$CLF_RC" "$CLF_OUT" >&2
 else
   printf 'mode=full reason=classifier-error\n' >"$VERDICT_FILE"
@@ -986,12 +1046,19 @@ fi
 # was already logged at the first call); a failing second call never
 # fails the run.
 if [ -x "$CLASSIFIER" ]; then
+  # Cleared AFTER the first call ran (it could have planted FIFOs at these
+  # paths): the redirect below must never block on a planted FIFO. The
+  # post-read is the nonblocking regular-file read above: an unreadable
+  # second-call capture is SKIPPED (logged empty, no verdict -- this call
+  # is observability-only and feeds nothing).
+  rm -rf "$EVIDENCE_DIR/reclassify.stdout" "$EVIDENCE_DIR/reclassify.stderr" \
+    2>/dev/null || true
   set +e
   bash "$CLASSIFIER" "$PRE_FILE" >"$EVIDENCE_DIR/reclassify.stdout" \
     2>"$EVIDENCE_DIR/reclassify.stderr"
   RECLASSIFY_RC=$?
   set -e
-  RECLASSIFY_OUT=$(cat "$EVIDENCE_DIR/reclassify.stdout")
+  RECLASSIFY_OUT=$(read_regular_stdout "$EVIDENCE_DIR/reclassify.stdout")
   printf 'bank-run: reclassify rc=%s out=%s\n' \
     "$RECLASSIFY_RC" "$RECLASSIFY_OUT" >&2
 fi
@@ -1029,17 +1096,28 @@ fi
 
 # Validates the ACTUAL handed checker checkout (the provisioned dir the
 # runner receives): exit 0 when it is exactly the verified PRE state (a
-# real dir, HEAD at the pin, status clean), nonzero on ANY deviation. The
-# non-regular walk runs FIRST and never opens a file (lstat only): a FIFO
-# planted under .git (verified: FIFO HEAD/index hang rev-parse/status
-# with no writer) drifts to restore instead of hanging, and a
-# git-invisible untracked FIFO in the worktree (verified: status stays
-# clean) drifts instead of passing. Under .git only files/dirs pass (a
-# symlink there could point git's reads at an outside FIFO); in the
-# worktree symlinks pass (tracked ones are pinned bytes, untracked ones
-# are status-visible dirt). Both classifier calls are finished here, so
-# no live adversary can swap between the walk and the git queries
-# (external races only).
+# real dir, HEAD at the pin, worktree bytes identical to the pin tree),
+# nonzero on ANY deviation. The non-regular walk runs FIRST and never
+# opens a file (lstat only): a FIFO planted under .git (verified: FIFO
+# HEAD/index hang rev-parse/status with no writer) drifts to restore
+# instead of hanging, and a git-invisible untracked FIFO in the worktree
+# (verified: status stays clean) drifts instead of passing. Under .git
+# only files/dirs pass (a symlink there could point git's reads at an
+# outside FIFO); in the worktree symlinks pass the walk (the byte check
+# below decides them against the pin). The worktree is then BYTE-VERIFIED
+# against the pin blobs with EXACT SET MATCH -- every tracked path's
+# worktree bytes hash-equal to its pin blob (symlink targets and +x bits
+# included), no extras, no missing -- because `status` on the
+# adversary-controlled .git is untrusted: index flags
+# (assume-unchanged/skip-worktree) and local config/excludes
+# (showUntrackedFiles, info/exclude) all report CLEAN over rewritten or
+# planted bytes (verified), while the byte check reads the worktree
+# directly and trusts no index/config state. The pin lookup itself is
+# sound: content is object-addressed under the pin SHA (unforgeable short
+# of a collision; replace/graft views are neutralized by the hermetic
+# environment), so ls-tree reports the true pin tree or fails closed.
+# Both classifier calls are finished here, so no live adversary can swap
+# between the walk and the queries below (external races only).
 validate_handed_checker() {
   python3 - "$1" <<'PYEOF' || return 1
 import os, stat, sys
@@ -1079,6 +1157,114 @@ PYEOF
     return 1
   fi
   [ -z "$_vh_status" ] || return 1
+  # Load-bearing worktree check: byte-verify against the pin blobs with
+  # exact set match (status above is retained only as a redundant
+  # reject-only tripwire for index tampering -- it can lie clean, so it
+  # can never accept what this check rejects).
+  python3 - "$1" "$2" <<'PYEOF' || return 1
+import hashlib, os, stat, subprocess, sys
+top, pin = sys.argv[1], sys.argv[2]
+def blob_sha(data):
+    return hashlib.sha1(
+        b"blob %d\0" % len(data) + data).hexdigest().encode("ascii")
+proc = subprocess.run(["git", "-C", top, "ls-tree", "-r", "-z", pin],
+                      capture_output=True)
+if proc.returncode != 0:
+    raise SystemExit(1)
+expected = {}
+for entry in proc.stdout.split(b"\0"):
+    if not entry:
+        continue
+    head, tab, rawpath = entry.partition(b"\t")
+    fields = head.split(b" ")
+    if not tab or len(fields) != 3:
+        raise SystemExit(1)
+    mode, typ, sha = fields
+    if typ != b"blob" or mode not in (b"100644", b"100755", b"120000"):
+        raise SystemExit(1)
+    if rawpath in expected:
+        raise SystemExit(1)
+    expected[rawpath] = (mode, sha)
+implied_dirs = set()
+for rawpath in expected:
+    parts = rawpath.split(b"/")
+    for i in range(1, len(parts)):
+        implied_dirs.add(b"/".join(parts[:i]))
+topb = os.fsencode(top)
+seen = set()
+found_dirs = set()
+try:
+    stack = [(topb, b"")]
+    while stack:
+        fulldir, reldir = stack.pop()
+        try:
+            names = os.listdir(fulldir)
+        except OSError:
+            raise SystemExit(1)
+        for name in names:
+            rel = name if not reldir else reldir + b"/" + name
+            if not reldir and name == b".git":
+                continue
+            try:
+                st = os.lstat(os.path.join(fulldir, name))
+            except OSError:
+                raise SystemExit(1)
+            if stat.S_ISDIR(st.st_mode):
+                if rel in expected or rel in seen or rel in found_dirs:
+                    raise SystemExit(1)
+                found_dirs.add(rel)
+                stack.append((os.path.join(fulldir, name), rel))
+            elif stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                if rel in seen:
+                    raise SystemExit(1)
+                seen.add(rel)
+            else:
+                raise SystemExit(1)
+except OSError:
+    raise SystemExit(1)
+if seen != set(expected) or found_dirs != implied_dirs:
+    raise SystemExit(1)
+for rawpath, (mode, sha) in expected.items():
+    full = os.path.join(topb, rawpath)
+    try:
+        st = os.lstat(full)
+    except OSError:
+        raise SystemExit(1)
+    if mode == b"120000":
+        if not stat.S_ISLNK(st.st_mode):
+            raise SystemExit(1)
+        try:
+            target = os.readlink(full)
+        except OSError:
+            raise SystemExit(1)
+        if blob_sha(target) != sha:
+            raise SystemExit(1)
+        continue
+    if not stat.S_ISREG(st.st_mode):
+        raise SystemExit(1)
+    if bool(stat.S_IMODE(st.st_mode) & 0o111) != (mode == b"100755"):
+        raise SystemExit(1)
+    try:
+        fd = os.open(full, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        raise SystemExit(1)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SystemExit(1)
+        chunks = []
+        while True:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                raise SystemExit(1)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    if blob_sha(b"".join(chunks)) != sha:
+        raise SystemExit(1)
+PYEOF
   return 0
 }
 

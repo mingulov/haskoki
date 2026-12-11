@@ -2877,6 +2877,396 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "task")
         self.assert_handoff_matches_final(ev)
 
+    def stdout_swap_classifier(self, swap_call, swap_name):
+        """Always-task classifier that prints its verdict, then swaps the
+        NAMED capture path (classifier.stdout / reclassify.stdout) for a
+        FIFO and exits 0 -- on the SWAP_CALL-th invocation only (the count
+        lives in the evidence dir, which the PRE path reveals). Models a
+        returned classifier leaving a FIFO behind its own stdout: the
+        controller's post-read must complete without hanging. The caller
+        commits the result into the classified rev."""
+        return (
+            "#!/bin/sh\n# %s: stdout-swap classifier (fixture only).\n"
+            "ev=\"$(dirname \"$1\")\"\n"
+            "count_file=\"$ev/stub-classifier-count\"\n"
+            "count=$(cat \"$count_file\" 2>/dev/null || echo 0)\n"
+            "count=$((count + 1))\n"
+            "printf '%%s' \"$count\" > \"$count_file\"\n"
+            "log=\"$ev/stub-classifier-log.txt\"\n"
+            "printf 'saw=%%s\\n' \"$1\" >> \"$log\"\n"
+            "printf 'mode=task\\n' | tee -a \"$log\"\n"
+            "if [ \"$count\" -eq %d ]; then\n"
+            "rm -f \"$ev/%s\" && mkfifo \"$ev/%s\"\n"
+            "fi\n") % (STUB_SENTINEL, swap_call, swap_name, swap_name)
+
+    def capture_plant_classifier(self, plant_body):
+        """Always-task classifier that runs PLANT_BODY (FIFO plants at
+        controller capture paths) on its FIRST invocation, after printing
+        -- then answers task again on the second call. Models a returned
+        classifier salting capture paths the controller opens later (the
+        verdict path, the second call's redirect targets): no capture open
+        may hang. The caller commits the result into the classified rev."""
+        return (
+            "#!/bin/sh\n# %s: capture-plant classifier (fixture only).\n"
+            "ev=\"$(dirname \"$1\")\"\n"
+            "count_file=\"$ev/stub-classifier-count\"\n"
+            "count=$(cat \"$count_file\" 2>/dev/null || echo 0)\n"
+            "count=$((count + 1))\n"
+            "printf '%%s' \"$count\" > \"$count_file\"\n"
+            "log=\"$ev/stub-classifier-log.txt\"\n"
+            "printf 'saw=%%s\\n' \"$1\" >> \"$log\"\n"
+            "printf 'mode=task\\n' | tee -a \"$log\"\n"
+            "if [ \"$count\" -eq 1 ]; then\n" + plant_body +
+            "\nfi\n") % STUB_SENTINEL
+
+    def test_fifo_classifier_stdout_never_hangs_controller(self):
+        # A returned classifier prints its verdict to the open fd, then
+        # swaps the capture path for a FIFO and exits 0: the controller's
+        # by-path post-reads open NONBLOCKING and validate the descriptor
+        # as a regular file, so an unreadable FIRST-call capture flows
+        # through the EXISTING classifier-error substitution while an
+        # unreadable second-call (observability-only) capture is SKIPPED
+        # -- completion either way, never a hang. Capture OPENS are
+        # cleared first, so FIFO plants at the verdict path or the second
+        # call's redirect targets cannot hang an open either. Bounded by
+        # construction -- no writer ever appears and no blocking
+        # filesystem operation runs; the generous timeout only converts a
+        # regression hang into a failure instead of wedging the suite (a
+        # hang guard, not a timing assertion -- it never constrains a
+        # passing run's speed).
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        # First-call leg: classifier.stdout becomes a FIFO (no writer ever
+        # appears) while rc stays 0 -- the substitution fires (full, latch
+        # clear) and the run completes within the normal run.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.stdout_swap_classifier(1, "classifier.stdout"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung reading a FIFO first-call capture")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISFIFO(os.stat(
+            ev / "classifier.stdout").st_mode))
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=full reason=classifier-error\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        self.assertIn("bank-run: classifier rc=0 out=", proc.stderr)
+        # Reclassify leg: reclassify.stdout becomes a FIFO on the second
+        # call -- the capture is SKIPPED (logged empty) while the decisive
+        # first verdict stands, so task still dispatches end to end.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.stdout_swap_classifier(2, "reclassify.stdout"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung reading a FIFO reclassify capture")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISFIFO(os.stat(
+            ev / "reclassify.stdout").st_mode))
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "classifier.stdout").st_mode))
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        self.assertIn("bank-run: reclassify rc=0 out=", proc.stderr)
+        # Verdict-plant leg: the first call plants a FIFO at the verdict
+        # path -- the controller clears it before writing, so the valid
+        # task verdict lands and task dispatches.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.capture_plant_classifier(
+                'rm -f "$ev/classifier.verdict" && '
+                'mkfifo "$ev/classifier.verdict"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung writing a planted verdict path")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "classifier.verdict").st_mode))
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Redirect-plant leg: the first call plants FIFOs at the second
+        # call's redirect targets -- the controller clears them before
+        # redirecting, so the second call runs (count 2) and task
+        # dispatches with regular reclassify captures.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.capture_plant_classifier(
+                'rm -f "$ev/reclassify.stdout" '
+                '"$ev/reclassify.stderr" && '
+                'mkfifo "$ev/reclassify.stdout" '
+                '"$ev/reclassify.stderr"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung opening a planted redirect target")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "reclassify.stdout").st_mode))
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "reclassify.stderr").st_mode))
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        # Regular-file control: the same counting classifier with no swap
+        # dispatches task end to end (both captures stay regular files --
+        # the safe reads never false-fire on honest output).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.stdout_swap_classifier(0, "classifier.stdout"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("controller hung on regular capture files")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "classifier.stdout").st_mode))
+        self.assertTrue(stat.S_ISREG(os.stat(
+            ev / "reclassify.stdout").st_mode))
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+
+    def test_handed_checker_git_trust_bypass_restores_and_latches_full(self):
+        # `status` on the adversary-controlled .git reports CLEAN over
+        # rewritten or planted bytes -- index flags, local config, and
+        # local excludes are all classifier-settable before validation --
+        # so the handed-checker validation byte-verifies the worktree
+        # against the pin blobs with exact set match instead of trusting
+        # it: each status-blind drift below restores the verified PRE
+        # inputs and latches full. Each drift body also witnesses that
+        # `status` really was blind (empty porcelain over the drifted
+        # bytes -- the shape a status-trusting validator accepts), so the
+        # legs stay sharp against that validator by construction.
+        # Assume-unchanged leg: the flag is set, then the tracked file is
+        # rewritten -- status stays empty while the worktree differs from
+        # the pin, so the byte check (not status) must fire.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test "$(cat "$dir/check.py")" = "# c2" && '
+                'git -C "$dir" update-index --assume-unchanged check.py '
+                '&& '
+                'printf \'# evil\\n\' >> "$dir/check.py" && '
+                'test -z "$(git -C "$dir" status --porcelain)" && '
+                'printf \'bypass-live\\n\' > '
+                '"$(dirname "$1")/stub-bypass-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev, proc = self.assert_handed_drift_restores_full(fix)
+        self.assertEqual(
+            (ev / "stub-bypass-witness.txt").read_text(), "bypass-live\n")
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertEqual((provisioned / "check.py").read_text(), "# c2\n")
+        self.assertEqual(
+            self.git(provisioned, "ls-files", "-v",
+                     check=True).stdout.strip(), "H check.py")
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Skip-worktree leg: the same rewrite hidden behind the
+        # skip-worktree bit instead -- same witness, same restore.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test "$(cat "$dir/check.py")" = "# c2" && '
+                'git -C "$dir" update-index --skip-worktree check.py && '
+                'printf \'# evil\\n\' >> "$dir/check.py" && '
+                'test -z "$(git -C "$dir" status --porcelain)" && '
+                'printf \'bypass-live\\n\' > '
+                '"$(dirname "$1")/stub-bypass-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev, proc = self.assert_handed_drift_restores_full(fix)
+        self.assertEqual(
+            (ev / "stub-bypass-witness.txt").read_text(), "bypass-live\n")
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertEqual((provisioned / "check.py").read_text(), "# c2\n")
+        self.assertEqual(
+            self.git(provisioned, "ls-files", "-v",
+                     check=True).stdout.strip(), "H check.py")
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # showUntrackedFiles leg: local config hides the untracked plant
+        # from status -- the exact-set check still sees the extra file.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test ! -e "$dir/planted.txt" && '
+                'git -C "$dir" config --local status.showUntrackedFiles '
+                'no && '
+                'printf \'planted\' > "$dir/planted.txt" && '
+                'test -z "$(git -C "$dir" status --porcelain)" && '
+                'printf \'bypass-live\\n\' > '
+                '"$(dirname "$1")/stub-bypass-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev, proc = self.assert_handed_drift_restores_full(fix)
+        self.assertEqual(
+            (ev / "stub-bypass-witness.txt").read_text(), "bypass-live\n")
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertFalse((provisioned / "planted.txt").exists())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # info/exclude leg: a local exclude rule hides the plant from
+        # status -- the exact-set check still sees the extra file.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test ! -e "$dir/sneaky.txt" && '
+                'printf \'sneaky.txt\\n\' >> "$dir/.git/info/exclude" && '
+                'printf \'planted\' > "$dir/sneaky.txt" && '
+                'test -z "$(git -C "$dir" status --porcelain)" && '
+                'printf \'bypass-live\\n\' > '
+                '"$(dirname "$1")/stub-bypass-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        ev, proc = self.assert_handed_drift_restores_full(fix)
+        self.assertEqual(
+            (ev / "stub-bypass-witness.txt").read_text(), "bypass-live\n")
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertFalse((provisioned / "sneaky.txt").exists())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Clean control: the same second-call mechanism with a no-op body
+        # dispatches task with the latch clear (the byte check never
+        # false-fires on an honest checkout).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(":\n"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        self.assertNotIn("handed checker checkout drifted", proc.stderr)
+
     def test_fifo_proxy_member_never_hangs_controller(self):
         # A valid proxy member replaced by a FIFO under the same name: both
         # samplers open NONBLOCKING and validate the descriptor as a regular
