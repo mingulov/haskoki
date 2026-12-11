@@ -3927,6 +3927,424 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assert_handoff_matches_final(ev)
         self.assertNotIn("handed checker checkout drifted", proc.stderr)
 
+    def test_handed_checker_config_indirection_never_hangs_validator(self):
+        # The handed checker's `.git/config` is classifier-writable (a
+        # regular rewrite passes the lstat walk) while git follows the
+        # indirection it carries OUTSIDE the handed store: an `[include]
+        # path = <FIFO>` blocks the config listing itself, a `[core]
+        # excludesFile = <FIFO>` sails through list/rev-parse/cat-file and
+        # blocks status, an `[includeIf] path = <FIFO>` blocks the
+        # listing, and a `core.fsmonitor` program that never answers
+        # blocks status. The validator must neutralize every such
+        # channel BEFORE its first git command (config audit + scrub),
+        # failing closed (restore + latch + full) with completion -- an
+        # include tree resolving entirely to regular files is the one
+        # scrub-and-continue shape (an include-carried promisor then
+        # stays invisible to the promisor grep by design: wiped objects
+        # fail closed at the presence check with zero fetches, intact
+        # objects dispatch task on byte-verified pin bytes -- accepted
+        # residual, pinned here). Bounded by construction -- no audited
+        # git command opens a FIFO or contacts a server; the generous
+        # timeout only converts a regression hang into a failure instead
+        # of wedging the suite (a hang guard, not a timing assertion --
+        # it never constrains a passing run's speed).
+        self.assertIsNotNone(
+            shutil.which("mkfifo"),
+            "real mkfifo required: the FIFO fixture plants one")
+        # Include leg: regular config rewrite pointing at an
+        # outside-evidence FIFO (no writer) -- full + latch + completion
+        # (never a hang, never silent task).
+        fix = self.task_setup(classifier=None)
+        cfg = self.fresh_path("cfg-objects")
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'mkdir -p "%s" && '
+                'mkfifo "%s/evil" && '
+                'printf "[include]\\n\\tpath = %s/evil\\n" >> '
+                '"$dir/.git/config" && '
+                'printf \'drifted=config-include-fifo\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'
+                % (cfg, cfg, cfg)))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung following a config include to a FIFO")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=config-include-fifo\n")
+        self.assertTrue(stat.S_ISFIFO(os.stat(cfg / "evil").st_mode))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], "")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual(
+            self.git(provisioned, "status", "--porcelain",
+                     check=True).stdout.strip(), "")
+        self.assertEqual((provisioned / "check.py").read_text(), "# c2\n")
+        self.assertNotIn(
+            "[include]",
+            (provisioned / ".git" / "config").read_text())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Excludes leg: `[core] excludesFile` at an outside-evidence
+        # FIFO -- full + latch + completion.
+        fix = self.task_setup(classifier=None)
+        cfg = self.fresh_path("cfg-objects")
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'mkdir -p "%s" && '
+                'mkfifo "%s/evil" && '
+                'printf "[core]\\n\\texcludesFile = %s/evil\\n" >> '
+                '"$dir/.git/config" && '
+                'printf \'drifted=config-excludes-fifo\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'
+                % (cfg, cfg, cfg)))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung on an excludesFile FIFO")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=config-excludes-fifo\n")
+        self.assertTrue(stat.S_ISFIFO(os.stat(cfg / "evil").st_mode))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertEqual((provisioned / "check.py").read_text(), "# c2\n")
+        self.assertNotIn(
+            "excludesFile",
+            (provisioned / ".git" / "config").read_text())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Relative-excludes leg: `excludesFile = ../excl-fifo` with the
+        # FIFO a sibling of the checker dir (outside the walked tree,
+        # resolving under git's repo-root-relative rule) -- full +
+        # latch + completion.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'mkfifo "$(dirname "$1")/checkout/excl-fifo" && '
+                'printf "[core]\\n\\texcludesFile = ../excl-fifo\\n" >> '
+                '"$dir/.git/config" && '
+                'printf \'drifted=config-excludes-relative\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung on a relative excludesFile FIFO")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=config-excludes-relative\n")
+        self.assertTrue(stat.S_ISFIFO(os.stat(
+            ev / "checkout" / "excl-fifo").st_mode))
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # IncludeIf leg: conditional include at an outside-evidence
+        # FIFO -- conditions are ignored by the audit, so this refuses
+        # the same way (full + latch + completion).
+        fix = self.task_setup(classifier=None)
+        cfg = self.fresh_path("cfg-objects")
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'mkdir -p "%s" && '
+                'mkfifo "%s/evil" && '
+                'printf "[includeIf \\"onbranch:**\\"]\\n'
+                '\\tpath = %s/evil\\n" >> '
+                '"$dir/.git/config" && '
+                'printf \'drifted=config-includeif-fifo\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'
+                % (cfg, cfg, cfg)))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung on an includeIf FIFO")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=config-includeif-fifo\n")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertNotIn(
+            "[includeIf",
+            (provisioned / ".git" / "config").read_text())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Program leg: `core.fsmonitor` pointing at a hook that never
+        # answers (status would invoke it and stall) -- the program key
+        # refuses on presence (full + latch), fast.
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(
+                'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                'test -d "$dir/.git/objects" && '
+                'printf "#!/bin/sh\\nsleep 300\\n" > '
+                '"$(dirname "$1")/hang-hook.sh" && '
+                'chmod +x "$(dirname "$1")/hang-hook.sh" && '
+                'printf "[core]\\n\\tfsmonitor = '
+                '$(dirname "$1")/hang-hook.sh\\n" >> '
+                '"$dir/.git/config" && '
+                'printf \'drifted=config-fsmonitor\\n\' > '
+                '"$(dirname "$1")/stub-drift-witness.txt"\n'))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung invoking a planted fsmonitor hook")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual(
+            (ev / "stub-drift-witness.txt").read_text(),
+            "drifted=config-fsmonitor\n")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "full")
+        self.assert_handoff_matches_final(ev)
+        provisioned = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(
+            self.git(provisioned, "rev-parse", "HEAD",
+                     check=True).stdout.strip(), fix["c2"])
+        self.assertNotIn(
+            "fsmonitor",
+            (provisioned / ".git" / "config").read_text())
+        self.assertIn("handed checker checkout drifted", proc.stderr)
+        self.assertIn("handed checker inputs restored from PRE",
+                      proc.stderr)
+        # Residual legs: an include pointing at a REGULAR file carrying
+        # a promisor remote -- scrubbed, then decided by the presence
+        # check + byte verification (intact objects dispatch task with
+        # zero server hits; wiped objects fail closed with zero hits).
+        port, hits, stop, thread = self.hold_open_server()
+        try:
+            fix = self.task_setup(classifier=None)
+            self.write_stub(
+                fix["src"] / "scripts" / "decide-mode.sh",
+                self.drifting_classifier(
+                    'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                    'test -d "$dir/.git/objects" && '
+                    'printf "[remote \\"origin\\"]\\n'
+                    '\\tpromisor = true\\n'
+                    '\\turl = http://127.0.0.1:%d/\\n" '
+                    '> "$dir/.git/extra-inc" && '
+                    'printf "[include]\\n\\tpath = extra-inc\\n" >> '
+                    '"$dir/.git/config" && '
+                    'printf \'drifted=config-include-regular\\n\' > '
+                    '"$(dirname "$1")/stub-drift-witness.txt"\n' % port))
+            fix["head"] = self.commit_all(
+                fix["src"], "classified rev carries the classifier")
+            try:
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], fix["env"],
+                                            timeout=300)
+            except subprocess.TimeoutExpired:
+                self.fail("validator hung on an include of a regular file")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(hits, [])
+            ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+            self.assertEqual(
+                (ev / "stub-classifier-count").read_text().strip(), "2")
+            self.assertEqual(
+                (ev / "stub-drift-witness.txt").read_text(),
+                "drifted=config-include-regular\n")
+            self.assertEqual((ev / "classifier.verdict").read_text(),
+                             "mode=task\n")
+            final = self.read_json(ev / "run-request.json")
+            self.assertIs(final["identity_changed"], False)
+            self.assertEqual(final["mode"], "task")
+            runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+            self.assertEqual(runner_log["argv"], " <--task-mode>")
+            self.assertEqual(
+                (ev / "stub-executed.txt").read_text().strip(), "task")
+            self.assert_handoff_matches_final(ev)
+            handed = ev / "checkout" / "pkcs11-check"
+            self.assertEqual(
+                self.git(handed, "rev-parse", "HEAD",
+                         check=True).stdout.strip(), fix["c2"])
+            self.assertEqual((handed / "check.py").read_text(), "# c2\n")
+            scrubbed = (handed / ".git" / "config").read_text()
+            self.assertNotIn("[include]", scrubbed)
+            self.assertIn("[neutralized]", scrubbed)
+            self.assertNotIn("handed checker checkout drifted",
+                             proc.stderr)
+            # Wiped twin: the same include-carried promisor with wiped
+            # objects -- full + latch, still zero server hits (no fetch
+            # is ever attempted -- lazy fetch disabled).
+            fix = self.task_setup(classifier=None)
+            self.write_stub(
+                fix["src"] / "scripts" / "decide-mode.sh",
+                self.drifting_classifier(
+                    'dir="$(dirname "$1")/checkout/pkcs11-check" && '
+                    'test -d "$dir/.git/objects" && '
+                    'rm -rf "$dir/.git/objects/pack" '
+                    '"$dir"/.git/objects/?? && '
+                    'printf "[remote \\"origin\\"]\\n'
+                    '\\tpromisor = true\\n'
+                    '\\turl = http://127.0.0.1:%d/\\n" '
+                    '> "$dir/.git/extra-inc" && '
+                    'printf "[include]\\n\\tpath = extra-inc\\n" >> '
+                    '"$dir/.git/config" && '
+                    'printf \'drifted=config-include-promisor-wipe\\n\' > '
+                    '"$(dirname "$1")/stub-drift-witness.txt"\n' % port))
+            fix["head"] = self.commit_all(
+                fix["src"], "classified rev carries the classifier")
+            try:
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], fix["env"],
+                                            timeout=300)
+            except subprocess.TimeoutExpired:
+                self.fail("validator hung on include-promisor + wipe")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(hits, [])
+            ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+            self.assertEqual(
+                (ev / "stub-classifier-count").read_text().strip(), "2")
+            self.assertEqual(
+                (ev / "stub-drift-witness.txt").read_text(),
+                "drifted=config-include-promisor-wipe\n")
+            final = self.read_json(ev / "run-request.json")
+            self.assertIs(final["identity_changed"], True)
+            self.assertEqual(final["mode"], "full")
+            self.assertEqual(
+                (ev / "stub-executed.txt").read_text().strip(), "full")
+            self.assert_handoff_matches_final(ev)
+            provisioned = ev / "checkout" / "pkcs11-check"
+            self.assertEqual(
+                self.git(provisioned, "rev-parse", "HEAD",
+                         check=True).stdout.strip(), fix["c2"])
+            self.assertIn("handed checker checkout drifted", proc.stderr)
+            self.assertIn("handed checker inputs restored from PRE",
+                          proc.stderr)
+        finally:
+            stop.set()
+            thread.join(timeout=10)
+        # Clean control: the same second-call mechanism with a no-op body
+        # dispatches task with the latch clear (the audit never
+        # false-fires on an honest checkout).
+        fix = self.task_setup(classifier=None)
+        self.write_stub(
+            fix["src"] / "scripts" / "decide-mode.sh",
+            self.drifting_classifier(":\n"))
+        fix["head"] = self.commit_all(
+            fix["src"], "classified rev carries the classifier")
+        try:
+            proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                        fix["src"], fix["env"],
+                                        timeout=300)
+        except subprocess.TimeoutExpired:
+            self.fail("validator hung on an honest checkout")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        self.assertEqual(
+            (ev / "stub-classifier-count").read_text().strip(), "2")
+        self.assertEqual((ev / "classifier.verdict").read_text(),
+                         "mode=task\n")
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        runner_log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        self.assertEqual(runner_log["argv"], " <--task-mode>")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        self.assert_handoff_matches_final(ev)
+        self.assertNotIn("handed checker checkout drifted", proc.stderr)
+
     def test_fifo_proxy_member_never_hangs_controller(self):
         # A valid proxy member replaced by a FIFO under the same name: both
         # samplers open NONBLOCKING and validate the descriptor as a regular
@@ -5878,10 +6296,13 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         # GIT_ALTERNATE_OBJECT_DIRECTORIES before the first git
         # invocation; (b) reject any `alternates` file under the handed
         # .git in the lstat walk (before any git command); (c) reject any
-        # promisor remote via the include-resolved local config (before
-        # any object read -- a config query reads files only); (d) verify
-        # the pin commit's LOCAL presence (cat-file -e) before status
-        # runs. (See
+        # DIRECT promisor remote via the local config AFTER the config
+        # audit stripped includes (before any object read -- the listing
+        # cannot hang because includes are resolved-or-refused before
+        # the first git command; an include-carried promisor stays
+        # invisible here by design and is decided by the presence check
+        # + byte verification instead); (d) verify the pin commit's
+        # LOCAL presence (cat-file -e) before status runs. (See
         # test_handed_checker_alternates_never_hangs_validator for the
         # behavioral proof, including the wipe/promisor/clean legs.)
         lines = BANK_RUN.read_text().splitlines()
@@ -5907,6 +6328,63 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                     if "status --porcelain" in ln]
         self.assertLess(cat[0], statuses[-1],
                         "presence check before validator status")
+
+    def test_validator_config_indirection_neutralized(self):
+        # Audit pin: git follows classifier-controlled `.git/config`
+        # indirection OUTSIDE the handed store (an include FIFO blocks
+        # the config listing itself; an excludesFile FIFO blocks
+        # status; a hanging fsmonitor program blocks status), and a
+        # regular config rewrite passes the lstat walk -- so the
+        # shipped controller must: (a) audit the config with NO git
+        # involved (one helper: nonblocking no-follow regular reads,
+        # include resolution against `.git/`, dead-section scrub of
+        # regular-only include trees, re-audit of the scrubbed bytes);
+        # (b) refuse every fresh-clone-foreign path-or-program key on
+        # presence (the denylist); (c) run the audit in the validator
+        # BEFORE its first git command (the provision clone needs no
+        # audit -- it never reads the CWD repo's config, verified);
+        # (d) force the pager to cat before the first git invocation;
+        # (e) carry no stale no-hang rationale for the config listing.
+        # (See test_handed_checker_config_indirection_never_hangs_-
+        # validator for the behavioral proof.)
+        text = BANK_RUN.read_text()
+        lines = text.splitlines()
+        code = [line.split("#", 1)[0] for line in lines]
+        defs = [n for n, ln in enumerate(code)
+                if re.search(r"\baudit_git_config\(\)", ln)]
+        self.assertEqual(len(defs), 1, "one config-audit helper")
+        for token in ("os.O_NONBLOCK", "os.O_NOFOLLOW", "os.fstat",
+                      "\\1neutralized", "1048576"):
+            self.assertIn(token, text, token)
+        audits = [n for n, ln in enumerate(code)
+                  if "found = audit(" in ln]
+        self.assertEqual(len(audits), 2, "audit + re-audit after scrub")
+        for token in ("core.excludesfile", "core.fsmonitor",
+                      "core.sshcommand", "core.pager", "core.editor",
+                      "sequence.editor", "commit.template",
+                      "gpg.program", "extensions"):
+            self.assertIn(token, text, token)
+        first_git = next(n for n, ln in enumerate(code)
+                         if re.search(r"(^|[^\w-])git ", ln))
+        calls = [n for n, ln in enumerate(code)
+                 if 'audit_git_config "$1"' in ln]
+        self.assertEqual(len(calls), 1,
+                         "validator audits the handed config")
+        lists = [n for n, ln in enumerate(code)
+                 if "config --local --list" in ln]
+        self.assertEqual(len(lists), 1)
+        statuses = [n for n, ln in enumerate(code)
+                    if "status --porcelain" in ln]
+        self.assertLess(calls[0], lists[0],
+                        "audit before first validator git")
+        self.assertLess(calls[0], statuses[-1],
+                        "audit before validator status")
+        self.assertIn("gc.auto=0", code[statuses[-1]],
+                      "validator status disables auto-gc")
+        pagers = [n for n in range(first_git)
+                  if "GIT_PAGER=cat" in code[n] and "export" in code[n]]
+        self.assertEqual(len(pagers), 1, "pager forced before first git")
+        self.assertNotIn("cannot stall or hang", text)
 
     def test_checkout_hooks_cannot_inject_unclassified_inputs(self):
         # The checkout is materialized from controller-owned metadata (an

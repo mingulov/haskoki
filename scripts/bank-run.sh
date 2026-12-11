@@ -115,6 +115,13 @@ esac
 # --- hermetic run environment (proven by test_bank_run_git_isolation) ---
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
+# A pager program out of config (core.pager, pager.<cmd>) can only run when
+# a command pages, and no controller command does (every git stdout is
+# captured -- never a tty) -- but the forced `cat` pager closes the
+# program-indirection channel outright anyway, for the validator and every
+# other git invocation below (the config audit refuses pager keys too, so
+# both layers agree; either alone would suffice).
+export GIT_PAGER=cat
 # Local replace refs (refs/replace/*) would redirect the fresh checkout AND
 # every other object read at the classified rev: checkout creation honors
 # them, so the checked-out files can come from the REPLACEMENT commit while
@@ -228,6 +235,250 @@ export GIT_GRAFT_FILE="$EVIDENCE_DIR/no-grafts"
 # only, the same model as the handed-input strict checks.)
 clear_graft_plant() {
   rm -rf "$GIT_GRAFT_FILE" 2>/dev/null || true
+}
+
+# --- config-indirection audit (before the FIRST git operation on a
+# classifier-reachable repo) ---
+# Both classifier calls learn every handed path from PRE, so the handed
+# `.git/config` files are classifier-writable -- and a regular rewrite
+# passes the lstat walk while git follows the indirection it carries
+# OUTSIDE the handed store (verified hangs, each with no writer: an
+# `[include] path = <FIFO>` blocks `config --local --list` -- and also
+# blocks `--unset`, which is why the neutralization below uses no git at
+# all; a `[core] excludesFile = <FIFO>` sails through list/rev-parse/
+# cat-file and blocks `status`; an `[includeIf] path = <FIFO>` blocks the
+# listing; a `core.fsmonitor` program that never answers blocks `status`).
+# audit_git_config neutralizes every such channel BEFORE the first git
+# operation on the given dir. The config is opened nonblocking +
+# no-follow, validated as a regular file, and read size-capped (a
+# FIFO/symlink/missing/oversize config refuses -- fail closed, never a
+# hang); then parsed WITHOUT git (backslash-newline continuations joined
+# exactly as git joins them, so no directive hides from the parse; NUL
+# bytes, keys before any section, and lines without `=` refuse -- git
+# reads bare keys as empty-valued, which the audit refuses to trust).
+# Decided on the parse: (a) `include`/`includeIf` -- every `path` value is
+# resolved (relative paths against `.git/`, git's own base -- verified)
+# with a nonblocking no-follow open + regular-file check; ANY
+# unresolvable target refuses, while an include tree resolving ENTIRELY
+# to regular files is REMOVED from the config (the section headers are
+# renamed to a dead section -- nested directives inside those files
+# become unreachable because git never loads them, so their content is
+# never read and never followed) and the scrubbed bytes are RE-AUDITED
+# before proceeding. Quoted values are resolved verbatim (git does not
+# dequote them -- verified), includeIf conditions are ignored (an
+# unsatisfiable condition only makes the refusal over-close, never
+# unsafe), and a pathless include section is scrubbed the same way. (b)
+# Every other path-or-program key the fresh clone never carries refuses
+# on PRESENCE (presence is drift evidence, the alternates precedent):
+# core.excludesFile, core.fsmonitor, core.sshCommand, core.pager,
+# core.editor, sequence.editor, commit.template, gpg.program, any
+# extensions.* (extensions.worktreeconfig would load a SECOND config
+# file, config.worktree), and core.attributesFile / core.hooksPath
+# UNLESS exactly the controller-persisted /dev/null. The REMAINDER is
+# audited inert for the guarded commands (clone/config-write/checkout/
+# rev-parse/cat-file/status/ls-tree -- all non-interactive, all stdout
+# captured): no network happens here (remote.*/http.*/credential.*/url.*/
+# fetch.*/transfer.*/protocol.* -- and promisor remotes are decided
+# separately: direct ones rejected, include-carried ones unreachable
+# after the scrub, lazy fetch disabled regardless), no checkout-time
+# conversion (filter.*/convert.*/diff.*/merge.* drivers,
+# core.autocrlf/eol/symlinks, info/attributes content -- nothing converts
+# bytes; the byte check hashes raw worktree bytes itself), no hooks
+# trigger here, display-only the rest (color.*/column/alias/advice/i18n/
+# log.* -- aliases cannot shadow builtins, and the pager is forced to
+# cat above so pager.* subkeys cannot reach a program either),
+# accuracy-only for the status tripwire (status.*/core.ignoreCase/
+# fileMode -- the tripwire can only add rejections, never accept),
+# local-only state (index.*/pack.* with auto-gc disabled per-command on
+# status, commitgraph.*, branch.*, gc.* besides the disabled auto
+# trigger, maintenance.*, feature.* toggles whose targets are all
+# fetch/repack-scoped, core.* scalars), server-side only
+# (uploadpack/receive), no commit command anywhere in the controller
+# (commit.* besides the refused template; no editor-invoking command
+# exists here), no signing (gpg.* besides the refused program,
+# user.signingkey), no init (init.templatedir -- overridden by the
+# explicit --template on both clones), ownership unchanged
+# (safe.directory -- the classifier runs as the same user and cannot
+# chown). Guarded invocations and what confines each:
+# `config --local --list` -- reads the audited file only (includes
+#   removed or refused above; system/global neutralized; runtime
+#   GIT_CONFIG_* scrubbed in the hermetic block).
+# `rev-parse HEAD` -- reads HEAD + ref files (all regular per the walk;
+#   symlinks under .git refused); reads no objects (verified fast on
+#   wiped stores).
+# `cat-file -e <pin>` / `ls-tree <pin>` -- object reads satisfied
+#   strictly inside the handed store (no alternates file, no inherited
+#   alternates channel, no live promisor, lazy fetch disabled).
+# `status --porcelain` -- index + refs + info/exclude (regular per the
+#   walk; exclude CONTENT is tripwire-only -- the byte check decides) +
+#   worktree lstat (FIFOs refused by the walk); runs no hooks; fsmonitor
+#   refused above; graft view re-established before; auto-gc disabled
+#   per-command.
+# provision `clone` needs NO audit: it never reads the CWD repo's config
+#   (verified: neither an include FIFO there hangs it, nor does a
+#   protocol.file.allow=never there stop a file:// clone -- clone skips
+#   repo discovery) and reads only the SOURCE repo's config -- the
+#   operator-owned checker remote (trusted infrastructure, https in
+#   production), never a classifier-writable path. The fresh-checker ops
+#   run on a fresh clone the classifier predates (a pre-created target
+#   fails the clone loudly), so they need no audit either.
+audit_git_config() {
+  python3 - "$1" <<'PYEOF' || return 1
+import os, re, stat, sys
+top = sys.argv[1]
+gitdir = os.path.join(top, ".git")
+cfgpath = os.path.join(gitdir, "config")
+HDR = re.compile(rb"^\s*\[\s*([A-Za-z0-9_.-]+)")
+KEY = re.compile(rb"^\s*([A-Za-z0-9_.-]+)\s*=")
+DENY = {b"core.excludesfile", b"core.fsmonitor", b"core.sshcommand",
+        b"core.pager", b"core.editor", b"sequence.editor",
+        b"commit.template", b"gpg.program"}
+def read_regular_capped(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+        except OSError:
+            return None
+        chunks = []
+        total = 0
+        while True:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                return None
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > 1048576:
+                return None
+        return b"".join(chunks)
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+def logical_lines(raw):
+    out = []
+    buf = None
+    start = 0
+    for i, ln in enumerate(raw.split(b"\n")):
+        body = ln[:-1] if ln.endswith(b"\r") else ln
+        if i == 0 and body.startswith(b"\xef\xbb\xbf"):
+            body = body[3:]
+        if buf is None:
+            start = i
+            cur = body
+        else:
+            cur = buf + body
+            buf = None
+        n = len(cur) - len(cur.rstrip(b"\\"))
+        if n % 2 == 1:
+            buf = cur[:-1]
+        else:
+            out.append((cur, start))
+    if buf is not None:
+        out.append((buf, start))
+    return out
+def audit(raw):
+    paths = []
+    headers = []
+    section = None
+    in_include = False
+    for text, start in logical_lines(raw):
+        m = HDR.match(text)
+        if m:
+            section = m.group(1).lower()
+            in_include = section in (b"include", b"includeif")
+            if in_include:
+                headers.append(start)
+            continue
+        if text.strip() == b"" or text.lstrip()[:1] in (b"#", b";", b""):
+            continue
+        if section is None:
+            return None
+        km = KEY.match(text)
+        if not km:
+            return None
+        key = km.group(1).lower()
+        if in_include:
+            if key == b"path":
+                paths.append(text.split(b"=", 1)[1].strip())
+            continue
+        full = section + b"." + key
+        if full in DENY or section == b"extensions":
+            return None
+        if full in (b"core.attributesfile", b"core.hookspath"):
+            if text.split(b"=", 1)[1].strip() != b"/dev/null":
+                return None
+    return paths, headers
+raw = read_regular_capped(cfgpath)
+if raw is None or b"\x00" in raw:
+    raise SystemExit(1)
+found = audit(raw)
+if found is None:
+    raise SystemExit(1)
+paths, headers = found
+for val in paths:
+    if not val:
+        raise SystemExit(1)
+    cand = val if os.path.isabs(val) else os.path.join(
+        os.fsencode(gitdir), val)
+    try:
+        fd = os.open(cand, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        raise SystemExit(1)
+    try:
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise SystemExit(1)
+        except OSError:
+            raise SystemExit(1)
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+if headers:
+    physical = raw.split(b"\n")
+    for start in headers:
+        physical[start] = re.sub(rb"^(\s*\[\s*)[A-Za-z0-9_.-]+",
+                                 rb"\1neutralized", physical[start], count=1)
+    scrubbed = b"\n".join(physical)
+    try:
+        fd = os.open(cfgpath, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+    except OSError:
+        raise SystemExit(1)
+    try:
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise SystemExit(1)
+        except OSError:
+            raise SystemExit(1)
+        view = memoryview(scrubbed)
+        while view:
+            try:
+                done = os.write(fd, view)
+            except OSError:
+                raise SystemExit(1)
+            view = view[done:]
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    reread = read_regular_capped(cfgpath)
+    if reread is None:
+        raise SystemExit(1)
+    found = audit(reread)
+    if found is None or found[1]:
+        raise SystemExit(1)
+PYEOF
 }
 
 # --- source tree = the repository enclosing CWD ---
@@ -1142,8 +1393,23 @@ fi
 # wiped objects dir plus an alternates file pointing at an outside FIFO
 # hangs status with no writer -- verified -- while the lstat walk alone
 # passes: deletions are invisible to it and the file itself is regular).
-# A promisor remote is rejected the same way (any `*.promisor=` line in
-# the include-resolved local config -- the fresh clone carries none):
+# Config indirection is neutralized the same way, BEFORE the first git
+# command below (audit_git_config): the handed `.git/config` is
+# classifier-writable (a regular rewrite passes the walk), and git
+# follows `include`/`includeIf` paths and `core.excludesFile` OUTSIDE
+# the handed store -- an include pointing at an outside FIFO hangs the
+# config listing itself (verified), an excludesFile FIFO hangs status
+# (verified). The audit refuses every indirection key the fresh clone
+# never carries, EXCEPT an include tree resolving entirely to regular
+# files -- which is REMOVED from the config (nested directives inside
+# become unreachable: git never loads the file) so verification proceeds
+# on include-free bytes. An include-carried promisor therefore stays
+# invisible to the promisor grep by design: with objects wiped it fails
+# closed at the presence check below (no fetch is ever attempted -- lazy
+# fetch disabled), and with intact objects the run dispatches task on
+# byte-verified pin bytes (accepted residual -- pinned behavior).
+# A DIRECT promisor remote is rejected next (any `*.promisor=` line in
+# the now include-free local config -- the fresh clone carries none):
 # with objects wiped, a promisor pointing at a stalled server hangs every
 # object read the same way (verified). The pin commit's LOCAL presence is
 # then verified explicitly (cat-file -e, alternates/promisor already
@@ -1198,10 +1464,15 @@ try:
 except OSError:
     raise SystemExit(1)
 PYEOF
+  # Config indirection is neutralized BEFORE the first git command (see
+  # audit_git_config): without it the listing below would follow a
+  # classifier-planted include outside the handed store and hang.
+  audit_git_config "$1" || return 1
   # Promisor remotes are drift evidence (the fresh clone carries none):
-  # decided here, before any object read, via the include-resolved local
-  # config (a `config` query reads files only -- it never fetches and
-  # never opens the graft file -- so it cannot stall or hang).
+  # decided here, before any object read, via the local config the audit
+  # above left include-free (direct `*.promisor=` lines only -- an
+  # include-carried promisor stays invisible here by design and is
+  # decided by the presence check + byte verification instead).
   if ! _vh_config=$(git -C "$1" config --local --list 2>/dev/null); then
     return 1
   fi
@@ -1222,8 +1493,7 @@ PYEOF
       2>/dev/null; then
     return 1
   fi
-  if ! _vh_status=$(GIT_NO_LAZY_FETCH=1 git -C "$1" status --porcelain \
-      2>/dev/null); then
+  if ! _vh_status=$(GIT_NO_LAZY_FETCH=1 git -C "$1" -c gc.auto=0 status --porcelain 2>/dev/null); then
     return 1
   fi
   [ -z "$_vh_status" ] || return 1
