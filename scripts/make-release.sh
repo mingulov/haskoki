@@ -106,6 +106,55 @@ if [ "${1:-}" = "--check-hooks-only" ]; then
   exit 0
 fi
 
+# Bundle-phase flags (the no-arg CI path below is byte-identical when
+# all are unset): --source-rev <sha40> stamps the toolchain record
+# instead of in-container rev-parse (a worktree .git file's gitdir
+# pointer does not resolve inside the container); --project-file /
+# --builddir select the Cabal project + build root for the fallback
+# two-root layout (checkout-relative, never absolute).
+SOURCE_REV=""
+PROJECT_FILE=""
+BUILDDIR_REQ=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --source-rev)
+      [ $# -ge 2 ] || { echo "usage: $0 [--source-rev <sha>] [--project-file <file>] [--builddir <dir>]" >&2; exit 2; }
+      SOURCE_REV="$2"; shift 2 ;;
+    --project-file)
+      [ $# -ge 2 ] || { echo "usage: $0 [--source-rev <sha>] [--project-file <file>] [--builddir <dir>]" >&2; exit 2; }
+      PROJECT_FILE="$2"; shift 2 ;;
+    --builddir)
+      [ $# -ge 2 ] || { echo "usage: $0 [--source-rev <sha>] [--project-file <file>] [--builddir <dir>]" >&2; exit 2; }
+      BUILDDIR_REQ="$2"; shift 2 ;;
+    *)
+      echo "usage: $0 [--source-rev <sha>] [--project-file <file>] [--builddir <dir>]" >&2; exit 2 ;;
+  esac
+done
+case "$SOURCE_REV" in
+  "") ;;
+  *)
+    case "$SOURCE_REV" in *[!0-9a-f]*)
+      fail "bad --source-rev (want 40 hex): $SOURCE_REV" ;;
+    esac
+    [ "${#SOURCE_REV}" -eq 40 ] \
+      || fail "bad --source-rev (want 40 hex): $SOURCE_REV"
+    ;;
+esac
+case "$BUILDDIR_REQ" in
+  /*) fail "--builddir must be checkout-relative, never absolute: $BUILDDIR_REQ" ;;
+esac
+case "$PROJECT_FILE" in *" "*|*"	"*)
+  fail "project-file must not contain whitespace: $PROJECT_FILE" ;;
+esac
+case "$BUILDDIR_REQ" in *" "*|*"	"*)
+  fail "--builddir must not contain whitespace: $BUILDDIR_REQ" ;;
+esac
+# ONE ROOT PER BUILD PHASE (frozen): the packager searches the BUNDLE
+# root (dist-newstyle normally, dist-bundle under the fallback), always
+# resolved against the script-relative checkout root via the cd above
+# (never a toplevel-resolving rev-parse, which is forbidden in-container).
+BUNDLE_BUILD_DIR="${BUILDDIR_REQ:-dist-newstyle}"
+
 # USDT probes ship in the bundle (0.6.1): the release build always
 # enables the manual `usdt` flag. sdt.h comes from the toolchain
 # image (Dockerfile); a stale image self-provisions via apt (this
@@ -119,14 +168,19 @@ if ! echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1; th
     || fail "sys/sdt.h still missing after install"
 fi
 
-cabal build all --flags=+usdt || fail "cabal build all --flags=+usdt failed"
+_CABAL_PROJ_ARGS=""
+[ -n "$PROJECT_FILE" ] && _CABAL_PROJ_ARGS=" --project-file=$PROJECT_FILE"
+[ -n "$BUILDDIR_REQ" ] && _CABAL_PROJ_ARGS="$_CABAL_PROJ_ARGS --builddir=$BUNDLE_BUILD_DIR"
+# Word-split project args are the interface (values carry no whitespace).
+# shellcheck disable=SC2086
+cabal build all --flags=+usdt $_CABAL_PROJ_ARGS || fail "cabal build all --flags=+usdt failed"
 
-SO_LIST=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+SO_LIST=$(find "$BUNDLE_BUILD_DIR" -name 'libhaskoki*.so' 2>/dev/null | sort)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 [ -n "$SO_LIST" ] || fail "no loadable module found"
 [ "$SO_COUNT" -eq 1 ] || fail "expected exactly one libhaskoki*.so, found $SO_COUNT"
 SO="$SO_LIST"
-CTL=$(find dist-newstyle -path '*haskoki-ctl/haskoki-ctl' -type f 2>/dev/null | sort | head -1)
+CTL=$(find "$BUNDLE_BUILD_DIR" -path '*haskoki-ctl/haskoki-ctl' -type f 2>/dev/null | sort | head -1)
 [ -n "$CTL" ] || fail "haskoki-ctl binary not found"
 echo "module under test: $SO"
 echo "ctl binary: $CTL"
@@ -434,7 +488,7 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
 {
   echo "toolchain record — haskoki $VER"
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "git SHA: $(git rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "git SHA: ${SOURCE_REV:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
   echo "git branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
   echo "host ABI: $(uname -srm)"
   echo "builder image: ${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"

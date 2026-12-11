@@ -84,6 +84,23 @@
 # Exit status: 0 iff every driver + build + both host tests pass. A
 # failed bundle build marks the dependent install BLOCKED (still a
 # miss overall) while independent drivers keep their own evidence.
+#
+# Split phases (stage-1 fast lane; the SAME shared phase functions run
+# in every entry -- no forked logic):
+#   scripts/release-evidence.sh                                # both, S=full
+#   scripts/release-evidence.sh --emit-bundle DIR --scope full # build+stage
+#   scripts/release-evidence.sh --evidence-only DIR --scope full
+# --emit-bundle builds + stages only, writes <DIR>/bundle-handoff.env
+# (BUNDLE_TREE/STAGED_ARCHIVE/TREE_DIGEST/TREE_MANIFEST/
+# ARCHIVE_DIGEST/BUILD_STATUS/BUILD_LOG) and exits; --evidence-only
+# validates the handoff (recompute + byte-compare, BUILD_STATUS==ok +
+# archive digest recomputed-equal) and runs drivers/install/manifest.
+# The scope flag is REQUIRED on both and must read `full` (the only
+# scope at this stage); anything else fails closed. No-arg dispatches
+# through BOTH phases in-process with S=full injected, so the
+# qualification fallback call shape keeps working bit-for-bit. Order is
+# frozen: emit (+usdt build) BEFORE evidence (waves rebuild default
+# fresh); the fast lane + install consume COPIED tree bytes only.
 set -u
 
 HERE=$(dirname "$0")
@@ -101,6 +118,43 @@ fail() {
   echo "FAIL: $1"
   exit 1
 }
+
+# Phase argv (frozen shapes; no-arg dispatches both in-process).
+PHASE_DIR=""
+PHASES="emit evidence"
+SCOPE_REQ="full"
+if [ $# -gt 0 ]; then
+  if [ $# -eq 4 ] && [ "$1" = "--emit-bundle" ] && [ "$3" = "--scope" ] \
+      && [ -n "$2" ]; then
+    PHASE_DIR="$2"; PHASES="emit"; SCOPE_REQ="$4"
+  elif [ $# -eq 4 ] && [ "$1" = "--evidence-only" ] && [ "$3" = "--scope" ] \
+      && [ -n "$2" ]; then
+    PHASE_DIR="$2"; PHASES="evidence"; SCOPE_REQ="$4"
+  else
+    echo "usage: $0 [--emit-bundle DIR --scope S | --evidence-only DIR --scope S]" >&2
+    exit 2
+  fi
+fi
+[ -n "$SCOPE_REQ" ] || fail "scope required (--scope full)"
+[ "$SCOPE_REQ" = "full" ] || fail "scope mismatch: want full, got [$SCOPE_REQ]"
+if [ -n "$PHASE_DIR" ]; then
+  EVIDENCE_DIR="$PHASE_DIR"
+fi
+# Banked source rev (run-gates derives it from run-request.json; the
+# manifest + bundle build use it instead of rev-parse when set).
+case "${HASKOKI_SOURCE_REV:-}" in
+  "") ;;
+  *)
+    case "$HASKOKI_SOURCE_REV" in *[!0-9a-f]*)
+      fail "bad HASKOKI_SOURCE_REV (want 40 hex)" ;;
+    esac
+    [ "${#HASKOKI_SOURCE_REV}" -eq 40 ] \
+      || fail "bad HASKOKI_SOURCE_REV (want 40 hex)"
+    ;;
+esac
+# ONE ROOT PER BUILD PHASE (frozen): the wave searches the DEFAULT
+# root, ALWAYS dist-newstyle (the bundle phase owns its own root).
+DEFAULT_BUILD_DIR="dist-newstyle"
 
 command -v docker >/dev/null 2>&1 || fail "docker required (host invocation)"
 command -v timeout >/dev/null 2>&1 || fail "timeout required (host invocation)"
@@ -216,10 +270,8 @@ case "$_IMAGE_HEX" in ''|*[!0-9a-f]*) fail "toolchain image id has bad shape: $I
 
 echo "evidence dir: $EVIDENCE_DIR"
 echo "image: $IMAGE ($IMAGE_ID)"
-PASS=0
-MISS=0
-BLOCKED=0
-RESULTS=""
+# Manifest counters live in phase_evidence_only (single init point;
+# the emit phase never touches them).
 
 # sq <text>: single-quote-escape for the cmd=/reason= manifest fields.
 sq() {
@@ -1212,7 +1264,7 @@ wave_prebuild() {
       fi
       ;;
   esac
-  _WP_SO=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+  _WP_SO=$(find "$DEFAULT_BUILD_DIR" -name 'libhaskoki*.so' 2>/dev/null | sort)
   _WP_N=$(printf '%s' "$_WP_SO" | grep -c . || true)
   if [ -z "$_WP_SO" ]; then
     WAVE_ERROR="pre-verify: no loadable module found (run: cabal build all)"
@@ -1222,12 +1274,12 @@ wave_prebuild() {
     WAVE_ERROR="pre-verify: expected exactly one libhaskoki*.so, found $_WP_N"
     return 1
   fi
-  _WP_CLI=$(find dist-newstyle -path '*haskoki-client/haskoki-client' -type f 2>/dev/null | sort | head -1)
+  _WP_CLI=$(find "$DEFAULT_BUILD_DIR" -path '*haskoki-client/haskoki-client' -type f 2>/dev/null | sort | head -1)
   if [ -z "$_WP_CLI" ]; then
     WAVE_ERROR="pre-verify: haskoki-client binary not found (run: cabal build all)"
     return 1
   fi
-  _WP_PROBE=$(find dist-newstyle -name 'lifecycle-probe' -type f 2>/dev/null | sort | head -1)
+  _WP_PROBE=$(find "$DEFAULT_BUILD_DIR" -name 'lifecycle-probe' -type f 2>/dev/null | sort | head -1)
   if [ -z "$_WP_PROBE" ]; then
     WAVE_ERROR="pre-verify: lifecycle-probe binary not found (run: cabal build all)"
     return 1
@@ -1298,7 +1350,7 @@ wave_reverify_inputs() {
   # cardinality, which pins the pre-verify selection: a second module
   # appearing mid-wave is a rebuild the skip guards forbid). Any drift
   # fails closed before the bench.
-  _WRI_SO=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+  _WRI_SO=$(find "$DEFAULT_BUILD_DIR" -name 'libhaskoki*.so' 2>/dev/null | sort)
   _WRI_N=$(printf '%s' "$_WRI_SO" | grep -c . || true)
   if [ "$_WRI_N" -ne 1 ]; then
     WAVE_ERROR="wave inputs changed mid-wave: expected exactly one libhaskoki*.so, found $_WRI_N"
@@ -1668,6 +1720,267 @@ run_driver_waves() {
 }
 # DRIVER-WAVE-END
 
+# BUNDLE-HANDOFF-BEGIN -- the NUL-safe tree digest + handoff writers +
+# validator shared by both phases (single recomputation mechanism: the
+# producer writes, evidence-only recomputes + byte-compares).
+write_tree_manifest() {
+  # $1 = tree, $2 = manifest out (absolute). Writes EXACTLY the
+  # concatenated typed NUL-framed records for every regular file and
+  # symlink under the tree, in frozen find|sort order: `F <mode-octal>
+  # <name>\0<sha256-of-bytes>\0` for files, `L <mode-octal>
+  # <name>\0<readlink-target>\0` for links (targets recorded, NEVER
+  # followed: a retarget to same-content bytes changes the record).
+  # Returns nonzero without writing a usable manifest on any error.
+  _WTM_TREE="$1"; _WTM_OUT="$2"
+  [ -d "$_WTM_TREE" ] || return 1
+  # The consumer runs from a file (not `python3 -`): its stdin carries
+  # the find/sort data stream, which a heredoc script would displace.
+  _WTM_PY="$EVIDENCE_DIR/.tree-manifest-consumer.py"
+  cat >"$_WTM_PY" <<'PYEOF' || return 1
+import hashlib, os, stat, sys
+out = sys.argv[1]
+recs = []
+for name in sys.stdin.buffer.read().split(b"\0"):
+    if not name:
+        continue
+    st = os.lstat(name)
+    mode = format(stat.S_IMODE(st.st_mode), "o").encode("ascii")
+    if stat.S_ISLNK(st.st_mode):
+        recs.append(b"L " + mode + b" " + name + b"\0"
+                    + os.readlink(name) + b"\0")
+    elif stat.S_ISREG(st.st_mode):
+        with open(name, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        recs.append(b"F " + mode + b" " + name + b"\0"
+                    + digest.encode("ascii") + b"\0")
+    else:
+        sys.stderr.write("tree manifest: not a file or link: %r\n"
+                         % (name,))
+        sys.exit(1)
+with open(out, "wb") as handle:
+    for rec in recs:
+        handle.write(rec)
+PYEOF
+  ( cd "$_WTM_TREE" && find . \( -type f -o -type l \) -print0 \
+    | LC_ALL=C sort -z | python3 "$_WTM_PY" "$_WTM_OUT" ) || return 1
+}
+
+write_handoff_ok() {
+  # Bundles TREE/STAGED/TREE_DIGEST/ARCH_SHA (emit globals) into the
+  # frozen 7-field handoff with BUILD_STATUS=ok. printf, never echo:
+  # values carry paths (an escape-expanding echo truncates at `\c`).
+  {
+    printf '%s\n' "BUNDLE_TREE=$TREE"
+    printf '%s\n' "STAGED_ARCHIVE=$STAGED"
+    printf '%s\n' "TREE_DIGEST=$TREE_DIGEST"
+    printf '%s\n' "TREE_MANIFEST=$EVIDENCE_DIR/tree.manifest"
+    printf '%s\n' "ARCHIVE_DIGEST=$ARCH_SHA"
+    printf '%s\n' "BUILD_STATUS=ok"
+    printf '%s\n' "BUILD_LOG=$EVIDENCE_DIR/make-release.sh.log"
+  } >"$EVIDENCE_DIR/bundle-handoff.env" \
+    || fail "cannot write bundle handoff"
+}
+
+write_handoff_failed() {
+  # $1 = build|stage. Identity fields stay none (nothing to bind);
+  # BUNDLE_TREE keeps its path when the tree exists (as today).
+  {
+    printf '%s\n' "BUNDLE_TREE=$TREE"
+    printf '%s\n' "STAGED_ARCHIVE=none"
+    printf '%s\n' "TREE_DIGEST=none"
+    printf '%s\n' "TREE_MANIFEST=none"
+    printf '%s\n' "ARCHIVE_DIGEST=none"
+    printf '%s\n' "BUILD_STATUS=failed:$1"
+    printf '%s\n' "BUILD_LOG=$EVIDENCE_DIR/make-release.sh.log"
+  } >"$EVIDENCE_DIR/bundle-handoff.env" \
+    || fail "cannot write bundle handoff"
+}
+
+validate_handoff() {
+  # First step of the evidence phase: structure-check the handoff and,
+  # on ok, recompute + byte-compare every digest. Fails closed (no
+  # manifest, no waves) on anything unexpected. Exports VH_TREE,
+  # VH_STAGED, VH_TREE_DIGEST, VH_MANIFEST, VH_ARCH_DIGEST,
+  # VH_STATUS, VH_BUILDLOG, VH_RC, VH_CMD for the caller.
+  _VH_F="$EVIDENCE_DIR/bundle-handoff.env"
+  [ -f "$_VH_F" ] \
+    || fail "bundle handoff missing: $_VH_F (run --emit-bundle first)"
+  for _VH_K in BUNDLE_TREE STAGED_ARCHIVE TREE_DIGEST TREE_MANIFEST \
+      ARCHIVE_DIGEST BUILD_STATUS BUILD_LOG; do
+    _VH_C=$(grep -c "^$_VH_K=" "$_VH_F" 2>/dev/null) || _VH_C=0
+    [ "$_VH_C" -eq 1 ] \
+      || fail "bundle handoff malformed: $_VH_K not exactly once"
+  done
+  VH_TREE=$(grep '^BUNDLE_TREE=' "$_VH_F" | cut -d= -f2-)
+  VH_STAGED=$(grep '^STAGED_ARCHIVE=' "$_VH_F" | cut -d= -f2-)
+  VH_TREE_DIGEST=$(grep '^TREE_DIGEST=' "$_VH_F" | cut -d= -f2-)
+  VH_MANIFEST=$(grep '^TREE_MANIFEST=' "$_VH_F" | cut -d= -f2-)
+  VH_ARCH_DIGEST=$(grep '^ARCHIVE_DIGEST=' "$_VH_F" | cut -d= -f2-)
+  VH_STATUS=$(grep '^BUILD_STATUS=' "$_VH_F" | cut -d= -f2-)
+  VH_BUILDLOG=$(grep '^BUILD_LOG=' "$_VH_F" | cut -d= -f2-)
+  case "$VH_STATUS" in
+    ok|failed:build|failed:stage) ;;
+    *) fail "bundle handoff has bad BUILD_STATUS: [$VH_STATUS]" ;;
+  esac
+  [ -f "$EVIDENCE_DIR/make-release.sh.rc" ] \
+    || fail "bundle handoff validation failed: build record inconsistent (make-release.sh.rc missing)"
+  [ -f "$EVIDENCE_DIR/make-release.sh.cmd" ] \
+    || fail "bundle handoff validation failed: build record inconsistent (make-release.sh.cmd missing)"
+  VH_RC=$(cat "$EVIDENCE_DIR/make-release.sh.rc" 2>/dev/null) || VH_RC=""
+  case "$VH_RC" in ''|*[!0-9]*)
+    fail "bundle handoff validation failed: build record inconsistent (rc not numeric)" ;;
+  esac
+  VH_CMD=$(cat "$EVIDENCE_DIR/make-release.sh.cmd" 2>/dev/null) || VH_CMD=""
+  [ -n "$VH_CMD" ] \
+    || fail "bundle handoff validation failed: build record inconsistent (empty build command)"
+  if [ "$VH_RC" -eq 0 ]; then
+    case "$VH_STATUS" in
+      ok|failed:stage) ;;
+      *) fail "bundle handoff validation failed: build record inconsistent (rc=0 with $VH_STATUS)" ;;
+    esac
+  else
+    [ "$VH_STATUS" = "failed:build" ] \
+      || fail "bundle handoff validation failed: build record inconsistent (rc=$VH_RC with $VH_STATUS)"
+  fi
+  [ -f "$VH_BUILDLOG" ] \
+    || fail "bundle handoff validation failed: build log missing: $VH_BUILDLOG"
+  if [ "$VH_STATUS" = "ok" ]; then
+    [ "$VH_TREE" != "none" ] && [ -d "$VH_TREE" ] \
+      || fail "bundle handoff validation failed: bundle tree missing: $VH_TREE"
+    [ -f "$VH_MANIFEST" ] \
+      || fail "bundle handoff validation failed: tree manifest missing: $VH_MANIFEST"
+    _VH_TMP="$EVIDENCE_DIR/.tree-manifest.check"
+    write_tree_manifest "$VH_TREE" "$_VH_TMP" \
+      || fail "bundle handoff validation failed: tree re-digest failed"
+    cmp -s "$_VH_TMP" "$VH_MANIFEST" \
+      || fail "bundle handoff validation failed: tree digest mismatch"
+    rm -f "$_VH_TMP"
+    _VH_MD=$(sha256sum -z "$VH_MANIFEST" | awk '{print $1}')
+    [ "$_VH_MD" = "$VH_TREE_DIGEST" ] \
+      || fail "bundle handoff validation failed: manifest digest mismatch"
+    [ -f "$VH_STAGED" ] \
+      || fail "bundle handoff validation failed: staged archive missing: $VH_STAGED"
+    _VH_AD=$(sha256sum -z "$VH_STAGED" | awk '{print $1}')
+    [ "$_VH_AD" = "$VH_ARCH_DIGEST" ] \
+      || fail "bundle handoff validation failed: archive digest mismatch"
+  fi
+  rm -f "$EVIDENCE_DIR/.tree-manifest.check"
+}
+# BUNDLE-HANDOFF-END
+
+phase_emit_bundle() {
+  # Build + stage only (the single-build callee). ALWAYS writes the
+  # handoff (ok or failed:<stage>) and returns honestly; pre-launch
+  # environment failures (fallback files, evidence writes) fail hard.
+  rm -f "$EVIDENCE_DIR/bundle-handoff.env" "$EVIDENCE_DIR/make-release.sh.rc" \
+    "$EVIDENCE_DIR/make-release.sh.cmd" "$EVIDENCE_DIR/tree.manifest"
+  rm -rf "$EVIDENCE_DIR/staged"
+  # Fallback two-root layout (active only when HASKOKI_BUNDLE_FALLBACK
+  # is 1, i.e. only if the overwrite proof ever fails): a generated
+  # bundle project + the frozen freeze copy, then the ONE bundle build
+  # with --project-file + --builddir (no separate emit-side build, no
+  # default-project build on this path).
+  _EMIT_EXTRA_ARGS=""
+  if [ "${HASKOKI_BUNDLE_FALLBACK:-0}" = "1" ]; then
+    printf 'import: cabal.project\n' >cabal.bundle.project \
+      || fail "cannot write cabal.bundle.project"
+    [ -f cabal.project.freeze ] \
+      || fail "fallback needs cabal.project.freeze (frozen set missing)"
+    cp cabal.project.freeze cabal.bundle.project.freeze \
+      || fail "cannot write cabal.bundle.project.freeze"
+    cmp -s cabal.project.freeze cabal.bundle.project.freeze \
+      || fail "fallback freeze copy mismatch"
+    _EMIT_EXTRA_ARGS=" --project-file cabal.bundle.project --builddir dist-bundle"
+  fi
+  if [ -n "${HASKOKI_SOURCE_REV:-}" ]; then
+    _EMIT_EXTRA_ARGS=" --source-rev $HASKOKI_SOURCE_REV$_EMIT_EXTRA_ARGS"
+  fi
+  echo "--- release build: make-release.sh"
+  BUILD_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE scripts/make-release.sh$_EMIT_EXTRA_ARGS"
+  printf '%s\n' "$BUILD_CMD" >"$EVIDENCE_DIR/make-release.sh.cmd" \
+    || fail "cannot write make-release.sh.cmd"
+  # Word-split extra args are the interface (frozen literals + a
+  # validated 40-hex rev: no whitespace by construction).
+  # shellcheck disable=SC2086
+  timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host \
+    -v "$PWD:/work" -w /work \
+    "$IMAGE" scripts/make-release.sh $_EMIT_EXTRA_ARGS >"$EVIDENCE_DIR/make-release.sh.log" 2>&1
+  BUILD_RC=$?
+  printf '%s\n' "$BUILD_RC" >"$EVIDENCE_DIR/make-release.sh.rc" \
+    || fail "cannot write make-release.sh.rc"
+  # Stage one fresh tarball from the just-built bundle for the install
+  # leg. A stale archive at the old default path can never satisfy this:
+  # the path below is created fresh this run and passed explicitly.
+  # Staging diagnostics go to their own log: the build log was already
+  # hashed into its manifest line and must stay byte-identical to it.
+  STAGED="none"
+  ARCH_SHA="none"
+  TREE="none"
+  STAGE_LOG="$EVIDENCE_DIR/stage-archive.log"
+  if [ "$BUILD_RC" -ne 0 ]; then
+    echo "staging skipped: bundle build failed (rc=$BUILD_RC)" >"$STAGE_LOG"
+    write_handoff_failed build
+    return 1
+  fi
+  VER=$(grep -m1 '^version:' haskoki.cabal | awk '{print $2}')
+  if [ -z "$VER" ]; then
+    echo "cannot parse version from haskoki.cabal" >"$STAGE_LOG"
+    write_handoff_failed stage
+    return 1
+  elif [ ! -f "dist-release/haskoki-$VER/lib/libhaskoki.so" ]; then
+    echo "bundle tree incomplete after successful build: dist-release/haskoki-$VER" \
+      >"$STAGE_LOG"
+    write_handoff_failed stage
+    return 1
+  fi
+  TREE="dist-release/haskoki-$VER"
+  STAGE_DIR="$EVIDENCE_DIR/staged"
+  mkdir -p "$STAGE_DIR" || fail "cannot create $STAGE_DIR"
+  STAGED="$STAGE_DIR/haskoki-$VER-linux-x86_64.tar.gz"
+  if tar czf "$STAGED" -C dist-release "haskoki-$VER" \
+      >"$STAGE_LOG" 2>&1 \
+      && tar tzf "$STAGED" >/dev/null 2>&1; then
+    ARCH_SHA=$(sha256sum -z "$STAGED" | awk '{print $1}')
+    printf '%s\n' "staged fresh archive: $STAGED ($ARCH_SHA)" | tee -a "$STAGE_LOG"
+  else
+    printf '%s\n' "fresh-archive staging failed: $STAGED" >>"$STAGE_LOG"
+    rm -f "$STAGED"
+    STAGED="none"
+    ARCH_SHA="none"
+    write_handoff_failed stage
+    return 1
+  fi
+  if ! write_tree_manifest "$TREE" "$EVIDENCE_DIR/tree.manifest"; then
+    echo "tree digest failed: $TREE" >>"$STAGE_LOG"
+    rm -f "$STAGED" "$EVIDENCE_DIR/tree.manifest"
+    STAGED="none"
+    ARCH_SHA="none"
+    write_handoff_failed stage
+    return 1
+  fi
+  TREE_DIGEST=$(sha256sum -z "$EVIDENCE_DIR/tree.manifest" | awk '{print $1}')
+  if [ -z "$TREE_DIGEST" ]; then
+    echo "tree digest empty: $TREE" >>"$STAGE_LOG"
+    rm -f "$STAGED" "$EVIDENCE_DIR/tree.manifest"
+    STAGED="none"
+    ARCH_SHA="none"
+    write_handoff_failed stage
+    return 1
+  fi
+  write_handoff_ok
+  return 0
+}
+
+phase_evidence_only() {
+  # Validates the handoff, runs drivers/install/manifest. Fails closed
+  # (no manifest) when the handoff is missing or mismatched; a VALID
+  # handoff recording failure still collects independent evidence with
+  # the install BLOCKED.
+  validate_handoff
+  PASS=0
+  MISS=0
+  BLOCKED=0
+  RESULTS=""
 # Container drivers run as one coordinated wave schedule (wave P at the
 # helper width, then the width-1 serial tail); the manifest below still
 # records every step in inventory order with rehashed digests.
@@ -1709,78 +2022,41 @@ esac
 [ -n "$ABI_JCMD" ] || fail "driver waves: missing command record for test-c-abi.sh --negative"
 record "test-c-abi.sh --negative" "$ABI_JRC" "$EVIDENCE_DIR/test-c-abi-negative.log" "$ABI_JCMD"
 
-echo "--- release build: make-release.sh"
-BUILD_CMD="timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host -v \$PWD:/work -w /work $IMAGE scripts/make-release.sh"
-timeout -s KILL $DRIVER_TIMEOUT docker run --rm --network host \
-  -v "$PWD:/work" -w /work \
-  "$IMAGE" scripts/make-release.sh >"$EVIDENCE_DIR/make-release.sh.log" 2>&1
-BUILD_RC=$?
-record "make-release.sh" "$BUILD_RC" "$EVIDENCE_DIR/make-release.sh.log" "$BUILD_CMD"
+# The bundle ran in the emit phase: record its witnessed outcome (the
+# build's own exit status; a staging failure still records the build
+# PASS here while the install below goes BLOCKED).
+record "make-release.sh" "$VH_RC" "$VH_BUILDLOG" "$VH_CMD"
 
-# Stage one fresh tarball from the just-built bundle for the install
-# leg. A stale archive at the old default path can never satisfy this:
-# the path below is created fresh this run and passed explicitly.
-# Staging diagnostics go to their own log: the build log was already
-# hashed into its manifest line and must stay byte-identical to it.
-STAGED="none"
-ARCH_SHA="none"
-TREE="none"
-STAGE_LOG="$EVIDENCE_DIR/stage-archive.log"
-if [ "$BUILD_RC" -ne 0 ]; then
-  echo "staging skipped: bundle build failed (rc=$BUILD_RC)" >"$STAGE_LOG"
-fi
-if [ "$BUILD_RC" -eq 0 ]; then
-  VER=$(grep -m1 '^version:' haskoki.cabal | awk '{print $2}')
-  if [ -z "$VER" ]; then
-    echo "cannot parse version from haskoki.cabal" >"$STAGE_LOG"
-    BUILD_RC=1
-  elif [ ! -f "dist-release/haskoki-$VER/lib/libhaskoki.so" ]; then
-    echo "bundle tree incomplete after successful build: dist-release/haskoki-$VER" \
-      >"$STAGE_LOG"
-    BUILD_RC=1
-  else
-    TREE="dist-release/haskoki-$VER"
-    STAGE_DIR="$EVIDENCE_DIR/staged"
-    mkdir -p "$STAGE_DIR" || fail "cannot create $STAGE_DIR"
-    STAGED="$STAGE_DIR/haskoki-$VER-linux-x86_64.tar.gz"
-    if tar czf "$STAGED" -C dist-release "haskoki-$VER" \
-        >"$STAGE_LOG" 2>&1 \
-        && tar tzf "$STAGED" >/dev/null 2>&1; then
-      ARCH_SHA=$(sha256sum "$STAGED" | awk '{print $1}')
-      echo "staged fresh archive: $STAGED ($ARCH_SHA)" | tee -a "$STAGE_LOG"
-    else
-      echo "fresh-archive staging failed: $STAGED" >>"$STAGE_LOG"
-      rm -f "$STAGED"
-      STAGED="none"
-      ARCH_SHA="none"
-      BUILD_RC=1
-    fi
-  fi
-fi
-if [ "$BUILD_RC" -ne 0 ]; then
-  # A post-build staging failure still blocks the dependent install;
-  # the build line above already records the build's own exit status.
-  STAGED="none"
-  ARCH_SHA="none"
-fi
+# (Bundle staging lives in the emit phase now; this phase consumes the
+# validated handoff tree + archive below.)
 
-# The install leg depends on the fresh bundle: exact staged paths in,
+# The install leg depends on the fresh bundle: exact handoff paths in,
 # never defaults. A bundle failure marks it BLOCKED (a miss overall)
-# while independent host drivers below still produce evidence.
+# while independent host drivers below still produce evidence. The row
+# records BOTH handoff digests (the input it opened).
 echo "--- host install test: test-release-install.sh"
 INSTALL_LOG="$EVIDENCE_DIR/test-release-install.sh.log"
-if [ "$BUILD_RC" -eq 0 ]; then
-  TREE_ABS="$PWD/$TREE"
-  INSTALL_CMD="HASKOKI_REQUIRE_EXPLICIT_ARGS=1 timeout -s KILL 900 bash scripts/test-release-install.sh $TREE_ABS $INSTALL_IMAGE $STAGED"
+if [ "$VH_STATUS" = "ok" ]; then
+  case "$VH_TREE" in
+    /*) TREE_ABS="$VH_TREE" ;;
+    *) TREE_ABS="$PWD/$VH_TREE" ;;
+  esac
+  INSTALL_CMD="HASKOKI_REQUIRE_EXPLICIT_ARGS=1 timeout -s KILL 900 bash scripts/test-release-install.sh $TREE_ABS $INSTALL_IMAGE $VH_STAGED"
   HASKOKI_REQUIRE_EXPLICIT_ARGS=1 \
     timeout -s KILL 900 bash scripts/test-release-install.sh \
-    "$TREE_ABS" "$INSTALL_IMAGE" "$STAGED" >"$INSTALL_LOG" 2>&1
-  record "test-release-install.sh" "$?" "$INSTALL_LOG" "$INSTALL_CMD"
+    "$TREE_ABS" "$INSTALL_IMAGE" "$VH_STAGED" >"$INSTALL_LOG" 2>&1
+  record "test-release-install.sh" "$?" "$INSTALL_LOG" "$INSTALL_CMD" \
+    "treedigest=$VH_TREE_DIGEST archivedigest=$VH_ARCH_DIGEST"
 else
   INSTALL_CMD="bash scripts/test-release-install.sh <blocked: no fresh bundle>"
   echo "install blocked: bundle build/staging failed (see make-release.sh.log and stage-archive.log)" >"$INSTALL_LOG"
-  record_blocked "test-release-install.sh" "$INSTALL_LOG" "$INSTALL_CMD" \
-    "bundle build failed"
+  if [ "$VH_STATUS" = "failed:stage" ]; then
+    record_blocked "test-release-install.sh" "$INSTALL_LOG" "$INSTALL_CMD" \
+      "bundle staging failed"
+  else
+    record_blocked "test-release-install.sh" "$INSTALL_LOG" "$INSTALL_CMD" \
+      "bundle build failed"
+  fi
 fi
 
 for h in $HOST_DRIVERS; do
@@ -1817,14 +2093,14 @@ done
 {
   echo "release evidence manifest"
   echo "stamp: $STAMP (utc)"
-  echo "rev: $(git rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "rev: ${HASKOKI_SOURCE_REV:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
   echo "image: $IMAGE"
   echo "image id: $IMAGE_ID"
   echo "install image: $INSTALL_IMAGE"
   echo "proxy dir: ${HASKOKI_PROXY_DIR:-<unset>}"
-  echo "bundle tree: $TREE"
-  echo "archive: $STAGED"
-  echo "archive sha256: $ARCH_SHA"
+  echo "bundle tree: $VH_TREE"
+  echo "archive: $VH_STAGED"
+  echo "archive sha256: $VH_ARCH_DIGEST"
   echo "pass: $PASS miss: $MISS blocked: $BLOCKED"
   printf '%s' "$RESULTS"
 } >"$EVIDENCE_DIR/MANIFEST.txt"
@@ -1834,3 +2110,21 @@ if [ "$MISS" -ne 0 ]; then
   fail "$MISS of $((PASS + MISS)) evidence steps missed"
 fi
 echo "PASS: release-evidence.sh ($PASS/$((PASS + MISS)) steps passing)"
+}
+
+# --- Phase dispatch: no-arg runs emit + evidence in-process (frozen
+# order: emit first, so the waves rebuild default fresh over the +usdt
+# bundle build); split entries run one phase each.
+case "$PHASES" in
+  "emit evidence")
+    phase_emit_bundle || true
+    phase_evidence_only
+    ;;
+  emit)
+    phase_emit_bundle
+    exit $?
+    ;;
+  evidence)
+    phase_evidence_only
+    ;;
+esac

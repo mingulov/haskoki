@@ -677,7 +677,116 @@ case "$1" in
   ps|inspect) exit 0 ;;
 esac
 printf '%s\\n' "$*"
+# Stage-1 knob: the bundle-build launch answers the injected rc (unset
+# answers 0, exactly the old behavior); every other launch succeeds.
+# The hook-gate probe (make-release.sh --check-hooks-only) is NOT a
+# bundle build and always succeeds.
+if [ "$1" = "run" ]; then
+  case "$*" in
+    *--check-hooks-only*) ;;
+    *scripts/make-release.sh*) exit "${FAKE_MAKE_RELEASE_RC:-0}" ;;
+  esac
+fi
 exit 0
+"""
+
+# Stage-1 synthetic checker pin (40-hex): the fast worlds' planted
+# baseline filename pin. The verdict legs derive the REAL pin from the
+# recorded lane-results filename instead (re-freeze-proof).
+SYNTH_CHECKER_PIN = "aa" * 20
+
+# Controllable fast-lane stub (stage-1 fixture only): poses as
+# scripts/ci-pkcs11-lane.sh below the REAL run-gates step. Records its
+# argv + resolved input paths, then behaves per env: FAKE_LANE_RC (exit;
+# default 0), FAKE_LANE_RESULTS_SRC (results bytes copied fresh on
+# success; required there), FAKE_LANE_RAW (the N in the raw-status line;
+# default the exit code), FAKE_LANE_DELETE (rm -f $OUT on failure;
+# default 1 -- 0 models a dishonest lane for the runner belt),
+# FAKE_LANE_PRINT_RAW (emit the raw-status line; default 1),
+# FAKE_LANE_SKIP_WRITE (exit 0 without writing results; default 0 --
+# models a missing-output lane for the runner belt).
+STUB_FAST_LANE = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: controllable fast-lane stub (stage-1 fixture only).
+echo "lane-argv: $*" >> "$T0_CALL_LOG"
+[ "$1" = "fast" ] || { echo "stub lane: want 'fast', got [$1]" >&2; exit 3; }
+_ART="$2"; _OUT="$3"
+[ -n "$_ART" ] && [ -n "$_OUT" ] \
+  || { echo "stub lane: want artifact + results args" >&2; exit 3; }
+echo "lane-art: $_ART" >> "$T0_CALL_LOG"
+echo "lane-out: $_OUT" >> "$T0_CALL_LOG"
+[ -d "$_ART" ] || { echo "stub lane: artifact dir missing: $_ART" >&2; exit 3; }
+_RC="${FAKE_LANE_RC:-0}"
+if [ "$_RC" = "0" ]; then
+  if [ "${FAKE_LANE_SKIP_WRITE:-0}" != "1" ]; then
+    _SRC="${FAKE_LANE_RESULTS_SRC:?stub lane: FAKE_LANE_RESULTS_SRC unset}"
+    cp "$_SRC" "$_OUT" || exit 3
+  fi
+else
+  if [ "${FAKE_LANE_DELETE:-1}" = "1" ]; then rm -f "$_OUT"; fi
+fi
+if [ "${FAKE_LANE_PRINT_RAW:-1}" = "1" ]; then
+  echo "pkcs11-check exit code: ${FAKE_LANE_RAW:-$_RC}"
+fi
+exit "$_RC"
+"""
+
+# Controllable baseline-gate stub (stage-1 fixture only): poses as
+# scripts/check-pkcs11-baseline.py (python -- it runs under the real
+# `python3` argv). Records argv, prints FAKE_BASELINE_MSG, exits
+# FAKE_BASELINE_RC (defaults: a match message, 0).
+STUB_BASELINE_GATE = """#!/usr/bin/env python3
+# HASKOKI-TASK0-FIXTURE-STUB: controllable baseline-gate stub (stage-1 fixture only).
+import os
+import sys
+open(os.environ["T0_CALL_LOG"], "a").write(
+    "baseline-argv: %s\\n" % " ".join(sys.argv[1:]))
+sys.stdout.write(os.environ.get(
+    "FAKE_BASELINE_MSG", "pkcs11-baseline-ok: stub match") + "\\n")
+sys.exit(int(os.environ.get("FAKE_BASELINE_RC", "0")))
+"""
+
+# Checker-binary replay stub (stage-1 fixture only): poses as `uv` (the
+# gated `uv run --project DIR pkcs11-check ...` shape) AND as ad-hoc
+# `pkcs11-check` (bare `doctor`/`test` argv) BELOW the REAL lane.
+# doctor answers 0; test copies FAKE_REPLAY_SRC to --output-file and
+# exits FAKE_REPLAY_RC (default 1, findings). The --module path is
+# recorded (the artifact-identity legs read it back).
+STUB_REPLAY_CHECKER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: checker-binary replay stub (stage-1 fixture only).
+echo "checker-argv: $*" >> "$T0_CALL_LOG"
+if [ "$1" = "run" ]; then
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) shift 2;;
+      pkcs11-check) shift; break;;
+      *) shift;;
+    esac
+  done
+fi
+_SUB="$1"; shift
+if [ "$_SUB" = "doctor" ]; then
+  echo "replay-checker doctor ok"
+  exit 0
+fi
+if [ "$_SUB" = "test" ]; then
+  _OUT=""; _MOD=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --output-file) _OUT="$2"; shift 2;;
+      --module) _MOD="$2"; shift 2;;
+      *) shift;;
+    esac
+  done
+  [ -n "$_OUT" ] || { echo "replay-checker: no --output-file" >&2; exit 99; }
+  echo "checker-module: $_MOD" >> "$T0_CALL_LOG"
+  cp "${FAKE_REPLAY_SRC:?replay-checker: FAKE_REPLAY_SRC unset}" "$_OUT" \
+    || exit 99
+  echo "replay-checker test done"
+  exit "${FAKE_REPLAY_RC:-1}"
+fi
+echo "replay-checker: unknown subcommand [$_SUB]" >&2
+exit 99
 """
 
 # Demo-image smart stub (fixture only): the expensive demo host driver with
@@ -1116,6 +1225,178 @@ class FixtureMixin:
                 "pair": pair, "toolchain": toolchain, "bank": bank,
                 "runner": runner, "env": env, "c1": c1, "c2": c2,
                 "checker_remote": checker_remote}
+
+
+    def direct_setup(self):
+        """Dev checkout running the REAL direct runner entry point with NO
+        arguments and the REAL release-evidence dispatcher (a byte-identical
+        copy of the shipped scripts/release-evidence.sh over a byte-identical
+        copy of the shipped driver inventory): only the expensive LEAVES
+        are stubbed (docker on PATH, always shadowing any real daemon; the
+        funnel check; every inventoried driver script -- the install leg as
+        a call-logged exit-0, the demo leg as a canned-evidence smart stub
+        satisfying the dispatcher's own join checks, the rest as plain
+        exit-0 since the docker stub absorbs their wave units). The static
+        region is stubbed per parsed invocation as before (cannot drift).
+        Planted build inputs (dist-newstyle artifacts, haskoki.cabal
+        version, bundle tree) satisfy the dispatcher's verified
+        prerequisites. The bank controller is never involved (no bank-run,
+        no checkout, no store).
+        """
+        parity = load_parity()
+        region = parity.parse_local_region(
+            (REPO / "scripts" / "run-gates.sh").read_text())
+        self.assertTrue(region)
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            drivers = [entry["name"]
+                       for entry in json.load(handle)["drivers"]]
+        self.assertTrue(drivers)
+        dev = self.fresh_path("dev")
+        dev.mkdir()
+        self.git(dev, "-c", "init.defaultBranch=main", "init", "-q",
+                 check=True)
+        (dev / "app.txt").write_text("v1\n")
+        (dev / "scripts").mkdir()
+        for real in ("scripts/run-gates.sh", "scripts/cabal-jobs.sh",
+                     "scripts/gate-concurrency.sh",
+                     "scripts/release-evidence.sh",
+                     "scripts/driver-inventory.json"):
+            copied = dev / real
+            copied.write_bytes((REPO / real).read_bytes())
+            self.assertEqual(copied.read_bytes(), (REPO / real).read_bytes())
+        call_log = self.fresh_path("call-log.txt")
+        for script, _argv in region:
+            stub = dev / script
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            if script.endswith(".py"):
+                stub.write_text(
+                    "#!/usr/bin/env python3\n# %s: leaf stub.\n"
+                    "import os\nopen(os.environ[\"T0_CALL_LOG\"], \"a\")"
+                    ".write(%r + \"\\n\")\n" % (STUB_SENTINEL, script))
+            else:
+                self.assertTrue(script.endswith(".sh"), script)
+                stub.write_text(
+                    "#!/bin/sh\n# %s: leaf stub.\n"
+                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+                    % (STUB_SENTINEL, shlex.quote(script)))
+        # The funnel check (host-side, needs the built tests): log, succeed.
+        stub = dev / "scripts/check-funnel-cwd.sh"
+        stub.write_text(
+            "#!/bin/sh\n# %s: full-path leaf stub.\n"
+            "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+            % (STUB_SENTINEL, shlex.quote("scripts/check-funnel-cwd.sh")))
+        # Every inventoried driver (parsed from the shipped inventory, so
+        # the set cannot drift from the dispatcher's own source of truth).
+        # A file already stubbed above (the region's call-logging
+        # test-client-journeys.sh, a qualification driver the dispatcher
+        # never executes) is left in place.
+        for name in drivers:
+            stub = dev / "scripts" / name
+            if stub.exists():
+                continue
+            if name == "test-release-install.sh":
+                stub.write_text(
+                    "#!/bin/sh\n# %s: install-leg stub.\n"
+                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+                    % (STUB_SENTINEL,
+                       shlex.quote("scripts/test-release-install.sh")))
+            elif name == "test-demo-image.sh":
+                stub.write_text(STUB_DEMO_IMAGE.replace(
+                    "@DEMO_ID@", DEMO_FIXED_IMAGE_ID))
+                self.assertIn(STUB_SENTINEL, stub.read_text())
+            else:
+                stub.write_text(
+                    "#!/bin/sh\n# %s: %s driver stub (fixture only; "
+                    "the docker stub absorbs its wave unit).\n"
+                    "exit 0\n" % (STUB_SENTINEL, name))
+        # The dispatched set on disk is EXACTLY the inventory (the
+        # dispatcher's drift check fails otherwise, loud).
+        on_disk = sorted(path.name
+                         for path in (dev / "scripts").glob("test-*.sh"))
+        self.assertEqual(on_disk, sorted(drivers))
+        # Planted build inputs the dispatcher verifies (fakes: nothing
+        # here ever executes them; the docker stub absorbs every launch).
+        (dev / "dist-newstyle" / "build"
+         / "libhaskoki.so").parent.mkdir(parents=True, exist_ok=True)
+        (dev / "dist-newstyle" / "build"
+         / "libhaskoki.so").write_bytes(b"fake module\n")
+        (dev / "dist-newstyle" / "build" / "haskoki-client"
+         / "haskoki-client").parent.mkdir(parents=True, exist_ok=True)
+        (dev / "dist-newstyle" / "build" / "haskoki-client"
+         / "haskoki-client").write_bytes(b"fake client\n")
+        (dev / "dist-newstyle" / "build"
+         / "lifecycle-probe").write_bytes(b"fake probe\n")
+        (dev / "haskoki.cabal").write_text(
+            "cabal-version: 2.4\nname: haskoki\nversion: 0.0.0\n")
+        bundle = dev / "dist-release" / "haskoki-0.0.0" / "lib"
+        bundle.mkdir(parents=True, exist_ok=True)
+        (bundle / "libhaskoki.so").write_bytes(b"fake bundle\n")
+        # Stage-1 fast leaves (expensive: stubbed like the drivers): the
+        # lane + baseline gate behind the REAL run-gates step, plus the
+        # planted baseline the recorded pin selects.
+        self.write_stub(dev / "scripts" / "ci-pkcs11-lane.sh",
+                        STUB_FAST_LANE)
+        self.write_stub(dev / "scripts" / "check-pkcs11-baseline.py",
+                        STUB_BASELINE_GATE)
+        self.write_files(dev, {
+            "spec/pkcs11-check/baseline-fast-%s-openssl-memory.json"
+            % SYNTH_CHECKER_PIN: json.dumps(
+                {"schema_version": 1, "checker_pin": SYNTH_CHECKER_PIN,
+                 "lane": "fast", "backend": "openssl-memory"}),
+        })
+        self.commit_all(dev, "dev checkout with runner")
+        self.assertIsNotNone(shutil.which("bash"),
+                             "bash required: the direct runner needs it")
+        self.assertIsNotNone(
+            shutil.which("timeout"),
+            "real timeout required: the full path executes docker through it")
+        self.assertIsNotNone(
+            shutil.which("setsid"),
+            "real setsid required: the dispatcher guards every unit with it")
+        self.assertIsNotNone(
+            shutil.which("sha256sum"),
+            "real sha256sum required: the dispatcher rehashes evidence")
+        self.assertIsNotNone(
+            shutil.which("tar"),
+            "real tar required: the dispatcher stages the install bundle")
+        bindir = self.fresh_path("stubbin")
+        bindir.mkdir()
+        for tool in ("python3", "git", "openssl", "cc", "nm", "strip"):
+            if shutil.which(tool) is None:
+                stub = bindir / tool
+                stub.write_text("#!/bin/sh\nexit 0\n")
+                stub.chmod(0o755)
+        # docker is ALWAYS stubbed (shadowing any real daemon): every
+        # invocation is logged; identity probes answer the fixed id and
+        # launches echo their argv (the dispatcher's join input).
+        docker_log = self.fresh_path("docker-log.txt")
+        docker_stub = bindir / "docker"
+        docker_stub.write_text(STUB_DIRECT_DOCKER.replace(
+            "@TOOLCHAIN_ID@", DIRECT_FIXED_IMAGE_ID))
+        self.assertIn(STUB_SENTINEL, docker_stub.read_text())
+        docker_stub.chmod(0o755)
+        outer = self.make_outer(name="ws-direct")
+        canned = self.fresh_path("canned-results.json")
+        canned.write_text(json.dumps(
+            {"tool": "pkcs11-check", "kind": "test-run",
+             "provenance": {"framework": {"commit": SYNTH_CHECKER_PIN}},
+             "summary": {"total": 1, "passed": 1}}))
+        env = dict(self.env_base,
+                   PATH=str(bindir) + os.pathsep
+                   + self.env_base.get("PATH", ""),
+                   T0_CALL_LOG=str(call_log),
+                   T0_DOCKER_LOG=str(docker_log),
+                   FAKE_LANE_RESULTS_SRC=str(canned),
+                   HASKOKI_MAX_SLOTS="64")
+        self.assertNotIn("HASKOKI_REQUIRE_CLEAN_TREE", env)
+        return {"dev": dev, "outer": outer, "env": env,
+                "call_log": call_log, "docker_log": docker_log,
+                "region": region, "drivers": drivers}
+
+    def run_direct(self, dev, env):
+        return subprocess.run(
+            ["bash", "scripts/run-gates.sh"],
+            cwd=str(dev), env=env, capture_output=True, text=True)
 
 
 class TestControllerContract(FixtureMixin, unittest.TestCase):
@@ -5105,157 +5386,6 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         untracked = [ln for ln in untracked if ln.strip()]
         self.assertEqual(untracked, ["?? pkcs11-check/"])
 
-    def direct_setup(self):
-        """Dev checkout running the REAL direct runner entry point with NO
-        arguments and the REAL release-evidence dispatcher (a byte-identical
-        copy of the shipped scripts/release-evidence.sh over a byte-identical
-        copy of the shipped driver inventory): only the expensive LEAVES
-        are stubbed (docker on PATH, always shadowing any real daemon; the
-        funnel check; every inventoried driver script -- the install leg as
-        a call-logged exit-0, the demo leg as a canned-evidence smart stub
-        satisfying the dispatcher's own join checks, the rest as plain
-        exit-0 since the docker stub absorbs their wave units). The static
-        region is stubbed per parsed invocation as before (cannot drift).
-        Planted build inputs (dist-newstyle artifacts, haskoki.cabal
-        version, bundle tree) satisfy the dispatcher's verified
-        prerequisites. The bank controller is never involved (no bank-run,
-        no checkout, no store).
-        """
-        parity = load_parity()
-        region = parity.parse_local_region(
-            (REPO / "scripts" / "run-gates.sh").read_text())
-        self.assertTrue(region)
-        with open(REPO / "scripts" / "driver-inventory.json") as handle:
-            drivers = [entry["name"]
-                       for entry in json.load(handle)["drivers"]]
-        self.assertTrue(drivers)
-        dev = self.fresh_path("dev")
-        dev.mkdir()
-        self.git(dev, "-c", "init.defaultBranch=main", "init", "-q",
-                 check=True)
-        (dev / "app.txt").write_text("v1\n")
-        (dev / "scripts").mkdir()
-        for real in ("scripts/run-gates.sh", "scripts/cabal-jobs.sh",
-                     "scripts/gate-concurrency.sh",
-                     "scripts/release-evidence.sh",
-                     "scripts/driver-inventory.json"):
-            copied = dev / real
-            copied.write_bytes((REPO / real).read_bytes())
-            self.assertEqual(copied.read_bytes(), (REPO / real).read_bytes())
-        call_log = self.fresh_path("call-log.txt")
-        for script, _argv in region:
-            stub = dev / script
-            stub.parent.mkdir(parents=True, exist_ok=True)
-            if script.endswith(".py"):
-                stub.write_text(
-                    "#!/usr/bin/env python3\n# %s: leaf stub.\n"
-                    "import os\nopen(os.environ[\"T0_CALL_LOG\"], \"a\")"
-                    ".write(%r + \"\\n\")\n" % (STUB_SENTINEL, script))
-            else:
-                self.assertTrue(script.endswith(".sh"), script)
-                stub.write_text(
-                    "#!/bin/sh\n# %s: leaf stub.\n"
-                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
-                    % (STUB_SENTINEL, shlex.quote(script)))
-        # The funnel check (host-side, needs the built tests): log, succeed.
-        stub = dev / "scripts/check-funnel-cwd.sh"
-        stub.write_text(
-            "#!/bin/sh\n# %s: full-path leaf stub.\n"
-            "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
-            % (STUB_SENTINEL, shlex.quote("scripts/check-funnel-cwd.sh")))
-        # Every inventoried driver (parsed from the shipped inventory, so
-        # the set cannot drift from the dispatcher's own source of truth).
-        # A file already stubbed above (the region's call-logging
-        # test-client-journeys.sh, a qualification driver the dispatcher
-        # never executes) is left in place.
-        for name in drivers:
-            stub = dev / "scripts" / name
-            if stub.exists():
-                continue
-            if name == "test-release-install.sh":
-                stub.write_text(
-                    "#!/bin/sh\n# %s: install-leg stub.\n"
-                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
-                    % (STUB_SENTINEL,
-                       shlex.quote("scripts/test-release-install.sh")))
-            elif name == "test-demo-image.sh":
-                stub.write_text(STUB_DEMO_IMAGE.replace(
-                    "@DEMO_ID@", DEMO_FIXED_IMAGE_ID))
-                self.assertIn(STUB_SENTINEL, stub.read_text())
-            else:
-                stub.write_text(
-                    "#!/bin/sh\n# %s: %s driver stub (fixture only; "
-                    "the docker stub absorbs its wave unit).\n"
-                    "exit 0\n" % (STUB_SENTINEL, name))
-        # The dispatched set on disk is EXACTLY the inventory (the
-        # dispatcher's drift check fails otherwise, loud).
-        on_disk = sorted(path.name
-                         for path in (dev / "scripts").glob("test-*.sh"))
-        self.assertEqual(on_disk, sorted(drivers))
-        # Planted build inputs the dispatcher verifies (fakes: nothing
-        # here ever executes them; the docker stub absorbs every launch).
-        (dev / "dist-newstyle" / "build"
-         / "libhaskoki.so").parent.mkdir(parents=True, exist_ok=True)
-        (dev / "dist-newstyle" / "build"
-         / "libhaskoki.so").write_bytes(b"fake module\n")
-        (dev / "dist-newstyle" / "build" / "haskoki-client"
-         / "haskoki-client").parent.mkdir(parents=True, exist_ok=True)
-        (dev / "dist-newstyle" / "build" / "haskoki-client"
-         / "haskoki-client").write_bytes(b"fake client\n")
-        (dev / "dist-newstyle" / "build"
-         / "lifecycle-probe").write_bytes(b"fake probe\n")
-        (dev / "haskoki.cabal").write_text(
-            "cabal-version: 2.4\nname: haskoki\nversion: 0.0.0\n")
-        bundle = dev / "dist-release" / "haskoki-0.0.0" / "lib"
-        bundle.mkdir(parents=True, exist_ok=True)
-        (bundle / "libhaskoki.so").write_bytes(b"fake bundle\n")
-        self.commit_all(dev, "dev checkout with runner")
-        self.assertIsNotNone(shutil.which("bash"),
-                             "bash required: the direct runner needs it")
-        self.assertIsNotNone(
-            shutil.which("timeout"),
-            "real timeout required: the full path executes docker through it")
-        self.assertIsNotNone(
-            shutil.which("setsid"),
-            "real setsid required: the dispatcher guards every unit with it")
-        self.assertIsNotNone(
-            shutil.which("sha256sum"),
-            "real sha256sum required: the dispatcher rehashes evidence")
-        self.assertIsNotNone(
-            shutil.which("tar"),
-            "real tar required: the dispatcher stages the install bundle")
-        bindir = self.fresh_path("stubbin")
-        bindir.mkdir()
-        for tool in ("python3", "git", "openssl", "cc", "nm", "strip"):
-            if shutil.which(tool) is None:
-                stub = bindir / tool
-                stub.write_text("#!/bin/sh\nexit 0\n")
-                stub.chmod(0o755)
-        # docker is ALWAYS stubbed (shadowing any real daemon): every
-        # invocation is logged; identity probes answer the fixed id and
-        # launches echo their argv (the dispatcher's join input).
-        docker_log = self.fresh_path("docker-log.txt")
-        docker_stub = bindir / "docker"
-        docker_stub.write_text(STUB_DIRECT_DOCKER.replace(
-            "@TOOLCHAIN_ID@", DIRECT_FIXED_IMAGE_ID))
-        self.assertIn(STUB_SENTINEL, docker_stub.read_text())
-        docker_stub.chmod(0o755)
-        outer = self.make_outer(name="ws-direct")
-        env = dict(self.env_base,
-                   PATH=str(bindir) + os.pathsep
-                   + self.env_base.get("PATH", ""),
-                   T0_CALL_LOG=str(call_log),
-                   T0_DOCKER_LOG=str(docker_log),
-                   HASKOKI_MAX_SLOTS="64")
-        self.assertNotIn("HASKOKI_REQUIRE_CLEAN_TREE", env)
-        return {"dev": dev, "outer": outer, "env": env,
-                "call_log": call_log, "docker_log": docker_log,
-                "region": region, "drivers": drivers}
-
-    def run_direct(self, dev, env):
-        return subprocess.run(
-            ["bash", "scripts/run-gates.sh"],
-            cwd=str(dev), env=env, capture_output=True, text=True)
 
     def assert_no_bankable_evidence(self, fix):
         evidence = fix["outer"] / "ws" / "evidence"
@@ -5323,6 +5453,24 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertIn("test-release-install.sh PASS", manifest)
         self.assertIn("test-crypto-routed.sh PASS", manifest)
         self.assertIn("miss: 0", manifest)
+        # Stage-1 fast step: the frozen banners + lane row (tree input
+        # recorded) + baseline-verdict row + step line, all passing, ahead
+        # of the release-evidence section.
+        self.assertIn("=== fast lane (pkcs11-check) ===", proc.stdout)
+        self.assertIn("=== fast baseline verdict ===", proc.stdout)
+        lane_rows = [line for line in proc.stdout.splitlines()
+                     if line.startswith("fast-lane PASS tree=")]
+        self.assertEqual(len(lane_rows), 1)
+        self.assertIn("treedigest=", lane_rows[0])
+        verdict_rows = [
+            line for line in proc.stdout.splitlines()
+            if line.startswith("baseline-verdict PASS verdict=")]
+        self.assertEqual(len(verdict_rows), 1)
+        self.assertIn("verdict=baseline-match", verdict_rows[0])
+        self.assertIn("fast-lane PASS baseline-match", proc.stdout)
+        self.assertLess(
+            proc.stdout.index("=== fast lane (pkcs11-check) ==="),
+            proc.stdout.index("=== release evidence (drivers + install) ==="))
         self.assertIn("GATES: all passing", proc.stdout)
         self.assertNotIn("NOT a full pass", proc.stdout)
 
@@ -5762,7 +5910,9 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
                      STUB_BYTES_PROBE, STUB_TREE_PROBE,
                      STUB_CHECKER_BYTES_PROBE, STUB_SUITE_FAIL_PYTHON,
-                     STUB_SH_PASS, STUB_SUITE_DOCKER):
+                     STUB_SH_PASS, STUB_SUITE_DOCKER,
+                     STUB_FAST_LANE, STUB_BASELINE_GATE,
+                     STUB_REPLAY_CHECKER):
             self.assertIn(STUB_SENTINEL, stub)
         # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
         # data in test_task0_scripts_shape_snapshot, not pinned live --
@@ -43917,6 +44067,1485 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
             if row["cells"]["local_task"]["owner"] == "none"
             and row["cells"]["local_full"]["owner"] != "none")
         self.assertEqual(applicable, sorted(self.FULL_ONLY_KEYS))
+
+
+class TestFastLane(FixtureMixin, unittest.TestCase):
+    """Stage-1 fast lane + baseline verdict in run-gates.sh (FULL first).
+
+    Every leg executes the REAL run-gates.sh entry point (byte-identical
+    dev-checkout copy, expensive leaves stubbed) or the REAL
+    release-evidence.sh phases directly; the lane/baseline are stubbed
+    underneath except in the legs that name the real ones. No timing
+    assertions anywhere.
+    """
+
+    LANE_BANNER = "=== fast lane (pkcs11-check) ==="
+    VERDICT_BANNER = "=== fast baseline verdict ==="
+    SCOPED_ARGV = ["python3", "scripts/test-gate-modes.py", "TestFastLane"]
+    # The full-mode step banners at the banked base (today's list): the
+    # structural test pins full == these + the two fast banners only.
+    BASE_BANNERS = [
+        "=== static gates (build-free; parity first) ===",
+        "=== forced clean build + warnings norm (pinned container) ===",
+        "=== hook gate + cabal test all (pinned container) ===",
+        "=== out-of-tree consumer check (pinned container) ===",
+        "=== benchmark self-test + sdist build (exact build above) ===",
+        "=== executed test-tree join (builder context, needs the built suites) ===",
+        "=== static gate 25 (needs the built tests) ===",
+        "=== release evidence (drivers + install) ===",
+    ]
+    VERDICT_TOKENS = ("baseline-match", "baseline-drift",
+                      "baseline-unusable", "checker-unverifiable")
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        recorded = sorted(
+            (SCRIPTS / "testdata").glob("lane-results-*-openssl-memory.json"))
+        if len(recorded) != 1:
+            raise AssertionError(
+                "want exactly one recorded lane-results file, found %d"
+                % len(recorded))
+        cls.recorded = recorded[0]
+        pin = recorded[0].name[len("lane-results-"):
+                               -len("-openssl-memory.json")]
+        if re.fullmatch(r"[0-9a-f]{40}", pin) is None:
+            raise AssertionError("recorded filename carries no pin: %s"
+                                 % recorded[0].name)
+        cls.pin = pin
+        baseline = (REPO / "spec" / "pkcs11-check"
+                    / ("baseline-fast-%s-openssl-memory.json" % pin))
+        if not baseline.is_file():
+            raise AssertionError("real baseline missing for pin %s" % pin)
+        cls.baseline = baseline
+
+    # -- fast-world builders -------------------------------------------
+
+    def fast_setup(self, env_extra=None, record_sha=None):
+        """The direct world + toolchain-record plant + canned results.
+
+        record_sha: the record's `git SHA:` plant (default: the dev
+        HEAD, the realistic no-arg value); the worktree leg passes the
+        classified rev explicitly.
+        """
+        fix = self.direct_setup()
+        dev = fix["dev"]
+        if record_sha is None:
+            record_sha = self.git(dev, "rev-parse", "HEAD",
+                                  check=True).stdout.strip()
+        branch = self.git(dev, "rev-parse", "--abbrev-ref", "HEAD",
+                          check=True).stdout.strip()
+        (dev / "dist-release" / "haskoki-0.0.0"
+         / "toolchain-record.txt").write_text(
+             "toolchain record -- haskoki 0.0.0\n"
+             "built: 2026-06-01T00:00:00Z\n"
+             "git SHA: %s\ngit branch: %s\n" % (record_sha, branch))
+        env = dict(fix["env"])
+        env.update(env_extra or {})
+        fix["env"] = env
+        return fix
+
+    def run_fast(self, fix):
+        return self.run_direct(fix["dev"], fix["env"])
+
+    def run_phase(self, fix, *argv):
+        return subprocess.run(
+            ["bash", "scripts/release-evidence.sh", *argv],
+            cwd=str(fix["dev"]), env=fix["env"],
+            capture_output=True, text=True)
+
+    def evidence_dir_of(self, fix):
+        hit = fix["env"].get("HASKOKI_EVIDENCE_DIR")
+        if hit:
+            return Path(hit)
+        cands = sorted(p for p in
+                       (fix["dev"] / "dist-release-evidence").iterdir()
+                       if p.is_dir())
+        self.assertEqual(len(cands), 1)
+        return cands[0]
+
+    def manifest_of(self, fix):
+        return (self.evidence_dir_of(fix) / "MANIFEST.txt").read_text()
+
+    @staticmethod
+    def read_handoff(path):
+        out = {}
+        for line in Path(path).read_text().splitlines():
+            key, sep, val = line.partition("=")
+            if not sep:
+                raise AssertionError("malformed handoff line: %r" % line)
+            if key in out:
+                raise AssertionError("duplicate handoff key: %s" % key)
+            out[key] = val
+        return out
+
+    def handoff_of(self, fix):
+        return self.read_handoff(
+            self.evidence_dir_of(fix) / "bundle-handoff.env")
+
+    @staticmethod
+    def lane_rows(text):
+        return [line for line in text.splitlines()
+                if line.startswith("fast-lane ")
+                and " tree=" in line]
+
+    @staticmethod
+    def verdict_rows(text):
+        return [line for line in text.splitlines()
+                if line.startswith("baseline-verdict ")]
+
+    @staticmethod
+    def step_lines(text):
+        return [line for line in text.splitlines()
+                if re.fullmatch(r"fast-lane (PASS|FAIL) [a-z-]+", line)]
+
+    def use_real_lane(self, fix, replay_src, replay_rc="1", shape="uv"):
+        """Swap the lane stub for the REAL lane + replay checker binary.
+
+        shape uv: the leg sets PKCS11_CHECK_DIR (gated `uv run` argv);
+        shape ad-hoc: the replay stub poses as bare `pkcs11-check`.
+        """
+        dev = fix["dev"]
+        lane = dev / "scripts" / "ci-pkcs11-lane.sh"
+        lane.write_bytes((SCRIPTS / "ci-pkcs11-lane.sh").read_bytes())
+        self.assertEqual(lane.read_bytes(),
+                         (SCRIPTS / "ci-pkcs11-lane.sh").read_bytes())
+        cfg = dev / "scripts" / "ci-backend.toml"
+        cfg.write_bytes((SCRIPTS / "ci-backend.toml").read_bytes())
+        self.assertEqual(cfg.read_bytes(),
+                         (SCRIPTS / "ci-backend.toml").read_bytes())
+        uvbin = self.fresh_path("uvbin")
+        uvbin.mkdir()
+        self.write_stub(uvbin / ("uv" if shape == "uv" else "pkcs11-check"),
+                        STUB_REPLAY_CHECKER)
+        env = fix["env"]
+        env["PATH"] = str(uvbin) + os.pathsep + env["PATH"]
+        env["FAKE_REPLAY_SRC"] = str(replay_src)
+        env["FAKE_REPLAY_RC"] = replay_rc
+        data = self.fresh_path("empty-data")
+        data.mkdir()
+        env["PKCS11_CHECK_DATA_DIR"] = str(data)
+
+    def use_real_baseline(self, fix):
+        dev = fix["dev"]
+        comp = dev / "scripts" / "check-pkcs11-baseline.py"
+        comp.write_bytes((SCRIPTS / "check-pkcs11-baseline.py").read_bytes())
+        self.assertEqual(comp.read_bytes(),
+                         (SCRIPTS / "check-pkcs11-baseline.py").read_bytes())
+
+    def plant_real_baseline(self, fix):
+        """Replace the synth tree baseline with the REAL baseline bytes."""
+        dev = fix["dev"]
+        old = (dev / "spec" / "pkcs11-check"
+               / ("baseline-fast-%s-openssl-memory.json"
+                  % SYNTH_CHECKER_PIN))
+        old.unlink()
+        dst = (dev / "spec" / "pkcs11-check"
+               / ("baseline-fast-%s-openssl-memory.json" % self.pin))
+        dst.write_bytes(self.baseline.read_bytes())
+        self.assertEqual(dst.read_bytes(), self.baseline.read_bytes())
+
+    def repin_tree_baseline(self, fix, file_pin, content_pin=None):
+        """Exactly-one tree baseline with chosen filename/content pins."""
+        dev = fix["dev"]
+        old = (dev / "spec" / "pkcs11-check"
+               / ("baseline-fast-%s-openssl-memory.json"
+                  % SYNTH_CHECKER_PIN))
+        if old.exists():
+            old.unlink()
+        (dev / "spec" / "pkcs11-check"
+         / ("baseline-fast-%s-openssl-memory.json" % file_pin)).write_text(
+             json.dumps({"schema_version": 1,
+                         "checker_pin": content_pin or file_pin,
+                         "lane": "fast", "backend": "openssl-memory"}))
+
+    def write_stub_results(self, pin=SYNTH_CHECKER_PIN,
+                           name="stub-results.json"):
+        """Minimal lane results bytes carrying the recorded pin (None omits
+        provenance, for the unrecorded-pin leg)."""
+        path = self.fresh_path(name)
+        fw = {"commit": pin} if pin is not None else {}
+        path.write_text(json.dumps(
+            {"tool": "pkcs11-check", "kind": "test-run",
+             "provenance": {"framework": fw},
+             "summary": {"total": 1, "passed": 1}}))
+        return path
+
+    def mutate_recorded_to_drift(self, dst=None):
+        """Recorded bytes with the first xfailed record flipped to failed
+        (counts/status/summary kept consistent): the REAL comparator
+        must exit 1 (drift), never 2."""
+        data = json.loads(self.recorded.read_text())
+        flipped = False
+        for unit in data["units"]:
+            for tst in unit.get("tests", []):
+                if tst["outcome"] == "xfailed" and not flipped:
+                    tst["outcome"] = "failed"
+                    unit["counts"]["xfailed"] -= 1
+                    unit["counts"]["failed"] += 1
+                    if unit["status"] == "passed":
+                        unit["status"] = "failed"
+                        unit["returncode"] = 1
+                    flipped = True
+            if flipped:
+                break
+        self.assertTrue(flipped)
+        data["summary"]["xfailed"] -= 1
+        data["summary"]["failed"] += 1
+        dst = dst or self.fresh_path("drift-results.json")
+        dst.write_text(json.dumps(data, indent=1))
+        return dst
+
+    def make_ambient_checker(self, dirty=False):
+        """Ambient checker checkout at a fixture-minted pin + that pin."""
+        remote, _, head = self.make_checker()
+        clone = self.fresh_path("ambient-checker")
+        self.git(self.tmp, "clone", "-q", str(remote), str(clone),
+                 check=True)
+        self.git(clone, "checkout", "-q", head, check=True)
+        if dirty:
+            (clone / "check.py").write_text("# dirty\n")
+        got = self.git(clone, "rev-parse", "HEAD",
+                       check=True).stdout.strip()
+        self.assertEqual(got, head)
+        return clone, head
+
+    def build_elf_pair(self, dst):
+        """Real fixture ELFs: plain (no USDT notes) + noted (NT_STAPSDT)."""
+        self.assertIsNotNone(shutil.which("cc"),
+                             "cc required: fixture ELFs")
+        self.assertIsNotNone(shutil.which("readelf"),
+                             "readelf required: fixture ELFs")
+        dst.mkdir(parents=True, exist_ok=True)
+        (dst / "plain.c").write_text("void C_GetFunctionList(void) {}\n")
+        (dst / "noted.c").write_text(
+            "__asm__(\".pushsection .note.stapsdt,\\\"a\\\",@note\\n\"\n"
+            "        \".balign 4\\n\"\n"
+            "        \".long 8, 15, 3\\n\"\n"
+            "        \".asciz \\\"stapsdt\\\"\\n\"\n"
+            "        \".asciz \\\"prov\\\"\\n\"\n"
+            "        \".asciz \\\"probe\\\"\\n\"\n"
+            "        \".asciz \\\"arg\\\"\\n\"\n"
+            "        \".balign 4\\n\"\n"
+            "        \".popsection\\n\");\n"
+            "void C_GetFunctionList(void) {}\n")
+        for name in ("plain", "noted"):
+            proc = subprocess.run(
+                ["cc", "-shared", "-fPIC", "-o", "%s.so" % name,
+                 "%s.c" % name], cwd=str(dst), capture_output=True,
+                text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        plain, noted = dst / "plain.so", dst / "noted.so"
+        self.assertNotIn("stapsdt", self.readelf_notes(plain))
+        self.assertIn("NT_STAPSDT", self.readelf_notes(noted))
+        return plain, noted
+
+    def readelf_notes(self, path):
+        # No rc assertion: readelf's strict stapdt parser exits 1 on
+        # the hand-rolled desc while still printing its presence --
+        # presence (NT_STAPSDT shown or not) is the signal, and an
+        # unreadable file fails the positive assertion loud anyway.
+        proc = subprocess.run(["readelf", "-n", str(path)],
+                              capture_output=True, text=True)
+        return proc.stdout
+
+    # -- outcome mapping (stub lane + stub baseline, REAL entry) --------
+
+    def assert_fast_success(self, fix, proc, raw):
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(self.LANE_BANNER, proc.stdout)
+        self.assertIn(self.VERDICT_BANNER, proc.stdout)
+        rows = self.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        tree = str(fix["dev"] / "dist-release" / "haskoki-0.0.0")
+        self.assertIn("tree=%s" % tree, rows[0])
+        hand = self.handoff_of(fix)
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], rows[0])
+        self.assertIn("results=", rows[0])
+        self.assertIn("raw=%s" % raw, rows[0])
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=baseline-match", verdict[0])
+        self.assertIn("pkcs11-baseline-ok: stub match", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane PASS baseline-match"])
+        calls = fix["call_log"].read_text()
+        want = ("baseline-fast-%s-openssl-memory.json" % SYNTH_CHECKER_PIN)
+        self.assertIn(want, calls)
+
+    def test_fast_lane_clean_run_success(self):
+        fix = self.fast_setup(env_extra={"FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+
+    def test_fast_lane_findings_run_success(self):
+        fix = self.fast_setup(env_extra={"FAKE_LANE_RAW": "1"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "1")
+
+    def test_fast_lane_baseline_drift_fails(self):
+        fix = self.fast_setup(env_extra={
+            "FAKE_LANE_RAW": "1",
+            "FAKE_BASELINE_RC": "1",
+            "FAKE_BASELINE_MSG": "pkcs11-baseline-DRIFT: stub drift"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(len(self.lane_rows(proc.stdout)), 1)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=baseline-drift", verdict[0])
+        self.assertIn("pkcs11-baseline-DRIFT: stub drift", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL baseline-drift"])
+        # Independent evidence collection continued: the manifest is
+        # complete and passing (only the fast step failed).
+        manifest = self.manifest_of(fix)
+        self.assertIn("test-release-install.sh PASS", manifest)
+        self.assertIn("miss: 0", manifest)
+
+    def test_fast_lane_baseline_unusable_fails(self):
+        fix = self.fast_setup(env_extra={
+            "FAKE_BASELINE_RC": "2",
+            "FAKE_BASELINE_MSG": "pkcs11-baseline-UNUSABLE: stub bad"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=baseline-unusable", verdict[0])
+        self.assertIn("pkcs11-baseline-UNUSABLE: stub bad", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL baseline-unusable"])
+        self.assertIn("miss: 0", self.manifest_of(fix))
+
+    def test_fast_lane_missing_results_fails(self):
+        fix = self.fast_setup(env_extra={"FAKE_LANE_SKIP_WRITE": "1"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        rows = self.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("FAIL lane-error", rows[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("baseline-argv:", calls)
+
+    def test_fast_lane_missing_raw_line_fails(self):
+        fix = self.fast_setup(env_extra={"FAKE_LANE_PRINT_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        rows = self.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("FAIL lane-error", rows[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+
+    def planted_stale_results(self, fix):
+        out = self.evidence_dir_of(fix) / "pkcs11-fast-results.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b'{"stale": true}\n')
+        return out
+
+    def test_fast_lane_stale_results_deleted_fail(self):
+        evar = self.fresh_path("ev")
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RC": "1", "FAKE_LANE_RAW": "2"})
+        stale = self.planted_stale_results(fix)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(stale.exists(), "stale results must be gone")
+        rows = self.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("raw=2", rows[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+
+    def test_fast_lane_dishonest_lane_stale_belt(self):
+        # The lane exits 1 WITHOUT deleting (contract breach): the
+        # runner's belt deletes the stale bytes and still fails.
+        evar = self.fresh_path("ev")
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RC": "1", "FAKE_LANE_RAW": "2",
+            "FAKE_LANE_DELETE": "0"})
+        stale = self.planted_stale_results(fix)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(stale.exists(), "runner belt must delete stale")
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+
+    def test_fast_lane_doctor_failure_fails(self):
+        # Doctor failure: no test line at all, and the real lane does
+        # not delete on this path (exit before the STAGE handling).
+        evar = self.fresh_path("ev")
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RC": "1", "FAKE_LANE_PRINT_RAW": "0",
+            "FAKE_LANE_DELETE": "0"})
+        stale = self.planted_stale_results(fix)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(stale.exists())
+        rows = self.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn("raw=", rows[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+
+    def test_fast_lane_unrecorded_pin_fails_closed(self):
+        src = self.write_stub_results(pin=None, name="nopin-results.json")
+        fix = self.fast_setup(env_extra={"FAKE_LANE_RESULTS_SRC": str(src)})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=baseline-unusable", verdict[0])
+        self.assertIn("no recorded checker pin", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL baseline-unusable"])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("baseline-argv:", calls)
+
+    def test_fast_lane_missing_baseline_file_fails_closed(self):
+        # The recorded pin selects a baseline that is not there: the
+        # REAL comparator exits 2 on it (fail closed, never nearest).
+        other = "bb" * 20
+        src = self.write_stub_results(pin=other, name="other-results.json")
+        fix = self.fast_setup(env_extra={"FAKE_LANE_RESULTS_SRC": str(src)})
+        self.use_real_baseline(fix)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=baseline-unusable", verdict[0])
+        self.assertIn(other, verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL baseline-unusable"])
+
+    def test_fast_lane_wrong_pin_baseline_drift(self):
+        # Results pin X selects the X-named file, but its CONTENT pins
+        # Y: the REAL comparator reports skew (exit 1, drift). Ad-hoc
+        # REAL lane replays the recorded bytes (no gate without a
+        # checker dir); no mirror needed.
+        fix = self.fast_setup()
+        self.use_real_lane(fix, self.recorded, shape="ad-hoc")
+        self.use_real_baseline(fix)
+        self.plant_real_baseline(fix)
+        tampered = (fix["dev"] / "spec" / "pkcs11-check"
+                    / ("baseline-fast-%s-openssl-memory.json" % self.pin))
+        content = json.loads(self.baseline.read_text())
+        content["checker_pin"] = SYNTH_CHECKER_PIN
+        tampered.write_text(json.dumps(content))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=baseline-drift", verdict[0])
+        self.assertIn("skew", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL baseline-drift"])
+
+    def test_fast_lane_checker_unverifiable_dirty(self):
+        clone, head = self.make_ambient_checker(dirty=True)
+        fix = self.fast_setup(env_extra={"PKCS11_CHECK_DIR": str(clone)})
+        self.repin_tree_baseline(fix, head)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=checker-unverifiable", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL checker-unverifiable"])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("baseline-argv:", calls)
+
+    def test_fast_lane_checker_unverifiable_pin_mismatch(self):
+        clone, head = self.make_ambient_checker()
+        fix = self.fast_setup(env_extra={"PKCS11_CHECK_DIR": str(clone)})
+        self.repin_tree_baseline(fix, head,
+                                 content_pin=SYNTH_CHECKER_PIN)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        verdict = self.verdict_rows(proc.stdout)
+        self.assertEqual(len(verdict), 1)
+        self.assertIn("verdict=checker-unverifiable", verdict[0])
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL checker-unverifiable"])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+
+    def test_fast_lane_noarg_gate_passes_then_lane(self):
+        clone, head = self.make_ambient_checker()
+        fix = self.fast_setup(env_extra={"PKCS11_CHECK_DIR": str(clone)})
+        self.repin_tree_baseline(fix, head)
+        src = self.write_stub_results(pin=head, name="gate-results.json")
+        fix["env"]["FAKE_LANE_RESULTS_SRC"] = str(src)
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane PASS baseline-match"])
+        calls = fix["call_log"].read_text()
+        self.assertIn("lane-argv:", calls)
+
+    def test_fast_lane_gate_refuses_without_exactly_one_baseline(self):
+        clone, head = self.make_ambient_checker()
+        # Zero baselines: no pin to match against.
+        fix = self.fast_setup(env_extra={"PKCS11_CHECK_DIR": str(clone)})
+        synth = (fix["dev"] / "spec" / "pkcs11-check"
+                 / ("baseline-fast-%s-openssl-memory.json"
+                    % SYNTH_CHECKER_PIN))
+        synth.unlink()
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL checker-unverifiable"])
+        # Two baselines: never nearest-match.
+        fix = self.fast_setup(env_extra={"PKCS11_CHECK_DIR": str(clone)})
+        self.repin_tree_baseline(fix, head)
+        extra = (fix["dev"] / "spec" / "pkcs11-check"
+                 / ("baseline-fast-%s-openssl-memory.json"
+                    % SYNTH_CHECKER_PIN))
+        extra.write_text(json.dumps({"schema_version": 1,
+                                     "checker_pin": SYNTH_CHECKER_PIN}))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL checker-unverifiable"])
+
+    # -- bundle plumbing (REAL entry / REAL phases) ----------------------
+
+    def test_bundle_build_on_worktree_checkout(self):
+        # Bank-run checks out into a WORKTREE (.git is a FILE, whose
+        # gitdir pointer does not resolve in-container): the toolchain
+        # record + manifest rev use the PASSED --source-rev. The real
+        # packager cannot run build-free, so its record logic is pinned
+        # STATICALLY (exact construct) while the plumbing is behavioral.
+        text = (SCRIPTS / "make-release.sh").read_text()
+        self.assertIn(
+            "echo \"git SHA: ${SOURCE_REV:-$(git rev-parse HEAD "
+            "2>/dev/null || echo unknown)}\"", text)
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        self.commit_all(dev, "fast overlays")
+        linked = self.fresh_path("linked")
+        self.git(dev, "worktree", "add", "--detach", str(linked), "HEAD",
+                 check=True)
+        self.assertTrue((linked / ".git").is_file())
+        head = self.git(linked, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        # run-request rev != checkout HEAD: proves the rev comes from
+        # the run-request (bank-run's PRE rev), not host rev-parse.
+        rev = self.git(linked, "rev-parse", "HEAD~1",
+                       check=True).stdout.strip()
+        self.assertNotEqual(rev, head)
+        (linked / "dist-release" / "haskoki-0.0.0"
+         / "toolchain-record.txt").write_text(
+             "toolchain record -- haskoki 0.0.0\n"
+             "built: 2026-06-01T00:00:00Z\n"
+             "git SHA: %s\ngit branch: detached\n" % rev)
+        ev = self.fresh_path("bank-ev")
+        ev.mkdir()
+        (ev / "run-request.json").write_text(json.dumps(
+            {"rev": rev, "checkout_dir": str(linked)}))
+        env = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(ev))
+        proc = subprocess.run(
+            ["bash", "scripts/run-gates.sh"], cwd=str(linked), env=env,
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        record = (linked / "dist-release" / "haskoki-0.0.0"
+                  / "toolchain-record.txt").read_text()
+        self.assertIn("git SHA: %s\n" % rev, record)
+        self.assertIn("git branch: ", record)
+        docker_calls = fix["docker_log"].read_text()
+        self.assertIn("--source-rev %s" % rev, docker_calls)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        self.assertIn("rev: %s\n" % rev, manifest)
+
+    def test_ci_noarg_packager_unchanged(self):
+        # Static: the no-arg record lines are byte-identical to the
+        # frozen rev-parse commands (grounded make-release.sh:437-438).
+        text = (SCRIPTS / "make-release.sh").read_text()
+        self.assertIn(
+            "echo \"git SHA: ${SOURCE_REV:-$(git rev-parse HEAD "
+            "2>/dev/null || echo unknown)}\"", text)
+        self.assertIn(
+            "echo \"git branch: $(git rev-parse --abbrev-ref HEAD "
+            "2>/dev/null || echo unknown)\"", text)
+        # Behavioral: the no-arg path passes no --source-rev and the
+        # manifest records rev-parse output byte-identically.
+        fix = self.fast_setup()
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        docker_calls = fix["docker_log"].read_text()
+        self.assertNotIn("--source-rev", docker_calls)
+        sha = self.git(fix["dev"], "rev-parse", "HEAD",
+                       check=True).stdout.strip()
+        manifest = self.manifest_of(fix)
+        self.assertIn("rev: %s\n" % sha, manifest)
+
+    def test_no_show_toplevel_in_container_scripts(self):
+        # In-container rev-parse --show-toplevel is never relied upon:
+        # worktree mounts do not resolve it. Grep over every script
+        # executed inside containers (packager + container drivers).
+        inv = json.loads(
+            (SCRIPTS / "driver-inventory.json").read_text())
+        names = [entry["name"] for entry in inv["drivers"]
+                 if entry["role"] == "container"]
+        self.assertTrue(names)
+        paths = [SCRIPTS / "make-release.sh"] + [SCRIPTS / name
+                                                 for name in names]
+        for path in paths:
+            self.assertNotIn("rev-parse --show-toplevel",
+                             path.read_text(errors="replace"), path.name)
+
+    def test_single_build_invocation(self):
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        real = dev / "scripts" / "release-evidence.sh"
+        real.rename(dev / "scripts" / "release-evidence.real.sh")
+        self.write_stub(
+            dev / "scripts" / "release-evidence.sh",
+            "#!/bin/sh\n# %s: phase-invocation recorder "
+            "(stage-1 fixture only).\n"
+            "echo \"phase-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "exec bash scripts/release-evidence.real.sh \"$@\"\n"
+            % STUB_SENTINEL)
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        calls = fix["call_log"].read_text().splitlines()
+        emits = [line for line in calls
+                 if line.startswith("phase-argv: --emit-bundle ")]
+        onlys = [line for line in calls
+                 if line.startswith("phase-argv: --evidence-only ")]
+        self.assertEqual(len(emits), 1)
+        self.assertEqual(len(onlys), 1)
+        argv = emits[0].split()
+        self.assertEqual(argv[0], "phase-argv:")
+        self.assertEqual(argv[1], "--emit-bundle")
+        self.assertRegex(
+            argv[2], r"dist-release-evidence/[0-9]{8}T[0-9]{6}Z$")
+        self.assertEqual(argv[3:], ["--scope", "full"])
+        self.assertIn(argv[2], onlys[0])
+        self.assertTrue((Path(argv[2]) / "bundle-handoff.env").is_file())
+
+    def test_stale_output_refused(self):
+        # Pre-existing bundle bytes without a fresh build: the emit
+        # phase cleans them up front; the failed build then fails the
+        # step (stale bytes are never consumed).
+        evar = self.fresh_path("ev")
+        (evar / "staged").mkdir(parents=True)
+        (evar / "staged" / "old.tar.gz").write_bytes(b"old-bytes")
+        (evar / "bundle-handoff.env").write_text(
+            "BUNDLE_TREE=dist-release/haskoki-0.0.0\n"
+            "STAGED_ARCHIVE=%s\n"
+            "TREE_DIGEST=%s\nTREE_MANIFEST=%s\nARCHIVE_DIGEST=%s\n"
+            "BUILD_STATUS=ok\nBUILD_LOG=%s\n"
+            % (evar / "staged" / "old.tar.gz", "0" * 64,
+               evar / "tree.manifest", "1" * 64,
+               evar / "make-release.sh.log"))
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_MAKE_RELEASE_RC": "1"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        self.assertFalse((evar / "staged").exists(),
+                         "stale staged bytes must be cleaned")
+
+    def test_install_argv_pinned_to_handoff(self):
+        fix = self.fast_setup()
+        (fix["dev"] / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: argv-recording install stub (stage-1).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n" % STUB_SENTINEL)
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = self.handoff_of(fix)
+        tree_abs = str(fix["dev"] / hand["BUNDLE_TREE"])
+        calls = fix["call_log"].read_text()
+        argv = [line for line in calls.splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(len(argv), 1)
+        self.assertEqual(argv[0],
+                         "install-argv: %s ubuntu:26.04 %s"
+                         % (tree_abs, hand["STAGED_ARCHIVE"]))
+        line = next(line for line in self.manifest_of(fix).splitlines()
+                    if line.startswith("test-release-install.sh "))
+        frozen = ("cmd='HASKOKI_REQUIRE_EXPLICIT_ARGS=1 timeout -s KILL "
+                  "900 bash scripts/test-release-install.sh %s "
+                  "ubuntu:26.04 %s'" % (tree_abs, hand["STAGED_ARCHIVE"]))
+        self.assertIn(frozen, line)
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
+
+    def test_lane_input_pinned_to_handoff_tree(self):
+        fix = self.fast_setup()
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = self.handoff_of(fix)
+        calls = fix["call_log"].read_text()
+        arts = [line for line in calls.splitlines()
+                if line.startswith("lane-art: ")]
+        self.assertEqual(len(arts), 1)
+        self.assertEqual(arts[0],
+                         "lane-art: %s" % (fix["dev"] / hand["BUNDLE_TREE"]))
+
+    def test_bundle_failure_blocked_shape_and_collection_continues(self):
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        self.assertEqual(self.lane_rows(proc.stdout), [])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        manifest = self.manifest_of(fix)
+        self.assertRegex(
+            manifest, r"test-release-install\.sh BLOCKED rc=- cmd='.*' "
+            r"log=[0-9a-f]{64} reason='bundle build failed'")
+        self.assertIn("make-release.sh MISS", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertIn("test-demo-image.sh PASS", manifest)
+        self.assertIn("blocked: 1", manifest)
+
+    def test_build_vs_staging_failures_separate(self):
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.handoff_of(fix)["BUILD_STATUS"],
+                         "failed:build")
+        manifest = self.manifest_of(fix)
+        self.assertIn("make-release.sh MISS", manifest)
+        self.assertIn("reason='bundle build failed'", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Staging failure: the build exited 0 but left no tree.
+        fix = self.fast_setup()
+        shutil.rmtree(fix["dev"] / "dist-release")
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        self.assertEqual(self.handoff_of(fix)["BUILD_STATUS"],
+                         "failed:stage")
+        manifest = self.manifest_of(fix)
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("make-release.sh "))
+        self.assertIn("PASS rc=0", line)
+        self.assertIn("reason='bundle staging failed'", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_handoff_mutation_between_phases_fails(self):
+        # A lane that mutates the bundle tree as a side effect: the
+        # fast step itself succeeds, but the evidence phase catches
+        # the mutation at handoff validation ( lane runs between emit
+        # and evidence-only, so this proves the ordering end to end).
+        fix = self.fast_setup()
+        (fix["dev"] / "scripts" / "ci-pkcs11-lane.sh").write_text(
+            "#!/bin/sh\n# %s: mutating lane stub (stage-1 only).\n"
+            "echo \"lane-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"lane-art: $2\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"lane-out: $3\" >> \"$T0_CALL_LOG\"\n"
+            "echo '# inter-phase mutation' >> \"$2/lib/libhaskoki.so\"\n"
+            "cp \"$FAKE_LANE_RESULTS_SRC\" \"$3\"\n"
+            "echo \"pkcs11-check exit code: 1\"\n"
+            "exit 0\n" % STUB_SENTINEL)
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(len(self.lane_rows(proc.stdout)), 1)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane PASS baseline-match"])
+        self.assertIn("validation failed", proc.stdout + proc.stderr)
+        ev = self.evidence_dir_of(fix)
+        self.assertFalse((ev / "MANIFEST.txt").exists())
+        self.assertFalse((ev / "driver-wave.log").exists())
+
+    def test_noarg_dispatch_equivalence(self):
+        # release-evidence no-arg == emit + evidence-only: same
+        # manifest bytes modulo stamp/run-id (+ the archive sha, whose
+        # gzip header mtime is a per-run timestamp of the same class,
+        # + the log digests of run-id/duration-bearing lines: wave
+        # units embed the run container name and the demo combined log
+        # embeds phase durations, so their rehashed digests cannot
+        # match across runs; verdict/rc/cmd/shape still compare
+        # exactly, and every other digest compares byte-exact).
+        evar = self.fresh_path("ev")
+        fix = self.fast_setup(env_extra={"HASKOKI_EVIDENCE_DIR": str(evar)})
+        proc = self.run_phase(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        first = (evar / "MANIFEST.txt").read_text()
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        second = (evar / "MANIFEST.txt").read_text()
+
+        def norm(text):
+            text = re.sub(r"(?m)^stamp: .*$", "stamp: NORM", text)
+            text = re.sub(r"haskoki-wave-[0-9]+-[0-9]+",
+                           "haskoki-wave-NORM", text)
+            text = re.sub(r"archive sha256: [0-9a-f]{64}",
+                           "archive sha256: NORM", text)
+            out = []
+            for line in text.splitlines():
+                if re.match(r"^(test-\S+\.sh( --negative)?|"
+                             r"test-demo-image\.sh) (PASS|MISS|BLOCKED)",
+                             line) \
+                        and not line.startswith(
+                            "test-release-install.sh ") \
+                        and " SUBRUN " not in line:
+                    line = re.sub(r" log=[0-9a-f]{64}\b", " log=NORM",
+                                  line)
+                out.append(line)
+            return "\n".join(out)
+
+        self.assertEqual(norm(first), norm(second))
+
+    def test_handoff_scope_mismatch_fails_closed(self):
+        evar = self.fresh_path("ev")
+        fix = self.fast_setup(env_extra={"HASKOKI_EVIDENCE_DIR": str(evar)})
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "task")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("scope", proc.stdout + proc.stderr)
+        self.assertFalse((evar / "bundle-handoff.env").exists())
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "task")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("scope", proc.stdout + proc.stderr)
+        self.assertFalse((evar / "MANIFEST.txt").exists())
+        proc = self.run_phase(fix, "--emit-bundle", str(evar))
+        self.assertEqual(proc.returncode, 2)
+        proc = self.run_phase(fix, "--evidence-only", str(evar))
+        self.assertEqual(proc.returncode, 2)
+        proc = self.run_phase(fix, "--bogus")
+        self.assertEqual(proc.returncode, 2)
+
+    # -- handoff digest legs (REAL phases, direct) -----------------------
+
+    def emit_ok(self, fix, evar=None):
+        """--emit-bundle to ok; return the evidence dir."""
+        evar = evar or self.fresh_path("ev")
+        fix["env"] = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        return evar
+
+    def assert_evidence_refuses(self, fix, evar):
+        # A positive control may have left a manifest: clear it so its
+        # absence proves THIS run wrote nothing.
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("validation failed", proc.stdout + proc.stderr)
+        self.assertFalse((evar / "MANIFEST.txt").exists())
+        return proc
+
+    def bundle_tree_of(self, fix):
+        return fix["dev"] / "dist-release" / "haskoki-0.0.0"
+
+    def test_handoff_whitespace_names_detect_mutation(self):
+        fix = self.fast_setup()
+        tree = self.bundle_tree_of(fix)
+        (tree / "lib" / "odd name.so").write_bytes(b"odd-bytes")
+        (tree / "lib" / "odd'quote.so").write_bytes(b"quote-bytes")
+        evar = self.emit_ok(fix)
+        # Positive control: unchanged (incl. whitespace) validates.
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        (tree / "lib" / "odd name.so").write_bytes(b"odd-bytes-MUT")
+        self.assert_evidence_refuses(fix, evar)
+
+    def test_handoff_tree_addition_fails(self):
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        (self.bundle_tree_of(fix) / "lib" / "added.so").write_bytes(b"new")
+        self.assert_evidence_refuses(fix, evar)
+
+    def test_handoff_mode_change_fails(self):
+        fix = self.fast_setup()
+        target = self.bundle_tree_of(fix) / "lib" / "libhaskoki.so"
+        os.chmod(target, 0o644)
+        evar = self.emit_ok(fix)
+        os.chmod(target, 0o755)
+        self.assert_evidence_refuses(fix, evar)
+
+    def test_handoff_symlink_add_fails(self):
+        fix = self.fast_setup()
+        tree = self.bundle_tree_of(fix)
+        (tree / "lib" / "link.so").symlink_to("libhaskoki.so")
+        evar = self.emit_ok(fix)
+        # Positive control: the unchanged link validates.
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        (tree / "lib" / "link2.so").symlink_to("libhaskoki.so")
+        self.assert_evidence_refuses(fix, evar)
+
+    def test_same_content_retarget_differs(self):
+        # A retarget to same-content bytes CHANGES the record (link
+        # TARGETS are recorded, never followed) so the digest DIFFERS.
+        fix = self.fast_setup()
+        tree = self.bundle_tree_of(fix)
+        (tree / "lib" / "alt.so").write_bytes(b"fake bundle\n")
+        (tree / "lib" / "link.so").symlink_to("libhaskoki.so")
+        evar = self.emit_ok(fix)
+        before = self.read_handoff(evar / "bundle-handoff.env")
+        (tree / "lib" / "link.so").unlink()
+        (tree / "lib" / "link.so").symlink_to("alt.so")
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        after = self.read_handoff(evar / "bundle-handoff.env")
+        self.assertNotEqual(before["TREE_DIGEST"], after["TREE_DIGEST"])
+        # The same retarget against its handoff refuses (fresh world).
+        fix = self.fast_setup()
+        tree = self.bundle_tree_of(fix)
+        (tree / "lib" / "alt.so").write_bytes(b"fake bundle\n")
+        (tree / "lib" / "link.so").symlink_to("libhaskoki.so")
+        evar = self.emit_ok(fix)
+        (tree / "lib" / "link.so").unlink()
+        (tree / "lib" / "link.so").symlink_to("alt.so")
+        self.assert_evidence_refuses(fix, evar)
+
+    def test_handoff_archive_mutation_fails(self):
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        with open(hand["STAGED_ARCHIVE"], "ab") as handle:
+            handle.write(b"MUT")
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("archive", proc.stdout + proc.stderr)
+
+    def test_handoff_substituted_input_fails(self):
+        # Whole-tree wholesale swap (same shape, different bytes).
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        tree = self.bundle_tree_of(fix)
+        shutil.rmtree(tree)
+        (tree / "lib").mkdir(parents=True)
+        (tree / "lib" / "libhaskoki.so").write_bytes(b"foreign-bytes")
+        (tree / "toolchain-record.txt").write_text("foreign record\n")
+        self.assert_evidence_refuses(fix, evar)
+        # Whole-archive wholesale swap (valid tarball, other bytes).
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        other = self.fresh_path("other")
+        other.mkdir()
+        (other / "payload.txt").write_bytes(b"foreign-archive")
+        proc = subprocess.run(
+            ["tar", "czf", hand["STAGED_ARCHIVE"], "-C", str(other),
+             "payload.txt"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0)
+        self.assert_evidence_refuses(fix, evar)
+
+    # -- artifact identity + fallback + overwrite -----------------------
+
+    def wave_module_receipt(self, fix):
+        wave_log = (self.evidence_dir_of(fix) / "driver-wave.log").read_text()
+        match = re.search(
+            r"(?m)^pre-verify: module=(\S+) module-sha256=([0-9a-f]{64})$",
+            wave_log)
+        self.assertIsNotNone(match, wave_log[-2000:])
+        return match.group(1), match.group(2)
+
+    def test_artifact_identity_wave_and_bundle(self):
+        # REAL emit -> wave -> lane/install through the REAL entry:
+        # the wave opens the default root's .so (no USDT notes) while
+        # lane/install open the bundle tree's .so (notes present) --
+        # readelf -n on the RECORDED opened paths.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        plain, noted = self.build_elf_pair(self.fresh_path("elfs"))
+        for old in (dev / "dist-newstyle").rglob("libhaskoki*.so"):
+            old.unlink()
+        shutil.copy(plain, dev / "dist-newstyle" / "build"
+                    / "libhaskoki.so")
+        shutil.copy(noted,
+                    self.bundle_tree_of(fix) / "lib" / "libhaskoki.so")
+        self.use_real_lane(fix, self.recorded, shape="ad-hoc")
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = self.handoff_of(fix)
+        wave_path, wave_digest = self.wave_module_receipt(fix)
+        self.assertIn("dist-newstyle", wave_path)
+        self.assertEqual(
+            wave_digest, hashlib.sha256(plain.read_bytes()).hexdigest())
+        self.assertNotIn("stapsdt",
+                         self.readelf_notes(dev / wave_path))
+        calls = fix["call_log"].read_text()
+        mods = [line for line in calls.splitlines()
+                if line.startswith("checker-module: ")]
+        self.assertEqual(len(mods), 1)
+        lane_so = Path(mods[0].split("checker-module: ", 1)[1])
+        self.assertEqual(
+            lane_so, dev / hand["BUNDLE_TREE"] / "lib" / "libhaskoki.so")
+        self.assertIn("NT_STAPSDT", self.readelf_notes(lane_so))
+        self.assertNotEqual(wave_digest, hand["TREE_DIGEST"])
+        line = next(line for line in self.manifest_of(fix).splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
+        staged = Path(hand["STAGED_ARCHIVE"])
+        out = subprocess.run(
+            ["tar", "xzOf", str(staged),
+             "haskoki-0.0.0/lib/libhaskoki.so"],
+            capture_output=True)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout, noted.read_bytes())
+
+    def test_fallback_two_root_bundle_build(self):
+        # Fallback active: ONE bundle build with --project-file +
+        # --builddir, ZERO default-project usdt builds (build-command
+        # recorder); freeze copy byte-equal; wave opens the default
+        # root's .so while lane/install open bundle-root bytes; the
+        # fallback .so opens inside the REAL container via the
+        # checkout-relative path.
+        fix = self.fast_setup(env_extra={"HASKOKI_BUNDLE_FALLBACK": "1"})
+        dev = fix["dev"]
+        (dev / "cabal.project.freeze").write_text("fixture-freeze-v1\n")
+        plain, noted = self.build_elf_pair(self.fresh_path("elfs"))
+        for old in (dev / "dist-newstyle").rglob("libhaskoki*.so"):
+            old.unlink()
+        shutil.copy(plain, dev / "dist-newstyle" / "build"
+                    / "libhaskoki.so")
+        bdir = dev / "dist-bundle" / "build"
+        bdir.mkdir(parents=True)
+        shutil.copy(noted, bdir / "libhaskoki.so")
+        shutil.copy(noted,
+                    self.bundle_tree_of(fix) / "lib" / "libhaskoki.so")
+        self.use_real_lane(fix, self.recorded, shape="ad-hoc")
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        vectors = TestMatrixRow0.docker_argvs(
+            fix["docker_log"].read_text())
+        builds = [argv for argv in vectors
+                  if "scripts/make-release.sh" in argv]
+        self.assertEqual(len(builds), 1)
+        self.assertEqual(
+            builds[0][-4:],
+            ["--project-file", "cabal.bundle.project",
+             "--builddir", "dist-bundle"])
+        self.assertEqual(
+            (dev / "cabal.bundle.project").read_bytes(),
+            b"import: cabal.project\n")
+        self.assertEqual(
+            (dev / "cabal.bundle.project.freeze").read_bytes(),
+            (dev / "cabal.project.freeze").read_bytes())
+        hand = self.handoff_of(fix)
+        wave_path, wave_digest = self.wave_module_receipt(fix)
+        self.assertIn("dist-newstyle", wave_path)
+        self.assertNotIn("dist-bundle", wave_path)
+        self.assertEqual(
+            wave_digest, hashlib.sha256(plain.read_bytes()).hexdigest())
+        tree_so = dev / hand["BUNDLE_TREE"] / "lib" / "libhaskoki.so"
+        self.assertEqual(tree_so.read_bytes(), noted.read_bytes())
+        self.assertEqual((bdir / "libhaskoki.so").read_bytes(),
+                         noted.read_bytes())
+        image = fix["env"].get("HASKOKI_IMAGE",
+                               "haskoki-dev:ghc-9.10.3")
+        probe = subprocess.run(
+            ["docker", "inspect", image, "--format", "{{.Id}}"],
+            capture_output=True, text=True)
+        if probe.returncode != 0:
+            self.fail("container-visibility proof needs the toolchain "
+                      "image %s: %s" % (image, probe.stderr.strip()))
+        cproc = subprocess.run(
+            ["docker", "run", "--rm", "-v", "%s:/work" % dev,
+             "-w", "/work", image, "sh", "-c",
+             "readelf -n dist-bundle/build/libhaskoki.so"],
+            capture_output=True, text=True)
+        # No rc assertion (the hand-rolled desc trips readelf's
+        # strict parser); NT_STAPSDT in stdout proves the .so opened
+        # via the checkout-relative path with its notes present.
+        self.assertIn("NT_STAPSDT", cproc.stdout)
+
+    def test_flag_rebuild_keeps_single_so(self):
+        # Side-by-side .so bytes fail the wave pre-verify LOUD through
+        # the REAL phase code (the guard that forces the fallback if
+        # cabal ever stops overwriting in place).
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        shutil.copy(dev / "dist-newstyle" / "build" / "libhaskoki.so",
+                    dev / "dist-newstyle" / "build" / "libhaskoki-2.so")
+        evar = self.emit_ok(fix)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("expected exactly one libhaskoki*.so, found 2",
+                      proc.stdout + proc.stderr)
+        # Real-cabal overwrite probe: best-effort where a toolchain
+        # exists, reported-and-yielded otherwise (the guard above is
+        # the load-bearing assertion; a passing CI run proves
+        # overwrite on the real build).
+        if shutil.which("cabal") is None or shutil.which("ghc") is None:
+            print("stage-1 overwrite probe: no cabal/ghc (yielding; "
+                  "guard legs above always run)")
+            return
+        toy = self.fresh_path("toy")
+        (toy / "src").mkdir(parents=True)
+        (toy / "src" / "Toy.hs").write_text("module Toy where\nx = 1\n")
+        (toy / "toy.cabal").write_text(
+            "cabal-version: 2.4\nname: toy\nversion: 0.1.0\n"
+            "flag usdt\n  description: probe flag\n"
+            "  default: False\n  manual: True\nlibrary\n"
+            "  hs-source-dirs: src\n  exposed-modules: Toy\n"
+            "  build-depends: base\n  if flag(usdt)\n    cpp-options: -DUSDT\n")
+        home = self.fresh_path("cabalhome")
+        home.mkdir()
+        env = dict(self.env_base, CABAL_DIR=str(home / "cabal"),
+                   HOME=str(home))
+        for flags in ([], ["--flags=+usdt"], []):
+            try:
+                proc = subprocess.run(
+                    ["cabal", "build", "--enable-shared", "lib:toy",
+                     *flags], cwd=str(toy), env=env, capture_output=True,
+                    text=True, timeout=300)
+            except subprocess.TimeoutExpired:
+                print("stage-1 overwrite probe: cabal timed out "
+                      "(yielding)")
+                return
+            if proc.returncode != 0:
+                print("stage-1 overwrite probe: cabal unusable here "
+                      "(yielding): %s" % proc.stderr.strip()[-200:])
+                return
+            found = sorted(toy.glob("dist-newstyle/**/*.so"))
+            if not found:
+                print("stage-1 overwrite probe: no shared output "
+                      "(yielding)")
+                return
+            self.assertEqual(len(found), 1, [str(p) for p in found])
+
+    # -- baseline verdict end to end (REAL everything) -------------------
+
+    def expected_match_line(self):
+        base = json.loads(self.baseline.read_text())["summary"]
+        return ("pkcs11-baseline-ok: %d tests (%d passed, %d failed, "
+                "%d xfailed, %d skipped)"
+                % (base["total"], base["passed"], base["failed"],
+                   base["xfailed"], base["skipped"]))
+
+    def test_noarg_baseline_verdict_end_to_end(self):
+        # Mirror-sourced ambient checkout (ambient path, pinned source)
+        # + the REAL comparator + the REAL baseline + the RECORDED
+        # results: match + MUTATED-copy drift through the REAL no-arg
+        # step. Fails closed without the bootstrapped mirror.
+        mirror = require_mirror_pin(self.pin)
+        clone = self.fresh_path("ambient-pinned")
+        self.git(self.tmp, "clone", "-q", str(mirror), str(clone),
+                 check=True)
+        self.git(clone, "checkout", "-q", self.pin, check=True)
+        head = self.git(clone, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        self.assertEqual(head, self.pin)
+        status = self.git(clone, "status", "--porcelain",
+                          check=True).stdout.strip()
+        self.assertEqual(status, "")
+        drift = self.mutate_recorded_to_drift()
+        for replay, want_rc, want_step, want_token in (
+                (self.recorded, 0, "fast-lane PASS baseline-match",
+                 "baseline-match"),
+                (drift, 1, "fast-lane FAIL baseline-drift",
+                 "baseline-drift")):
+            fix = self.fast_setup(
+                env_extra={"PKCS11_CHECK_DIR": str(clone)})
+            self.use_real_lane(fix, replay, shape="uv")
+            self.use_real_baseline(fix)
+            self.plant_real_baseline(fix)
+            self.commit_all(fix["dev"], "noarg verdict overlays")
+            status = self.git(fix["dev"], "status", "--porcelain",
+                              check=True).stdout.strip()
+            self.assertEqual(status, "", "fail-closed-test: clean setup")
+            proc = self.run_fast(fix)
+            if want_rc == 0:
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+            else:
+                self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn("checker-unverifiable", proc.stdout)
+            self.assertEqual(self.step_lines(proc.stdout), [want_step])
+            verdict = self.verdict_rows(proc.stdout)
+            self.assertEqual(len(verdict), 1)
+            self.assertIn("verdict=%s" % want_token, verdict[0])
+            if want_rc == 0:
+                self.assertIn(self.expected_match_line(), verdict[0])
+            else:
+                self.assertIn("new failed ids", verdict[0])
+                ev = self.evidence_dir_of(fix)
+                self.assertTrue((ev / "MANIFEST.txt").is_file())
+
+    def verdict_bank_world(self, replay_src):
+        """Bank-run world whose runner probes then execs the REAL
+        checkout run-gates: REAL prepare_checker over the file://
+        mirror, REAL lane (replay below it), REAL comparator + REAL
+        baseline. No classifier (always full)."""
+        mirror = require_mirror_pin(self.pin)
+        outer = self.make_outer(name="ws-verdict")
+        src = self.make_source(name="verdict-src")
+        scripts = src / "scripts"
+        scripts.mkdir()
+        for real in ("scripts/run-gates.sh", "scripts/cabal-jobs.sh",
+                     "scripts/gate-concurrency.sh",
+                     "scripts/release-evidence.sh",
+                     "scripts/driver-inventory.json",
+                     "scripts/ci-pkcs11-lane.sh",
+                     "scripts/check-pkcs11-baseline.py",
+                     "scripts/ci-backend.toml"):
+            copied = src / real
+            copied.write_bytes((REPO / real).read_bytes())
+            self.assertEqual(copied.read_bytes(),
+                             (REPO / real).read_bytes())
+        parity = load_parity()
+        region = parity.parse_local_region(
+            (REPO / "scripts" / "run-gates.sh").read_text())
+        self.assertTrue(region)
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            drivers = [entry["name"]
+                       for entry in json.load(handle)["drivers"]]
+        call_log = self.fresh_path("call-log.txt")
+        for script, _argv in region:
+            stub = src / script
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            if script.endswith(".py"):
+                stub.write_text(
+                    "#!/usr/bin/env python3\n# %s: leaf stub.\n"
+                    "import os\nopen(os.environ[\"T0_CALL_LOG\"], \"a\")"
+                    ".write(%r + \"\\n\")\n" % (STUB_SENTINEL, script))
+            else:
+                stub.write_text(
+                    "#!/bin/sh\n# %s: leaf stub.\n"
+                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+                    % (STUB_SENTINEL, shlex.quote(script)))
+        (src / "scripts" / "check-funnel-cwd.sh").write_text(
+            "#!/bin/sh\n# %s: full-path leaf stub.\n"
+            "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+            % (STUB_SENTINEL, shlex.quote("scripts/check-funnel-cwd.sh")))
+        for name in drivers:
+            stub = src / "scripts" / name
+            if stub.exists():
+                continue
+            if name == "test-release-install.sh":
+                stub.write_text(
+                    "#!/bin/sh\n# %s: install-leg stub.\n"
+                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+                    % (STUB_SENTINEL,
+                       shlex.quote("scripts/test-release-install.sh")))
+            elif name == "test-demo-image.sh":
+                stub.write_text(STUB_DEMO_IMAGE.replace(
+                    "@DEMO_ID@", DEMO_FIXED_IMAGE_ID))
+            else:
+                stub.write_text(
+                    "#!/bin/sh\n# %s: driver stub.\nexit 0\n"
+                    % STUB_SENTINEL)
+        (src / "app.txt").write_text("v1\n")
+        (src / "haskoki.cabal").write_text(
+            "cabal-version: 2.4\nname: haskoki\nversion: 0.0.0\n")
+        (src / "dist-newstyle" / "build").mkdir(parents=True)
+        (src / "dist-newstyle" / "build" / "libhaskoki.so").write_bytes(
+            b"fake module\n")
+        (src / "dist-newstyle" / "build" / "haskoki-client").mkdir()
+        (src / "dist-newstyle" / "build" / "haskoki-client"
+         / "haskoki-client").write_bytes(b"fake client\n")
+        (src / "dist-newstyle" / "build"
+         / "lifecycle-probe").write_bytes(b"fake probe\n")
+        bundle = src / "dist-release" / "haskoki-0.0.0" / "lib"
+        bundle.mkdir(parents=True)
+        (bundle / "libhaskoki.so").write_bytes(b"fake bundle\n")
+        spec = src / "spec" / "pkcs11-check"
+        spec.mkdir(parents=True)
+        (spec / ("baseline-fast-%s-openssl-memory.json"
+                 % self.pin)).write_bytes(self.baseline.read_bytes())
+        bank = self.install_bank(src)
+        head = self.commit_all(src, "verdict skeleton")
+        status = self.git(src, "status", "--porcelain",
+                          check=True).stdout.strip()
+        self.assertEqual(status, "", "fail-closed-test: clean setup")
+        runner_bin = self.fresh_path("runnerbin")
+        runner_bin.mkdir()
+        (runner_bin / "docker").write_text(
+            STUB_DIRECT_DOCKER.replace("@TOOLCHAIN_ID@",
+                                       DIRECT_FIXED_IMAGE_ID))
+        self.write_stub(runner_bin / "uv", STUB_REPLAY_CHECKER)
+        (runner_bin / "docker").chmod(0o755)
+        docker_log = self.fresh_path("docker-log.txt")
+        data = self.fresh_path("empty-data")
+        data.mkdir()
+        probe = self.write_stub(
+            self.fresh_path("probe-run.sh"),
+            "#!/bin/sh\n# %s: bank-run probe runner (stage-1 only).\n"
+            "echo \"probe-argv: $*\" >> \"%s\"\n"
+            "echo \"probe-checker-dir: ${PKCS11_CHECK_DIR:-unset}\" "
+            ">> \"%s\"\n"
+            "[ $# -eq 0 ] || { echo \"probe: want zero args\" >&2; "
+            "exit 2; }\n"
+            "[ -n \"${PKCS11_CHECK_DIR:-}\" ] "
+            "|| { echo \"probe: no checker\" >&2; exit 2; }\n"
+            "[ -d \"$PKCS11_CHECK_DIR\" ] "
+            "|| { echo \"probe: checker not a dir\" >&2; exit 2; }\n"
+            "exec env PATH=\"%s:$PATH\" T0_CALL_LOG=\"%s\" "
+            "T0_DOCKER_LOG=\"%s\" HASKOKI_MAX_SLOTS=64 "
+            "PKCS11_CHECK_DATA_DIR=\"%s\" FAKE_REPLAY_SRC=\"%s\" "
+            "FAKE_REPLAY_RC=1 bash scripts/run-gates.sh\n"
+            % (STUB_SENTINEL, call_log, call_log, runner_bin, call_log,
+               docker_log, data, replay_src))
+        pair = self.make_pairdir("pair", b"shim-v1", b"proxy-v1")
+        env = self.standard_env(outer, probe, mirror, pair,
+                                "sha256:" + "ee" * 32)
+        return {"outer": outer, "src": src, "head": head, "bank": bank,
+                "env": env, "call_log": call_log,
+                "docker_log": docker_log}
+
+    def test_real_baseline_verdict_end_to_end(self):
+        # Bank-run leg: REAL prepare_checker over the file:// mirror +
+        # REAL comparator + REAL baseline + RECORDED results (match) +
+        # MUTATED-copy drift, both through the REAL run-gates step.
+        drift = self.mutate_recorded_to_drift()
+        for replay, want_rc, want_step, want_token in (
+                (self.recorded, 0, "fast-lane PASS baseline-match",
+                 "baseline-match"),
+                (drift, 1, "fast-lane FAIL baseline-drift",
+                 "baseline-drift")):
+            world = self.verdict_bank_world(replay)
+            proc, nonce = self.run_bank(world["bank"], world["head"],
+                                        world["src"], world["env"])
+            ev = self.evidence_dir(world["outer"], world["head"], nonce)
+            # (The banked controller fresh-clones the checkout (a .git
+            # dir, not a worktree file); the worktree-.git shape is
+            # covered by the dedicated linked-worktree leg.)
+            checkout = ev / "checkout"
+            checker = checkout / "pkcs11-check"
+            chead = self.git(checker, "rev-parse", "HEAD",
+                             check=True).stdout.strip()
+            self.assertEqual(chead, self.pin)
+            status = self.git(checker, "status", "--porcelain",
+                              check=True).stdout.strip()
+            self.assertEqual(status, "")
+            calls = world["call_log"].read_text()
+            seen = [line for line in calls.splitlines()
+                    if line.startswith("probe-checker-dir: ")]
+            self.assertEqual(len(seen), 1)
+            self.assertTrue(seen[0].endswith("/checkout/pkcs11-check"))
+            if want_rc == 0:
+                self.assertEqual(proc.returncode, 0, proc.stderr[-4000:])
+            else:
+                self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn("checker-unverifiable", proc.stdout)
+            self.assertEqual(self.step_lines(proc.stdout), [want_step])
+            verdict = self.verdict_rows(proc.stdout)
+            self.assertEqual(len(verdict), 1)
+            self.assertIn("verdict=%s" % want_token, verdict[0])
+            if want_rc == 0:
+                self.assertIn(self.expected_match_line(), verdict[0])
+            else:
+                self.assertIn("new failed ids", verdict[0])
+            manifest = (ev / "MANIFEST.txt").read_text()
+            self.assertIn("rev: %s\n" % world["head"], manifest)
+            runner_docker = world["docker_log"].read_text()
+            self.assertIn("--source-rev %s" % world["head"],
+                          runner_docker)
+
+    # -- qualification path + structural + matrix ------------------------
+
+    def test_direct_qualification_fallback_preserved(self):
+        # The qualification fallback call shape (no-arg
+        # release-evidence, no fast lane): the fallback manifest is
+        # still emitted and the run still fails as today.
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        proc = self.run_phase(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        manifest = self.manifest_of(fix)
+        self.assertIn("release evidence manifest", manifest)
+        self.assertIn("test-release-install.sh BLOCKED", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertNotIn("fast lane", proc.stdout + proc.stderr)
+        self.assertNotIn("baseline-verdict", proc.stdout + proc.stderr)
+
+    def full_banners_of_runner(self):
+        banners = []
+        for line in (SCRIPTS / "run-gates.sh").read_text().splitlines():
+            stripped = line.strip()
+            if stripped.startswith('echo "=== ') \
+                    and stripped.endswith(' ==="'):
+                banners.append(stripped[len('echo "'):-len('"')])
+        return banners
+
+    def test_full_mode_contains_every_task_step(self):
+        # Placeholder: the CURRENT full list is non-empty (stage 2
+        # extends this to the two-mode assertion).
+        self.assertTrue(self.full_banners_of_runner())
+
+    def test_full_mode_is_today_plus_fast_lane(self):
+        # Full == today's list + the fast-lane step only (execution
+        # order: the fast banners sit between the funnel and the
+        # release-evidence sections).
+        self.assertEqual(
+            self.full_banners_of_runner(),
+            self.BASE_BANNERS[:7]
+            + [self.LANE_BANNER, self.VERDICT_BANNER]
+            + self.BASE_BANNERS[7:])
+
+    def test_task1_fixtures_derive_from_owned_cells(self):
+        # Frozen naming rule: the stage-1 owned cells carry the staged
+        # TestFastLane scoped command, and stage 1 filled nothing else.
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        by_key = {row["key"]: row for row in matrix["rows"]}
+        owned = [("fast-lane", "local_task"),
+                 ("fast-lane", "local_full"),
+                 ("baseline-verdict", "local_task"),
+                 ("baseline-verdict", "local_full")]
+        for key, column in owned:
+            cell = by_key[key]["cells"][column]
+            self.assertEqual(cell["owner"], 1, (key, column))
+            self.assertEqual(shlex.split(cell["cmd"]), self.SCOPED_ARGV,
+                             (key, column))
+        filled1 = [(row["key"], column)
+                   for row in matrix["rows"]
+                   for column, cell in row["cells"].items()
+                   if cell["cmd"] is not None
+                   and not cell["cmd"].startswith("n/a")
+                   and cell["owner"] == 1]
+        self.assertEqual(sorted(filled1), sorted(owned))
+        for row in matrix["rows"]:
+            for column, cell in row["cells"].items():
+                cmd = cell["cmd"]
+                if cmd is not None and not cmd.startswith("n/a"):
+                    self.assertIn(cell["owner"], (0, 1),
+                                  (row["key"], column))
+
+    def test_recorded_results_match_real_baseline(self):
+        proc = subprocess.run(
+            ["python3", "scripts/check-pkcs11-baseline.py",
+             str(self.recorded), str(self.baseline)],
+            cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(self.expected_match_line(), proc.stdout)
+
+    def test_recorded_drift_mutation_exits_one(self):
+        drift = self.mutate_recorded_to_drift()
+        proc = subprocess.run(
+            ["python3", "scripts/check-pkcs11-baseline.py",
+             str(drift), str(self.baseline)],
+            cwd=str(REPO), capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("new failed ids", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,34 @@ if [ -n "${1:-}" ] && [ "$1" != "--static-only" ]; then
 fi
 IMAGE="${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"
 export HASKOKI_IMAGE="$IMAGE"
+# Banked source rev: under bank-run the run-request beside the evidence
+# dir carries the PRE rev; thread it to the bundle build + manifest so
+# the record never depends on in-container rev-parse (a worktree .git
+# file's gitdir pointer does not resolve inside the container). An
+# explicit export wins; otherwise derive only when the request names
+# THIS checkout (realpath-compared) with a 40-hex rev, else unset.
+if [ -z "${HASKOKI_SOURCE_REV:-}" ] && [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] \
+    && [ -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
+  _RR_REV=$(HASKOKI_RR_CWD="$PWD" python3 - "$HASKOKI_EVIDENCE_DIR/run-request.json" <<'PYEOF' 2>/dev/null
+import json, os, sys
+try:
+    req = json.load(open(sys.argv[1]))
+    rev, cdir = req.get("rev"), req.get("checkout_dir")
+    ok = (isinstance(rev, str) and len(rev) == 40
+          and all(c in "0123456789abcdef" for c in rev)
+          and isinstance(cdir, str)
+          and os.path.realpath(cdir) == os.path.realpath(os.environ["HASKOKI_RR_CWD"]))
+    if ok:
+        print(rev)
+except Exception:
+    pass
+PYEOF
+) || _RR_REV=""
+  case "$_RR_REV" in
+    "") unset HASKOKI_SOURCE_REV ;;
+    *) export HASKOKI_SOURCE_REV="$_RR_REV" ;;
+  esac
+fi
 # Tree-state contract: dev runs record HEAD + tracked dirtiness and
 # warn; release-evidence runs set HASKOKI_REQUIRE_CLEAN_TREE=1 and
 # fail closed on tracked modifications (untracked scratch never
@@ -230,6 +258,204 @@ echo "=== executed test-tree join (builder context, needs the built suites) ==="
 timeout -s KILL 2400 python3 scripts/check-test-execution.py --collect --build-root dist-newstyle --dir test-trees --result pass --docker-image "$IMAGE"
 echo "=== static gate 25 (needs the built tests) ==="
 bash scripts/check-funnel-cwd.sh
+fast_sq() {
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+run_fast_lane() {
+  # The single-bundle-owner fast step: emit -> lane -> baseline verdict.
+  # Prints the frozen banners + lane/verdict rows + one bare step line;
+  # returns 0 iff the bundle built AND the lane ran AND the verdict matched.
+  echo "=== fast lane (pkcs11-check) ==="
+  _FAST_DIR="$HASKOKI_EVIDENCE_DIR"
+  _FAST_RESULTS="$_FAST_DIR/pkcs11-fast-results.json"
+  _FAST_LOG="$_FAST_DIR/fast-lane.log"
+  _FAST_MARK="$_FAST_DIR/.fastlane-start"
+  bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full || true
+  if ! touch "$_FAST_MARK" 2>/dev/null; then
+    _FAST_MARK="/nonexistent-fastlane-start"
+  fi
+  _FAST_HANDOFF="$_FAST_DIR/bundle-handoff.env"
+  _FAST_STATUS=""
+  if [ -f "$_FAST_HANDOFF" ]; then
+    _FAST_STATUS=$(grep '^BUILD_STATUS=' "$_FAST_HANDOFF" 2>/dev/null | cut -d= -f2-)
+  fi
+  if [ "$_FAST_STATUS" != "ok" ]; then
+    printf '%s\n' "bundle Ashford: BUILD_STATUS=[${_FAST_STATUS:-missing}] (see $_FAST_DIR/make-release.sh.log and $_FAST_DIR/stage-archive.log)"
+    echo "fast-lane FAIL bundle-error"
+    return 1
+  fi
+  _FAST_TREE=$(grep '^BUNDLE_TREE=' "$_FAST_HANDOFF" | cut -d= -f2-)
+  _FAST_TREEDIGEST=$(grep '^TREE_DIGEST=' "$_FAST_HANDOFF" | cut -d= -f2-)
+  case "$_FAST_TREE" in
+    ""|"none")
+      echo "fast-lane FAIL bundle-error"
+      return 1
+      ;;
+    /*) _FAST_TREE_ABS="$_FAST_TREE" ;;
+    *) _FAST_TREE_ABS="$PWD/$_FAST_TREE" ;;
+  esac
+  if [ ! -d "$_FAST_TREE_ABS" ]; then
+    echo "fast-lane FAIL bundle-error"
+    return 1
+  fi
+  # No-arg checker path: ambient PKCS11_CHECK_DIR is honored (the lane
+  # behaves byte-identically) but must be clean and pinned before the
+  # lane runs; anything else fails checker-unverifiable.
+  _FAST_GATE_FAIL=""
+  _FAST_GATE_WHY=""
+  if [ -n "${PKCS11_CHECK_DIR:-}" ]; then
+    _FAST_GATE_WHY="checker checkout unusable"
+    _FAST_GLOB=(spec/pkcs11-check/baseline-fast-*-openssl-memory.json)
+    if [ "${#_FAST_GLOB[@]}" -eq 1 ] && [ -f "${_FAST_GLOB[0]}" ]; then
+      _FAST_GATE_BASE="${_FAST_GLOB[0]}"
+      _FAST_GATE_PIN=$(python3 - "$_FAST_GATE_BASE" 2>/dev/null <<'PYEOF'
+import json, sys
+try:
+    pin = json.load(open(sys.argv[1])).get("checker_pin")
+except Exception:
+    pin = None
+if isinstance(pin, str):
+    print(pin)
+PYEOF
+) || _FAST_GATE_PIN=""
+      _FAST_PIN_OK=""
+      case "$_FAST_GATE_PIN" in
+        ""|*[!0-9a-f]*) _FAST_GATE_WHY="baseline pin unparseable" ;;
+        *)
+          if [ "${#_FAST_GATE_PIN}" -eq 40 ]; then
+            _FAST_PIN_OK=1
+          else
+            _FAST_GATE_WHY="baseline pin unparseable"
+          fi
+          ;;
+      esac
+      if [ -n "$_FAST_PIN_OK" ]; then
+        _FAST_HEAD=$(git -c "safe.directory=$PKCS11_CHECK_DIR" -C "$PKCS11_CHECK_DIR" rev-parse HEAD 2>/dev/null) || _FAST_HEAD=""
+        if [ -z "$_FAST_HEAD" ]; then
+          _FAST_GATE_WHY="cannot resolve checker HEAD"
+        elif [ "$_FAST_HEAD" != "$_FAST_GATE_PIN" ]; then
+          _FAST_GATE_WHY="checker HEAD does not match baseline pin"
+        else
+          _FAST_PORC=""
+          if _FAST_PORC=$(git -c "safe.directory=$PKCS11_CHECK_DIR" -C "$PKCS11_CHECK_DIR" status --porcelain 2>/dev/null); then
+            if [ -z "$_FAST_PORC" ]; then
+              _FAST_GATE_WHY=""
+            else
+              _FAST_GATE_WHY="checker checkout dirty"
+            fi
+          else
+            _FAST_GATE_WHY="cannot inspect checker cleanliness"
+          fi
+        fi
+      fi
+    else
+      _FAST_GATE_WHY="no exactly-one fast baseline in tree"
+    fi
+    if [ -n "$_FAST_GATE_WHY" ]; then
+      _FAST_GATE_FAIL=1
+    fi
+  fi
+  if [ -z "$_FAST_GATE_FAIL" ]; then
+    set +e
+    bash scripts/ci-pkcs11-lane.sh fast "$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>&1 | tee "$_FAST_LOG"
+    _FAST_PIPE=( "${PIPESTATUS[@]}" )
+    set -e
+    _FAST_LANE_RC="${_FAST_PIPE[0]:-1}"
+    _FAST_TEE_RC="${_FAST_PIPE[1]:-1}"
+    _FAST_RAW=""
+    _FAST_RAW_N=$(grep -c '^pkcs11-check exit code: [0-9][0-9]*$' "$_FAST_LOG" 2>/dev/null) || _FAST_RAW_N=0
+    if [ "$_FAST_RAW_N" -eq 1 ]; then
+      _FAST_RAW=$(grep '^pkcs11-check exit code: [0-9][0-9]*$' "$_FAST_LOG" | awk '{print $4}')
+    fi
+    if [ "$_FAST_TEE_RC" -ne 0 ]; then
+      printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='log write failed'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
+    if [ "$_FAST_LANE_RC" -ne 0 ]; then
+      rm -f "$_FAST_RESULTS"
+      _FAST_DETAIL="laneexit=$_FAST_LANE_RC"
+      if [ -n "$_FAST_RAW" ]; then
+        _FAST_DETAIL="$_FAST_DETAIL raw=$_FAST_RAW"
+      fi
+      printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='$_FAST_DETAIL'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
+    _FAST_FRESH=""
+    if [ -f "$_FAST_RESULTS" ] && [ -n "$(find "$_FAST_RESULTS" -newer "$_FAST_MARK" 2>/dev/null)" ]; then
+      _FAST_FRESH=1
+    fi
+    if [ -z "$_FAST_FRESH" ] || [ -z "$_FAST_RAW" ]; then
+      printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='missing results or raw status'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
+    case "$_FAST_RAW" in
+      0|1) ;;
+      *)
+        printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='raw checker exit outside {0,1}: $_FAST_RAW'"
+        echo "fast-lane FAIL lane-error"
+        return 1
+        ;;
+    esac
+    printf '%s\n' "fast-lane PASS tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST results=$_FAST_RESULTS raw=$_FAST_RAW"
+  fi
+  echo "=== fast baseline verdict ==="
+  if [ -n "$_FAST_GATE_FAIL" ]; then
+    printf '%s\n' "baseline-verdict FAIL verdict=checker-unverifiable baseline=- msg='checker-unverifiable: $_FAST_GATE_WHY'"
+    echo "fast-lane FAIL checker-unverifiable"
+    return 1
+  fi
+  _FAST_PIN=$(python3 - "$_FAST_RESULTS" 2>/dev/null <<'PYEOF'
+import json, sys
+try:
+    fw = json.load(open(sys.argv[1]))["provenance"]["framework"]
+    commit = fw.get("commit") if isinstance(fw, dict) else None
+except Exception:
+    commit = None
+if isinstance(commit, str) and commit:
+    print(commit)
+PYEOF
+) || _FAST_PIN=""
+  if [ -z "$_FAST_PIN" ]; then
+    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=- msg='no recorded checker pin'"
+    echo "fast-lane FAIL baseline-unusable"
+    return 1
+  fi
+  _FAST_BASELINE="spec/pkcs11-check/baseline-fast-$_FAST_PIN-openssl-memory.json"
+  set +e
+  _FAST_MSG=$(python3 scripts/check-pkcs11-baseline.py "$_FAST_RESULTS" "$_FAST_BASELINE" 2>&1)
+  _FAST_CMP_RC=$?
+  set -e
+  printf '%s\n' "$_FAST_MSG"
+  _FAST_MSG_ESC=$(fast_sq "$_FAST_MSG")
+  if [ "$_FAST_CMP_RC" -eq 0 ]; then
+    printf '%s\n' "baseline-verdict PASS verdict=baseline-match baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'"
+    echo "fast-lane PASS baseline-match"
+    return 0
+  elif [ "$_FAST_CMP_RC" -eq 1 ]; then
+    printf '%s\n' "baseline-verdict FAIL verdict=baseline-drift baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'"
+    echo "fast-lane FAIL baseline-drift"
+    return 1
+  else
+    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'"
+    echo "fast-lane FAIL baseline-unusable"
+    return 1
+  fi
+}
+# The fast lane owns the bundle: emit -> lane -> verdict first, then the
+# evidence phase consumes the SAME dir. Evidence runs even when the fast
+# step fails (independent collection continues); either failing fails.
+HASKOKI_EVIDENCE_DIR="${HASKOKI_EVIDENCE_DIR:-$PWD/dist-release-evidence/$(date -u +%Y%m%dT%H%M%SZ)}"
+export HASKOKI_EVIDENCE_DIR
+FAST_RC=0
+run_fast_lane || FAST_RC=$?
 echo "=== release evidence (drivers + install) ==="
-bash scripts/release-evidence.sh
-echo "GATES: all passing (25 gates + cabal test + executed join + release evidence)"
+EV_RC=0
+bash scripts/release-evidence.sh --evidence-only "$HASKOKI_EVIDENCE_DIR" --scope full || EV_RC=$?
+if [ "$FAST_RC" -ne 0 ] || [ "$EV_RC" -ne 0 ]; then
+  echo "GATES: fast lane or release evidence failed (fast=$FAST_RC evidence=$EV_RC)"
+  exit 1
+fi
+echo "GATES: all passing (25 gates + cabal test + executed join + fast lane + release evidence)"
