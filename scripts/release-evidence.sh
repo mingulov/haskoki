@@ -1869,9 +1869,12 @@ write_handoff_failed() {
 validate_handoff() {
   # First step of the evidence phase: structure-check the handoff and,
   # on ok, recompute + byte-compare every digest. Fails closed (no
-  # manifest, no waves) on anything unexpected. Exports VH_TREE,
-  # VH_STAGED, VH_TREE_DIGEST, VH_MANIFEST, VH_ARCH_DIGEST,
-  # VH_STATUS, VH_BUILDLOG, VH_RC, VH_CMD for the caller.
+  # manifest, no waves) on anything unexpected, EXCEPT a poisoned BUILD_LOG
+  # on a FAILED handoff (which warns and continues -- a poisoned log path
+  # must never stop the waves; the build line records MISS against a
+  # synthesized diagnostic). Exports VH_TREE, VH_STAGED, VH_TREE_DIGEST,
+  # VH_MANIFEST, VH_ARCH_DIGEST, VH_STATUS, VH_BUILDLOG,
+  # VH_BUILDLOG_POISONED, VH_RC, VH_CMD for the caller.
   _VH_F="$EVIDENCE_DIR/bundle-handoff.env"
   [ -f "$_VH_F" ] \
     || fail "bundle handoff missing: $_VH_F (run --emit-bundle first)"
@@ -1912,8 +1915,18 @@ validate_handoff() {
     [ "$VH_STATUS" = "failed:build" ] \
       || fail "bundle handoff validation failed: build record inconsistent (rc=$VH_RC with $VH_STATUS)"
   fi
-  [ -f "$VH_BUILDLOG" ] \
-    || fail "bundle handoff validation failed: build log missing: $VH_BUILDLOG"
+  VH_BUILDLOG_POISONED=""
+  if [ ! -f "$VH_BUILDLOG" ]; then
+    case "$VH_STATUS" in
+      failed:build|failed:stage)
+        echo "warning: build log unusable on $VH_STATUS handoff: $VH_BUILDLOG (continuing: waves + BLOCKED)" >&2
+        VH_BUILDLOG_POISONED=1
+        ;;
+      *)
+        fail "bundle handoff validation failed: build log missing: $VH_BUILDLOG"
+        ;;
+    esac
+  fi
   if [ "$VH_STATUS" = "ok" ]; then
     # Path binding: the bundle is BOUND to THIS run's output (path +
     # digest recorded). The expected paths derive from the current
@@ -1931,6 +1944,30 @@ validate_handoff() {
       || fail "bundle handoff validation failed: tree manifest not from this emit: $VH_MANIFEST"
     [ "$VH_BUILDLOG" = "$EVIDENCE_DIR/make-release.sh.log" ] \
       || fail "bundle handoff validation failed: build log not from this emit: $VH_BUILDLOG"
+    # Physical anchoring: the expected outputs must be REAL paths under the
+    # physical checkout/evidence roots -- no symlink at the expected location
+    # or in any parent dir below the roots (a symlink there resolving to
+    # byte-identical foreign bytes still refuses: the bundle is BOUND to THIS
+    # run's output). Interior tree symlinks (bundle CONTENT, recorded as L
+    # records) are unaffected: only the output paths themselves are checked.
+    _VH_PHYS_PWD=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PWD" 2>/dev/null) || _VH_PHYS_PWD=""
+    _VH_PHYS_EV=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$EVIDENCE_DIR" 2>/dev/null) || _VH_PHYS_EV=""
+    [ -n "$_VH_PHYS_PWD" ] && [ -n "$_VH_PHYS_EV" ] \
+      || fail "bundle handoff validation failed: cannot resolve physical roots"
+    _vh_assert_physical() {
+      if [ -L "$1" ]; then
+        fail "bundle handoff validation failed: symlink substitution refused: $1"
+      fi
+      _VH_AP_REAL=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null) || _VH_AP_REAL=""
+      [ -n "$_VH_AP_REAL" ] \
+        || fail "bundle handoff validation failed: cannot resolve $1"
+      [ "$_VH_AP_REAL" = "$2" ] \
+        || fail "bundle handoff validation failed: symlink substitution refused: $1 (-> $_VH_AP_REAL)"
+    }
+    _vh_assert_physical "$PWD/$VH_TREE" "$_VH_PHYS_PWD/dist-release/haskoki-$_VH_VER"
+    _vh_assert_physical "$VH_STAGED" "$_VH_PHYS_EV/staged/haskoki-$_VH_VER-linux-x86_64.tar.gz"
+    _vh_assert_physical "$VH_MANIFEST" "$_VH_PHYS_EV/tree.manifest"
+    _vh_assert_physical "$VH_BUILDLOG" "$_VH_PHYS_EV/make-release.sh.log"
     [ "$VH_TREE" != "none" ] && [ -d "$VH_TREE" ] \
       || fail "bundle handoff validation failed: bundle tree missing: $VH_TREE"
     [ -f "$VH_MANIFEST" ] \
@@ -1962,20 +1999,51 @@ validate_handoff() {
 }
 # BUNDLE-HANDOFF-END
 
+own_emit_path() {
+  # $1 = emit output path. Ensures it is ABSENT, preserving obstructing
+  # evidence by MOVE-ASIDE (never deleting evidence a human might need).
+  # Tries rm -rf first (normal prior-run outputs); when that fails (e.g. a
+  # directory with a read-only subtree), renames the entry aside within the
+  # writable evidence dir -- rename needs only parent write permission, so
+  # it moves read-only subtrees WITHOUT chmod (no chmod is ever done: one
+  # would enable a later rm to delete the preserved human evidence).
+  # Returns nonzero with the path still present when even the move fails
+  # (caller fails loud; for LOG paths the evidence phase still continues
+  # the waves -- see validate_handoff).
+  _OEP_P="$1"
+  [ -e "$_OEP_P" ] || [ -L "$_OEP_P" ] || return 0
+  rm -rf "$_OEP_P" 2>/dev/null
+  [ -e "$_OEP_P" ] || [ -L "$_OEP_P" ] || return 0
+  _OEP_SIDE="$_OEP_P.obstructed.$$"
+  if [ -e "$_OEP_SIDE" ] || [ -L "$_OEP_SIDE" ]; then
+    _OEP_SIDE="$_OEP_P.obstructed.$$.$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || echo retry)"
+  fi
+  mv "$_OEP_P" "$_OEP_SIDE" 2>/dev/null
+  [ -e "$_OEP_P" ] || [ -L "$_OEP_P" ] || return 0
+  return 1
+}
+
 emit_fail_before_build() {
   # $1 = diagnostic. A pre-build failure (fallback files, pre-build
   # cleanup): publish a failed:build handoff with a usable
   # diagnostic log + consistent rc/cmd records, so the consumer
   # records the install BLOCKED and independent collection
   # continues. Never exits handoff-less (only a truly unwritable
-  # evidence dir still fails hard via fail).
+  # evidence dir still fails hard via fail). A poisoned LOG path that
+  # even move-aside cannot clear still yields a failed handoff (pointing
+  # at the frozen poisoned path, which evidence-only tolerates for failed
+  # handoffs -- waves continue); the diagnostic lands at an alternate
+  # regular file instead.
   _EFB_WHY="$1"
   TREE="none"
   STAGED="none"
   ARCH_SHA="none"
-  printf '%s\n' "emit pre-build failure: $_EFB_WHY" \
-    >"$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null \
-    || fail "cannot write make-release.sh.log"
+  own_emit_path "$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null || true
+  if ! printf '%s\n' "emit pre-build failure: $_EFB_WHY" \
+      >"$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null; then
+    printf '%s\n' "emit pre-build failure: $_EFB_WHY (frozen log path obstructed)" \
+      >"$EVIDENCE_DIR/make-release.sh.log.diagnostic" 2>/dev/null || true
+  fi
   printf '%s\n' "1" >"$EVIDENCE_DIR/make-release.sh.rc" \
     || fail "cannot write make-release.sh.rc"
   printf '%s\n' "no build launched: $_EFB_WHY" \
@@ -1991,18 +2059,20 @@ phase_emit_bundle() {
   # Build + stage only (the single-build callee). ALWAYS writes the
   # handoff (ok or failed:<stage>) and returns honestly; only a
   # truly unwritable evidence dir still fails hard.
-  # Own every emit output path up front (rm -rf, never rm -f: a
-  # DIRECTORY at any of these file paths must not survive to fail a
-  # later write or, worse, leave a failed handoff pointing at a
-  # directory the consumer rejects before the waves run).
-  rm -rf "$EVIDENCE_DIR/bundle-handoff.env" "$EVIDENCE_DIR/make-release.sh.rc" \
-    "$EVIDENCE_DIR/make-release.sh.cmd" "$EVIDENCE_DIR/tree.manifest" \
-    "$EVIDENCE_DIR/make-release.sh.log" "$EVIDENCE_DIR/stage-archive.log" \
-    "$EVIDENCE_DIR/.tree-manifest.list" "$EVIDENCE_DIR/.tree-manifest.sorted" \
-    "$EVIDENCE_DIR/.tree-manifest.check" \
-    "$EVIDENCE_DIR/.tree-manifest-consumer.py" \
-    "$EVIDENCE_DIR/.bundle-snapshot"
-  rm -rf "$EVIDENCE_DIR/staged"
+  # Own every emit output path up front (own_emit_path, never bare rm -f:
+  # a DIRECTORY at any of these file paths -- even one with a read-only
+  # subtree that defeats rm -- is moved aside, so a later write never
+  # fails on it and a failed handoff never points at a directory the
+  # consumer rejects before the waves run; unmovable LOG paths still
+  # yield failed handoffs whose poisoned BUILD_LOG the consumer tolerates
+  # with waves continuing).
+  for _EMIT_OWN in bundle-handoff.env make-release.sh.rc \
+      make-release.sh.cmd tree.manifest make-release.sh.log \
+      stage-archive.log .tree-manifest.list .tree-manifest.sorted \
+      .tree-manifest.check .tree-manifest-consumer.py .bundle-snapshot \
+      staged; do
+    own_emit_path "$EVIDENCE_DIR/$_EMIT_OWN" 2>/dev/null || true
+  done
   # Fallback two-root layout (active only when HASKOKI_BUNDLE_FALLBACK
   # is 1, i.e. only if the overwrite proof ever fails): a generated
   # bundle project + the frozen freeze copy, then the ONE bundle build
@@ -2054,12 +2124,19 @@ phase_emit_bundle() {
   printf '%s\n' "$BUILD_RC" >"$EVIDENCE_DIR/make-release.sh.rc" \
     || fail "cannot write make-release.sh.rc"
   # Belt: the build log path was owned above, so the redirection
-  # landed; if it somehow did not, leave a diagnostic file rather
-  # than a handoff pointing at nothing.
+  # landed; if it somehow did not (or an obstruction reappeared), move it
+  # aside and publish a REGULAR diagnostic log BEFORE any failed handoff
+  # (a handoff pointing at a directory would stop the consumer before the
+  # waves). When even the move fails, the diagnostic lands at an alternate
+  # regular file and the failed handoff still points at the frozen
+  # (poisoned) path, which evidence-only tolerates for failed handoffs.
   if [ ! -f "$EVIDENCE_DIR/make-release.sh.log" ]; then
-    rm -rf "$EVIDENCE_DIR/make-release.sh.log"
-    echo "build log missing after build (rc=$BUILD_RC)" \
-      >"$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null || true
+    own_emit_path "$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null || true
+    if ! echo "build log missing after build (rc=$BUILD_RC)" \
+        >"$EVIDENCE_DIR/make-release.sh.log" 2>/dev/null; then
+      echo "build log missing after build (rc=$BUILD_RC; frozen log path obstructed)" \
+        >"$EVIDENCE_DIR/make-release.sh.log.diagnostic" 2>/dev/null || true
+    fi
   fi
   # Stage one fresh tarball from the just-built bundle for the install
   # leg. A stale archive at the old default path can never satisfy this:
@@ -2125,7 +2202,11 @@ phase_emit_bundle() {
     return 1
   fi
   STAGED="$STAGE_DIR/haskoki-$VER-linux-x86_64.tar.gz"
-  if tar czf "$STAGED" -C "$_SNAP_PARENT" "haskoki-$VER" \
+  # Deterministic member order: --sort=name EXPLICITLY (never ambient
+  # TAR_OPTIONS, which no-arg/CI may not set). Without it tar emits members
+  # in readdir order, which is unspecified (creation order on btrfs, hash
+  # order on tmpfs) and may differ across fresh per-emit snapshots.
+  if tar --sort=name -czf "$STAGED" -C "$_SNAP_PARENT" "haskoki-$VER" \
       >"$STAGE_LOG" 2>&1 \
       && tar tzf "$STAGED" >/dev/null 2>&1; then
     ARCH_SHA=$(sha_of_file "$STAGED") || ARCH_SHA=""
@@ -2225,8 +2306,18 @@ record "test-c-abi.sh --negative" "$ABI_JRC" "$EVIDENCE_DIR/test-c-abi-negative.
 
 # The bundle ran in the emit phase: record its witnessed outcome (the
 # build's own exit status; a staging failure still records the build
-# PASS here while the install below goes BLOCKED).
-record "make-release.sh" "$VH_RC" "$VH_BUILDLOG" "$VH_CMD"
+# PASS here while the install below goes BLOCKED). A poisoned BUILD_LOG on
+# a failed handoff (unmovable obstruction) records MISS against a
+# synthesized diagnostic -- the waves above already ran, and the poisoned
+# path must never have stopped them.
+if [ -n "${VH_BUILDLOG_POISONED:-}" ]; then
+  _POISON_DIAG="$EVIDENCE_DIR/make-release.sh.log.unusable"
+  printf '%s\n' "build log unusable at $VH_BUILDLOG (obstructed path; failed handoff, waves continued)" \
+    >"$_POISON_DIAG" 2>/dev/null || true
+  record "make-release.sh" 1 "$_POISON_DIAG" "$VH_CMD"
+else
+  record "make-release.sh" "$VH_RC" "$VH_BUILDLOG" "$VH_CMD"
+fi
 
 # (Bundle staging lives in the emit phase now; this phase consumes the
 # validated handoff tree + archive below.)
@@ -2234,7 +2325,8 @@ record "make-release.sh" "$VH_RC" "$VH_BUILDLOG" "$VH_CMD"
 # The install leg depends on the fresh bundle: exact handoff paths in,
 # never defaults. A bundle failure marks it BLOCKED (a miss overall)
 # while independent host drivers below still produce evidence. The row
-# records BOTH handoff digests (the input it opened).
+# records BOTH digests of the input it ACTUALLY opened (handoff digests on
+# the clean path, where they equal the recomputed actuals).
 echo "--- host install test: test-release-install.sh"
 INSTALL_LOG="$EVIDENCE_DIR/test-release-install.sh.log"
 if [ "$VH_STATUS" = "ok" ]; then
@@ -2243,11 +2335,48 @@ if [ "$VH_STATUS" = "ok" ]; then
     *) TREE_ABS="$PWD/$VH_TREE" ;;
   esac
   INSTALL_CMD="HASKOKI_REQUIRE_EXPLICIT_ARGS=1 timeout -s KILL 900 bash scripts/test-release-install.sh $TREE_ABS $INSTALL_IMAGE $VH_STAGED"
+  # Install-boundary revalidation: validate_handoff ran BEFORE the waves, so
+  # the live tree/archive may have drifted since (a file added during the
+  # waves reaches install). Recompute BOTH digests NOW; any divergence from
+  # the validated handoff REFUSES a passing row (MISS with the ACTUAL opened
+  # digests, never PASS with stale ones).
+  _IB_DRIFT=""
+  _IB_TMP="$EVIDENCE_DIR/.tree-manifest.install-check"
+  _IB_TREE_ACTUAL=""
+  if write_tree_manifest "$VH_TREE" "$_IB_TMP" 2>/dev/null; then
+    _IB_TREE_ACTUAL=$(sha_of_file "$_IB_TMP" 2>/dev/null) || _IB_TREE_ACTUAL=""
+    if [ -z "$_IB_TREE_ACTUAL" ]; then
+      _IB_DRIFT="bundle tree digest failed at install boundary"
+    elif ! cmp -s "$_IB_TMP" "$VH_MANIFEST" 2>/dev/null; then
+      _IB_DRIFT="bundle tree drifted during evidence collection"
+    fi
+  else
+    _IB_DRIFT="bundle tree unreadable at install boundary"
+  fi
+  rm -f "$_IB_TMP"
+  _IB_ARCH_ACTUAL=$(sha_of_file "$VH_STAGED" 2>/dev/null) || _IB_ARCH_ACTUAL=""
+  if [ -z "$_IB_DRIFT" ]; then
+    if [ -z "$_IB_ARCH_ACTUAL" ]; then
+      _IB_DRIFT="staged archive unreadable at install boundary"
+    elif [ "$_IB_ARCH_ACTUAL" != "$VH_ARCH_DIGEST" ]; then
+      _IB_DRIFT="staged archive drifted during evidence collection"
+    fi
+  fi
+  [ -n "$_IB_TREE_ACTUAL" ] || _IB_TREE_ACTUAL="$VH_TREE_DIGEST"
+  [ -n "$_IB_ARCH_ACTUAL" ] || _IB_ARCH_ACTUAL="$VH_ARCH_DIGEST"
   HASKOKI_REQUIRE_EXPLICIT_ARGS=1 \
     timeout -s KILL 900 bash scripts/test-release-install.sh \
     "$TREE_ABS" "$INSTALL_IMAGE" "$VH_STAGED" >"$INSTALL_LOG" 2>&1
-  record "test-release-install.sh" "$?" "$INSTALL_LOG" "$INSTALL_CMD" \
-    "treedigest=$VH_TREE_DIGEST archivedigest=$VH_ARCH_DIGEST"
+  _IB_RC=$?
+  if [ -n "$_IB_DRIFT" ]; then
+    printf '%s\n' "install refused PASS: $_IB_DRIFT (expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST; opened tree $_IB_TREE_ACTUAL archive $_IB_ARCH_ACTUAL)" \
+      >>"$INSTALL_LOG" 2>/dev/null || true
+    record "test-release-install.sh" 1 "$INSTALL_LOG" "$INSTALL_CMD" \
+      "treedigest=$_IB_TREE_ACTUAL archivedigest=$_IB_ARCH_ACTUAL"
+  else
+    record "test-release-install.sh" "$_IB_RC" "$INSTALL_LOG" "$INSTALL_CMD" \
+      "treedigest=$VH_TREE_DIGEST archivedigest=$VH_ARCH_DIGEST"
+  fi
 else
   INSTALL_CMD="bash scripts/test-release-install.sh <blocked: no fresh bundle>"
   echo "install blocked: bundle build/staging failed (see make-release.sh.log and stage-archive.log)" >"$INSTALL_LOG"

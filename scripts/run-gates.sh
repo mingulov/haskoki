@@ -275,9 +275,12 @@ run_fast_lane() {
   # Pre-build output cleanup: remove any prior-run handoff + build
   # records BEFORE emitting, so a failed emit can never resume old
   # evidence (a pre-launch failure writes nothing at all). The lane
-  # runs only after a successful CURRENT emit (rc 0 + fresh ok).
+  # runs only after a successful CURRENT emit (rc 0 + fresh ok). Best
+  # effort (a poisoned path here must not kill the gate before emit,
+  # which owns every path itself with move-aside).
   rm -rf "$_FAST_DIR/bundle-handoff.env" "$_FAST_DIR/make-release.sh.rc" \
-    "$_FAST_DIR/make-release.sh.cmd" "$_FAST_DIR/tree.manifest"
+    "$_FAST_DIR/make-release.sh.cmd" "$_FAST_DIR/tree.manifest" \
+    2>/dev/null || true
   _FAST_EMIT_RC=0
   bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full \
     || _FAST_EMIT_RC=$?

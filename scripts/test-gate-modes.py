@@ -45921,7 +45921,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "#!/bin/sh\n# %s: mid-emit live-tree mutator "
             "(fixture only).\n"
             "\"%s\" \"$@\"\n_rc=$?\n"
-            "case \" $* \" in *\" czf \"*)\n"
+            "case \" $* \" in *czf*)\n"
             "  [ $_rc -eq 0 ] && "
             "echo '# mid-emit mutation' >> \"%s\";;\n"
             "esac\nexit $_rc\n"
@@ -46095,6 +46095,316 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("test-release-install.sh BLOCKED", manifest)
         self.assertIn("test-loader.sh PASS", manifest)
         self.assertIn("blocked: 1", manifest)
+
+    def test_build_log_readonly_subtree_moved_aside_with_usable_log(self):
+        # A DIRECTORY with a READ-ONLY SUBTREE at make-release.sh.log: both
+        # rm -rf cleanups fail on it, so the emit must MOVE it aside within
+        # the writable evidence dir (never delete human evidence) and publish
+        # a REGULAR diagnostic log before the failed handoff (the old code
+        # pointed BUILD_LOG at the directory and the consumer stopped before
+        # the waves). Install BLOCKED, waves continue. Sits alongside the
+        # passing removable-directory test above (the clean twin: same
+        # outcome via the rm path; this leg covers the move-aside path).
+        evar = self.fresh_path("ev")
+        evar.mkdir()
+        obst = evar / "make-release.sh.log"
+        obst.mkdir()
+        sub = obst / "readonly-sub"
+        sub.mkdir()
+        (sub / "human-evidence.txt").write_text("do not delete\n")
+        (obst / "top.txt").write_text("top\n")
+        os.chmod(sub / "human-evidence.txt", 0o444)
+        os.chmod(sub, 0o555)
+        os.chmod(obst / "top.txt", 0o444)
+        self.addCleanup(
+            lambda: subprocess.run(["chmod", "-R", "u+w", str(evar)],
+                                   capture_output=True))
+        # Prove the layout really defeats rm -rf on a scratch copy (else
+        # this test is vacuous).
+        scratch = self.fresh_path("rm-probe")
+        shutil.copytree(obst, scratch, symlinks=True)
+        os.chmod(scratch / "readonly-sub", 0o555)
+        probe = subprocess.run(["rm", "-rf", str(scratch)],
+                               capture_output=True)
+        self.assertTrue(scratch.exists(),
+                        "fixture must defeat rm -rf (rc=%d)" % probe.returncode)
+        subprocess.run(["chmod", "-R", "u+w", str(scratch)],
+                       capture_output=True)
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_MAKE_RELEASE_RC": "1"})
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        build_log = Path(hand["BUILD_LOG"])
+        self.assertTrue(build_log.is_file(),
+                        "BUILD_LOG must be a usable file, not a dir")
+        self.assertTrue(build_log.stat().st_size > 0)
+        asides = sorted(evar.glob("make-release.sh.log.obstructed.*"))
+        self.assertTrue(asides,
+                        "obstruction must be moved aside, not deleted")
+        self.assertTrue(
+            (asides[0] / "readonly-sub" / "human-evidence.txt").is_file())
+        self.assertEqual(
+            (asides[0] / "readonly-sub" / "human-evidence.txt").read_text(),
+            "do not delete\n")
+        manifest = self.manifest_of(fix)
+        self.assertIn("make-release.sh MISS", manifest)
+        self.assertIn("reason='bundle build failed'", manifest)
+        self.assertIn("test-release-install.sh BLOCKED", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertIn("blocked: 1", manifest)
+
+    def test_build_log_unremovable_still_continues_waves(self):
+        # Move-aside ITSELF fails (the log path defeats rm AND mv): the emit
+        # still publishes a failed handoff LOUD and the evidence phase still
+        # runs the waves + install BLOCKED (a poisoned log path must never
+        # stop them; the old code stopped at `build log missing` with no
+        # manifest). The build line records MISS (evidence unusable). The
+        # move-aside leg above is the clean twin (same obstruction movable).
+        evar = self.fresh_path("ev")
+        evar.mkdir()
+        obst = evar / "make-release.sh.log"
+        obst.mkdir()
+        sub = obst / "readonly-sub"
+        sub.mkdir()
+        (sub / "human-evidence.txt").write_text("do not delete\n")
+        os.chmod(sub / "human-evidence.txt", 0o444)
+        os.chmod(sub, 0o555)
+        self.addCleanup(
+            lambda: subprocess.run(["chmod", "-R", "u+w", str(evar)],
+                                   capture_output=True))
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_MAKE_RELEASE_RC": "1"})
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_mv = shutil.which("mv")
+        self.assertIsNotNone(real_mv)
+        self.write_stub(
+            bindir / "mv",
+            "#!/bin/sh\n# %s: log-move fault (fixture only).\n"
+            "case \"$*\" in *make-release.sh.log*) exit 1;; esac\n"
+            "exec \"%s\" \"$@\"\n" % (STUB_SENTINEL, real_mv))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        manifest = self.manifest_of(fix)
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertIn("test-release-install.sh BLOCKED", manifest)
+        self.assertIn("reason='bundle build failed'", manifest)
+        self.assertIn("make-release.sh MISS", manifest)
+        self.assertIn("blocked: 1", manifest)
+        self.assertTrue((evar / "make-release.sh.log").is_dir(),
+                        "the unmovable obstruction stays (loud, not silent)")
+
+    def test_symlink_substituted_outputs_refused(self):
+        # Symlink substitutions at the EXPECTED paths with the handoff
+        # INTACT: the physical anchoring refuses each, even with
+        # byte-identical foreign bytes (the bundle is BOUND to THIS run's
+        # output; the old string-only binding recomputed through the
+        # symlink and exited 0 with install PASS). Legs: symlinked tree
+        # root, symlinked archive file, symlinked parent dirs
+        # (dist-release/, staged/), nested symlink chains. The closing
+        # clean twin (unpoisoned validates) proves the refusals are
+        # path-based, not fixture breakage.
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        tree = fix["dev"] / hand["BUNDLE_TREE"]
+        foreign = self.fresh_path("foreign-tree")
+        shutil.copytree(tree, foreign, symlinks=True,
+                        copy_function=shutil.copy2)
+        self.assert_trees_same_content(tree, foreign)
+        shutil.rmtree(tree)
+        tree.symlink_to(foreign)
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("symlink substitution refused",
+                      proc.stdout + proc.stderr)
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        staged = Path(hand["STAGED_ARCHIVE"])
+        foreign_arch = self.fresh_path("foreign.tar.gz")
+        shutil.copy(staged, foreign_arch)
+        self.assertEqual(
+            hashlib.sha256(foreign_arch.read_bytes()).hexdigest(),
+            hand["ARCHIVE_DIGEST"])
+        staged.unlink()
+        staged.symlink_to(foreign_arch)
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("symlink substitution refused",
+                      proc.stdout + proc.stderr)
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        tree = fix["dev"] / hand["BUNDLE_TREE"]
+        parent = fix["dev"] / "dist-release"
+        foreign_parent = self.fresh_path("foreign-dist-release")
+        shutil.copytree(parent, foreign_parent, symlinks=True,
+                        copy_function=shutil.copy2)
+        self.assert_trees_same_content(tree,
+                                       foreign_parent / tree.name)
+        shutil.rmtree(parent)
+        parent.symlink_to(foreign_parent)
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("symlink substitution refused",
+                      proc.stdout + proc.stderr)
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        staged = Path(hand["STAGED_ARCHIVE"])
+        staged_dir = staged.parent
+        foreign_staged = self.fresh_path("foreign-staged")
+        shutil.copytree(staged_dir, foreign_staged, symlinks=True,
+                        copy_function=shutil.copy2)
+        self.assertEqual(
+            hashlib.sha256(
+                (foreign_staged / staged.name).read_bytes()).hexdigest(),
+            hand["ARCHIVE_DIGEST"])
+        shutil.rmtree(staged_dir)
+        staged_dir.symlink_to(foreign_staged)
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("symlink substitution refused",
+                      proc.stdout + proc.stderr)
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        tree = fix["dev"] / hand["BUNDLE_TREE"]
+        foreign = self.fresh_path("foreign-chain-tree")
+        shutil.copytree(tree, foreign, symlinks=True,
+                        copy_function=shutil.copy2)
+        self.assert_trees_same_content(tree, foreign)
+        link2 = self.fresh_path("chain-link2")
+        link2.symlink_to(foreign)
+        link1 = self.fresh_path("chain-link1")
+        link1.symlink_to(link2)
+        shutil.rmtree(tree)
+        tree.symlink_to(link1)
+        proc = self.assert_evidence_refuses(fix, evar)
+        self.assertIn("symlink substitution refused",
+                      proc.stdout + proc.stderr)
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_wave_to_install_mutation_refuses_pass(self):
+        # A file added to the live bundle tree DURING the wave prebuild: the
+        # install boundary revalidates both inputs and REFUSES a passing row
+        # on drift (the old code validated once before the waves, then passed
+        # the live tree to install, which recorded the ORIGINAL handoff
+        # digest with exit 0). The row records the ACTUAL opened digests
+        # (tree=new, archive=unchanged) as MISS; the witness proves install
+        # SAW the added file. Clean twin (no mutation) still passes.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        tree = self.bundle_tree_of(fix)
+        witness = self.fresh_path("install-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: tree-listing install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n" % (STUB_SENTINEL, witness))
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        stock = (bindir / "docker").read_text()
+        anchor = ('*scripts/make-release.sh*)'
+                  ' rebuild_bundle "${FAKE_MAKE_RELEASE_RC:-0}" ;;')
+        self.assertIn(anchor, stock)
+        (bindir / "docker").write_text(stock.replace(
+            anchor,
+            anchor + '\n    *--enable-benchmarks*)'
+            ' echo "wave-mutated" > "%s/lib/wave-added.so" ;;' % tree))
+        evar = self.emit_ok(fix)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        self.assertEqual(hand_before["BUILD_STATUS"], "ok")
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertTrue(witness.is_file(),
+                        "install must still run (and witness) on drift")
+        self.assertIn("wave-added.so", witness.read_text())
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" MISS ", line)
+        self.assertNotIn("treedigest=%s" % hand_before["TREE_DIGEST"],
+                         line)
+        self.assertIn("archivedigest=%s" % hand_before["ARCHIVE_DIGEST"],
+                      line)
+        self.assertIn("test-loader.sh PASS", manifest)
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        line = next(line for line in (evar / "MANIFEST.txt").read_text()
+                    .splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" PASS ", line)
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
+
+    def test_staging_order_deterministic(self):
+        # N emits -> identical archive bytes via EXPLICIT --sort=name in the
+        # archive creation path (NOT ambient TAR_OPTIONS, which no-arg/CI may
+        # not set). Mechanism: tar without --sort emits members in readdir
+        # order, which is UNSPECIFIED (creation order on btrfs, hash order on
+        # tmpfs; fresh per-emit snapshots may order differently across runs
+        # and filesystems -- Tier-2 saw alternating order on tmpfs). The tree
+        # carries reverse-sorted-creation files so unsorted tar is unsorted
+        # everywhere (pre-fix failure signal on any filesystem); the fix sorts
+        # explicitly. Includes a tmpfs evidence-dir leg when /dev/shm is
+        # writable (readdir order least stable there).
+        def run_multi_emit(evdir):
+            fix = self.fast_setup(env_extra={
+                "HASKOKI_EVIDENCE_DIR": str(evdir), "GZIP": "-n"})
+            fix["env"].pop("TAR_OPTIONS", None)
+            tree = self.bundle_tree_of(fix)
+            for name in ("zebra.so", "mango.so", "apple.so"):
+                (tree / "lib" / name).write_bytes(
+                    b"payload-%s\n" % name.encode())
+            shas = []
+            members_list = []
+            for _ in range(3):
+                proc = self.run_phase(fix, "--emit-bundle", str(evdir),
+                                      "--scope", "full")
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                hand = self.read_handoff(evdir / "bundle-handoff.env")
+                staged = Path(hand["STAGED_ARCHIVE"])
+                shas.append(
+                    hashlib.sha256(staged.read_bytes()).hexdigest())
+                members = subprocess.run(
+                    ["tar", "tzf", str(staged)],
+                    capture_output=True, text=True)
+                self.assertEqual(members.returncode, 0)
+                members_list.append(members.stdout.splitlines())
+            self.assertEqual(shas[0], shas[1])
+            self.assertEqual(shas[1], shas[2])
+            for members in members_list:
+                self.assertEqual(members, sorted(members),
+                                 "tar members must be sorted "
+                                 "(explicit --sort=name)")
+        run_multi_emit(self.fresh_path("ev-determinism"))
+        shm = Path("/dev/shm")
+        if shm.is_dir() and os.access(shm, os.W_OK):
+            tmp_ev = Path(tempfile.mkdtemp(prefix="t1r3-tmpfs-ev-",
+                                           dir=str(shm)))
+            self.addCleanup(shutil.rmtree, tmp_ev, ignore_errors=True)
+            run_multi_emit(tmp_ev)
+        else:
+            print("tmpfs leg skipped: /dev/shm unavailable "
+                  "(default leg still proves determinism)")
 
     def test_fallback_freeze_missing_routes_failed_handoff(self):
         # An UNAVAILABLE fallback freeze file: the emit still writes
