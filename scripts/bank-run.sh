@@ -976,10 +976,14 @@ LANE_ID=$(resolve_lane_id)
 # (past the launch-time sample, which precedes it) or DURING the lane
 # lookup is observed here. The latch only ever SETS -- a set latch never
 # clears, so drift observed at any sample sticks -- and the run still
-# executes the PRE inputs (the latch carries the skew signal).
+# executes the PRE inputs (the latch carries the skew signal). The
+# toolchain sample runs FIRST: it shells out to docker, and cross-input
+# drift landing DURING that call (a proxy swap under the same window)
+# would otherwise fall past every sample of the drifted input -- sampled
+# first, the checker/proxy reads after it observe the drift and latch.
+TOOLCHAIN_POST=$(resolve_toolchain_id)
 CHECKER_POST=$(resolve_checker_pin)
 PROXY_POST=$(resolve_proxy_hash)
-TOOLCHAIN_POST=$(resolve_toolchain_id)
 if [ "$CHECKER_POST" != "$CHECKER_PRE" ] \
     || [ "$PROXY_POST" != "$PROXY_PRE" ] \
     || [ "$TOOLCHAIN_POST" != "$TOOLCHAIN_PRE" ]; then

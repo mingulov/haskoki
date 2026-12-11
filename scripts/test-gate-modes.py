@@ -442,6 +442,54 @@ fi
 exit 1
 """
 
+# Stub docker mutating the pair on the Nth toolchain serve (fixture
+# only): behaves exactly like STUB_DOCKER, except serving the Nth
+# toolchain inspect (counted over toolchain serves only, via the call-log
+# line count -- consumed ONLY here, never by bank-run.sh) FIRST rewrites
+# the caller pair's shim to drifted bytes, and every served inspect
+# appends its name to $HASKOKI_TEST_DOCKER_CALL_LOG. N arrives via
+# HASKOKI_TEST_DOCKER_MUTATE_ON_TOOLCHAIN_N (unset = never mutate).
+# Models an input replaced DURING a toolchain docker call: the controller
+# samples the toolchain FIRST inside its final identity sample, so the
+# checker/proxy reads after it must observe the drift and latch full.
+STUB_DOCKER_MUTATE_ON_TOOLCHAIN_N = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: docker mutating pair on Nth toolchain serve.
+if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+  name=""
+  for arg in "$@"; do name="$arg"; done
+  if [ -n "${HASKOKI_TEST_DOCKER_CALL_LOG:-}" ]; then
+    printf '%s\\n' "$name" >> "$HASKOKI_TEST_DOCKER_CALL_LOG"
+  fi
+  if [ "$name" = "haskoki-dev:ghc-9.10.3" ]; then
+    if [ -n "${HASKOKI_TEST_DOCKER_MUTATE_ON_TOOLCHAIN_N:-}" ] \\
+        && [ -n "${HASKOKI_TEST_DOCKER_CALL_LOG:-}" ]; then
+      _t0_serves=$(grep -c -x -F 'haskoki-dev:ghc-9.10.3' \\
+        "$HASKOKI_TEST_DOCKER_CALL_LOG" 2>/dev/null || true)
+      if [ "${_t0_serves:-0}" \\
+          = "$HASKOKI_TEST_DOCKER_MUTATE_ON_TOOLCHAIN_N" ]; then
+        printf 'shim-v2' > "$HASKOKI_PROXY_DIR/libpkcs11_proxy_ng_shim.so"
+      fi
+    fi
+    state_dir="${HASKOKI_TEST_DOCKER_STATE_DIR:-}"
+    if [ -n "$state_dir" ] && [ -f "$state_dir/toolchain_id" ]; then
+      served="$(cat "$state_dir/toolchain_id")"
+      [ -n "$served" ] || exit 1
+      printf '%s\\n' "$served"
+      exit 0
+    fi
+    [ -n "${HASKOKI_TEST_DOCKER_TOOLCHAIN_ID:-}" ] || exit 1
+    printf '%s\\n' "$HASKOKI_TEST_DOCKER_TOOLCHAIN_ID"
+    exit 0
+  fi
+  if [ "$name" = "ubuntu:26.04" ]; then
+    [ -n "${HASKOKI_TEST_DOCKER_LANE_ID:-}" ] || exit 1
+    printf '%s\\n' "$HASKOKI_TEST_DOCKER_LANE_ID"
+    exit 0
+  fi
+fi
+exit 1
+"""
+
 # Git wrapper (fixture only): fails `status` inside the provisioned checker
 # dir with empty stdout, modelling a failed clean check. The real git path
 # is baked in by the fixture (@REAL_GIT@); every other invocation delegates.
@@ -2251,6 +2299,71 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                          "task")
         self.assert_handoff_matches_final(ev)
 
+    def test_drift_during_post_toolchain_sample_latches_full(self):
+        # The toolchain sample runs FIRST inside the final identity sample:
+        # a proxy replacement landing DURING that docker call (the fixture
+        # docker stub rewrites the shim while serving the Nth toolchain
+        # inspect) is observed by the checker/proxy reads after it, latches
+        # full, and dispatches full with the task verdict preserved --
+        # sampling the toolchain LAST instead leaves the drift past every
+        # sample of the drifted input and dispatches task on the stale
+        # snapshot (sharp: the stashed-controller run below proves it for
+        # the 4th serve). The run still executes the PRE inputs. Serves 1
+        # (PRE) and 3 (LAUNCH) are controls: drift there is caught by a
+        # LATER sample on both orders, so they latch full either way and
+        # prove the hook drifts through the owned docker stub like any
+        # production drift.
+        for target in (4, 1, 3):
+            with self.subTest(toolchain_serve=target):
+                fix = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+                bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+                self.write_stub(bindir / "docker",
+                                STUB_DOCKER_MUTATE_ON_TOOLCHAIN_N)
+                call_log = self.fresh_path("docker-calls.log")
+                fix["env"] = dict(
+                    fix["env"],
+                    HASKOKI_TEST_DOCKER_CALL_LOG=str(call_log),
+                    HASKOKI_TEST_DOCKER_MUTATE_ON_TOOLCHAIN_N=str(target))
+                proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                            fix["src"], fix["env"])
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+                pre = self.read_json(ev / "pre-request.json")
+                self.assertEqual(pre["proxy_pair_hash"],
+                                 self.pair_hash(b"shim-v1", b"proxy-v1"))
+                # The mutation landed (live pair is v2); the served-name
+                # log pins the docker-call order (three toolchain samples,
+                # then the lane lookup, then the final toolchain sample --
+                # the reorder changes only the file-read order inside the
+                # final sample, never the docker-call order).
+                self.assertEqual(
+                    (fix["pair"]
+                     / "libpkcs11_proxy_ng_shim.so").read_bytes(),
+                    b"shim-v2")
+                self.assertEqual(
+                    call_log.read_text().splitlines(),
+                    ["haskoki-dev:ghc-9.10.3"] * 3 + ["ubuntu:26.04"]
+                    + ["haskoki-dev:ghc-9.10.3"])
+                self.assertIn("mode=task",
+                              (ev / "stub-classifier-log.txt").read_text())
+                final = self.read_json(ev / "run-request.json")
+                self.assertIs(final["identity_changed"], True)
+                self.assertEqual(final["mode"], "full")
+                runner_log = self.parse_stub_log(
+                    ev / "stub-runner-log.txt")
+                self.assertEqual(runner_log["argv"], "")
+                self.assertEqual(
+                    (ev / "stub-executed.txt").read_text().strip(), "full")
+                self.assert_handoff_matches_final(ev)
+                # The handed snapshot keeps the PRE bytes (v1): the run
+                # executes PRE, and the latch carries the skew signal.
+                self.assertEqual(
+                    (ev / "proxy-pair"
+                     / "libpkcs11_proxy_ng_shim.so").read_bytes(), b"shim-v1")
+                # The lookup itself succeeded: FINAL carries the served ID.
+                self.assertEqual(final["lane_image_id"],
+                                 fix["env"]["HASKOKI_TEST_DOCKER_LANE_ID"])
+
     def test_classifier_rewriting_prev_copy_forces_full(self):
         # A classifier that rewrites the COPIED previous receipt mid-run
         # (the PRE file hands it the copy's path) cannot buy task mode:
@@ -3765,6 +3878,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_CLASSIFIER_APPEND_COPY,
                      STUB_RUNNER, STUB_PROBE, STUB_DOCKER,
                      STUB_DOCKER_MUTATE_ON_LANE,
+                     STUB_DOCKER_MUTATE_ON_TOOLCHAIN_N,
                      STUB_GIT_STATUS_FAIL, STUB_GIT_MUTATE_ON_CLONE,
                      STUB_MIDRUN_HEADER, STUB_DIRECT_DOCKER,
                      STUB_DEMO_IMAGE, STUB_BASELINE_SITECUSTOMIZE,
