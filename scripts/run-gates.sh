@@ -408,24 +408,45 @@ PYEOF
     # first (a destination that cannot be made writable IS the refusal
     # point). The results path is owned to ABSENT (presence after
     # verified removal proves this-run provenance -- no mtime
-    # comparison, which future dates defeat); the logs are additionally
-    # open-tested (an unopenable log would otherwise fail the launch
-    # redirection itself). A pre-launch refusal carries NO opened-input
-    # fields (the consumer never started, so it opened NOTHING):
-    # tree=/treedigest= appear ONLY on rows for launches that happened.
+    # comparison, which future dates defeat). Owning is cleanup, NOT
+    # proof: the guarded held opens below are the proof. A pre-launch
+    # refusal carries NO opened-input fields (the consumer never
+    # started, so it opened NOTHING): tree=/treedigest= appear ONLY on
+    # rows for launches that happened.
     if ! own_fast_path "$_FAST_RESULTS" 2>/dev/null; then
       printf '%s\n' "fast-lane FAIL lane-error detail='stale results unremovable'"
       echo "fast-lane FAIL lane-error"
       return 1
     fi
-    if ! own_fast_path "$_FAST_LOG" 2>/dev/null \
-        || ! : >"$_FAST_LOG" 2>/dev/null; then
+    if ! own_fast_path "$_FAST_LOG" 2>/dev/null; then
       printf '%s\n' "fast-lane FAIL lane-error detail='lane log unwritable'"
       echo "fast-lane FAIL lane-error"
       return 1
     fi
-    if ! own_fast_path "$_FAST_ERRLOG" 2>/dev/null \
-        || ! : >"$_FAST_ERRLOG" 2>/dev/null; then
+    if ! own_fast_path "$_FAST_ERRLOG" 2>/dev/null; then
+      printf '%s\n' "fast-lane FAIL lane-error detail='lane stderr log unwritable'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
+    # Late, guarded, HELD opens, immediately before the launch: the
+    # descriptors proven writable HERE are the descriptors the launch
+    # writes to (duplicated onto the consumer's streams -- never
+    # closed-then-reopened by pathname, which a fault between the
+    # cleanup and the launch open could defeat). Any failure refuses
+    # WITHOUT opened-input fields. (Bare `exec` takes no extra
+    # redirect: one would persist on the shell past success.)
+    _FAST_LOGFD=""
+    _FAST_ERRFD=""
+    if ! exec {_FAST_LOGFD}>"$_FAST_LOG"; then
+      _FAST_LOGFD=""
+      printf '%s\n' "fast-lane FAIL lane-error detail='lane log unwritable'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
+    if ! exec {_FAST_ERRFD}>"$_FAST_ERRLOG"; then
+      _FAST_ERRFD=""
+      exec {_FAST_LOGFD}>&-
+      _FAST_LOGFD=""
       printf '%s\n' "fast-lane FAIL lane-error detail='lane stderr log unwritable'"
       echo "fast-lane FAIL lane-error"
       return 1
@@ -433,17 +454,23 @@ PYEOF
     set +e
     # Stdout and stderr stay SEPARATE: the raw checker status is a
     # STDOUT line, so a merged stream could satisfy (or duplicate) the
-    # check from stderr. Stderr is retained for diagnostics.
-    bash scripts/ci-pkcs11-lane.sh fast "$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>"$_FAST_ERRLOG" | tee "$_FAST_LOG"
+    # check from stderr. Stderr is retained for diagnostics. Both
+    # captures use the held descriptors (stderr duplicated, stdout via
+    # tee on /dev/fd): no pathname open happens at launch time.
+    bash scripts/ci-pkcs11-lane.sh fast "$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>&$_FAST_ERRFD | tee /dev/fd/$_FAST_LOGFD
     _FAST_PIPE=( "${PIPESTATUS[@]}" )
+    _FAST_RAW=""
+    _FAST_RAW_N=$(grep -c '^pkcs11-check exit code: [0-9][0-9]*$' "/dev/fd/$_FAST_LOGFD" 2>/dev/null) || _FAST_RAW_N=0
+    if [ "$_FAST_RAW_N" -eq 1 ]; then
+      _FAST_RAW=$(grep '^pkcs11-check exit code: [0-9][0-9]*$' "/dev/fd/$_FAST_LOGFD" 2>/dev/null | awk '{print $4}')
+    fi
+    exec {_FAST_LOGFD}>&-
+    exec {_FAST_ERRFD}>&-
     set -e
+    _FAST_LOGFD=""
+    _FAST_ERRFD=""
     _FAST_LANE_RC="${_FAST_PIPE[0]:-1}"
     _FAST_TEE_RC="${_FAST_PIPE[1]:-1}"
-    _FAST_RAW=""
-    _FAST_RAW_N=$(grep -c '^pkcs11-check exit code: [0-9][0-9]*$' "$_FAST_LOG" 2>/dev/null) || _FAST_RAW_N=0
-    if [ "$_FAST_RAW_N" -eq 1 ]; then
-      _FAST_RAW=$(grep '^pkcs11-check exit code: [0-9][0-9]*$' "$_FAST_LOG" | awk '{print $4}')
-    fi
     if [ "$_FAST_TEE_RC" -ne 0 ]; then
       printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='log write failed'"
       echo "fast-lane FAIL lane-error"

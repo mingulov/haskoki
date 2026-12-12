@@ -44958,6 +44958,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(self.verdict_rows(proc.stdout), [])
         calls = fix["call_log"].read_text()
         self.assertNotIn("baseline-argv:", calls)
+        # The lane STARTED (argv logged) and opened the tree, so the
+        # row honestly carries the opened-input fields even though
+        # the results output never landed (round-7 results pin).
+        self.assertIn("lane-argv:", calls)
 
     def test_fast_lane_doctor_failure_fails(self):
         # Doctor failure: no test line at all, and the real lane does
@@ -48188,6 +48192,315 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("log=%s" % want, line)
         self.assertIn("blocked: 1", manifest)
         self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_install_log_open_refused_after_cleanup(self):
+        # Tier-2 T1-R6-1(a) still open (round 7): the log-ownership fix
+        # checks/clears paths but the ACTUAL open can still fail
+        # afterwards. A fault BETWEEN the cleanup and the launch open
+        # (here: a sha256sum shim keyed on the install boundary's own
+        # scratch manifest plants a directory at the install log while
+        # the boundary check hashes, then execs the real sha256sum so
+        # the boundary itself passes with both actuals available) must
+        # refuse WITHOUT opened-input fields: the installer never
+        # starts (no witness, no argv) and the row is BLOCKED with NO
+        # digest fields or handoff hex, its log= bound to a WRITTEN
+        # diagnostic (the alternate: the primary stands obstructed).
+        # The old code opened the log on the launch redirection, which
+        # failed into a MISS row claiming BOTH digests.
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-open-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        logpath = evar / "test-release-install.sh.log"
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_sha = shutil.which("sha256sum")
+        self.assertIsNotNone(real_sha)
+        self.write_stub(
+            bindir / "sha256sum",
+            "#!/bin/sh\n# %s: install-boundary log planter "
+            "(fixture only).\n"
+            "case \"$*\" in *.tree-manifest.install-check*)\n"
+            "  rm -rf \"%s\"; mkdir -p \"%s\";;\n"
+            "esac\n"
+            "exec \"%s\" \"$@\"\n"
+            % (STUB_SENTINEL, logpath, logpath, real_sha))
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertFalse(witness.exists(),
+                         "the installer must never start when the "
+                         "launch open fails")
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        self.assertTrue(logpath.is_dir(),
+                        "the between-fault plant stands")
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("install log unwritable", line)
+        self.assertIn("installer not launched", line)
+        alt = evar / "test-release-install.sh.log.diagnostic"
+        self.assertTrue(alt.is_file(),
+                        "the refusal needs a written diagnostic")
+        diag = alt.read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"installer not launched", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_install_diagnostic_fresh_filename_when_both_fixed_blocked(self):
+        # Tier-2 T1-R6-1(c) still open (round 7): blocking BOTH fixed
+        # installer log paths yielded a BLOCKED row with an EMPTY log=
+        # field. The repair allocates a FRESH filename when the fixed
+        # alternate is obstructed, so the row always binds a written
+        # diagnostic with a valid hash. Leg 1: directories at the
+        # primary AND the alternate (rm+mv shimmed down for both) ->
+        # BLOCKED with NO digest fields, the diagnostic at a fresh
+        # sibling (regular, non-empty, carrying the refusal), log=
+        # equal to its sha256, waves still PASS. Leg 2 (catastrophic:
+        # mktemp shimmed down too, so NOTHING is writable): NO
+        # install row at all (the retained BLOCKED shape requires
+        # log=<valid-hash>, which only a written diagnostic can
+        # carry) + a loud console refusal + nonzero exit while the
+        # other evidence still completes.
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-fresh-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        primary = evar / "test-release-install.sh.log"
+        primary.mkdir()
+        (primary / "human.txt").write_text("keep\n")
+        alt = evar / "test-release-install.sh.log.diagnostic"
+        alt.mkdir()
+        (alt / "human.txt").write_text("keep\n")
+        self.shadow_rm_mv_refusing(fix, "test-release-install.sh.log")
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertFalse(witness.exists(),
+                         "the installer must never start without "
+                         "a writable log")
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        self.assertTrue(primary.is_dir(),
+                        "the primary obstruction stands")
+        self.assertTrue(alt.is_dir(),
+                        "the alternate obstruction stands")
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("installer not launched", line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        fresh = sorted(
+            evar.glob("test-release-install.sh.log.diagnostic.*"))
+        self.assertEqual(len(fresh), 1,
+                         "one fresh diagnostic, never an empty log=")
+        self.assertTrue(fresh[0].is_file())
+        diag = fresh[0].read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"installer not launched", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Catastrophic twin: both fixed paths obstructed AND the
+        # fresh allocation refused -> loud console refusal, NO row.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-norow-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        (evar / "test-release-install.sh.log").mkdir()
+        (evar / "test-release-install.sh.log.diagnostic").mkdir()
+        self.shadow_rm_mv_refusing(fix, "test-release-install.sh.log")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_mktemp = shutil.which("mktemp")
+        self.assertIsNotNone(real_mktemp)
+        self.write_stub(
+            bindir / "mktemp",
+            "#!/bin/sh\n# %s: fresh-diagnostic fault (fixture only).\n"
+            "case \"$*\" in *test-release-install*) exit 1;; esac\n"
+            "exec \"%s\" \"$@\"\n" % (STUB_SENTINEL, real_mktemp))
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertFalse(witness.exists(),
+                         "the installer must never start without "
+                         "a writable log")
+        self.assertEqual(
+            [line for line in fix["call_log"].read_text().splitlines()
+             if line.startswith("install-argv: ")], [])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        self.assertEqual(
+            [line for line in manifest.splitlines()
+             if line.startswith("test-release-install.sh ")], [],
+            "no writable diagnostic means no row (an empty log= "
+            "is never emitted)")
+        self.assertIn("no writable diagnostic", proc.stdout)
+        self.assertIn("recorded nothing", proc.stdout)
+        self.assertIn("installer not launched", proc.stdout)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_fast_lane_log_capture_uses_held_descriptors(self):
+        # Tier-2 T1-R6-1(b) still open (round 7): the lane PRE-OPENED
+        # and CLOSED its logs, then REOPENED them at launch, so a
+        # fault between the cleanup and the launch open claimed
+        # opened inputs for a never-started lane. The repair opens
+        # once and hands the LIVE descriptor to the launch (stderr
+        # duplicated, stdout via tee on /dev/fd, the raw line parsed
+        # from the held descriptor): no pathname open happens at
+        # launch time, so a launch-time pathname fault cannot stop
+        # the consumer. Stderr leg: a tee shim plants a directory at
+        # the stderr log at launch -> the lane still RUNS (dup is
+        # pathname-independent) and PASSES with the legitimate
+        # digests; the plant stands. Stdout leg: the same shim
+        # plants at the stdout log -> tee still captures via the
+        # held descriptor and the run PASSES (the raw line is
+        # parsed from the held bytes, not the swapped pathname).
+        # Read-only-dir leg: the destination dir loses write
+        # permission inside the pre-launch window -> the late open
+        # refuses with NO digest fields (this leg also passes
+        # pre-repair: the old open-test caught it; it pins the
+        # directed chmod mechanism, not the repair delta).
+        evar = self.fresh_path("ev-held-stderr")
+        evar.mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        errpath = evar / "fast-lane.stderr.log"
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_tee = shutil.which("tee")
+        self.assertIsNotNone(real_tee)
+        self.write_stub(
+            bindir / "tee",
+            "#!/bin/sh\n# %s: launch-time log planter (fixture only).\n"
+            "rm -rf \"%s\"; mkdir -p \"%s\"\n"
+            "exec \"%s\" \"$@\"\n"
+            % (STUB_SENTINEL, errpath, errpath, real_tee))
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        lanes = [line for line in fix["call_log"].read_text().splitlines()
+                 if line.startswith("lane-argv: ")]
+        self.assertEqual(len(lanes), 1)
+        self.assertTrue(errpath.is_dir(),
+                        "the launch-time plant stands AND the lane ran")
+        self.assertTrue((evar / "fast-lane.log").is_file())
+        self.assertIn("pkcs11-check exit code: 0",
+                      (evar / "fast-lane.log").read_text())
+        self.assertIn("pkcs11-check exit code: 0", proc.stdout)
+        # Stdout-log leg: the plant lands on the tee capture path.
+        evar = self.fresh_path("ev-held-stdout")
+        evar.mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        logpath = evar / "fast-lane.log"
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        self.write_stub(
+            bindir / "tee",
+            "#!/bin/sh\n# %s: launch-time log planter (fixture only).\n"
+            "rm -rf \"%s\"; mkdir -p \"%s\"\n"
+            "exec \"%s\" \"$@\"\n"
+            % (STUB_SENTINEL, logpath, logpath, real_tee))
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        lanes = [line for line in fix["call_log"].read_text().splitlines()
+                 if line.startswith("lane-argv: ")]
+        self.assertEqual(len(lanes), 1)
+        self.assertTrue(logpath.is_dir(),
+                        "the launch-time plant stands AND the lane ran")
+        # The swapped pathname holds the plant (a mid-launch pathname
+        # swap wins the path); the captured bytes reached the held
+        # inode (proven by the PASS, which needs the raw line) and
+        # the console copy is intact.
+        self.assertIn("pkcs11-check exit code: 0", proc.stdout)
+        # Read-only-dir leg: chmod lands inside the pre-launch window.
+        evar = self.fresh_path("ev-held-rodir")
+        evar.mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar)})
+        stale = evar / "pkcs11-fast-results.json"
+        stale.write_bytes(b"prior\n")
+        marker = self.fresh_path("rodir-once")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_rm = shutil.which("rm")
+        self.assertIsNotNone(real_rm)
+        self.write_stub(
+            bindir / "rm",
+            "#!/bin/sh\n# %s: read-only-dir fault (fixture only).\n"
+            "\"%s\" \"$@\"\n_rc=$?\n"
+            "case \"$*\" in *pkcs11-fast-results.json*)\n"
+            "  if [ ! -e \"%s\" ]; then : > \"%s\";"
+            " chmod a-w \"%s\"; fi;;\n"
+            "esac\nexit $_rc\n"
+            % (STUB_SENTINEL, real_rm, marker, marker, evar))
+        self.addCleanup(
+            lambda: subprocess.run(["chmod", "u+w", str(evar)],
+                                   capture_output=True))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("baseline-argv:", calls)
+        self.assertTrue(marker.is_file(),
+                        "the chmod fault landed in the owning window")
+        rows = [line for line in proc.stdout.splitlines()
+                if line.startswith("fast-lane FAIL lane-error ")]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertNotIn("tree=", row)
+        self.assertNotIn("treedigest=", row)
+        self.assertIn("detail=", row)
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        self.assertNotIn(hand["TREE_DIGEST"], row)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
 
 
 if __name__ == "__main__":
