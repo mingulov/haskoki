@@ -46354,6 +46354,286 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
         self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
 
+    def test_install_boundary_refuses_wave_time_symlink_substitution(self):
+        # Wave-time symlink swaps of EACH install input to a byte-identical
+        # FOREIGN copy: the install boundary re-applies the physical-root +
+        # symlink checks immediately before invoking the installer and REFUSES
+        # a passing row (the old boundary only rehashed, so it resolved the
+        # foreign path and reported PASS with exit 0). The witness proves the
+        # swap was live at install time (recorded realpath == the foreign
+        # path) while the row records MISS. Clean twin still passes.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        tree = self.bundle_tree_of(fix)
+        before_lib = hashlib.sha256(
+            (tree / "lib" / "libhaskoki.so").read_bytes()).hexdigest()
+        witness = self.fresh_path("install-realpath.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: realpath-recording install witness "
+            "(fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "python3 -c 'import os,sys; "
+            "print(os.path.realpath(sys.argv[1]))' \"$1\" > \"%s\"\n"
+            "python3 -c 'import os,sys; "
+            "print(os.path.realpath(sys.argv[1]))' \"$3\" >> \"%s\"\n"
+            "exit 0\n" % (STUB_SENTINEL, witness, witness))
+        foreign = self.fresh_path("foreign-wave-tree")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        stock = (bindir / "docker").read_text()
+        anchor = ('*scripts/make-release.sh*)'
+                  ' rebuild_bundle "${FAKE_MAKE_RELEASE_RC:-0}" ;;')
+        self.assertIn(anchor, stock)
+        (bindir / "docker").write_text(stock.replace(
+            anchor,
+            anchor + '\n    *--enable-benchmarks*)'
+            ' if [ ! -L "%s" ]; then rm -rf "%s";'
+            ' cp -a "%s" "%s" && rm -rf "%s"'
+            ' && ln -s "%s" "%s"; fi ;;' % (
+                tree, foreign, tree, foreign, tree, foreign, tree)))
+        evar = self.emit_ok(fix)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        seen = witness.read_text().splitlines()
+        self.assertEqual(seen[0], os.path.realpath(foreign))
+        self.assertEqual(hashlib.sha256(
+            (foreign / "lib" / "libhaskoki.so").read_bytes()).hexdigest(),
+            before_lib)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" MISS ", line)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Foreign staged archive: the same binding on the second input.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        evar = self.fresh_path("ev")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        staged = (evar / "staged"
+                  / "haskoki-0.0.0-linux-x86_64.tar.gz")
+        witness = self.fresh_path("install-realpath-2.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: realpath-recording install witness "
+            "(fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "python3 -c 'import os,sys; "
+            "print(os.path.realpath(sys.argv[1]))' \"$1\" > \"%s\"\n"
+            "python3 -c 'import os,sys; "
+            "print(os.path.realpath(sys.argv[1]))' \"$3\" >> \"%s\"\n"
+            "exit 0\n" % (STUB_SENTINEL, witness, witness))
+        foreign_arch = self.fresh_path("foreign-wave.tar.gz")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        stock = (bindir / "docker").read_text()
+        self.assertIn(anchor, stock)
+        (bindir / "docker").write_text(stock.replace(
+            anchor,
+            anchor + '\n    *--enable-benchmarks*)'
+            ' if [ ! -L "%s" ]; then'
+            ' cp "%s" "%s" && rm -f "%s"'
+            ' && ln -s "%s" "%s"; fi ;;' % (
+                staged, staged, foreign_arch, staged,
+                foreign_arch, staged)))
+        evar = self.emit_ok(fix, evar)
+        before_arch = hashlib.sha256(staged.read_bytes()).hexdigest()
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        seen = witness.read_text().splitlines()
+        self.assertEqual(seen[1], os.path.realpath(foreign_arch))
+        self.assertEqual(
+            hashlib.sha256(foreign_arch.read_bytes()).hexdigest(),
+            before_arch)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" MISS ", line)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Clean twin: unpoisoned inputs validate and install passes.
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_install_boundary_compares_tree_to_validated_digest(self):
+        # The tree AND its on-disk manifest both change during the waves
+        # (the manifest is regenerated from the mutated tree): the install
+        # boundary compares the recomputed tree digest DIRECTLY against the
+        # previously VALIDATED handoff digest (in-memory, never re-read from
+        # disk), so it still REFUSES a passing row (the old boundary compared
+        # against the manifest FILE, which the mutator also regenerated, and
+        # reported PASS with the original digest). The on-disk manifest is
+        # untrusted input at this boundary, not a baseline. The row records
+        # the ACTUAL opened digests as MISS; the witness proves install SAW
+        # the added file. Clean twin still passes with handoff digests.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        tree = self.bundle_tree_of(fix)
+        evar = self.fresh_path("ev")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        witness = self.fresh_path("install-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: tree-listing install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n" % (STUB_SENTINEL, witness))
+        hook = self.fresh_path("regen-manifest.sh")
+        self.write_stub(
+            hook,
+            "#!/bin/sh\n# %s: mutate the live tree, then regenerate its "
+            "on-disk manifest from the mutated bytes (fixture only).\n"
+            "echo wave-mutated-bis > \"%s/lib/wave-added-bis.so\"\n"
+            "if [ -f \"%s/.tree-manifest-consumer.py\" ]; then\n"
+            "  ( cd \"%s\" && find . \\( -type f -o -type l \\) -print0"
+            " > \"%s/.tree-manifest.list\" )"
+            " && LC_ALL=C sort -z \"%s/.tree-manifest.list\""
+            " -o \"%s/.tree-manifest.sorted\""
+            " && ( cd \"%s\" && python3"
+            " \"%s/.tree-manifest-consumer.py\""
+            " \"%s/tree.manifest\" < \"%s/.tree-manifest.sorted\" )\n"
+            "fi\n" % (STUB_SENTINEL, tree, evar, tree, evar, evar,
+                      evar, tree, evar, evar, evar))
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        stock = (bindir / "docker").read_text()
+        anchor = ('*scripts/make-release.sh*)'
+                  ' rebuild_bundle "${FAKE_MAKE_RELEASE_RC:-0}" ;;')
+        self.assertIn(anchor, stock)
+        (bindir / "docker").write_text(stock.replace(
+            anchor,
+            anchor + '\n    *--enable-benchmarks*)'
+            ' sh "%s" ;;' % hook))
+        evar = self.emit_ok(fix, evar)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        self.assertEqual(hand_before["BUILD_STATUS"], "ok")
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertTrue(witness.is_file(),
+                        "install must still run (and witness) on drift")
+        self.assertIn("wave-added-bis.so", witness.read_text())
+        self.assertIn(b"wave-added-bis.so",
+                      (evar / "tree.manifest").read_bytes(),
+                      "the on-disk manifest was regenerated mid-waves")
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" MISS ", line)
+        self.assertNotIn("treedigest=%s" % hand_before["TREE_DIGEST"],
+                         line)
+        self.assertIn("archivedigest=%s" % hand_before["ARCHIVE_DIGEST"],
+                      line)
+        self.assertIn("test-loader.sh PASS", manifest)
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        line = next(line for line in (evar / "MANIFEST.txt").read_text()
+                    .splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" PASS ", line)
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
+
+    def test_fast_lane_refuses_divergent_tree_at_launch(self):
+        # A live-tree mutation landing AFTER the emit snapshot but BEFORE
+        # the lane opens it: the fast step revalidates the LIVE tree's
+        # physical path + digest against the handoff AT LANE LAUNCH, and the
+        # lane NEVER launches on divergent bytes (the old step launched on
+        # the live tree unvalidated, reported baseline-match with the
+        # snapshot digest, and -- with bytes restored after the lane read --
+        # exited 0). Leg 1 mutates mid-emit (tar wrapper, post-snapshot);
+        # leg 2 mutates after handoff resolution (a git shim firing on the
+        # checker gate, which runs between handoff parsing and lane launch).
+        # Both refuse with the lane never launched (no lane-argv/lane-art:
+        # the proof is launch absence, not just row verdicts). Clean twin
+        # still passes with the lane launched once.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        live_lib = (dev / "dist-release" / "haskoki-0.0.0"
+                    / "lib" / "libhaskoki.so")
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        real_tar = shutil.which("tar")
+        self.assertIsNotNone(real_tar)
+        self.write_stub(
+            bindir / "tar",
+            "#!/bin/sh\n# %s: mid-emit live-tree mutator "
+            "(fixture only).\n"
+            "\"%s\" \"$@\"\n_rc=$?\n"
+            "case \" $* \" in *czf*)\n"
+            "  [ $_rc -eq 0 ] && "
+            "echo '# mid-emit mutation' >> \"%s\";;\n"
+            "esac\nexit $_rc\n"
+            % (STUB_SENTINEL, real_tar, live_lib))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        self.assertEqual(self.lane_rows(proc.stdout), [])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("lane-art:", calls)
+        hand = self.handoff_of(fix)
+        out = subprocess.run(
+            ["tar", "xzOf", hand["STAGED_ARCHIVE"],
+             "haskoki-0.0.0/lib/libhaskoki.so"],
+            capture_output=True)
+        self.assertEqual(out.returncode, 0)
+        self.assertNotEqual(out.stdout, live_lib.read_bytes())
+        self.assertIn(b"mid-emit mutation", live_lib.read_bytes())
+        # Leg 2: mutation inside the gate window (after handoff
+        # resolution, before lane launch).
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        live_lib = (dev / "dist-release" / "haskoki-0.0.0"
+                    / "lib" / "libhaskoki.so")
+        ambient = fix["env"]["PKCS11_CHECK_DIR"]
+        sentinel = self.fresh_path("git-mutated")
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        self.write_stub(
+            bindir / "git",
+            "#!/bin/sh\n# %s: gate-window live-tree mutator "
+            "(fixture only).\n"
+            "case \" $* \" in *\"%s\"*)\n"
+            "  if [ ! -f \"%s\" ]; then : > \"%s\";"
+            " echo '# gate-window mutation' >> \"%s\"; fi ;;\n"
+            "esac\nexec \"%s\" \"$@\"\n"
+            % (STUB_SENTINEL, ambient, sentinel, sentinel,
+               live_lib, real_git))
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("lane-art:", calls)
+        self.assertTrue(sentinel.is_file(),
+                        "the git shim must have fired during the gate")
+        self.assertIn(b"gate-window mutation", live_lib.read_bytes())
+        # Clean twin: the lane launches once and the run passes.
+        fix = self.fast_setup()
+        proc = self.run_fast(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane PASS baseline-match"])
+        arts = [line for line in fix["call_log"].read_text().splitlines()
+                if line.startswith("lane-art: ")]
+        self.assertEqual(len(arts), 1)
+
     def test_staging_order_deterministic(self):
         # N emits -> identical archive bytes via EXPLICIT --sort=name in the
         # archive creation path (NOT ambient TAR_OPTIONS, which no-arg/CI may

@@ -372,6 +372,17 @@ PYEOF
     fi
   fi
   if [ -z "$_FAST_GATE_FAIL" ]; then
+    # Lane-launch binding gate: the live tree may have changed since emit
+    # (a mid-emit live mutation leaves the handoff ok but the bytes
+    # divergent). Revalidate the LIVE inputs' physical path + digest
+    # against the handoff NOW, immediately before spawning the lane; any
+    # failure means the lane never launches (no lane row: nothing was
+    # consumed) and the step fails with the bundle-error literal.
+    if ! bash scripts/release-evidence.sh --check-bundle "$_FAST_DIR" --scope full; then
+      printf '%s\n' "bundle binding refused at lane launch (live inputs differ from validated handoff)"
+      echo "fast-lane FAIL bundle-error"
+      return 1
+    fi
     # Prior results are REMOVED before launch; the current invocation
     # must PUBLISH the result (presence after verified removal proves
     # this-run provenance -- no mtime comparison, which future dates

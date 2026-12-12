@@ -130,8 +130,11 @@ if [ $# -gt 0 ]; then
   elif [ $# -eq 4 ] && [ "$1" = "--evidence-only" ] && [ "$3" = "--scope" ] \
       && [ -n "$2" ]; then
     PHASE_DIR="$2"; PHASES="evidence"; SCOPE_REQ="$4"
+  elif [ $# -eq 4 ] && [ "$1" = "--check-bundle" ] && [ "$3" = "--scope" ] \
+      && [ -n "$2" ]; then
+    PHASE_DIR="$2"; PHASES="check"; SCOPE_REQ="$4"
   else
-    echo "usage: $0 [--emit-bundle DIR --scope S | --evidence-only DIR --scope S]" >&2
+    echo "usage: $0 [--emit-bundle DIR --scope S | --evidence-only DIR --scope S | --check-bundle DIR --scope S]" >&2
     exit 2
   fi
 fi
@@ -1866,6 +1869,97 @@ write_handoff_failed() {
     || fail "cannot write bundle handoff"
 }
 
+bundle_physical_roots() {
+  # Resolves the physical checkout/evidence roots + bundle version for
+  # path anchoring. Sets _BPR_PWD _BPR_EV _BPR_VER. Returns 1 with
+  # _BUNDLE_CHECK_WHY on failure. Shared by the pre-wave check and the
+  # install/lane boundaries (single mechanism, no drift).
+  _BUNDLE_CHECK_WHY=""
+  _BPR_VER=$(grep -m1 '^version:' haskoki.cabal 2>/dev/null | awk '{print $2}')
+  [ -n "$_BPR_VER" ] \
+    || { _BUNDLE_CHECK_WHY="cannot parse version from haskoki.cabal"; return 1; }
+  _BPR_PWD=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PWD" 2>/dev/null) || _BPR_PWD=""
+  _BPR_EV=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$EVIDENCE_DIR" 2>/dev/null) || _BPR_EV=""
+  if [ -z "$_BPR_PWD" ] || [ -z "$_BPR_EV" ]; then
+    _BUNDLE_CHECK_WHY="cannot resolve physical roots"
+    return 1
+  fi
+  return 0
+}
+
+bundle_assert_physical() {
+  # $1 = path, $2 = expected realpath. Refuses a symlink at the path
+  # itself (leaf) or in any parent dir below the roots (realpath
+  # inequality) -- byte-identical foreign bytes still refuse: the bundle
+  # is BOUND to this run's output. Returns 1 with _BUNDLE_CHECK_WHY on
+  # refusal. Shared by the pre-wave check and the install/lane
+  # boundaries (single mechanism, no drift).
+  if [ -L "$1" ]; then
+    _BUNDLE_CHECK_WHY="symlink substitution refused: $1"
+    return 1
+  fi
+  _BAP_REAL=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null) || _BAP_REAL=""
+  if [ -z "$_BAP_REAL" ]; then
+    _BUNDLE_CHECK_WHY="cannot resolve $1"
+    return 1
+  fi
+  if [ "$_BAP_REAL" != "$2" ]; then
+    _BUNDLE_CHECK_WHY="symlink substitution refused: $1 (-> $_BAP_REAL)"
+    return 1
+  fi
+  return 0
+}
+
+bundle_check_live_inputs() {
+  # $1 = bundle tree (checkout-relative or absolute, as validated),
+  # $2 = staged archive (absolute), $3 = validated tree digest,
+  # $4 = validated archive digest, $5 = scratch manifest path.
+  # Revalidates the LIVE install/lane inputs against previously VALIDATED
+  # digests (caller-held, never re-read from disk): physical anchoring of
+  # both inputs + tree-manifest recompute compared DIRECTLY against $3
+  # (the on-disk manifest is untrusted input here, not a baseline) +
+  # archive rehash compared against $4. Sets _BUNDLE_TREE_ACTUAL and
+  # _BUNDLE_ARCH_ACTUAL (digests of what the consumer opened; empty when
+  # unreadable) and returns 1 with _BUNDLE_CHECK_WHY on any divergence.
+  _BCLI_TREE="$1"; _BCLI_STAGED="$2"; _BCLI_TDIGEST="$3"
+  _BCLI_ADIGEST="$4"; _BCLI_TMP="$5"
+  _BUNDLE_TREE_ACTUAL=""; _BUNDLE_ARCH_ACTUAL=""; _BUNDLE_CHECK_WHY=""
+  bundle_physical_roots || return 1
+  case "$_BCLI_TREE" in
+    /*) _BCLI_TREE_ABS="$_BCLI_TREE" ;;
+    *) _BCLI_TREE_ABS="$PWD/$_BCLI_TREE" ;;
+  esac
+  bundle_assert_physical "$_BCLI_TREE_ABS" \
+    "$_BPR_PWD/dist-release/haskoki-$_BPR_VER" || return 1
+  bundle_assert_physical "$_BCLI_STAGED" \
+    "$_BPR_EV/staged/haskoki-$_BPR_VER-linux-x86_64.tar.gz" || return 1
+  # Best-effort actuals first (the row records what was opened even on
+  # refusal), then the binding comparisons in order.
+  if write_tree_manifest "$_BCLI_TREE" "$_BCLI_TMP" 2>/dev/null; then
+    _BUNDLE_TREE_ACTUAL=$(sha_of_file "$_BCLI_TMP" 2>/dev/null) \
+      || _BUNDLE_TREE_ACTUAL=""
+  fi
+  _BUNDLE_ARCH_ACTUAL=$(sha_of_file "$_BCLI_STAGED" 2>/dev/null) \
+    || _BUNDLE_ARCH_ACTUAL=""
+  if [ -z "$_BUNDLE_TREE_ACTUAL" ]; then
+    _BUNDLE_CHECK_WHY="bundle tree unreadable: $_BCLI_TREE"
+    return 1
+  fi
+  if [ "$_BUNDLE_TREE_ACTUAL" != "$_BCLI_TDIGEST" ]; then
+    _BUNDLE_CHECK_WHY="bundle tree digest mismatch: live tree differs from validated digest"
+    return 1
+  fi
+  if [ -z "$_BUNDLE_ARCH_ACTUAL" ]; then
+    _BUNDLE_CHECK_WHY="staged archive unreadable: $_BCLI_STAGED"
+    return 1
+  fi
+  if [ "$_BUNDLE_ARCH_ACTUAL" != "$_BCLI_ADIGEST" ]; then
+    _BUNDLE_CHECK_WHY="staged archive digest mismatch: live archive differs from validated digest"
+    return 1
+  fi
+  return 0
+}
+
 validate_handoff() {
   # First step of the evidence phase: structure-check the handoff and,
   # on ok, recompute + byte-compare every digest. Fails closed (no
@@ -1950,24 +2044,21 @@ validate_handoff() {
     # byte-identical foreign bytes still refuses: the bundle is BOUND to THIS
     # run's output). Interior tree symlinks (bundle CONTENT, recorded as L
     # records) are unaffected: only the output paths themselves are checked.
-    _VH_PHYS_PWD=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PWD" 2>/dev/null) || _VH_PHYS_PWD=""
-    _VH_PHYS_EV=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$EVIDENCE_DIR" 2>/dev/null) || _VH_PHYS_EV=""
-    [ -n "$_VH_PHYS_PWD" ] && [ -n "$_VH_PHYS_EV" ] \
-      || fail "bundle handoff validation failed: cannot resolve physical roots"
-    _vh_assert_physical() {
-      if [ -L "$1" ]; then
-        fail "bundle handoff validation failed: symlink substitution refused: $1"
-      fi
-      _VH_AP_REAL=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null) || _VH_AP_REAL=""
-      [ -n "$_VH_AP_REAL" ] \
-        || fail "bundle handoff validation failed: cannot resolve $1"
-      [ "$_VH_AP_REAL" = "$2" ] \
-        || fail "bundle handoff validation failed: symlink substitution refused: $1 (-> $_VH_AP_REAL)"
-    }
-    _vh_assert_physical "$PWD/$VH_TREE" "$_VH_PHYS_PWD/dist-release/haskoki-$_VH_VER"
-    _vh_assert_physical "$VH_STAGED" "$_VH_PHYS_EV/staged/haskoki-$_VH_VER-linux-x86_64.tar.gz"
-    _vh_assert_physical "$VH_MANIFEST" "$_VH_PHYS_EV/tree.manifest"
-    _vh_assert_physical "$VH_BUILDLOG" "$_VH_PHYS_EV/make-release.sh.log"
+    # The install/lane boundaries share this exact mechanism
+    # (bundle_physical_roots + bundle_assert_physical): one anchoring rule,
+    # no drift between call sites.
+    bundle_physical_roots \
+      || fail "bundle handoff validation failed: $_BUNDLE_CHECK_WHY"
+    bundle_assert_physical "$PWD/$VH_TREE" \
+      "$_BPR_PWD/dist-release/haskoki-$_BPR_VER" \
+      || fail "bundle handoff validation failed: $_BUNDLE_CHECK_WHY"
+    bundle_assert_physical "$VH_STAGED" \
+      "$_BPR_EV/staged/haskoki-$_BPR_VER-linux-x86_64.tar.gz" \
+      || fail "bundle handoff validation failed: $_BUNDLE_CHECK_WHY"
+    bundle_assert_physical "$VH_MANIFEST" "$_BPR_EV/tree.manifest" \
+      || fail "bundle handoff validation failed: $_BUNDLE_CHECK_WHY"
+    bundle_assert_physical "$VH_BUILDLOG" "$_BPR_EV/make-release.sh.log" \
+      || fail "bundle handoff validation failed: $_BUNDLE_CHECK_WHY"
     [ "$VH_TREE" != "none" ] && [ -d "$VH_TREE" ] \
       || fail "bundle handoff validation failed: bundle tree missing: $VH_TREE"
     [ -f "$VH_MANIFEST" ] \
@@ -2069,8 +2160,9 @@ phase_emit_bundle() {
   for _EMIT_OWN in bundle-handoff.env make-release.sh.rc \
       make-release.sh.cmd tree.manifest make-release.sh.log \
       stage-archive.log .tree-manifest.list .tree-manifest.sorted \
-      .tree-manifest.check .tree-manifest-consumer.py .bundle-snapshot \
-      staged; do
+      .tree-manifest.check .tree-manifest.install-check \
+      .tree-manifest.lane-check .tree-manifest-consumer.py \
+      .bundle-snapshot staged; do
     own_emit_path "$EVIDENCE_DIR/$_EMIT_OWN" 2>/dev/null || true
   done
   # Fallback two-root layout (active only when HASKOKI_BUNDLE_FALLBACK
@@ -2253,6 +2345,26 @@ phase_emit_bundle() {
   return 0
 }
 
+phase_check_bundle() {
+  # Read-only binding gate for the fast lane (no waves, no manifest, no
+  # state changes): validates the handoff, then revalidates the LIVE tree
+  # + archive against the validated digests through the SAME shared
+  # mechanism as the install boundary. Exits 0 iff the lane may open
+  # these bytes NOW; exits 1 otherwise (the lane never launches).
+  validate_handoff
+  [ "$VH_STATUS" = "ok" ] \
+    || fail "bundle binding check failed: no fresh bundle (BUILD_STATUS=$VH_STATUS)"
+  _CB_TMP="$EVIDENCE_DIR/.tree-manifest.lane-check"
+  if bundle_check_live_inputs "$VH_TREE" "$VH_STAGED" "$VH_TREE_DIGEST" \
+      "$VH_ARCH_DIGEST" "$_CB_TMP"; then
+    rm -f "$_CB_TMP"
+    echo "bundle binding check: ok ($VH_TREE @ $VH_TREE_DIGEST)"
+    return 0
+  fi
+  rm -f "$_CB_TMP"
+  fail "bundle binding check failed: $_BUNDLE_CHECK_WHY"
+}
+
 phase_evidence_only() {
   # Validates the handoff, runs drivers/install/manifest. Fails closed
   # (no manifest) when the handoff is missing or mismatched; a VALID
@@ -2337,31 +2449,24 @@ if [ "$VH_STATUS" = "ok" ]; then
   INSTALL_CMD="HASKOKI_REQUIRE_EXPLICIT_ARGS=1 timeout -s KILL 900 bash scripts/test-release-install.sh $TREE_ABS $INSTALL_IMAGE $VH_STAGED"
   # Install-boundary revalidation: validate_handoff ran BEFORE the waves, so
   # the live tree/archive may have drifted since (a file added during the
-  # waves reaches install). Recompute BOTH digests NOW; any divergence from
-  # the validated handoff REFUSES a passing row (MISS with the ACTUAL opened
-  # digests, never PASS with stale ones).
+  # waves reaches install). Revalidate BOTH live inputs NOW against the
+  # previously VALIDATED digests (in-memory VH_TREE_DIGEST/VH_ARCH_DIGEST,
+  # never re-read from disk: the on-disk manifest is untrusted input here,
+  # not a baseline) with the SAME physical-root + symlink checks as the
+  # pre-wave binding. Any divergence REFUSES a passing row (MISS with the
+  # ACTUAL opened digests, never PASS with stale ones).
   _IB_DRIFT=""
   _IB_TMP="$EVIDENCE_DIR/.tree-manifest.install-check"
-  _IB_TREE_ACTUAL=""
-  if write_tree_manifest "$VH_TREE" "$_IB_TMP" 2>/dev/null; then
-    _IB_TREE_ACTUAL=$(sha_of_file "$_IB_TMP" 2>/dev/null) || _IB_TREE_ACTUAL=""
-    if [ -z "$_IB_TREE_ACTUAL" ]; then
-      _IB_DRIFT="bundle tree digest failed at install boundary"
-    elif ! cmp -s "$_IB_TMP" "$VH_MANIFEST" 2>/dev/null; then
-      _IB_DRIFT="bundle tree drifted during evidence collection"
-    fi
+  if bundle_check_live_inputs "$VH_TREE" "$VH_STAGED" "$VH_TREE_DIGEST" \
+      "$VH_ARCH_DIGEST" "$_IB_TMP"; then
+    _IB_TREE_ACTUAL="$_BUNDLE_TREE_ACTUAL"
+    _IB_ARCH_ACTUAL="$_BUNDLE_ARCH_ACTUAL"
   else
-    _IB_DRIFT="bundle tree unreadable at install boundary"
+    _IB_DRIFT="$_BUNDLE_CHECK_WHY"
+    _IB_TREE_ACTUAL="$_BUNDLE_TREE_ACTUAL"
+    _IB_ARCH_ACTUAL="$_BUNDLE_ARCH_ACTUAL"
   fi
   rm -f "$_IB_TMP"
-  _IB_ARCH_ACTUAL=$(sha_of_file "$VH_STAGED" 2>/dev/null) || _IB_ARCH_ACTUAL=""
-  if [ -z "$_IB_DRIFT" ]; then
-    if [ -z "$_IB_ARCH_ACTUAL" ]; then
-      _IB_DRIFT="staged archive unreadable at install boundary"
-    elif [ "$_IB_ARCH_ACTUAL" != "$VH_ARCH_DIGEST" ]; then
-      _IB_DRIFT="staged archive drifted during evidence collection"
-    fi
-  fi
   [ -n "$_IB_TREE_ACTUAL" ] || _IB_TREE_ACTUAL="$VH_TREE_DIGEST"
   [ -n "$_IB_ARCH_ACTUAL" ] || _IB_ARCH_ACTUAL="$VH_ARCH_DIGEST"
   HASKOKI_REQUIRE_EXPLICIT_ARGS=1 \
@@ -2456,5 +2561,8 @@ case "$PHASES" in
     ;;
   evidence)
     phase_evidence_only
+    ;;
+  check)
+    phase_check_bundle
     ;;
 esac
