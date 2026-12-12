@@ -44258,6 +44258,18 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             cwd=str(fix["dev"]), env=fix["env"],
             capture_output=True, text=True)
 
+    def run_phase_sh(self, fix, *argv):
+        # The REAL `sh` entry (the script's own shebang is `#!/bin/sh`;
+        # the :677 fixture invokes via sh too). Byte-identical to
+        # run_phase except the interpreter.
+        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
+        return subprocess.run(
+            ["sh", "scripts/release-evidence.sh", *argv],
+            cwd=str(fix["dev"]), env=fix["env"],
+            capture_output=True, text=True)
+
     def evidence_dir_of(self, fix):
         hit = fix["env"].get("HASKOKI_EVIDENCE_DIR")
         if hit:
@@ -48383,6 +48395,97 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("no writable diagnostic", proc.stdout)
         self.assertIn("recorded nothing", proc.stdout)
         self.assertIn("installer not launched", proc.stdout)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_install_sh_entry_survives_blocked_log_open(self):
+        # Tier-1 T1-R8-B-1 (round 8): the round-7 guarded opens
+        # (`if exec 9>...`) rely on bash returning false on a
+        # redirection failure, but under POSIX sh a redirection error
+        # on the special builtin `exec` TERMINATES the shell even
+        # inside `if` -- the `sh` entry (the script's own shebang is
+        # `#!/bin/sh`, and the suite itself invokes via sh) died at
+        # the late installer open with NO MANIFEST at all. The repair
+        # probes openability in a SUBSHELL first (a subshell killed by
+        # a redirection error yields a nonzero status the parent
+        # survives) and only then runs the guarded `exec 9>`, so the
+        # sh entry refuses exactly like the bash entry. Shape: the
+        # committed T2-leg-1 shape (directories at the primary AND the
+        # alternate install log paths, rm+mv shimmed down for both)
+        # driven via the REAL `sh` entry -> rc 1 with a COMPLETED
+        # manifest, BLOCKED with NO digest fields, the diagnostic at a
+        # fresh sibling (regular, non-empty, carrying the refusal),
+        # log= equal to its sha256, waves still PASS. The bash-entry
+        # behavior is pinned unchanged by the existing T1
+        # (test_install_log_open_refused_after_cleanup) and T2
+        # (test_install_diagnostic_fresh_filename_when_both_fixed_blocked)
+        # legs, which drive the identical shapes via bash through the
+        # same repaired probe+exec path.
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-sh-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        primary = evar / "test-release-install.sh.log"
+        primary.mkdir()
+        (primary / "human.txt").write_text("keep\n")
+        alt = evar / "test-release-install.sh.log.diagnostic"
+        alt.mkdir()
+        (alt / "human.txt").write_text("keep\n")
+        self.shadow_rm_mv_refusing(fix, "test-release-install.sh.log")
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase_sh(fix, "--evidence-only", str(evar),
+                                 "--scope", "full")
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
+        self.assertFalse(witness.exists(),
+                         "the installer must never start without "
+                         "a writable log")
+        self.assertTrue(primary.is_dir(),
+                        "the primary obstruction stands")
+        self.assertTrue(alt.is_dir(),
+                        "the alternate obstruction stands")
+        # Manifest completion BEFORE the argv read: a shell dead in
+        # the guarded open leaves neither a manifest nor a call log
+        # (the demo stub below the install never runs), and the
+        # missing manifest is the regression signal.
+        self.assertTrue((evar / "MANIFEST.txt").is_file(),
+                        "the sh entry must complete the manifest, not "
+                        "die in the guarded open; out=%s"
+                        % (proc.stdout + proc.stderr))
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("installer not launched", line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        fresh = sorted(
+            evar.glob("test-release-install.sh.log.diagnostic.*"))
+        self.assertEqual(len(fresh), 1,
+                         "one fresh diagnostic, never an empty log=")
+        self.assertTrue(fresh[0].is_file())
+        diag = fresh[0].read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"installer not launched", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertIn("blocked: 1", manifest)
         self.assertIn("test-loader.sh PASS", manifest)
 
     def test_fast_lane_log_capture_uses_held_descriptors(self):

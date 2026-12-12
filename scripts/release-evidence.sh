@@ -2114,6 +2114,17 @@ own_emit_path() {
   return 1
 }
 
+probe_writable() {
+  # $1 = path. Probe whether a truncating write-open of the path
+  # succeeds, in a SUBSHELL: under POSIX sh a failed redirection on
+  # the special builtin `exec` TERMINATES the shell even inside `if`,
+  # so a guarded `exec 9>` must never be the first open attempt; a
+  # subshell killed by the same failure yields a nonzero status the
+  # parent survives. Uniform under both shells (bash keeps its
+  # `if`-guarded exec after a passed probe).
+  ( : >"$1" ) 2>/dev/null
+}
+
 install_open_diagnostic() {
   # $1 = primary install log, $2 = alternate diagnostic. Opens fd 9 on
   # the first writable of: the primary (opened as-is -- a fault between
@@ -2124,20 +2135,23 @@ install_open_diagnostic() {
   # NOTHING open (the caller then fails closed LOUDLY with NO row:
   # record_blocked's retained shape requires log=<valid-hash>, which
   # only a written diagnostic can carry). (Bare `exec` takes no extra
-  # redirect: one would persist on the shell past success.)
+  # redirect: one would persist on the shell past success. Every open
+  # below is probe-then-exec: the subshell probe takes the failure
+  # under POSIX sh, where a direct guarded `exec` would kill the
+  # shell instead of refusing.)
   _IOD_PATH=""
-  if exec 9>"$1"; then
+  if probe_writable "$1" && exec 9>"$1"; then
     _IOD_PATH="$1"
     return 0
   fi
   own_emit_path "$2" 2>/dev/null || true
-  if exec 9>"$2"; then
+  if probe_writable "$2" && exec 9>"$2"; then
     _IOD_PATH="$2"
     return 0
   fi
   _IOD_FRESH=""
   _IOD_FRESH=$(mktemp "$EVIDENCE_DIR/test-release-install.sh.log.diagnostic.XXXXXX" 2>/dev/null) || _IOD_FRESH=""
-  if [ -n "$_IOD_FRESH" ] && exec 9>"$_IOD_FRESH"; then
+  if [ -n "$_IOD_FRESH" ] && probe_writable "$_IOD_FRESH" && exec 9>"$_IOD_FRESH"; then
     _IOD_PATH="$_IOD_FRESH"
     return 0
   fi
@@ -2528,10 +2542,12 @@ if [ "$VH_STATUS" = "ok" ]; then
   # the descriptor proven writable HERE is the descriptor the
   # installer writes to (duplicated -- no pathname open happens at
   # launch time). No re-own: a plant between the cleanup and this
-  # open refuses (fail closed), it is never swept.
+  # open refuses (fail closed), it is never swept. Probe-then-exec:
+  # the subshell probe takes the failure under POSIX sh, where a
+  # direct guarded `exec` would kill the shell instead of refusing.
   _IB_OPEN_OK=""
   if [ -n "$_IB_TREE_ACTUAL" ] && [ -n "$_IB_ARCH_ACTUAL" ]; then
-    if exec 9>"$INSTALL_LOG"; then
+    if probe_writable "$INSTALL_LOG" && exec 9>"$INSTALL_LOG"; then
       _IB_OPEN_OK=1
     fi
   fi
