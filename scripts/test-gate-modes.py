@@ -46357,11 +46357,13 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
     def test_install_boundary_refuses_wave_time_symlink_substitution(self):
         # Wave-time symlink swaps of EACH install input to a byte-identical
         # FOREIGN copy: the install boundary re-applies the physical-root +
-        # symlink checks immediately before invoking the installer and REFUSES
-        # a passing row (the old boundary only rehashed, so it resolved the
-        # foreign path and reported PASS with exit 0). The witness proves the
-        # swap was live at install time (recorded realpath == the foreign
-        # path) while the row records MISS. Clean twin still passes.
+        # symlink checks immediately before invoking the installer and SKIPS
+        # it on binding failure (the old boundary backfilled the EMPTY
+        # digest fields with the ORIGINAL handoff values and RAN the
+        # installer anyway). The installer NEVER STARTS (no witness
+        # artifacts, no argv/log evidence of a launch) and the row is
+        # BLOCKED claiming NO opened digests (a refused consumer opened
+        # NOTHING). Clean twin still passes.
         fix = self.fast_setup()
         dev = fix["dev"]
         tree = self.bundle_tree_of(fix)
@@ -46391,20 +46393,36 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             ' && ln -s "%s" "%s"; fi ;;' % (
                 tree, foreign, tree, foreign, tree, foreign, tree)))
         evar = self.emit_ok(fix)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
         (evar / "MANIFEST.txt").unlink(missing_ok=True)
         proc = self.run_phase(fix, "--evidence-only", str(evar),
                               "--scope", "full")
         self.assertNotEqual(proc.returncode, 0,
                             proc.stdout + proc.stderr)
-        seen = witness.read_text().splitlines()
-        self.assertEqual(seen[0], os.path.realpath(foreign))
+        self.assertFalse(witness.exists(),
+                         "the installer must never start on unbound inputs")
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        self.assertTrue(tree.is_symlink(),
+                        "the swap was live at install time")
+        self.assertEqual(os.path.realpath(tree), os.path.realpath(foreign))
         self.assertEqual(hashlib.sha256(
             (foreign / "lib" / "libhaskoki.so").read_bytes()).hexdigest(),
             before_lib)
         manifest = (evar / "MANIFEST.txt").read_text()
         line = next(line for line in manifest.splitlines()
                     if line.startswith("test-release-install.sh "))
-        self.assertIn(" MISS ", line)
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("installer not launched", line)
+        installog = (evar / "test-release-install.sh.log").read_text()
+        self.assertIn("installer not launched", installog)
+        self.assertNotIn("install-argv", installog)
+        self.assertIn("blocked: 1", manifest)
         self.assertIn("test-loader.sh PASS", manifest)
         # Foreign staged archive: the same binding on the second input.
         fix = self.fast_setup()
@@ -46437,21 +46455,191 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                 staged, staged, foreign_arch, staged,
                 foreign_arch, staged)))
         evar = self.emit_ok(fix, evar)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
         before_arch = hashlib.sha256(staged.read_bytes()).hexdigest()
         (evar / "MANIFEST.txt").unlink(missing_ok=True)
         proc = self.run_phase(fix, "--evidence-only", str(evar),
                               "--scope", "full")
         self.assertNotEqual(proc.returncode, 0,
                             proc.stdout + proc.stderr)
-        seen = witness.read_text().splitlines()
-        self.assertEqual(seen[1], os.path.realpath(foreign_arch))
+        self.assertFalse(witness.exists(),
+                         "the installer must never start on unbound inputs")
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        self.assertTrue(staged.is_symlink(),
+                        "the swap was live at install time")
+        self.assertEqual(os.path.realpath(staged),
+                         os.path.realpath(foreign_arch))
         self.assertEqual(
             hashlib.sha256(foreign_arch.read_bytes()).hexdigest(),
             before_arch)
         manifest = (evar / "MANIFEST.txt").read_text()
         line = next(line for line in manifest.splitlines()
                     if line.startswith("test-release-install.sh "))
-        self.assertIn(" MISS ", line)
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("installer not launched", line)
+        installog = (evar / "test-release-install.sh.log").read_text()
+        self.assertIn("installer not launched", installog)
+        self.assertNotIn("install-argv", installog)
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Clean twin: unpoisoned inputs validate and install passes.
+        fix = self.fast_setup()
+        evar = self.emit_ok(fix)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_install_boundary_changed_bytes_substitution_never_starts(self):
+        # Wave-time substitution with CHANGED bytes (the T1-R5-1 repro
+        # shape): EACH install input is symlink-swapped to a foreign VALID
+        # input carrying UNIQUE content. The old boundary returned from its
+        # physical check BEFORE hashing either live input, backfilled the
+        # EMPTY digest fields with the ORIGINAL handoff values, and RAN the
+        # installer anyway (the witness EXTRACTED the unique file while the
+        # row claimed the ORIGINAL digests). The repaired boundary SKIPS the
+        # installer on unbound/undigested inputs: it NEVER STARTS (no
+        # witness artifacts, no argv/log evidence of a launch) and the row
+        # is BLOCKED claiming NO opened digests. Archive variant (a valid
+        # replacement tarball with a unique member) + tree variant (a
+        # foreign tree with a unique file) + clean twin.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        evar = self.fresh_path("ev")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        staged = (evar / "staged"
+                  / "haskoki-0.0.0-linux-x86_64.tar.gz")
+        repl_src = self.fresh_path("replacement-src")
+        (repl_src / "lib").mkdir(parents=True)
+        (repl_src / "UNIQUE-TO-REPLACEMENT.txt").write_text(
+            "unique-bytes-only-in-replacement\n")
+        (repl_src / "lib" / "libhaskoki.so").write_bytes(
+            b"replacement-module-bytes")
+        replacement = self.fresh_path("replacement.tar.gz")
+        proc = subprocess.run(
+            ["tar", "-czf", str(replacement), "-C", str(repl_src), "."],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        members = subprocess.run(
+            ["tar", "-tzf", str(replacement)],
+            capture_output=True, text=True, check=True).stdout
+        self.assertIn("UNIQUE-TO-REPLACEMENT.txt", members)
+        witness_arch = self.fresh_path("install-arch-list.txt")
+        witness_tree = self.fresh_path("install-tree-list.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: input-listing install witness "
+            "(fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "tar tzf \"$3\" > \"%s\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n" % (STUB_SENTINEL, witness_arch, witness_tree))
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        stock = (bindir / "docker").read_text()
+        anchor = ('*scripts/make-release.sh*)'
+                  ' rebuild_bundle "${FAKE_MAKE_RELEASE_RC:-0}" ;;')
+        self.assertIn(anchor, stock)
+        (bindir / "docker").write_text(stock.replace(
+            anchor,
+            anchor + '\n    *--enable-benchmarks*)'
+            ' if [ ! -L "%s" ]; then rm -f "%s"'
+            ' && ln -s "%s" "%s"; fi ;;' % (
+                staged, staged, replacement, staged)))
+        evar = self.emit_ok(fix, evar)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        before_arch = hashlib.sha256(staged.read_bytes()).hexdigest()
+        self.assertNotEqual(
+            hashlib.sha256(replacement.read_bytes()).hexdigest(),
+            before_arch,
+            "the replacement carries changed bytes")
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertFalse(witness_arch.exists(),
+                         "the installer must never start on unbound inputs")
+        self.assertFalse(witness_tree.exists(),
+                         "the installer must never start on unbound inputs")
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        self.assertTrue(staged.is_symlink(),
+                        "the swap was live at install time")
+        self.assertEqual(os.path.realpath(staged),
+                         os.path.realpath(replacement))
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("installer not launched", line)
+        installog = (evar / "test-release-install.sh.log").read_text()
+        self.assertIn("installer not launched", installog)
+        self.assertNotIn("UNIQUE-TO-REPLACEMENT", installog)
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Tree variant: a foreign tree with a unique file.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        tree = self.bundle_tree_of(fix)
+        foreign_tree = self.fresh_path("foreign-changed-tree")
+        shutil.copytree(tree, foreign_tree, symlinks=True)
+        (foreign_tree / "UNIQUE-TO-REPLACEMENT-TREE.txt").write_text(
+            "unique-tree-bytes-only-in-replacement\n")
+        witness_tree = self.fresh_path("install-tree-list-2.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: tree-listing install witness "
+            "(fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n" % (STUB_SENTINEL, witness_tree))
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        stock = (bindir / "docker").read_text()
+        self.assertIn(anchor, stock)
+        (bindir / "docker").write_text(stock.replace(
+            anchor,
+            anchor + '\n    *--enable-benchmarks*)'
+            ' if [ ! -L "%s" ]; then rm -rf "%s"'
+            ' && ln -s "%s" "%s"; fi ;;' % (
+                tree, tree, foreign_tree, tree)))
+        evar = self.emit_ok(fix)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertFalse(witness_tree.exists(),
+                         "the installer must never start on unbound inputs")
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        self.assertTrue(tree.is_symlink(),
+                        "the swap was live at install time")
+        self.assertEqual(os.path.realpath(tree),
+                         os.path.realpath(foreign_tree))
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("installer not launched", line)
+        installog = (evar / "test-release-install.sh.log").read_text()
+        self.assertIn("installer not launched", installog)
+        self.assertNotIn("UNIQUE-TO-REPLACEMENT-TREE", installog)
+        self.assertIn("blocked: 1", manifest)
         self.assertIn("test-loader.sh PASS", manifest)
         # Clean twin: unpoisoned inputs validate and install passes.
         fix = self.fast_setup()

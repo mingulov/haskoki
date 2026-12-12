@@ -2438,7 +2438,10 @@ fi
 # never defaults. A bundle failure marks it BLOCKED (a miss overall)
 # while independent host drivers below still produce evidence. The row
 # records BOTH digests of the input it ACTUALLY opened (handoff digests on
-# the clean path, where they equal the recomputed actuals).
+# the clean path, where they equal the recomputed actuals; recomputed
+# actuals on the MISS path) -- or, when the boundary refuses unbound or
+# undigested inputs, BLOCKED with NO opened digests (the installer never
+# launched, so it opened nothing).
 echo "--- host install test: test-release-install.sh"
 INSTALL_LOG="$EVIDENCE_DIR/test-release-install.sh.log"
 if [ "$VH_STATUS" = "ok" ]; then
@@ -2453,8 +2456,14 @@ if [ "$VH_STATUS" = "ok" ]; then
   # previously VALIDATED digests (in-memory VH_TREE_DIGEST/VH_ARCH_DIGEST,
   # never re-read from disk: the on-disk manifest is untrusted input here,
   # not a baseline) with the SAME physical-root + symlink checks as the
-  # pre-wave binding. Any divergence REFUSES a passing row (MISS with the
-  # ACTUAL opened digests, never PASS with stale ones).
+  # pre-wave binding. Physical binding failure (the check returns BEFORE
+  # hashing either live input) or an unavailable actual digest means the
+  # installer must NEVER run: it is SKIPPED and the refusal is recorded
+  # with record_blocked (the row claims NO opened digests -- a refused
+  # consumer opened NOTHING, so no handoff value is ever backfilled onto
+  # this row). A digest MISMATCH with both actuals available still runs
+  # the installer and records MISS with the ACTUAL opened digests (never
+  # PASS with stale ones).
   _IB_DRIFT=""
   _IB_TMP="$EVIDENCE_DIR/.tree-manifest.install-check"
   if bundle_check_live_inputs "$VH_TREE" "$VH_STAGED" "$VH_TREE_DIGEST" \
@@ -2467,20 +2476,27 @@ if [ "$VH_STATUS" = "ok" ]; then
     _IB_ARCH_ACTUAL="$_BUNDLE_ARCH_ACTUAL"
   fi
   rm -f "$_IB_TMP"
-  [ -n "$_IB_TREE_ACTUAL" ] || _IB_TREE_ACTUAL="$VH_TREE_DIGEST"
-  [ -n "$_IB_ARCH_ACTUAL" ] || _IB_ARCH_ACTUAL="$VH_ARCH_DIGEST"
-  HASKOKI_REQUIRE_EXPLICIT_ARGS=1 \
-    timeout -s KILL 900 bash scripts/test-release-install.sh \
-    "$TREE_ABS" "$INSTALL_IMAGE" "$VH_STAGED" >"$INSTALL_LOG" 2>&1
-  _IB_RC=$?
-  if [ -n "$_IB_DRIFT" ]; then
-    printf '%s\n' "install refused PASS: $_IB_DRIFT (expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST; opened tree $_IB_TREE_ACTUAL archive $_IB_ARCH_ACTUAL)" \
-      >>"$INSTALL_LOG" 2>/dev/null || true
-    record "test-release-install.sh" 1 "$INSTALL_LOG" "$INSTALL_CMD" \
-      "treedigest=$_IB_TREE_ACTUAL archivedigest=$_IB_ARCH_ACTUAL"
+  if [ -z "$_IB_TREE_ACTUAL" ] || [ -z "$_IB_ARCH_ACTUAL" ]; then
+    _IB_WHY="$_IB_DRIFT"
+    [ -n "$_IB_WHY" ] || _IB_WHY="install inputs undigested"
+    printf '%s\n' "install refused: $_IB_WHY (installer not launched; opened nothing; expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST)" \
+      >"$INSTALL_LOG" 2>/dev/null || true
+    record_blocked "test-release-install.sh" "$INSTALL_LOG" "$INSTALL_CMD" \
+      "install refused: $_IB_WHY (installer not launched)"
   else
-    record "test-release-install.sh" "$_IB_RC" "$INSTALL_LOG" "$INSTALL_CMD" \
-      "treedigest=$VH_TREE_DIGEST archivedigest=$VH_ARCH_DIGEST"
+    HASKOKI_REQUIRE_EXPLICIT_ARGS=1 \
+      timeout -s KILL 900 bash scripts/test-release-install.sh \
+      "$TREE_ABS" "$INSTALL_IMAGE" "$VH_STAGED" >"$INSTALL_LOG" 2>&1
+    _IB_RC=$?
+    if [ -n "$_IB_DRIFT" ]; then
+      printf '%s\n' "install refused PASS: $_IB_DRIFT (expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST; opened tree $_IB_TREE_ACTUAL archive $_IB_ARCH_ACTUAL)" \
+        >>"$INSTALL_LOG" 2>/dev/null || true
+      record "test-release-install.sh" 1 "$INSTALL_LOG" "$INSTALL_CMD" \
+        "treedigest=$_IB_TREE_ACTUAL archivedigest=$_IB_ARCH_ACTUAL"
+    else
+      record "test-release-install.sh" "$_IB_RC" "$INSTALL_LOG" "$INSTALL_CMD" \
+        "treedigest=$VH_TREE_DIGEST archivedigest=$VH_ARCH_DIGEST"
+    fi
   fi
 else
   INSTALL_CMD="bash scripts/test-release-install.sh <blocked: no fresh bundle>"
