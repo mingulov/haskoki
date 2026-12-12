@@ -44276,8 +44276,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         # execs the phase (the limit is inherited; the test runner and
         # every sibling process keep their own limits). Byte-identical
         # to run_phase/run_phase_sh past the exec. `interp` is "sh" or
-        # "bash" (the wrapper matches the phase interpreter, so each
-        # leg runs under exactly one interpreter). PATH hermeticity:
+        # "bash", or an argv list such as ["busybox", "sh"] (the
+        # wrapper matches the phase interpreter either way, so each
+        # leg still runs under exactly one interpreter). PATH
+        # hermeticity:
         # segments whose python3 entry resolves to a version-manager
         # shim are dropped -- the shim itself needs more than 9 fds to
         # start (`mise ERROR Too many open files`), so without this the
@@ -44302,10 +44304,16 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                 continue
             segs.append(seg)
         env["PATH"] = os.pathsep.join(segs)
+        if isinstance(interp, str):
+            wrap = [interp]
+            inner = interp
+        else:
+            wrap = list(interp)
+            inner = " ".join(shlex.quote(word) for word in interp)
         return subprocess.run(
-            [interp, "-c",
+            [*wrap, "-c",
              "ulimit -n 9; exec %s scripts/release-evidence.sh \"$@\""
-             % interp,
+             % inner,
              "fd-limit-wrap", *argv],
             cwd=str(fix["dev"]), env=env,
             capture_output=True, text=True)
@@ -48547,12 +48555,42 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         # wrapper shape really constrains its child to RLIMIT_NOFILE=9
         # under this interpreter on this host (a silent no-op ulimit
         # would make the legs pass without proving anything).
+        # `interp` takes the same shapes as run_phase_fd_limited.
+        wrap = [interp] if isinstance(interp, str) else list(interp)
         probe = subprocess.run(
-            [interp, "-c", "ulimit -n 9; ulimit -n"],
+            [*wrap, "-c", "ulimit -n 9; ulimit -n"],
             cwd=str(fix["dev"]), env=fix["env"],
             capture_output=True, text=True)
         self.assertEqual(probe.returncode, 0)
         self.assertEqual(probe.stdout.strip(), "9")
+
+    def shell_redirects_under_fd_limit(self, fix, interp):
+        # Behavioral probe (Tier-2 round-9 fixture-portability
+        # condition): can THIS interpreter perform a plain `>file`
+        # redirection with RLIMIT_NOFILE=9 inherited? Bash-lineage
+        # shells can (a low fd suffices); ash-lineage shells cannot
+        # (their savefd dance needs fds above the limit, so the
+        # redirect fails before any byte binds -- busybox refuses
+        # softly, dash additionally wrecks its own stdout). The
+        # probe mirrors the phase wrapper exactly (the same
+        # `ulimit -n 9` prefix), so probe and phase always agree
+        # on the effective limit; it classifies BEHAVIOR (exit
+        # status plus exact bytes on disk), never interpreter
+        # names or paths. `interp` takes the same shapes as
+        # run_phase_fd_limited.
+        target = self.fresh_path("fd-redirect-probe.txt")
+        wrap = [interp] if isinstance(interp, str) else list(interp)
+        probe = subprocess.run(
+            [*wrap, "-c",
+             "ulimit -n 9; printf 'probe-bytes' > \"$1\"",
+             "fd-redirect-probe", str(target)],
+            cwd=str(fix["dev"]), env=fix["env"],
+            capture_output=True, text=True)
+        try:
+            body = target.read_bytes()
+        except FileNotFoundError:
+            return False
+        return probe.returncode == 0 and body == b"probe-bytes"
 
     def test_install_fd_exhaustion_sh_records_blocked(self):
         # Tier-2 round-8 item 1 (sh half): with a failed-build handoff
@@ -48577,6 +48615,15 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         # its sha256, waves still PASS. The rc==1 assert passes
         # pre-fix too (bash-POSIX death rc is 1), so manifest
         # completion is the discriminating signal (decision 46 kept).
+        # Tier-2 round-9 fixture-portability condition: where the
+        # host `sh` is ash-lineage (ash/dash), the phase CORRECTLY
+        # fail-closes (nonzero exit, no manifest -- Tier-2 accepts
+        # the production behavior; only this fixture's expectation
+        # was unconditional). The leg therefore probes the ACTUAL
+        # `sh` redirection capability at limit 9 (behavioral, never
+        # name-based) and branches: working redirection keeps the
+        # FULL assertion set below; failing redirection asserts
+        # nonzero exit + installer never launched + NO manifest.
         witness_script = (
             "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
             "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
@@ -48593,11 +48640,26 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assert_fd_limit_probe(fix, "sh")
         proc = self.run_phase_fd_limited(
             fix, "sh", "--evidence-only", str(evar), "--scope", "full")
-        self.assertEqual(proc.returncode, 1,
-                         proc.stdout + proc.stderr)
         self.assertFalse(witness.exists(),
                          "the installer must never start on a failed "
                          "handoff")
+        if not self.shell_redirects_under_fd_limit(fix, "sh"):
+            # Redirection fails under this `sh` (ash lineage): the
+            # phase fail-closes -- nonzero exit, installer never
+            # launched (asserted above), NO manifest (nothing bound).
+            self.assertNotEqual(
+                proc.returncode, 0,
+                "an ash-lineage sh fail-closes under fd exhaustion "
+                "(nonzero exit, nothing banked); out=%s"
+                % (proc.stdout + proc.stderr))
+            self.assertFalse(
+                (evar / "MANIFEST.txt").exists(),
+                "an ash-lineage sh fail-closes under fd exhaustion "
+                "(no manifest may exist); out=%s"
+                % (proc.stdout + proc.stderr))
+            return
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
         # Manifest completion BEFORE the argv read (decision 46): a
         # shell dead in the fixed-fd open leaves neither a manifest
         # nor a call log, and the missing manifest is the signal.
@@ -48673,6 +48735,109 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertTrue((evar / "MANIFEST.txt").is_file(),
                         "the bash entry must complete the manifest "
                         "under fd exhaustion; out=%s"
+                        % (proc.stdout + proc.stderr))
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        rows = [line for line in manifest.splitlines()
+                if line.startswith("test-release-install.sh ")]
+        self.assertEqual(len(rows), 1,
+                         "the manifest must carry the install row even "
+                         "under fd exhaustion")
+        line = rows[0]
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertIn("bundle build failed", line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        primary = evar / "test-release-install.sh.log"
+        self.assertTrue(primary.is_file(),
+                        "the diagnostic binds the writable primary")
+        diag = primary.read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"bundle build/staging failed", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertEqual(
+            sorted(evar.glob("test-release-install.sh.log.diagnostic*")),
+            [], "no fallback diagnostic when the primary is writable")
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_install_fd_exhaustion_ash_leaves_no_manifest(self):
+        # Tier-2 round-9 fixture-portability condition, ash-lineage
+        # half: the same failed-build handoff under inherited
+        # RLIMIT_NOFILE=9 via an ash-lineage interpreter (busybox sh
+        # where present, else dash where present; a loud note and
+        # return where neither exists -- the ambient-`sh` leg still
+        # covers the branch its own host takes). The leg branches
+        # on the SAME behavioral probe as the `sh` leg, so it stays
+        # correct whatever the interpreter does: working
+        # redirection runs the FULL BLOCKED-row assertion set;
+        # failing redirection asserts the fail-closed shape
+        # (nonzero exit, installer never launched, NO manifest).
+        # Interpreter choice is availability-only (ambient PATH,
+        # resolved before the fixture runs); the probe outcome
+        # alone selects the branch -- never the binary name.
+        interp = None
+        busybox = shutil.which("busybox")
+        if busybox is not None:
+            interp = [busybox, "sh"]
+        else:
+            dash = shutil.which("dash")
+            if dash is not None:
+                interp = [dash]
+        if interp is None:
+            print("ash leg skipped: neither busybox nor dash on "
+                  "PATH (the ambient-sh leg covers its own host "
+                  "branch)")
+            return
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        dev = fix["dev"]
+        witness = self.fresh_path("install-fd-ash-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_failed_build(fix)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        self.assert_fd_limit_probe(fix, interp)
+        proc = self.run_phase_fd_limited(
+            fix, interp, "--evidence-only", str(evar), "--scope", "full")
+        self.assertFalse(witness.exists(),
+                         "the installer must never start on a failed "
+                         "handoff")
+        if not self.shell_redirects_under_fd_limit(fix, interp):
+            # Redirection fails under this interpreter (the ash
+            # behavior): the phase fail-closes -- nonzero exit,
+            # installer never launched (asserted above), NO
+            # manifest (nothing bound).
+            self.assertNotEqual(
+                proc.returncode, 0,
+                "an ash-lineage interpreter fail-closes under fd "
+                "exhaustion (nonzero exit, nothing banked); out=%s"
+                % (proc.stdout + proc.stderr))
+            self.assertFalse(
+                (evar / "MANIFEST.txt").exists(),
+                "an ash-lineage interpreter fail-closes under fd "
+                "exhaustion (no manifest may exist); out=%s"
+                % (proc.stdout + proc.stderr))
+            return
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
+        # Manifest completion BEFORE the argv read (decision 46): a
+        # shell dead in the fixed-fd open leaves neither a manifest
+        # nor a call log, and the missing manifest is the signal.
+        self.assertTrue((evar / "MANIFEST.txt").is_file(),
+                        "the ash-lineage entry must complete the "
+                        "manifest under fd exhaustion; out=%s"
                         % (proc.stdout + proc.stderr))
         argv = [line for line in fix["call_log"].read_text().splitlines()
                if line.startswith("install-argv: ")]
