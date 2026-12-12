@@ -44270,19 +44270,12 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             cwd=str(fix["dev"]), env=fix["env"],
             capture_output=True, text=True)
 
-    def run_phase_fd_limited(self, fix, interp, *argv):
-        # The REAL entry with ONLY the child phase process constrained
-        # to RLIMIT_NOFILE=9: a subshell lowers its own soft limit, then
-        # execs the phase (the limit is inherited; the test runner and
-        # every sibling process keep their own limits). Byte-identical
-        # to run_phase/run_phase_sh past the exec. `interp` is "sh" or
-        # "bash", or an argv list such as ["busybox", "sh"] (the
-        # wrapper matches the phase interpreter either way, so each
-        # leg still runs under exactly one interpreter). PATH
-        # hermeticity:
-        # segments whose python3 entry resolves to a version-manager
-        # shim are dropped -- the shim itself needs more than 9 fds to
-        # start (`mise ERROR Too many open files`), so without this the
+    def fd_filtered_path(self, fix):
+        # The mise-shim PATH filter shared by the fd-exhaustion phase
+        # wrapper and the ambient-sh single resolution: segments whose
+        # python3 entry resolves to a version-manager shim are dropped
+        # -- the shim itself needs more than 9 fds to start
+        # (`mise ERROR Too many open files`), so without this the
         # phase's inventory parse would die before reaching the code
         # under test. Production/CI resolve python3 to a real
         # interpreter (verified: /usr/bin/python3 starts fine under
@@ -44291,19 +44284,53 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         # rm/mv plants, fault shims in PATH[0]) are never filtered:
         # only a segment whose python3 resolves to a `mise` binary
         # goes (python3 is the only phase tool so shadowed here).
-        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
-            self.snapshot_bundle_template(
-                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
-        env = dict(fix["env"])
         segs = []
-        for seg in env["PATH"].split(os.pathsep):
+        for seg in fix["env"]["PATH"].split(os.pathsep):
             shim = os.path.join(seg, "python3")
             if (os.path.exists(shim)
                     and os.path.basename(os.path.realpath(shim))
                     == "mise"):
                 continue
             segs.append(seg)
-        env["PATH"] = os.pathsep.join(segs)
+        return os.pathsep.join(segs)
+
+    def resolve_fd_sh(self, fix):
+        # Single-resolution for the ambient-sh fd-exhaustion flow
+        # (Tier-2 round-10 condition T1-T2R9-1): the phase wrapper
+        # filters mise-shim PATH segments before resolving `sh`
+        # while the limit/redirection probes resolved on the
+        # ORIGINAL PATH, so with a PATH where a dropped segment
+        # holds an `sh` differing from the kept one, probe and
+        # phase used DIFFERENT interpreters and the leg took the
+        # wrong branch either way. Resolve the ambient `sh` ONCE
+        # on the SAME filtered PATH the phase uses; the caller
+        # passes that single executable path to the limit probe,
+        # the redirection probe, and the phase wrapper, so all
+        # three agree by construction.
+        hit = shutil.which("sh", path=self.fd_filtered_path(fix))
+        self.assertIsNotNone(
+            hit, "no sh on the filtered PATH for the fd-exhaustion flow")
+        return hit
+
+    def run_phase_fd_limited(self, fix, interp, *argv):
+        # The REAL entry with ONLY the child phase process constrained
+        # to RLIMIT_NOFILE=9: a subshell lowers its own soft limit, then
+        # execs the phase (the limit is inherited; the test runner and
+        # every sibling process keep their own limits). Byte-identical
+        # to run_phase/run_phase_sh past the exec. `interp` is "sh" or
+        # "bash", or an argv list such as ["busybox", "sh"] (the
+        # wrapper matches the phase interpreter either way, so each
+        # leg still runs under exactly one interpreter). `interp` may
+        # also be an already-resolved executable path (the
+        # single-resolution shape -- see resolve_fd_sh). PATH
+        # hermeticity comes from fd_filtered_path (shared with the
+        # ambient-sh resolution, so probe and phase filter
+        # identically).
+        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
+        env = dict(fix["env"])
+        env["PATH"] = self.fd_filtered_path(fix)
         if isinstance(interp, str):
             wrap = [interp]
             inner = interp
@@ -48624,6 +48651,11 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         # name-based) and branches: working redirection keeps the
         # FULL assertion set below; failing redirection asserts
         # nonzero exit + installer never launched + NO manifest.
+        # Tier-2 round-10 single-resolution repair: the ambient `sh`
+        # is resolved ONCE on the filtered PATH (resolve_fd_sh) and
+        # that single path feeds the limit probe, the redirection
+        # probe, and the phase wrapper, so a dropped segment holding
+        # a differing `sh` can no longer split probe from phase.
         witness_script = (
             "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
             "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
@@ -48637,13 +48669,293 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             witness_script % (STUB_SENTINEL, witness))
         evar = self.emit_failed_build(fix)
         (evar / "MANIFEST.txt").unlink(missing_ok=True)
-        self.assert_fd_limit_probe(fix, "sh")
+        sh_path = self.resolve_fd_sh(fix)
+        self.assert_fd_limit_probe(fix, sh_path)
         proc = self.run_phase_fd_limited(
-            fix, "sh", "--evidence-only", str(evar), "--scope", "full")
+            fix, sh_path, "--evidence-only", str(evar), "--scope", "full")
         self.assertFalse(witness.exists(),
                          "the installer must never start on a failed "
                          "handoff")
-        if not self.shell_redirects_under_fd_limit(fix, "sh"):
+        if not self.shell_redirects_under_fd_limit(fix, sh_path):
+            # Redirection fails under this `sh` (ash lineage): the
+            # phase fail-closes -- nonzero exit, installer never
+            # launched (asserted above), NO manifest (nothing bound).
+            self.assertNotEqual(
+                proc.returncode, 0,
+                "an ash-lineage sh fail-closes under fd exhaustion "
+                "(nonzero exit, nothing banked); out=%s"
+                % (proc.stdout + proc.stderr))
+            self.assertFalse(
+                (evar / "MANIFEST.txt").exists(),
+                "an ash-lineage sh fail-closes under fd exhaustion "
+                "(no manifest may exist); out=%s"
+                % (proc.stdout + proc.stderr))
+            return
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
+        # Manifest completion BEFORE the argv read (decision 46): a
+        # shell dead in the fixed-fd open leaves neither a manifest
+        # nor a call log, and the missing manifest is the signal.
+        self.assertTrue((evar / "MANIFEST.txt").is_file(),
+                        "the sh entry must complete the manifest under "
+                        "fd exhaustion, not die in the fixed-fd open; "
+                        "out=%s" % (proc.stdout + proc.stderr))
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        rows = [line for line in manifest.splitlines()
+                if line.startswith("test-release-install.sh ")]
+        self.assertEqual(len(rows), 1,
+                         "the manifest must carry the install row even "
+                         "under fd exhaustion")
+        line = rows[0]
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertIn("bundle build failed", line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        primary = evar / "test-release-install.sh.log"
+        self.assertTrue(primary.is_file(),
+                        "the diagnostic binds the writable primary")
+        diag = primary.read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"bundle build/staging failed", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertEqual(
+            sorted(evar.glob("test-release-install.sh.log.diagnostic*")),
+            [], "no fallback diagnostic when the primary is writable")
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_install_fd_exhaustion_sh_dropped_ash_kept_bash(self):
+        # Tier-2 round-10 condition T1-T2R9-1, PATH order 1: a
+        # user-bindir-shaped PATH segment holds a mise-shim-like
+        # python3 (dropped by the phase wrapper's filter) plus an
+        # ash-lineage `sh`, while the kept `sh` is bash-lineage.
+        # Pre-fix the redirection probe resolved `sh` on the
+        # ORIGINAL PATH (the dropped ash) while the phase resolved
+        # on the FILTERED PATH (the kept bash): probe False vs a
+        # BLOCKED-producing phase -- the leg took the fail-closed
+        # branch and failed on the existing manifest. The repair
+        # resolves the ambient `sh` ONCE on the filtered PATH and
+        # passes that single path to the limit probe, the
+        # redirection probe, and the phase wrapper, so this leg
+        # deterministically takes the FULL branch. The kept bash
+        # `sh` is an explicit rig dir (not ambient), so the
+        # disagreement shape is host-independent; the pins below
+        # prove the rig is active (dropped vs kept) and
+        # non-vacuous (the two sh's probe differently).
+        ash_sh = None
+        busybox = shutil.which("busybox")
+        if busybox is not None:
+            ash_sh = busybox
+        else:
+            dash = shutil.which("dash")
+            if dash is not None:
+                ash_sh = dash
+        if ash_sh is None:
+            print("filtered-path leg skipped: neither busybox nor dash "
+                  "on PATH (nothing ash-lineage to rig with)")
+            return
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "the rig needs an explicit bash sh")
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        dev = fix["dev"]
+        witness = self.fresh_path("install-fd-shfilt1-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_failed_build(fix)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        # The rig: a dropped segment (mise-shim-like python3 +
+        # ash-lineage sh) ahead of a kept segment (bash sh).
+        rig = self.fresh_path("fd-sh-rig1")
+        rig.mkdir()
+        self.write_stub(
+            rig / "mise",
+            "#!/bin/sh\n# %s: fixture-only mise stand-in (its segment "
+            "is dropped, so this never runs).\n"
+            "exec /usr/bin/python3 \"$@\"\n" % STUB_SENTINEL)
+        (rig / "python3").symlink_to(rig / "mise")
+        (rig / "sh").symlink_to(ash_sh)
+        kept = self.fresh_path("fd-sh-keptbash")
+        kept.mkdir()
+        (kept / "sh").symlink_to(bash)
+        fix["env"]["PATH"] = os.pathsep.join(
+            [str(rig), str(kept), fix["env"]["PATH"]])
+        # Rig pins: the unfiltered PATH resolves the dropped ash
+        # sh (what the pre-fix probe saw); the filtered PATH
+        # drops the rig segment and keeps the bash dir; the two
+        # sh's probe differently (the disagreement is real).
+        self.assertEqual(
+            shutil.which("sh", path=fix["env"]["PATH"]), str(rig / "sh"))
+        filtered = self.fd_filtered_path(fix).split(os.pathsep)
+        self.assertNotIn(str(rig), filtered)
+        self.assertIn(str(kept), filtered)
+        self.assertFalse(
+            self.shell_redirects_under_fd_limit(fix, str(rig / "sh")),
+            "the rig sh must be ash-lineage (probe False)")
+        self.assertTrue(
+            self.shell_redirects_under_fd_limit(fix, str(kept / "sh")),
+            "the kept sh must be bash-lineage (probe True)")
+        sh_path = self.resolve_fd_sh(fix)
+        self.assertEqual(sh_path, str(kept / "sh"))
+        self.assert_fd_limit_probe(fix, sh_path)
+        proc = self.run_phase_fd_limited(
+            fix, sh_path, "--evidence-only", str(evar), "--scope", "full")
+        self.assertFalse(witness.exists(),
+                         "the installer must never start on a failed "
+                         "handoff")
+        if not self.shell_redirects_under_fd_limit(fix, sh_path):
+            # Redirection fails under this `sh` (ash lineage): the
+            # phase fail-closes -- nonzero exit, installer never
+            # launched (asserted above), NO manifest (nothing bound).
+            self.assertNotEqual(
+                proc.returncode, 0,
+                "an ash-lineage sh fail-closes under fd exhaustion "
+                "(nonzero exit, nothing banked); out=%s"
+                % (proc.stdout + proc.stderr))
+            self.assertFalse(
+                (evar / "MANIFEST.txt").exists(),
+                "an ash-lineage sh fail-closes under fd exhaustion "
+                "(no manifest may exist); out=%s"
+                % (proc.stdout + proc.stderr))
+            return
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
+        # Manifest completion BEFORE the argv read (decision 46): a
+        # shell dead in the fixed-fd open leaves neither a manifest
+        # nor a call log, and the missing manifest is the signal.
+        self.assertTrue((evar / "MANIFEST.txt").is_file(),
+                        "the sh entry must complete the manifest under "
+                        "fd exhaustion, not die in the fixed-fd open; "
+                        "out=%s" % (proc.stdout + proc.stderr))
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        rows = [line for line in manifest.splitlines()
+                if line.startswith("test-release-install.sh ")]
+        self.assertEqual(len(rows), 1,
+                         "the manifest must carry the install row even "
+                         "under fd exhaustion")
+        line = rows[0]
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertIn("bundle build failed", line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        primary = evar / "test-release-install.sh.log"
+        self.assertTrue(primary.is_file(),
+                        "the diagnostic binds the writable primary")
+        diag = primary.read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"bundle build/staging failed", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertEqual(
+            sorted(evar.glob("test-release-install.sh.log.diagnostic*")),
+            [], "no fallback diagnostic when the primary is writable")
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_install_fd_exhaustion_sh_dropped_bash_kept_ash(self):
+        # Tier-2 round-10 condition T1-T2R9-1, PATH order 2 (the
+        # reverse): a user-bindir-shaped PATH segment holds a
+        # mise-shim-like python3 (dropped by the phase wrapper's
+        # filter) plus a bash-lineage `sh`, while the kept `sh` is
+        # ash-lineage. Pre-fix the redirection probe resolved `sh`
+        # on the ORIGINAL PATH (the dropped bash) while the phase
+        # resolved on the FILTERED PATH (the kept ash): probe True
+        # vs a fail-closing phase (rc 2, no manifest) -- the leg
+        # took the FULL branch and failed expecting rc 1 plus the
+        # manifest. The repair resolves the ambient `sh` ONCE on
+        # the filtered PATH and passes that single path to the
+        # limit probe, the redirection probe, and the phase
+        # wrapper, so this leg deterministically takes the
+        # fail-closed branch. Both sh's are explicit rig dirs (not
+        # ambient), so the disagreement shape is
+        # host-independent; the pins below prove the rig is active
+        # (dropped vs kept) and non-vacuous (the two sh's probe
+        # differently).
+        ash_sh = None
+        busybox = shutil.which("busybox")
+        if busybox is not None:
+            ash_sh = busybox
+        else:
+            dash = shutil.which("dash")
+            if dash is not None:
+                ash_sh = dash
+        if ash_sh is None:
+            print("filtered-path leg skipped: neither busybox nor dash "
+                  "on PATH (nothing ash-lineage to rig with)")
+            return
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "the rig needs an explicit bash sh")
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        dev = fix["dev"]
+        witness = self.fresh_path("install-fd-shfilt2-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_failed_build(fix)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        # The rig: a dropped segment (mise-shim-like python3 +
+        # bash-lineage sh) ahead of a kept segment (ash sh).
+        rig = self.fresh_path("fd-sh-rig2")
+        rig.mkdir()
+        self.write_stub(
+            rig / "mise",
+            "#!/bin/sh\n# %s: fixture-only mise stand-in (its segment "
+            "is dropped, so this never runs).\n"
+            "exec /usr/bin/python3 \"$@\"\n" % STUB_SENTINEL)
+        (rig / "python3").symlink_to(rig / "mise")
+        (rig / "sh").symlink_to(bash)
+        kept = self.fresh_path("fd-sh-keptash")
+        kept.mkdir()
+        (kept / "sh").symlink_to(ash_sh)
+        fix["env"]["PATH"] = os.pathsep.join(
+            [str(rig), str(kept), fix["env"]["PATH"]])
+        # Rig pins: the unfiltered PATH resolves the dropped bash
+        # sh (what the pre-fix probe saw); the filtered PATH
+        # drops the rig segment and keeps the ash dir; the two
+        # sh's probe differently (the disagreement is real).
+        self.assertEqual(
+            shutil.which("sh", path=fix["env"]["PATH"]), str(rig / "sh"))
+        filtered = self.fd_filtered_path(fix).split(os.pathsep)
+        self.assertNotIn(str(rig), filtered)
+        self.assertIn(str(kept), filtered)
+        self.assertTrue(
+            self.shell_redirects_under_fd_limit(fix, str(rig / "sh")),
+            "the rig sh must be bash-lineage (probe True)")
+        self.assertFalse(
+            self.shell_redirects_under_fd_limit(fix, str(kept / "sh")),
+            "the kept sh must be ash-lineage (probe False)")
+        sh_path = self.resolve_fd_sh(fix)
+        self.assertEqual(sh_path, str(kept / "sh"))
+        self.assert_fd_limit_probe(fix, sh_path)
+        proc = self.run_phase_fd_limited(
+            fix, sh_path, "--evidence-only", str(evar), "--scope", "full")
+        self.assertFalse(witness.exists(),
+                         "the installer must never start on a failed "
+                         "handoff")
+        if not self.shell_redirects_under_fd_limit(fix, sh_path):
             # Redirection fails under this `sh` (ash lineage): the
             # phase fail-closes -- nonzero exit, installer never
             # launched (asserted above), NO manifest (nothing bound).
