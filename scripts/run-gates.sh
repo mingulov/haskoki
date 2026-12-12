@@ -263,6 +263,26 @@ bash scripts/check-funnel-cwd.sh
 fast_sq() {
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
 }
+own_fast_path() {
+  # $1 = fast-lane output path (results/log). The emit-path owning
+  # discipline, shared: rm -rf first (normal prior-run outputs); when
+  # that fails (e.g. a directory with a read-only subtree), rename the
+  # entry aside within the writable evidence dir (rename needs only
+  # parent write permission -- no chmod is ever done: one would enable
+  # a later rm to delete the preserved evidence). Returns nonzero with
+  # the path still present when even the move fails.
+  _OFP_P="$1"
+  [ -e "$_OFP_P" ] || [ -L "$_OFP_P" ] || return 0
+  rm -rf "$_OFP_P" 2>/dev/null
+  [ -e "$_OFP_P" ] || [ -L "$_OFP_P" ] || return 0
+  _OFP_SIDE="$_OFP_P.obstructed.$$"
+  if [ -e "$_OFP_SIDE" ] || [ -L "$_OFP_SIDE" ]; then
+    _OFP_SIDE="$_OFP_P.obstructed.$$.$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || echo retry)"
+  fi
+  mv "$_OFP_P" "$_OFP_SIDE" 2>/dev/null
+  [ -e "$_OFP_P" ] || [ -L "$_OFP_P" ] || return 0
+  return 1
+}
 run_fast_lane() {
   # The single-bundle-owner fast step: emit -> lane -> baseline verdict.
   # Prints the frozen banners + lane/verdict rows + one bare step line;
@@ -383,14 +403,30 @@ PYEOF
       echo "fast-lane FAIL bundle-error"
       return 1
     fi
-    # Prior results are REMOVED before launch; the current invocation
-    # must PUBLISH the result (presence after verified removal proves
-    # this-run provenance -- no mtime comparison, which future dates
-    # defeat). Unremovable priors fail without launching (never
-    # proceed over them).
-    rm -f "$_FAST_RESULTS"
-    if [ -e "$_FAST_RESULTS" ]; then
-      printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='stale results unremovable'"
+    # Lane destinations are OWNED before the launch is attempted: the
+    # results path + both logs must be establishable as writable files
+    # first (a destination that cannot be made writable IS the refusal
+    # point). The results path is owned to ABSENT (presence after
+    # verified removal proves this-run provenance -- no mtime
+    # comparison, which future dates defeat); the logs are additionally
+    # open-tested (an unopenable log would otherwise fail the launch
+    # redirection itself). A pre-launch refusal carries NO opened-input
+    # fields (the consumer never started, so it opened NOTHING):
+    # tree=/treedigest= appear ONLY on rows for launches that happened.
+    if ! own_fast_path "$_FAST_RESULTS" 2>/dev/null; then
+      printf '%s\n' "fast-lane FAIL lane-error detail='stale results unremovable'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
+    if ! own_fast_path "$_FAST_LOG" 2>/dev/null \
+        || ! : >"$_FAST_LOG" 2>/dev/null; then
+      printf '%s\n' "fast-lane FAIL lane-error detail='lane log unwritable'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
+    if ! own_fast_path "$_FAST_ERRLOG" 2>/dev/null \
+        || ! : >"$_FAST_ERRLOG" 2>/dev/null; then
+      printf '%s\n' "fast-lane FAIL lane-error detail='lane stderr log unwritable'"
       echo "fast-lane FAIL lane-error"
       return 1
     fi

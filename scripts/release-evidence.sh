@@ -2444,6 +2444,21 @@ fi
 # launched, so it opened nothing).
 echo "--- host install test: test-release-install.sh"
 INSTALL_LOG="$EVIDENCE_DIR/test-release-install.sh.log"
+# Pre-launch owning: the installer never starts without a writable log
+# destination. Own the path with the emit-path move-aside discipline
+# (own_emit_path is the generic shared helper) BEFORE the boundary
+# check + launch; a destination that cannot be made writable IS the
+# refusal point, recorded with record_blocked (NO opened-input fields
+# -- the installer never started, so it opened NOTHING) against a
+# WRITABLE alternate diagnostic (the frozen obstructed path cannot
+# carry it). Both branches below use the effective INSTALL_LOG.
+_INSTALL_LOG_WRITABLE=""
+if own_emit_path "$INSTALL_LOG" 2>/dev/null; then
+  _INSTALL_LOG_WRITABLE=1
+else
+  INSTALL_LOG="$EVIDENCE_DIR/test-release-install.sh.log.diagnostic"
+  own_emit_path "$INSTALL_LOG" 2>/dev/null || true
+fi
 if [ "$VH_STATUS" = "ok" ]; then
   case "$VH_TREE" in
     /*) TREE_ABS="$VH_TREE" ;;
@@ -2466,7 +2481,15 @@ if [ "$VH_STATUS" = "ok" ]; then
   # PASS with stale ones).
   _IB_DRIFT=""
   _IB_TMP="$EVIDENCE_DIR/.tree-manifest.install-check"
-  if bundle_check_live_inputs "$VH_TREE" "$VH_STAGED" "$VH_TREE_DIGEST" \
+  _IB_LOG_REFUSED=""
+  _IB_TREE_ACTUAL=""
+  _IB_ARCH_ACTUAL=""
+  if [ -z "$_INSTALL_LOG_WRITABLE" ]; then
+    # The log destination could not be made writable: that IS the
+    # refusal point (the boundary check + launch are skipped -- the
+    # installer never starts, so it opened NOTHING).
+    _IB_LOG_REFUSED=1
+  elif bundle_check_live_inputs "$VH_TREE" "$VH_STAGED" "$VH_TREE_DIGEST" \
       "$VH_ARCH_DIGEST" "$_IB_TMP"; then
     _IB_TREE_ACTUAL="$_BUNDLE_TREE_ACTUAL"
     _IB_ARCH_ACTUAL="$_BUNDLE_ARCH_ACTUAL"
@@ -2476,7 +2499,12 @@ if [ "$VH_STATUS" = "ok" ]; then
     _IB_ARCH_ACTUAL="$_BUNDLE_ARCH_ACTUAL"
   fi
   rm -f "$_IB_TMP"
-  if [ -z "$_IB_TREE_ACTUAL" ] || [ -z "$_IB_ARCH_ACTUAL" ]; then
+  if [ -n "$_IB_LOG_REFUSED" ]; then
+    printf '%s\n' "install refused: install log unwritable (installer not launched; opened nothing; expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST)" \
+      >"$INSTALL_LOG" 2>/dev/null || true
+    record_blocked "test-release-install.sh" "$INSTALL_LOG" "$INSTALL_CMD" \
+      "install refused: install log unwritable (installer not launched)"
+  elif [ -z "$_IB_TREE_ACTUAL" ] || [ -z "$_IB_ARCH_ACTUAL" ]; then
     _IB_WHY="$_IB_DRIFT"
     [ -n "$_IB_WHY" ] || _IB_WHY="install inputs undigested"
     printf '%s\n' "install refused: $_IB_WHY (installer not launched; opened nothing; expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST)" \

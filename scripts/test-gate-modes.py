@@ -47618,6 +47618,577 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("new failed ids", proc.stdout)
 
+    def shadow_rm_mv_refusing(self, fix, fragment):
+        """Shadow rm+mv to refuse paths containing FRAGMENT (fixture only).
+
+        Every other invocation execs the real tool, so only the targeted
+        destination defeats clearing and the refusal under test is scoped
+        to that one path.
+        """
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        for tool in ("rm", "mv"):
+            real = shutil.which(tool)
+            self.assertIsNotNone(real)
+            self.write_stub(
+                bindir / tool,
+                "#!/bin/sh\n# %s: %s fault (fixture only).\n"
+                "case \"$*\" in *%s*) exit 1;; esac\n"
+                "exec \"%s\" \"$@\"\n"
+                % (STUB_SENTINEL, tool, fragment, real))
+
+    def test_fast_lane_results_destination_prelaunch_refusal(self):
+        # Tier-2 T1-R6-1(a): obstructions at pkcs11-fast-results.json.
+        # The lane owns its destinations (results + both logs) BEFORE
+        # attempting the launch, with the emit-path move-aside/clearing
+        # discipline; a destination that cannot be made writable IS the
+        # refusal point, and the refusal row carries NO opened-input
+        # fields (the consumer never started, so it opened NOTHING --
+        # the T1-R5-1 rule for the lane). Legs: (1) an UNMOVABLE
+        # directory (rm+mv shimmed down for this path only) -> the lane
+        # never starts (no lane-argv/lane-art/lane-out, the directory
+        # still stands, nothing published) and the row is FAIL lane-error
+        # WITHOUT tree=/treedigest= (the old row claimed both for a
+        # consumer that never started) + step FAIL + no verdict rows +
+        # no baseline run + the evidence phase still completes; (2)
+        # plain-directory movable twin -> cleared + the lane starts +
+        # PASS with the legitimate digests; (3) read-only-subtree
+        # directory -> moved aside with its bytes intact + the lane
+        # starts + PASS; (4) symlink sibling -> the link is cleared,
+        # its target untouched + the lane starts (passing before and
+        # after -- guard leg); (5) unreadable-file sibling (mode 000)
+        # -> cleared + the lane starts (passing before and after --
+        # guard leg).
+        evar = self.fresh_path("ev-results-unmovable")
+        evar.mkdir()
+        obst = evar / "pkcs11-fast-results.json"
+        obst.mkdir()
+        (obst / "human.txt").write_text("keep\n")
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar)})
+        self.shadow_rm_mv_refusing(fix, "pkcs11-fast-results.json")
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("lane-art:", calls)
+        self.assertNotIn("lane-out:", calls)
+        self.assertNotIn("baseline-argv:", calls)
+        self.assertTrue(obst.is_dir(),
+                        "the unmovable obstruction stands")
+        self.assertFalse((evar / "fast-lane.log").exists(),
+                         "no launch attempt leaves no lane log")
+        rows = [line for line in proc.stdout.splitlines()
+                if line.startswith("fast-lane FAIL lane-error ")]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertNotIn("tree=", row)
+        self.assertNotIn("treedigest=", row)
+        self.assertIn("detail=", row)
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        self.assertNotIn(hand["TREE_DIGEST"], row)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        self.assertEqual(self.lane_rows(proc.stdout), [])
+        self.assertIn("test-loader.sh PASS", self.manifest_of(fix))
+        # Movable twin: a plain directory is cleared and the lane runs.
+        evar = self.fresh_path("ev-results-plain")
+        evar.mkdir()
+        (evar / "pkcs11-fast-results.json").mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        lanes = [line for line in fix["call_log"].read_text().splitlines()
+                 if line.startswith("lane-argv: ")]
+        self.assertEqual(len(lanes), 1)
+        self.assertTrue((evar / "pkcs11-fast-results.json").is_file())
+        self.assertEqual(
+            sorted(evar.glob("pkcs11-fast-results.json.obstructed.*")),
+            [])
+        # Read-only-subtree directory: moved aside intact, lane runs.
+        evar = self.fresh_path("ev-results-rosub")
+        evar.mkdir()
+        obst = evar / "pkcs11-fast-results.json"
+        obst.mkdir()
+        sub = obst / "readonly-sub"
+        sub.mkdir()
+        (sub / "human-evidence.txt").write_text("do not delete\n")
+        os.chmod(sub / "human-evidence.txt", 0o444)
+        os.chmod(sub, 0o555)
+        self.addCleanup(
+            lambda: subprocess.run(["chmod", "-R", "u+w", str(evar)],
+                                   capture_output=True))
+        scratch = self.fresh_path("rm-probe-results")
+        shutil.copytree(obst, scratch, symlinks=True)
+        os.chmod(scratch / "readonly-sub", 0o555)
+        probe = subprocess.run(["rm", "-rf", str(scratch)],
+                               capture_output=True)
+        self.assertTrue(scratch.exists(),
+                        "fixture must defeat rm -rf (rc=%d)"
+                        % probe.returncode)
+        subprocess.run(["chmod", "-R", "u+w", str(scratch)],
+                       capture_output=True)
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        asides = sorted(evar.glob("pkcs11-fast-results.json.obstructed.*"))
+        self.assertTrue(asides,
+                        "obstruction must be moved aside, not deleted")
+        self.assertEqual(
+            (asides[0] / "readonly-sub" / "human-evidence.txt").read_text(),
+            "do not delete\n")
+        # Symlink sibling: the link is cleared, its target untouched.
+        evar = self.fresh_path("ev-results-symlink")
+        evar.mkdir()
+        target = self.fresh_path("results-target.json")
+        target.write_bytes(b'{"outside": true}\n')
+        (evar / "pkcs11-fast-results.json").symlink_to(target)
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        self.assertEqual(target.read_bytes(), b'{"outside": true}\n')
+        self.assertFalse(
+            (evar / "pkcs11-fast-results.json").is_symlink())
+        # Unreadable-file sibling: a mode-000 file is cleared, lane runs.
+        evar = self.fresh_path("ev-results-unreadable")
+        evar.mkdir()
+        obst = evar / "pkcs11-fast-results.json"
+        obst.write_bytes(b"stale\n")
+        os.chmod(obst, 0)
+        with self.assertRaises(PermissionError):
+            open(obst, "wb").close()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        self.assertTrue((evar / "pkcs11-fast-results.json").is_file())
+
+    def test_fast_lane_log_destination_prelaunch_refusal(self):
+        # Tier-2 T1-R6-1(b): obstructions at fast-lane.stderr.log (plus
+        # the stdout-log sibling fast-lane.log). Same owning-before-launch
+        # rule as the results destination: an un-ownable log IS the
+        # refusal point and the row carries NO opened-input fields.
+        # Stderr legs: (1) UNMOVABLE directory (rm+mv shimmed for this
+        # path) -> the lane never starts and the row omits
+        # tree=/treedigest= (the old row claimed both via the laneexit
+        # detail although the shell never started the lane); (2)
+        # plain-directory movable twin -> cleared + starts + PASS; (3)
+        # read-only-subtree directory -> moved aside intact + starts +
+        # PASS; (4) unreadable file (mode 000) -> cleared + starts +
+        # PASS (the old redirection failed with EACCES and claimed
+        # digests for a never-started lane); (5) symlink to an outside
+        # file -> the link is cleared with no write-through and the lane
+        # starts (the old redirection wrote the lane stderr THROUGH the
+        # link). Stdout-log sibling legs: (6) UNMOVABLE directory ->
+        # never starts + no-digest row (the old code STARTED the lane
+        # and failed at tee with honest digests -- the repair refuses
+        # earlier, before any launch); (7) plain-directory movable twin
+        # -> cleared + starts + PASS.
+        evar = self.fresh_path("ev-stderr-unmovable")
+        evar.mkdir()
+        obst = evar / "fast-lane.stderr.log"
+        obst.mkdir()
+        (obst / "human.txt").write_text("keep\n")
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar)})
+        self.shadow_rm_mv_refusing(fix, "fast-lane.stderr.log")
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("lane-art:", calls)
+        self.assertNotIn("lane-out:", calls)
+        self.assertNotIn("baseline-argv:", calls)
+        self.assertNotIn("pkcs11-check exit code:", proc.stdout)
+        self.assertTrue(obst.is_dir(),
+                        "the unmovable obstruction stands")
+        self.assertFalse((evar / "pkcs11-fast-results.json").exists(),
+                         "no launch publishes no results")
+        rows = [line for line in proc.stdout.splitlines()
+                if line.startswith("fast-lane FAIL lane-error ")]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertNotIn("tree=", row)
+        self.assertNotIn("treedigest=", row)
+        self.assertIn("detail=", row)
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        self.assertNotIn(hand["TREE_DIGEST"], row)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        self.assertEqual(self.lane_rows(proc.stdout), [])
+        self.assertIn("test-loader.sh PASS", self.manifest_of(fix))
+        # Movable twin: a plain directory is cleared and the lane runs.
+        evar = self.fresh_path("ev-stderr-plain")
+        evar.mkdir()
+        (evar / "fast-lane.stderr.log").mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        self.assertTrue((evar / "fast-lane.stderr.log").is_file())
+        self.assertEqual(
+            sorted(evar.glob("fast-lane.stderr.log.obstructed.*")), [])
+        # Read-only-subtree directory: moved aside intact, lane runs.
+        evar = self.fresh_path("ev-stderr-rosub")
+        evar.mkdir()
+        obst = evar / "fast-lane.stderr.log"
+        obst.mkdir()
+        sub = obst / "readonly-sub"
+        sub.mkdir()
+        (sub / "human-evidence.txt").write_text("do not delete\n")
+        os.chmod(sub / "human-evidence.txt", 0o444)
+        os.chmod(sub, 0o555)
+        self.addCleanup(
+            lambda: subprocess.run(["chmod", "-R", "u+w", str(evar)],
+                                   capture_output=True))
+        scratch = self.fresh_path("rm-probe-stderr")
+        shutil.copytree(obst, scratch, symlinks=True)
+        os.chmod(scratch / "readonly-sub", 0o555)
+        probe = subprocess.run(["rm", "-rf", str(scratch)],
+                               capture_output=True)
+        self.assertTrue(scratch.exists(),
+                        "fixture must defeat rm -rf (rc=%d)"
+                        % probe.returncode)
+        subprocess.run(["chmod", "-R", "u+w", str(scratch)],
+                       capture_output=True)
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        asides = sorted(evar.glob("fast-lane.stderr.log.obstructed.*"))
+        self.assertTrue(asides,
+                        "obstruction must be moved aside, not deleted")
+        self.assertEqual(
+            (asides[0] / "readonly-sub" / "human-evidence.txt").read_text(),
+            "do not delete\n")
+        # Unreadable file: a mode-000 file is cleared, the lane runs.
+        evar = self.fresh_path("ev-stderr-unreadable")
+        evar.mkdir()
+        obst = evar / "fast-lane.stderr.log"
+        obst.write_bytes(b"stale\n")
+        os.chmod(obst, 0)
+        with self.assertRaises(PermissionError):
+            open(obst, "wb").close()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        self.assertTrue((evar / "fast-lane.stderr.log").is_file())
+        # Symlink: cleared with no write-through to the outside target.
+        evar = self.fresh_path("ev-stderr-symlink")
+        evar.mkdir()
+        target = self.fresh_path("stderr-target.log")
+        target.write_bytes(b"outside-bytes\n")
+        (evar / "fast-lane.stderr.log").symlink_to(target)
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0",
+            "FAKE_LANE_RAW_STREAM": "both"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        self.assertEqual(target.read_bytes(), b"outside-bytes\n")
+        self.assertTrue((evar / "fast-lane.stderr.log").is_file())
+        self.assertIn("pkcs11-check exit code: 0",
+                      (evar / "fast-lane.stderr.log").read_text())
+        # Stdout-log sibling, unmovable: never starts + no-digest row.
+        evar = self.fresh_path("ev-stdout-unmovable")
+        evar.mkdir()
+        obst = evar / "fast-lane.log"
+        obst.mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar)})
+        self.shadow_rm_mv_refusing(fix, "fast-lane.log")
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        calls = fix["call_log"].read_text()
+        self.assertNotIn("lane-argv:", calls)
+        self.assertNotIn("baseline-argv:", calls)
+        self.assertNotIn("pkcs11-check exit code:", proc.stdout)
+        self.assertTrue(obst.is_dir(),
+                        "the unmovable obstruction stands")
+        rows = [line for line in proc.stdout.splitlines()
+                if line.startswith("fast-lane FAIL lane-error ")]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertNotIn("tree=", row)
+        self.assertNotIn("treedigest=", row)
+        hand = self.handoff_of(fix)
+        self.assertNotIn(hand["TREE_DIGEST"], row)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        self.assertEqual(self.verdict_rows(proc.stdout), [])
+        self.assertIn("test-loader.sh PASS", self.manifest_of(fix))
+        # Stdout-log sibling, movable twin: cleared, the lane runs.
+        evar = self.fresh_path("ev-stdout-plain")
+        evar.mkdir()
+        (evar / "fast-lane.log").mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_LANE_RAW": "0"})
+        proc = self.run_fast(fix)
+        self.assert_fast_success(fix, proc, "0")
+        self.assertTrue((evar / "fast-lane.log").is_file())
+
+    def test_install_log_destination_prelaunch_refusal(self):
+        # Tier-2 T1-R6-1(c): obstructions at test-release-install.sh.log.
+        # The installer never starts without a writable log destination:
+        # the path is owned (the emit-path move-aside discipline) BEFORE
+        # the boundary check + launch; an un-ownable destination IS the
+        # refusal point, recorded with record_blocked (NO digest fields
+        # by shape) against a WRITABLE alternate diagnostic while waves
+        # + other consumers continue. Legs, each through --evidence-only
+        # on an emit-ok world with a speaking install witness: (1)
+        # UNMOVABLE directory (rm+mv shimmed for this path) -> the
+        # installer never starts (no witness files, no install-argv, no
+        # witness trace in any log) and the row is BLOCKED without
+        # digest fields or handoff hex (the old row was MISS claiming
+        # BOTH handoff digests although the redirection never started
+        # the installer), its log= bound to the alternate diagnostic
+        # (regular, non-empty, carrying the refusal) + waves PASS +
+        # blocked: 1; (2) plain-directory movable twin -> cleared + the
+        # installer starts + PASS with the handoff digests; (3)
+        # read-only-subtree directory -> moved aside intact + starts +
+        # PASS; (4) symlink to an outside file -> the link is cleared
+        # with no write-through + starts + PASS; (5) unreadable file
+        # (mode 000) -> cleared + starts + PASS (the old redirection
+        # failed with EACCES and claimed digests for a never-started
+        # installer); (6) unreadable directory (mode 000) -> moved aside
+        # + starts + PASS; (7) failed:build handoff + UNMOVABLE directory
+        # -> the manifest still completes with the install BLOCKED
+        # (bundle build failed) on the alternate diagnostic + waves PASS.
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-never-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand_before = self.read_handoff(evar / "bundle-handoff.env")
+        obst = evar / "test-release-install.sh.log"
+        obst.mkdir()
+        (obst / "human.txt").write_text("keep\n")
+        self.shadow_rm_mv_refusing(fix, "test-release-install.sh.log")
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertFalse(witness.exists(),
+                         "the installer must never start without "
+                         "a writable log")
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        self.assertTrue(obst.is_dir(),
+                        "the unmovable obstruction stands")
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertNotIn(hand_before["TREE_DIGEST"], line)
+        self.assertNotIn(hand_before["ARCHIVE_DIGEST"], line)
+        self.assertIn("installer not launched", line)
+        alt = evar / "test-release-install.sh.log.diagnostic"
+        self.assertTrue(alt.is_file(),
+                        "the refusal needs a writable diagnostic log")
+        diag = alt.read_text()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn("installer not launched", diag)
+        self.assertNotIn("install-argv", diag)
+        self.assertNotIn("install ran", diag)
+        want = hashlib.sha256(alt.read_bytes()).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+        # Movable twin: a plain directory is cleared, install runs.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-plain-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        (evar / "test-release-install.sh.log").mkdir()
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(witness.is_file(),
+                        "the installer must start once cleared")
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" PASS ", line)
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        self.assertIn("archivedigest=%s" % hand["ARCHIVE_DIGEST"], line)
+        self.assertTrue((evar / "test-release-install.sh.log").is_file())
+        self.assertEqual(
+            sorted(evar.glob("test-release-install.sh.log.obstructed.*")),
+            [])
+        # Read-only-subtree directory: moved aside intact, install runs.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-rosub-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        obst = evar / "test-release-install.sh.log"
+        obst.mkdir()
+        sub = obst / "readonly-sub"
+        sub.mkdir()
+        (sub / "human-evidence.txt").write_text("do not delete\n")
+        os.chmod(sub / "human-evidence.txt", 0o444)
+        os.chmod(sub, 0o555)
+        self.addCleanup(
+            lambda: subprocess.run(["chmod", "-R", "u+w", str(evar)],
+                                   capture_output=True))
+        scratch = self.fresh_path("rm-probe-install")
+        shutil.copytree(obst, scratch, symlinks=True)
+        os.chmod(scratch / "readonly-sub", 0o555)
+        probe = subprocess.run(["rm", "-rf", str(scratch)],
+                               capture_output=True)
+        self.assertTrue(scratch.exists(),
+                        "fixture must defeat rm -rf (rc=%d)"
+                        % probe.returncode)
+        subprocess.run(["chmod", "-R", "u+w", str(scratch)],
+                       capture_output=True)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(witness.is_file())
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" PASS ", line)
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        asides = sorted(
+            evar.glob("test-release-install.sh.log.obstructed.*"))
+        self.assertTrue(asides,
+                        "obstruction must be moved aside, not deleted")
+        self.assertEqual(
+            (asides[0] / "readonly-sub" / "human-evidence.txt").read_text(),
+            "do not delete\n")
+        # Symlink: cleared with no write-through to the outside target.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-symlink-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        target = self.fresh_path("install-target.log")
+        target.write_bytes(b"outside-bytes\n")
+        (evar / "test-release-install.sh.log").symlink_to(target)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(witness.is_file())
+        self.assertEqual(target.read_bytes(), b"outside-bytes\n")
+        self.assertTrue((evar / "test-release-install.sh.log").is_file())
+        self.assertIn("install ran",
+                      (evar / "test-release-install.sh.log").read_text())
+        # Unreadable file: a mode-000 file is cleared, install runs.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-unreadable-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        obst = evar / "test-release-install.sh.log"
+        obst.write_bytes(b"stale\n")
+        os.chmod(obst, 0)
+        with self.assertRaises(PermissionError):
+            open(obst, "wb").close()
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(witness.is_file())
+        manifest = (evar / "MANIFEST.txt").read_text()
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        self.assertIn(" PASS ", line)
+        self.assertIn("treedigest=%s" % hand["TREE_DIGEST"], line)
+        # Unreadable directory: moved aside, install runs.
+        fix = self.fast_setup()
+        dev = fix["dev"]
+        witness = self.fresh_path("install-000dir-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_ok(fix)
+        obst = evar / "test-release-install.sh.log"
+        obst.mkdir()
+        (obst / "inner.txt").write_text("inner\n")
+        os.chmod(obst, 0)
+        self.addCleanup(
+            lambda: subprocess.run(["chmod", "-R", "u+w", str(evar)],
+                                   capture_output=True))
+        with self.assertRaises(PermissionError):
+            os.listdir(obst)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(witness.is_file())
+        asides = sorted(
+            evar.glob("test-release-install.sh.log.obstructed.*"))
+        self.assertTrue(asides,
+                        "obstruction must be moved aside, not deleted")
+        # Failed bundle + unmovable log: BLOCKED on the alternate
+        # diagnostic, the manifest still completes, waves still PASS.
+        evar = self.fresh_path("ev-install-failed-log")
+        evar.mkdir()
+        obst = evar / "test-release-install.sh.log"
+        obst.mkdir()
+        fix = self.fast_setup(env_extra={
+            "HASKOKI_EVIDENCE_DIR": str(evar),
+            "FAKE_MAKE_RELEASE_RC": "1"})
+        self.shadow_rm_mv_refusing(fix, "test-release-install.sh.log")
+        proc = self.run_fast(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.step_lines(proc.stdout),
+                         ["fast-lane FAIL bundle-error"])
+        hand = self.handoff_of(fix)
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        self.assertTrue(obst.is_dir(),
+                        "the unmovable obstruction stands")
+        manifest = self.manifest_of(fix)
+        self.assertIn("test-release-install.sh BLOCKED", manifest)
+        self.assertIn("reason='bundle build failed'", manifest)
+        line = next(line for line in manifest.splitlines()
+                    if line.startswith("test-release-install.sh "))
+        alt = evar / "test-release-install.sh.log.diagnostic"
+        self.assertTrue(alt.is_file(),
+                        "the refusal needs a writable diagnostic log")
+        want = hashlib.sha256(alt.read_bytes()).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
 
 if __name__ == "__main__":
     unittest.main()
