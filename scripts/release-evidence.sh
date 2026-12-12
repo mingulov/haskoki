@@ -2114,44 +2114,44 @@ own_emit_path() {
   return 1
 }
 
-probe_writable() {
-  # $1 = path. Probe whether a truncating write-open of the path
-  # succeeds, in a SUBSHELL: under POSIX sh a failed redirection on
-  # the special builtin `exec` TERMINATES the shell even inside `if`,
-  # so a guarded `exec 9>` must never be the first open attempt; a
-  # subshell killed by the same failure yields a nonzero status the
-  # parent survives. Uniform under both shells (bash keeps its
-  # `if`-guarded exec after a passed probe).
-  ( : >"$1" ) 2>/dev/null
-}
-
-install_open_diagnostic() {
-  # $1 = primary install log, $2 = alternate diagnostic. Opens fd 9 on
-  # the first writable of: the primary (opened as-is -- a fault between
-  # the cleanup and this open refuses the primary; it is never swept),
-  # the owned alternate, a FRESH mktemp filename (the fixed alternate
-  # may itself be obstructed). Sets _IOD_PATH to the opened file.
-  # Returns 0 with fd 9 open on a successfully-created file, 1 with
-  # NOTHING open (the caller then fails closed LOUDLY with NO row:
-  # record_blocked's retained shape requires log=<valid-hash>, which
-  # only a written diagnostic can carry). (Bare `exec` takes no extra
-  # redirect: one would persist on the shell past success. Every open
-  # below is probe-then-exec: the subshell probe takes the failure
-  # under POSIX sh, where a direct guarded `exec` would kill the
-  # shell instead of refusing.)
+install_write_diagnostic() {
+  # $1 = diagnostic text (one line), $2 = primary install log,
+  # $3 = alternate diagnostic. Writes the text to the first writable
+  # of: the primary AS-IS (never swept -- a fault between the cleanup
+  # and this write refuses the primary, fail closed), the owned
+  # alternate, a FRESH mktemp filename (the fixed alternate may itself
+  # be obstructed). Each candidate is attempted with a SINGLE scoped
+  # redirection (a plain `>file` duplicating onto stdout -- no fixed
+  # high fd, so fd exhaustion cannot defeat the open while ordinary
+  # writes still work; a redirection failure on `printf`, a regular
+  # builtin, is a plain nonzero status under every shell, never fatal
+  # the way it is on the special builtin `exec`). The WRITE ITSELF is
+  # checked (status plus a non-empty file) BEFORE the path binds: a
+  # failed or short write falls through to the next candidate instead
+  # of recording. Sets _IOD_PATH to the written file. Returns 0 with a
+  # successfully-written diagnostic, 1 with NOTHING bound (the caller
+  # then fails closed LOUDLY with NO row: record_blocked's retained
+  # shape requires log=<valid-hash>, which only a written diagnostic
+  # can carry).
   _IOD_PATH=""
-  if probe_writable "$1" && exec 9>"$1"; then
-    _IOD_PATH="$1"
+  _IWD_TEXT="$1"
+  # (stderr is silenced BEFORE the data open on each arm: redirections
+  # apply left to right, so the open-failure diagnostic itself goes to
+  # /dev/null instead of leaking onto the phase's stderr.)
+  if printf '%s\n' "$_IWD_TEXT" 2>/dev/null >"$2" && [ -s "$2" ]; then
+    _IOD_PATH="$2"
     return 0
   fi
-  own_emit_path "$2" 2>/dev/null || true
-  if probe_writable "$2" && exec 9>"$2"; then
-    _IOD_PATH="$2"
+  own_emit_path "$3" 2>/dev/null || true
+  if printf '%s\n' "$_IWD_TEXT" 2>/dev/null >"$3" && [ -s "$3" ]; then
+    _IOD_PATH="$3"
     return 0
   fi
   _IOD_FRESH=""
   _IOD_FRESH=$(mktemp "$EVIDENCE_DIR/test-release-install.sh.log.diagnostic.XXXXXX" 2>/dev/null) || _IOD_FRESH=""
-  if [ -n "$_IOD_FRESH" ] && probe_writable "$_IOD_FRESH" && exec 9>"$_IOD_FRESH"; then
+  if [ -n "$_IOD_FRESH" ] \
+      && printf '%s\n' "$_IWD_TEXT" 2>/dev/null >"$_IOD_FRESH" \
+      && [ -s "$_IOD_FRESH" ]; then
     _IOD_PATH="$_IOD_FRESH"
     return 0
   fi
@@ -2492,15 +2492,19 @@ fi
 echo "--- host install test: test-release-install.sh"
 INSTALL_LOG="$EVIDENCE_DIR/test-release-install.sh.log"
 _INSTALL_DIAG="$EVIDENCE_DIR/test-release-install.sh.log.diagnostic"
-# Pre-launch owning is cleanup of stale priors, NOT proof: the guarded
-# held opens below are the proof. The installer launches ONLY with a
-# held-writable primary (duplicated onto its streams -- no pathname
-# open happens at launch time). Any refusal is recorded with
-# record_blocked (NO opened-input fields -- the installer never
-# started, so it opened NOTHING) against a SUCCESSFULLY-WRITTEN
-# diagnostic (a FRESH filename when both fixed paths are obstructed --
-# never an empty log= field); when NOTHING is writable the refusal is
-# loud console text with NO row (MISS is still counted: the retained
+# Pre-launch owning is cleanup of stale priors, NOT proof: the single
+# scoped capture below is the proof. The installer launches ONLY inside
+# a brace group whose own `>log` redirection is the one and only open
+# of the primary (duplicating onto stdout -- no fixed high fd, so fd
+# exhaustion cannot defeat it while ordinary writes still work, and no
+# probe-then-open gap to plant into: open and launch are ONE step; a
+# plant between the cleanup and this open refuses, fail closed, never
+# swept). Any refusal is recorded with record_blocked (NO opened-input
+# fields -- the installer never started, so it opened NOTHING) against
+# a SUCCESSFULLY-WRITTEN diagnostic (the write itself is checked before
+# the path binds; a FRESH filename when both fixed paths are obstructed
+# -- never an empty log= field); when NOTHING is writable the refusal
+# is loud console text with NO row (MISS is still counted: the retained
 # BLOCKED shape requires log=<valid-hash>, which only a written
 # diagnostic can carry).
 own_emit_path "$INSTALL_LOG" 2>/dev/null || true
@@ -2538,29 +2542,33 @@ if [ "$VH_STATUS" = "ok" ]; then
     _IB_ARCH_ACTUAL="$_BUNDLE_ARCH_ACTUAL"
   fi
   rm -f "$_IB_TMP"
-  # Late, guarded, HELD primary open, immediately before the launch:
-  # the descriptor proven writable HERE is the descriptor the
-  # installer writes to (duplicated -- no pathname open happens at
-  # launch time). No re-own: a plant between the cleanup and this
-  # open refuses (fail closed), it is never swept. Probe-then-exec:
-  # the subshell probe takes the failure under POSIX sh, where a
-  # direct guarded `exec` would kill the shell instead of refusing.
-  _IB_OPEN_OK=""
+  # Single scoped capture, immediately before the launch: the launch
+  # group below carries the ONLY open of the primary (a plain `>log`
+  # redirection, duplicating onto stdout -- no fixed high fd, so fd
+  # exhaustion cannot defeat it while ordinary writes still work).
+  # Open and launch are ONE step: if the redirection fails the body
+  # never runs (no marker set) and the refusal branch below records;
+  # no pathname open happens at launch time beyond this one, and there
+  # is no probe-then-open gap to plant into. No re-own: a plant between
+  # the cleanup and this open refuses (fail closed), it is never swept.
+  # (A redirection failure on a brace group is a plain nonzero status,
+  # never fatal -- unlike on the special builtin `exec` -- uniformly
+  # under bash, POSIX sh, busybox sh, and dash.)
+  _IB_LAUNCHED=""
+  _IB_RC=0
   if [ -n "$_IB_TREE_ACTUAL" ] && [ -n "$_IB_ARCH_ACTUAL" ]; then
-    if probe_writable "$INSTALL_LOG" && exec 9>"$INSTALL_LOG"; then
-      _IB_OPEN_OK=1
-    fi
+    {
+      HASKOKI_REQUIRE_EXPLICIT_ARGS=1 \
+        timeout -s KILL 900 bash scripts/test-release-install.sh \
+        "$TREE_ABS" "$INSTALL_IMAGE" "$VH_STAGED"
+      _IB_RC=$?
+      if [ -n "$_IB_DRIFT" ]; then
+        printf '%s\n' "install refused PASS: $_IB_DRIFT (expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST; opened tree $_IB_TREE_ACTUAL archive $_IB_ARCH_ACTUAL)" 2>/dev/null || true
+      fi
+      _IB_LAUNCHED=1
+    } >"$INSTALL_LOG" 2>&1
   fi
-  if [ -n "$_IB_OPEN_OK" ]; then
-    HASKOKI_REQUIRE_EXPLICIT_ARGS=1 \
-      timeout -s KILL 900 bash scripts/test-release-install.sh \
-      "$TREE_ABS" "$INSTALL_IMAGE" "$VH_STAGED" >&9 2>&1
-    _IB_RC=$?
-    if [ -n "$_IB_DRIFT" ]; then
-      printf '%s\n' "install refused PASS: $_IB_DRIFT (expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST; opened tree $_IB_TREE_ACTUAL archive $_IB_ARCH_ACTUAL)" \
-        >&9 2>/dev/null || true
-    fi
-    exec 9>&-
+  if [ -n "$_IB_LAUNCHED" ]; then
     if [ -n "$_IB_DRIFT" ]; then
       record "test-release-install.sh" 1 "$INSTALL_LOG" "$INSTALL_CMD" \
         "treedigest=$_IB_TREE_ACTUAL archivedigest=$_IB_ARCH_ACTUAL"
@@ -2571,9 +2579,7 @@ if [ "$VH_STATUS" = "ok" ]; then
   elif [ -z "$_IB_TREE_ACTUAL" ] || [ -z "$_IB_ARCH_ACTUAL" ]; then
     _IB_WHY="$_IB_DRIFT"
     [ -n "$_IB_WHY" ] || _IB_WHY="install inputs undigested"
-    if install_open_diagnostic "$INSTALL_LOG" "$_INSTALL_DIAG"; then
-      printf '%s\n' "install refused: $_IB_WHY (installer not launched; opened nothing; expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST)" >&9
-      exec 9>&-
+    if install_write_diagnostic "install refused: $_IB_WHY (installer not launched; opened nothing; expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST)" "$INSTALL_LOG" "$_INSTALL_DIAG"; then
       record_blocked "test-release-install.sh" "$_IOD_PATH" "$INSTALL_CMD" \
         "install refused: $_IB_WHY (installer not launched)"
     else
@@ -2581,9 +2587,7 @@ if [ "$VH_STATUS" = "ok" ]; then
       MISS=$((MISS + 1))
     fi
   else
-    if install_open_diagnostic "$INSTALL_LOG" "$_INSTALL_DIAG"; then
-      printf '%s\n' "install refused: install log unwritable (installer not launched; opened nothing; expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST)" >&9
-      exec 9>&-
+    if install_write_diagnostic "install refused: install log unwritable (installer not launched; opened nothing; expected tree $VH_TREE_DIGEST archive $VH_ARCH_DIGEST)" "$INSTALL_LOG" "$_INSTALL_DIAG"; then
       record_blocked "test-release-install.sh" "$_IOD_PATH" "$INSTALL_CMD" \
         "install refused: install log unwritable (installer not launched)"
     else
@@ -2593,9 +2597,7 @@ if [ "$VH_STATUS" = "ok" ]; then
   fi
 else
   INSTALL_CMD="bash scripts/test-release-install.sh <blocked: no fresh bundle>"
-  if install_open_diagnostic "$INSTALL_LOG" "$_INSTALL_DIAG"; then
-    printf '%s\n' "install blocked: bundle build/staging failed (see make-release.sh.log and stage-archive.log)" >&9
-    exec 9>&-
+  if install_write_diagnostic "install blocked: bundle build/staging failed (see make-release.sh.log and stage-archive.log)" "$INSTALL_LOG" "$_INSTALL_DIAG"; then
     if [ "$VH_STATUS" = "failed:stage" ]; then
       record_blocked "test-release-install.sh" "$_IOD_PATH" "$INSTALL_CMD" \
         "bundle staging failed"

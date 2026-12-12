@@ -44270,6 +44270,46 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             cwd=str(fix["dev"]), env=fix["env"],
             capture_output=True, text=True)
 
+    def run_phase_fd_limited(self, fix, interp, *argv):
+        # The REAL entry with ONLY the child phase process constrained
+        # to RLIMIT_NOFILE=9: a subshell lowers its own soft limit, then
+        # execs the phase (the limit is inherited; the test runner and
+        # every sibling process keep their own limits). Byte-identical
+        # to run_phase/run_phase_sh past the exec. `interp` is "sh" or
+        # "bash" (the wrapper matches the phase interpreter, so each
+        # leg runs under exactly one interpreter). PATH hermeticity:
+        # segments whose python3 entry resolves to a version-manager
+        # shim are dropped -- the shim itself needs more than 9 fds to
+        # start (`mise ERROR Too many open files`), so without this the
+        # phase's inventory parse would die before reaching the code
+        # under test. Production/CI resolve python3 to a real
+        # interpreter (verified: /usr/bin/python3 starts fine under
+        # `ulimit -n 9`); the filter reproduces that here and is a
+        # no-op where no shim shadows python3. Fixture stubs (docker,
+        # rm/mv plants, fault shims in PATH[0]) are never filtered:
+        # only a segment whose python3 resolves to a `mise` binary
+        # goes (python3 is the only phase tool so shadowed here).
+        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
+        env = dict(fix["env"])
+        segs = []
+        for seg in env["PATH"].split(os.pathsep):
+            shim = os.path.join(seg, "python3")
+            if (os.path.exists(shim)
+                    and os.path.basename(os.path.realpath(shim))
+                    == "mise"):
+                continue
+            segs.append(seg)
+        env["PATH"] = os.pathsep.join(segs)
+        return subprocess.run(
+            [interp, "-c",
+             "ulimit -n 9; exec %s scripts/release-evidence.sh \"$@\""
+             % interp,
+             "fd-limit-wrap", *argv],
+            cwd=str(fix["dev"]), env=env,
+            capture_output=True, text=True)
+
     def evidence_dir_of(self, fix):
         hit = fix["env"].get("HASKOKI_EVIDENCE_DIR")
         if hit:
@@ -45806,6 +45846,20 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         hand = self.read_handoff(evar / "bundle-handoff.env")
         self.assertEqual(hand["BUILD_STATUS"], "ok")
+        return evar
+
+    def emit_failed_build(self, fix, evar=None):
+        """--emit-bundle with a failing packager (the caller sets
+        FAKE_MAKE_RELEASE_RC=1 in the fixture env); return the evidence
+        dir. The emit exits nonzero but still publishes the failed
+        handoff the evidence phase consumes."""
+        evar = evar or self.fresh_path("ev")
+        fix["env"] = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0)
+        hand = self.read_handoff(evar / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
         return evar
 
     def assert_evidence_refuses(self, fix, evar):
@@ -48485,6 +48539,169 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertNotIn(b"install ran", diag)
         want = hashlib.sha256(diag).hexdigest()
         self.assertIn("log=%s" % want, line)
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def assert_fd_limit_probe(self, fix, interp):
+        # Non-vacuity pin for the fd-exhaustion legs below: the same
+        # wrapper shape really constrains its child to RLIMIT_NOFILE=9
+        # under this interpreter on this host (a silent no-op ulimit
+        # would make the legs pass without proving anything).
+        probe = subprocess.run(
+            [interp, "-c", "ulimit -n 9; ulimit -n"],
+            cwd=str(fix["dev"]), env=fix["env"],
+            capture_output=True, text=True)
+        self.assertEqual(probe.returncode, 0)
+        self.assertEqual(probe.stdout.strip(), "9")
+
+    def test_install_fd_exhaustion_sh_records_blocked(self):
+        # Tier-2 round-8 item 1 (sh half): with a failed-build handoff
+        # and inherited RLIMIT_NOFILE=9, the installer diagnostics
+        # stdout probe succeeds (a low fd in a subshell) but the fixed
+        # `exec 9>` fails (fd 9 is outside the limit) -- under `sh` the
+        # redirection error on the special builtin `exec` TERMINATES
+        # the shell, so the entry exits BEFORE writing the manifest at
+        # all. The repair replaces the fixed-fd-9 capture on the
+        # installer log paths with a single scoped redirection (a plain
+        # `>log` duplicating onto stdout needs only a low fd, so it
+        # survives while the directory accepts ordinary writes) and
+        # checks the diagnostic write itself before calling
+        # record_blocked (a failed/short write falls through to the
+        # next candidate instead of binding). Shape: a failed:build
+        # handoff (failing packager, NO pathname interference -- the
+        # evidence dir accepts ordinary writes) driven via the REAL
+        # `sh` entry with ONLY the child phase process constrained ->
+        # rc 1 with a COMPLETED manifest, the install row BLOCKED with
+        # NO digest fields, the diagnostic at the writable primary
+        # (regular, non-empty, carrying the refusal), log= equal to
+        # its sha256, waves still PASS. The rc==1 assert passes
+        # pre-fix too (bash-POSIX death rc is 1), so manifest
+        # completion is the discriminating signal (decision 46 kept).
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        dev = fix["dev"]
+        witness = self.fresh_path("install-fd-sh-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_failed_build(fix)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        self.assert_fd_limit_probe(fix, "sh")
+        proc = self.run_phase_fd_limited(
+            fix, "sh", "--evidence-only", str(evar), "--scope", "full")
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
+        self.assertFalse(witness.exists(),
+                         "the installer must never start on a failed "
+                         "handoff")
+        # Manifest completion BEFORE the argv read (decision 46): a
+        # shell dead in the fixed-fd open leaves neither a manifest
+        # nor a call log, and the missing manifest is the signal.
+        self.assertTrue((evar / "MANIFEST.txt").is_file(),
+                        "the sh entry must complete the manifest under "
+                        "fd exhaustion, not die in the fixed-fd open; "
+                        "out=%s" % (proc.stdout + proc.stderr))
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        rows = [line for line in manifest.splitlines()
+                if line.startswith("test-release-install.sh ")]
+        self.assertEqual(len(rows), 1,
+                         "the manifest must carry the install row even "
+                         "under fd exhaustion")
+        line = rows[0]
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertIn("bundle build failed", line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        primary = evar / "test-release-install.sh.log"
+        self.assertTrue(primary.is_file(),
+                        "the diagnostic binds the writable primary")
+        diag = primary.read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"bundle build/staging failed", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertEqual(
+            sorted(evar.glob("test-release-install.sh.log.diagnostic*")),
+            [], "no fallback diagnostic when the primary is writable")
+        self.assertIn("blocked: 1", manifest)
+        self.assertIn("test-loader.sh PASS", manifest)
+
+    def test_install_fd_exhaustion_bash_records_blocked(self):
+        # Tier-2 round-8 item 1 (bash half): same failed-build handoff
+        # under inherited RLIMIT_NOFILE=9 via the REAL `bash` entry.
+        # The old `if probe && exec 9>` guard refuses under bash (no
+        # death), but EVERY diagnostic candidate fails the fixed-fd
+        # open, so the entry finishes the manifest WITHOUT the install
+        # row at all (loud no-row MISS) even though the directory
+        # accepts ordinary writes -- violating the brief's "install
+        # row BLOCKED via the RETAINED record_blocked shape +
+        # independent evidence collection continues". Same repaired
+        # shape and assertion set as the sh leg above: the scoped
+        # redirection needs only a low fd, so the BLOCKED row binds
+        # the primary diagnostic and the waves still PASS.
+        witness_script = (
+            "#!/bin/sh\n# %s: speaking install witness (fixture only).\n"
+            "echo \"install-argv: $*\" >> \"$T0_CALL_LOG\"\n"
+            "echo \"install ran on [$1] [$3]\"\n"
+            "find \"$1\" -type f | sort > \"%s\"\n"
+            "exit 0\n")
+        fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
+        dev = fix["dev"]
+        witness = self.fresh_path("install-fd-bash-witness.txt")
+        (dev / "scripts" / "test-release-install.sh").write_text(
+            witness_script % (STUB_SENTINEL, witness))
+        evar = self.emit_failed_build(fix)
+        (evar / "MANIFEST.txt").unlink(missing_ok=True)
+        self.assert_fd_limit_probe(fix, "bash")
+        proc = self.run_phase_fd_limited(
+            fix, "bash", "--evidence-only", str(evar), "--scope", "full")
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
+        self.assertFalse(witness.exists(),
+                         "the installer must never start on a failed "
+                         "handoff")
+        self.assertTrue((evar / "MANIFEST.txt").is_file(),
+                        "the bash entry must complete the manifest "
+                        "under fd exhaustion; out=%s"
+                        % (proc.stdout + proc.stderr))
+        argv = [line for line in fix["call_log"].read_text().splitlines()
+               if line.startswith("install-argv: ")]
+        self.assertEqual(argv, [])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        rows = [line for line in manifest.splitlines()
+                if line.startswith("test-release-install.sh ")]
+        self.assertEqual(len(rows), 1,
+                         "the manifest must carry the install row even "
+                         "under fd exhaustion")
+        line = rows[0]
+        self.assertIn(" BLOCKED ", line)
+        self.assertNotIn("treedigest=", line)
+        self.assertNotIn("archivedigest=", line)
+        self.assertIn("bundle build failed", line)
+        self.assertRegex(line, r"log=[0-9a-f]{64}\b")
+        primary = evar / "test-release-install.sh.log"
+        self.assertTrue(primary.is_file(),
+                        "the diagnostic binds the writable primary")
+        diag = primary.read_bytes()
+        self.assertTrue(len(diag) > 0)
+        self.assertIn(b"bundle build/staging failed", diag)
+        self.assertNotIn(b"install-argv", diag)
+        self.assertNotIn(b"install ran", diag)
+        want = hashlib.sha256(diag).hexdigest()
+        self.assertIn("log=%s" % want, line)
+        self.assertEqual(
+            sorted(evar.glob("test-release-install.sh.log.diagnostic*")),
+            [], "no fallback diagnostic when the primary is writable")
         self.assertIn("blocked: 1", manifest)
         self.assertIn("test-loader.sh PASS", manifest)
 
