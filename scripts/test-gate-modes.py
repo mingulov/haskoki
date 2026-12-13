@@ -11,6 +11,101 @@ always-task classifier, stub runner/writer, env probe) live ONLY in this
 file as fixtures; see test_stubs_fixture_only.
 
 No timing assertions anywhere (shared working machine; load varies).
+
+Step-3 receipt grammar (schema v2, frozen writer -> consumer contract;
+stage 4 reads this EXACT form):
+
+Headers, in order: the tree's 11 current header lines VERBATIM
+("release evidence manifest", "stamp:", "rev:", "image:", "image id:",
+"install image:", "proxy dir:", "bundle tree:", "archive:",
+"archive sha256:"), then the 7 new writer headers ("manifest-schema: 2",
+"mode: full|task", "scope: full|driver:<name>|release-evidence-fallback",
+"run-id: <id|none>", "freshness-nonce: <hex|none>" on mode=full receipts
+ONLY (mode=task omits the line -- stage 0 banks nonce-free task
+receipts), "proxy-pair: <sha>:<sha>|unresolved",
+"checker-pin: <sha>|unresolved"), then the "pass: N miss: M blocked: B"
+summary line, then rows.
+
+Step rows (key-first, field order frozen):
+  <step> PASS rc=<n> cmd='<sq>' log=<sha> digest=<sha> path='<sq>'
+    [treedigest=<sha> archivedigest=<sha>|phaselogs='<sums>']
+  <step> MISS rc=<n> cmd='<sq>' log= digest=- path=-
+    (log file absent at record time; log= EMPTY, dashes literal)
+  <step> MISS rc=<n> cmd='<sq>' log=<sha> digest=<sha> path='<sq>'
+    (log file present despite the miss; both digests equal + recomputed)
+  <step> BLOCKED rc=- cmd='<sq>' log=<sha-or-empty> reason='<sq>'
+    (retained literal; log= may be EMPTY when no diagnostic was writable)
+  <phase-lane> SUBRUN rc=<n> findings=<n> cmd='<sq>' log=<sha>
+    logpath=<relpath> (verbatim; logpath unquoted, phase-relative)
+  <name> NESTED parent=<parent> (evidence inside parent log)
+    (no step-manifest entry -- inheritance: accepted iff the parent
+    entry exists + verifies)
+  omitted: <inventory-key> (task mode only, full-inventory order minus
+    executed; no hash; absent never empty)
+
+Row order: the 12 run-gates.sh record_gate() rows first (static-region,
+forced-clean-build, hook-gate, cabal-test-all, consumer-check,
+bench-self-test, sdist, usdt-off-built-lib, executed-join, funnel-cwd,
+fast-lane, baseline-verdict -- execution order, via the
+run-gates-rows.txt fragment with counts folded into the pass: summary),
+then driver rows in inventory order (container drivers, the
+"test-c-abi.sh --negative" leg, make-release.sh,
+test-release-install.sh, the test-demo-image.sh parent with its SUBRUN
+lines beside it, remaining hosts), then NESTED lines. path= is
+evidence-relative, single-quote-escaped with the sq() rule
+(whitespace-safe; BARE path= FORBIDDEN). digest= MUST equal log= on
+PASS/MISS-SURVIVING and both MUST equal sha256 of the path= bytes.
+  lane: <name> rev=<sha> pin=<sha> uv=<ver> lock=<sha> env=<id>
+    interp=<path> interpver=<ver> img_local=<digest>
+    img_ci=<before:after-or-pending> mounts=<pairs> data=<path|empty>
+    args=<empty|HASH> ctrl=<json> eff=<json> fp=<sha>
+    (stage 5's form, DUPLICATED VERBATIM here; the Task-5 equality test
+    asserts the two strings are identical. No lane: row is emitted
+    before stage 5.)
+
+Driver-scoped variant (stage 8's cell receipts; FORMAT frozen here,
+real producer there): EXACTLY these 9 lines, no legacy headers, no
+key-first rows: manifest-schema: 2 / scope: driver:<name> /
+mode: full / rev: <sha> / cell: <name> / rc: <n> / log: <path> /
+log-digest: <sha> / input: <assignments>.
+
+step-manifest.txt (scripts/step-manifest.sh, sourced by both runners;
+single init+append+encoding implementation): first line
+"run-id: <id|none>" (idempotent init_step_manifest), then one line per
+recorded step "step=<key> log=<relpath-or--> digest=<sha-or-->"
+(unquoted; parsed by splitting on the LAST " digest=" then the LAST
+" log="; keys/paths sqm()-escaped with the sq() rule; newline in
+key/path REFUSES the record (fail closed); "/" in a key is sanitized
+to "_" in the logs/ FILENAME only). PASS/MISS rows append (key,
+relpath, digest); MISS-ABSENT appends (key,"","") i.e. -- markers;
+BLOCKED appends via record_blocked(); SUBRUN appends (<phase-lane>,
+demo-image/<phase>/<logpath>, log-digest) at acceptance; NESTED
+appends nothing. Checkout-log rule: a log under the evidence root
+appends its relpath directly; any other log is copied to
+logs/<key>.log (frozen layout) and the copy's relpath is appended
+(the copy is rehashed and MUST equal the claimed digest).
+
+Scope injection (every writer entry x argv x scope): no-arg injects
+--scope full internally; "--scope S" runs both phases with S;
+--emit-bundle/--evidence-only/--check-bundle REQUIRE --scope S from
+the caller and the emit/evidence scopes MUST be equal (mismatch fails
+closed); bank-run full/task runs land scope full (task receipts are
+full-SHAPE with omissions; mode=task carries the subset semantics BY
+DESIGN); the qualification fallback passes --scope
+release-evidence-fallback. Direct (no-bank-run) writers (no
+run-request.json) emit run-id: none and, on mode=full receipts,
+freshness-nonce: none (GRAMMAR EXCEPTION: valid ONLY outside the
+complete path; the complete verifier refuses it -- reader half in
+stage 4).
+
+Writer -> consumer table: verify-manifest full path (stage 4: every
+header + PASS rows + digests), task path (--allow-task: mode=task +
+omitted set + task rows), scoped path (9-line cell form), legacy path
+(no manifest-schema: line, never accepted locally); stage 0 discovery
+(checker-pin:/proxy-pair:/image id:/mode: lines); stage 8 preflight
+(scope: line); existing MANIFEST.txt consumers (pass:/archive
+sha256:/image id:/row rc/cmd/log parses -- zero migration);
+run-gates fragment (internal to composition).
 """
 import fnmatch
 import functools
@@ -21,6 +116,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -1307,7 +1403,8 @@ class FixtureMixin:
                      "scripts/gate-concurrency.sh",
                      "scripts/release-evidence.sh",
                      "scripts/check-usdt-probes.py",
-                     "scripts/driver-inventory.json"):
+                     "scripts/driver-inventory.json",
+                     "scripts/step-manifest.sh"):
             copied = dev / real
             copied.write_bytes((REPO / real).read_bytes())
             self.assertEqual(copied.read_bytes(), (REPO / real).read_bytes())
@@ -5527,7 +5624,14 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
         self.assertFalse((fix["dev"] / "run-request.json").exists())
         self.assertFalse((fix["dev"] / "receipt.txt").exists())
         self.assertEqual(list(fix["dev"].rglob("run-request.json")), [])
-        self.assertEqual(list(fix["dev"].rglob("receipt.txt")), [])
+        # Schema v2: the only receipt.txt files a direct run may
+        # leave are manifest twins (receipt.txt == sibling
+        # MANIFEST.txt bytes) -- never bankable store admissions.
+        for twin in fix["dev"].rglob("receipt.txt"):
+            manifest = twin.parent / "MANIFEST.txt"
+            self.assertTrue(manifest.is_file(), twin)
+            self.assertEqual(twin.read_bytes(),
+                             manifest.read_bytes(), twin)
 
     def assert_static_region_first(self, fix):
         """The static region executed first, in order (a prefix of the
@@ -44414,8 +44518,12 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
 
     @staticmethod
     def verdict_rows(text):
+        # Schema v2: the echoed manifest carries baseline-verdict
+        # ROWS too (key-first, no verdict= field); verdict prints
+        # always carry verdict=.
         return [line for line in text.splitlines()
-                if line.startswith("baseline-verdict ")]
+                if line.startswith("baseline-verdict ")
+                and " verdict=" in line]
 
     @staticmethod
     def step_lines(text):
@@ -44960,10 +45068,18 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(self.step_lines(proc.stdout),
                          ["fast-lane FAIL baseline-drift"])
         # Independent evidence collection continued: the manifest is
-        # complete and passing (only the fast step failed).
+        # complete; schema v2 carries the failed comparison as a
+        # MISS-SURVIVING receipt row (no FAIL row form exists --
+        # the lane stage itself passed).
         manifest = self.manifest_of(fix)
         self.assertIn("test-release-install.sh PASS", manifest)
-        self.assertIn("miss: 0", manifest)
+        self.assertIn("fast-lane PASS rc=0", manifest)
+        self.assertRegex(
+            manifest,
+            r"(?m)^baseline-verdict MISS rc=1 cmd='.*' "
+            r"log=([0-9a-f]{64}) digest=\1 "
+            r"path='baseline-verdict\.log'$")
+        self.assertIn("miss: 1 blocked: 0", manifest)
 
     def test_fast_lane_baseline_unusable_fails(self):
         fix = self.fast_setup(env_extra={
@@ -44977,7 +45093,16 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("pkcs11-baseline-UNUSABLE: stub bad", verdict[0])
         self.assertEqual(self.step_lines(proc.stdout),
                          ["fast-lane FAIL baseline-unusable"])
-        self.assertIn("miss: 0", self.manifest_of(fix))
+        # Schema v2: the unusable comparison is a MISS-SURVIVING
+        # receipt row (row rc = stage outcome 1, not the checker rc).
+        manifest = self.manifest_of(fix)
+        self.assertIn("fast-lane PASS rc=0", manifest)
+        self.assertRegex(
+            manifest,
+            r"(?m)^baseline-verdict MISS rc=1 cmd='.*' "
+            r"log=([0-9a-f]{64}) digest=\1 "
+            r"path='baseline-verdict\.log'$")
+        self.assertIn("miss: 1 blocked: 0", manifest)
 
     def test_fast_lane_missing_results_fails(self):
         fix = self.fast_setup(env_extra={"FAKE_LANE_SKIP_WRITE": "1"})
@@ -47747,7 +47872,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                 # Stage 2 legitimately fills its owned cells; later
                 # stages extend this tuple the same way.
                 if cmd is not None and not cmd.startswith("n/a"):
-                    self.assertIn(cell["owner"], (0, 1, 2),
+                    self.assertIn(cell["owner"], (0, 1, 2, 3),
                                   (row["key"], column))
 
     def test_recorded_results_match_real_baseline(self):
@@ -49653,7 +49778,8 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         """The REAL entry point executed the task set (not the stub)."""
         self.assertIn("GATES: all passing", proc.stdout)
         self.assertNotIn("advisory only", proc.stdout)
-        self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+        # Schema v2: 12 non-driver rows + 9 task rows.
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
         self.assertEqual(
             self.wave_driver_tuples(fix),
             sorted([("scripts/%s" % name,)
@@ -49668,7 +49794,8 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
     def assert_real_full_execution(self, fix, proc, manifest):
         """The REAL entry point executed the full set (not the stub)."""
         self.assertIn("GATES: all passing", proc.stdout)
-        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+        # Schema v2: 12 non-driver rows + 21 driver rows.
+        self.assertIn("pass: 33 miss: 0 blocked: 0", manifest)
         with open(REPO / "scripts" / "driver-inventory.json") as handle:
             inventory = json.load(handle)
         container = [entry["name"] for entry in inventory["drivers"]
@@ -50023,7 +50150,16 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("advisory only", proc.stdout)
         self.assertIn("GATES: all passing", proc.stdout)
-        self.assertEqual(list(fix["dev"].rglob("receipt.txt")), [])
+        # Schema v2: the run publishes its manifest twin (receipt.txt
+        # == MANIFEST.txt bytes) at the evidence root, but banks
+        # NOTHING (that twin is the only receipt.txt anywhere -- no
+        # store admission, which is stage 4's banking act).
+        receipts = list(fix["dev"].rglob("receipt.txt"))
+        self.assertEqual(len(receipts), 1)
+        ev = self.evidence_dir_of(fix)
+        self.assertEqual(receipts[0], ev / "receipt.txt")
+        self.assertEqual(receipts[0].read_bytes(),
+                         (ev / "MANIFEST.txt").read_bytes())
         self.assertEqual(list(fix["dev"].rglob("run-request.json")),
                          [])
 
@@ -50164,7 +50300,8 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
                      "test-release-install.sh", "test-demo-image.sh"):
             self.assertNotIn(name, calls, name)
         manifest = self.manifest_of(fix)
-        self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+        # Schema v2: 12 non-driver rows + 9 task rows.
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
         self.assertEqual(
             self.wave_driver_tuples(fix),
             sorted([("scripts/%s" % name,)
@@ -50185,11 +50322,39 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
             fix["call_log"].read_text().splitlines().count(
                 "scripts/test-release-install.sh"), 1)
         manifest = self.manifest_of(fix)
-        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+        # Schema v2: 12 non-driver rows + 21 driver rows.
+        self.assertIn("pass: 33 miss: 0 blocked: 0", manifest)
         self.assertEqual(
             self.wave_driver_tuples(fix),
             sorted([("scripts/%s" % name,) for name in container]
                    + [("scripts/test-c-abi.sh", "--negative")]))
+
+    @staticmethod
+    def drop_step_block(text, cmd_needle, record_needle):
+        """Delete one wrapped step block (set +e .. record_gate).
+
+        A step is its command line PLUS the PIPESTATUS capture, the
+        rc checks, and its record_gate line: the mutation drops the
+        whole block (dropping only the command leaves a dangling
+        PIPESTATUS capture and records MISS-ABSENT for the missing
+        log -- which
+        test_record_gate_missing_evidence_fails_closed pins -- so
+        only the whole-block drop isolates the mapping).
+        """
+        lines = text.splitlines(keepends=True)
+        hits = [i for i, line in enumerate(lines)
+                if cmd_needle in line]
+        assert len(hits) == 1, (cmd_needle, len(hits))
+        start = hits[0]
+        while lines[start].strip() != "set +e":
+            start -= 1
+            assert hits[0] - start < 5, cmd_needle
+        rec = [i for i, line in enumerate(lines)
+               if record_needle in line]
+        assert len(rec) == 1, (record_needle, len(rec))
+        assert rec[0] > hits[0], (record_needle, cmd_needle)
+        del lines[start:rec[0] + 1]
+        return "".join(lines)
 
     def test_task_set_exact_rejects_dropped_hook_and_sdist(self):
         # Non-vacuity pin for the exact-set mapping: with the
@@ -50208,11 +50373,11 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         sdist = ('timeout -s KILL 600 docker run --rm --network host '
                  '-v "$PWD:/work" -w /work "$IMAGE" sh -c '
                  '"cabal sdist"')
-        self.assertEqual(text.count(hook), 1)
-        self.assertEqual(text.count(sdist), 1)
-        runner.write_text("".join(
-            line for line in text.splitlines(keepends=True)
-            if hook not in line and sdist not in line))
+        text = self.drop_step_block(text, hook,
+                                    'record_gate "hook-gate"')
+        text = self.drop_step_block(text, sdist,
+                                    'record_gate "sdist"')
+        runner.write_text(text)
         kept = runner.read_text()
         self.assertIn("=== hook gate + cabal test all", kept)
         self.assertIn("=== benchmark self-test + sdist build", kept)
@@ -50232,7 +50397,7 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
     def test_driver_tuples_reject_duplicated_negative_abi(self):
         # Non-vacuity pin for the tuple comparison: with the REGULAR
         # ABI wave leg pointed at --negative (both ABI invocations
-        # negative), the run still exits 0 with pass: 9 and every old
+        # negative), the run still exits 0 with pass: 21 and every old
         # substring pin still holds, but the complete-tuple multiset
         # mismatches (regular missing, negative doubled -- Tier-2
         # round-1 item 2, second half).
@@ -50260,7 +50425,8 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         self.assertIn("scripts/test-c-abi.sh", calls)
         self.assertIn("scripts/test-c-abi.sh --negative", calls)
         manifest = self.manifest_of(fix)
-        self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+        # Schema v2: 12 non-driver rows + 9 task rows.
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
         tuples = self.wave_driver_tuples(fix)
         self.assertNotIn(("scripts/test-c-abi.sh",), tuples)
         self.assertEqual(
@@ -50284,10 +50450,16 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         text = runner.read_text()
         collect = ("timeout -s KILL 2400 python3 "
                    "scripts/check-test-execution.py --collect")
-        self.assertEqual(text.count(collect), 1)
-        runner.write_text("".join(
-            line for line in text.splitlines(keepends=True)
-            if collect not in line))
+        join_rec = 'record_gate "executed-join"'
+        # The collect argv names the full command twice (the command
+        # line plus its record_gate literal); the block drop targets
+        # the command line and deletes through the record line.
+        self.assertEqual(text.count(collect), 2)
+        self.assertEqual(text.count(join_rec), 1)
+        runner.write_text(self.drop_step_block(
+            text, collect + " --build-root dist-newstyle --dir "
+            "test-trees --result pass --docker-image \"$IMAGE\" "
+            "2>&1 | tee executed-join.log", join_rec))
         kept = runner.read_text()
         self.assertIn("=== executed test-tree join", kept)
         proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
@@ -50333,8 +50505,12 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         for name in self.TIMED_DRIVERS:
             self.assertIn("%s PASS" % name, manifest, name)
         self.assertIn("%s PASS" % self.ABI_LEG, manifest)
-        self.assertNotIn("test-crypto-routed.sh", manifest)
-        self.assertNotIn("test-release-install.sh", manifest)
+        self.assertNotIn("test-crypto-routed.sh PASS", manifest)
+        self.assertNotIn("test-release-install.sh PASS", manifest)
+        # Schema v2: timed runs list every non-executed inventory
+        # step as a bare omitted: line (no row, no hash).
+        self.assertIn("omitted: test-crypto-routed.sh", manifest)
+        self.assertIn("omitted: test-release-install.sh", manifest)
         self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
 
     def test_scope_mismatch_fails_closed(self):
@@ -50372,24 +50548,10 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
                 self.assertIn("HASKOKI_DRIVER_SET",
                               proc.stdout + proc.stderr)
 
-    def test_no_scope_emission_in_manifest(self):
-        # This stage threads the scope value to the enumeration only:
-        # no manifest carries a scope header yet (the writer owns that
-        # emission later, and supersedes this guard then).
-        for scope in ("full", "release-evidence-fallback"):
-            with self.subTest(scope=scope):
-                fix = self.direct_setup()
-                evar = self.emit_ok(fix, scope=scope)
-                proc = self.run_phase(fix, "--evidence-only", str(evar),
-                                      "--scope", scope)
-                self.assertEqual(proc.returncode, 0,
-                                 proc.stdout + proc.stderr)
-                manifest = (evar / "MANIFEST.txt").read_text()
-                self.assertNotIn("scope:", manifest)
-        fix = self.direct_setup()
-        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertNotIn("scope:", self.manifest_of(fix))
+    # (test_no_scope_emission_in_manifest stood here: stage 2's
+    # no-emission guard, superseded by the stage-3 writer per its own
+    # comment. Scope emission is pinned by
+    # TestManifestWriter.test_scope_header_per_kind now.)
 
     # -- Step 1: the alias map + matrix cells --------------------------
 
@@ -51190,6 +51352,1370 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
                          proc.stdout + proc.stderr)
         manifest = self.manifest_of(fix)
         self.assert_real_full_execution(fix, proc, manifest)
+
+
+class TestManifestWriter(FixtureMixin, unittest.TestCase):
+    """Stage-3 manifest writer (schema v2, writer tests ONLY).
+
+    Every leg executes the REAL writers (scripts/release-evidence.sh
+    phases, scripts/run-gates.sh entry points, scripts/step-manifest.sh
+    sourced by both) against fixture worlds; only the expensive leaves
+    stay stubbed per the shared direct world. Refusal/reader halves
+    belong to stage 4: here the writer output round-trips to a STUB
+    accept (parse-only, never refuses). No timing assertions anywhere.
+    """
+
+    SCOPED_ARGV = ["python3", "scripts/test-gate-modes.py",
+                   "TestManifestWriter"]
+    # Fixed golden paths (every recorded path deterministic; the dir is
+    # test scratch under a unique prefix, removed before + after each
+    # golden leg). Volatile VALUES (tar mtimes, pids) are pinned by
+    # shape, then normalized -- see normalize_for_golden.
+    GOLDEN_ROOT = Path("/tmp/haskoki-t3-golden")
+    GOLDEN_REV = "9f" * 20
+    GOLDEN_NONCE = "0123456789abcdef"
+    GOLDEN_RUN_ID = "bank-20260601T000000Z-9f12345-012345"
+    GOLDEN_JOBS = "4"
+    GOLDEN_DATE = "2026-06-01T00:00:00+00:00"
+    GOLDEN_EPOCH = "1780000000"
+    GOLDEN_STAMP = "20260601T000000Z"
+    GOLDEN_SHIM = b"golden-shim-bytes-v1"
+    GOLDEN_PROXY = b"golden-proxy-bytes-v1"
+    NONDRIVER_ORDER = ["static-region", "forced-clean-build",
+                       "hook-gate", "cabal-test-all", "consumer-check",
+                       "bench-self-test", "sdist", "usdt-off-built-lib",
+                       "executed-join", "funnel-cwd", "fast-lane",
+                       "baseline-verdict"]
+
+    # -- golden-world builders -----------------------------------------
+
+    @staticmethod
+    def sq(text):
+        """The frozen sq() rule (single-quote escape), mirrored in-test."""
+        return text.replace("'", "'\\''")
+
+    @staticmethod
+    def unsq(text):
+        """Inverse of sq() for the quoted field values writers emit."""
+        return text.replace("'\\''", "'")
+
+    def run_phase(self, fix, *argv):
+        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
+        return subprocess.run(
+            ["bash", "scripts/release-evidence.sh", *argv],
+            cwd=str(fix["dev"]), env=fix["env"],
+            capture_output=True, text=True)
+
+    def emit_ok(self, fix, evar, scope="full"):
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", scope)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = TestFastLane.read_handoff(evar / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        return evar
+
+    def fixed_ambient_checker(self, root):
+        """Ambient checker with FIXED commit dates (deterministic HEAD).
+
+        Same layout/content as the shared ambient helper, so the
+        fast-lane checker gate passes; fixed dates make the minted pin
+        order-independent (the golden checker-pin line is byte-stable).
+        """
+        remote = root / "checker-remote"
+        remote.mkdir()
+        self.git(remote, "-c", "init.defaultBranch=main", "init", "-q",
+                 check=True)
+        (remote / "check.py").write_text("# c1\n")
+        self.commit_all(remote, "c1", date=self.GOLDEN_DATE)
+        (remote / "check.py").write_text("# c2\n")
+        self.commit_all(remote, "c2", date=self.GOLDEN_DATE)
+        clone = root / "ambient-checker"
+        self.git(root, "clone", "-q", str(remote), str(clone),
+                 check=True)
+        head_c2 = self.git(remote, "rev-parse", "HEAD",
+                           check=True).stdout.strip()
+        self.git(clone, "checkout", "-q", head_c2, check=True)
+        (clone / "pyproject.toml").write_text(
+            "[project]\nname = \"pkcs11-check-fixture\"\n"
+            "version = \"0.0.0\"\n")
+        pkg = clone / "src" / "pkcs11_check"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("# fixture checker package\n")
+        head = self.commit_all(clone, "lane-ready layout",
+                               date=self.GOLDEN_DATE)
+        return clone, head
+
+    def golden_setup(self, kind, with_request=True):
+        """Fixed-path direct world: every recorded path is deterministic.
+
+        The dev checkout moves to GOLDEN_ROOT/<kind>/dev (a git repo
+        moves cleanly; the bundle template refreshes from the moved
+        tree pre-run), the evidence root + proxy pair live beside it,
+        the clock is frozen (stamp + epoch + durations), bundle-tree
+        modes are pinned (tar records modes; mtimes stay volatile by
+        design and the archive digest is normalized), and the
+        run-request carries fixed identities (omitted for direct
+        shapes like the fallback kind).
+        """
+        root = self.GOLDEN_ROOT / kind
+        if root.is_symlink() or root.is_file():
+            root.unlink()
+        if root.exists():
+            shutil.rmtree(root)
+        root.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fix = self.direct_setup()
+        dev = root / "dev"
+        shutil.move(str(fix["dev"]), str(dev))
+        fix["dev"] = dev
+        ambient, head = self.fixed_ambient_checker(root)
+        self.repin_tree_baseline(fix, head, head)
+        pair = root / "pair"
+        pair.mkdir()
+        (pair / "libpkcs11_proxy_ng_shim.so").write_bytes(
+            self.GOLDEN_SHIM)
+        (pair / "pkcs11-proxy-ng").write_bytes(self.GOLDEN_PROXY)
+        ev = root / "ev"
+        ev.mkdir()
+        if with_request:
+            (ev / "run-request.json").write_text(json.dumps(
+                {"rev": self.GOLDEN_REV, "nonce": self.GOLDEN_NONCE,
+                 "checkout_dir": str(dev),
+                 "run_id": self.GOLDEN_RUN_ID},
+                indent=2, sort_keys=True) + "\n")
+        bindir = root / "goldenbin"
+        bindir.mkdir()
+        self.write_stub(
+            bindir / "date",
+            "#!/bin/sh\n# %s: frozen clock (fixture only).\n"
+            "case \"$*\" in\n"
+            "  \"+%%s\") printf '%%s\\n' \"@EPOCH@\" ;;\n"
+            "  *) printf '%%s\\n' \"@STAMP@\" ;;\n"
+            "esac\n" % STUB_SENTINEL)
+        stub = (bindir / "date").read_text()
+        (bindir / "date").write_text(
+            stub.replace("@EPOCH@", self.GOLDEN_EPOCH).replace(
+                "@STAMP@", self.GOLDEN_STAMP))
+        for dirpath, _dirnames, filenames in os.walk(
+                dev / "dist-release"):
+            os.chmod(dirpath, 0o755)
+            for name in filenames:
+                os.chmod(os.path.join(dirpath, name), 0o644)
+        fix["env"] = dict(
+            fix["env"],
+            PATH=str(bindir) + os.pathsep + fix["env"]["PATH"],
+            HASKOKI_EVIDENCE_DIR=str(ev),
+            HASKOKI_SOURCE_REV=self.GOLDEN_REV,
+            HASKOKI_PROXY_DIR=str(pair),
+            HASKOKI_JOBS=self.GOLDEN_JOBS,
+            PKCS11_CHECK_DIR=str(ambient))
+        fix["ambient_head"] = head
+        fix["golden_root"] = root
+        return fix
+
+    def normalize_for_golden(self, text, wave_keys):
+        """Pin volatile VALUES by shape, then replace with tokens.
+
+        Everything else compares byte-exactly against the committed
+        goldens. Each pattern MUST match (a missing shape fails the
+        leg -- the volatile value is proven present, not absent):
+        (1) the staged tar+gzip embed mtimes+uids, so the archive
+        digest is volatile; (2) wave container names carry the shell
+        pid (the epoch is frozen by the fixture clock); (3) wave
+        unit-log bytes embed that volatile name, so wave-row digests
+        are volatile. Durations are 0 under the frozen clock (the
+        duration= format still pins the grammar); the stamp is frozen.
+        """
+        arch = re.findall(r"archive sha256: ([0-9a-f]{64})", text)
+        self.assertEqual(len(arch), 1, "archive sha256 shape")
+        out = text.replace("archive sha256: " + arch[0],
+                           "archive sha256: @ARCHIVE@")
+        extra = re.findall(r"archivedigest=([0-9a-f]{64})", out)
+        self.assertIn(len(extra), (0, 1), "archivedigest shape")
+        if extra:
+            self.assertEqual(extra[0], arch[0],
+                             "install row binds the staged digest")
+            out = out.replace("archivedigest=" + extra[0],
+                              "archivedigest=@ARCHIVE@")
+        names = re.findall(r"haskoki-wave-([0-9]+)-" + self.GOLDEN_EPOCH,
+                           out)
+        self.assertTrue(names, "wave names carry the frozen epoch")
+        out = re.sub(r"haskoki-wave-[0-9]+-" + self.GOLDEN_EPOCH,
+                     "haskoki-wave-@RUN@", out)
+        # The demo parent log lists phase completions in ARRIVAL order
+        # (contracts/full/compare run in parallel), so the demo-row
+        # digest is racy by design; its correctness is pinned by
+        # recomputation in the round-trip legs instead. Task runs
+        # have no demo row at all (the leg is full-only).
+        demo_pat = re.compile(
+            r"^(test-demo-image\.sh (?:PASS|MISS) rc=\d+ "
+            r"cmd='(?:[^']|'\\'')*' log=)"
+            r"[0-9a-f]{64}( digest=)[0-9a-f]{64}", re.M)
+        out, demo_count = demo_pat.subn(r"\1@LOG@\2@LOG@", out)
+        self.assertIn(demo_count, (0, 1), "demo digest shape")
+        for key in wave_keys:
+            pat = re.compile(
+                r"^(" + re.escape(key)
+                + r" (?:PASS|MISS) rc=\d+ cmd='(?:[^']|'\\'')*' log=)"
+                r"[0-9a-f]{64}( digest=)[0-9a-f]{64}", re.M)
+            out, count = pat.subn(r"\1@LOG@\2@LOG@", out)
+            self.assertEqual(count, 1, "wave digest shape: %s" % key)
+        return out
+
+    @staticmethod
+    def stub_accept(manifest_text):
+        """STUB accept (parse-only): tokenize the grammar, refuse NOTHING.
+
+        Returns the tokenized receipt (headers/rows/omitted). NO digest
+        is recomputed, NO set is compared, NO verdict is rendered --
+        all accept/refuse decisions belong to stage 4's verifier. A
+        line the grammar cannot tokenize fails the CALLING test (a
+        writer bug: unparseable bytes), which is a test assertion,
+        not a verifier refusal.
+        """
+        headers = {}
+        rows = []
+        omitted = []
+        for line in manifest_text.splitlines():
+            match = re.match(r"^(\S.*?) (PASS|MISS|BLOCKED|SUBRUN) ",
+                             line)
+            if match:
+                rows.append((match.group(1), match.group(2), line))
+                continue
+            match = re.match(r"^(\S+) NESTED parent=(\S+)", line)
+            if match:
+                rows.append((match.group(1), "NESTED", line))
+                continue
+            match = re.match(r"^omitted: (\S+)$", line)
+            if match:
+                omitted.append(match.group(1))
+                continue
+            match = re.match(
+                r"^([a-z][a-z0-9-]*(?: [a-z0-9-]+)*): (.*)$", line)
+            if match:
+                headers.setdefault(match.group(1), []).append(
+                    match.group(2))
+                continue
+            if line == "release evidence manifest":
+                headers.setdefault("title", []).append(line)
+                continue
+            raise AssertionError(
+                "stub cannot tokenize line: %r" % line)
+        return {"headers": headers, "rows": rows, "omitted": omitted}
+
+    @staticmethod
+    def manifest_row(manifest_text, key):
+        """The one receipt row for key (exact key + status token)."""
+        hits = [line for line in manifest_text.splitlines()
+                if line.startswith(key + " ")
+                and re.match(r"^" + re.escape(key)
+                             + r" (PASS|MISS|BLOCKED|SUBRUN|NESTED) ",
+                             line)]
+        if len(hits) != 1:
+            raise AssertionError(
+                "want exactly one row for %r, found %d"
+                % (key, len(hits)))
+        return hits[0]
+
+    @staticmethod
+    def step_entries(step_text):
+        """Parse step-manifest lines (LAST-occurrence token split)."""
+        entries = {}
+        order = []
+        for line in step_text.splitlines():
+            if line.startswith("run-id: "):
+                continue
+            head, sep, digest = line.rpartition(" digest=")
+            if not sep:
+                raise AssertionError("bad step line: %r" % line)
+            keypart, sep, log = head.rpartition(" log=")
+            if not sep or not keypart.startswith("step="):
+                raise AssertionError("bad step line: %r" % line)
+            key = keypart[len("step="):]
+            entries[key] = (log, digest)
+            order.append(key)
+        return entries, order
+
+    def wave_keys_full(self):
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            inventory = json.load(handle)
+        keys = [entry["name"] for entry in inventory["drivers"]
+                if entry["role"] == "container"]
+        keys.append("test-c-abi.sh --negative")
+        return keys
+
+    def wave_keys_task(self):
+        return list(TestTaskMode.TIMED_DRIVERS) + [
+            "test-c-abi.sh --negative"]
+
+    def inventory_names_in_order(self):
+        """Manifest inventory names in FILE order.
+
+        Container/host/nested roles only: qualification-role drivers
+        live in the inventory but stay outside the manifest (never
+        executed here, never omitted-listed).
+        """
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            inventory = json.load(handle)
+        return [entry["name"] for entry in inventory["drivers"]
+                if entry["role"] in ("container", "host", "nested")]
+
+    # -- Step 1: writer legs -------------------------------------------
+
+    def test_manifest_schema_v2_header(self):
+        # Full writer run: the tree's 11 legacy headers VERBATIM at
+        # frozen positions + ALL 7 new v2 headers, then byte-equality
+        # with the committed full golden.
+        fix = self.golden_setup("full")
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ev = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        manifest = (ev / "MANIFEST.txt").read_text()
+        lines = manifest.splitlines()
+        self.assertEqual(lines[0], "release evidence manifest")
+        self.assertEqual(lines[1],
+                         "stamp: %s (utc)" % self.GOLDEN_STAMP)
+        self.assertEqual(lines[2], "rev: %s" % self.GOLDEN_REV)
+        self.assertEqual(lines[3],
+                         "image: haskoki-dev:ghc-9.10.3")
+        self.assertEqual(lines[4],
+                         "image id: %s" % DIRECT_FIXED_IMAGE_ID)
+        self.assertEqual(lines[5], "install image: ubuntu:26.04")
+        self.assertEqual(lines[6],
+                         "proxy dir: %s" % (fix["golden_root"] / "pair"))
+        self.assertEqual(lines[7],
+                         "bundle tree: dist-release/haskoki-0.0.0")
+        self.assertEqual(
+            lines[8],
+            "archive: %s" % (ev / "staged"
+                             / "haskoki-0.0.0-linux-x86_64.tar.gz"))
+        self.assertRegex(lines[9], r"^archive sha256: [0-9a-f]{64}$")
+        self.assertEqual(lines[10], "manifest-schema: 2")
+        self.assertEqual(lines[11], "mode: full")
+        self.assertEqual(lines[12], "scope: full")
+        self.assertEqual(lines[13], "run-id: %s" % self.GOLDEN_RUN_ID)
+        self.assertEqual(lines[14],
+                         "freshness-nonce: %s" % self.GOLDEN_NONCE)
+        self.assertEqual(lines[15], "proxy-pair: %s" % self.pair_hash(
+            self.GOLDEN_SHIM, self.GOLDEN_PROXY))
+        self.assertEqual(lines[16],
+                         "checker-pin: %s" % fix["ambient_head"])
+        self.assertEqual(lines[17], "pass: 33 miss: 0 blocked: 0")
+        parsed = self.stub_accept(manifest)
+        self.assertEqual(parsed["omitted"], [])
+        golden = (SCRIPTS / "testdata" / "receipt-full.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_full()),
+            golden)
+
+    def test_task_manifest_lists_every_omitted_step(self):
+        # Task writer run: the omitted set is EXACTLY full-minus-task
+        # in inventory order, then byte-equality with the task golden.
+        fix = self.golden_setup("task")
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+                    / "MANIFEST.txt").read_text()
+        omitted = [line.split(": ", 1)[1]
+                   for line in manifest.splitlines()
+                   if line.startswith("omitted: ")]
+        executed = TestTaskMode.manifest_row_keys(manifest)
+        expected = [name for name in self.inventory_names_in_order()
+                    if name not in executed]
+        self.assertEqual(omitted, expected)
+        self.assertTrue(omitted, "a task receipt omits full-only steps")
+        by_alias = dict(TestTaskMode.ALIAS_MAP)
+        fullonly = set()
+        for key in TestMatrixRow0.FULL_ONLY_KEYS:
+            fullonly.update(by_alias.get(key, [key]))
+        fullonly.update(["test-release-install.sh",
+                         "test-demo-image.sh",
+                         "test-demo-onboarding.sh"])
+        fullonly.discard("test-demo-onboarding.sh (nested)")
+        self.assertEqual(set(omitted), fullonly)
+        parsed = self.stub_accept(manifest)
+        self.assertEqual(parsed["omitted"], omitted)
+        self.assertEqual(parsed["headers"]["mode"], ["task"])
+        self.assertNotIn("freshness-nonce", parsed["headers"])
+        golden = (SCRIPTS / "testdata" / "receipt-task.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_task()),
+            golden)
+
+    def test_omitted_lines_carry_no_hash(self):
+        # Omitted lines are bare inventory keys (charset-pinned, no
+        # digest-sized hex anywhere), then the task golden again.
+        fix = self.golden_setup("task")
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+                    / "MANIFEST.txt").read_text()
+        omitted = [line for line in manifest.splitlines()
+                   if line.startswith("omitted: ")]
+        self.assertTrue(omitted)
+        for line in omitted:
+            self.assertRegex(
+                line, r"^omitted: [A-Za-z0-9][A-Za-z0-9_.-]*\.sh$")
+            self.assertNotRegex(line, r"[0-9a-f]{40}")
+            self.assertNotRegex(line, r"[0-9a-f]{64}")
+        golden = (SCRIPTS / "testdata" / "receipt-task.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_task()),
+            golden)
+
+    def scoped_golden_lines(self):
+        """The frozen 9-line driver-scoped cell body (stage 8's form)."""
+        return ["manifest-schema: 2",
+                "scope: driver:test-loader.sh",
+                "mode: full",
+                "rev: %s" % self.GOLDEN_REV,
+                "cell: test-loader.sh",
+                "rc: 0",
+                "log: cells/test-loader.sh.log",
+                "log-digest: %s" % hashlib.sha256(
+                    b"scoped-log-fixture").hexdigest(),
+                "input: driver=test-loader.sh tier=A"]
+
+    def test_scope_header_per_kind(self):
+        # Full + fallback writers emit their scope header (byte-equal
+        # to their goldens); the DRIVER scope FORMAT is pinned here
+        # (the real cell round trip is staged in stage 8).
+        fix = self.golden_setup("full")
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+                    / "MANIFEST.txt").read_text()
+        self.assertIn("\nscope: full\n", manifest)
+        golden = (SCRIPTS / "testdata" / "receipt-full.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_full()),
+            golden)
+        fix = self.golden_setup("fallback", with_request=False)
+        evar = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        self.emit_ok(fix, evar, scope="release-evidence-fallback")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "release-evidence-fallback")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        self.assertIn("\nscope: release-evidence-fallback\n", manifest)
+        self.assertIn("\nmode: full\n", manifest)
+        golden = (SCRIPTS / "testdata"
+                  / "receipt-fallback.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_full()),
+            golden)
+
+    def test_nested_row_form_preserved(self):
+        # The NESTED line keeps its byte form and gains NO
+        # step-manifest entry (inheritance), then the full golden.
+        fix = self.golden_setup("full")
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ev = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        manifest = (ev / "MANIFEST.txt").read_text()
+        nested = [line for line in manifest.splitlines()
+                  if " NESTED " in line]
+        self.assertEqual(
+            nested,
+            ["test-demo-onboarding.sh NESTED "
+             "parent=test-demo-image.sh (evidence inside parent log)"])
+        entries, _order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertNotIn("test-demo-onboarding.sh", entries)
+        self.assertIn("test-demo-image.sh", entries)
+        golden = (SCRIPTS / "testdata" / "receipt-full.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_full()),
+            golden)
+
+    def test_blocked_row_literal_form(self):
+        # Failed bundle build: the install row keeps the BLOCKED
+        # literal byte-exactly (with the recomputed diagnostic
+        # digest) and binds a step-manifest entry.
+        fix = self.direct_setup()
+        fix["env"] = dict(fix["env"], FAKE_MAKE_RELEASE_RC="1")
+        proc = self.run_phase(fix)
+        self.assertNotEqual(proc.returncode, 0)
+        cands = sorted(p for p in
+                       (fix["dev"] / "dist-release-evidence").iterdir()
+                       if p.is_dir())
+        self.assertEqual(len(cands), 1)
+        ev = cands[0]
+        manifest = (ev / "MANIFEST.txt").read_text()
+        diagnostic = (ev / "test-release-install.sh.log").read_bytes()
+        self.assertEqual(
+            diagnostic,
+            b"install blocked: bundle build/staging failed "
+            b"(see make-release.sh.log and stage-archive.log)\n")
+        row = self.manifest_row(manifest, "test-release-install.sh")
+        self.assertEqual(
+            row,
+            "test-release-install.sh BLOCKED rc=- "
+            "cmd='bash scripts/test-release-install.sh "
+            "<blocked: no fresh bundle>' log=%s "
+            "reason='bundle build failed'"
+            % hashlib.sha256(diagnostic).hexdigest())
+        entries, _order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        log, digest = entries["test-release-install.sh"]
+        self.assertEqual(log, "test-release-install.sh.log")
+        self.assertEqual(digest, hashlib.sha256(diagnostic).hexdigest())
+
+    def test_subrun_row_verbatim(self):
+        # The four SUBRUN lines keep the tree's verbatim form (log= +
+        # logpath= intact, logpath unquoted) with recomputed digests,
+        # then the full golden.
+        fix = self.golden_setup("full")
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ev = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        manifest = (ev / "MANIFEST.txt").read_text()
+        subruns = [line for line in manifest.splitlines()
+                   if " SUBRUN " in line]
+        self.assertEqual(len(subruns), 4)
+        names = sorted(line.split(" SUBRUN ")[0] for line in subruns)
+        self.assertEqual(names, ["compare-direct", "compare-proxy",
+                                 "full-direct", "full-proxy"])
+        for line in subruns:
+            self.assertRegex(
+                line,
+                r"^(full|compare)-(direct|proxy) SUBRUN rc=\d+ "
+                r"findings=\d+ cmd='(?:[^']|'\\'')*' "
+                r"log=[0-9a-f]{64} logpath=\S+$")
+            self.assertEqual(line.count(" log="), 1)
+            self.assertEqual(line.count(" logpath="), 1)
+            name = line.split(" SUBRUN ")[0]
+            phase = name.split("-", 1)[0]
+            rel = line.rsplit(" logpath=", 1)[1]
+            logged = re.search(r" log=([0-9a-f]{64}) ", line).group(1)
+            self.assertEqual(
+                logged,
+                hashlib.sha256(
+                    (ev / "demo-image" / phase / rel)
+                    .read_bytes()).hexdigest(),
+                name)
+        golden = (SCRIPTS / "testdata" / "receipt-full.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_full()),
+            golden)
+
+    def test_demo_parent_phaselogs_kept(self):
+        # The demo parent row keeps phaselogs='...' with all four
+        # recomputed phase digests, then the full golden.
+        fix = self.golden_setup("full")
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ev = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        manifest = (ev / "MANIFEST.txt").read_text()
+        row = self.manifest_row(manifest, "test-demo-image.sh")
+        found = re.search(r"phaselogs='([^']*)'", row)
+        self.assertIsNotNone(found, row)
+        sums = dict(part.split("=", 1)
+                    for part in found.group(1).split())
+        self.assertEqual(sorted(sums),
+                         ["build", "compare", "contracts", "full"])
+        for phase, claimed in sums.items():
+            self.assertRegex(claimed, r"^[0-9a-f]{64}$", phase)
+            self.assertEqual(
+                claimed,
+                hashlib.sha256(
+                    (ev / "demo-image" / ("%s.log" % phase))
+                    .read_bytes()).hexdigest(),
+                phase)
+        golden = (SCRIPTS / "testdata" / "receipt-full.txt").read_text()
+        self.assertEqual(
+            self.normalize_for_golden(manifest,
+                                      self.wave_keys_full()),
+            golden)
+
+    def test_whitespace_evidence_path_round_trips(self):
+        # A whitespace-bearing evidence root: sq-escaped path=/cmd=
+        # fields write, parse back to the real bytes, and rehash; a
+        # BARE (unquoted) path= never appears.
+        fix = self.golden_setup("white space")
+        ev = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        self.assertIn(" ", str(ev))
+        self.emit_ok(fix, ev, scope="full")
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        self.assertNotRegex(manifest, r"path=/")
+        checked = 0
+        saw_spaced_cmd = False
+        for line in manifest.splitlines():
+            match = re.match(
+                r"^(\S.*?) (PASS|MISS) rc=\d+ "
+                r"cmd='((?:[^']|'\\'')*)' log=([0-9a-f]{64}) "
+                r"digest=([0-9a-f]{64}) path='((?:[^']|'\\'')*)'",
+                line)
+            if match is None:
+                continue
+            _key, _status, cmd, logged, digest, path = match.groups()
+            real = ev / self.unsq(path)
+            self.assertTrue(real.is_file(), line)
+            actual = hashlib.sha256(real.read_bytes()).hexdigest()
+            self.assertEqual(logged, actual, line)
+            self.assertEqual(digest, actual, line)
+            if "white space" in self.unsq(cmd):
+                saw_spaced_cmd = True
+            checked += 1
+        self.assertTrue(checked, "no sq-quoted rows parsed")
+        self.assertTrue(saw_spaced_cmd,
+                        "no recorded cmd carries the spaced root")
+        entries, _order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        for key, (log, digest) in entries.items():
+            target = ev / log
+            self.assertTrue(target.is_file(), key)
+            self.assertEqual(
+                hashlib.sha256(target.read_bytes()).hexdigest(),
+                digest, key)
+
+    def test_incomplete_write_invalid(self):
+        # A writer run killed mid-evidence-phase publishes NOTHING
+        # (neither MANIFEST.txt nor receipt.txt); the control (same
+        # world, allowed to finish) publishes both.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-incomplete")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        self.emit_ok(fix, evar, scope="full")
+        started = self.fresh_path("install-started")
+        go = self.fresh_path("install-go")
+        (fix["dev"] / "scripts" / "test-release-install.sh").write_text(
+            "#!/bin/sh\n# %s: blocking install leg (fixture only).\n"
+            "printf '%%s\\n' scripts/test-release-install.sh"
+            " >> \"$T0_CALL_LOG\"\n"
+            ": > \"$T0_INSTALL_STARTED\"\n"
+            "_n=0\n"
+            "while [ ! -f \"$T0_INSTALL_GO\" ] && [ \"$_n\" -lt 600 ]; do\n"
+            "  sleep 0.1\n"
+            "  _n=$((_n + 1))\n"
+            "done\nexit 0\n" % STUB_SENTINEL)
+        env = dict(fix["env"], T0_INSTALL_STARTED=str(started),
+                   T0_INSTALL_GO=str(go))
+        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
+        proc = subprocess.Popen(
+            ["bash", "scripts/release-evidence.sh", "--evidence-only",
+             str(evar), "--scope", "full"],
+            cwd=str(fix["dev"]), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True)
+        try:
+            deadline = time.time() + 120
+            while not started.exists() and time.time() < deadline:
+                time.sleep(0.1)
+            self.assertTrue(started.exists(),
+                            "the install leg never started")
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=60)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=60)
+            proc.stdout.close()
+            proc.stderr.close()
+        self.assertFalse((evar / "MANIFEST.txt").exists(),
+                         "a killed run must not publish a manifest")
+        self.assertFalse((evar / "receipt.txt").exists(),
+                         "a killed run must not publish a receipt")
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-complete")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        self.emit_ok(fix, evar, scope="full")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((evar / "MANIFEST.txt").is_file())
+        self.assertTrue((evar / "receipt.txt").is_file())
+
+    def test_step_manifest_written_at_record(self):
+        # Real full writer run: step-manifest.txt carries the run-id
+        # header + one entry per recorded step (NESTED excluded), every
+        # log evidence-relative, and every row triple-bound
+        # (receipt path= == manifest relpath == recomputed bytes).
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-stepmanifest")
+        evar.mkdir()
+        run_id = "bank-20260601T000000Z-abc1234-abcdef"
+        (evar / "run-request.json").write_text(json.dumps(
+            {"rev": "ab" * 20, "nonce": "abcdef0123456789",
+             "checkout_dir": str(fix["dev"]), "run_id": run_id},
+            indent=2, sort_keys=True) + "\n")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        step_lines = (evar / "step-manifest.txt").read_text().splitlines()
+        self.assertEqual(step_lines[0], "run-id: %s" % run_id)
+        entries, _order = self.step_entries(
+            "\n".join(step_lines) + "\n")
+        parsed = self.stub_accept(manifest)
+        row_keys = [key for key, status, _line in parsed["rows"]
+                    if status in ("PASS", "MISS", "BLOCKED", "SUBRUN")]
+        self.assertEqual(sorted(entries), sorted(row_keys))
+        self.assertNotIn("test-demo-onboarding.sh", entries)
+        for key in row_keys:
+            line = self.manifest_row(manifest, key)
+            log, digest = entries[key]
+            if key in ("full-direct", "full-proxy", "compare-direct",
+                       "compare-proxy"):
+                phase = key.split("-", 1)[0]
+                logged = re.search(r" log=([0-9a-f]{64}) ",
+                                   line).group(1)
+                rel = line.rsplit(" logpath=", 1)[1]
+                self.assertEqual(
+                    log, "demo-image/%s/%s" % (phase, rel), key)
+            else:
+                found = re.search(r" path='((?:[^']|'\\'')*)'",
+                                  line)
+                self.assertIsNotNone(found, line)
+                self.assertEqual(log, self.unsq(found.group(1)), key)
+                logged = re.search(r" log=([0-9a-f]{64}) ",
+                                   line).group(1)
+            self.assertFalse(log.startswith("/"), key)
+            target = evar / log
+            self.assertTrue(target.is_file(), key)
+            actual = hashlib.sha256(target.read_bytes()).hexdigest()
+            self.assertEqual(digest, actual, key)
+            self.assertEqual(logged, actual, key)
+        honesty = {
+            "static-region": ["static region"],
+            "forced-clean-build": ["cabal build all"],
+            "hook-gate": ["make-release.sh --check-hooks-only"],
+            "cabal-test-all": ["cabal test all"],
+            "consumer-check": ["check-consumer.sh"],
+            "bench-self-test": ["--self-test"],
+            "sdist": ["cabal sdist"],
+            "usdt-off-built-lib": ["cabal build flib:haskoki",
+                                   "check-usdt-probes.py"],
+            "executed-join": ["check-test-execution.py --collect"],
+            "funnel-cwd": ["check-funnel-cwd.sh"],
+            "fast-lane": ["ci-pkcs11-lane.sh fast"],
+            "baseline-verdict": ["check-pkcs11-baseline.py"]}
+        for key, needles in honesty.items():
+            line = self.manifest_row(manifest, key)
+            found = re.search(r"cmd='((?:[^']|'\\'')*)'", line)
+            self.assertIsNotNone(found, line)
+            cmd = self.unsq(found.group(1))
+            for needle in needles:
+                self.assertIn(needle, cmd, key)
+
+    def test_step_manifest_fresh_dir_asserted(self):
+        # bank-run refuses a NON-EMPTY evidence dir (pre-existing
+        # generation bytes can never sit under a fresh run): the
+        # collision is detected before any checkout, and the planted
+        # bytes are left untouched.
+        outer = self.make_outer(name="ws-fresh")
+        src = self.make_source({"app.txt": "v1\n"}, name="src-fresh")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        nonce = fresh_nonce()
+        run_id = "bank-20260601T000000Z-%s-%s" % (head[:7], nonce[:6])
+        target = (outer / "ws" / "evidence" / "bank-runs" / run_id)
+        target.mkdir(parents=True)
+        (target / "prior-run-junk.txt").write_text("stale bytes\n")
+        bindir = self.fresh_path("freshbin")
+        bindir.mkdir()
+        self.write_stub(
+            bindir / "date",
+            "#!/bin/sh\n# %s: frozen clock (fixture only).\n"
+            "printf '%%s\\n' \"20260601T000000Z\"\n" % STUB_SENTINEL)
+        env = dict(self.env_base,
+                   PATH=str(bindir) + os.pathsep
+                   + self.env_base.get("PATH", ""),
+                   HASKOKI_WS_ROOT=str(outer))
+        proc = subprocess.run(
+            ["bash", str(BANK_RUN), "--rev", head, "--nonce", nonce],
+            cwd=str(self.tmp), env=env,
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("evidence dir collision", proc.stderr)
+        self.assertEqual(
+            sorted(p.name for p in target.iterdir()),
+            ["prior-run-junk.txt"])
+        self.assertEqual((target / "prior-run-junk.txt").read_text(),
+                         "stale bytes\n")
+
+    def test_provenance_consumed_by_next_run(self):
+        # Real writer bytes staged as the previous receipt: the REAL
+        # controller parses the banked pin/pair/image (extracted
+        # function pins the exact values) and a next bank-run CONSUMES
+        # them (matching identities dispatch task; a tampered pin
+        # forces full with the latch message).
+        fix = self.direct_setup()
+        worlds = self.task_setup(classifier=STUB_CLASSIFIER_TASK)
+        evar = self.fresh_path("ev-prov")
+        evar.mkdir()
+        self.repin_tree_baseline(fix, worlds["c2"], worlds["c2"])
+        docker = (Path(fix["env"]["PATH"].split(os.pathsep)[0])
+                  / "docker")
+        docker.write_text(docker.read_text().replace(
+            DIRECT_FIXED_IMAGE_ID, worlds["toolchain"]))
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar),
+                          HASKOKI_PROXY_DIR=str(worlds["pair"]))
+        self.emit_ok(fix, evar, scope="full")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        func = subprocess.run(
+            ["sed", "-n", "/^parse_banked_identities()/,/^}/p",
+             str(BANK_RUN)],
+            capture_output=True, text=True, check=True).stdout
+        self.assertIn("proxy-pair:", func)
+        probe = subprocess.run(
+            ["bash", "-c",
+             func + "\nparse_banked_identities \"$1\"",
+             "probe", str(evar / "MANIFEST.txt")],
+            capture_output=True, text=True)
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        pin, pair, image = probe.stdout.splitlines()
+        self.assertEqual(pin, worlds["c2"])
+        self.assertEqual(pair, self.pair_hash(b"shim-v1", b"proxy-v1"))
+        self.assertEqual(image, worlds["toolchain"])
+        store = (worlds["outer"] / "ws" / "evidence"
+                 / "bank-receipts")
+        gen = next(iter(store.glob("%s-*" % worlds["parent"])))
+        (gen / "receipt.txt").write_text(manifest)
+        proc, nonce = self.run_bank(worlds["bank"], worlds["head"],
+                                    worlds["src"], worlds["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(worlds["outer"], worlds["head"], nonce)
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], False)
+        self.assertEqual(final["mode"], "task")
+        self.assertEqual((ev / "stub-executed.txt").read_text().strip(),
+                         "task")
+        tampered = manifest.replace(
+            "checker-pin: %s" % worlds["c2"],
+            "checker-pin: %s" % worlds["c1"], 1)
+        self.assertNotEqual(tampered, manifest)
+        (gen / "receipt.txt").write_text(tampered)
+        proc, nonce = self.run_bank(worlds["bank"], worlds["head"],
+                                    worlds["src"], worlds["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(worlds["outer"], worlds["head"], nonce)
+        final = self.read_json(ev / "run-request.json")
+        self.assertIs(final["identity_changed"], True)
+        self.assertEqual(final["mode"], "full")
+        self.assertIn("banked checker pin differs", proc.stderr)
+
+    def test_atomic_publish_with_older_receipt_present(self):
+        # An older receipt.txt in the evidence dir is REPLACED
+        # atomically: the published receipt is byte-identical to the
+        # just-written manifest, with no temp residue left behind.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-publish")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        self.emit_ok(fix, evar, scope="full")
+        (evar / "receipt.txt").write_bytes(
+            b"stale receipt bytes from a prior run\n")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        published = (evar / "receipt.txt").read_bytes()
+        manifest = (evar / "MANIFEST.txt").read_bytes()
+        self.assertEqual(published, manifest)
+        self.assertNotIn(b"stale receipt bytes", published)
+        self.assertEqual(sorted(p.name for p in evar.glob(".receipt.*")),
+                         [])
+
+    def test_manifest_consumers_untouched(self):
+        # Zero migration: every existing MANIFEST.txt parse (the
+        # frozen expressions, replicated verbatim) still parses the
+        # v2 writer output and the rehashed digests still match.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-consumers")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        evar = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        self.assertRegex(manifest, r"archive sha256: [0-9a-f]{64}")
+        self.assertIn("image id: %s" % DIRECT_FIXED_IMAGE_ID, manifest)
+        self.assertIn("pass: 33 miss: 0 blocked: 0", manifest)
+        step_lines = [ln for ln in manifest.splitlines()
+                      if re.match(r"^[A-Za-z0-9].* (PASS|MISS|BLOCKED) "
+                                  r"rc=", ln)]
+        self.assertEqual(len(step_lines), 33)
+        for ln in step_lines:
+            logged = re.search(r"log=([0-9a-f]{64})", ln)
+            self.assertIsNotNone(logged, ln)
+            name = ln.split(" PASS rc=")[0].split(" MISS rc=")[0].split(
+                " BLOCKED rc=")[0]
+            if name in self.NONDRIVER_ORDER:
+                continue
+            if name == "test-c-abi.sh --negative":
+                log = evar / "test-c-abi-negative.log"
+            elif name == "test-demo-image.sh":
+                log = evar / "test-demo-image.sh.log"
+            elif name == "make-release.sh":
+                log = evar / "make-release.sh.log"
+            elif name == "test-release-install.sh":
+                log = evar / "test-release-install.sh.log"
+            else:
+                log = evar / ("%s.log" % name)
+            self.assertEqual(logged.group(1),
+                             hashlib.sha256(log.read_bytes())
+                             .hexdigest(), name)
+        subruns = [line for line in manifest.splitlines()
+                   if re.match(r"^(full|compare)-(direct|proxy) SUBRUN ",
+                               line)]
+        self.assertEqual(len(subruns), 4)
+        for line in subruns:
+            name = line.split(" SUBRUN ")[0]
+            phase = name.split("-", 1)[0]
+            logged = re.search(r"log=([0-9a-f]{64})", line)
+            path = re.search(r"logpath=(\S+)", line)
+            self.assertIsNotNone(logged, line)
+            self.assertIsNotNone(path, line)
+            target = evar / "demo-image" / phase / path.group(1)
+            self.assertEqual(
+                logged.group(1),
+                hashlib.sha256(target.read_bytes()).hexdigest(), name)
+        nested = [line for line in manifest.splitlines()
+                  if line.startswith("test-demo-onboarding.sh ")]
+        self.assertEqual(len(nested), 1)
+        self.assertIn("NESTED", nested[0])
+        self.assertIn("parent=test-demo-image.sh", nested[0])
+
+    def test_writer_round_trip_stub_accept_with_subruns(self):
+        # stage 3's actual writer output incl. SUBRUN rows feeds a STUB
+        # accept (parse-only): every header/row parses, every SUBRUN
+        # row binds its step-manifest entry + bytes. The full round
+        # trip is re-proven against the real verifier in stage 4.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-roundtrip")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        evar = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        manifest = (evar / "MANIFEST.txt").read_text()
+        parsed = self.stub_accept(manifest)
+        self.assertEqual(
+            sorted(parsed["headers"]),
+            ["archive", "archive sha256", "bundle tree",
+             "checker-pin", "freshness-nonce", "image", "image id",
+             "install image", "manifest-schema", "mode", "pass",
+             "proxy dir", "proxy-pair", "rev", "run-id", "scope",
+             "stamp", "title"])
+        self.assertEqual(parsed["headers"]["manifest-schema"], ["2"])
+        self.assertEqual(parsed["headers"]["mode"], ["full"])
+        self.assertEqual(parsed["omitted"], [])
+        kinds = {}
+        for _key, status, _line in parsed["rows"]:
+            kinds[status] = kinds.get(status, 0) + 1
+        self.assertEqual(kinds,
+                         {"PASS": 33, "SUBRUN": 4, "NESTED": 1})
+        entries, _order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        for key, status, line in parsed["rows"]:
+            if status != "SUBRUN":
+                continue
+            log, digest = entries[key]
+            target = evar / log
+            logged = re.search(r" log=([0-9a-f]{64}) ", line).group(1)
+            self.assertEqual(
+                hashlib.sha256(target.read_bytes()).hexdigest(),
+                digest, key)
+            self.assertEqual(logged, digest, key)
+
+    def install_miss_world(self, delete_log):
+        """Evidence world whose install leg exits 1 (+/- its log).
+
+        The stub records the argv it OBSERVED (an independent channel
+        for the recorded cmd=) and optionally unlinks its own log
+        before failing, driving the two frozen MISS byte forms
+        through the REAL writer.
+        """
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-installmiss")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        self.emit_ok(fix, evar, scope="full")
+        argv_seen = self.fresh_path("install-argv-seen")
+        body = ("#!/bin/sh\n# %s: failing install leg (fixture only).\n"
+                "printf '%%s\\n' \"$*\" > \"$T0_INSTALL_ARGV\"\n"
+                % STUB_SENTINEL)
+        if delete_log:
+            body += ("rm -f \"$HASKOKI_EVIDENCE_DIR/"
+                     "test-release-install.sh.log\"\n")
+        body += "exit 1\n"
+        (fix["dev"] / "scripts"
+         / "test-release-install.sh").write_text(body)
+        fix["env"] = dict(fix["env"],
+                          T0_INSTALL_ARGV=str(argv_seen))
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        return fix, evar, argv_seen
+
+    def test_miss_absent_log_byte_form(self):
+        # Failing step with its log deleted: the MISS row byte-equals
+        # the MISS-ABSENT literal (EMPTY log=, dash markers, frozen
+        # field order) and the step entry carries -- markers.
+        _fix, evar, argv_seen = self.install_miss_world(
+            delete_log=True)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        observed = argv_seen.read_text().splitlines()
+        self.assertEqual(len(observed), 1)
+        cmd = ("HASKOKI_REQUIRE_EXPLICIT_ARGS=1 timeout -s KILL 900 "
+               "bash scripts/test-release-install.sh %s"
+               % observed[0])
+        hand = TestFastLane.read_handoff(evar / "bundle-handoff.env")
+        row = self.manifest_row(manifest, "test-release-install.sh")
+        self.assertEqual(
+            row,
+            "test-release-install.sh MISS rc=1 cmd='%s' "
+            "log= digest=- path=- treedigest=%s archivedigest=%s"
+            % (self.sq(cmd), hand["TREE_DIGEST"],
+               hand["ARCHIVE_DIGEST"]))
+        self.assertIn("pass: 20 miss: 1 blocked: 0", manifest)
+        entries, _order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(entries["test-release-install.sh"],
+                         ("--", "--"))
+
+    def test_miss_with_surviving_log_verified(self):
+        # BYTE-FORM half (the reader half,
+        # test_miss_surviving_log_real_reader_refuses, runs in Task
+        # 4): failing step with its log kept -- the MISS row carries
+        # the REAL digest twice (log= == digest=) and both verify
+        # against the surviving bytes.
+        _fix, evar, argv_seen = self.install_miss_world(
+            delete_log=False)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        observed = argv_seen.read_text().splitlines()
+        self.assertEqual(len(observed), 1)
+        cmd = ("HASKOKI_REQUIRE_EXPLICIT_ARGS=1 timeout -s KILL 900 "
+               "bash scripts/test-release-install.sh %s"
+               % observed[0])
+        digest = hashlib.sha256(
+            (evar / "test-release-install.sh.log")
+            .read_bytes()).hexdigest()
+        hand = TestFastLane.read_handoff(evar / "bundle-handoff.env")
+        row = self.manifest_row(manifest, "test-release-install.sh")
+        self.assertEqual(
+            row,
+            "test-release-install.sh MISS rc=1 cmd='%s' log=%s "
+            "digest=%s path='test-release-install.sh.log' "
+            "treedigest=%s archivedigest=%s"
+            % (self.sq(cmd), digest, digest, hand["TREE_DIGEST"],
+               hand["ARCHIVE_DIGEST"]))
+        entries, _order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(entries["test-release-install.sh"],
+                         ("test-release-install.sh.log", digest))
+
+    def test_direct_writer_nonce_none_advisory(self):
+        # BYTE-FORM half (the reader half,
+        # test_nonce_none_real_reader_refuses, runs in stage 4): a
+        # direct (no-bank-run) writer emits the freshness-nonce: none
+        # grammar exception + run-id: none, both parsing by shape.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-direct")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        self.emit_ok(fix, evar, scope="full")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        self.assertIn("\nrun-id: none\n", manifest)
+        self.assertIn("\nfreshness-nonce: none\n", manifest)
+        parsed = self.stub_accept(manifest)
+        self.assertEqual(parsed["headers"]["run-id"], ["none"])
+        self.assertEqual(parsed["headers"]["freshness-nonce"], ["none"])
+        for value in parsed["headers"]["freshness-nonce"]:
+            self.assertRegex(value, r"^(none|[0-9a-f]{16})$")
+
+    def test_step_manifest_single_writer(self):
+        # One producer at a time, in run order: the step-manifest
+        # entry sequence is EXACTLY the record-time order (non-driver
+        # rows in run-gates execution order, driver rows in inventory
+        # order with the SUBRUN entries composed just before their
+        # demo parent is recorded).
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-singlewriter")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        evar = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        step_lines = (evar / "step-manifest.txt").read_text().splitlines()
+        self.assertRegex(step_lines[0], r"^run-id: \S+$")
+        _entries, order = self.step_entries("\n".join(step_lines) + "\n")
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            inventory = json.load(handle)
+        container = [entry["name"] for entry in inventory["drivers"]
+                     if entry["role"] == "container"]
+        expected = (list(self.NONDRIVER_ORDER) + container
+                    + ["test-c-abi.sh --negative", "make-release.sh",
+                       "test-release-install.sh", "full-direct",
+                       "full-proxy", "compare-direct", "compare-proxy",
+                       "test-demo-image.sh"])
+        self.assertEqual(order, expected)
+
+    def test_scoped_golden_printf_format(self):
+        # The committed scoped golden is EXACTLY the 9-printf-line
+        # driver-scoped shape (no legacy headers, no key-first rows).
+        # The real cell producer lands in stage 8; this pins its
+        # byte form.
+        rendered = "\n".join(self.scoped_golden_lines()) + "\n"
+        golden = (SCRIPTS / "testdata"
+                  / "receipt-scoped.txt").read_text()
+        self.assertEqual(rendered, golden)
+        parsed = self.stub_accept(golden)
+        self.assertEqual(
+            sorted(parsed["headers"]),
+            ["cell", "input", "log", "log-digest", "manifest-schema",
+             "mode", "rc", "rev", "scope"])
+        self.assertEqual(parsed["rows"], [])
+        self.assertEqual(parsed["omitted"], [])
+
+    def test_step_manifest_append_callers_all_four(self):
+        # The shared snippet owns init+append+encoding (single
+        # implementation, no sq() override) and exactly the four
+        # producer sites call it: record(), record_gate(), the
+        # SUBRUN acceptance site, record_blocked().
+        snippet = (SCRIPTS / "step-manifest.sh").read_text()
+        self.assertIn("sqm()", snippet)
+        self.assertIn("init_step_manifest()", snippet)
+        self.assertIn("step_manifest_append()", snippet)
+        self.assertNotIn("\nsq()", snippet)
+        release = (SCRIPTS / "release-evidence.sh").read_text()
+        gates = (SCRIPTS / "run-gates.sh").read_text()
+        self.assertIn("step-manifest.sh", release)
+        self.assertIn("step-manifest.sh", gates)
+
+        def body_of(text, start):
+            begin = text.index(start)
+            end = text.index("\n}\n", begin)
+            return text[begin:end]
+
+        for name, text in (("record() {", release),
+                           ("record_blocked() {", release),
+                           ("join_subrun_receipts() {", release),
+                           ("record_gate() {", gates)):
+            with self.subTest(site=name):
+                self.assertIn("step_manifest_append",
+                              body_of(text, name))
+
+    def test_step_manifest_newline_refuses(self):
+        # The REAL snippet under sh AND bash (env-carried evidence
+        # root, like both runners): a newline in key/path refuses the
+        # record (nonzero exit, nothing appended); a "/" in a key
+        # sanitizes the logs/ FILENAME only (no directory escape);
+        # the control appends and echoes the relpath.
+        snippet = SCRIPTS / "step-manifest.sh"
+        self.assertTrue(snippet.is_file())
+        for shell in ("sh", "bash"):
+            with self.subTest(shell=shell):
+                evar = self.fresh_path("ev-snippet-%s" % shell)
+                evar.mkdir()
+                env = dict(self.env_base,
+                           HASKOKI_EVIDENCE_DIR=str(evar))
+                log = evar / "some.log"
+                log.write_bytes(b"snippet bytes\n")
+                digest = hashlib.sha256(b"snippet bytes\n").hexdigest()
+                script = (
+                    ". %s && init_step_manifest"
+                    " && step_manifest_append 'ok-key' %s %s"
+                    % (shlex.quote(str(snippet)),
+                       shlex.quote(str(log)), digest))
+                proc = subprocess.run(
+                    [shell, "-c", script], capture_output=True,
+                    text=True, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout.strip(), "some.log")
+                for bad_key, bad_path in (("bad\nkey", str(log)),
+                                          ("ok-key", "bad\npath")):
+                    before = (evar / "step-manifest.txt").read_text()
+                    proc = subprocess.run(
+                        [shell, "-c",
+                         ". %s && step_manifest_append %s %s %s"
+                         % (shlex.quote(str(snippet)),
+                            shlex.quote(bad_key),
+                            shlex.quote(bad_path), digest)],
+                        capture_output=True, text=True, env=env)
+                    self.assertNotEqual(proc.returncode, 0, bad_key)
+                    self.assertEqual(
+                        (evar / "step-manifest.txt").read_text(), before)
+                outside = self.fresh_path("outside-%s.log" % shell)
+                outside.write_bytes(b"outside bytes\n")
+                outside_digest = hashlib.sha256(
+                    b"outside bytes\n").hexdigest()
+                proc = subprocess.run(
+                    [shell, "-c",
+                     ". %s && step_manifest_append %s %s %s"
+                     % (shlex.quote(str(snippet)),
+                        shlex.quote("a/b"),
+                        shlex.quote(str(outside)), outside_digest)],
+                    capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                entries, _order = self.step_entries(
+                    (evar / "step-manifest.txt").read_text())
+                self.assertEqual(entries["a/b"],
+                                 ("logs/a_b.log", outside_digest))
+                self.assertFalse((evar / "logs" / "a").exists())
+                self.assertEqual((evar / "logs" / "a_b.log").read_bytes(),
+                                 b"outside bytes\n")
+
+    def test_record_gate_missing_evidence_fails_closed(self):
+        # record_gate() with rc=0 but no log records MISS-ABSENT with
+        # the TRUE rc (exit 0 -- the run outcome stands; the MISS
+        # status refuses at VERIFY time, never at record time, so a
+        # held-descriptor plant cannot fail a passed run); both MISS
+        # forms + the PASS form record through the REAL function
+        # (extracted verbatim with fast_sq, the shared snippet
+        # alongside).
+        funcs = subprocess.run(
+            ["sed", "-n", "/^fast_sq() {/,/^}$/p;"
+             "/^record_gate() {/,/^}$/p",
+             str(SCRIPTS / "run-gates.sh")],
+            capture_output=True, text=True, check=True).stdout
+        self.assertIn("record_gate() {", funcs)
+        self.assertIn("fast_sq() {", funcs)
+        harness = self.fresh_path("record-gate-harness.sh")
+        harness.write_text(funcs)
+        evar = self.fresh_path("ev-recordgate")
+        evar.mkdir()
+        env = dict(self.env_base,
+                   HASKOKI_EVIDENCE_DIR=str(evar))
+
+        def call(*argv):
+            return subprocess.run(
+                ["bash", "-c",
+                 ". %s && . %s && record_gate %s"
+                 % (shlex.quote(str(SCRIPTS / "step-manifest.sh")),
+                    shlex.quote(str(harness)),
+                    " ".join(shlex.quote(part) for part in argv))],
+                capture_output=True, text=True, env=env)
+
+        proc = call("some-key", "0", str(evar / "absent.log"),
+                    "some command")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(
+            (evar / "run-gates-rows.txt").read_text(),
+            "some-key MISS rc=0 cmd='some command' "
+            "log= digest=- path=-\n")
+        entries, _order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(entries["some-key"], ("--", "--"))
+        proc = call("absent-key", "1", str(evar / "absent.log"),
+                    "some command")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(
+            "absent-key MISS rc=1 cmd='some command' "
+            "log= digest=- path=-\n",
+            (evar / "run-gates-rows.txt").read_text())
+        entries, _order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(entries["absent-key"], ("--", "--"))
+        log = evar / "kept.log"
+        log.write_bytes(b"kept bytes\n")
+        digest = hashlib.sha256(b"kept bytes\n").hexdigest()
+        proc = call("miss-key", "1", str(log), "some command")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(
+            "miss-key MISS rc=1 cmd='some command' log=%s "
+            "digest=%s path='kept.log'\n" % (digest, digest),
+            (evar / "run-gates-rows.txt").read_text())
+        proc = call("pass-key", "0", str(log), "some command")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(
+            "pass-key PASS rc=0 cmd='some command' log=%s "
+            "digest=%s path='kept.log'\n" % (digest, digest),
+            (evar / "run-gates-rows.txt").read_text())
+        entries, _order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(entries["miss-key"], ("kept.log", digest))
+        self.assertEqual(entries["pass-key"], ("kept.log", digest))
+
+    def test_step_manifest_checkout_log_copied(self):
+        # Checkout-log rule, both branches: a run-gates checkout log
+        # is COPIED under evidence logs/ (bytes identical, digest
+        # recomputed); a log already under the root keeps its relpath
+        # with NO copy.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-checkoutlog")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        evar = Path(fix["env"]["HASKOKI_EVIDENCE_DIR"])
+        entries, _order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        log, digest = entries["forced-clean-build"]
+        self.assertEqual(log, "logs/forced-clean-build.log")
+        original = fix["dev"] / "haskell-build.log"
+        copy = evar / "logs" / "forced-clean-build.log"
+        self.assertTrue(copy.is_file())
+        self.assertEqual(copy.read_bytes(), original.read_bytes())
+        self.assertEqual(hashlib.sha256(copy.read_bytes()).hexdigest(),
+                         digest)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        row = self.manifest_row(manifest, "forced-clean-build")
+        self.assertIn("path='logs/forced-clean-build.log'", row)
+        log, digest = entries["fast-lane"]
+        self.assertEqual(log, "fast-lane.log")
+        self.assertFalse((evar / "logs" / "fast-lane.log").exists())
+        self.assertEqual(
+            hashlib.sha256((evar / "fast-lane.log").read_bytes())
+            .hexdigest(), digest)
+
+    def test_task3_fixtures_derive_from_owned_cells(self):
+        # Frozen naming rule: the stage-3 owned local cells carry the
+        # staged TestManifestWriter scoped command, and stage 3 filled
+        # nothing else. Inputs + receipt key pinned from the staged row.
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        by_key = {row["key"]: row for row in matrix["rows"]}
+        owned = [(row["key"], column)
+                 for row in matrix["rows"]
+                 for column, cell in row["cells"].items()
+                 if cell["owner"] == 3]
+        self.assertEqual(sorted(owned),
+                         [("default-writer", "local_full"),
+                          ("default-writer", "local_task")])
+        for key, column in owned:
+            with self.subTest(cell=(key, column)):
+                cell = by_key[key]["cells"][column]
+                self.assertEqual(shlex.split(cell["cmd"]),
+                                 self.SCOPED_ARGV)
+        self.assertEqual(by_key["default-writer"]["inputs"],
+                         ["scripts/run-gates.sh"])
+        self.assertEqual(by_key["default-writer"]["receipt_key"],
+                         "writer")
 
 
 if __name__ == "__main__":

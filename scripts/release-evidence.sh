@@ -109,6 +109,15 @@ set -u
 HERE=$(dirname "$0")
 PKG="$HERE/.."
 cd "$PKG" || exit 1
+# Step-manifest shared snippet (sourced when present; contexts whose
+# copy predates it -- the frozen test-release-evidence.py fixture
+# allowlist copies only this file + gate-concurrency.sh -- run in
+# legacy shape without step-manifest entries. Receipts without a
+# step-manifest are never accepted by the stage 4 verifier, so the
+# degradation fails closed at verification time.
+if [ -f "scripts/step-manifest.sh" ]; then
+  . "scripts/step-manifest.sh"
+fi
 
 IMAGE="${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"
 INSTALL_IMAGE="${HASKOKI_INSTALL_IMAGE:-ubuntu:26.04}"
@@ -136,8 +145,13 @@ if [ $# -gt 0 ]; then
   elif [ $# -eq 4 ] && [ "$1" = "--check-bundle" ] && [ "$3" = "--scope" ] \
       && [ -n "$2" ]; then
     PHASE_DIR="$2"; PHASES="check"; SCOPE_REQ="$4"
+  elif [ $# -eq 2 ] && [ "$1" = "--scope" ] && [ -n "$2" ]; then
+    # Direct both-phases run with an explicit scope (the qualification
+    # fallback passes --scope release-evidence-fallback); same
+    # in-process dispatch as no-arg, no default scope injected.
+    SCOPE_REQ="$2"
   else
-    echo "usage: $0 [--emit-bundle DIR --scope S | --evidence-only DIR --scope S | --check-bundle DIR --scope S]" >&2
+    echo "usage: $0 [--emit-bundle DIR --scope S | --evidence-only DIR --scope S | --check-bundle DIR --scope S | --scope S]" >&2
     exit 2
   fi
 fi
@@ -291,6 +305,7 @@ nested = [f"{n}:{seen[n][1]}" for n in order if seen[n][0] == "nested"]
 print(f"CONTAINER_DRIVERS='{' '.join(container)}'")
 print(f"HOST_DRIVERS='{' '.join(host)}'")
 print(f"NESTED_DRIVERS='{' '.join(nested)}'")
+print(f"FULL_ORDER='{' '.join(n for n in order if seen[n][0] in ('container', 'host', 'nested'))}'")
 for tier in ("A", "B", "C"):
     members = [n for n in order if tiers.get(n) == tier]
     print(f"TIER_{tier}='{' '.join(members)}'")
@@ -400,6 +415,10 @@ record() {
   # digest, ever. A MISS records the best-effort digest (possibly
   # empty when the unit left no log): the miss verdict is itself the
   # fail-closed outcome and the manifest still fails overall.
+  # Schema v2 rows carry digest= (== log=) + path= (evidence-relative,
+  # sq-escaped) after log=; a MISS with no digestable log takes the
+  # MISS-ABSENT form (log= EMPTY, digest=- path=-). Every record also
+  # appends its step-manifest entry via the shared snippet.
   if [ "$2" -eq 0 ]; then
     if [ ! -f "$3" ] || [ ! -r "$3" ]; then
       fail "evidence missing/unreadable at record time: $1 ($3)"
@@ -409,25 +428,53 @@ record() {
   else
     SUM=$(sha256sum "$3" 2>/dev/null | awk '{print $1}')
   fi
+  # Step-manifest entry (guarded: legacy copies without the snippet
+  # degrade to a prefix-strip relpath for path=; receipts without a
+  # step-manifest are never accepted by the stage 4 verifier).
+  if command -v step_manifest_append >/dev/null 2>&1; then
+    if [ -n "$SUM" ]; then
+      REC_REL=$(step_manifest_append "$1" "$3" "$SUM") \
+        || fail "release-evidence.sh: cannot record step manifest for $1"
+    else
+      step_manifest_append "$1" "" "" >/dev/null \
+        || fail "release-evidence.sh: cannot record step manifest for $1"
+      REC_REL="--"
+    fi
+  else
+    case "$3" in
+      "$EVIDENCE_DIR"/*) REC_REL=${3#"$EVIDENCE_DIR"/} ;;
+      *) REC_REL=$3 ;;
+    esac
+  fi
   CMD_ESC=$(sq "$4")
+  REL_ESC=$(sq "$REC_REL")
   EXTRA_FIELDS=""
   [ $# -ge 5 ] && EXTRA_FIELDS=" $5"
   if [ "$2" -eq 0 ]; then
     echo "PASS: $1 (log: $3)"
     PASS=$((PASS + 1))
-    RESULTS="$RESULTS$1 PASS rc=$2 cmd='$CMD_ESC' log=$SUM$EXTRA_FIELDS
+    RESULTS="$RESULTS$1 PASS rc=$2 cmd='$CMD_ESC' log=$SUM digest=$SUM path='$REL_ESC'$EXTRA_FIELDS
 "
   else
     echo "MISS: $1 rc=$2 (log: $3)"
     MISS=$((MISS + 1))
-    RESULTS="$RESULTS$1 MISS rc=$2 cmd='$CMD_ESC' log=$SUM$EXTRA_FIELDS
+    if [ -n "$SUM" ]; then
+      RESULTS="$RESULTS$1 MISS rc=$2 cmd='$CMD_ESC' log=$SUM digest=$SUM path='$REL_ESC'$EXTRA_FIELDS
 "
+    else
+      RESULTS="$RESULTS$1 MISS rc=$2 cmd='$CMD_ESC' log= digest=- path=-$EXTRA_FIELDS
+"
+    fi
   fi
 }
 
 record_blocked() {
   # $1 = name, $2 = log path, $3 = command, $4 = reason
   SUM=$(sha256sum "$2" 2>/dev/null | awk '{print $1}')
+  if command -v step_manifest_append >/dev/null 2>&1; then
+    step_manifest_append "$1" "$2" "$SUM" >/dev/null \
+      || fail "release-evidence.sh: cannot record step manifest for $1"
+  fi
   CMD_ESC=$(sq "$3")
   WHY_ESC=$(sq "$4")
   echo "BLOCKED: $1 ($4; log: $2)"
@@ -441,7 +488,9 @@ record_blocked() {
 # copies these functions verbatim to run the demo-image leg
 # standalone against an evidence dir. Keep them free of record/fail
 # calls: results come back in DEMO_RC/DEMO_CMD/DEMO_LOG/DEMO_IMAGE_ID
-# so the caller records ONE manifest step.
+# so the caller records ONE manifest step. (The SUBRUN acceptance
+# loop's guarded step_manifest_append is the single exception: a
+# no-op in runbook copies, which lack the snippet.)
 run_demo_guarded() {
   # $1=log $2=seconds $3..=command. Runs the command with stdout+stderr
   # to the log in its own session (setsid): after the wait, SIGKILLs the
@@ -952,6 +1001,23 @@ join_subrun_receipts() {
       fi
       if [ "$_SR_OK" = "1" ]; then
         DEMO_SUBRUN_RESULTS="$DEMO_SUBRUN_RESULTS$_SR_TMP"
+        # Third step-manifest append point: every ACCEPTED composed
+        # line appends (key=<phase-lane>, logpath, log-digest) via the
+        # shared snippet (guarded like record(): legacy copies
+        # degrade). Sourced from the validated receipt (the same lane
+        # + relpath the composed lines carry), so a rejected phase
+        # appends nothing.
+        if command -v step_manifest_append >/dev/null 2>&1; then
+          while IFS= read -r _SR_MLINE || [ -n "${_SR_MLINE:-}" ]; do
+            case "$_SR_MLINE" in '') continue;; esac
+            _SR_MLANE=${_SR_MLINE%% *}; _SR_MREST=${_SR_MLINE#* }
+            _SR_MREST=${_SR_MREST#* }; _SR_MREST=${_SR_MREST#* }
+            _SR_MLREL=${_SR_MREST%% *}
+            _SR_MSUM=$(sha256sum "$_SR_OUT/$_SR_MLREL" 2>/dev/null | awk '{print $1}')
+            step_manifest_append "$_SR_P-$_SR_MLANE" "$_SR_OUT/$_SR_MLREL" "$_SR_MSUM" >/dev/null \
+              || fail "release-evidence.sh: cannot record step manifest for $_SR_P-$_SR_MLANE"
+          done <"$_SR_FILE"
+        fi
       elif [ -z "$_SR_BAD" ]; then
         _SR_BAD="BAD RECEIPT"
       fi
@@ -2510,6 +2576,18 @@ phase_check_bundle() {
   fail "bundle binding check failed: $_BUNDLE_CHECK_WHY"
 }
 
+# Atomically publish receipt.txt = byte-identical copy of MANIFEST.txt
+# at the evidence root (tmp file + rename; no partial receipt survives
+# a crash or kill -- an incomplete run publishes NOTHING).
+publish_receipt() {
+  _PR_MANIFEST="$1/MANIFEST.txt"
+  [ -f "$_PR_MANIFEST" ] || return 1
+  _PR_TMP="$1/.receipt.$$"
+  rm -f "$_PR_TMP"
+  cp "$_PR_MANIFEST" "$_PR_TMP" || return 1
+  mv "$_PR_TMP" "$1/receipt.txt" || return 1
+}
+
 phase_evidence_only() {
   # Validates the handoff, runs drivers/install/manifest. Fails closed
   # (no manifest) when the handoff is missing or mismatched; a VALID
@@ -2520,6 +2598,12 @@ phase_evidence_only() {
   MISS=0
   BLOCKED=0
   RESULTS=""
+  # This producer's explicit init call (the run-gates.sh producer calls
+  # it too; both are idempotent and the appends re-ensure it).
+  if command -v init_step_manifest >/dev/null 2>&1; then
+    init_step_manifest \
+      || fail "release-evidence.sh: cannot init step manifest"
+  fi
 # Container drivers run as one coordinated wave schedule (wave P at the
 # helper width, then the width-1 serial tail); the manifest below still
 # records every step in inventory order with rehashed digests.
@@ -2742,6 +2826,131 @@ for n in $NESTED_DRIVERS; do
 "
 done
 
+# Schema v2 identities (one fail-soft read: any error degrades to
+# none/unresolved -- the writer emits, the stage 4 verifier judges).
+# mode= follows the executed set (DRIVERS_TIMED); scope= is the
+# requested scope (full on the bank-run task path BY DESIGN: task
+# receipts are full-SHAPE with omissions); run-id/nonce come from the
+# run request (direct runs have none); the checker pin is the
+# checker_pin content field of the exactly-one baseline (same rule as
+# bank-run's resolve_checker_pin); the proxy pair is sha256(shim) +
+# ":" + sha256(daemon) over EXACTLY the two pair members, sorted
+# (same rule as resolve_proxy_hash).
+if [ "${DRIVERS_TIMED:-0}" = "1" ]; then
+  M_MODE="task"
+else
+  M_MODE="full"
+fi
+M_IDENT_OUT=$(python3 - "$EVIDENCE_DIR/run-request.json" "$PWD" "${HASKOKI_PROXY_DIR:-}" 2>/dev/null <<'PYEOF'
+import glob
+import hashlib
+import json
+import os
+import re
+import sys
+
+
+def clean(value):
+    if not isinstance(value, str) or not value:
+        return ""
+    if "\n" in value or "\r" in value:
+        return ""
+    return value
+
+
+req_path, checkout, proxydir = sys.argv[1], sys.argv[2], sys.argv[3]
+run_id = nonce = ""
+try:
+    with open(req_path, encoding="utf-8") as handle:
+        req = json.load(handle)
+    run_id = clean(req.get("run_id"))
+    nonce = clean(req.get("nonce"))
+except Exception:
+    pass
+pin = ""
+try:
+    cands = sorted(glob.glob(os.path.join(
+        checkout, "spec", "pkcs11-check",
+        "baseline-fast-*-openssl-memory.json")))
+    if len(cands) == 1:
+        with open(cands[0], encoding="utf-8") as handle:
+            data = json.load(handle)
+        cand = data.get("checker_pin")
+        if isinstance(cand, str) \
+                and re.fullmatch(r"[0-9a-f]{40}", cand):
+            pin = cand
+except Exception:
+    pass
+pair = ""
+try:
+    if proxydir and os.path.isdir(proxydir):
+        want = ["libpkcs11_proxy_ng_shim.so", "pkcs11-proxy-ng"]
+        if sorted(os.listdir(proxydir)) == sorted(want):
+            hashes = []
+            for member in sorted(want):
+                with open(os.path.join(proxydir, member),
+                          "rb") as handle:
+                    hashes.append(hashlib.sha256(handle.read())
+                                  .hexdigest())
+            pair = ":".join(hashes)
+except Exception:
+    pass
+sys.stdout.write("run_id=%s\nnonce=%s\nchecker_pin=%s\nproxy_pair=%s\n"
+                 % (run_id, nonce, pin, pair))
+PYEOF
+) || M_IDENT_OUT=""
+M_RUN_ID="none"
+M_NONCE="none"
+M_PIN="unresolved"
+M_PAIR="unresolved"
+M_TMP=$(printf '%s' "$M_IDENT_OUT" | grep '^run_id=' | cut -d= -f2-)
+[ -n "$M_TMP" ] && M_RUN_ID=$M_TMP
+M_TMP=$(printf '%s' "$M_IDENT_OUT" | grep '^nonce=' | cut -d= -f2-)
+[ -n "$M_TMP" ] && M_NONCE=$M_TMP
+M_TMP=$(printf '%s' "$M_IDENT_OUT" | grep '^checker_pin=' | cut -d= -f2-)
+[ -n "$M_TMP" ] && M_PIN=$M_TMP
+M_TMP=$(printf '%s' "$M_IDENT_OUT" | grep '^proxy_pair=' | cut -d= -f2-)
+[ -n "$M_TMP" ] && M_PAIR=$M_TMP
+
+# run-gates.sh fragment: non-driver rows recorded by record_gate()
+# prepend in execution order, with their counts folded into the
+# summary (exact $2 status match -- run-gates keys never contain
+# spaces).
+M_FRAG="$EVIDENCE_DIR/run-gates-rows.txt"
+# v1 scope snapshot: the fail gate below predates run-gates rows (the
+# fragment fold is new). Run-gates step outcomes are enforced by
+# run-gates.sh itself (per-step guards + FAST_RC), so only RESULTS
+# (drivers/bundle/install) MISS fails the evidence phase; the tally
+# line below still counts every row. A fragment MISS (a passed step
+# with path-unreachable evidence, or a fast-stage failure) refuses at
+# VERIFY time via its MISS status, never here.
+M_PASS_RESULTS=$PASS
+M_MISS_RESULTS=$MISS
+if [ -s "$M_FRAG" ]; then
+  M_COUNTS=$(awk '$2 == "PASS" {p++} $2 == "MISS" {m++} $2 == "BLOCKED" {b++} END {print (p+0) ":" (m+0) ":" (b+0)}' "$M_FRAG")
+  M_REST=${M_COUNTS#*:}
+  PASS=$((PASS + ${M_COUNTS%%:*}))
+  MISS=$((MISS + ${M_REST%%:*}))
+  BLOCKED=$((BLOCKED + ${M_REST#*:}))
+fi
+
+# Task-mode omissions: every FULL_ORDER inventory name with no
+# recorded row (exact key + status-token match, so the
+# "test-c-abi.sh --negative" leg never masks its driver). Full mode
+# omits nothing; the lines are absent never empty.
+M_OMITTED=""
+if [ "${DRIVERS_TIMED:-0}" = "1" ]; then
+  M_NL='
+'
+  M_SEARCH="$M_NL$RESULTS"
+  for M_NAME in $FULL_ORDER; do
+    case "$M_SEARCH" in
+      *"$M_NL$M_NAME PASS "*|*"$M_NL$M_NAME MISS "*|*"$M_NL$M_NAME BLOCKED "*|*"$M_NL$M_NAME NESTED "*) ;;
+      *) M_OMITTED="${M_OMITTED}omitted: $M_NAME${M_NL}" ;;
+    esac
+  done
+fi
+
 {
   echo "release evidence manifest"
   echo "stamp: $STAMP (utc)"
@@ -2753,13 +2962,27 @@ done
   echo "bundle tree: $VH_TREE"
   echo "archive: $VH_STAGED"
   echo "archive sha256: $VH_ARCH_DIGEST"
+  printf '%s\n' "manifest-schema: 2"
+  printf '%s\n' "mode: $M_MODE"
+  printf '%s\n' "scope: $SCOPE_REQ"
+  printf '%s\n' "run-id: $M_RUN_ID"
+  if [ "$M_MODE" = "full" ]; then
+    printf '%s\n' "freshness-nonce: $M_NONCE"
+  fi
+  printf '%s\n' "proxy-pair: $M_PAIR"
+  printf '%s\n' "checker-pin: $M_PIN"
   echo "pass: $PASS miss: $MISS blocked: $BLOCKED"
-  printf '%s' "$RESULTS"
+  if [ -s "$M_FRAG" ]; then
+    cat "$M_FRAG"
+  fi
+  printf '%s' "$RESULTS$M_OMITTED"
 } >"$EVIDENCE_DIR/MANIFEST.txt"
+publish_receipt "$EVIDENCE_DIR" \
+  || fail "release-evidence.sh: cannot publish receipt.txt"
 cat "$EVIDENCE_DIR/MANIFEST.txt"
 
-if [ "$MISS" -ne 0 ]; then
-  fail "$MISS of $((PASS + MISS)) evidence steps missed"
+if [ "$M_MISS_RESULTS" -ne 0 ]; then
+  fail "$M_MISS_RESULTS of $((M_PASS_RESULTS + M_MISS_RESULTS)) evidence steps missed"
 fi
 echo "PASS: release-evidence.sh ($PASS/$((PASS + MISS)) steps passing)"
 }

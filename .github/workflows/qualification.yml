@@ -795,7 +795,7 @@ jobs:
           # different UID). Container legs keep writing
           # dist-newstyle/dist-release into the checkout.
           export HASKOKI_EVIDENCE_DIR="$RUNNER_TEMP/qualify-evidence"
-          bash scripts/release-evidence.sh 2>&1 | tee "$RUNNER_TEMP/qualify-evidence-run.log"
+          bash scripts/release-evidence.sh --scope release-evidence-fallback 2>&1 | tee "$RUNNER_TEMP/qualify-evidence-run.log"
           test -f "$HASKOKI_EVIDENCE_DIR/MANIFEST.txt" \
             || { echo "manifest receipt missing"; exit 2; }
       - name: Fail a build-only run as incomplete

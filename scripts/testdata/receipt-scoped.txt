@@ -1,0 +1,9 @@
+manifest-schema: 2
+scope: driver:test-loader.sh
+mode: full
+rev: 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f
+cell: test-loader.sh
+rc: 0
+log: cells/test-loader.sh.log
+log-digest: 3440687e4d02688554b8be4923514c9ba37fdec84f8179e943b29573034827bb
+input: driver=test-loader.sh tier=A

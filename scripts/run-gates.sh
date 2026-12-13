@@ -110,6 +110,71 @@ fi
 for tool in python3 git docker openssl cc nm strip timeout mktemp; do
   command -v "$tool" >/dev/null 2>&1 || { echo "GATES: $tool required but not found (host prerequisite)"; exit 2; }
 done
+# Step-manifest shared snippet (sourced when present; without it only
+# the fragment rows below are recorded -- receipts without a
+# step-manifest are never accepted by the stage 4 verifier).
+if [ -f "scripts/step-manifest.sh" ]; then
+  . "scripts/step-manifest.sh"
+fi
+fast_sq() {
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+# record_gate: run-gates.sh's row recorder (frozen function). Appends
+# the non-driver step row to the run-gates-rows.txt fragment AND the
+# step-manifest entry via the shared snippet (fail closed on any
+# recording failure). record_gate <key> <rc> <logpath> <cmd>; run-gates
+# steps never block, so PASS/MISS only (BLOCKED rows originate in
+# release-evidence.sh record_blocked()). A passed step whose log is
+# unhashable (absent, or a swapped pathname such as the
+# held-descriptor plant, whose bytes live on a held inode) records
+# MISS-ABSENT with the TRUE rc: the run outcome stands (the step
+# genuinely passed) while the receipt refuses at verify time (MISS
+# status). Fail-closed at the verifier, never at record time --
+# record-time refusal would fail runs whose evidence is held, not
+# lost.
+record_gate() {
+  _RG_KEY=$1; _RG_RC=$2; _RG_LOG=$3; _RG_CMD=$4
+  [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] || { echo "GATES: evidence dir unset at record time for $_RG_KEY" >&2; exit 1; }
+  _RG_SUM=""
+  if [ -n "$_RG_LOG" ] && [ -f "$_RG_LOG" ]; then
+    _RG_SUM=$(sha256sum "$_RG_LOG" 2>/dev/null | cut -d' ' -f1)
+  fi
+  _RG_REL="--"
+  if command -v step_manifest_append >/dev/null 2>&1; then
+    if [ -n "$_RG_SUM" ]; then
+      _RG_REL=$(step_manifest_append "$_RG_KEY" "$_RG_LOG" "$_RG_SUM") \
+        || { echo "GATES: cannot record step manifest for $_RG_KEY" >&2; exit 1; }
+    else
+      step_manifest_append "$_RG_KEY" "" "" >/dev/null \
+        || { echo "GATES: cannot record step manifest for $_RG_KEY" >&2; exit 1; }
+    fi
+  elif [ -n "$_RG_SUM" ]; then
+    case "$_RG_LOG" in
+      "$HASKOKI_EVIDENCE_DIR"/*) _RG_REL=${_RG_LOG#"$HASKOKI_EVIDENCE_DIR"/} ;;
+      *) _RG_REL=$_RG_LOG ;;
+    esac
+  fi
+  _RG_CESC=$(fast_sq "$_RG_CMD")
+  _RG_RESC=$(fast_sq "$_RG_REL")
+  if [ "$_RG_RC" = "0" ] && [ -n "$_RG_SUM" ]; then
+    printf '%s\n' "$_RG_KEY PASS rc=$_RG_RC cmd='$_RG_CESC' log=$_RG_SUM digest=$_RG_SUM path='$_RG_RESC'" \
+      >>"$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || exit 1
+  else
+    if [ -n "$_RG_SUM" ]; then
+      printf '%s\n' "$_RG_KEY MISS rc=$_RG_RC cmd='$_RG_CESC' log=$_RG_SUM digest=$_RG_SUM path='$_RG_RESC'" \
+        >>"$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || exit 1
+    else
+      printf '%s\n' "$_RG_KEY MISS rc=$_RG_RC cmd='$_RG_CESC' log= digest=- path=-" \
+        >>"$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || exit 1
+    fi
+  fi
+}
+# Static-region evidence: stdout tees to static-region.log for the
+# static block only (restored right after; the log feeds the
+# static-region row). The static lines themselves are untouched, so
+# parity is unaffected.
+exec 9>&1
+exec > >(tee static-region.log)
 echo "=== static gates (build-free; parity first) ==="
 python3 scripts/check-gates-parity.py
 python3 scripts/check-gates-parity.py --self-test
@@ -208,6 +273,39 @@ if [ "${1:-}" = "--static-only" ]; then
   echo "GATES: static-only smoke done (NOT a full pass: build, suites, evidence skipped)"
   exit 0
 fi
+# Restore stdout (end of the static-region tee) and allocate the
+# evidence dir up front: every record_gate() call below needs it. A
+# fresh gate run truncates the fragment + step-manifest (a reused dir
+# never mixes runs). --static-only exits above, unchanged.
+exec >&9 9>&-
+# The default dir is allocated EXCLUSIVELY (mktemp): a timestamp-only
+# name lets two same-second runs share one dir. A relative dir (default
+# or inherited) resolves against this checkout, absolutely. Moved up
+# front (was beside the fast lane): every record_gate() call below
+# needs the dir. --static-only exits above, unchanged.
+if [ -z "${HASKOKI_EVIDENCE_DIR:-}" ]; then
+  _EV_PARENT="$PWD/dist-release-evidence"
+  mkdir -p "$_EV_PARENT" \
+    || { echo "GATES: cannot create $_EV_PARENT" >&2; exit 2; }
+  HASKOKI_EVIDENCE_DIR=$(mktemp -d \
+    "$_EV_PARENT/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") \
+    || { echo "GATES: cannot allocate evidence dir" >&2; exit 2; }
+fi
+case "$HASKOKI_EVIDENCE_DIR" in
+  /*) ;;
+  *) HASKOKI_EVIDENCE_DIR="$PWD/$HASKOKI_EVIDENCE_DIR" ;;
+esac
+export HASKOKI_EVIDENCE_DIR
+# Provided dirs may not exist yet (emit used to create them lazily);
+# the fragment truncate below needs the dir up front.
+mkdir -p "$HASKOKI_EVIDENCE_DIR" \
+  || { echo "GATES: cannot create evidence dir $HASKOKI_EVIDENCE_DIR" >&2; exit 2; }
+: > "$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || { echo "GATES: cannot truncate run-gates-rows.txt" >&2; exit 1; }
+rm -f "$HASKOKI_EVIDENCE_DIR/step-manifest.txt"
+if command -v init_step_manifest >/dev/null 2>&1; then
+  init_step_manifest || { echo "GATES: cannot init step manifest" >&2; exit 1; }
+fi
+record_gate "static-region" 0 "static-region.log" "run-gates.sh static region (parity-gated, build-free)"
 # Mode selection (past the static region, which is identical in every
 # mode): --task-mode runs the task set, anything else runs full. The
 # flag wins over any inherited HASKOKI_DRIVER_SET.
@@ -250,32 +348,69 @@ test "${rc[1]}" -eq 0 || { echo "GATES: build log write failed (log untrustworth
 rc=0
 grep -F 'warning: [GHC-' haskell-build.log || rc=$?
 if [ "$rc" -eq 0 ]; then echo "GATES: GHC warnings in the clean build (norm is zero)"; exit 1; elif [ "$rc" -ne 1 ]; then echo "GATES: warning scan failed (grep exit $rc)"; exit "$rc"; fi
+record_gate "forced-clean-build" 0 "haskell-build.log" "timeout -s KILL 2400 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"cabal update && cabal clean && cabal build all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS\""
 echo "=== hook gate + cabal test all (pinned container) ==="
-timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "scripts/make-release.sh --check-hooks-only \"\$(cabal list-bin --enable-tests --enable-benchmarks haskoki-ctl)\" 'main|hs_main'"
+set +e
+timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "scripts/make-release.sh --check-hooks-only \"\$(cabal list-bin --enable-tests --enable-benchmarks haskoki-ctl)\" 'main|hs_main'" 2>&1 | tee hook-gate.log
+HOOK_RC=("${PIPESTATUS[@]}")
+set -e
+test "${HOOK_RC[0]}" -eq 0 || { echo "GATES: dependency hook gate failed"; exit 1; }
+test "${HOOK_RC[1]}" -eq 0 || { echo "GATES: hook log write failed (log untrustworthy)"; exit 1; }
+record_gate "hook-gate" 0 "hook-gate.log" "timeout -s KILL 2400 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"scripts/make-release.sh --check-hooks-only \\\"\$(cabal list-bin --enable-tests --enable-benchmarks haskoki-ctl)\\\" 'main|hs_main'\""
 set +e
 timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" cabal test all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS --test-show-details=direct 2>&1 | tee haskell-test.log
 rc=("${PIPESTATUS[@]}")
 set -e
 test "${rc[0]}" -eq 0 || { echo "GATES: cabal test failed (see haskell-test.log)"; exit 1; }
 test "${rc[1]}" -eq 0 || { echo "GATES: test log write failed"; exit 1; }
+record_gate "cabal-test-all" 0 "haskell-test.log" "timeout -s KILL 2400 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE cabal test all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS --test-show-details=direct"
 python3 scripts/check-test-execution.py --scan-log haskell-test.log
 python3 scripts/check-cabal-plan.py --scan-log haskell-test.log
 echo "=== out-of-tree consumer check (pinned container) ==="
-timeout -s KILL 1200 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" bash scripts/check-consumer.sh
+set +e
+timeout -s KILL 1200 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" bash scripts/check-consumer.sh 2>&1 | tee consumer-check.log
+CONSUMER_RC=("${PIPESTATUS[@]}")
+set -e
+test "${CONSUMER_RC[0]}" -eq 0 || exit "${CONSUMER_RC[0]}"
+test "${CONSUMER_RC[1]}" -eq 0 || exit 1
+record_gate "consumer-check" 0 "consumer-check.log" "timeout -s KILL 1200 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE bash scripts/check-consumer.sh"
 echo "=== benchmark self-test + sdist build (exact build above) ==="
-timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "BENCH_BIN=\$(cabal list-bin bench:buffered-updates) && test -x \"\$BENCH_BIN\" && \"\$BENCH_BIN\" --self-test"
-timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal sdist"
+set +e
+timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "BENCH_BIN=\$(cabal list-bin bench:buffered-updates) && test -x \"\$BENCH_BIN\" && \"\$BENCH_BIN\" --self-test" 2>&1 | tee bench-self-test.log
+BENCH_RC=("${PIPESTATUS[@]}")
+set -e
+test "${BENCH_RC[0]}" -eq 0 || exit "${BENCH_RC[0]}"
+test "${BENCH_RC[1]}" -eq 0 || exit 1
+record_gate "bench-self-test" 0 "bench-self-test.log" "timeout -s KILL 600 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"BENCH_BIN=\\\$(cabal list-bin bench:buffered-updates) && test -x \\\"\\\$BENCH_BIN\\\" && \\\"\\\$BENCH_BIN\\\" --self-test\""
+set +e
+timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal sdist" 2>&1 | tee sdist.log
+SDIST_RC=("${PIPESTATUS[@]}")
+set -e
+test "${SDIST_RC[0]}" -eq 0 || exit "${SDIST_RC[0]}"
+test "${SDIST_RC[1]}" -eq 0 || exit 1
+record_gate "sdist" 0 "sdist.log" "timeout -s KILL 600 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"cabal sdist\""
 echo "=== usdt off-manifest check (built lib) ==="
 # The default-flags build carries zero probe notes (mirrors the CI
 # USDT off-manifest gate step: fresh flib ensure, exactly-one module
 # search, expect-off verdict). Runs in both modes.
-timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal build flib:haskoki"
+set +e
+timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal build flib:haskoki" 2>&1 | tee usdt-off-built-lib.log
+USDT_RC=("${PIPESTATUS[@]}")
+set -e
+test "${USDT_RC[0]}" -eq 0 || exit "${USDT_RC[0]}"
+test "${USDT_RC[1]}" -eq 0 || exit 1
 n=0; SO=""
 for f in dist-newstyle/build/*/ghc-*/haskoki-*/f/haskoki/build/haskoki/libhaskoki.so; do
   n=$((n+1)); SO=$f
 done
 test "$n" = "1" || { echo "expected exactly one flib, found $n"; exit 1; }
-python3 scripts/check-usdt-probes.py --so "$SO" --expect-off
+set +e
+python3 scripts/check-usdt-probes.py --so "$SO" --expect-off 2>&1 | tee -a usdt-off-built-lib.log
+USDT_RC2=("${PIPESTATUS[@]}")
+set -e
+test "${USDT_RC2[0]}" -eq 0 || exit "${USDT_RC2[0]}"
+test "${USDT_RC2[1]}" -eq 0 || exit 1
+record_gate "usdt-off-built-lib" 0 "usdt-off-built-lib.log" "timeout -s KILL 600 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"cabal build flib:haskoki\" && python3 scripts/check-usdt-probes.py --so \"$SO\" --expect-off"
 echo "=== executed test-tree join (builder context, needs the built suites) ==="
 # The container run above exited 0, so every suite passed; the join
 # binds that success to the reviewed intended groups. Suite binaries
@@ -285,12 +420,21 @@ echo "=== executed test-tree join (builder context, needs the built suites) ==="
 # (--docker-image): the host never launches container-built binaries
 # directly, and no host runtime/library compatibility is assumed.
 # The join itself stays host-side (pure text over the captures).
-timeout -s KILL 2400 python3 scripts/check-test-execution.py --collect --build-root dist-newstyle --dir test-trees --result pass --docker-image "$IMAGE"
+set +e
+timeout -s KILL 2400 python3 scripts/check-test-execution.py --collect --build-root dist-newstyle --dir test-trees --result pass --docker-image "$IMAGE" 2>&1 | tee executed-join.log
+JOIN_RC=("${PIPESTATUS[@]}")
+set -e
+test "${JOIN_RC[0]}" -eq 0 || exit "${JOIN_RC[0]}"
+test "${JOIN_RC[1]}" -eq 0 || exit 1
+record_gate "executed-join" 0 "executed-join.log" "timeout -s KILL 2400 python3 scripts/check-test-execution.py --collect --build-root dist-newstyle --dir test-trees --result pass --docker-image \"$IMAGE\""
 echo "=== static gate 25 (needs the built tests) ==="
-bash scripts/check-funnel-cwd.sh
-fast_sq() {
-  printf '%s' "$1" | sed "s/'/'\\\\''/g"
-}
+set +e
+bash scripts/check-funnel-cwd.sh 2>&1 | tee funnel-cwd.log
+FUNNEL_RC=("${PIPESTATUS[@]}")
+set -e
+test "${FUNNEL_RC[0]}" -eq 0 || exit "${FUNNEL_RC[0]}"
+test "${FUNNEL_RC[1]}" -eq 0 || exit 1
+record_gate "funnel-cwd" 0 "funnel-cwd.log" "bash scripts/check-funnel-cwd.sh"
 own_fast_path() {
   # $1 = fast-lane output path (results/log). The emit-path owning
   # discipline, shared: rm -rf first (normal prior-run outputs); when
@@ -320,6 +464,16 @@ run_fast_lane() {
   _FAST_RESULTS="$_FAST_DIR/pkcs11-fast-results.json"
   _FAST_LOG="$_FAST_DIR/fast-lane.log"
   _FAST_ERRLOG="$_FAST_DIR/fast-lane.stderr.log"
+  # Step-manifest outcome capture (recorded by the caller after this
+  # function returns, for BOTH outcomes -- the evidence phase runs
+  # even when the fast step fails). Defaults = MISS (fail closed);
+  # each completed stage clears its own rc below.
+  _FAST_LANE_RC=1
+  _FAST_LANE_LOG=""
+  _FAST_LANE_CMD="bash scripts/ci-pkcs11-lane.sh fast (not attempted: bundle not emitted)"
+  _FAST_VERDICT_RC=1
+  _FAST_VERDICT_LOG=""
+  _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not attempted)"
   # Pre-build output cleanup: remove any prior-run handoff + build
   # records BEFORE emitting, so a failed emit can never resume old
   # evidence (a pre-launch failure writes nothing at all). The lane
@@ -340,6 +494,7 @@ run_fast_lane() {
   if [ "$_FAST_EMIT_RC" -ne 0 ] || [ "$_FAST_STATUS" != "ok" ]; then
     printf '%s\n' "bundle Ashford: BUILD_STATUS=[${_FAST_STATUS:-missing}] (see $_FAST_DIR/make-release.sh.log and $_FAST_DIR/stage-archive.log)"
     echo "fast-lane FAIL bundle-error"
+    _FAST_LANE_LOG="$_FAST_DIR/make-release.sh.log"
     return 1
   fi
   _FAST_TREE=$(grep '^BUNDLE_TREE=' "$_FAST_HANDOFF" | cut -d= -f2-)
@@ -485,6 +640,8 @@ PYEOF
     # check from stderr. Stderr is retained for diagnostics. Both
     # captures use the held descriptors (stderr duplicated, stdout via
     # tee on /dev/fd): no pathname open happens at launch time.
+    _FAST_LANE_CMD="bash scripts/ci-pkcs11-lane.sh fast $_FAST_TREE_ABS $_FAST_RESULTS"
+    _FAST_LANE_LOG="$_FAST_LOG"
     bash scripts/ci-pkcs11-lane.sh fast "$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>&$_FAST_ERRFD | tee /dev/fd/$_FAST_LOGFD
     _FAST_PIPE=( "${PIPESTATUS[@]}" )
     _FAST_RAW=""
@@ -530,10 +687,13 @@ PYEOF
         ;;
     esac
     printf '%s\n' "fast-lane PASS tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST results=$_FAST_RESULTS raw=$_FAST_RAW"
+    _FAST_LANE_RC=0
   fi
   echo "=== fast baseline verdict ==="
+  _FAST_VERDICT_LOG="$_FAST_DIR/baseline-verdict.log"
   if [ -n "$_FAST_GATE_FAIL" ]; then
-    printf '%s\n' "baseline-verdict FAIL verdict=checker-unverifiable baseline=- msg='checker-unverifiable: $_FAST_GATE_WHY'"
+    _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not run: checker unverifiable)"
+    printf '%s\n' "baseline-verdict FAIL verdict=checker-unverifiable baseline=- msg='checker-unverifiable: $_FAST_GATE_WHY'" | tee -a "$_FAST_VERDICT_LOG"
     echo "fast-lane FAIL checker-unverifiable"
     return 1
   fi
@@ -549,27 +709,30 @@ if isinstance(commit, str) and commit:
 PYEOF
 ) || _FAST_PIN=""
   if [ -z "$_FAST_PIN" ]; then
-    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=- msg='no recorded checker pin'"
+    _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not run: no recorded checker pin)"
+    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=- msg='no recorded checker pin'" | tee -a "$_FAST_VERDICT_LOG"
     echo "fast-lane FAIL baseline-unusable"
     return 1
   fi
   _FAST_BASELINE="spec/pkcs11-check/baseline-fast-$_FAST_PIN-openssl-memory.json"
+  _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py $_FAST_RESULTS $_FAST_BASELINE"
   set +e
   _FAST_MSG=$(python3 scripts/check-pkcs11-baseline.py "$_FAST_RESULTS" "$_FAST_BASELINE" 2>&1)
   _FAST_CMP_RC=$?
   set -e
-  printf '%s\n' "$_FAST_MSG"
+  printf '%s\n' "$_FAST_MSG" | tee -a "$_FAST_VERDICT_LOG"
   _FAST_MSG_ESC=$(fast_sq "$_FAST_MSG")
   if [ "$_FAST_CMP_RC" -eq 0 ]; then
-    printf '%s\n' "baseline-verdict PASS verdict=baseline-match baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'"
+    printf '%s\n' "baseline-verdict PASS verdict=baseline-match baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" | tee -a "$_FAST_VERDICT_LOG"
     echo "fast-lane PASS baseline-match"
+    _FAST_VERDICT_RC=0
     return 0
   elif [ "$_FAST_CMP_RC" -eq 1 ]; then
-    printf '%s\n' "baseline-verdict FAIL verdict=baseline-drift baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'"
+    printf '%s\n' "baseline-verdict FAIL verdict=baseline-drift baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" | tee -a "$_FAST_VERDICT_LOG"
     echo "fast-lane FAIL baseline-drift"
     return 1
   else
-    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'"
+    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" | tee -a "$_FAST_VERDICT_LOG"
     echo "fast-lane FAIL baseline-unusable"
     return 1
   fi
@@ -577,22 +740,8 @@ PYEOF
 # The fast lane owns the bundle: emit -> lane -> verdict first, then the
 # evidence phase consumes the SAME dir. Evidence runs even when the fast
 # step fails (independent collection continues); either failing fails.
-# The default dir is allocated EXCLUSIVELY (mktemp): a timestamp-only
-# name lets two same-second runs share one dir. A relative dir (default
-# or inherited) resolves against this checkout, absolutely.
-if [ -z "${HASKOKI_EVIDENCE_DIR:-}" ]; then
-  _EV_PARENT="$PWD/dist-release-evidence"
-  mkdir -p "$_EV_PARENT" \
-    || { echo "GATES: cannot create $_EV_PARENT" >&2; exit 2; }
-  HASKOKI_EVIDENCE_DIR=$(mktemp -d \
-    "$_EV_PARENT/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") \
-    || { echo "GATES: cannot allocate evidence dir" >&2; exit 2; }
-fi
-case "$HASKOKI_EVIDENCE_DIR" in
-  /*) ;;
-  *) HASKOKI_EVIDENCE_DIR="$PWD/$HASKOKI_EVIDENCE_DIR" ;;
-esac
-export HASKOKI_EVIDENCE_DIR
+# (The evidence dir is allocated up front now, beside the static
+# record: every record_gate() call needs it.)
 # A bare --task-mode run carries no banked run request: dev-only
 # advisory, never bankable (a banked task run always has one).
 if [ "$GATE_MODE" = "task" ] \
@@ -601,6 +750,11 @@ if [ "$GATE_MODE" = "task" ] \
 fi
 FAST_RC=0
 run_fast_lane || FAST_RC=$?
+# Fast-lane rows (BOTH outcomes: PASS when the stage completed, else
+# MISS with surviving-or-absent evidence -- the evidence phase below
+# composes the manifest either way, folding these rows in).
+record_gate "fast-lane" "${_FAST_LANE_RC:-1}" "${_FAST_LANE_LOG:-}" "${_FAST_LANE_CMD:-fast lane (unknown)}"
+record_gate "baseline-verdict" "${_FAST_VERDICT_RC:-1}" "${_FAST_VERDICT_LOG:-}" "${_FAST_VERDICT_CMD:-baseline verdict (unknown)}"
 echo "=== release evidence (drivers + install) ==="
 EV_RC=0
 bash scripts/release-evidence.sh --evidence-only "$HASKOKI_EVIDENCE_DIR" --scope full || EV_RC=$?
