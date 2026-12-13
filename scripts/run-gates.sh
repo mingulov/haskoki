@@ -659,6 +659,8 @@ PYEOF
     if [ "$_FAST_TEE_RC" -ne 0 ]; then
       printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='log write failed'"
       echo "fast-lane FAIL lane-error"
+      # The row records the STAGE outcome (failed), not the child rc (0).
+      _FAST_LANE_RC=1
       return 1
     fi
     if [ "$_FAST_LANE_RC" -ne 0 ]; then
@@ -676,6 +678,8 @@ PYEOF
     if [ ! -f "$_FAST_RESULTS" ] || [ -z "$_FAST_RAW" ]; then
       printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='missing results or raw status'"
       echo "fast-lane FAIL lane-error"
+      # The row records the STAGE outcome (failed), not the child rc (0).
+      _FAST_LANE_RC=1
       return 1
     fi
     case "$_FAST_RAW" in
@@ -683,6 +687,8 @@ PYEOF
       *)
         printf '%s\n' "fast-lane FAIL lane-error tree=$_FAST_TREE_ABS treedigest=$_FAST_TREEDIGEST detail='raw checker exit outside {0,1}: $_FAST_RAW'"
         echo "fast-lane FAIL lane-error"
+        # The row records the STAGE outcome (failed), not the child rc (0).
+        _FAST_LANE_RC=1
         return 1
         ;;
     esac

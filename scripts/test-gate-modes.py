@@ -22,9 +22,12 @@ Headers, in order: the tree's 11 current header lines VERBATIM
 "mode: full|task", "scope: full|driver:<name>|release-evidence-fallback",
 "run-id: <id|none>", "freshness-nonce: <hex|none>" on mode=full receipts
 ONLY (mode=task omits the line -- stage 0 banks nonce-free task
-receipts), "proxy-pair: <sha>:<sha>|unresolved",
-"checker-pin: <sha>|unresolved"), then the "pass: N miss: M blocked: B"
-summary line, then rows.
+receipts), "proxy-pair: <sha>:<sha>",
+"checker-pin: <sha>"), then the "pass: N miss: M blocked: B"
+summary line, then rows. (Writer residual: runs with no renderable
+pair/pin bytes still emit the literal `unresolved` for that header
+(fix-round-1 STOP -- owner question); the verifier MUST refuse it
+(outside this grammar).)
 
 Step rows (key-first, field order frozen):
   <step> PASS rc=<n> cmd='<sq>' log=<sha> digest=<sha> path='<sq>'
@@ -52716,6 +52719,250 @@ class TestManifestWriter(FixtureMixin, unittest.TestCase):
                          ["scripts/run-gates.sh"])
         self.assertEqual(by_key["default-writer"]["receipt_key"],
                          "writer")
+
+    # -- Fix round 1: Tier-2 r1 items 4+5 (items 1+2+3 ruled OUT) -------
+
+    def fix_round_1_world(self, env_extra=None):
+        """Direct world with explicit evidence dir (fix-round-1 legs).
+
+        Export-less (no HASKOKI_PROXY_DIR -- like the documented bare
+        runs); the fixture pair stands in for the driver's /opt
+        default via HASKOKI_FAKE_PROXY_DIR_DEFAULT (fixture-only
+        seam, never set in gates -- asserted by
+        test_fix1_pair_default_matches_driver_default).
+        """
+        fix = self.direct_setup()
+        ev = self.fresh_path("ev")
+        ev.mkdir()
+        pair = self.make_pairdir("seampair", b"fix1-shim-bytes",
+                                 b"fix1-proxy-bytes")
+        env = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(ev),
+                   HASKOKI_FAKE_PROXY_DIR_DEFAULT=str(pair),
+                   **(env_extra or {}))
+        self.assertNotIn("HASKOKI_PROXY_DIR", env)
+        fix["env"] = env
+        fix["seam_pair"] = pair
+        fix["ev"] = ev
+        return fix
+
+    def assert_fix1_fast_lane_miss(self, fix, manifest, want_rc="1"):
+        """MISS-SURVIVING fast-lane row with recomputed digest."""
+        row = self.manifest_row(manifest, "fast-lane")
+        match = re.match(
+            r"^fast-lane MISS rc=([1-9][0-9]*) cmd='(?:[^']|'\\'')*' "
+            r"log=([0-9a-f]{64}) digest=\2 path='((?:[^']|'\\'')*)'$",
+            row)
+        self.assertIsNotNone(match, row)
+        self.assertEqual(match.group(1), want_rc)
+        digest = hashlib.sha256(
+            (fix["ev"] / "fast-lane.log").read_bytes()).hexdigest()
+        self.assertEqual(match.group(2), digest)
+        self.assertEqual(self.unsq(match.group(3)), "fast-lane.log")
+        return row
+
+    def test_fix1_fast_lane_missing_results_records_miss(self):
+        # Tier-2 r1 item 4: the lane CHILD exits 0 but the stage
+        # fails (results unpublished / raw status unparsed). The ROW
+        # must carry the STAGE outcome (MISS-SURVIVING, rc!=0) while
+        # the runner keeps its banked FAIL + exit 1.
+        knobs = ({"FAKE_LANE_SKIP_WRITE": "1"},
+                 {"FAKE_LANE_PRINT_RAW": "0"})
+        for knob in knobs:
+            with self.subTest(knob=sorted(knob)):
+                fix = self.fix_round_1_world(knob)
+                proc = self.run_direct(fix["dev"], fix["env"], [])
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(
+                    TestFastLane.step_lines(proc.stdout),
+                    ["fast-lane FAIL lane-error"])
+                rows = TestFastLane.lane_rows(proc.stdout)
+                self.assertEqual(len(rows), 1)
+                self.assertIn("detail='missing results or raw status'",
+                                rows[0])
+                manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+                self.assert_fix1_fast_lane_miss(fix, manifest)
+
+    def test_fix1_fast_lane_tee_failure_records_miss(self):
+        # Tier-2 r1 item 4, tee-fail path: the capture tee fails
+        # while the lane child exits 0. Selective tee fault
+        # (fixture only): fails ONLY argv carrying /dev/fd (the
+        # fast-lane capture is the sole such tee -- every other tee
+        # execs the real binary with identical argv).
+        fix = self.fix_round_1_world()
+        real_tee = shutil.which("tee", path=fix["env"]["PATH"])
+        self.assertTrue(real_tee and os.path.isfile(real_tee))
+        bindir = Path(fix["env"]["PATH"].split(os.pathsep)[0])
+        (bindir / "tee").write_text(
+            "#!/bin/sh\n# %s: selective tee fault (fixture only).\n"
+            "for _a in \"$@\"; do\n"
+            "  case \"$_a\" in\n"
+            "    /dev/fd/*) cat >/dev/null; exit 1 ;;\n"
+            "  esac\n"
+            "done\n"
+            "exec \"%s\" \"$@\"\n" % (STUB_SENTINEL, real_tee))
+        (bindir / "tee").chmod(0o755)
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(TestFastLane.step_lines(proc.stdout),
+                         ["fast-lane FAIL lane-error"])
+        rows = TestFastLane.lane_rows(proc.stdout)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("detail='log write failed'", rows[0])
+        manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+        row = self.assert_fix1_fast_lane_miss(fix, manifest)
+        # The faulted capture wrote nothing: the surviving log is
+        # empty, so its digest is the empty-sha256 (deterministic).
+        self.assertIn("log=e3b0c44298fc1c149afbf4c8996fb92427ae41e"
+                      "4649b934ca495991b7852b855", row)
+
+    def test_fix1_fast_lane_pass_with_verdict_fail_stays_pass(self):
+        # Guard: a PASSED lane stage keeps its PASS row even when
+        # the LATER verdict stage fails (the row carries the
+        # LANE-stage outcome, never the combined FAST_RC).
+        fix = self.fix_round_1_world(
+            {"FAKE_BASELINE_RC": "1",
+             "FAKE_BASELINE_MSG":
+                 "pkcs11-baseline-DRIFT: stub drift"})
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(TestFastLane.step_lines(proc.stdout),
+                         ["fast-lane FAIL baseline-drift"])
+        manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+        row = self.manifest_row(manifest, "fast-lane")
+        match = re.match(
+            r"^fast-lane PASS rc=0 cmd='(?:[^']|'\\'')*' "
+            r"log=([0-9a-f]{64}) digest=\1 path='((?:[^']|'\\'')*)'$",
+            row)
+        self.assertIsNotNone(match, row)
+        digest = hashlib.sha256(
+            (fix["ev"] / "fast-lane.log").read_bytes()).hexdigest()
+        self.assertEqual(match.group(1), digest)
+        self.assertEqual(self.unsq(match.group(2)), "fast-lane.log")
+        self.assertRegex(
+            manifest,
+            r"(?m)^baseline-verdict MISS rc=1 cmd='.*' "
+            r"log=([0-9a-f]{64}) digest=\1 "
+            r"path='baseline-verdict\.log'$")
+
+    def test_fix1_direct_exportless_renders_default_pair(self):
+        # Tier-2 r1 item 5: an export-less direct run renders the
+        # pair from the driver's default (the seam stands in for
+        # /opt -- production spelling pinned by
+        # test_fix1_pair_default_matches_driver_default). Both
+        # published twins carry sha-form identities, no `unresolved`.
+        fix = self.fix_round_1_world()
+        self.assertNotIn("HASKOKI_PROXY_DIR", fix["env"])
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+        receipt = (fix["ev"] / "receipt.txt").read_text()
+        self.assertEqual(receipt, manifest)
+        for name, text in (("MANIFEST", manifest),
+                           ("receipt", receipt)):
+            with self.subTest(artifact=name):
+                self.assertNotIn("unresolved", text)
+        self.assertIn("proxy-pair: %s" % self.pair_hash(
+            b"fix1-shim-bytes", b"fix1-proxy-bytes"),
+            manifest.splitlines())
+        self.assertIn("checker-pin: %s" % fix["ambient_head"],
+                      manifest.splitlines())
+        self.assertIn("proxy dir: <unset>", manifest.splitlines())
+
+    def test_fix1_task_exportless_renders_default_pair(self):
+        # Tier-2 r1 item 5, task mode: the timed subset SKIPS proxy
+        # parity yet the receipt still renders sha-form identities
+        # (the exact Tier-2 trigger, fixed).
+        fix = self.fix_round_1_world()
+        self.assertNotIn("HASKOKI_PROXY_DIR", fix["env"])
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+        receipt = (fix["ev"] / "receipt.txt").read_text()
+        self.assertEqual(receipt, manifest)
+        self.assertIn("omitted: test-proxy-parity.sh",
+                      manifest.splitlines())
+        for name, text in (("MANIFEST", manifest),
+                           ("receipt", receipt)):
+            with self.subTest(artifact=name):
+                self.assertNotIn("unresolved", text)
+        self.assertIn("proxy-pair: %s" % self.pair_hash(
+            b"fix1-shim-bytes", b"fix1-proxy-bytes"),
+            manifest.splitlines())
+        self.assertIn("\nmode: task\n", manifest)
+
+    def test_fix1_pair_default_matches_driver_default(self):
+        # Static pin: the writer's export-less pair source is
+        # EXACTLY the parity driver's own default (the run's own
+        # render source -- no drift between consumed and rendered).
+        # The seam is fixture-only: writer reads it, no gate sets
+        # it, the frozen suite never sees it.
+        parity = (SCRIPTS / "test-proxy-parity.sh").read_text()
+        match = re.search(
+            r'PROXY_DIR="\$\{HASKOKI_PROXY_DIR:-([^}]*)\}"', parity)
+        self.assertIsNotNone(match)
+        driver_default = match.group(1)
+        writer = (SCRIPTS / "release-evidence.sh").read_text()
+        match = re.search(
+            r"HASKOKI_FAKE_PROXY_DIR_DEFAULT:-([^}]*)\}", writer)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), driver_default)
+        self.assertIn("HASKOKI_FAKE_PROXY_DIR_DEFAULT",
+                      writer)
+        for script in ("release-evidence.sh", "run-gates.sh",
+                       "bank-run.sh", "step-manifest.sh",
+                       "decide-mode.sh"):
+            text = (SCRIPTS / script).read_text()
+            self.assertNotIn("HASKOKI_FAKE_PROXY_DIR_DEFAULT=", text,
+                             script)
+        for script in ("run-gates.sh", "bank-run.sh",
+                       "step-manifest.sh", "decide-mode.sh"):
+            text = (SCRIPTS / script).read_text()
+            self.assertNotIn("HASKOKI_FAKE_PROXY_DIR_DEFAULT", text,
+                             script)
+        relev = (SCRIPTS / "test-release-evidence.py").read_text()
+        self.assertNotIn("HASKOKI_FAKE_PROXY_DIR_DEFAULT", relev)
+
+    def test_fix1_unresolved_absent_from_goldens(self):
+        # `unresolved` appears in NO committed golden (nor any other
+        # testdata file); the full/task/fallback goldens carry
+        # sha-form identity lines (the scoped cell has none).
+        for golden in sorted((SCRIPTS / "testdata").iterdir()):
+            if golden.is_file():
+                with self.subTest(golden=golden.name):
+                    self.assertNotIn("unresolved",
+                                     golden.read_text())
+        for name in ("receipt-full.txt", "receipt-task.txt",
+                     "receipt-fallback.txt"):
+            text = (SCRIPTS / "testdata" / name).read_text()
+            with self.subTest(golden=name):
+                self.assertRegex(
+                    text,
+                    r"(?m)^proxy-pair: [0-9a-f]{64}:[0-9a-f]{64}$")
+                self.assertRegex(
+                    text, r"(?m)^checker-pin: [0-9a-f]{40}$")
+        scoped = (SCRIPTS / "testdata" / "receipt-scoped.txt") \
+            .read_text()
+        self.assertNotIn("proxy-pair", scoped)
+        self.assertNotIn("checker-pin", scoped)
+
+    def test_fix1_checker_pin_matches_tree_baseline(self):
+        # The checker pin is the run's own tree baseline: filename
+        # pin == content pin == header pin, 40-hex, no `unresolved`.
+        fix = self.fix_round_1_world()
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        cands = sorted((fix["dev"] / "spec" / "pkcs11-check").glob(
+            "baseline-fast-*-openssl-memory.json"))
+        self.assertEqual(len(cands), 1)
+        file_pin = re.fullmatch(
+            r"baseline-fast-([0-9a-f]{40})-openssl-memory\.json",
+            cands[0].name).group(1)
+        content_pin = json.loads(cands[0].read_text())["checker_pin"]
+        self.assertEqual(content_pin, file_pin)
+        manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+        self.assertNotIn("unresolved", manifest)
+        self.assertIn("checker-pin: %s" % content_pin,
+                      manifest.splitlines())
 
 
 if __name__ == "__main__":

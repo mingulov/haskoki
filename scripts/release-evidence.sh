@@ -2826,22 +2826,29 @@ for n in $NESTED_DRIVERS; do
 "
 done
 
-# Schema v2 identities (one fail-soft read: any error degrades to
-# none/unresolved -- the writer emits, the stage 4 verifier judges).
-# mode= follows the executed set (DRIVERS_TIMED); scope= is the
-# requested scope (full on the bank-run task path BY DESIGN: task
+# Schema v2 identities (one fail-soft read; the stage 4 verifier
+# judges). mode= follows the executed set (DRIVERS_TIMED); scope= is
+# the requested scope (full on the bank-run task path BY DESIGN: task
 # receipts are full-SHAPE with omissions); run-id/nonce come from the
 # run request (direct runs have none); the checker pin is the
 # checker_pin content field of the exactly-one baseline (same rule as
 # bank-run's resolve_checker_pin); the proxy pair is sha256(shim) +
-# ":" + sha256(daemon) over EXACTLY the two pair members, sorted
-# (same rule as resolve_proxy_hash).
+# ":" + sha256(daemon) over EXACTLY the two pair members, sorted (same
+# rule as resolve_proxy_hash), read from the export when set else the
+# parity driver's own default (/opt/pkcs11-proxy-ng -- the run's own
+# render source; a leg pins the spelling equal to the driver's).
+# HASKOKI_FAKE_PROXY_DIR_DEFAULT overrides ONLY that default
+# (fixture-only seam, never set in gates). Bytes nowhere renderable
+# still emit `unresolved` (fix-round-1 STOP residual: refusal breaks
+# the frozen export-less fixtures, and the grammar has no third value
+# -- owner question, see task-3-report.md Fix round 1).
 if [ "${DRIVERS_TIMED:-0}" = "1" ]; then
   M_MODE="task"
 else
   M_MODE="full"
 fi
-M_IDENT_OUT=$(python3 - "$EVIDENCE_DIR/run-request.json" "$PWD" "${HASKOKI_PROXY_DIR:-}" 2>/dev/null <<'PYEOF'
+M_PAIR_DIR="${HASKOKI_PROXY_DIR:-${HASKOKI_FAKE_PROXY_DIR_DEFAULT:-/opt/pkcs11-proxy-ng}}"
+M_IDENT_OUT=$(python3 - "$EVIDENCE_DIR/run-request.json" "$PWD" "$M_PAIR_DIR" 2>/dev/null <<'PYEOF'
 import glob
 import hashlib
 import json
