@@ -26,7 +26,10 @@
 # component-aware (a `*` never crosses `/`; a trailing `/**` needs at
 # least one component below the prefix).
 set -u
-PRE="${1:-}"
+PRE=""
+if [ "$#" -eq 1 ]; then
+  PRE="$1"
+fi
 _verdict=""
 if [ -n "$PRE" ]; then
   _verdict=$(python3 - "$PRE" <<'PYEOF' 2>/dev/null
@@ -155,8 +158,12 @@ def main():
             return fail("malformed")
     if prev is None:
         base = None
-    elif isinstance(prev, dict) and isinstance(prev.get("rev"), str) \
-            and re.fullmatch(r"[0-9a-f]{40}", prev["rev"]):
+    elif isinstance(prev, dict) and set(prev) == {"path", "rev", "mode"} \
+            and isinstance(prev["path"], str) \
+            and prev["path"].startswith("/") \
+            and isinstance(prev["rev"], str) \
+            and re.fullmatch(r"[0-9a-f]{40}", prev["rev"]) \
+            and prev["mode"] in ("full", "task"):
         base = prev["rev"]
     else:
         return fail("malformed")

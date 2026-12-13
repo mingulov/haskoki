@@ -50630,6 +50630,109 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.stdout,
                          "mode=full reason=no-prev-receipt\n")
 
+    def test_classifier_prev_rev_only_dict_runs_full(self):
+        # A prev_receipt carrying only rev is malformed: the PRE
+        # contract fixes the shape at exactly {path, rev, mode}.
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="prevronly")
+        base, head = self.commit_change(src, "tests/a.hs", "v2\n")
+        pre = self.fresh_path("pre-prevronly.json")
+        ev = self.fresh_path("ev-prevronly")
+        ev.mkdir()
+        doc = self.write_pre(pre, head, src, ev, base)
+        doc["prev_receipt"] = {"rev": base}
+        pre.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=malformed\n")
+
+    def test_classifier_prev_extra_key_runs_full(self):
+        # A prev_receipt with a key outside {path, rev, mode} is
+        # malformed, even when the three contract keys are valid.
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="prevxkey")
+        base, head = self.commit_change(src, "tests/a.hs", "v2\n")
+        pre = self.fresh_path("pre-prevxkey.json")
+        ev = self.fresh_path("ev-prevxkey")
+        ev.mkdir()
+        doc = self.write_pre(pre, head, src, ev, base)
+        doc["prev_receipt"]["bogus"] = 1
+        pre.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=malformed\n")
+
+    def test_classifier_prev_bogus_mode_runs_full(self):
+        # A prev_receipt mode outside the writer's {full, task} set
+        # is malformed (the controller only ever banks those two).
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="prevbmode")
+        base, head = self.commit_change(src, "tests/a.hs", "v2\n")
+        pre = self.fresh_path("pre-prevbmode.json")
+        ev = self.fresh_path("ev-prevbmode")
+        ev.mkdir()
+        doc = self.write_pre(pre, head, src, ev, base)
+        doc["prev_receipt"]["mode"] = "bogus"
+        pre.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=malformed\n")
+
+    def test_classifier_prev_relative_path_runs_full(self):
+        # A prev_receipt path that is not absolute is malformed (the
+        # controller always writes its evidence-dir copy path).
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="prevrpath")
+        base, head = self.commit_change(src, "tests/a.hs", "v2\n")
+        pre = self.fresh_path("pre-prevrpath.json")
+        ev = self.fresh_path("ev-prevrpath")
+        ev.mkdir()
+        doc = self.write_pre(pre, head, src, ev, base)
+        doc["prev_receipt"]["path"] = "rel/path"
+        pre.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=malformed\n")
+
+    def test_classifier_prev_non_dict_runs_full(self):
+        # A non-dict prev_receipt is malformed (the contract allows
+        # only null or the {path, rev, mode} dict).
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="prevnond")
+        base, head = self.commit_change(src, "tests/a.hs", "v2\n")
+        pre = self.fresh_path("pre-prevnond.json")
+        ev = self.fresh_path("ev-prevnond")
+        ev.mkdir()
+        doc = self.write_pre(pre, head, src, ev, base)
+        doc["prev_receipt"] = "not-a-receipt"
+        pre.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=malformed\n")
+
+    def test_classifier_extra_arg_runs_full(self):
+        # Stray operands are malformed: the classifier consumes
+        # exactly one PRE path, never silently drops the rest.
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="extraarg")
+        base, head = self.commit_change(src, "tests/a.hs", "v2\n")
+        pre = self.fresh_path("pre-extraarg.json")
+        ev = self.fresh_path("ev-extraarg")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, base)
+        proc = subprocess.run(
+            ["bash", str(DECIDE_MODE), str(pre), "junk"],
+            cwd=str(self.tmp), env=dict(self.env_base),
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=malformed\n")
+
 
 if __name__ == "__main__":
     unittest.main()
