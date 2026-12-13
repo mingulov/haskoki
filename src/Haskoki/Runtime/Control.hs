@@ -232,6 +232,19 @@ renderJson = BC8.pack . go
     esc '\t' = "\\t"
     esc c
       | c < ' ' = "\\u" ++ hex4 (fromEnum c)
+      -- Non-ASCII escapes before byte packing: the render
+      -- narrows to Latin-1 bytes ('BC8.pack'), so an accepted
+      -- config value like a unicode schedule name would corrupt
+      -- (U+2013 narrowed to a raw 0x13). Astral characters escape
+      -- as a UTF-16 surrogate pair (JSON-correct; the local
+      -- parser reads the pair as two escapes). ASCII renders
+      -- byte-identical to before.
+      | c > '\xFFFF' =
+          let n = fromEnum c - 0x10000
+              hi = 0xD800 + (n `div` 0x400)
+              lo = 0xDC00 + (n `mod` 0x400)
+          in "\\u" ++ hex4 hi ++ "\\u" ++ hex4 lo
+      | c > '\DEL' = "\\u" ++ hex4 (fromEnum c)
       | otherwise = [c]
     hex4 n =
       let h = "0123456789abcdef"

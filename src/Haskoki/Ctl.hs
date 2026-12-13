@@ -60,7 +60,7 @@ import System.Posix.Files (fileExist, removeLink)
 import Text.Read (readMaybe)
 
 import Haskoki.Ctl.Doctor (doctorCommand)
-import Haskoki.Ctl.Init (initCommand)
+import Haskoki.Ctl.Init (initCommand, isOption)
 import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
@@ -197,12 +197,17 @@ runCtl unknown = pure (CtlExit 2 "" ("unknown command: " ++ unwords unknown ++ "
 toCtlExit :: (Int, String, String) -> CtlExit
 toCtlExit (code, out, err) = CtlExit code out err
 
--- | @--flag VALUE@ lookup.
+-- | @--flag VALUE@ lookup. An option-shaped token (@--...@)
+-- is never a value (the @config init@ rule, shared): the scan
+-- skips the flag and keeps looking for a real operand, so a
+-- missing operand reports usage instead of opening a file named
+-- after another flag.
 flag :: String -> [String] -> Maybe String
 flag _ [] = Nothing
 flag _ [_] = Nothing
 flag name (x : y : rest)
-  | x == name = Just y
+  | x == name, not (isOption y) = Just y
+  | x == name = flag name rest
   | otherwise = flag name (y : rest)
 
 -- ---------------------------------------------------------------------------

@@ -80,7 +80,7 @@ import Haskoki.Operation
   , mkActiveDigest
   , setLive
   )
-import Haskoki.Operation.Cipher (finishCipher, planCipherOneShot)
+import Haskoki.Operation.Cipher (finishCipher, finishCipherUpdate, planCipherFinal, planCipherOneShot, planCipherUpdate)
 import Haskoki.Operation.Digest (finishDigest, planDigestFinal, planDigestUpdate)
 import Haskoki.Operation.Dual (finishDual, planDualFinal, planDualUpdate)
 import Haskoki.Operation.KeyManagement
@@ -141,6 +141,10 @@ spec = testGroup "operations over the real backend"
   , testCase "aes-256-cbc KAT through cipher slots" caseAesKatSlot
   , testCase "aes padded roundtrip through cipher slots" caseAesPadSlot
   , testCase "aes-ctr unaligned roundtrip through cipher slots" caseAesCtrSlot
+  , testCase "aes-ctr multipart stops at the counter maximum" caseAesCtrExhaustion
+  , testCase "aes-ctr exhausted slot allows empty update and final" caseAesCtrExhaustedEmpty
+  , testCase "aes-ctr retained tail refuses at final after exhaustion" caseAesCtrExhaustedTail
+  , testCase "aes-ctr multipart streams mid-range (no-over-fix control)" caseAesCtrMidRange
   , testCase "aes-cts ragged roundtrip through cipher slots" caseAesCtsSlot
   , testCase "aes-cfb128 ragged roundtrip through cipher slots" caseAesCfb128Slot
   , testCase "aes-ofb ragged roundtrip through cipher slots" caseAesOfbSlot
@@ -791,6 +795,166 @@ caseAesCtrSlot = withBackend $ \env -> do
       assertEqual "roundtrip recovers" (Just msg) (stagedBytes fin)
       assertEqual "slot freed" [] (activeSlots ops4)
     other -> assertFailure ("expected one cipher effect, got " ++ show other)
+
+-- | CTR at the counter maximum, multipart: the first 16-byte
+-- update consumes the last counter value and succeeds through the
+-- production driver; a second nonempty update refuses with the
+-- directional length code the one-shot guard serves (never a
+-- wrapped keystream from counter zero), in both directions.
+caseAesCtrExhaustion :: IO ()
+caseAesCtrExhaustion = withBackend $ \env -> do
+  let stream = Just (CipherSpec 1 False)
+      paramsMax = encodeCtrParams 128 (BS.replicate 16 0xff)
+      block = BS.replicate 16 0x11
+      runUpdate ops st kind fidName part = do
+        let (ops1, st1, planned) = planCipherUpdate ops st kind part Nothing
+        case soEffects planned of
+          [fx] -> do
+            res <- runEffect env keyFor fx
+            let (fid, nm) = fidName
+                (ops2, fin) = finishCipherUpdate fid ops1 kind nm res (IntentBuffer 128)
+            pure (ops2, st1, planned, fin)
+          other -> assertFailure ("expected one update effect, got " ++ show other)
+  -- Encrypt: last block OK, next update refused.
+  let eArgs = InitArgs OpEncrypt aesCtrMech paramsMax (Just aesKeyP) stream Nothing
+      (eOps0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
+  (eOps1, eSt1, ePlan1, eFin1) <- runUpdate eOps0 smokeSession SlotEncrypt
+    (F_EncryptUpdate, "cipher") block
+  assertEqual "enc update at max plans" CKR_OK (soCode ePlan1)
+  assertEqual "enc update at max finishes" CKR_OK (soCode eFin1)
+  let (eOps2, _, ePlan2) = planCipherUpdate eOps1 eSt1 SlotEncrypt block Nothing
+  assertEqual "enc update past max refuses length" CKR_DATA_LEN_RANGE (soCode ePlan2)
+  assertEqual "enc refusal plans no crypto" [] (soEffects ePlan2)
+  assertEqual "enc refusal terminates the slot" [] (activeSlots eOps2)
+  -- Decrypt: last block OK, next update refused.
+  let dArgs = InitArgs OpDecrypt aesCtrMech paramsMax (Just aesKeyP) stream Nothing
+      (dOps0, _) = initOperation smokeEnv emptySessionOps smokeSession dArgs
+  (dOps1, dSt1, dPlan1, dFin1) <- runUpdate dOps0 smokeSession SlotDecrypt
+    (F_DecryptUpdate, "plain") block
+  assertEqual "dec update at max plans" CKR_OK (soCode dPlan1)
+  assertEqual "dec update at max finishes" CKR_OK (soCode dFin1)
+  let (dOps2, _, dPlan2) = planCipherUpdate dOps1 dSt1 SlotDecrypt block Nothing
+  assertEqual "dec update past max refuses length"
+    CKR_ENCRYPTED_DATA_LEN_RANGE (soCode dPlan2)
+  assertEqual "dec refusal plans no crypto" [] (soEffects dPlan2)
+  assertEqual "dec refusal terminates the slot" [] (activeSlots dOps2)
+
+-- | After the last counter value is consumed, an empty update and
+-- an empty final still succeed: no further counter value is needed.
+caseAesCtrExhaustedEmpty :: IO ()
+caseAesCtrExhaustedEmpty = withBackend $ \env -> do
+  let stream = Just (CipherSpec 1 False)
+      paramsMax = encodeCtrParams 128 (BS.replicate 16 0xff)
+      eArgs = InitArgs OpEncrypt aesCtrMech paramsMax (Just aesKeyP) stream Nothing
+      (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
+      (ops1, st1, plan1) = planCipherUpdate ops0 smokeSession SlotEncrypt
+        (BS.replicate 16 0x11) Nothing
+  assertEqual "update at max plans" CKR_OK (soCode plan1)
+  ops2 <- case soEffects plan1 of
+    [fx] -> do
+      res <- runEffect env keyFor fx
+      let (o, fin) = finishCipherUpdate F_EncryptUpdate ops1 SlotEncrypt "cipher"
+            res (IntentBuffer 128)
+      assertEqual "update at max finishes" CKR_OK (soCode fin)
+      pure o
+    other -> assertFailure ("expected one update effect, got " ++ show other)
+  let (ops3, st3, emptyU) = planCipherUpdate ops2 st1 SlotEncrypt BS.empty Nothing
+  assertEqual "empty update after exhaustion is ok" CKR_OK (soCode emptyU)
+  assertEqual "empty update plans no crypto" [] (soEffects emptyU)
+  let (ops4, _, finalP) = planCipherFinal ops3 st3 SlotEncrypt "cipher"
+  assertEqual "empty final after exhaustion plans" CKR_OK (soCode finalP)
+  case soEffects finalP of
+    [fx] -> do
+      res <- runEffect env keyFor fx
+      let (ops5, fin) = finishCipher F_EncryptFinal ops4 SlotEncrypt "cipher"
+            res (IntentBuffer 128)
+      assertEqual "empty final finishes" CKR_OK (soCode fin)
+      assertEqual "final frees the slot" [] (activeSlots ops5)
+    other -> assertFailure ("expected one final effect, got " ++ show other)
+
+-- | A partial tail retained by the exhausting update needs one
+-- more counter value, so the final refuses it with the length
+-- code instead of wrapping.
+caseAesCtrExhaustedTail :: IO ()
+caseAesCtrExhaustedTail = withBackend $ \env -> do
+  let stream = Just (CipherSpec 1 False)
+      paramsMax = encodeCtrParams 128 (BS.replicate 16 0xff)
+      eArgs = InitArgs OpEncrypt aesCtrMech paramsMax (Just aesKeyP) stream Nothing
+      (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
+      (ops1, st1, plan1) = planCipherUpdate ops0 smokeSession SlotEncrypt
+        (BS.replicate 20 0x11) Nothing
+  assertEqual "20-byte update plans its first block" CKR_OK (soCode plan1)
+  ops2 <- case soEffects plan1 of
+    [fx] -> do
+      res <- runEffect env keyFor fx
+      let (o, fin) = finishCipherUpdate F_EncryptUpdate ops1 SlotEncrypt "cipher"
+            res (IntentBuffer 128)
+      assertEqual "first block finishes" CKR_OK (soCode fin)
+      pure o
+    other -> assertFailure ("expected one update effect, got " ++ show other)
+  let (ops3, _, finalP) = planCipherFinal ops2 st1 SlotEncrypt "cipher"
+  assertEqual "tail final past max refuses length" CKR_DATA_LEN_RANGE (soCode finalP)
+  assertEqual "tail refusal plans no crypto" [] (soEffects finalP)
+  assertEqual "tail refusal terminates the slot" [] (activeSlots ops3)
+
+-- | No-over-fix control: far from the counter maximum, two
+-- multipart updates plus a final all succeed, and the streamed
+-- bytes equal the one-shot encryption of the same input (the
+-- exhaustion refusal fires only at the boundary).
+caseAesCtrMidRange :: IO ()
+caseAesCtrMidRange = withBackend $ \env -> do
+  let stream = Just (CipherSpec 1 False)
+      params = encodeCtrParams 128 (BS.replicate 16 0)
+      part1 = BS.replicate 16 0x11
+      part2 = BS.replicate 20 0x22
+      eArgs = InitArgs OpEncrypt aesCtrMech params (Just aesKeyP) stream Nothing
+      (ops0, i0) = initOperation smokeEnv emptySessionOps smokeSession eArgs
+  assertEqual "init ok" CKR_OK (ioCode i0)
+  let step ops st kind fidName part = do
+        let (ops1, st1, planned) = planCipherUpdate ops st kind part Nothing
+        assertEqual "update plans" CKR_OK (soCode planned)
+        case soEffects planned of
+          [fx] -> do
+            res <- runEffect env keyFor fx
+            let (fid, nm) = fidName
+                (ops2, fin) = finishCipherUpdate fid ops1 kind nm res (IntentBuffer 128)
+            assertEqual "update finishes" CKR_OK (soCode fin)
+            pure (ops2, st1)
+          other -> assertFailure ("expected one update effect, got " ++ show other)
+  (ops1, st1) <- step ops0 smokeSession SlotEncrypt (F_EncryptUpdate, "cipher") part1
+  (ops2, st2) <- step ops1 st1 SlotEncrypt (F_EncryptUpdate, "cipher") part2
+  let (ops3, _, finalP) = planCipherFinal ops2 st2 SlotEncrypt "cipher"
+  assertEqual "final plans" CKR_OK (soCode finalP)
+  multi <- case soEffects finalP of
+    [fx] -> do
+      res <- runEffect env keyFor fx
+      let (ops4, fin) = finishCipher F_EncryptFinal ops3 SlotEncrypt "cipher"
+            res (IntentBuffer 128)
+      assertEqual "final finishes" CKR_OK (soCode fin)
+      assertEqual "final frees the slot" [] (activeSlots ops4)
+      case stagedBytes fin of
+        Just t -> pure t
+        Nothing -> assertFailure "expected staged tail"
+    other -> assertFailure ("expected one final effect, got " ++ show other)
+  -- The one-shot encryption of the same 36 bytes through a fresh slot.
+  let (oOps0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
+      (oOps1, _, oPlan) = planCipherOneShot oOps0 smokeSession
+        SlotEncrypt "cipher" (part1 <> part2)
+  assertEqual "one-shot plans" CKR_OK (soCode oPlan)
+  single <- case soEffects oPlan of
+    [fx] -> do
+      res <- runEffect env keyFor fx
+      let (_, fin) = finishCipher F_Encrypt oOps1 SlotEncrypt "cipher"
+            res (IntentBuffer 128)
+      case stagedBytes fin of
+        Just c -> pure c
+        Nothing -> assertFailure "expected one-shot ciphertext"
+    other -> assertFailure ("expected one one-shot effect, got " ++ show other)
+  -- Reassemble the streamed output: update answers are delivered
+  -- through the output intent, not retained, so compare the final
+  -- tail against the one-shot tail (last 4 bytes).
+  assertEqual "multipart tail equals one-shot tail"
+    (BS.drop 32 single) multi
 
 -- | CTS through the slots: ragged input plans (no alignment
 -- denial), the real backend steals over libcrypto ECB, and

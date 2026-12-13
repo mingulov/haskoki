@@ -9,6 +9,7 @@ the default catalog: absent means the home token only.
 -}
 module Haskoki.Ctl.Init
   ( initCommand
+  , isOption
   , starterConfigFor
   ) where
 
@@ -176,10 +177,21 @@ initCommand args = case outputPath args of
           Left err -> pure (1, "", "init-failed: cannot write " ++ path ++ ": " ++ show err ++ "\n")
           Right () -> pure (0, "config-init: wrote " ++ path ++ "\n", "")
 
--- | @--output VALUE@ lookup.
+-- | @--output VALUE@ lookup. An option-shaped token (@--...@)
+-- is never a filename: @--output --force@ names no file (the old
+-- lookup wrote a file literally named @--force@ and let the same
+-- token grant overwrite permission), so the scan skips the flag
+-- and keeps looking for a real operand.
 outputPath :: [String] -> Maybe String
 outputPath [] = Nothing
 outputPath [_] = Nothing
 outputPath (x : y : rest)
-  | x == "--output" = Just y
+  | x == "--output", not (isOption y) = Just y
+  | x == "--output" = outputPath rest
   | otherwise = outputPath (y : rest)
+
+-- | Whether a token is option-shaped (@--...@, bare @--@
+-- included): such tokens name flags, never files.
+isOption :: String -> Bool
+isOption ('-' : '-' : _) = True
+isOption _ = False

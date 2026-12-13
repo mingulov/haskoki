@@ -4104,12 +4104,12 @@
    "source": "Phase 2 Tier-1 review disposition of the CTR counter-maximum fix (2bd84aef): exact-exhaustion multipart corner",
    "input": "multipart CTR session whose updates consume the final counter value exactly",
    "expected": "the exhausted-counter slot refuses further updates (no keystream reuse)",
-   "observed": "multipart CTR session consuming the final counter value wraps the chain image to zero and later updates pass the per-call guard (keystream reuse)",
+   "observed": "fixed Unreleased: a multipart CTR slot marks exhaustion when an update consumes the final counter value; later nonempty updates/finals refuse with the directional length CKR (no keystream reuse); the marker survives save/restore",
    "owner": "provider",
    "decision": "fix",
-   "target": "Phase 2: exhausted-counter slot state or ctrNextImage semantic change (breaks pinned `advance wraps` \u2014 design decision)",
+   "target": "fix, landed Unreleased: exhausted-counter slot marker (advanceCtrChain via ctrDataConsumesLast in Recipe/Cipher; ctrNextImage wrap semantic unchanged, the advance-wraps pin holds, no design decision needed)",
    "test": "tests/engine/CtrOverflowSpec.hs::ctr counter maximum",
-   "receipt": "none: multipart exhaustion fix not landed yet",
+   "receipt": "tests/engine/OperationSmokeSpec.hs::aes-ctr multipart stops at the counter maximum",
    "checker_pin": "n/a (not a checker case)"
   },
   {

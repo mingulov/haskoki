@@ -67,6 +67,7 @@ import Haskoki.Operation
   , slotAuth
   )
 import Haskoki.Operation.Cipher (finishCipherUpdate, planCipherFinal, planCipherUpdate)
+import Haskoki.Recipe.Cipher (encodeCtrParams)
 import Haskoki.Operation.Dual (planDualFinal, planDualUpdate)
 import Haskoki.Operation.Digest
   ( finishDigest
@@ -113,6 +114,7 @@ spec = testGroup "operation snapshots"
   , testCase "retry after restore equals uninterrupted" caseFinalizeEquals
   , testCase "keyed cipher save/restore roundtrip preserves the slot" caseCipherRoundtrip
   , testCase "mid-stream save resumes chaining after restore" caseMidStreamRoundtrip
+  , testCase "ctr exhaustion survives save and restore" caseCtrExhaustionRoundtrip
   , testCase "golden fixture bytes are pinned" caseGolden
   , testCase "profile mismatch rejects without touching the target" caseProfileMismatch
   , testCase "token mismatch rejects without touching the target" caseTokenMismatch
@@ -276,6 +278,9 @@ caseFinalizeEquals = do
 aesCbcMech :: MechanismId
 aesCbcMech = MechanismId 0x1082
 
+aesCtrMech :: MechanismId
+aesCtrMech = MechanismId 0x1086
+
 keyHandle :: ExternalHandle
 keyHandle = ExternalHandle 3
 
@@ -378,6 +383,55 @@ caseMidStreamRoundtrip = do
     [FxCipher _ _ _ params _] ->
       assertEqual "final chains the streamed answer" answer params
     other -> assertFailure ("expected one final effect, got " ++ show other)
+
+-- | A CTR slot that consumed the final counter value stays
+-- exhausted across save/restore: the restored slot equals the saved
+-- slot and its next nonempty update refuses with the directional
+-- length code instead of wrapping to counter zero.
+caseCtrExhaustionRoundtrip :: IO ()
+caseCtrExhaustionRoundtrip = do
+  let ctrEnv = OpEnv
+        { oeRegistry = curatedRegistry
+        , oeCaps = mkCapabilities [(aesCtrMech, OpDecrypt)]
+        , oeModel = modelWithAesKey
+        }
+      decryptArgs = InitArgs
+        { iaOp = OpDecrypt
+        , iaMech = aesCtrMech
+        , iaParams = encodeCtrParams 128 (BS.replicate 16 0xff)
+        , iaKey = Just (KeyPolicy keyHandle [OpDecrypt] False)
+        , iaCipher = Just (CipherSpec 1 False)
+        , iaRecover = Nothing
+        }
+      stA0 = mkSession (SessionId 1)
+      (ops1, out1) = initOperation ctrEnv (ssOps stA0) stA0 decryptArgs
+  assertEqual "init code" CKR_OK (ioCode out1)
+  let stA1 = stA0 { ssOps = ops1 }
+      (ops2, _, stepU) = planCipherUpdate ops1 stA1 SlotDecrypt
+        (BS.replicate 16 0x11) Nothing
+  assertEqual "update at max code" CKR_OK (soCode stepU)
+  case soEffects stepU of
+    [_] -> pure ()
+    other -> assertFailure ("expected one update effect, got " ++ show other)
+  let (ops3, finU) = finishCipherUpdate F_DecryptUpdate ops2 SlotDecrypt "cipher"
+        (GotBytes (BS.replicate 16 0x55)) (IntentBuffer 128)
+  assertEqual "update finish ok" CKR_OK (soCode finU)
+  let stA = stA1 { ssOps = ops3 }
+  bytes <- case saveOperation defaultQuotas modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotDecrypt) of
+    Left err -> assertFailure ("save failed: " ++ show err)
+    Right b -> pure b
+  stB' <- case restoreOperation defaultQuotas modelWithAesKey
+      (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
+    Left err -> assertFailure ("restore failed: " ++ show err)
+    Right s -> pure s
+  assertEqual "restored slot equals saved slot"
+    (lookupSingle (ssOps stA) SlotDecrypt)
+    (lookupSingle (ssOps stB') SlotDecrypt)
+  let (_, _, refused) = planCipherUpdate (ssOps stB') stB' SlotDecrypt
+        (BS.replicate 16 0x22) Nothing
+  assertEqual "restored exhausted slot refuses more data"
+    CKR_ENCRYPTED_DATA_LEN_RANGE (soCode refused)
+  assertEqual "refusal plans no crypto" [] (soEffects refused)
 
 -- | Golden fixture: a digest snapshot over buffered "ab" on slot 7 under
 -- profile 3.2, hand-derived from the format document in

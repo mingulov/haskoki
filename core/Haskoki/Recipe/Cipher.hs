@@ -69,6 +69,7 @@ module Haskoki.Recipe.Cipher
   , decodeCtrParams
   , ctrNextImage
   , ctrDataOverflows
+  , ctrDataConsumesLast
   , cipherRc2Codec
   , encodeRc2EcbParams
   , encodeRc2CbcParams
@@ -324,6 +325,27 @@ ctrDataOverflows img len = case decodeCtrParams img of
   Nothing -> False
   where
     blocks = (len + 15) `div` 16
+    counterValue :: ByteString -> Integer
+    counterValue = BS.foldl' (\acc w -> acc * 256 + fromIntegral w) 0
+
+-- | Whether advancing a CTR image by the given whole number of
+-- counter blocks consumes the last counter value exactly (the run
+-- ends at the counter maximum). Overflowing runs and empty runs
+-- answer 'False': the overflow guard owns the former, and the
+-- latter consumes nothing. Malformed images and out-of-range
+-- widths answer 'False' like 'ctrDataOverflows'. The operation
+-- layer marks the slot exhausted on 'True' instead of storing the
+-- wrapped image 'ctrNextImage' yields (whose wrap semantic stays
+-- pinned: this predicate only observes the boundary).
+ctrDataConsumesLast :: ByteString -> Int -> Bool
+ctrDataConsumesLast img n = case decodeCtrParams img of
+  Just (bits, cb)
+    | bits >= 1, bits <= 128, n > 0 ->
+        let space = (2 :: Integer) ^ bits
+        in toInteger n == space - (counterValue cb `mod` space)
+    | otherwise -> False
+  Nothing -> False
+  where
     counterValue :: ByteString -> Integer
     counterValue = BS.foldl' (\acc w -> acc * 256 + fromIntegral w) 0
 

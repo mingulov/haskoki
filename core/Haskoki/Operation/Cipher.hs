@@ -86,7 +86,7 @@ import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Output (OutputPlan (..), planOneShot)
 import Haskoki.Registry (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrNextImage, ctrRecipeFor)
+import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrDataConsumesLast, ctrNextImage, ctrRecipeFor)
 import Haskoki.Types (Consumption (..), OpState (..))
 import Haskoki.Types (ReturnCode (..))
 
@@ -253,6 +253,51 @@ streamBlock mech spec =
 effectParamsFor :: SlotCommon -> ByteString
 effectParamsFor sc = fromMaybe (commonParams sc) (chainIvOf sc)
 
+-- | Slot-local CTR-exhaustion marker: stored as the chaining value
+-- once a multipart update consumes the last counter value. It is
+-- not a parameter image (13 bytes: 'decodeCtrParams' refuses it),
+-- not a CBC tail (16 bytes), not the ECB marker (empty), and never
+-- a valid init image (24 bytes) — and it never reaches the driver:
+-- exhausted slots refuse nonempty input before planning, and an
+-- empty final flushes with the init image ('finalParamsFor'). It
+-- serializes as an opaque chaining value, so save/restore preserves
+-- exhaustion verbatim.
+exhaustedCtrImage :: ByteString
+exhaustedCtrImage = BS.pack (map (toEnum . fromEnum) ("CTR-EXHAUSTED" :: String))
+
+-- | Whether a CTR slot consumed its last counter value: only a CTR
+-- row carrying the exhaustion marker. Non-CTR rows never match,
+-- even if foreign bytes equaled the marker.
+ctrSlotExhausted :: SlotCommon -> Bool
+ctrSlotExhausted sc = case ctrRecipeFor (commonMech sc) of
+  Just _ -> chainIvOf sc == Just exhaustedCtrImage
+  Nothing -> False
+
+-- | Advance one CTR chaining image by whole blocks consumed,
+-- marking exhaustion when the run ends at the counter maximum
+-- instead of storing the wrapped image. 'Nothing' on a corrupt
+-- chain (the callers fall through to their fail-closed arm).
+advanceCtrChain :: ByteString -> Int -> Maybe ByteString
+advanceCtrChain img blocks = do
+  next <- ctrNextImage img blocks
+  pure (if ctrDataConsumesLast img blocks then exhaustedCtrImage else next)
+
+-- | The directional length code the CTR guards serve: data-len on
+-- encrypt legs, encrypted-data-len on decrypt legs — the same code
+-- the one-shot driver guard serves through 'badParamCode'.
+ctrLengthCode :: CipherDir -> ReturnCode
+ctrLengthCode DirEncrypt = CKR_DATA_LEN_RANGE
+ctrLengthCode DirDecrypt = CKR_ENCRYPTED_DATA_LEN_RANGE
+
+-- | The parameters for a cipher final's effect: the running chain,
+-- except an exhausted slot flushes its (necessarily empty) buffer
+-- with the init image — the marker is slot-local and no marker
+-- byte ever reaches the driver.
+finalParamsFor :: SlotCommon -> ByteString
+finalParamsFor sc
+  | ctrSlotExhausted sc = commonParams sc
+  | otherwise = effectParamsFor sc
+
 -- | Plan a cipher update: stream the releasable prefix through one
 -- effect, retain the suffix. A short output buffer refuses
 -- 'CKR_BUFFER_TOO_SMALL' with NO state change (no gate spend, no
@@ -282,11 +327,24 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
       , denyOutcome (mkDeny CKR_MECHANISM_INVALID
           "single-part cipher mechanism takes no multipart updates")
       )
+    -- A CTR slot that consumed its last counter value refuses
+    -- further nonempty input with the directional length code (the
+    -- same code the one-shot guard serves) and terminates — never
+    -- a wrapped keystream. The refusal precedes length preflight
+    -- and the auth gate (a doomed call consumes no grant), like
+    -- the single-part arm above; empty updates still buffer.
     -- Length preflight first (unchanged check order: the bound
     -- refusal terminates before the short-buffer and gate checks):
     -- an over-limit pair rejects without building the joined
     -- buffer. The admitted bytes below are exactly the old 'full'.
-    (Nothing, False) -> case validateCipherIn sc part of
+    (Nothing, False)
+      | ctrSlotExhausted sc, not (BS.null part) ->
+          ( removeSingle kind ops
+          , st
+          , denyOutcome (mkDeny (ctrLengthCode dir)
+              "ctr counter exhausted: no counter value left for further input")
+          )
+      | otherwise -> case validateCipherIn sc part of
       Left d -> (removeSingle kind ops, st, denyOutcome d)
       Right full ->
         let (streamable, _) =
@@ -340,7 +398,7 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
                       isCtr = case ctrRecipeFor (commonMech sc) of
                         Just _ -> True
                         Nothing -> False
-                      ctrChain = ctrNextImage (effectParamsFor sc)
+                      ctrChain = advanceCtrChain (effectParamsFor sc)
                         (BS.length streamBytes `div` 16)
                       scAdv = case dir of
                         DirDecrypt
@@ -421,7 +479,19 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
       , denyOutcome (mkDeny CKR_MECHANISM_INVALID
           "single-part cipher mechanism takes no multipart final")
       )
-    (Nothing, False) -> case gateDataCall st sc of
+    -- A CTR slot that consumed its last counter value refuses
+    -- a nonempty retained tail with the directional length code
+    -- (the tail needs one more counter value); an empty buffer
+    -- still finalizes. The refusal precedes the auth gate, like
+    -- the update refusal above.
+    (Nothing, False)
+      | ctrSlotExhausted sc, not (BS.null (bufferedOf sc)) ->
+          ( removeSingle kind ops
+          , st
+          , denyOutcome (mkDeny (ctrLengthCode dir)
+              "ctr counter exhausted: no counter value left for the retained input")
+          )
+      | otherwise -> case gateDataCall st sc of
       GateDeny d term ->
         (if term then removeSingle kind ops else ops, st, denyOutcome d)
       GateOk st' sc' -> case dir of
@@ -431,7 +501,7 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
             ( insertOp (mkActiveCipher dir sc' spec) ops
             , st'
             , StepOutcome CKR_OK
-                [FxCipher dir (commonMech sc') (commonKey sc') (effectParamsFor sc') padded]
+                [FxCipher dir (commonMech sc') (commonKey sc') (finalParamsFor sc') padded]
                 Nothing
                 ["cipher final planned over "
                   ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
@@ -440,7 +510,7 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
           ( insertOp (mkActiveCipher dir sc' spec) ops
           , st'
           , StepOutcome CKR_OK
-              [FxCipher dir (commonMech sc') (commonKey sc') (effectParamsFor sc') (bufferedOf sc')]
+              [FxCipher dir (commonMech sc') (commonKey sc') (finalParamsFor sc') (bufferedOf sc')]
               Nothing
               ["cipher final planned over "
                 ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
@@ -600,7 +670,7 @@ finishCipherUpdate fid ops kind name result intent = case withCipherSlot ops kin
           -- closed). CBC keeps the ciphertext-tail chaining.
           advanceEncrypt raw
             | isCtr, BS.length raw `mod` 16 == 0
-            , Just img <- ctrNextImage (effectParamsFor sc)
+            , Just img <- advanceCtrChain (effectParamsFor sc)
                 (BS.length raw `div` 16) =
                 Right (setChainIv (Just img) sc)
             | isCtr =

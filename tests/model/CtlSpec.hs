@@ -7,10 +7,11 @@ subcommands live in the storage suite (needs file/SQLite deps).
 module CtlSpec (spec) where
 
 import qualified Data.ByteString.Char8 as BC8
-import Control.Exception (bracket)
+import qualified Data.ByteString as BS
+import Control.Exception (bracket, finally)
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Unique (hashUnique, newUnique)
-import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -46,6 +47,10 @@ spec = testGroup "Haskoki-ctl"
   , testCase "doctor qualifies null-output by call shape" caseDoctorNullOutput
   , testCase "config init emits a file that loads" caseConfigInit
   , testCase "capabilities --json parses with the report keys" caseCapabilitiesJson
+  , testCase "capabilities --json keeps an accepted unicode schedule name" caseCapabilitiesJsonUnicode
+  , testCase "config init refuses a missing output operand" caseConfigInitMissingOperand
+  , testCase "config init keeps --force overwrite positions" caseConfigInitForcePositions
+  , testCase "option-shaped flag values report usage" caseFlagOptionShaped
   ]
 
 fixture :: FilePath -> FilePath
@@ -332,6 +337,90 @@ caseCapabilitiesJson = do
           assertBool "catalog serves CKM_SHA256" (JStr "CKM_SHA256" `elem` names)
         other -> assertFailure ("active-catalog must be an array, got: " ++ show other)
     Right other -> assertFailure ("top level must be an object, got: " ++ show other)
+
+-- | @capabilities --json@ over a config the loader accepts with a
+-- non-ASCII schedule name (an en-dash pasted from rendered docs)
+-- stays parser-valid JSON and preserves the name: non-ASCII escapes
+-- as @\uXXXX@ before any byte packing, so no narrowed byte (raw
+-- 0x13 for U+2013) can reach the output.
+caseCapabilitiesJsonUnicode :: IO ()
+caseCapabilitiesJsonUnicode = do
+  bracket (do tmp <- getTemporaryDirectory
+              u <- newUnique
+              let dir = tmp </> ("haskoki-jsonunicode-" ++ show (hashUnique u))
+              createDirectory dir
+              pure dir) removeDirectoryRecursive $ \dir -> do
+    let cfgPath = dir </> "unicode-sim.toml"
+    -- UTF-8 bytes for @QA@ + U+2013 + @sign:2@ and @caf@ +
+    -- U+00E9 + @:1@ (the loader decodes UTF-8; @scheduleChar@
+    -- accepts any non-space non-colon name).
+    BS.writeFile cfgPath (BC8.pack
+      "schema_version = 1\n[sim]\nenabled = true\ndelay_schedule = [\"QA\xe2\x80\x93sign:2\", \"caf\xc3\xa9:1\"]\n")
+    chk <- runCtl ["config", "check", "--config", cfgPath]
+    assertEqual "unicode schedule config is accepted" 0 (ceCode chk)
+    r <- runCtl ["capabilities", "--config", cfgPath, "--json"]
+    assertEqual "json exits 0" 0 (ceCode r)
+    let out = ceOut r
+    assertBool "no narrowed 0x13 byte in output" ('\x13' `notElem` out)
+    assertBool "json output is plain ASCII" (all (\c -> c >= ' ' && c < '\DEL' || c == '\n') out)
+    case parseJson (BC8.pack out) of
+      Left err -> assertFailure ("--json must parse: " ++ err)
+      Right (JObj kvs) ->
+        assertEqual "schedule names survive the round trip"
+          (Just (JStr ("QA" ++ ['\x2013'] ++ "sign:2,caf" ++ ['\xE9'] ++ ":1")))
+          (lookup "sim.delay_schedule" kvs)
+      Right other -> assertFailure ("top level must be an object, got: " ++ show other)
+
+-- | @config init --output --force@ names no file: the option-shaped
+-- token is the missing operand, not a filename, and it must not
+-- grant overwrite permission either. Refusal happens before any
+-- file is opened.
+caseConfigInitMissingOperand :: IO ()
+caseConfigInitMissingOperand = do
+  hadForceFile <- doesFileExist "--force"
+  (do r <- runCtl ["config", "init", "--output", "--force"]
+      assertBool "--output --force exits nonzero" (ceCode r /= 0)
+      created <- doesFileExist "--force"
+      assertBool "no file named --force is written" (created == hadForceFile)
+      r2 <- runCtl ["config", "init", "--output"]
+      assertBool "bare --output exits nonzero" (ceCode r2 /= 0)
+      r3 <- runCtl ["config", "init", "--output", "--output"]
+      assertBool "--output --output exits nonzero" (ceCode r3 /= 0)
+   ) `finally` (do now <- doesFileExist "--force"
+                   if now && not hadForceFile then removeFile "--force" else pure ())
+
+-- | @config init --output f@ writes, refuses to overwrite without
+-- @--force@, and honors @--force@ in either position.
+caseConfigInitForcePositions :: IO ()
+caseConfigInitForcePositions = do
+  bracket (do tmp <- getTemporaryDirectory
+              u <- newUnique
+              let dir = tmp </> ("haskoki-configinitforce-" ++ show (hashUnique u))
+              createDirectory dir
+              pure dir) removeDirectoryRecursive $ \dir -> do
+    let outPath = dir </> "starter.toml"
+    r1 <- runCtl ["config", "init", "--output", outPath]
+    assertEqual "first write exits 0" 0 (ceCode r1)
+    r2 <- runCtl ["config", "init", "--output", outPath]
+    assertEqual "overwrite without --force refused" 1 (ceCode r2)
+    r3 <- runCtl ["config", "init", "--output", outPath, "--force"]
+    assertEqual "--force after output overwrites" 0 (ceCode r3)
+    r4 <- runCtl ["config", "init", "--force", "--output", outPath]
+    assertEqual "--force before output overwrites" 0 (ceCode r4)
+
+-- | The shared flag lookup applies the @config init@ rule: an
+-- option-shaped token in a value position is a missing operand
+-- (usage, exit 2), never a filename to open.
+caseFlagOptionShaped :: IO ()
+caseFlagOptionShaped = do
+  r1 <- runCtl ["capabilities", "--config", "--json"]
+  assertEqual "option-shaped --config reports usage" 2 (ceCode r1)
+  assertBool "usage names --config" ("--config FILE" `isInfixOf` ceErr r1)
+  assertEqual "nothing on stdout" "" (ceOut r1)
+  r2 <- runCtl ["config", "check", "--config", "--bogus"]
+  assertEqual "option-shaped check reports usage" 2 (ceCode r2)
+  r3 <- runCtl ["capabilities", "--json", "--config", fixture "real-crypto.toml"]
+  assertEqual "flag order still resolves" 0 (ceCode r3)
 
 caseHelpHonest :: IO ()
 caseHelpHonest = do
