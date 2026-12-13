@@ -49551,6 +49551,141 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         executed = (ev / "stub-executed.txt").read_text().strip()
         return proc, final, log, executed
 
+    # -- real-chain mode smoke (Tier-2 round-1 item 3) -------------------
+
+    def real_chain_world(self, commit_steps, store_mode="full",
+                         name="rchain"):
+        """Bank world whose checkout runs the REAL production entry.
+
+        The harness parent carries the transplanted direct world
+        (REAL run-gates.sh + release-evidence.sh + inventory +
+        check-usdt-probes + cabal-jobs/gate-concurrency copies, the
+        stubbed static region and expensive leaves, the planted
+        build inputs) plus the bank harness (REAL bank-run.sh,
+        store-read.sh, decide-mode.sh) and the activation marker, so
+        each classified diff is exactly the crafted change.
+        HASKOKI_RUNNER_BIN stays UNSET: the controller's default
+        relative runner (scripts/run-gates.sh) resolves inside the
+        fresh checkout. The docker stub doubles as the bank
+        toolchain probe (it answers the world's toolchain id for
+        {{.Id}} inspects) and the runner's invocation log; the tree
+        baseline is repinned to the banked checker pin so the
+        provisioned checker satisfies the fast gate.
+        """
+        self.assertTrue(DECIDE_MODE.is_file(),
+                        "the shipped classifier is missing")
+        dfix = self.direct_setup()
+        outer = self.make_outer(name="ws-%s" % name)
+        checker_remote, c1, c2 = self.make_checker()
+        self.repin_tree_baseline(dfix, c2)
+        src = self.make_source({"app.txt": "v1\n",
+                                ".gate-modes-active":
+                                "gate-modes-active\n"},
+                               name="src-%s" % name)
+        dev = dfix["dev"]
+        self.assertEqual((src / "app.txt").read_bytes(),
+                         (dev / "app.txt").read_bytes())
+        for child in sorted(dev.iterdir()):
+            if child.name in (".git", "app.txt"):
+                continue
+            dest = src / child.name
+            self.assertFalse(dest.exists(), child.name)
+            if child.is_dir() and not child.is_symlink():
+                shutil.copytree(child, dest, symlinks=True,
+                                copy_function=shutil.copy2)
+            else:
+                shutil.copy2(child, dest)
+        scripts = src / "scripts"
+        (scripts / "bank-run.sh").write_bytes(BANK_RUN.read_bytes())
+        (scripts / "store-read.sh").write_bytes(
+            STORE_READ.read_bytes())
+        (scripts / "decide-mode.sh").write_bytes(
+            DECIDE_MODE.read_bytes())
+        (scripts / "decide-mode.sh").chmod(0o755)
+        parent = self.commit_all(src, "parent with harness")
+        head = parent
+        for files, message in commit_steps:
+            self.write_files(src, files)
+            head = self.commit_all(src, message)
+        pair = self.make_pairdir("pair-%s" % name, b"shim-v1",
+                                 b"proxy-v1")
+        toolchain = DIRECT_FIXED_IMAGE_ID
+        self.make_store(outer, {parent: {
+            "mode": store_mode, "checker": c2,
+            "proxy": self.pair_hash(b"shim-v1", b"proxy-v1"),
+            "image": toolchain}})
+        env = dict(dfix["env"],
+                   HASKOKI_WS_ROOT=str(outer),
+                   HASKOKI_PROXY_DIR=str(pair),
+                   HASKOKI_CHECKER_REMOTE=checker_remote.as_uri())
+        self.assertNotIn("HASKOKI_RUNNER_BIN", env)
+        self.assertNotIn("HASKOKI_EVIDENCE_DIR", env)
+        return {"outer": outer, "src": src, "parent": parent,
+                "head": head, "pair": pair, "toolchain": toolchain,
+                "bank": scripts / "bank-run.sh", "env": env,
+                "call_log": dfix["call_log"],
+                "docker_log": dfix["docker_log"],
+                "region": dfix["region"],
+                "bundle_template": dfix["bundle_template"]}
+
+    def run_real_chain(self, fix):
+        """Run the bank world, return (proc, final, verdict, manifest).
+
+        The MANIFEST read is the real-execution pin: only the REAL
+        runner writes it (the stub runner never does). The bundle
+        template is refreshed from the committed tree first (the
+        run_direct discipline: the checkout's bytes are the
+        committed bytes, so the stubbed packager rebuild is exact).
+        """
+        self.snapshot_bundle_template(fix["src"],
+                                      fix["bundle_template"])
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        final = self.read_json(ev / "run-request.json")
+        verdict = (ev / "classifier.verdict").read_text()
+        manifest = (ev / "MANIFEST.txt").read_text()
+        return proc, final, verdict, manifest
+
+    def assert_real_task_execution(self, fix, proc, manifest):
+        """The REAL entry point executed the task set (not the stub)."""
+        self.assertIn("GATES: all passing", proc.stdout)
+        self.assertNotIn("advisory only", proc.stdout)
+        self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+        self.assertEqual(
+            self.wave_driver_tuples(fix),
+            sorted([("scripts/%s" % name,)
+                    for name in self.TIMED_DRIVERS]
+                   + [("scripts/test-c-abi.sh", "--negative")]))
+        self.assertNotIn("scripts/test-release-install.sh",
+                         fix["call_log"].read_text())
+        keys = self.executed_keys_of(proc, manifest, fix)
+        self.assertEqual(sorted(keys),
+                         sorted(TestMatrixRow0.LOCAL_TASK_KEYS))
+
+    def assert_real_full_execution(self, fix, proc, manifest):
+        """The REAL entry point executed the full set (not the stub)."""
+        self.assertIn("GATES: all passing", proc.stdout)
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            inventory = json.load(handle)
+        container = [entry["name"] for entry in inventory["drivers"]
+                     if entry["role"] == "container"]
+        self.assertEqual(
+            self.wave_driver_tuples(fix),
+            sorted([("scripts/%s" % name,) for name in container]
+                   + [("scripts/test-c-abi.sh", "--negative")]))
+        self.assertEqual(
+            fix["call_log"].read_text().splitlines().count(
+                "scripts/test-release-install.sh"), 1)
+        keys = self.executed_keys_of(proc, manifest, fix)
+        for key in TestMatrixRow0.LOCAL_TASK_KEYS:
+            self.assertIn(key, keys, key)
+        for key in TestMatrixRow0.FULL_ONLY_KEYS:
+            self.assertIn(key, keys, key)
+
     # -- entry-point helpers -----------------------------------------
 
     def run_phase(self, fix, *argv):
@@ -49600,34 +49735,112 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
                 keys.add(match.group(1))
         return keys
 
-    def executed_keys_of(self, proc, manifest):
-        """Executed step keys from the entry output plus the manifest.
+    @staticmethod
+    def wave_driver_tuples(fix):
+        """Complete wave driver invocation tuples, sorted.
 
-        Banner-adjacent non-driver steps map from their frozen banners
-        (hook-gate shares its banner with cabal-test-all, bench shares
-        with sdist); driver steps map from manifest PASS rows; the
-        nested child maps from its NESTED line. The alias map resolves
-        plan-prose keys to manifest keys before comparison.
+        One tuple per wave `docker run`: (script,) or (script,
+        "--negative"), read from the ATOMIC joined argv lines (each
+        invocation logs its full argv with a single write, so
+        concurrent wave units cannot interleave inside a line --
+        unlike the multi-line T0ARGV blocks, which DO interleave
+        under parallel waves: merged, split, and LOST vectors were
+        observed). The tail match is exact: wave container commands
+        are space-free (IMAGE scripts/<unit> [--negative]), so the
+        last one or two words ARE the complete tuple, --negative
+        placement included.
+        """
+        tuples = []
+        for line in fix["docker_log"].read_text().splitlines():
+            if not line.startswith("run "):
+                continue
+            match = re.search(
+                r" (scripts/test-[A-Za-z0-9_.-]+\.sh)( --negative)?$",
+                line)
+            if match is None:
+                continue
+            if match.group(2) is None:
+                tuples.append((match.group(1),))
+            else:
+                tuples.append((match.group(1), "--negative"))
+        return sorted(tuples)
+
+    def executed_keys_of(self, proc, manifest, fix):
+        """Executed step keys: banners PLUS independently recorded argv.
+
+        Every banner-shared step is verified from the fixture's
+        RECORDED argv, never from its banner alone: the hook gate
+        shares its banner with cabal-test-all and bench-self-test
+        shares its with sdist, so a banner-only mapping stays
+        passing when either command is dropped beneath its retained
+        banner
+        (Tier-2 round-1 item 2). Steps with no recorded argv keep
+        their single-owner banners (executed-join, whose host-side
+        collect issues no fixture-visible docker call); driver steps
+        map from manifest PASS rows (the REAL dispatcher's join
+        records), with the exact driver INVOCATIONS pinned separately
+        by test_driver_selection_actual_invocations over complete
+        tuples. The alias map resolves plan-prose keys to manifest
+        keys before comparison.
         """
         out = proc.stdout
         keys = set()
-        if "=== static gates (build-free; parity first) ===" in out:
+        vectors = [vec for vec in TestMatrixRow0.docker_argvs(
+            fix["docker_log"].read_text()) if vec[:1] == ["run"]]
+        cmds = []
+        for vec in vectors:
+            parsed = TestMatrixRow0.parse_docker_run(vec[1:])
+            if parsed is None:
+                continue
+            _image, cmd, entrypoint = parsed
+            if entrypoint is not None:
+                cmd = [entrypoint] + cmd
+            cmds.append(cmd)
+
+        def has_sh_c(*needles):
+            return any(len(cmd) >= 3 and cmd[0] == "sh"
+                       and cmd[1] == "-c"
+                       and all(needle in cmd[2]
+                               for needle in needles)
+                       for cmd in cmds)
+
+        calls = fix["call_log"].read_text().splitlines()
+        region = [script for script, _argv in fix["region"]]
+        if "=== static gates (build-free; parity first) ===" in out \
+                and calls[:len(region)] == region:
             keys.add("static-region")
-        if "=== forced clean build + warnings norm" in out:
+        if "=== forced clean build + warnings norm" in out \
+                and any(len(cmd) >= 3 and cmd[0] == "sh"
+                        and cmd[1] == "-c"
+                        and "cabal clean" in cmd[2]
+                        and re.search(r"cabal build all( |$)",
+                                      cmd[2]) is not None
+                        for cmd in cmds):
             keys.add("forced-clean-build")
         if "=== hook gate + cabal test all" in out:
-            keys.add("hook-gate")
-            keys.add("cabal-test-all")
-        if "=== out-of-tree consumer check" in out:
+            if has_sh_c("scripts/make-release.sh --check-hooks-only"):
+                keys.add("hook-gate")
+            test_targets = [
+                targets for vec in vectors
+                for targets, _ in
+                TestMatrixRow0.cabal_test_targets_in_docker_args(vec)]
+            if ["all"] in test_targets:
+                keys.add("cabal-test-all")
+        if "=== out-of-tree consumer check" in out \
+                and ["bash", "scripts/check-consumer.sh"] in cmds:
             keys.add("consumer-check")
         if "=== benchmark self-test + sdist build" in out:
-            keys.add("bench-self-test")
-            keys.add("sdist")
+            if has_sh_c("BENCH_BIN=", "--self-test"):
+                keys.add("bench-self-test")
+            if ["sh", "-c", "cabal sdist"] in cmds:
+                keys.add("sdist")
         if "=== executed test-tree join" in out:
             keys.add("executed-join")
-        if "=== static gate 25" in out:
+        if "=== static gate 25" in out \
+                and calls.count("scripts/check-funnel-cwd.sh") == 1:
             keys.add("funnel-cwd")
-        if self.GUARD_BANNER in out:
+        if self.GUARD_BANNER in out \
+                and ["sh", "-c", "cabal build flib:haskoki"] in cmds:
             keys.add("usdt-off-built-lib")
         if "fast-lane PASS baseline-match" in out:
             keys.add("fast-lane")
@@ -49785,7 +49998,7 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         fix = self.direct_setup()
         proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        keys = self.executed_keys_of(proc, self.manifest_of(fix))
+        keys = self.executed_keys_of(proc, self.manifest_of(fix), fix)
         for key in TestMatrixRow0.FULL_ONLY_KEYS:
             self.assertIn(key, keys, key)
         for key in TestMatrixRow0.LOCAL_TASK_KEYS:
@@ -49883,7 +50096,7 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         fix = self.direct_setup()
         proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        keys = self.executed_keys_of(proc, self.manifest_of(fix))
+        keys = self.executed_keys_of(proc, self.manifest_of(fix), fix)
         self.assertEqual(sorted(keys),
                          sorted(TestMatrixRow0.LOCAL_TASK_KEYS))
 
@@ -49896,13 +50109,13 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         self.assertEqual(task_proc.returncode, 0,
                          task_proc.stdout + task_proc.stderr)
         task_keys = self.executed_keys_of(
-            task_proc, self.manifest_of(fix))
+            task_proc, self.manifest_of(fix), fix)
         fix = self.direct_setup()
         full_proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
         self.assertEqual(full_proc.returncode, 0,
                          full_proc.stdout + full_proc.stderr)
         full_keys = self.executed_keys_of(
-            full_proc, self.manifest_of(fix))
+            full_proc, self.manifest_of(fix), fix)
         self.assertTrue(task_keys < full_keys)
         self.assertTrue(full_keys - task_keys)
 
@@ -49913,7 +50126,7 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         fix = self.direct_setup()
         proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        keys = self.executed_keys_of(proc, self.manifest_of(fix))
+        keys = self.executed_keys_of(proc, self.manifest_of(fix), fix)
         for key in TestMatrixRow0.FULL_ONLY_KEYS:
             self.assertIn(key, keys, key)
 
@@ -49921,6 +50134,10 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         # REAL invocations asserted: timed mode executes EXACTLY the 7
         # timed drivers plus the ABI-negative leg; full mode executes
         # the whole inventory including proxy/race/USDT/install/demo.
+        # The substring pins above stay; the complete-tuple multisets
+        # below catch what substrings cannot (a regular leg pointed
+        # at --negative keeps every substring passing while doubling
+        # the negative tuple -- Tier-2 round-1 item 2).
         fix = self.direct_setup()
         proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -49937,6 +50154,11 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
             self.assertNotIn(name, calls, name)
         manifest = self.manifest_of(fix)
         self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+        self.assertEqual(
+            self.wave_driver_tuples(fix),
+            sorted([("scripts/%s" % name,)
+                    for name in self.TIMED_DRIVERS]
+                   + [("scripts/test-c-abi.sh", "--negative")]))
         fix = self.direct_setup()
         proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -49953,6 +50175,91 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
                 "scripts/test-release-install.sh"), 1)
         manifest = self.manifest_of(fix)
         self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+        self.assertEqual(
+            self.wave_driver_tuples(fix),
+            sorted([("scripts/%s" % name,) for name in container]
+                   + [("scripts/test-c-abi.sh", "--negative")]))
+
+    def test_task_set_exact_rejects_dropped_hook_and_sdist(self):
+        # Non-vacuity pin for the exact-set mapping: with the
+        # hook-gate and sdist docker calls REMOVED beneath their
+        # retained banners, the run still exits 0 and both banners
+        # still print (the old banner-only mapping stays passing),
+        # but
+        # the recorded-argv mapping drops both keys and the exact set
+        # mismatches (Tier-2 round-1 item 2, first half).
+        fix = self.direct_setup()
+        runner = fix["dev"] / "scripts" / "run-gates.sh"
+        text = runner.read_text()
+        hook = ('timeout -s KILL 2400 docker run --rm --network host '
+                '-v "$PWD:/work" -w /work "$IMAGE" sh -c '
+                '"scripts/make-release.sh --check-hooks-only')
+        sdist = ('timeout -s KILL 600 docker run --rm --network host '
+                 '-v "$PWD:/work" -w /work "$IMAGE" sh -c '
+                 '"cabal sdist"')
+        self.assertEqual(text.count(hook), 1)
+        self.assertEqual(text.count(sdist), 1)
+        runner.write_text("".join(
+            line for line in text.splitlines(keepends=True)
+            if hook not in line and sdist not in line))
+        kept = runner.read_text()
+        self.assertIn("=== hook gate + cabal test all", kept)
+        self.assertIn("=== benchmark self-test + sdist build", kept)
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("=== hook gate + cabal test all", proc.stdout)
+        self.assertIn("=== benchmark self-test + sdist build",
+                      proc.stdout)
+        keys = self.executed_keys_of(proc, self.manifest_of(fix),
+                                     fix)
+        self.assertNotIn("hook-gate", keys)
+        self.assertNotIn("sdist", keys)
+        self.assertNotEqual(sorted(keys),
+                            sorted(TestMatrixRow0.LOCAL_TASK_KEYS))
+
+    def test_driver_tuples_reject_duplicated_negative_abi(self):
+        # Non-vacuity pin for the tuple comparison: with the REGULAR
+        # ABI wave leg pointed at --negative (both ABI invocations
+        # negative), the run still exits 0 with pass: 9 and every old
+        # substring pin still holds, but the complete-tuple multiset
+        # mismatches (regular missing, negative doubled -- Tier-2
+        # round-1 item 2, second half).
+        fix = self.direct_setup()
+        dispatcher = fix["dev"] / "scripts" / "release-evidence.sh"
+        text = dispatcher.read_text()
+        old = ('  else\n'
+               '    _WU_CMD="$_WU_CMD $WAVE_IMAGE scripts/$_WU_U"\n'
+               '    set -- "$@" "$WAVE_IMAGE" "scripts/$_WU_U"\n'
+               '  fi\n')
+        new = ('  else\n'
+               '    _WU_CMD="$_WU_CMD $WAVE_IMAGE scripts/$_WU_U"\n'
+               '    set -- "$@" "$WAVE_IMAGE" "scripts/$_WU_U"\n'
+               '    if [ "$_WU_U" = "test-c-abi.sh" ]; then\n'
+               '      _WU_CMD="$_WU_CMD --negative"\n'
+               '      set -- "$@" --negative\n'
+               '    fi\n'
+               '  fi\n')
+        self.assertEqual(text.count(old), 1)
+        dispatcher.write_text(text.replace(old, new))
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        calls = fix["docker_log"].read_text()
+        self.assertIn("scripts/test-c-abi.sh", calls)
+        self.assertIn("scripts/test-c-abi.sh --negative", calls)
+        manifest = self.manifest_of(fix)
+        self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+        tuples = self.wave_driver_tuples(fix)
+        self.assertNotIn(("scripts/test-c-abi.sh",), tuples)
+        self.assertEqual(
+            tuples.count(("scripts/test-c-abi.sh", "--negative")),
+            2)
+        self.assertNotEqual(
+            tuples,
+            sorted([("scripts/%s" % name,)
+                    for name in self.TIMED_DRIVERS]
+                   + [("scripts/test-c-abi.sh", "--negative")]))
 
     # -- Step 1: scope-over-selector precedence ------------------------
 
@@ -50732,6 +51039,118 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout,
                          "mode=full reason=malformed\n")
+
+    # -- Step 2/4: real-chain mode smoke (Tier-2 round-1 item 3) ------
+
+    def test_real_chain_eligible_diff_executes_task(self):
+        # Full production chain on an allowlisted-only head: REAL
+        # bank-run + REAL decide-mode + REAL run-gates (expensive
+        # leaves stubbed) banks task AND executes the task set
+        # (banked, so no advisory line: the handoff is observed).
+        fix = self.real_chain_world(
+            [({"core/Haskoki/Recipe/Sauce.hs": "v2\n"},
+              "classified head")],
+            name="rchain-task")
+        proc, final, verdict, manifest = self.run_real_chain(fix)
+        self.assertEqual(final["mode"], "task")
+        self.assertFalse(final["forced"])
+        self.assertFalse(final["identity_changed"])
+        self.assertEqual(final["prev_receipt"]["rev"], fix["parent"])
+        self.assertEqual(verdict, "mode=task\n")
+        self.assert_real_task_execution(fix, proc, manifest)
+
+    def test_real_chain_unbanked_ci_change_executes_full(self):
+        # The classified range starts at the previous RECEIPT rev: an
+        # earlier UNBANKED ci.yml touch keeps the eligible head FULL,
+        # executed end to end through the REAL chain.
+        fix = self.real_chain_world(
+            [({".github/workflows/ci.yml": "jobs: 1\n"},
+              "unbanked ci touch"),
+             ({"core/Haskoki/Recipe/Sauce.hs": "v2\n"},
+              "eligible head")],
+            name="rchain-ci")
+        proc, final, verdict, manifest = self.run_real_chain(fix)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual(verdict,
+                         "mode=full reason=allowlist-miss\n")
+        self.assert_real_full_execution(fix, proc, manifest)
+
+    def test_real_chain_unlisted_path_executes_full(self):
+        # A brand-new path outside every list runs full (fail-safe
+        # default), executed end to end through the REAL chain.
+        fix = self.real_chain_world(
+            [({"notes/todo.txt": "v1\n"}, "classified head")],
+            name="rchain-unlisted")
+        proc, final, verdict, manifest = self.run_real_chain(fix)
+        self.assertEqual(final["mode"], "full")
+        self.assertEqual(verdict,
+                         "mode=full reason=allowlist-miss\n")
+        self.assert_real_full_execution(fix, proc, manifest)
+
+    def test_real_chain_unresolvable_base_executes_full(self):
+        # The fallback verdict (kept direct pin: the existing
+        # classifier-only leg stays) drives REAL full execution
+        # through the production entry with the controller's handoff
+        # shape (no flag, preset evidence dir). The controller's own
+        # prev discovery admits ancestor revs only
+        # (select_prev_rev), so this shape cannot arise from a banked
+        # run; the leg proves the verdict-to-execution handoff for
+        # the defense-in-depth arm instead.
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="rchain-unres")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        missing = "ab" * 20
+        self.assertNotEqual(missing, head)
+        pre = self.fresh_path("pre-rchain-unres.json")
+        ev = self.fresh_path("ev-rchain-unres")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, missing)
+        proc_c = self.run_classifier(pre)
+        self.assertEqual(proc_c.returncode, 0, proc_c.stderr)
+        self.assertEqual(proc_c.stdout,
+                         "mode=full reason=unresolvable-base\n")
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-rchain-unres-run")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        manifest = self.manifest_of(fix)
+        self.assert_real_full_execution(fix, proc, manifest)
+
+    def test_real_chain_non_ancestor_base_executes_full(self):
+        # As above for a base that is not an ancestor of the head
+        # (same handoff shape, same prev-discovery note).
+        src = self.make_source({"tests/a.hs": "v1\n"},
+                               name="rchain-nonanc")
+        self.git(src, "checkout", "-q", "-b", "side", check=True)
+        (src / "tests/a.hs").write_text("side\n")
+        side = self.commit_all(src, "side commit")
+        self.git(src, "checkout", "-q", "main", check=True)
+        (src / "tests/a.hs").write_text("main\n")
+        head = self.commit_all(src, "main commit")
+        self.assertNotEqual(side, head)
+        pre = self.fresh_path("pre-rchain-nona.json")
+        ev = self.fresh_path("ev-rchain-nona")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, side)
+        proc_c = self.run_classifier(pre)
+        self.assertEqual(proc_c.returncode, 0, proc_c.stderr)
+        self.assertEqual(proc_c.stdout,
+                         "mode=full reason=non-ancestor-base\n")
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-rchain-nona-run")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        manifest = self.manifest_of(fix)
+        self.assert_real_full_execution(fix, proc, manifest)
 
 
 if __name__ == "__main__":
