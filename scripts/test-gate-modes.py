@@ -49774,12 +49774,15 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         shares its with sdist, so a banner-only mapping stays
         passing when either command is dropped beneath its retained
         banner
-        (Tier-2 round-1 item 2). Steps with no recorded argv keep
-        their single-owner banners (executed-join, whose host-side
-        collect issues no fixture-visible docker call); driver steps
-        map from manifest PASS rows (the REAL dispatcher's join
-        records), with the exact driver INVOCATIONS pinned separately
-        by test_driver_selection_actual_invocations over complete
+        (Tier-2 round-1 item 2). The executed join's host-side
+        collect is recorded too: the static region's call-logging
+        leaf stub logs every host invocation of its script, so the
+        banner plus the two post-region call-log lines pin the
+        collect (a drop beneath the retained banner leaves the
+        count one short); driver steps map from manifest PASS rows
+        (the REAL dispatcher's join records), with the exact driver
+        INVOCATIONS pinned separately by
+        test_driver_selection_actual_invocations over complete
         tuples. The alias map resolves plan-prose keys to manifest
         keys before comparison.
         """
@@ -49834,7 +49837,15 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
                 keys.add("bench-self-test")
             if ["sh", "-c", "cabal sdist"] in cmds:
                 keys.add("sdist")
-        if "=== executed test-tree join" in out:
+        # The join's host-side collect IS fixture-visible: the region
+        # stub for its script logs every host invocation, so the two
+        # post-region calls (the scan-log check plus the collect
+        # itself) append two lines past the region's own entries. A
+        # collect dropped beneath its retained banner leaves the
+        # count one short and the key absent.
+        if "=== executed test-tree join" in out \
+                and calls.count("scripts/check-test-execution.py") == \
+                region.count("scripts/check-test-execution.py") + 2:
             keys.add("executed-join")
         if "=== static gate 25" in out \
                 and calls.count("scripts/check-funnel-cwd.sh") == 1:
@@ -50260,6 +50271,34 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
             sorted([("scripts/%s" % name,)
                     for name in self.TIMED_DRIVERS]
                    + [("scripts/test-c-abi.sh", "--negative")]))
+
+    def test_task_set_exact_rejects_dropped_join_collect(self):
+        # Non-vacuity pin for the executed-join mapping: with the
+        # collect call REMOVED beneath its retained banner, the run
+        # still exits 0 and the banner still prints (the old
+        # banner-only mapping stays passing), but the call-log count
+        # drops one short and the exact set mismatches (Tier-2
+        # round-1 item 2, join half).
+        fix = self.direct_setup()
+        runner = fix["dev"] / "scripts" / "run-gates.sh"
+        text = runner.read_text()
+        collect = ("timeout -s KILL 2400 python3 "
+                   "scripts/check-test-execution.py --collect")
+        self.assertEqual(text.count(collect), 1)
+        runner.write_text("".join(
+            line for line in text.splitlines(keepends=True)
+            if collect not in line))
+        kept = runner.read_text()
+        self.assertIn("=== executed test-tree join", kept)
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("=== executed test-tree join", proc.stdout)
+        keys = self.executed_keys_of(proc, self.manifest_of(fix),
+                                     fix)
+        self.assertNotIn("executed-join", keys)
+        self.assertNotEqual(sorted(keys),
+                            sorted(TestMatrixRow0.LOCAL_TASK_KEYS))
 
     # -- Step 1: scope-over-selector precedence ------------------------
 
