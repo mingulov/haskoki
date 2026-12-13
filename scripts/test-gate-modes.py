@@ -37,6 +37,7 @@ STORE_READ = SCRIPTS / "store-read.sh"
 ACTOR_SETUP = SCRIPTS / "actor-setup.sh"
 BOOTSTRAP_MIRROR = SCRIPTS / "bootstrap-test-mirror.sh"
 MATRIX_FILE = SCRIPTS / "gate-modes-matrix.json"
+DECIDE_MODE = SCRIPTS / "decide-mode.sh"
 
 STUB_SENTINEL = "HASKOKI-TASK0-FIXTURE-STUB"
 
@@ -709,6 +710,24 @@ fi
 exit 0
 """
 
+# Stage-2 readelf stub (fixture only): poses as `readelf` BELOW the
+# REAL check-usdt-probes.py the guard invokes. Default: rc 0 with no
+# notes (the off build passes); T0_READELF_NOTES=1 prints one manifest
+# note (the checker's own self-test sample shape), so the expect-off
+# verdict fails.
+STUB_READELF = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: readelf stub below the usdt gate (fixture only).
+if [ "${T0_READELF_NOTES:-0}" = "1" ]; then
+  printf '%s\\n' "  stapsdt 0x00000046 NT_STAPSDT (SystemTap probe descriptors) Provider: haskoki"
+  printf '%s\\n' "    Name: operation_end"
+  printf '%s\\n' "    Location: 0x000000000000110d, Base: 0x0000000000002000, Semaphore: 0x0000000000000000"
+  printf '%s\\n' "    Arguments: 8@-8(%rbp) 8@-16(%rbp) 8@-24(%rbp) 8@-32(%rbp) 8@-40(%rbp) 8@-48(%rbp) 8@-56(%rbp)"
+  exit 0
+fi
+printf '%s\\n' "There is no dynamic section in this file."
+exit 0
+"""
+
 # Stage-1 synthetic checker pin (40-hex): the fast worlds' planted
 # baseline filename pin. The verdict legs derive the REAL pin from the
 # recorded lane-results filename instead (re-freeze-proof).
@@ -1287,6 +1306,7 @@ class FixtureMixin:
         for real in ("scripts/run-gates.sh", "scripts/cabal-jobs.sh",
                      "scripts/gate-concurrency.sh",
                      "scripts/release-evidence.sh",
+                     "scripts/check-usdt-probes.py",
                      "scripts/driver-inventory.json"):
             copied = dev / real
             copied.write_bytes((REPO / real).read_bytes())
@@ -1343,10 +1363,14 @@ class FixtureMixin:
         self.assertEqual(on_disk, sorted(drivers))
         # Planted build inputs the dispatcher verifies (fakes: nothing
         # here ever executes them; the docker stub absorbs every launch).
-        (dev / "dist-newstyle" / "build"
-         / "libhaskoki.so").parent.mkdir(parents=True, exist_ok=True)
-        (dev / "dist-newstyle" / "build"
-         / "libhaskoki.so").write_bytes(b"fake module\n")
+        # The single module sits at the CI flib path, so it satisfies
+        # BOTH the wave exactly-one search and the stage-2 built-lib
+        # guard's exactly-one search.
+        guard_so = (dev / "dist-newstyle" / "build" / "x86_64-linux"
+                    / "ghc-9.10.3" / "haskoki-0.0.0" / "f" / "haskoki"
+                    / "build" / "haskoki" / "libhaskoki.so")
+        guard_so.parent.mkdir(parents=True, exist_ok=True)
+        guard_so.write_bytes(b"fake module\n")
         (dev / "dist-newstyle" / "build" / "haskoki-client"
          / "haskoki-client").parent.mkdir(parents=True, exist_ok=True)
         (dev / "dist-newstyle" / "build" / "haskoki-client"
@@ -1408,6 +1432,13 @@ class FixtureMixin:
             "@TOOLCHAIN_ID@", DIRECT_FIXED_IMAGE_ID))
         self.assertIn(STUB_SENTINEL, docker_stub.read_text())
         docker_stub.chmod(0o755)
+        # readelf is ALWAYS stubbed (below the REAL usdt gate the
+        # guard invokes): rc 0 with no notes by default, one manifest
+        # note under T0_READELF_NOTES=1.
+        readelf_stub = bindir / "readelf"
+        readelf_stub.write_text(STUB_READELF)
+        self.assertIn(STUB_SENTINEL, readelf_stub.read_text())
+        readelf_stub.chmod(0o755)
         outer = self.make_outer(name="ws-direct")
         canned = self.fresh_path("canned-results.json")
         canned.write_text(json.dumps(
@@ -1432,12 +1463,12 @@ class FixtureMixin:
                 "ambient": ambient, "ambient_head": ambient_head,
                 "bundle_template": bundle_template}
 
-    def run_direct(self, dev, env):
+    def run_direct(self, dev, env, args=()):
         if env.get("FAKE_BUNDLE_TEMPLATE"):
             self.snapshot_bundle_template(
                 dev, env["FAKE_BUNDLE_TEMPLATE"])
         return subprocess.run(
-            ["bash", "scripts/run-gates.sh"],
+            ["bash", "scripts/run-gates.sh", *args],
             cwd=str(dev), env=env, capture_output=True, text=True)
 
     @staticmethod
@@ -6014,7 +6045,7 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_CHECKER_BYTES_PROBE, STUB_SUITE_FAIL_PYTHON,
                      STUB_SH_PASS, STUB_SUITE_DOCKER,
                      STUB_FAST_LANE, STUB_BASELINE_GATE,
-                     STUB_REPLAY_CHECKER):
+                     STUB_REPLAY_CHECKER, STUB_READELF):
             self.assertIn(STUB_SENTINEL, stub)
         # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
         # data in test_task0_scripts_shape_snapshot, not pinned live --
@@ -44183,6 +44214,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
 
     LANE_BANNER = "=== fast lane (pkcs11-check) ==="
     VERDICT_BANNER = "=== fast baseline verdict ==="
+    GUARD_BANNER = "=== usdt off-manifest check (built lib) ==="
     SCOPED_ARGV = ["python3", "scripts/test-gate-modes.py", "TestFastLane"]
     # The full-mode step banners at the banked base (today's list): the
     # structural test pins full == these + the two fast banners only.
@@ -44706,6 +44738,23 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             " || return 1\n"
             "  done\n"
             "  return 0\n"
+            "}\n"
+            "translate_identity_flib() {\n"
+            "  \"@REALDOCKER@\" run --rm --network host"
+            " -v \"@WS@:/work\" -w /work/src \\\n"
+            "    -e HOME=/work/home \"@IMAGE@\" \\\n"
+            "    cabal build flib:haskoki"
+            " >>\"@TRANSLOG@\" 2>&1 || return $?\n"
+            "  _SO=$(find \"@WSSRC@/dist-newstyle\""
+            " -name 'libhaskoki*.so' 2>/dev/null | sort)\n"
+            "  _N=$(printf '%s' \"$_SO\" | grep -c . || true)\n"
+            "  [ -n \"$_SO\" ] && [ \"$_N\" -eq 1 ] || return 1\n"
+            "  _REL=${_SO#@WSSRC@/dist-newstyle/}\n"
+            "  mkdir -p \"@FIXDEV@/dist-newstyle/$(dirname \"$_REL\")\""
+            " || return 1\n"
+            "  cp -a \"$_SO\" \"@FIXDEV@/dist-newstyle/$_REL\""
+            " || return 1\n"
+            "  return 0\n"
             "}\n")
         variant = STUB_DIRECT_DOCKER.replace(
             "case \"$*\" in\n"
@@ -44727,12 +44776,15 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "    *--check-hooks-only*) ;;\n"
             "    *cabal\\ build\\ all\\ --enable-tests\\"
             " --enable-benchmarks*)"
-            " translate_identity_prebuild \"$@\"; exit \"$?\" ;;")
+            " translate_identity_prebuild \"$@\"; exit \"$?\" ;;\n"
+            "    *cabal\\ build\\ flib:haskoki*)"
+            " translate_identity_flib \"$@\"; exit \"$?\" ;;")
         self.assertNotIn("@TOOLCHAIN_ID@", variant)
         self.assertNotIn("rebuild_bundle \"${FAKE_MAKE_RELEASE_RC",
                          variant)
         self.assertIn("translate_identity_packager", variant)
         self.assertIn("translate_identity_prebuild", variant)
+        self.assertIn("translate_identity_flib", variant)
         variant = variant.replace(
             "#!/bin/sh\n", "#!/bin/sh\n" + xlate, 1)
         real_docker = shutil.which("docker")
@@ -47180,7 +47232,11 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         shutil.rmtree(dev / "dist-release")
         (dev / "cabal.project.freeze").write_bytes(
             (src / "cabal.project.freeze").read_bytes())
-        wave_slot = dev / "dist-newstyle" / "build" / "libhaskoki.so"
+        wave_slot = (dev / "dist-newstyle" / "build" / "x86_64-linux"
+                     / "ghc-9.10.3" / "haskoki-0.0.0" / "f"
+                     / "haskoki" / "build" / "haskoki"
+                     / "libhaskoki.so")
+        wave_slot.parent.mkdir(parents=True, exist_ok=True)
         for old in (dev / "dist-newstyle").rglob("libhaskoki*.so"):
             old.unlink()
         shutil.copy(default_snap, wave_slot)
@@ -47320,8 +47376,8 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         # forces the fallback if cabal ever stops overwriting).
         fix = self.fast_setup()
         dev = fix["dev"]
-        shutil.copy(dev / "dist-newstyle" / "build" / "libhaskoki.so",
-                    dev / "dist-newstyle" / "build" / "libhaskoki-2.so")
+        planted = next((dev / "dist-newstyle").rglob("libhaskoki.so"))
+        shutil.copy(planted, planted.parent / "libhaskoki-2.so")
         evar = self.emit_ok(fix)
         proc = self.run_phase(fix, "--evidence-only", str(evar),
                               "--scope", "full")
@@ -47426,6 +47482,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         for real in ("scripts/run-gates.sh", "scripts/cabal-jobs.sh",
                      "scripts/gate-concurrency.sh",
                      "scripts/release-evidence.sh",
+                     "scripts/check-usdt-probes.py",
                      "scripts/driver-inventory.json",
                      "scripts/ci-pkcs11-lane.sh",
                      "scripts/check-pkcs11-baseline.py",
@@ -47479,9 +47536,11 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         (src / "app.txt").write_text("v1\n")
         (src / "haskoki.cabal").write_text(
             "cabal-version: 2.4\nname: haskoki\nversion: 0.0.0\n")
-        (src / "dist-newstyle" / "build").mkdir(parents=True)
-        (src / "dist-newstyle" / "build" / "libhaskoki.so").write_bytes(
-            b"fake module\n")
+        guard_so = (src / "dist-newstyle" / "build" / "x86_64-linux"
+                    / "ghc-9.10.3" / "haskoki-0.0.0" / "f" / "haskoki"
+                    / "build" / "haskoki" / "libhaskoki.so")
+        guard_so.parent.mkdir(parents=True, exist_ok=True)
+        guard_so.write_bytes(b"fake module\n")
         (src / "dist-newstyle" / "build" / "haskoki-client").mkdir()
         (src / "dist-newstyle" / "build" / "haskoki-client"
          / "haskoki-client").write_bytes(b"fake client\n")
@@ -47507,6 +47566,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             STUB_DIRECT_DOCKER.replace("@TOOLCHAIN_ID@",
                                        DIRECT_FIXED_IMAGE_ID))
         self.write_stub(runner_bin / "uv", STUB_REPLAY_CHECKER)
+        self.write_stub(runner_bin / "readelf", STUB_READELF)
         (runner_bin / "docker").chmod(0o755)
         docker_log = self.fresh_path("docker-log.txt")
         data = self.fresh_path("empty-data")
@@ -47612,17 +47672,37 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         return banners
 
     def test_full_mode_contains_every_task_step(self):
-        # Placeholder: the CURRENT full list is non-empty (stage 2
-        # extends this to the two-mode assertion).
-        self.assertTrue(self.full_banners_of_runner())
+        # Two-mode assertion: task mode and full mode execute the SAME
+        # banner sequence through the REAL entry point (the non-driver
+        # steps are shared -- the driver-set difference is pinned by
+        # execution in TestTaskMode.test_task_set_exact plus
+        # test_full_strict_superset).
+        def banners_of(argv):
+            fix = self.direct_setup()
+            proc = self.run_direct(fix["dev"], fix["env"], argv)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            return [line for line in proc.stdout.splitlines()
+                    if line.startswith("=== ") and line.endswith(" ===")]
+        task_banners = banners_of(["--task-mode"])
+        full_banners = banners_of(["--full"])
+        self.assertTrue(task_banners)
+        self.assertEqual(task_banners, full_banners)
+        for banner in (self.GUARD_BANNER, self.LANE_BANNER,
+                       self.VERDICT_BANNER):
+            self.assertIn(banner, full_banners)
 
     def test_full_mode_is_today_plus_fast_lane(self):
-        # Full == today's list + the fast-lane step only (execution
-        # order: the fast banners sit between the funnel and the
-        # release-evidence sections).
+        # Full == today's list + the fast-lane step + the stage-2
+        # built-lib guard (execution order: the guard sits between
+        # bench/sdist and the executed join, mirroring CI; the fast
+        # banners sit between the funnel and the release-evidence
+        # sections).
         self.assertEqual(
             self.full_banners_of_runner(),
-            self.BASE_BANNERS[:7]
+            self.BASE_BANNERS[:5]
+            + [self.GUARD_BANNER]
+            + self.BASE_BANNERS[5:7]
             + [self.LANE_BANNER, self.VERDICT_BANNER]
             + self.BASE_BANNERS[7:])
 
@@ -47664,8 +47744,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         for row in matrix["rows"]:
             for column, cell in row["cells"].items():
                 cmd = cell["cmd"]
+                # Stage 2 legitimately fills its owned cells; later
+                # stages extend this tuple the same way.
                 if cmd is not None and not cmd.startswith("n/a"):
-                    self.assertIn(cell["owner"], (0, 1),
+                    self.assertIn(cell["owner"], (0, 1, 2),
                                   (row["key"], column))
 
     def test_recorded_results_match_real_baseline(self):
@@ -48577,6 +48659,18 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertIn("blocked: 1", manifest)
         self.assertIn("test-loader.sh PASS", manifest)
 
+    def plant_shallow_wave_module(self, dev):
+        # The fd-exhaustion legs run the evidence phase directly (the
+        # built-lib guard never runs there); restore the shallow
+        # module layout so the wave find traverses within the
+        # constrained fd budget -- exactly the world these legs ran
+        # in before the guard's CI-path plant.
+        for old in (dev / "dist-newstyle").rglob("libhaskoki*.so"):
+            old.unlink()
+        shallow = dev / "dist-newstyle" / "build" / "libhaskoki.so"
+        shallow.parent.mkdir(parents=True, exist_ok=True)
+        shallow.write_bytes(b"fake module\n")
+
     def assert_fd_limit_probe(self, fix, interp):
         # Non-vacuity pin for the fd-exhaustion legs below: the same
         # wrapper shape really constrains its child to RLIMIT_NOFILE=9
@@ -48664,6 +48758,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "exit 0\n")
         fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
         dev = fix["dev"]
+        self.plant_shallow_wave_module(fix["dev"])
         witness = self.fresh_path("install-fd-sh-witness.txt")
         (dev / "scripts" / "test-release-install.sh").write_text(
             witness_script % (STUB_SENTINEL, witness))
@@ -48771,6 +48866,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "exit 0\n")
         fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
         dev = fix["dev"]
+        self.plant_shallow_wave_module(fix["dev"])
         witness = self.fresh_path("install-fd-shfilt1-witness.txt")
         (dev / "scripts" / "test-release-install.sh").write_text(
             witness_script % (STUB_SENTINEL, witness))
@@ -48911,6 +49007,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "exit 0\n")
         fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
         dev = fix["dev"]
+        self.plant_shallow_wave_module(fix["dev"])
         witness = self.fresh_path("install-fd-shfilt2-witness.txt")
         (dev / "scripts" / "test-release-install.sh").write_text(
             witness_script % (STUB_SENTINEL, witness))
@@ -49031,6 +49128,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "exit 0\n")
         fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
         dev = fix["dev"]
+        self.plant_shallow_wave_module(fix["dev"])
         witness = self.fresh_path("install-fd-bash-witness.txt")
         (dev / "scripts" / "test-release-install.sh").write_text(
             witness_script % (STUB_SENTINEL, witness))
@@ -49115,6 +49213,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             "exit 0\n")
         fix = self.fast_setup(env_extra={"FAKE_MAKE_RELEASE_RC": "1"})
         dev = fix["dev"]
+        self.plant_shallow_wave_module(fix["dev"])
         witness = self.fresh_path("install-fd-ash-witness.txt")
         (dev / "scripts" / "test-release-install.sh").write_text(
             witness_script % (STUB_SENTINEL, witness))
@@ -49298,6 +49397,1238 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         self.assertEqual(self.step_lines(proc.stdout),
                          ["fast-lane FAIL lane-error"])
         self.assertEqual(self.verdict_rows(proc.stdout), [])
+
+
+class TestTaskMode(FixtureMixin, unittest.TestCase):
+    """Stage-2 task-mode selection (allowlist + diff-vs-receipt).
+
+    Every leg executes the REAL scripts (decide-mode.sh, run-gates.sh
+    --task-mode/--full, the release-evidence driver selection) against
+    fixture git repos; only the expensive leaves stay stubbed per the
+    shared direct world. No timing assertions anywhere.
+    """
+
+    GUARD_BANNER = "=== usdt off-manifest check (built lib) ==="
+    SCOPED_ARGV = ["python3", "scripts/test-gate-modes.py", "TestTaskMode"]
+    # The frozen timed-deterministic driver set (the design coverage
+    # map PUSH list, verbatim): the HASKOKI_DRIVER_SET=timed subset.
+    TIMED_DRIVERS = [
+        "test-loader.sh", "test-c-abi.sh", "test-c-output.sh",
+        "test-c-mutexes.sh", "test-consumers.sh", "test-client.sh",
+        "test-ossl4-bounds.sh",
+    ]
+    ABI_LEG = "test-c-abi.sh --negative"
+    # The frozen ALIAS to RECEIPT map (plan-prose alias to manifest
+    # row key): race-drivers expands to seven row keys, every other
+    # alias to exactly one.
+    ALIAS_MAP = {
+        "proxy-parity": ["test-proxy-parity.sh"],
+        "usdt-bench-local": ["test-usdt-bench.sh"],
+        "usdt-live": ["test-usdt-live.sh"],
+        "race-drivers": ["test-sim-threaded.sh",
+                         "test-finalize-race.sh",
+                         "test-async-attached.sh",
+                         "test-async-detached.sh",
+                         "test-control-events.sh",
+                         "test-lifecycle.sh",
+                         "test-crypto-routed.sh"],
+        "install": ["test-release-install.sh"],
+        "demo": ["test-demo-image.sh"],
+        "nested": ["test-demo-onboarding.sh"],
+        "fast-lane": ["fast-lane"],
+        "baseline-verdict": ["baseline-verdict"],
+        "make-release": ["make-release.sh"],
+    }
+    KAT_FUZZ_LOCAL_NA = ("n/a (CI-only per v23:139 \u2014 KAT and fuzz "
+                         "never run locally)")
+
+    # -- classifier helpers ------------------------------------------
+
+    def write_pre(self, path, rev, checkout, evidence, prev_rev,
+                  checker="cc" * 20,
+                  proxy=("dd" * 32 + ":" + "ee" * 32),
+                  toolchain="sha256:" + "ff" * 32,
+                  nonce=None, prev_mode="full", prev_path=None):
+        doc = {"rev": rev, "nonce": nonce or fresh_nonce(),
+               "checkout_dir": str(checkout),
+               "evidence_dir": str(evidence),
+               "prev_receipt": ({"path": str(prev_path or evidence),
+                                 "rev": prev_rev,
+                                 "mode": prev_mode}
+                                if prev_rev is not None else None),
+               "checker_pin": checker,
+               "proxy_pair_hash": proxy,
+               "toolchain_image_id": toolchain}
+        path = Path(path)
+        path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        return doc
+
+    def run_classifier(self, pre_path, env_extra=None):
+        self.assertTrue(DECIDE_MODE.is_file(),
+                        "the shipped classifier is missing")
+        env = dict(self.env_base)
+        env.update(env_extra or {})
+        return subprocess.run(["bash", str(DECIDE_MODE), str(pre_path)],
+                              cwd=str(self.tmp), env=env,
+                              capture_output=True, text=True)
+
+    def classify_diff(self, src, base, head, env_extra=None):
+        pre = self.fresh_path("pre-request.json")
+        ev = self.fresh_path("clf-evidence")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, base)
+        proc = self.run_classifier(pre, env_extra)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def commit_change(self, src, rel, content, message="head change"):
+        base = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        target = src / rel
+        if content is None:
+            target.unlink()
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(content, bytes):
+                target.write_bytes(content)
+            else:
+                target.write_text(content)
+        head = self.commit_all(src, message)
+        return base, head
+
+    # -- bank end-to-end world (REAL controller + REAL classifier) ---
+
+    def bank_task_world(self, head_files, store_mode="full"):
+        """Fixture bank world with the harness committed in the PARENT.
+
+        The classified head carries ONLY head_files (the harness bytes
+        -- bank-run.sh, store-read.sh, the REAL decide-mode.sh -- live
+        in the parent, so the classified diff is exactly the crafted
+        change). The activation marker is present at the head; the
+        store holds a receipt for the parent with matching identities.
+        """
+        self.assertTrue(DECIDE_MODE.is_file(),
+                        "the shipped classifier is missing")
+        outer = self.make_outer(name="ws-task")
+        checker_remote, c1, c2 = self.make_checker()
+        src = self.make_source({"app.txt": "v1\n",
+                                ".gate-modes-active":
+                                "gate-modes-active\n"},
+                               name="src-task")
+        self.write_files(src, self.baseline_files(c2))
+        scripts = src / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "bank-run.sh").write_bytes(BANK_RUN.read_bytes())
+        (scripts / "store-read.sh").write_bytes(STORE_READ.read_bytes())
+        (scripts / "decide-mode.sh").write_bytes(DECIDE_MODE.read_bytes())
+        (scripts / "decide-mode.sh").chmod(0o755)
+        parent = self.commit_all(src, "parent with harness")
+        self.write_files(src, head_files)
+        head = self.commit_all(src, "classified head")
+        pair = self.make_pairdir("pair-task", b"shim-v1", b"proxy-v1")
+        toolchain = "sha256:" + "11" * 32
+        self.make_store(outer, {parent: {
+            "mode": store_mode, "checker": c2,
+            "proxy": self.pair_hash(b"shim-v1", b"proxy-v1"),
+            "image": toolchain}})
+        runner = self.write_stub(self.tmp / "stub-run-task.sh",
+                                 STUB_RUNNER)
+        env = self.standard_env(outer, runner, checker_remote, pair,
+                                toolchain)
+        bank = scripts / "bank-run.sh"
+        return {"outer": outer, "src": src, "parent": parent,
+                "head": head, "pair": pair, "toolchain": toolchain,
+                "bank": bank, "runner": runner, "env": env,
+                "c1": c1, "c2": c2, "checker_remote": checker_remote}
+
+    def run_bank_world(self, fix, *args):
+        proc, nonce = self.run_bank(fix["bank"], fix["head"],
+                                    fix["src"], fix["env"], args=args)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ev = self.evidence_dir(fix["outer"], fix["head"], nonce)
+        final = self.read_json(ev / "run-request.json")
+        log = self.parse_stub_log(ev / "stub-runner-log.txt")
+        executed = (ev / "stub-executed.txt").read_text().strip()
+        return proc, final, log, executed
+
+    # -- entry-point helpers -----------------------------------------
+
+    def run_phase(self, fix, *argv):
+        if fix["env"].get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                fix["dev"], fix["env"]["FAKE_BUNDLE_TEMPLATE"])
+        return subprocess.run(
+            ["bash", "scripts/release-evidence.sh", *argv],
+            cwd=str(fix["dev"]), env=fix["env"],
+            capture_output=True, text=True)
+
+    def emit_ok(self, fix, evar=None, scope="full"):
+        evar = evar or self.fresh_path("ev")
+        fix["env"] = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(evar))
+        proc = self.run_phase(fix, "--emit-bundle", str(evar),
+                              "--scope", scope)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand = TestFastLane.read_handoff(evar / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        return evar
+
+    def evidence_dir_of(self, fix):
+        hit = fix["env"].get("HASKOKI_EVIDENCE_DIR")
+        if hit:
+            return Path(hit)
+        cands = sorted(p for p in
+                       (fix["dev"] / "dist-release-evidence").iterdir()
+                       if p.is_dir())
+        self.assertEqual(len(cands), 1)
+        return cands[0]
+
+    def manifest_of(self, fix):
+        return (self.evidence_dir_of(fix) / "MANIFEST.txt").read_text()
+
+    @staticmethod
+    def manifest_row_keys(manifest):
+        """Executed manifest row keys: PASS rows by key plus the NESTED
+        child line (informational, outside the pass counts)."""
+        keys = set()
+        for line in manifest.splitlines():
+            match = re.match(r"^(\S.*?) (PASS|MISS|BLOCKED) ", line)
+            if match:
+                keys.add(match.group(1))
+                continue
+            match = re.match(r"^(\S+) NESTED parent=", line)
+            if match:
+                keys.add(match.group(1))
+        return keys
+
+    def executed_keys_of(self, proc, manifest):
+        """Executed step keys from the entry output plus the manifest.
+
+        Banner-adjacent non-driver steps map from their frozen banners
+        (hook-gate shares its banner with cabal-test-all, bench shares
+        with sdist); driver steps map from manifest PASS rows; the
+        nested child maps from its NESTED line. The alias map resolves
+        plan-prose keys to manifest keys before comparison.
+        """
+        out = proc.stdout
+        keys = set()
+        if "=== static gates (build-free; parity first) ===" in out:
+            keys.add("static-region")
+        if "=== forced clean build + warnings norm" in out:
+            keys.add("forced-clean-build")
+        if "=== hook gate + cabal test all" in out:
+            keys.add("hook-gate")
+            keys.add("cabal-test-all")
+        if "=== out-of-tree consumer check" in out:
+            keys.add("consumer-check")
+        if "=== benchmark self-test + sdist build" in out:
+            keys.add("bench-self-test")
+            keys.add("sdist")
+        if "=== executed test-tree join" in out:
+            keys.add("executed-join")
+        if "=== static gate 25" in out:
+            keys.add("funnel-cwd")
+        if self.GUARD_BANNER in out:
+            keys.add("usdt-off-built-lib")
+        if "fast-lane PASS baseline-match" in out:
+            keys.add("fast-lane")
+        for line in out.splitlines():
+            if line.startswith("baseline-verdict PASS verdict="):
+                keys.add("baseline-verdict")
+        rows = self.manifest_row_keys(manifest)
+        for row in rows:
+            if row == "test-demo-onboarding.sh":
+                keys.add("test-demo-onboarding.sh (nested)")
+            else:
+                keys.add(row)
+        for alias, targets in self.ALIAS_MAP.items():
+            if alias in ("proxy-parity", "usdt-live", "usdt-bench-local"):
+                if targets[0] in keys:
+                    keys.discard(targets[0])
+                    keys.add(alias)
+        return keys
+
+    # -- Step 1: the allowlist table ---------------------------------
+
+    # (path, task-eligible): the LITERAL spec globs in both
+    # polarities, each classified through a REAL single-file diff.
+    # Derby.hs MATCHES the literal Der*.hs glob (task); the negatives
+    # are the extensionless, wrong-extension, and out-of-directory
+    # shapes.
+    ALLOWLIST_TABLE = [
+        ("core/Haskoki/Recipe/Sauce.hs", True),
+        ("core/Haskoki/Recipe/Nested/Deep.hs", True),
+        ("core/Haskoki/Der.hs", True),
+        ("core/Haskoki/DerFoo.hs", True),
+        ("core/Haskoki/Derby.hs", True),
+        ("core/Haskoki/Der/Parse.hs", True),
+        ("core/Haskoki/Der/Nested/Lex.hs", True),
+        ("core/Haskoki/Operation/Apply.hs", True),
+        ("core/Haskoki/Operation/Nested/Step.hs", True),
+        ("tests/engine/SomeSpec.hs", True),
+        ("tests/top_level.hs", True),
+        ("docs/guide/intro.md", True),
+        ("docs/notes.md", True),
+        ("spec/pkcs11-check/baseline-fast-deadbeef-openssl-memory.json",
+         True),
+        ("spec/pkcs11-check/skip-census-fast-001.json", True),
+        ("spec/pkcs11-check/skip-reason-census-fast-001.json", True),
+        ("spec/q1-breadth-freeze.md", True),
+        ("core/Haskoki/Registry/Cache.hs", False),
+        ("core/Haskoki/Registry.hs", False),
+        ("tests/c/driver_test.c", False),
+        ("tests/c/nested/deep.c", False),
+        ("tests/gdb/session.py", False),
+        ("tests/gdb/usdt_cap.txt", False),
+        ("docs/publishing.md", False),
+        ("docs/release-results.md", False),
+        ("docs/release-results/2026-01.md", False),
+        ("spec/pkcs11-check/baseline-kat-xyz.json", False),
+        ("spec/pkcs11-check/baseline-fuzz-xyz.json", False),
+        ("spec/pkcs11-check/skip-census-kat-001.json", False),
+        ("spec/pkcs11-check/skip-reason-census-fuzz-001.json", False),
+        ("spec/pkcs11-check/notes.txt", False),
+        ("ffi/Haskoki/Bindings.hs", False),
+        ("cbits/probe.c", False),
+        ("src/Haskoki/Engine/Driver.hs", False),
+        ("src/Haskoki/Runtime.hs", False),
+        ("spec/mechanisms.json", False),
+        ("spec/mechanisms-canonical.txt", False),
+        ("docker/verify.Dockerfile", False),
+        ("Dockerfile", False),
+        ("examples/release/demo.hs", False),
+        ("scripts/release-evidence.sh", False),
+        ("scripts/test-demo-image.sh", False),
+        ("scripts/test-proxy-parity.sh", False),
+        ("scripts/ci-pkcs11-lane.sh", False),
+        ("scripts/cabal-jobs.sh", False),
+        ("scripts/gate-concurrency.sh", False),
+        ("scripts/driver-inventory.json", False),
+        ("scripts/run-gates.sh", False),
+        ("haskoki.cabal", False),
+        ("cabal.project", False),
+        ("toolchain.lock", False),
+        (".github/workflows/ci.yml", False),
+        (".github/workflows/qualification.yml", False),
+        ("core/Haskoki/Der.txt", False),
+        ("other/DerFoo.hs", False),
+    ]
+    # The extensionless Der shape lives in its own repo: as a FILE it
+    # collides with the Der/ DIRECTORY rows above.
+    DER_FILE_ROW = ("core/Haskoki/Der", False)
+
+    def test_allowlist_table_drives_verdict(self):
+        files = {rel: "v1\n" for rel, _ in self.ALLOWLIST_TABLE}
+        files["tests/del_me.hs"] = "v1\n"
+        files["cbits/del_me.c"] = "v1\n"
+        src = self.make_source(files, name="allowlist")
+        for rel, eligible in self.ALLOWLIST_TABLE:
+            with self.subTest(path=rel):
+                base, head = self.commit_change(
+                    src, rel, "v2 %s\n" % rel, "touch %s" % rel)
+                verdict = self.classify_diff(src, base, head)
+                if eligible:
+                    self.assertEqual(verdict, "mode=task\n", rel)
+                else:
+                    self.assertEqual(
+                        verdict, "mode=full reason=allowlist-miss\n",
+                        rel)
+        with self.subTest(path=self.DER_FILE_ROW[0]):
+            lone = self.make_source({self.DER_FILE_ROW[0]: "v1\n"},
+                                    name="derfile")
+            base, head = self.commit_change(
+                lone, self.DER_FILE_ROW[0], "v2\n", "touch Der file")
+            self.assertEqual(
+                self.classify_diff(lone, base, head),
+                "mode=full reason=allowlist-miss\n")
+        with self.subTest(path="DELETE tests/del_me.hs"):
+            base, head = self.commit_change(src, "tests/del_me.hs",
+                                            None, "delete allowlisted")
+            self.assertEqual(self.classify_diff(src, base, head),
+                             "mode=task\n")
+        with self.subTest(path="DELETE cbits/del_me.c"):
+            base, head = self.commit_change(src, "cbits/del_me.c",
+                                            None, "delete excluded")
+            self.assertEqual(
+                self.classify_diff(src, base, head),
+                "mode=full reason=allowlist-miss\n")
+
+    # -- Step 1: mode execution through the entry point ---------------
+
+    def test_entry_rejects_unknown_args(self):
+        # Unknown flags keep the exit-2 usage refusal, and the usage
+        # advertises the two mode flags (the dedicated mode legs below
+        # prove each dispatches its set).
+        fix = self.direct_setup()
+        for argv in (["--bogus"], ["--task"], ["--mode=task"],
+                     ["task-mode"]):
+            with self.subTest(argv=argv):
+                proc = subprocess.run(
+                    ["bash", "scripts/run-gates.sh", *argv],
+                    cwd=str(fix["dev"]), env=fix["env"],
+                    capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("usage:", proc.stderr)
+                self.assertIn("--task-mode", proc.stderr)
+                self.assertIn("--full", proc.stderr)
+
+    def test_explicit_full_requirement_runs_full(self):
+        # An eligible diff classifies task, yet the explicit --full
+        # flag executes the FULL set anyway (explicit requirement
+        # overrides eligibility).
+        src = self.make_source(
+            {"core/Haskoki/Recipe/Sauce.hs": "v1\n"}, name="elig")
+        base, head = self.commit_change(
+            src, "core/Haskoki/Recipe/Sauce.hs", "v2\n",
+            "eligible change")
+        self.assertEqual(self.classify_diff(src, base, head),
+                         "mode=task\n")
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        keys = self.executed_keys_of(proc, self.manifest_of(fix))
+        for key in TestMatrixRow0.FULL_ONLY_KEYS:
+            self.assertIn(key, keys, key)
+        for key in TestMatrixRow0.LOCAL_TASK_KEYS:
+            self.assertIn(key, keys, key)
+
+    def test_direct_task_mode_without_request_advisory(self):
+        # Bare --task-mode with no banked run request: advisory output
+        # (the run is dev-only, never bankable), no receipt anywhere.
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("advisory only", proc.stdout)
+        self.assertIn("GATES: all passing", proc.stdout)
+        self.assertEqual(list(fix["dev"].rglob("receipt.txt")), [])
+        self.assertEqual(list(fix["dev"].rglob("run-request.json")),
+                         [])
+
+    def test_no_allowlisted_path_skipped_only_input(self):
+        # GENERAL RULE, independently established (enumerated from the
+        # tree plus the specs, never from the matrix under test): every
+        # allowlisted family has a consumer that task mode RUNS. Each
+        # consumer key must exist as a matrix row (an incomplete matrix
+        # fails here); each family is grounded in the live tree.
+        task_keys = set(TestMatrixRow0.LOCAL_TASK_KEYS)
+        full_keys = set(TestMatrixRow0.FULL_ONLY_KEYS)
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        by_key = {row["key"]: row for row in matrix["rows"]}
+        families = {
+            "core/Haskoki/Recipe/**":
+                (["forced-clean-build", "cabal-test-all"],
+                 ["core/Haskoki/Recipe"]),
+            "core/Haskoki/Der*.hs":
+                (["forced-clean-build", "cabal-test-all"],
+                 ["core/Haskoki/Der.hs"]),
+            "core/Haskoki/Der/**":
+                (["forced-clean-build", "cabal-test-all"],
+                 ["core/Haskoki/Der"]),
+            "core/Haskoki/Operation/**":
+                (["forced-clean-build", "cabal-test-all"],
+                 ["core/Haskoki/Operation"]),
+            "tests/**":
+                (["cabal-test-all"], ["tests/engine", "tests/model"]),
+            "docs/**":
+                (["static-region"], ["docs"]),
+            "spec/pkcs11-check/baseline-fast-*":
+                (["fast-lane", "baseline-verdict"],
+                 ["spec/pkcs11-check"]),
+            "spec/pkcs11-check/skip-census-fast-*":
+                (["fast-lane"], ["spec/pkcs11-check"]),
+            "spec/pkcs11-check/skip-reason-census-fast-*":
+                (["fast-lane"], ["spec/pkcs11-check"]),
+            "spec/q1-breadth-freeze.md": ([], ["spec/q1-breadth-freeze.md"]),
+        }
+        cabal = (REPO / "haskoki.cabal").read_text()
+        runner = (REPO / "scripts" / "run-gates.sh").read_text()
+        for family, (consumers, grounds) in families.items():
+            with self.subTest(family=family):
+                for ground in grounds:
+                    self.assertTrue((REPO / ground).exists(), ground)
+                for consumer in consumers:
+                    self.assertIn(consumer, by_key,
+                                  "matrix lacks %s" % consumer)
+                runners = [c for c in consumers if c in task_keys]
+                if family == "spec/q1-breadth-freeze.md":
+                    self.assertEqual(consumers, [])
+                else:
+                    self.assertTrue(runners, family)
+        self.assertIn("Haskoki.Recipe", cabal)
+        self.assertIn("Haskoki.Der", cabal)
+        self.assertIn("cabal test all", runner)
+        self.assertIn("scripts/check-docs.py", runner)
+        self.assertIn("baseline-fast-", runner)
+        # The excluded counterpart: tests/gdb/usdt_cap.txt is input
+        # ONLY to the local-full test-usdt-live.sh, so the allowlist
+        # correctly refuses it (the exclusion bites through the REAL
+        # classifier on a REAL diff).
+        self.assertTrue((REPO / "tests" / "gdb" / "usdt_cap.txt")
+                        .is_file())
+        self.assertIn("usdt-live", full_keys)
+        self.assertEqual(by_key["usdt-live"]["receipt_key"],
+                         "test-usdt-live.sh")
+        src = self.make_source({"tests/gdb/usdt_cap.txt": "v1\n"},
+                               name="cap")
+        base, head = self.commit_change(
+            src, "tests/gdb/usdt_cap.txt", "v2\n", "cap change")
+        self.assertEqual(
+            self.classify_diff(src, base, head),
+            "mode=full reason=allowlist-miss\n")
+
+    def test_task_set_exact(self):
+        # Executed task steps EQUAL the plan-frozen ROW-0 literal list
+        # EXACTLY (the expectation is borrowed from the frozen
+        # literal, never authored from the implementation).
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        keys = self.executed_keys_of(proc, self.manifest_of(fix))
+        self.assertEqual(sorted(keys),
+                         sorted(TestMatrixRow0.LOCAL_TASK_KEYS))
+
+    def test_full_strict_superset(self):
+        # Full executes STRICTLY more than task (every task step plus
+        # at least one full-only step).
+        fix = self.direct_setup()
+        task_proc = self.run_direct(fix["dev"], fix["env"],
+                                    ["--task-mode"])
+        self.assertEqual(task_proc.returncode, 0,
+                         task_proc.stdout + task_proc.stderr)
+        task_keys = self.executed_keys_of(
+            task_proc, self.manifest_of(fix))
+        fix = self.direct_setup()
+        full_proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertEqual(full_proc.returncode, 0,
+                         full_proc.stdout + full_proc.stderr)
+        full_keys = self.executed_keys_of(
+            full_proc, self.manifest_of(fix))
+        self.assertTrue(task_keys < full_keys)
+        self.assertTrue(full_keys - task_keys)
+
+    def test_full_only_set_intact(self):
+        # Full executes every member of the frozen full-only literal
+        # (strict-superset alone would permit deleting a full-only
+        # check).
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        keys = self.executed_keys_of(proc, self.manifest_of(fix))
+        for key in TestMatrixRow0.FULL_ONLY_KEYS:
+            self.assertIn(key, keys, key)
+
+    def test_driver_selection_actual_invocations(self):
+        # REAL invocations asserted: timed mode executes EXACTLY the 7
+        # timed drivers plus the ABI-negative leg; full mode executes
+        # the whole inventory including proxy/race/USDT/install/demo.
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        calls = fix["docker_log"].read_text()
+        for name in self.TIMED_DRIVERS:
+            self.assertIn("scripts/%s" % name, calls, name)
+        self.assertIn("scripts/test-c-abi.sh --negative", calls)
+        for name in ("test-crypto-routed.sh", "test-sim-threaded.sh",
+                     "test-finalize-race.sh", "test-async-attached.sh",
+                     "test-async-detached.sh", "test-control-events.sh",
+                     "test-lifecycle.sh", "test-proxy-parity.sh",
+                     "test-usdt-bench.sh", "test-usdt-live.sh",
+                     "test-release-install.sh", "test-demo-image.sh"):
+            self.assertNotIn(name, calls, name)
+        manifest = self.manifest_of(fix)
+        self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        calls = fix["docker_log"].read_text()
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            inventory = json.load(handle)
+        container = [entry["name"] for entry in inventory["drivers"]
+                     if entry["role"] == "container"]
+        for name in container:
+            self.assertIn("scripts/%s" % name, calls, name)
+        self.assertIn("scripts/test-c-abi.sh --negative", calls)
+        self.assertEqual(
+            fix["call_log"].read_text().splitlines().count(
+                "scripts/test-release-install.sh"), 1)
+        manifest = self.manifest_of(fix)
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+
+    # -- Step 1: scope-over-selector precedence ------------------------
+
+    def test_scope_overrides_selector(self):
+        # An explicit fallback scope OVERRIDES HASKOKI_DRIVER_SET: the
+        # timed selector plus fallback scope enumerates the FULL
+        # fallback set (not the timed subset), through the REAL phases.
+        fix = self.direct_setup()
+        evar = self.emit_ok(fix, scope="release-evidence-fallback")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_DRIVER_SET="timed")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "release-evidence-fallback")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        self.assertIn("test-crypto-routed.sh PASS", manifest)
+        self.assertIn("test-release-install.sh PASS", manifest)
+        self.assertIn("pass: 21 miss: 0 blocked: 0", manifest)
+
+    def test_selector_applies_on_full_scope(self):
+        # The selector applies when scope is full: timed plus full
+        # scope enumerates exactly the timed subset, through the REAL
+        # enumeration.
+        fix = self.direct_setup()
+        evar = self.emit_ok(fix, scope="full")
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_DRIVER_SET="timed")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        for name in self.TIMED_DRIVERS:
+            self.assertIn("%s PASS" % name, manifest, name)
+        self.assertIn("%s PASS" % self.ABI_LEG, manifest)
+        self.assertNotIn("test-crypto-routed.sh", manifest)
+        self.assertNotIn("test-release-install.sh", manifest)
+        self.assertIn("pass: 9 miss: 0 blocked: 0", manifest)
+
+    def test_scope_mismatch_fails_closed(self):
+        # The emit scope and the evidence scope must be EQUAL: mixed
+        # scopes fail closed (the frozen cross-phase rule against the
+        # extended scope vocabulary).
+        fix = self.direct_setup()
+        evar = self.emit_ok(fix, scope="release-evidence-fallback")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("scope mismatch", proc.stdout + proc.stderr)
+        self.assertFalse((evar / "MANIFEST.txt").exists())
+        fix = self.direct_setup()
+        evar = self.emit_ok(fix, scope="full")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "release-evidence-fallback")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("scope mismatch", proc.stdout + proc.stderr)
+        self.assertFalse((evar / "MANIFEST.txt").exists())
+
+    def test_driver_set_invalid_fails_closed(self):
+        # A set-but-wrong HASKOKI_DRIVER_SET fails closed (absent
+        # means the legacy full default; explicit garbage refuses).
+        for value in ("bogus", "", "TIMED", "timed,full"):
+            with self.subTest(value=value):
+                fix = self.direct_setup()
+                evar = self.emit_ok(fix, scope="full")
+                fix["env"] = dict(fix["env"],
+                                  HASKOKI_DRIVER_SET=value)
+                proc = self.run_phase(fix, "--evidence-only", str(evar),
+                                      "--scope", "full")
+                self.assertEqual(proc.returncode, 1,
+                                 proc.stdout + proc.stderr)
+                self.assertIn("HASKOKI_DRIVER_SET",
+                              proc.stdout + proc.stderr)
+
+    def test_no_scope_emission_in_manifest(self):
+        # This stage threads the scope value to the enumeration only:
+        # no manifest carries a scope header yet (the writer owns that
+        # emission later, and supersedes this guard then).
+        for scope in ("full", "release-evidence-fallback"):
+            with self.subTest(scope=scope):
+                fix = self.direct_setup()
+                evar = self.emit_ok(fix, scope=scope)
+                proc = self.run_phase(fix, "--evidence-only", str(evar),
+                                      "--scope", scope)
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                manifest = (evar / "MANIFEST.txt").read_text()
+                self.assertNotIn("scope:", manifest)
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--task-mode"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("scope:", self.manifest_of(fix))
+
+    # -- Step 1: the alias map + matrix cells --------------------------
+
+    def test_alias_map_complete(self):
+        # The frozen plan-prose-alias to manifest-row-key map: every
+        # target grounded in the shipped inventory or matrix, the
+        # race-drivers expansion exact, and every target EXECUTED in a
+        # REAL full run (row presence in its manifest).
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            inventory = json.load(handle)
+        by_name = {entry["name"]: entry
+                   for entry in inventory["drivers"]}
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        by_key = {row["key"]: row for row in matrix["rows"]}
+        self.assertEqual(
+            sorted(self.ALIAS_MAP),
+            ["baseline-verdict", "demo", "fast-lane", "install",
+             "make-release", "nested", "proxy-parity", "race-drivers",
+             "usdt-bench-local", "usdt-live"])
+        self.assertEqual(len(self.ALIAS_MAP["race-drivers"]), 7)
+        for alias, targets in self.ALIAS_MAP.items():
+            with self.subTest(alias=alias):
+                for target in targets:
+                    if target in ("fast-lane", "baseline-verdict",
+                                  "make-release.sh"):
+                        self.assertIn(target, by_key)
+                    else:
+                        self.assertIn(target, by_name, target)
+        race = set(self.ALIAS_MAP["race-drivers"])
+        full_container = {
+            row["receipt_key"] for row in matrix["rows"]
+            if row["key"] in TestMatrixRow0.FULL_ONLY_KEYS
+            and row["receipt_key"] in by_name
+            and by_name[row["receipt_key"]]["role"] == "container"}
+        self.assertEqual(
+            race, full_container - {"test-proxy-parity.sh",
+                                    "test-usdt-live.sh",
+                                    "test-usdt-bench.sh"})
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = self.manifest_of(fix)
+        rows = self.manifest_row_keys(manifest)
+        for alias, targets in self.ALIAS_MAP.items():
+            with self.subTest(alias=alias):
+                for target in targets:
+                    if target in ("fast-lane", "baseline-verdict"):
+                        continue
+                    self.assertIn(target, rows, target)
+
+    def test_task2_fixtures_derive_from_owned_cells(self):
+        # Frozen naming rule: the stage-2 owned local cells carry the
+        # staged TestTaskMode scoped command, and stage 2 filled
+        # nothing else. Inputs + receipt keys pinned per owned row
+        # from independent literals.
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        by_key = {row["key"]: row for row in matrix["rows"]}
+        owned = [(row["key"], column)
+                 for row in matrix["rows"]
+                 for column, cell in row["cells"].items()
+                 if cell["owner"] == 2]
+        self.assertTrue(owned)
+        for key, column in owned:
+            with self.subTest(cell=(key, column)):
+                cell = by_key[key]["cells"][column]
+                self.assertIn(column, ("local_task", "local_full"))
+                self.assertEqual(shlex.split(cell["cmd"]),
+                                 self.SCOPED_ARGV)
+        task_owned = sorted(
+            key for key, column in owned if column == "local_task")
+        full_owned = sorted(
+            key for key, column in owned if column == "local_full")
+        self.assertEqual(
+            task_owned,
+            sorted(set(TestMatrixRow0.LOCAL_TASK_KEYS)
+                   - {"fast-lane", "baseline-verdict"}))
+        self.assertEqual(
+            sorted(full_owned),
+            sorted(set(task_owned)
+                   | set(TestMatrixRow0.FULL_ONLY_KEYS)))
+        pin = {
+            "static-region": (
+                ["scripts/run-gates.sh:static-region",
+                 ".github/workflows/ci.yml:static-step"],
+                "static-region"),
+            "forced-clean-build": (
+                ["Dockerfile", "toolchain.lock"],
+                "forced-clean-build"),
+            "hook-gate": (["scripts/test-release-nm-gate.py"],
+                          "hook-gate"),
+            "cabal-test-all": (
+                ["haskoki-client-tests", "haskoki-core-tests",
+                 "haskoki-tests", "haskoki-prop-tests",
+                 "haskoki-engine-tests", "haskoki-model-tests",
+                 "haskoki-logout-oracle-tests"],
+                "cabal-test-all"),
+            "make-release.sh": (["scripts/make-release.sh"],
+                                "make-release.sh"),
+            "test-loader.sh": (["scripts/test-loader.sh"],
+                               "test-loader.sh"),
+            "test-c-abi.sh": (["scripts/test-c-abi.sh"],
+                              "test-c-abi.sh"),
+            "test-c-abi.sh --negative": (["scripts/test-c-abi.sh"],
+                                         "test-c-abi.sh --negative"),
+            "test-c-output.sh": (["scripts/test-c-output.sh"],
+                                 "test-c-output.sh"),
+            "test-c-mutexes.sh": (["scripts/test-c-mutexes.sh"],
+                                  "test-c-mutexes.sh"),
+            "test-consumers.sh": (["scripts/test-consumers.sh"],
+                                  "test-consumers.sh"),
+            "test-client.sh": (["scripts/test-client.sh"],
+                               "test-client.sh"),
+            "test-ossl4-bounds.sh": (["scripts/test-ossl4-bounds.sh"],
+                                     "test-ossl4-bounds.sh"),
+            "executed-join": (["scripts/check-test-execution.py"],
+                              "executed-join"),
+            "funnel-cwd": (["scripts/check-funnel-cwd.sh"],
+                           "funnel-cwd"),
+            "usdt-off-built-lib": (["scripts/check-usdt-probes.py"],
+                                   "usdt-off-built-lib"),
+            "consumer-check": (["scripts/check-consumer.sh"],
+                               "consumer-check"),
+            "bench-self-test": (["bench/"], "bench-self-test"),
+            "sdist": (["haskoki.cabal"], "sdist"),
+            "proxy-parity": (["scripts/test-proxy-parity.sh"],
+                             "test-proxy-parity.sh"),
+            "test-crypto-routed.sh": (["scripts/test-crypto-routed.sh"],
+                                      "test-crypto-routed.sh"),
+            "test-sim-threaded.sh": (["scripts/test-sim-threaded.sh"],
+                                     "test-sim-threaded.sh"),
+            "test-finalize-race.sh":
+                (["scripts/test-finalize-race.sh"],
+                 "test-finalize-race.sh"),
+            "test-async-attached.sh":
+                (["scripts/test-async-attached.sh"],
+                 "test-async-attached.sh"),
+            "test-async-detached.sh":
+                (["scripts/test-async-detached.sh"],
+                 "test-async-detached.sh"),
+            "test-control-events.sh":
+                (["scripts/test-control-events.sh"],
+                 "test-control-events.sh"),
+            "test-lifecycle.sh": (["scripts/test-lifecycle.sh"],
+                                  "test-lifecycle.sh"),
+            "usdt-live": (["tests/gdb/usdt_cap.txt",
+                           "scripts/test-usdt-live.sh"],
+                          "test-usdt-live.sh"),
+            "test-release-install.sh":
+                (["scripts/test-release-install.sh"],
+                 "test-release-install.sh"),
+            "test-demo-image.sh": (["scripts/test-demo-image.sh"],
+                                   "test-demo-image.sh"),
+            "test-demo-onboarding.sh (nested)":
+                (["scripts/test-demo-onboarding.sh"],
+                 "test-demo-onboarding.sh"),
+            "usdt-bench-local": (["scripts/test-usdt-bench.sh"],
+                                 "test-usdt-bench.sh"),
+        }
+        self.assertEqual(sorted(pin), sorted(set(task_owned)
+                                             | set(full_owned)))
+        for key, (inputs, receipt_key) in pin.items():
+            with self.subTest(row=key):
+                self.assertEqual(by_key[key]["inputs"], inputs)
+                self.assertEqual(by_key[key]["receipt_key"],
+                                 receipt_key)
+
+    def test_kat_fuzz_local_cells_forced_na(self):
+        # KAT-lane + fuzz-collector rows stay CI-only: their local
+        # cells carry the forced literal, owned by none, never filled.
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        by_key = {row["key"]: row for row in matrix["rows"]}
+        for key in ("pkcs11-kat", "pkcs11-fuzz"):
+            with self.subTest(row=key):
+                for column in ("local_task", "local_full"):
+                    cell = by_key[key]["cells"][column]
+                    self.assertEqual(cell["owner"], "none")
+                    self.assertEqual(cell["cmd"],
+                                     self.KAT_FUZZ_LOCAL_NA)
+
+    # -- Step 1: the local usdt-off guard ------------------------------
+
+    def test_guard_banner_single_site(self):
+        # The shared banner literal is frozen here (first emitter);
+        # later emitters and consumers reference this spelling.
+        text = (REPO / "scripts" / "run-gates.sh").read_text()
+        self.assertEqual(text.count('echo "%s"' % self.GUARD_BANNER),
+                         1)
+        self.assertIn(self.GUARD_BANNER, text)
+
+    def test_usdt_off_guard_passes_in_both_modes(self):
+        for argv in (["--task-mode"], ["--full"]):
+            with self.subTest(argv=argv):
+                fix = self.direct_setup()
+                proc = self.run_direct(fix["dev"], fix["env"], argv)
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                self.assertIn(self.GUARD_BANNER, proc.stdout)
+                self.assertIn("usdt-probes: OK", proc.stdout)
+
+    def test_usdt_off_guard_fails_closed(self):
+        # Notes present, the module missing, or two modules where one
+        # belongs: the gate fails and the run stops there.
+        fix = self.direct_setup()
+        fix["env"] = dict(fix["env"], T0_READELF_NOTES="1")
+        proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(self.GUARD_BANNER, proc.stdout)
+        self.assertIn("FAIL: usdt-probes: unexpected probe",
+                      proc.stdout + proc.stderr)
+        fix = self.direct_setup()
+        for found in (fix["dev"] / "dist-newstyle").rglob(
+                "libhaskoki*.so"):
+            found.unlink()
+        proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(self.GUARD_BANNER, proc.stdout)
+        fix = self.direct_setup()
+        first = next((fix["dev"] / "dist-newstyle").rglob(
+            "libhaskoki.so"))
+        rel = first.relative_to(fix["dev"] / "dist-newstyle" / "build")
+        second = (fix["dev"] / "dist-newstyle" / "build"
+                  / "second-arch" / Path(*rel.parts[1:]))
+        second.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(first, second)
+        proc = self.run_direct(fix["dev"], fix["env"], ["--full"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(self.GUARD_BANNER, proc.stdout)
+        self.assertIn("expected exactly one flib, found 2",
+                      proc.stdout + proc.stderr)
+
+    # -- Step 2: diff fixtures -----------------------------------------
+
+    def test_eligible_diff_runs_task_end_to_end(self):
+        # Positive control: an allowlisted-only head over a banked
+        # parent executes TASK through the REAL controller plus the
+        # REAL classifier (FINAL task, --task-mode dispatched).
+        fix = self.bank_task_world(
+            {"core/Haskoki/Recipe/Sauce.hs": "v2\n"})
+        _proc, final, log, executed = self.run_bank_world(fix)
+        self.assertEqual(final["mode"], "task")
+        self.assertFalse(final["forced"])
+        self.assertFalse(final["identity_changed"])
+        self.assertIn("--task-mode", log["argv"])
+        self.assertEqual(executed, "task")
+
+    def test_diff_ancestor_range_with_unbanked_ci_change_runs_full(self):
+        # The classified range starts at the previous RECEIPT rev, not
+        # the parent: an earlier UNBANKED commit touching ci.yml keeps
+        # the eligible head in FULL mode, executed end to end.
+        self.assertTrue(DECIDE_MODE.is_file(),
+                        "the shipped classifier is missing")
+        outer = self.make_outer(name="ws-unbanked")
+        checker_remote, c1, c2 = self.make_checker()
+        src = self.make_source({"app.txt": "v1\n",
+                                ".gate-modes-active":
+                                "gate-modes-active\n"},
+                               name="src-unbanked")
+        self.write_files(src, self.baseline_files(c2))
+        scripts = src / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "bank-run.sh").write_bytes(BANK_RUN.read_bytes())
+        (scripts / "store-read.sh").write_bytes(STORE_READ.read_bytes())
+        (scripts / "decide-mode.sh").write_bytes(
+            DECIDE_MODE.read_bytes())
+        (scripts / "decide-mode.sh").chmod(0o755)
+        receipt_rev = self.commit_all(src, "banked parent")
+        self.write_files(src, {".github/workflows/ci.yml": "jobs: 1\n"})
+        self.commit_all(src, "unbanked ci touch")
+        self.write_files(src, {"core/Haskoki/Recipe/Sauce.hs": "v2\n"})
+        head = self.commit_all(src, "eligible head")
+        pair = self.make_pairdir("pair-unbanked", b"shim-v1",
+                                 b"proxy-v1")
+        toolchain = "sha256:" + "11" * 32
+        self.make_store(outer, {receipt_rev: {
+            "mode": "full", "checker": c2,
+            "proxy": self.pair_hash(b"shim-v1", b"proxy-v1"),
+            "image": toolchain}})
+        runner = self.write_stub(self.tmp / "stub-run-unbanked.sh",
+                                 STUB_RUNNER)
+        env = self.standard_env(outer, runner, checker_remote, pair,
+                                toolchain)
+        fix = {"outer": outer, "src": src, "parent": receipt_rev,
+               "head": head, "bank": scripts / "bank-run.sh",
+               "env": env}
+        _proc, final, log, executed = self.run_bank_world(fix)
+        self.assertEqual(final["mode"], "full")
+        self.assertNotIn("--task-mode", log["argv"])
+        self.assertEqual(executed, "full")
+
+    def test_diff_move_under_no_renames_runs_full(self):
+        # A move shows as delete plus add under --no-renames: the D
+        # side outside the allowlist forces full even though the A
+        # side is allowlisted.
+        src = self.make_source({"cbits/x.c": "v1\n"}, name="move")
+        base = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        (src / "tests").mkdir()
+        self.git(src, "mv", "cbits/x.c", "tests/x.c", check=True)
+        head = self.commit_all(src, "move cbits to tests")
+        diff = self.git(src, "diff", "--name-status", "--no-renames",
+                        base, head, check=True).stdout
+        self.assertIn("D\tcbits/x.c", diff.splitlines())
+        self.assertIn("A\ttests/x.c", diff.splitlines())
+        self.assertEqual(self.classify_diff(src, base, head),
+                         "mode=full reason=allowlist-miss\n")
+
+    def test_diff_command_uses_frozen_invocation(self):
+        # The classifier issues the frozen diff command (name-status,
+        # no renames, quotePath forced off) against the receipt base
+        # and the classified head: a logging git shim records it.
+        src = self.make_source({"tests/a.hs": "v1\n"}, name="argv")
+        base, head = self.commit_change(src, "tests/a.hs", "v2\n",
+                                        "argv change")
+        argv_log = self.fresh_path("git-argv.log")
+        shim = self.fresh_path("shimbin")
+        shim.mkdir()
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        (shim / "git").write_text(
+            "#!/bin/sh\n# %s: argv-logging git shim (fixture only).\n"
+            "printf '%%s\\n' \"$*\" >> \"%s\"\n"
+            "exec \"%s\" \"$@\"\n"
+            % (STUB_SENTINEL, argv_log, real_git))
+        (shim / "git").chmod(0o755)
+        env = {"PATH": str(shim) + os.pathsep
+               + self.env_base.get("PATH", "")}
+        self.assertEqual(self.classify_diff(src, base, head, env),
+                         "mode=task\n")
+        logged = argv_log.read_text()
+        self.assertIn(
+            "diff --name-status --no-renames %s %s" % (base, head),
+            logged)
+        self.assertIn("core.quotePath=false", logged)
+
+    def test_diff_copy_semantics_new_paths(self):
+        # Added-only paths classify by their own side: a new tests/
+        # path is task-eligible, a new cbits/ path runs full.
+        src = self.make_source({"seed.txt": "v1\n"}, name="copy")
+        base, head = self.commit_change(src, "tests/new/sub.hs",
+                                        "v1\n", "add tests path")
+        diff = self.git(src, "diff", "--name-status", "--no-renames",
+                        base, head, check=True).stdout
+        self.assertEqual(diff.splitlines(), ["A\ttests/new/sub.hs"])
+        self.assertEqual(self.classify_diff(src, base, head),
+                         "mode=task\n")
+        _b, head2 = self.commit_change(src, "cbits/new.c", "v1\n",
+                                       "add cbits path")
+        self.assertEqual(self.classify_diff(src, head, head2),
+                         "mode=full reason=allowlist-miss\n")
+
+    def test_diff_separator_boundary_runs_full(self):
+        # Component-aware matching: DerExtra shares a prefix with Der
+        # but is a different component, so the nested path runs full.
+        src = self.make_source({"seed.txt": "v1\n"}, name="sep")
+        base, head = self.commit_change(
+            src, "core/Haskoki/DerExtra/Nested.hs", "v1\n",
+            "add DerExtra nested")
+        self.assertEqual(
+            self.classify_diff(src, base, head),
+            "mode=full reason=allowlist-miss\n")
+
+    def test_diff_unusual_filenames_classified_by_true_path(self):
+        # Spaces, quotes, unicode, and newlines decode per the frozen
+        # quotePath=false rule; each file classifies by its TRUE path.
+        cases = [
+            ("tests/sp ace/x.txt", True),
+            ('tests/qu"ote/x.txt', True),
+            ("tests/\u00fcn\u00ef/x.txt", True),
+            ("tests/a\nb/x.txt", True),
+            ("tests/c/we ird/x.txt", False),
+        ]
+        src = self.make_source({"seed.txt": "v1\n"}, name="odd")
+        for rel, eligible in cases:
+            with self.subTest(path=rel):
+                base, head = self.commit_change(src, rel, "v1\n",
+                                                "add %r" % rel)
+                verdict = self.classify_diff(src, base, head)
+                if eligible:
+                    self.assertEqual(verdict, "mode=task\n", rel)
+                else:
+                    self.assertEqual(
+                        verdict,
+                        "mode=full reason=allowlist-miss\n", rel)
+
+    def test_diff_mixed_eligible_and_excluded_runs_full(self):
+        # One excluded line anywhere in the diff forces full, however
+        # eligible the rest is.
+        src = self.make_source(
+            {"core/Haskoki/Recipe/Sauce.hs": "v1\n",
+             "cbits/probe.c": "v1\n"},
+            name="mixed")
+        base = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        (src / "core/Haskoki/Recipe/Sauce.hs").write_text("v2\n")
+        (src / "cbits/probe.c").write_text("v2\n")
+        head = self.commit_all(src, "mixed change")
+        self.assertEqual(
+            self.classify_diff(src, base, head),
+            "mode=full reason=allowlist-miss\n")
+
+    def test_diff_unlisted_new_path_runs_full(self):
+        # A brand-new path outside every list runs full (fail-safe
+        # default covers unlisted additions).
+        src = self.make_source({"seed.txt": "v1\n"}, name="newpath")
+        base, head = self.commit_change(src, "notes/todo.txt", "v1\n",
+                                        "add unlisted path")
+        self.assertEqual(
+            self.classify_diff(src, base, head),
+            "mode=full reason=allowlist-miss\n")
+
+    def test_diff_unresolvable_base_runs_full(self):
+        # A receipt rev the repo cannot resolve runs full (never task
+        # on an unprovable range).
+        src = self.make_source({"tests/a.hs": "v1\n"}, name="unres")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        missing = "ab" * 20
+        self.assertNotEqual(missing, head)
+        pre = self.fresh_path("pre-unres.json")
+        ev = self.fresh_path("ev-unres")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, missing)
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=unresolvable-base\n")
+
+    def test_diff_noncommit_base_runs_full(self):
+        # A base that resolves to a non-commit object runs full (the
+        # range needs two commits, nothing looser).
+        src = self.make_source({"tests/a.hs": "v1\n"}, name="treeb")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        tree = self.git(src, "rev-parse", "HEAD^{tree}",
+                        check=True).stdout.strip()
+        pre = self.fresh_path("pre-treeb.json")
+        ev = self.fresh_path("ev-treeb")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, tree)
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=unresolvable-base\n")
+
+    def test_diff_non_ancestor_base_runs_full(self):
+        # A base that is not an ancestor of the head runs full (the
+        # range must prove descent, never assume it).
+        src = self.make_source({"tests/a.hs": "v1\n"}, name="nonanc")
+        self.git(src, "checkout", "-q", "-b", "side", check=True)
+        (src / "tests/a.hs").write_text("side\n")
+        side = self.commit_all(src, "side commit")
+        self.git(src, "checkout", "-q", "main", check=True)
+        (src / "tests/a.hs").write_text("main\n")
+        head = self.commit_all(src, "main commit")
+        self.assertNotEqual(side, head)
+        pre = self.fresh_path("pre-nona.json")
+        ev = self.fresh_path("ev-nona")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, side)
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=non-ancestor-base\n")
+
+    def test_classifier_malformed_input_runs_full(self):
+        # Malformed classifier input never aborts undecided: every bad
+        # shape prints mode=full reason=malformed with exit 0.
+        src = self.make_source({"tests/a.hs": "v1\n"}, name="malf")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        ev = self.fresh_path("ev-malf")
+        ev.mkdir()
+        good = self.write_pre(self.fresh_path("pre-good.json"), head,
+                              src, ev, head)
+        cases = {}
+        cases["truncated"] = '{"rev": "%s", "non' % head
+        cases["not-json"] = "not json at all\n"
+        cases["empty"] = ""
+        cases["list"] = "[]\n"
+        bad = dict(good)
+        del bad["rev"]
+        cases["missing-rev"] = json.dumps(bad)
+        bad = dict(good)
+        bad["rev"] = "short"
+        cases["bad-rev"] = json.dumps(bad)
+        bad = dict(good)
+        bad["nonce"] = "xyz"
+        cases["bad-nonce"] = json.dumps(bad)
+        bad = dict(good)
+        bad["checkout_dir"] = "relative/path"
+        cases["relative-checkout"] = json.dumps(bad)
+        bad = dict(good)
+        bad["prev_receipt"] = {"path": str(ev), "mode": "full"}
+        cases["prev-missing-rev"] = json.dumps(bad)
+        bad = dict(good)
+        bad["prev_receipt"] = {"path": str(ev), "rev": "zz",
+                               "mode": "full"}
+        cases["prev-bad-rev"] = json.dumps(bad)
+        bad = dict(good)
+        bad["checker_pin"] = "not-a-pin"
+        cases["bad-checker-shape"] = json.dumps(bad)
+        bad = dict(good)
+        bad["proxy_pair_hash"] = "aaa:bbb"
+        cases["bad-proxy-shape"] = json.dumps(bad)
+        bad = dict(good)
+        bad["toolchain_image_id"] = "latest"
+        cases["bad-toolchain-shape"] = json.dumps(bad)
+        bad = dict(good)
+        bad["identity_changed"] = False
+        cases["extra-key"] = json.dumps(bad)
+        bad = dict(good)
+        del bad["evidence_dir"]
+        cases["missing-key"] = json.dumps(bad)
+        bad = dict(good)
+        bad["checkout_dir"] = "/nonexistent-abs-checkout-xyz"
+        cases["nonrepo-checkout"] = json.dumps(bad)
+        tree = self.git(src, "rev-parse", "HEAD^{tree}",
+                        check=True).stdout.strip()
+        bad = dict(good)
+        bad["rev"] = tree
+        cases["rev-is-tree"] = json.dumps(bad)
+        for name, body in cases.items():
+            with self.subTest(case=name):
+                path = self.fresh_path("pre-%s.json" % name)
+                path.write_text(body)
+                proc = self.run_classifier(path)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout,
+                                 "mode=full reason=malformed\n")
+        with self.subTest(case="missing-file"):
+            proc = self.run_classifier(self.fresh_path("nope.json"))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout,
+                             "mode=full reason=malformed\n")
+        with self.subTest(case="no-arg"):
+            proc = subprocess.run(
+                ["bash", str(DECIDE_MODE)], cwd=str(self.tmp),
+                env=dict(self.env_base), capture_output=True,
+                text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout,
+                             "mode=full reason=malformed\n")
+
+    def test_classifier_unresolved_identity_runs_full(self):
+        # A null identity on the current side runs full with the
+        # frozen per-identity reason (never task on unknown inputs).
+        src = self.make_source(
+            {"core/Haskoki/Recipe/Sauce.hs": "v1\n"}, name="unid")
+        base, head = self.commit_change(
+            src, "core/Haskoki/Recipe/Sauce.hs", "v2\n",
+            "eligible change")
+        reasons = {"checker_pin": "unresolved-checker",
+                   "proxy_pair_hash": "unresolved-proxy",
+                   "toolchain_image_id": "unresolved-toolchain"}
+        for field, reason in reasons.items():
+            with self.subTest(field=field):
+                pre = self.fresh_path("pre-%s.json" % field)
+                ev = self.fresh_path("ev-%s" % field)
+                ev.mkdir()
+                doc = self.write_pre(pre, head, src, ev, base)
+                doc[field] = None
+                pre.write_text(json.dumps(doc, indent=2,
+                                          sort_keys=True) + "\n")
+                proc = self.run_classifier(pre)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(
+                    proc.stdout, "mode=full reason=%s\n" % reason)
+
+    def test_classifier_no_prev_receipt_runs_full(self):
+        # No previous receipt means no base to diff: full (the
+        # controller refuses task independently; the verdict agrees).
+        src = self.make_source({"tests/a.hs": "v1\n"}, name="noprev")
+        head = self.git(src, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        pre = self.fresh_path("pre-noprev.json")
+        ev = self.fresh_path("ev-noprev")
+        ev.mkdir()
+        self.write_pre(pre, head, src, ev, None)
+        proc = self.run_classifier(pre)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout,
+                         "mode=full reason=no-prev-receipt\n")
 
 
 if __name__ == "__main__":

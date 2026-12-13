@@ -32,13 +32,17 @@
 # release/nightly path (this manifest only): test-finalize-race.sh,
 # test-sim-threaded.sh, test-async-attached.sh,
 # test-async-detached.sh, test-control-events.sh, test-lifecycle.sh,
-# test-crypto-routed.sh, test-proxy-parity.sh. This script always runs
-# the FULL 17-driver manifest; the PR subset never replaces it.
+# test-crypto-routed.sh, test-proxy-parity.sh. No-arg and --full run
+# the FULL 17-driver manifest; --task-mode runs the timed
+# deterministic subset (the same 7 drivers + ABI leg). The static
+# region is identical in every mode.
 #
 #   Run (from haskoki/, on the HOST):
-#     bash scripts/run-gates.sh [--static-only]
+#     bash scripts/run-gates.sh [--static-only|--task-mode|--full]
 #   --static-only runs the parity gate plus the static region and
 #   stops before the container build: a fast dev smoke, NOT a pass.
+#   --task-mode runs the task step set; --full runs the full step
+#   set (the default with no flag).
 #   Env (passed through to the evidence manifest):
 #     HASKOKI_PROXY_DIR     host dir with the canonical proxy pair
 #     HASKOKI_EVIDENCE_DIR  evidence root (default ./dist-release-evidence/<utc-stamp>)
@@ -49,8 +53,9 @@ if [ -z "${BASH_VERSION:-}" ]; then
   exit 2
 fi
 cd "$(dirname "$0")/.."
-if [ -n "${1:-}" ] && [ "$1" != "--static-only" ]; then
-  echo "usage: bash scripts/run-gates.sh [--static-only]" >&2
+if [ -n "${1:-}" ] && [ "$1" != "--static-only" ] \
+    && [ "$1" != "--task-mode" ] && [ "$1" != "--full" ]; then
+  echo "usage: bash scripts/run-gates.sh [--static-only|--task-mode|--full]" >&2
   exit 2
 fi
 IMAGE="${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"
@@ -203,6 +208,18 @@ if [ "${1:-}" = "--static-only" ]; then
   echo "GATES: static-only smoke done (NOT a full pass: build, suites, evidence skipped)"
   exit 0
 fi
+# Mode selection (past the static region, which is identical in every
+# mode): --task-mode runs the task set, anything else runs full. The
+# flag wins over any inherited HASKOKI_DRIVER_SET.
+GATE_MODE="full"
+if [ "${1:-}" = "--task-mode" ]; then
+  GATE_MODE="task"
+fi
+if [ "$GATE_MODE" = "task" ]; then
+  export HASKOKI_DRIVER_SET="timed"
+else
+  export HASKOKI_DRIVER_SET="full"
+fi
 echo "=== forced clean build + warnings norm (pinned container) ==="
 # CABAL-JOBS-BEGIN -- extractable block: the integration test
 # (scripts/test-cabal-jobs.py) executes these lines verbatim with
@@ -248,6 +265,17 @@ timeout -s KILL 1200 docker run --rm --network host -v "$PWD:/work" -w /work "$I
 echo "=== benchmark self-test + sdist build (exact build above) ==="
 timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "BENCH_BIN=\$(cabal list-bin bench:buffered-updates) && test -x \"\$BENCH_BIN\" && \"\$BENCH_BIN\" --self-test"
 timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal sdist"
+echo "=== usdt off-manifest check (built lib) ==="
+# The default-flags build carries zero probe notes (mirrors the CI
+# USDT off-manifest gate step: fresh flib ensure, exactly-one module
+# search, expect-off verdict). Runs in both modes.
+timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal build flib:haskoki"
+n=0; SO=""
+for f in dist-newstyle/build/*/ghc-*/haskoki-*/f/haskoki/build/haskoki/libhaskoki.so; do
+  n=$((n+1)); SO=$f
+done
+test "$n" = "1" || { echo "expected exactly one flib, found $n"; exit 1; }
+python3 scripts/check-usdt-probes.py --so "$SO" --expect-off
 echo "=== executed test-tree join (builder context, needs the built suites) ==="
 # The container run above exited 0, so every suite passed; the join
 # binds that success to the reviewed intended groups. Suite binaries
@@ -565,6 +593,12 @@ case "$HASKOKI_EVIDENCE_DIR" in
   *) HASKOKI_EVIDENCE_DIR="$PWD/$HASKOKI_EVIDENCE_DIR" ;;
 esac
 export HASKOKI_EVIDENCE_DIR
+# A bare --task-mode run carries no banked run request: dev-only
+# advisory, never bankable (a banked task run always has one).
+if [ "$GATE_MODE" = "task" ] \
+    && [ ! -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
+  echo "GATES: task-mode direct run — advisory only (no banked run request; not bankable)"
+fi
 FAST_RC=0
 run_fast_lane || FAST_RC=$?
 echo "=== release evidence (drivers + install) ==="

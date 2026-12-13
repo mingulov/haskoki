@@ -95,8 +95,11 @@
 # ARCHIVE_DIGEST/BUILD_STATUS/BUILD_LOG) and exits; --evidence-only
 # validates the handoff (recompute + byte-compare, BUILD_STATUS==ok +
 # archive digest recomputed-equal) and runs drivers/install/manifest.
-# The scope flag is REQUIRED on both and must read `full` (the only
-# scope at this stage); anything else fails closed. No-arg dispatches
+# The scope flag is REQUIRED on both and both scopes must be EQUAL
+# (the evidence phase compares against the emit record; mismatch fails
+# closed). The value threads to the driver enumeration only (an
+# explicit non-full scope overrides the driver selector); header
+# emission lands with the writer. No-arg dispatches
 # through BOTH phases in-process with S=full injected, so the
 # qualification fallback call shape keeps working bit-for-bit. Order is
 # frozen: emit (+usdt build) BEFORE evidence (waves rebuild default
@@ -138,8 +141,17 @@ if [ $# -gt 0 ]; then
     exit 2
   fi
 fi
-[ -n "$SCOPE_REQ" ] || fail "scope required (--scope full)"
-[ "$SCOPE_REQ" = "full" ] || fail "scope mismatch: want full, got [$SCOPE_REQ]"
+[ -n "$SCOPE_REQ" ] || fail "scope required (--scope S)"
+# Minimal scope vocabulary (argv shape only; the cell vocabulary is
+# defined where cells run): full, the fallback scope, driver:<cell>.
+case "$SCOPE_REQ" in
+  full|release-evidence-fallback) ;;
+  driver:*)
+    [ -n "${SCOPE_REQ#driver:}" ] \
+      || fail "scope cell empty: [$SCOPE_REQ]"
+    ;;
+  *) fail "scope unknown: [$SCOPE_REQ]" ;;
+esac
 if [ -n "$PHASE_DIR" ]; then
   EVIDENCE_DIR="$PHASE_DIR"
 elif [ -z "$EVIDENCE_DIR" ]; then
@@ -170,7 +182,8 @@ case "$PHASES" in
     rm -rf "$EVIDENCE_DIR/bundle-handoff.env" \
       "$EVIDENCE_DIR/make-release.sh.rc" \
       "$EVIDENCE_DIR/make-release.sh.cmd" \
-      "$EVIDENCE_DIR/tree.manifest" 2>/dev/null
+      "$EVIDENCE_DIR/tree.manifest" \
+      "$EVIDENCE_DIR/emit-scope" 2>/dev/null
     ;;
 esac
 # Banked source rev (run-gates derives it from run-request.json; the
@@ -287,7 +300,75 @@ PYEOF
 eval "$INV_OUT"
 # INVENTORY-PARSE-END
 
+# Driver selection (frozen interface): HASKOKI_DRIVER_SET=timed runs
+# the 7 timed-deterministic container drivers plus the ABI leg the
+# wave schedule appends itself; host/nested legs are full-only, so a
+# timed run enumerates no install, demo, or nested child. Absent means
+# the legacy full default; anything else refuses. The selector
+# applies ONLY when scope==full: an explicit --scope
+# (release-evidence-fallback, driver:<cell>) overrides it and keeps
+# the whole-inventory enumeration.
+TIMED_CONTAINER_DRIVERS="test-loader.sh test-c-abi.sh test-c-output.sh test-c-mutexes.sh test-consumers.sh test-client.sh test-ossl4-bounds.sh"
+_DRIVER_SET="${HASKOKI_DRIVER_SET-full}"
+case "$_DRIVER_SET" in
+  timed|full) ;;
+  *) fail "bad HASKOKI_DRIVER_SET (want timed|full): [$_DRIVER_SET]" ;;
+esac
+DRIVERS_TIMED=0
+if [ "$_DRIVER_SET" = "timed" ] && [ "$SCOPE_REQ" = "full" ]; then
+  DRIVERS_TIMED=1
+fi
+if [ "$DRIVERS_TIMED" = "1" ]; then
+  _SEL_CONTAINER=""
+  for _d in $CONTAINER_DRIVERS; do
+    case " $TIMED_CONTAINER_DRIVERS " in
+      *" $_d "*) _SEL_CONTAINER="$_SEL_CONTAINER${_SEL_CONTAINER:+ }$_d" ;;
+    esac
+  done
+  CONTAINER_DRIVERS="$_SEL_CONTAINER"
+  _SEL_A=""
+  for _d in $TIER_A; do
+    case " $TIMED_CONTAINER_DRIVERS " in
+      *" $_d "*) _SEL_A="$_SEL_A${_SEL_A:+ }$_d" ;;
+    esac
+  done
+  TIER_A="$_SEL_A"
+  _SEL_B=""
+  for _d in $TIER_B; do
+    case " $TIMED_CONTAINER_DRIVERS " in
+      *" $_d "*) _SEL_B="$_SEL_B${_SEL_B:+ }$_d" ;;
+    esac
+  done
+  TIER_B="$_SEL_B"
+  _SEL_C=""
+  for _d in $TIER_C; do
+    case " $TIMED_CONTAINER_DRIVERS " in
+      *" $_d "*) _SEL_C="$_SEL_C${_SEL_C:+ }$_d" ;;
+    esac
+  done
+  TIER_C="$_SEL_C"
+  _SEL_PORTS=""
+  for _d in $PORT_USERS; do
+    case " $TIMED_CONTAINER_DRIVERS " in
+      *" $_d "*) _SEL_PORTS="$_SEL_PORTS${_SEL_PORTS:+ }$_d" ;;
+    esac
+  done
+  PORT_USERS="$_SEL_PORTS"
+  HOST_DRIVERS=""
+  NESTED_DRIVERS=""
+fi
+
 mkdir -p "$EVIDENCE_DIR" || fail "cannot create $EVIDENCE_DIR"
+# The emit scope record (cross-phase equality input): every emit
+# invocation records its scope before any prerequisite can fail, so a
+# later evidence phase proves (or refuses) scope equality against the
+# emit that actually ran.
+case "$PHASES" in
+  *emit*)
+    printf '%s\n' "$SCOPE_REQ" >"$EVIDENCE_DIR/emit-scope" \
+      || fail "cannot record emit scope"
+    ;;
+esac
 
 # Image identity for the manifest. Fail closed when the daemon cannot
 # answer: unidentified images must not produce a passing manifest. The
@@ -1067,6 +1148,17 @@ run_demo_image_phases() {
 # Units that rebuild mid-run (validated wave members; anything else
 # here fails the manifest before launch).
 WAVE_PRIVATE_TREES="test-ossl4-bounds.sh test-usdt-live.sh"
+# A timed run drops the unscheduled members (usdt-live is full-only);
+# the membership check below still guards the scheduled remainder.
+if [ "${DRIVERS_TIMED:-0}" = "1" ]; then
+  _SEL_PT=""
+  for _pt in $WAVE_PRIVATE_TREES; do
+    case " $TIER_A $TIER_B " in
+      *" $_pt "*) _SEL_PT="$_SEL_PT${_SEL_PT:+ }$_pt" ;;
+    esac
+  done
+  WAVE_PRIVATE_TREES="$_SEL_PT"
+fi
 
 wave_sq() {
   # Single-quote-escape for the recorded command string (same shape as
@@ -1972,6 +2064,12 @@ validate_handoff() {
   _VH_F="$EVIDENCE_DIR/bundle-handoff.env"
   [ -f "$_VH_F" ] \
     || fail "bundle handoff missing: $_VH_F (run --emit-bundle first)"
+  # Cross-phase scope equality: this phase's scope must EQUAL the
+  # emit record (a missing record refuses just as loudly).
+  _VH_EMIT_SCOPE=$(head -n 1 "$EVIDENCE_DIR/emit-scope" 2>/dev/null) \
+    || _VH_EMIT_SCOPE=""
+  [ "$_VH_EMIT_SCOPE" = "$SCOPE_REQ" ] \
+    || fail "scope mismatch: emit [${_VH_EMIT_SCOPE:-missing}] vs this phase [$SCOPE_REQ]"
   for _VH_K in BUNDLE_TREE STAGED_ARCHIVE TREE_DIGEST TREE_MANIFEST \
       ARCHIVE_DIGEST BUILD_STATUS BUILD_LOG; do
     _VH_C=$(grep -c "^$_VH_K=" "$_VH_F" 2>/dev/null) || _VH_C=0
@@ -2508,7 +2606,9 @@ _INSTALL_DIAG="$EVIDENCE_DIR/test-release-install.sh.log.diagnostic"
 # BLOCKED shape requires log=<valid-hash>, which only a written
 # diagnostic can carry).
 own_emit_path "$INSTALL_LOG" 2>/dev/null || true
-if [ "$VH_STATUS" = "ok" ]; then
+if [ "$DRIVERS_TIMED" = "1" ]; then
+  echo "install skipped: timed driver set runs no full-only legs"
+elif [ "$VH_STATUS" = "ok" ]; then
   case "$VH_TREE" in
     /*) TREE_ABS="$VH_TREE" ;;
     *) TREE_ABS="$PWD/$VH_TREE" ;;
