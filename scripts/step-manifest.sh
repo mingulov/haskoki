@@ -96,25 +96,31 @@ init_step_manifest() {
 # none), so the EMIT phase records its attempt identity in
 # emit-attempt plus a snapshot of the fragment bytes it saw in
 # emit-fragment (release-evidence.sh writes both on EVERY emit,
-# before any prerequisite can fail), and the evidence phase
-# marks the folded bytes in run-gates-rows.consumed
+# before any prerequisite can fail). A gate-owned emit also
+# records the prefix it owns in emit-bind (BOUND_ATTEMPT +
+# BOUND_DIGEST, same pre-prerequisite discipline, reconciled --
+# removed -- by emits that must not bind), and the evidence
+# phase marks the folded bytes in run-gates-rows.consumed
 # (CONSUMED_ATTEMPT + FRAGMENT_DIGEST of the exact bytes
 # folded). step_manifest_fragment_bound returns 0 iff the
 # fragment is bound to the CURRENT attempt: consumed-by-
 # current (a same-handoff retry re-honors its exact bytes),
 # changed-since-consumption (a rerun's fresh rows), unmarked
-# bytes that grew after the emit (the live-run shape: the gate
-# always records after the emit), or any unmarked fragment with
-# no published attempt at all (a legacy retry, which skips the
+# bytes exactly matching the current attempt's binding (the
+# gate-owned prefix, even when cancellation prevented any
+# post-emit appends), unmarked bytes that grew after the emit
+# (post-emit gate appends), or any unmarked fragment with no
+# published attempt at all (a legacy retry, which skips the
 # mark) or with an attempt that predates the snapshot record
-# (grace). Consumed-by-another (a fresh emit rotated the
-# attempt: the old rows belong to the old receipt), unmarked
-# bytes the current emit already saw (a stale fragment under a
-# fresh attempt), an unreadable mark or snapshot, or a
-# missing/empty fragment is UNBOUND (nonzero). Silent on every
-# path: routine unbound shapes (fresh dirs) must not spam
-# stderr. Safe under set -e (every fallible expansion is
-# guarded).
+# (grace). A missing, malformed, or mismatched binding is
+# ignored (the snapshot rule decides). Consumed-by-another (a
+# fresh emit rotated the attempt: the old rows belong to the
+# old receipt), unmarked bytes the current emit already saw (a
+# stale fragment under a fresh attempt), an unreadable mark or
+# snapshot, or a missing/empty fragment is UNBOUND (nonzero).
+# Silent on every path: routine unbound shapes (fresh dirs)
+# must not spam stderr. Safe under set -e (every fallible
+# expansion is guarded).
 step_manifest_fragment_bound() {
   _SMB_ROOT=$(_step_manifest_root 2>/dev/null) || return 1
   _SMB_FRAG="$_SMB_ROOT/run-gates-rows.txt"
@@ -140,6 +146,47 @@ step_manifest_fragment_bound() {
     _SMB_D_NOW=$(sha256sum "$_SMB_FRAG" 2>/dev/null | cut -d' ' -f1) \
       || return 1
     [ -n "$_SMB_D_NOW" ] || return 1
+    # Pre-handoff binding permit: an exact (attempt, digest)
+    # match binds the gate-owned prefix even when it is
+    # snapshot-identical (cancellation prevented any post-emit
+    # appends). Anything else -- missing, malformed, or
+    # mismatched -- is ignored: the snapshot rule below
+    # decides. Reuses the already-read attempt + digest (no
+    # new validation caller).
+    _SMB_BIND="$_SMB_ROOT/emit-bind"
+    if [ -f "$_SMB_BIND" ]; then
+      _SMB_B_LINES=$(wc -l <"$_SMB_BIND" 2>/dev/null) \
+        || _SMB_B_LINES=""
+      _SMB_B_LINES=${_SMB_B_LINES##* }
+      if [ "$_SMB_B_LINES" = "2" ]; then
+        _SMB_B_N1=$(grep -c '^BOUND_ATTEMPT=' "$_SMB_BIND" \
+          2>/dev/null) || _SMB_B_N1="0"
+        _SMB_B_N2=$(grep -c '^BOUND_DIGEST=' "$_SMB_BIND" \
+          2>/dev/null) || _SMB_B_N2="0"
+        if [ "$_SMB_B_N1" = "1" ] && [ "$_SMB_B_N2" = "1" ]; then
+          _SMB_B_ATTEMPT=$(grep '^BOUND_ATTEMPT=' "$_SMB_BIND" \
+            2>/dev/null | cut -d= -f2-) || _SMB_B_ATTEMPT=""
+          _SMB_B_DIGEST=$(grep '^BOUND_DIGEST=' "$_SMB_BIND" \
+            2>/dev/null | cut -d= -f2-) || _SMB_B_DIGEST=""
+          case "$_SMB_B_ATTEMPT" in
+            *[!0-9a-f]*|"") _SMB_B_ATTEMPT="" ;;
+            *) [ "${#_SMB_B_ATTEMPT}" -eq 32 ] \
+              || _SMB_B_ATTEMPT="" ;;
+          esac
+          case "$_SMB_B_DIGEST" in
+            *[!0-9a-f]*|"") _SMB_B_DIGEST="" ;;
+            *) [ "${#_SMB_B_DIGEST}" -eq 64 ] \
+              || _SMB_B_DIGEST="" ;;
+          esac
+          if [ -n "$_SMB_B_ATTEMPT" ] \
+              && [ "$_SMB_B_ATTEMPT" = "$_SMB_ATTEMPT" ] \
+              && [ -n "$_SMB_B_DIGEST" ] \
+              && [ "$_SMB_B_DIGEST" = "$_SMB_D_NOW" ]; then
+            return 0
+          fi
+        fi
+      fi
+    fi
     [ "$_SMB_SNAP" = "$_SMB_D_NOW" ] && return 1
     return 0
   fi

@@ -54745,6 +54745,495 @@ exit 0
             len(re.findall(r"_step_manifest_current_attempt",
                            snippet)), 4)
 
+    # -- Wide-fix SHELL fix round 3 (WFS-T2R3-1) ---------------------
+
+    def wfshr3_cancel_residue(self, fix, ev):
+        """Bit-exact cancel-at-lane residue from a completed gate.
+
+        Runs a real direct gate, then strips the two post-emit
+        gate rows (fast-lane + baseline-verdict, recorded after
+        the lane returns) plus the mark + MANIFEST + receipt --
+        the state of a gate canceled at fast-lane launch, after
+        its handoff was published and before its final rows were
+        appended. Returns the 10-row prefix bytes plus the
+        completed run's step entries (for binding comparison).
+        """
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        old_frag = (ev / "run-gates-rows.txt").read_bytes()
+        old_lines = old_frag.decode().splitlines()
+        self.assertEqual(len(old_lines), 12)
+        self.assertEqual([line.split(" ")[0] for line in old_lines],
+                         list(self.NONDRIVER_ORDER))
+        entries1, order1 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order1[:len(self.NONDRIVER_ORDER)],
+                         list(self.NONDRIVER_ORDER))
+        frag10 = "\n".join(old_lines[:10]) + "\n"
+        (ev / "run-gates-rows.txt").write_text(frag10)
+        step_lines = (ev / "step-manifest.txt").read_text().splitlines()
+        self.assertTrue(step_lines[0].startswith("run-id: "))
+        kept = [step_lines[0]] + [
+            line for line in step_lines[1:]
+            if line.startswith("step=")][:10]
+        (ev / "step-manifest.txt").write_text("\n".join(kept) + "\n")
+        kept_entries, kept_order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(kept_order,
+                         list(self.NONDRIVER_ORDER[:10]))
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.assertEqual(kept_entries[key], entries1[key], key)
+        (ev / "run-gates-rows.consumed").unlink()
+        (ev / "MANIFEST.txt").unlink()
+        (ev / "receipt.txt").unlink()
+        # The trigger: the retry-time fragment is byte-identical
+        # to the emit-time snapshot (no post-emit appends).
+        self.assertEqual(
+            (ev / "emit-fragment").read_text().strip(),
+            hashlib.sha256(frag10.encode()).hexdigest())
+        return frag10.encode(), entries1, order1
+
+    def test_wfshr3_cancel_at_lane_retry_retains_prefix(self):
+        # WFS-T2R3-1: cancel a full gate at fast-lane launch
+        # (valid handoff published, final two gate rows never
+        # appended), then run the documented --evidence-only
+        # retry against the byte-identical handoff. The retry
+        # exits 0 and retains all 10 prefix rows with their
+        # ordered bindings; the gate-owned emit bound that exact
+        # prefix to its attempt before publishing its handoff.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        frag10, entries1, _order1 = self.wfshr3_cancel_residue(
+            fix, ev)
+        attempt = (ev / "emit-attempt").read_text().strip()
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        self.assertEqual(
+            (ev / "emit-bind").read_text(),
+            "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+            % (attempt, hashlib.sha256(frag10).hexdigest()))
+        handoff_before = (ev / "bundle-handoff.env").read_bytes()
+        # The retry is the DOCUMENTED standalone shape: no
+        # driver selector in its environment.
+        self.assertNotIn("HASKOKI_DRIVER_SET", fix["env"])
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((ev / "bundle-handoff.env").read_bytes(),
+                         handoff_before)
+        self.assertNotIn("legacy gate fragment retained",
+                         proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        receipt = (ev / "receipt.txt").read_text()
+        self.assertEqual(receipt, manifest)
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.manifest_row(manifest, key)
+        for key in self.NONDRIVER_ORDER[10:]:
+            with self.subTest(key=key):
+                hits = [line for line in manifest.splitlines()
+                        if line.startswith(key + " ")
+                        and re.match(r"^" + re.escape(key)
+                                     + r" (PASS|MISS|BLOCKED|SUBRUN) ",
+                                     line)]
+                self.assertEqual(hits, [])
+        entries2, order2 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order2[:10],
+                         list(self.NONDRIVER_ORDER[:10]))
+        self.assertEqual(len(order2), len(set(order2)))
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.assertEqual(entries2[key], entries1[key], key)
+            log, digest = entries2[key]
+            self.assertEqual(
+                hashlib.sha256(
+                    (ev / log).read_bytes()).hexdigest(),
+                digest, key)
+        parsed = self.stub_accept(manifest)
+        row_keys = [key for key, status, _line in parsed["rows"]
+                    if status in ("PASS", "MISS", "BLOCKED",
+                                  "SUBRUN")]
+        self.assertEqual(sorted(entries2), sorted(row_keys))
+        # The bound retry marks its exact bytes (an attempt-era
+        # retry, never the legacy skip).
+        self.assertEqual(
+            (ev / "run-gates-rows.consumed").read_text(),
+            "CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+            % (attempt, hashlib.sha256(frag10).hexdigest()))
+        self.assertEqual(
+            (ev / "run-gates-rows.txt").read_bytes(), frag10)
+
+    def test_wfshr3_bound_retry_marks_and_converges(self):
+        # The cancel-retry marks its bound bytes, so a second
+        # same-handoff retry re-honors them via the mark
+        # (consumed-by-current) with identical rows + bindings.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        _frag10, _entries1, _order1 = self.wfshr3_cancel_residue(
+            fix, ev)
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest1 = (ev / "MANIFEST.txt").read_text()
+        entries1b, order1b = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        mark1 = (ev / "run-gates-rows.consumed").read_bytes()
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest2 = (ev / "MANIFEST.txt").read_text()
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.assertEqual(self.manifest_row(manifest2, key),
+                             self.manifest_row(manifest1, key), key)
+        entries2, order2 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order2, order1b)
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.assertEqual(entries2[key], entries1b[key], key)
+        self.assertEqual(
+            (ev / "run-gates-rows.consumed").read_bytes(), mark1)
+
+    def wfshr3_binding_fixture(self, binding=None, **kwargs):
+        """r1-shaped dir plus an optional pre-handoff binding."""
+        ev, frag, manifest = self.wfshr1_binding_fixture(**kwargs)
+        if binding is not None:
+            (ev / "emit-bind").write_text(binding)
+        return ev, frag, manifest
+
+    def test_wfshr3_bound_prefix_truth_table(self):
+        # The pre-handoff binding permit, pinned case by case
+        # through the REAL snippet under `sh -e`: an exact
+        # (attempt, digest) match binds even snapshot-identical
+        # bytes, while every mismatch or malformed shape falls
+        # through to the round-2 rules (stale still refuses) and
+        # the mark still dominates both ways.
+        digest_a = "aa" * 32
+        digest_b = "bb" * 32
+        keep_none = ("run-id: none\n"
+                     "step=gate-a log=a.log digest=%s\n"
+                     "step=gate-b log=b.log digest=%s\n" % (
+                         digest_a, digest_b))
+        drop_none = "run-id: none\n"
+        att, att1, att2 = (self.WFSHR1_BIND_A,
+                           self.WFSHR1_BIND_1,
+                           self.WFSHR1_BIND_2)
+
+        def snap_of(text):
+            return hashlib.sha256(text.encode()).hexdigest() + "\n"
+
+        def bind(attempt, frag_bytes):
+            return ("BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+                    % (attempt, hashlib.sha256(
+                        frag_bytes.encode()).hexdigest()))
+
+        def mark(attempt, frag_bytes):
+            return ("CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+                    % (attempt, hashlib.sha256(
+                        frag_bytes.encode()).hexdigest()))
+
+        # Exact match binds snapshot-identical bytes.
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, snapshot="PLACEHOLDER",
+            binding="PLACEHOLDER")
+        (ev / "emit-fragment").write_text(snap_of(frag))
+        (ev / "emit-bind").write_text(bind(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # Attempt mismatch falls through (stale refuses).
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, snapshot="PLACEHOLDER",
+            binding="PLACEHOLDER")
+        (ev / "emit-fragment").write_text(snap_of(frag))
+        (ev / "emit-bind").write_text(bind(att1, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # Digest mismatch falls through (stale refuses).
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, snapshot="PLACEHOLDER",
+            binding="PLACEHOLDER")
+        (ev / "emit-fragment").write_text(snap_of(frag))
+        (ev / "emit-bind").write_text(bind(att, "other bytes\n"))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # Malformed bindings are ignored, never honored (stale
+        # refuses through every one).
+        for bad in ("BOUND_ATTEMPT=%s\n" % att,
+                    "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\nEXTRA=x\n"
+                    % (att, "dd" * 32),
+                    "BOUND_ATTEMPT=xyz\nBOUND_DIGEST=%s\n"
+                    % ("dd" * 32),
+                    "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+                    % (att, "zz" * 32),
+                    "BOUND_ATTEMPT=%s\nBOUND_DIGEST=none\n" % att,
+                    ""):
+            with self.subTest(bad=repr(bad)):
+                ev, frag, _manifest = self.wfshr3_binding_fixture(
+                    attempt=att, snapshot="PLACEHOLDER",
+                    binding=bad)
+                (ev / "emit-fragment").write_text(snap_of(frag))
+                verdict, body = self.wfshr1_probe_binding(ev)
+                self.assertEqual(
+                    (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # Exact match on grown bytes binds.
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, snapshot=snap_of("older bytes\n"),
+            binding="PLACEHOLDER")
+        (ev / "emit-bind").write_text(bind(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # Consumed-by-another dominates a matching binding.
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, consumed="PLACEHOLDER",
+            binding="PLACEHOLDER")
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att1, frag))
+        (ev / "emit-bind").write_text(bind(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # Consumed-by-current binds (binding redundant).
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, consumed="PLACEHOLDER",
+            binding="PLACEHOLDER")
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att, frag))
+        (ev / "emit-bind").write_text(bind(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # No attempt: legacy binds with or without a binding.
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            binding="PLACEHOLDER")
+        (ev / "emit-bind").write_text(bind(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # No snapshot: grace binds with or without a binding.
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, binding="PLACEHOLDER")
+        (ev / "emit-bind").write_text(bind(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # A garbage snapshot refuses before the permit.
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, snapshot="garbage\n",
+            binding="PLACEHOLDER")
+        (ev / "emit-bind").write_text(bind(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # The permit path is silent.
+        ev, frag, _manifest = self.wfshr3_binding_fixture(
+            attempt=att, snapshot="PLACEHOLDER",
+            binding="PLACEHOLDER")
+        (ev / "emit-fragment").write_text(snap_of(frag))
+        (ev / "emit-bind").write_text(bind(att, frag))
+        proc = self.wfshr1_probe_snippet(
+            ev, "step_manifest_fragment_bound\necho RC=$?")
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertIn("RC=0", proc.stdout.splitlines())
+
+    def wfshr3_gate_shaped_ev(self, ev, keys=("gk-a", "gk-b")):
+        """Plant a gate-owned prefix: fragment + gate-only manifest."""
+        digest = "ab" * 32
+        rows = "".join(
+            "%s PASS rc=0 cmd='unit-%s' log=%s digest=%s "
+            "path='%s.log'\n" % (key, key, digest, digest, key)
+            for key in keys)
+        (ev / "run-gates-rows.txt").write_text(rows)
+        (ev / "step-manifest.txt").write_text(
+            "run-id: none\n" + "".join(
+                "step=%s log=%s.log digest=%s\n" % (key, key, digest)
+                for key in keys))
+        return rows
+
+    def test_wfshr3_gate_owned_emit_binds_prefix(self):
+        # A gate-owned emit (driver selector exported, gate-only
+        # manifest, fresh prefix) records the prefix binding
+        # beside its attempt + snapshot, before publishing.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        rows = self.wfshr3_gate_shaped_ev(ev)
+        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="full")
+        self.emit_ok(fix, ev, scope="full")
+        attempt = (ev / "emit-attempt").read_text().strip()
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        want = hashlib.sha256(rows.encode()).hexdigest()
+        self.assertEqual(
+            (ev / "emit-fragment").read_text().strip(), want)
+        self.assertEqual(
+            (ev / "emit-bind").read_text(),
+            "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+            % (attempt, want))
+        hand = TestFastLane.read_handoff(ev / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+
+    def test_wfshr3_binding_precedes_handoff_outcome(self):
+        # Pre-prerequisite discipline: a gate-owned emit that
+        # FAILS (bundle build rc 1) still records the binding
+        # although no ok handoff is ever published.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        rows = self.wfshr3_gate_shaped_ev(ev)
+        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="full",
+                          FAKE_MAKE_RELEASE_RC="1")
+        proc = self.run_phase(fix, "--emit-bundle", str(ev),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        hand = TestFastLane.read_handoff(ev / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "failed:build")
+        attempt = (ev / "emit-attempt").read_text().strip()
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        want = hashlib.sha256(rows.encode()).hexdigest()
+        self.assertEqual(
+            (ev / "emit-fragment").read_text().strip(), want)
+        self.assertEqual(
+            (ev / "emit-bind").read_text(),
+            "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+            % (attempt, want))
+
+    def test_wfshr3_standalone_emit_binds_nothing(self):
+        # Anti-controls: a standalone emit never records a
+        # binding -- without the selector (not gate-owned), with
+        # the selector but a stale manifest (evidence lines
+        # prove a prior evidence phase), with the selector but
+        # unchanged bytes (the old snapshot already saw them),
+        # or into a canceled prefix without the selector. Every
+        # shape folds ZERO old rows.
+        for shape in ("bare-stale", "exported-stale",
+                      "exported-cancel", "bare-cancel"):
+            with self.subTest(shape=shape):
+                fix = self.fix_round_1_world()
+                ev = fix["ev"]
+                if shape in ("bare-stale", "exported-stale"):
+                    proc = self.run_direct(fix["dev"], fix["env"],
+                                           [])
+                    self.assertEqual(proc.returncode, 0,
+                                     proc.stdout + proc.stderr)
+                    old_lines = (ev / "run-gates-rows.txt"
+                                 ).read_text().splitlines()
+                    self.assertEqual(len(old_lines), 12)
+                    (ev / "run-gates-rows.consumed").unlink()
+                    (ev / "MANIFEST.txt").unlink()
+                    (ev / "receipt.txt").unlink()
+                else:
+                    old_frag, _e1, _o1 = self.wfshr3_cancel_residue(
+                        fix, ev)
+                    old_lines = old_frag.decode().splitlines()
+                    self.assertEqual(len(old_lines), 10)
+                (fix["dev"] / "app.txt").write_text("v2\n")
+                rev2 = self.commit_all(fix["dev"], "advance checkout")
+                if shape in ("exported-stale", "exported-cancel"):
+                    fix["env"] = dict(fix["env"],
+                                      HASKOKI_DRIVER_SET="timed")
+                self.emit_ok(fix, ev, scope="full")
+                self.assertFalse((ev / "emit-bind").exists())
+                proc = self.run_phase(fix, "--evidence-only", str(ev),
+                                      "--scope", "full")
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                manifest = (ev / "MANIFEST.txt").read_text()
+                self.assertIn("rev: %s" % rev2, manifest.splitlines())
+                for line in old_lines:
+                    self.assertNotIn(line, manifest)
+                entries, order = self.step_entries(
+                    (ev / "step-manifest.txt").read_text())
+                self.assertEqual(
+                    set(entries) & set(self.NONDRIVER_ORDER), set())
+                self.assertEqual(len(order), len(set(order)))
+
+    def test_wfshr3_bare_emit_binds_no_fresh_prefix(self):
+        # The selector arm: a BARE emit (no driver selector)
+        # into a fresh gate-shaped dir records NO binding --
+        # even though the manifest is gate-only and the prefix
+        # is fresh -- and the follow-up evidence folds ZERO
+        # rows (a standalone emit never owns the bytes it sees).
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        rows = self.wfshr3_gate_shaped_ev(ev)
+        old_lines = rows.splitlines()
+        self.assertEqual(len(old_lines), 2)
+        self.assertNotIn("HASKOKI_DRIVER_SET", fix["env"])
+        self.emit_ok(fix, ev, scope="full")
+        self.assertFalse((ev / "emit-bind").exists())
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        for line in old_lines:
+            self.assertNotIn(line, manifest)
+        entries, order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(
+            set(entries) & {"gk-a", "gk-b"}, set())
+        self.assertEqual(len(order), len(set(order)))
+
+    def test_wfshr3_binding_consumers_closed(self):
+        # Companion class closure (static): the pre-handoff
+        # binding has one writer (the emit, before any handoff
+        # is published) and one reader (the binding check); the
+        # frozen writer stays out; the attempt helper keeps its
+        # single def + three callers (the permit reuses the
+        # already-read attempt, adding no caller).
+        sh_files = {path.name: path.read_text()
+                    for path in SCRIPTS.glob("*.sh")}
+        writers = sorted(name for name, text in sh_files.items()
+                         if "emit-bind" in text)
+        self.assertEqual(writers, ["release-evidence.sh",
+                                   "step-manifest.sh"])
+        for frozen in ("run-gates.sh", "make-release.sh",
+                       "test-demo-image.sh", "bank-run.sh"):
+            self.assertNotIn("emit-bind", sh_files[frozen])
+        writer = sh_files["release-evidence.sh"]
+        self.assertEqual(
+            len(re.findall(r'>"\$EVIDENCE_DIR/emit-bind"',
+                           writer)), 1)
+        bind_at = writer.index('>"$EVIDENCE_DIR/emit-bind"')
+        self.assertLess(bind_at,
+                        writer.index("phase_emit_bundle() {"))
+        snippet = sh_files["step-manifest.sh"]
+        self.assertIn("emit-bind", snippet)
+        self.assertEqual(
+            len(re.findall(r"_step_manifest_current_attempt",
+                           snippet)), 4)
+        for name in ("step_manifest_fragment_bound",
+                     "step_manifest_fragment_consumed",
+                     "step_manifest_fragment_legacy"):
+            self.assertEqual(
+                len(re.findall(r"(?m)^%s\(\)" % name,
+                               snippet)), 1)
+
+    def test_wfshr3_legacy_retry_mints_no_binding(self):
+        # The legacy skip mints nothing new: a validated
+        # pre-change handoff retried with no published attempt
+        # retains with its warning and writes no binding.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        (ev / "emit-attempt").unlink()
+        (ev / "emit-fragment").unlink(missing_ok=True)
+        (ev / "emit-bind").unlink(missing_ok=True)
+        (ev / "run-gates-rows.consumed").unlink()
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("legacy gate fragment retained without "
+                      "consumption mark", proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        for key in self.NONDRIVER_ORDER:
+            self.manifest_row(manifest, key)
+        self.assertFalse((ev / "emit-attempt").exists())
+        self.assertFalse((ev / "emit-fragment").exists())
+        self.assertFalse((ev / "emit-bind").exists())
+        self.assertFalse((ev / "run-gates-rows.consumed").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

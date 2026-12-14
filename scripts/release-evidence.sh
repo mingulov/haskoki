@@ -418,8 +418,108 @@ case "$PHASES" in
           || fail "cannot record emit fragment" ;;
       esac
     fi
+    # The pre-rotation snapshot (for the binding veto below --
+    # read before the new snapshot lands).
+    _EMIT_FRAG_OLD=""
+    _EMIT_FRAG_OLD_HAD=""
+    if [ -f "$EVIDENCE_DIR/emit-fragment" ]; then
+      _EMIT_FRAG_OLD_HAD=1
+      _EMIT_FRAG_OLD=$(cat "$EVIDENCE_DIR/emit-fragment" \
+        2>/dev/null) || _EMIT_FRAG_OLD="garbage"
+      [ -n "$_EMIT_FRAG_OLD" ] || _EMIT_FRAG_OLD="garbage"
+    fi
     printf '%s\n' "$_EMIT_FRAG_SNAP" >"$EVIDENCE_DIR/emit-fragment" \
       || fail "cannot record emit fragment"
+    # The pre-handoff prefix binding: a gate-owned emit records
+    # (attempt, prefix digest) in emit-bind, under the same
+    # pre-prerequisite discipline (a failed emit still records
+    # it, and the permit needs no handoff). Reset + fold honor
+    # an exact match even when the bytes are
+    # snapshot-identical -- the cancel-before-post-emit-appends
+    # shape. All three arms must hold, else the emit reconciles
+    # (removes) any stale binding: the driver selector is
+    # exported (the gate exports it for its emit; a standalone
+    # emit runs without it), the manifest holds gate bindings
+    # only (any evidence line proves a prior evidence phase),
+    # and the prefix is fresh to this emit (the pre-rotation
+    # snapshot never saw these bytes). A binding write failure
+    # fails the emit, like the attempt + snapshot records.
+    _EMIT_BIND_OK=""
+    if [ -n "${HASKOKI_DRIVER_SET:-}" ] \
+        && [ "$_EMIT_FRAG_SNAP" != "none" ]; then
+      _EMIT_BIND_FRESH=""
+      if [ -z "$_EMIT_FRAG_OLD_HAD" ]; then
+        _EMIT_BIND_FRESH=1
+      else
+        case "$_EMIT_FRAG_OLD" in
+          none) _EMIT_BIND_FRESH=1 ;;
+          *[!0-9a-f]*|"") ;;
+          *)
+            if [ "${#_EMIT_FRAG_OLD}" -eq 64 ] \
+                && [ "$_EMIT_FRAG_OLD" != "$_EMIT_FRAG_SNAP" ]; then
+              _EMIT_BIND_FRESH=1
+            fi
+            ;;
+        esac
+      fi
+      if [ -n "$_EMIT_BIND_FRESH" ]; then
+        _EMIT_BIND_SHAPE=$(python3 - "$EVIDENCE_DIR" 2>/dev/null \
+          <<'PYEOF' || echo MIXED
+import os, sys
+root = sys.argv[1]
+try:
+    with open(os.path.join(root, "run-gates-rows.txt"), "r",
+              encoding="utf-8") as handle:
+        frag = handle.read().splitlines()
+    with open(os.path.join(root, "step-manifest.txt"), "r",
+              encoding="utf-8") as handle:
+        manifest = handle.read().splitlines()
+except OSError:
+    print("MIXED")
+    raise SystemExit
+gate_keys = set()
+for row in frag:
+    fields = row.split(" ")
+    if len(fields) >= 2 and fields[1] in ("PASS", "MISS", "BLOCKED"):
+        gate_keys.add(fields[0])
+headers = 0
+steps = 0
+for line in manifest:
+    if line.startswith("run-id: "):
+        headers += 1
+        continue
+    head, sep, _digest = line.rpartition(" digest=")
+    if not sep:
+        print("MIXED")
+        raise SystemExit
+    keypart, sep, _log = head.rpartition(" log=")
+    if not sep or not keypart.startswith("step="):
+        print("MIXED")
+        raise SystemExit
+    if keypart[len("step="):].replace("'\\''", "'") not in gate_keys:
+        print("MIXED")
+        raise SystemExit
+    steps += 1
+if headers == 1 and steps >= 1:
+    print("GATE-ONLY")
+else:
+    print("MIXED")
+PYEOF
+)
+        case "$_EMIT_BIND_SHAPE" in
+          GATE-ONLY) _EMIT_BIND_OK=1 ;;
+        esac
+      fi
+    fi
+    if [ -n "$_EMIT_BIND_OK" ]; then
+      {
+        printf 'BOUND_ATTEMPT=%s\n' "$_EMIT_ATTEMPT_ID"
+        printf 'BOUND_DIGEST=%s\n' "$_EMIT_FRAG_SNAP"
+      } >"$EVIDENCE_DIR/emit-bind" 2>/dev/null \
+        || fail "cannot record emit binding"
+    else
+      rm -f "$EVIDENCE_DIR/emit-bind" 2>/dev/null || true
+    fi
     ;;
 esac
 
