@@ -423,6 +423,9 @@ PYEOF
 # exits 23; a gate with `set +e` suppression around the suite exits 0.
 STUB_SUITE_FAIL_PYTHON = """#!/bin/sh
 # HASKOKI-TASK0-FIXTURE-STUB: failing-suite python3 (fixture only).
+# Answers -c with fixed hex: the runner mints its gate-emit token
+# via python3 -c (real python3 prints hex; empty output would fail
+# the fail-closed mint, which is a stub artifact, not propagation).
 log="${HASKOKI_TEST_SUITE_CALL_LOG:?missing call log}"
 {
   printf 'CALL:'
@@ -433,6 +436,9 @@ if [ "$#" -eq 3 ] && [ "$1" = "scripts/test-gate-modes.py" ] \\
     && [ "$2" = "TestControllerContract" ] \\
     && [ "$3" = "TestMatrixRow0" ]; then
   exit 23
+fi
+if [ "$1" = "-c" ]; then
+  printf '0123456789abcdef0123456789abcdef\\n'
 fi
 exit 0
 """
@@ -54326,7 +54332,8 @@ exit 0
             (ev / "run-gates-rows.txt").read_bytes(), old_frag)
 
     WFSHR2_OLD_REV = "fb365ff160df70cb86f34e968c2a8d250a0bd6ad"
-    WFSHR2_OLD_NAMES = ("release-evidence.sh", "step-manifest.sh")
+    WFSHR2_OLD_NAMES = ("release-evidence.sh", "step-manifest.sh",
+                        "run-gates.sh")
 
     def wfshr2_overlay_scripts(self, dev, rev, names):
         """Overlay dev's scripts with byte-exact git objects."""
@@ -54343,15 +54350,18 @@ exit 0
         """Pin that only the overlaid scripts changed since then.
 
         The fixture copies seven scripts into the dev world; the
-        old world overlays two of them with byte-exact old
-        objects, so the other five must be unchanged between the
+        old world overlays three of them with byte-exact old
+        objects, so the other four must be unchanged between the
         old rev and HEAD (test-demo-image.sh stays the smart
         driver stub under both revs, never the real driver).
+        run-gates.sh joined the overlay in fix round 4: it
+        carries the ownership-token mint since then, so the
+        old-world legs run truly-old code only with it overlaid.
         """
         proc = self.git(
             REPO, "diff", "--quiet",
             "%s..HEAD" % self.WFSHR2_OLD_REV, "--",
-            "scripts/run-gates.sh", "scripts/cabal-jobs.sh",
+            "scripts/cabal-jobs.sh",
             "scripts/gate-concurrency.sh",
             "scripts/check-usdt-probes.py",
             "scripts/driver-inventory.json")
@@ -55053,13 +55063,16 @@ exit 0
         return rows
 
     def test_wfshr3_gate_owned_emit_binds_prefix(self):
-        # A gate-owned emit (driver selector exported, gate-only
+        # A gate-owned emit (ownership token passed, gate-only
         # manifest, fresh prefix) records the prefix binding
-        # beside its attempt + snapshot, before publishing.
+        # beside its attempt + snapshot, before publishing. The
+        # selector stays exported (the faithful gate shape: a
+        # real gate exports both) but no longer arms anything.
         fix = self.fix_round_1_world()
         ev = fix["ev"]
         rows = self.wfshr3_gate_shaped_ev(ev)
-        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="full")
+        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="full",
+                          HASKOKI_GATE_EMIT_TOKEN=self.WFSHR4_TOKEN)
         self.emit_ok(fix, ev, scope="full")
         attempt = (ev / "emit-attempt").read_text().strip()
         self.assertRegex(attempt, r"^[0-9a-f]{32}$")
@@ -55081,6 +55094,7 @@ exit 0
         ev = fix["ev"]
         rows = self.wfshr3_gate_shaped_ev(ev)
         fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="full",
+                          HASKOKI_GATE_EMIT_TOKEN=self.WFSHR4_TOKEN,
                           FAKE_MAKE_RELEASE_RC="1")
         proc = self.run_phase(fix, "--emit-bundle", str(ev),
                               "--scope", "full")
@@ -55221,6 +55235,324 @@ exit 0
         (ev / "emit-fragment").unlink(missing_ok=True)
         (ev / "emit-bind").unlink(missing_ok=True)
         (ev / "run-gates-rows.consumed").unlink()
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("legacy gate fragment retained without "
+                      "consumption mark", proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        for key in self.NONDRIVER_ORDER:
+            self.manifest_row(manifest, key)
+        self.assertFalse((ev / "emit-attempt").exists())
+        self.assertFalse((ev / "emit-fragment").exists())
+        self.assertFalse((ev / "emit-bind").exists())
+        self.assertFalse((ev / "run-gates-rows.consumed").exists())
+
+    # -- Wide-fix SHELL fix round 4 (WFS-T2R4-1) ---------------------
+
+    WFSHR4_TOKEN = "cf" * 16
+
+    def wfshr4_canceled_before_emit(self, fix, ev, keep):
+        """Bit-exact canceled-before-emit residue from a completed gate.
+
+        Runs a real direct gate, then trims the fragment + manifest
+        to the first KEEP gate rows and removes every emit-era and
+        evidence-era side file (no attempt, snapshot, binding,
+        scope, mark, handoff, MANIFEST, or receipt): the state of a
+        gate canceled after KEEP rows were recorded but before its
+        own emitter ever ran. Returns the kept prefix bytes.
+        """
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        old_lines = (ev / "run-gates-rows.txt").read_text().splitlines()
+        self.assertEqual(len(old_lines), 12)
+        self.assertEqual([line.split(" ")[0] for line in old_lines],
+                         list(self.NONDRIVER_ORDER))
+        prefix = "\n".join(old_lines[:keep]) + "\n"
+        (ev / "run-gates-rows.txt").write_text(prefix)
+        step_lines = (ev / "step-manifest.txt").read_text().splitlines()
+        self.assertTrue(step_lines[0].startswith("run-id: "))
+        kept = [step_lines[0]] + [
+            line for line in step_lines[1:]
+            if line.startswith("step=")][:keep]
+        self.assertEqual(len(kept), keep + 1)
+        (ev / "step-manifest.txt").write_text("\n".join(kept) + "\n")
+        for name in ("emit-attempt", "emit-fragment", "emit-bind",
+                     "emit-scope", "run-gates-rows.consumed",
+                     "bundle-handoff.env", "make-release.sh.rc",
+                     "make-release.sh.cmd", "tree.manifest",
+                     "MANIFEST.txt", "receipt.txt"):
+            (ev / name).unlink(missing_ok=True)
+        # The trigger shape: a fresh gate-only prefix with no
+        # attempt-era side file of its own.
+        self.assertFalse((ev / "emit-attempt").exists())
+        self.assertFalse((ev / "emit-fragment").exists())
+        self.assertFalse((ev / "emit-bind").exists())
+        return prefix.encode()
+
+    def wfshr4_assert_no_gate_rows(self, manifest, old_lines):
+        """Zero abandoned rows + zero gate bindings in one receipt."""
+        for line in old_lines:
+            self.assertNotIn(line, manifest)
+        for key in self.NONDRIVER_ORDER:
+            with self.subTest(key=key):
+                hits = [line for line in manifest.splitlines()
+                        if line.startswith(key + " ")
+                        and re.match(r"^" + re.escape(key)
+                                     + r" (PASS|MISS|BLOCKED|SUBRUN) ",
+                                     line)]
+                self.assertEqual(hits, [])
+
+    def test_wfshr4_standalone_timed_adopt_nothing(self):
+        # WFS-T2R4-1 repro 1: a gate canceled before its emitter
+        # starts leaves a 1-row gate-only prefix with no
+        # attempt-era side file. Advancing the checkout and running
+        # the DOCUMENTED standalone timed emit (no-arg, selector
+        # exported) must adopt NOTHING: exit 0, the timed subset
+        # enumerated, zero abandoned rows, no binding minted.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        old_frag = self.wfshr4_canceled_before_emit(fix, ev, 1)
+        old_lines = old_frag.decode().splitlines()
+        self.assertEqual(len(old_lines), 1)
+        self.assertTrue(old_lines[0].startswith("static-region PASS "))
+        (fix["dev"] / "app.txt").write_text("v2\n")
+        rev2 = self.commit_all(fix["dev"], "advance checkout")
+        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="timed")
+        proc = self.run_phase(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse((ev / "emit-bind").exists())
+        manifest = (ev / "MANIFEST.txt").read_text()
+        receipt = (ev / "receipt.txt").read_text()
+        self.assertEqual(receipt, manifest)
+        self.assertIn("rev: %s" % rev2, manifest.splitlines())
+        # The timed subset ran (the selector still selects).
+        self.assertIn("test-loader.sh PASS", manifest)
+        self.assertNotIn("test-release-install.sh PASS", manifest)
+        self.wfshr4_assert_no_gate_rows(manifest, old_lines)
+        entries, order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(
+            set(entries) & set(self.NONDRIVER_ORDER), set())
+        self.assertEqual(len(order), len(set(order)))
+        self.assertFalse((ev / "run-gates-rows.consumed").exists())
+        self.assertEqual(
+            (ev / "run-gates-rows.txt").read_bytes(), old_frag)
+
+    def test_wfshr4_split_cancel_reemit_adopts_nothing(self):
+        # WFS-T2R4-1 repro 2: the documented SPLIT invocation
+        # canceled just before emit leaves a 10-row gate-only
+        # prefix with no attempt-era side file. Re-emitting the
+        # documented split (selector exported, no token) must adopt
+        # NOTHING stale: exit 0, zero old rows, zero old bindings.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        old_frag = self.wfshr4_canceled_before_emit(fix, ev, 10)
+        old_lines = old_frag.decode().splitlines()
+        self.assertEqual(len(old_lines), 10)
+        self.assertEqual([line.split(" ")[0] for line in old_lines],
+                         list(self.NONDRIVER_ORDER[:10]))
+        (fix["dev"] / "app.txt").write_text("v2\n")
+        rev2 = self.commit_all(fix["dev"], "advance checkout")
+        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="timed")
+        self.emit_ok(fix, ev, scope="full")
+        self.assertFalse((ev / "emit-bind").exists())
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        receipt = (ev / "receipt.txt").read_text()
+        self.assertEqual(receipt, manifest)
+        self.assertIn("rev: %s" % rev2, manifest.splitlines())
+        self.wfshr4_assert_no_gate_rows(manifest, old_lines)
+        entries, order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(
+            set(entries) & set(self.NONDRIVER_ORDER), set())
+        self.assertEqual(len(order), len(set(order)))
+        self.assertFalse((ev / "run-gates-rows.consumed").exists())
+        self.assertEqual(
+            (ev / "run-gates-rows.txt").read_bytes(), old_frag)
+
+    def test_wfshr4_gate_cancel_retry_still_retains(self):
+        # WFS-T2R3-1 stays closed: the gate's token-bearing
+        # internal emit binds its exact prefix, so a cancel at
+        # fast-lane launch still retries to all 10 ordered rows +
+        # bindings with the consumption mark written (never the
+        # legacy skip). Fails if the token mint or pass-through
+        # breaks: without a binding the retry would drop the
+        # snapshot-identical prefix.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        frag10, entries1, _order1 = self.wfshr3_cancel_residue(
+            fix, ev)
+        attempt = (ev / "emit-attempt").read_text().strip()
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        self.assertEqual(
+            (ev / "emit-bind").read_text(),
+            "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+            % (attempt, hashlib.sha256(frag10).hexdigest()))
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("legacy gate fragment retained",
+                         proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        self.assertEqual((ev / "receipt.txt").read_text(), manifest)
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.manifest_row(manifest, key)
+        entries2, order2 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order2[:10],
+                         list(self.NONDRIVER_ORDER[:10]))
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.assertEqual(entries2[key], entries1[key], key)
+        self.assertEqual(
+            (ev / "run-gates-rows.consumed").read_text(),
+            "CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+            % (attempt, hashlib.sha256(frag10).hexdigest()))
+
+    def test_wfshr4_selector_alone_never_binds(self):
+        # The selector is driver selection only: with the selector
+        # exported (timed AND full), a fresh gate-only prefix, and
+        # NO ownership token, the emit records NO binding and the
+        # follow-up evidence folds ZERO rows.
+        for selector in ("timed", "full"):
+            with self.subTest(selector=selector):
+                fix = self.fix_round_1_world()
+                ev = fix["ev"]
+                rows = self.wfshr3_gate_shaped_ev(ev)
+                old_lines = rows.splitlines()
+                self.assertEqual(len(old_lines), 2)
+                fix["env"] = dict(fix["env"],
+                                  HASKOKI_DRIVER_SET=selector)
+                self.assertNotIn("HASKOKI_GATE_EMIT_TOKEN",
+                                 fix["env"])
+                self.emit_ok(fix, ev, scope="full")
+                self.assertFalse((ev / "emit-bind").exists())
+                proc = self.run_phase(fix, "--evidence-only", str(ev),
+                                      "--scope", "full")
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                manifest = (ev / "MANIFEST.txt").read_text()
+                for line in old_lines:
+                    self.assertNotIn(line, manifest)
+                entries, order = self.step_entries(
+                    (ev / "step-manifest.txt").read_text())
+                self.assertEqual(
+                    set(entries) & {"gk-a", "gk-b"}, set())
+                self.assertEqual(len(order), len(set(order)))
+
+    def test_wfshr4_token_owned_emit_binds_prefix(self):
+        # The ownership token (and ONLY the token) arms the
+        # binding: a token-bearing emit with NO selector records
+        # the exact prefix binding beside its attempt + snapshot,
+        # before publishing.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        rows = self.wfshr3_gate_shaped_ev(ev)
+        self.assertNotIn("HASKOKI_DRIVER_SET", fix["env"])
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_GATE_EMIT_TOKEN=self.WFSHR4_TOKEN)
+        self.emit_ok(fix, ev, scope="full")
+        attempt = (ev / "emit-attempt").read_text().strip()
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        want = hashlib.sha256(rows.encode()).hexdigest()
+        self.assertEqual(
+            (ev / "emit-fragment").read_text().strip(), want)
+        self.assertEqual(
+            (ev / "emit-bind").read_text(),
+            "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+            % (attempt, want))
+        hand = TestFastLane.read_handoff(ev / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+
+    def test_wfshr4_malformed_token_binds_nothing(self):
+        # Strict token shape: with the selector exported and a
+        # malformed ownership token, the emit records NO binding
+        # (fail-closed to reconcile, exactly like an absent one).
+        for bad in ("xyz", "aa" * 15, "zz" * 16):
+            with self.subTest(bad=bad):
+                fix = self.fix_round_1_world()
+                ev = fix["ev"]
+                self.wfshr3_gate_shaped_ev(ev)
+                fix["env"] = dict(
+                    fix["env"], HASKOKI_DRIVER_SET="full",
+                    HASKOKI_GATE_EMIT_TOKEN=bad)
+                self.emit_ok(fix, ev, scope="full")
+                self.assertFalse((ev / "emit-bind").exists())
+
+    def test_wfshr4_gate_token_mint_pass_through(self):
+        # Token mint + pass-through shape (static) with a dynamic
+        # end-to-end proof: the gate mints exactly one token and
+        # passes it ONLY to its internal emit call; the emit arms
+        # on the token while the selector stays selection-only;
+        # and a real gate run binds its exact prefix through it.
+        runner = (REPO / "scripts" / "run-gates.sh").read_text()
+        emitter = (REPO / "scripts" / "release-evidence.sh").read_text()
+        sh_files = {path.name: path.read_text()
+                    for path in SCRIPTS.glob("*.sh")}
+        holders = sorted(name for name, text in sh_files.items()
+                         if "HASKOKI_GATE_EMIT_TOKEN" in text)
+        self.assertEqual(holders, ["release-evidence.sh",
+                                   "run-gates.sh"])
+        # One mint (128-bit, fail-closed), never exported.
+        self.assertEqual(runner.count("secrets.token_hex(16)"), 1)
+        self.assertNotIn("export HASKOKI_GATE_EMIT_TOKEN", runner)
+        self.assertNotIn("export GATE_EMIT_TOKEN", runner)
+        # One pass-through, on the internal emit call only.
+        sites = [line for line in runner.splitlines()
+                 if "HASKOKI_GATE_EMIT_TOKEN=" in line]
+        self.assertEqual(len(sites), 1, sites)
+        idx = runner.splitlines().index(sites[0])
+        window = "\n".join(runner.splitlines()[idx:idx + 3])
+        self.assertIn("--emit-bundle", window)
+        self.assertIn("release-evidence.sh", window)
+        for line in runner.splitlines():
+            if "--check-bundle" in line or "--evidence-only" in line:
+                self.assertNotIn("HASKOKI_GATE_EMIT_TOKEN", line)
+        # One consumer: the emit-side binding arm reads the token,
+        # and the selector no longer appears anywhere near it.
+        arm = emitter[emitter.index("_EMIT_BIND_OK=\"\""):
+                      emitter.index("rm -f \"$EVIDENCE_DIR/emit-bind\"")]
+        self.assertIn("HASKOKI_GATE_EMIT_TOKEN", arm)
+        self.assertNotIn("HASKOKI_DRIVER_SET", arm)
+        # Dynamic: a real gate binds its exact 10-row pre-emit
+        # prefix through the token (without it no binding could
+        # exist).
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        attempt = (ev / "emit-attempt").read_text().strip()
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        frag = (ev / "run-gates-rows.txt").read_bytes()
+        self.assertEqual(len(frag.decode().splitlines()), 12)
+        bind_text = (ev / "emit-bind").read_text()
+        match = re.fullmatch(
+            r"BOUND_ATTEMPT=([0-9a-f]{32})\n"
+            r"BOUND_DIGEST=([0-9a-f]{64})\n", bind_text)
+        self.assertIsNotNone(match, bind_text)
+        self.assertEqual(match.group(1), attempt)
+        first10 = "\n".join(frag.decode().splitlines()[:10]) + "\n"
+        self.assertEqual(match.group(2),
+                         hashlib.sha256(first10.encode()).hexdigest())
+
+    def test_wfshr4_legacy_retry_with_selector_mints_nothing(self):
+        # Legacy + selector: a validated pre-change handoff
+        # retried with the selector exported but NO token still
+        # takes the legacy skip (retains with its warning) and
+        # mints nothing new -- the selector disturbs neither the
+        # legacy classifier nor the binding reconcile.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        (ev / "emit-attempt").unlink()
+        (ev / "emit-fragment").unlink(missing_ok=True)
+        (ev / "emit-bind").unlink(missing_ok=True)
+        (ev / "run-gates-rows.consumed").unlink()
+        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="timed")
         proc = self.run_phase(fix, "--evidence-only", str(ev),
                               "--scope", "full")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

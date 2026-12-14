@@ -318,6 +318,21 @@ if [ "$GATE_MODE" = "task" ]; then
 else
   export HASKOKI_DRIVER_SET="full"
 fi
+# Per-run gate-emit ownership token: minted once per gate run and
+# passed ONLY to the gate's internal emit call below (per-command
+# environment, never exported). The emit binds a pre-handoff prefix
+# to its attempt ONLY on this token (see release-evidence.sh): the
+# driver selector selects drivers and proves nothing about
+# ownership. The per-command assignment wins over any ambient value
+# by construction. A mint failure fails the gate before the build.
+GATE_EMIT_TOKEN=$(python3 -c \
+  'import secrets,sys; sys.stdout.write(secrets.token_hex(16))' \
+  2>/dev/null) || { echo "GATES: cannot mint gate emit token" >&2; exit 1; }
+case "$GATE_EMIT_TOKEN" in
+  *[!0-9a-f]*|"") { echo "GATES: cannot mint gate emit token" >&2; exit 1; } ;;
+  *) [ "${#GATE_EMIT_TOKEN}" -eq 32 ] \
+    || { echo "GATES: cannot mint gate emit token" >&2; exit 1; } ;;
+esac
 echo "=== forced clean build + warnings norm (pinned container) ==="
 # CABAL-JOBS-BEGIN -- extractable block: the integration test
 # (scripts/test-cabal-jobs.py) executes these lines verbatim with
@@ -518,7 +533,8 @@ run_fast_lane() {
     "$_FAST_DIR/make-release.sh.cmd" "$_FAST_DIR/tree.manifest" \
     2>/dev/null || true
   _FAST_EMIT_RC=0
-  bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full \
+  HASKOKI_GATE_EMIT_TOKEN="$GATE_EMIT_TOKEN" \
+    bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full \
     || _FAST_EMIT_RC=$?
   _FAST_HANDOFF="$_FAST_DIR/bundle-handoff.env"
   _FAST_STATUS=""

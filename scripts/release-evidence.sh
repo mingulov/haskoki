@@ -437,15 +437,23 @@ case "$PHASES" in
     # an exact match even when the bytes are
     # snapshot-identical -- the cancel-before-post-emit-appends
     # shape. All three arms must hold, else the emit reconciles
-    # (removes) any stale binding: the driver selector is
-    # exported (the gate exports it for its emit; a standalone
-    # emit runs without it), the manifest holds gate bindings
-    # only (any evidence line proves a prior evidence phase),
-    # and the prefix is fresh to this emit (the pre-rotation
-    # snapshot never saw these bytes). A binding write failure
-    # fails the emit, like the attempt + snapshot records.
+    # (removes) any stale binding: the gate's per-run ownership
+    # token is present and well-formed (run-gates.sh mints it
+    # and passes it ONLY to its internal emit call; the driver
+    # selector selects drivers and proves nothing about
+    # ownership), the manifest holds gate bindings only (any
+    # evidence line proves a prior evidence phase), and the
+    # prefix is fresh to this emit (the pre-rotation snapshot
+    # never saw these bytes). A binding write failure fails the
+    # emit, like the attempt + snapshot records.
     _EMIT_BIND_OK=""
-    if [ -n "${HASKOKI_DRIVER_SET:-}" ] \
+    _EMIT_GATE_TOKEN="${HASKOKI_GATE_EMIT_TOKEN:-}"
+    case "$_EMIT_GATE_TOKEN" in
+      *[!0-9a-f]*|"") _EMIT_GATE_TOKEN="" ;;
+      *) [ "${#_EMIT_GATE_TOKEN}" -eq 32 ] \
+        || _EMIT_GATE_TOKEN="" ;;
+    esac
+    if [ -n "$_EMIT_GATE_TOKEN" ] \
         && [ "$_EMIT_FRAG_SNAP" != "none" ]; then
       _EMIT_BIND_FRESH=""
       if [ -z "$_EMIT_FRAG_OLD_HAD" ]; then
