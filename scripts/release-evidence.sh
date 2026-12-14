@@ -399,6 +399,27 @@ case "$PHASES" in
     esac
     printf '%s\n' "$_EMIT_ATTEMPT_ID" >"$EVIDENCE_DIR/emit-attempt" \
       || fail "cannot record emit attempt"
+    # The emit-time fragment snapshot: the exact bytes the new
+    # attempt saw (`none` when no fragment exists yet). The
+    # binding check refuses unmarked bytes identical to this
+    # snapshot (a stale fragment under a fresh attempt) while
+    # bytes that grew after it stay live (post-emit gate
+    # appends). Recorded beside the attempt, under the same
+    # pre-prerequisite discipline (a failed emit still
+    # invalidates).
+    _EMIT_FRAG_SNAP="none"
+    if [ -s "$EVIDENCE_DIR/run-gates-rows.txt" ]; then
+      _EMIT_FRAG_RAW=$(sha256sum "$EVIDENCE_DIR/run-gates-rows.txt" \
+        2>/dev/null) || fail "cannot record emit fragment"
+      _EMIT_FRAG_SNAP=${_EMIT_FRAG_RAW%% *}
+      case "$_EMIT_FRAG_SNAP" in
+        *[!0-9a-f]*|"") fail "cannot record emit fragment" ;;
+        *) [ "${#_EMIT_FRAG_SNAP}" -eq 64 ] \
+          || fail "cannot record emit fragment" ;;
+      esac
+    fi
+    printf '%s\n' "$_EMIT_FRAG_SNAP" >"$EVIDENCE_DIR/emit-fragment" \
+      || fail "cannot record emit fragment"
     ;;
 esac
 
@@ -2948,8 +2969,10 @@ M_TMP=$(printf '%s' "$M_IDENT_OUT" | grep '^proxy_pair=' | cut -d= -f2-)
 # spaces). The fold honors ONLY fragments bound to the current
 # emit attempt (see step-manifest.sh): rows already consumed into
 # an older receipt -- a prior run's gate evidence -- are never
-# folded into this one. Legacy copies whose snippet predates the
-# binding keep the presence fold, exactly as before.
+# folded into this one, nor are unmarked bytes a fresh emit
+# already saw (stale under a new attempt). Legacy copies whose
+# snippet predates the binding keep the presence fold, exactly
+# as before.
 M_FRAG="$EVIDENCE_DIR/run-gates-rows.txt"
 M_FRAG_FOLD=0
 if [ -s "$M_FRAG" ]; then
@@ -2999,11 +3022,20 @@ fi
 # (attempt, fragment digest) so a same-handoff retry re-honors
 # these exact bytes while a fresh emit (whose rotation changed
 # the attempt) refuses them. Unfolded bytes are never marked; a
-# mark failure fails closed before the manifest is written.
+# mark failure fails closed before the manifest is written --
+# except a legacy retry (no published attempt), which has no
+# attempt to bind to and keeps its prefix with a warning (any
+# later emit still invalidates it via the snapshot).
 if [ "$M_FRAG_FOLD" = "1" ]; then
   if command -v step_manifest_fragment_consumed >/dev/null 2>&1; then
-    step_manifest_fragment_consumed 2>/dev/null \
-      || fail "release-evidence.sh: cannot mark gate fragment consumed"
+    if step_manifest_fragment_consumed 2>/dev/null; then
+      :
+    elif command -v step_manifest_fragment_legacy >/dev/null 2>&1 \
+        && step_manifest_fragment_legacy 2>/dev/null; then
+      echo "warning: legacy gate fragment retained without consumption mark (no emit attempt)" >&2
+    else
+      fail "release-evidence.sh: cannot mark gate fragment consumed"
+    fi
   fi
 fi
 

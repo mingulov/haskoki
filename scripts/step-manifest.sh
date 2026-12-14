@@ -54,6 +54,23 @@ except Exception:
 PYEOF
 }
 
+# Read the current emit attempt (prints the 32-hex id, else nothing;
+# callers treat empty as unknown). Single validation point for the
+# emit-attempt record (the binding check, the mark writer, and the
+# legacy classifier below all read through here). Silent on every
+# path; safe under set -e (every fallible expansion is guarded).
+_step_manifest_current_attempt() {
+  _SMCA_A=""
+  if [ -f "$1/emit-attempt" ]; then
+    _SMCA_A=$(cat "$1/emit-attempt" 2>/dev/null) || _SMCA_A=""
+    case "$_SMCA_A" in
+      *[!0-9a-f]*|"") _SMCA_A="" ;;
+      *) [ "${#_SMCA_A}" -eq 32 ] || _SMCA_A="" ;;
+    esac
+  fi
+  printf '%s' "$_SMCA_A"
+}
+
 # Idempotent init: create the manifest + run-id header iff absent
 # (called before the first append by BOTH producers, and again inside
 # every append so a missing header can never slip through). A freshly
@@ -61,6 +78,9 @@ PYEOF
 # association (the gate runner removes the manifest when a new run
 # starts, so a mark met here is stale by construction -- clearing it
 # keeps reruns into a reused dir bound to their own fresh rows).
+# The emit-time snapshot beside the attempt is deliberately NOT
+# cleared here (only the emit rotates it; clearing it would let a
+# recreated manifest re-validate bytes the current emit saw).
 init_step_manifest() {
   _ISM_ROOT=$(_step_manifest_root) || return 1
   _ISM_FILE="$_ISM_ROOT/step-manifest.txt"
@@ -74,34 +94,55 @@ init_step_manifest() {
 # Gate-fragment attempt binding: the run-id header alone cannot
 # prove same-run membership for direct runs (all are run-id
 # none), so the EMIT phase records its attempt identity in
-# emit-attempt (release-evidence.sh rotates it on EVERY emit)
-# and the evidence phase marks the folded bytes in
-# run-gates-rows.consumed (CONSUMED_ATTEMPT + FRAGMENT_DIGEST of
-# the exact bytes folded). step_manifest_fragment_bound returns 0
-# iff the fragment is bound to the CURRENT attempt: never
-# consumed (live -- the same-run shape, including contexts that
-# predate the attempt record), or consumed-by-current (a
-# same-handoff retry re-honors its exact bytes). Consumed-by-
-# another (a fresh emit rotated the attempt: the old rows belong
-# to the old receipt), an unreadable mark, or a missing/empty
-# fragment is UNBOUND (nonzero). Silent on every path: routine
-# unbound shapes (fresh dirs) must not spam stderr. Safe under
-# set -e (every fallible expansion is guarded).
+# emit-attempt plus a snapshot of the fragment bytes it saw in
+# emit-fragment (release-evidence.sh writes both on EVERY emit,
+# before any prerequisite can fail), and the evidence phase
+# marks the folded bytes in run-gates-rows.consumed
+# (CONSUMED_ATTEMPT + FRAGMENT_DIGEST of the exact bytes
+# folded). step_manifest_fragment_bound returns 0 iff the
+# fragment is bound to the CURRENT attempt: consumed-by-
+# current (a same-handoff retry re-honors its exact bytes),
+# changed-since-consumption (a rerun's fresh rows), unmarked
+# bytes that grew after the emit (the live-run shape: the gate
+# always records after the emit), or any unmarked fragment with
+# no published attempt at all (a legacy retry, which skips the
+# mark) or with an attempt that predates the snapshot record
+# (grace). Consumed-by-another (a fresh emit rotated the
+# attempt: the old rows belong to the old receipt), unmarked
+# bytes the current emit already saw (a stale fragment under a
+# fresh attempt), an unreadable mark or snapshot, or a
+# missing/empty fragment is UNBOUND (nonzero). Silent on every
+# path: routine unbound shapes (fresh dirs) must not spam
+# stderr. Safe under set -e (every fallible expansion is
+# guarded).
 step_manifest_fragment_bound() {
   _SMB_ROOT=$(_step_manifest_root 2>/dev/null) || return 1
   _SMB_FRAG="$_SMB_ROOT/run-gates-rows.txt"
   [ -s "$_SMB_FRAG" ] || return 1
-  _SMB_ATTEMPT=""
-  if [ -f "$_SMB_ROOT/emit-attempt" ]; then
-    _SMB_ATTEMPT=$(cat "$_SMB_ROOT/emit-attempt" 2>/dev/null) \
-      || _SMB_ATTEMPT=""
-    case "$_SMB_ATTEMPT" in
-      *[!0-9a-f]*|"") _SMB_ATTEMPT="" ;;
-      *) [ "${#_SMB_ATTEMPT}" -eq 32 ] || _SMB_ATTEMPT="" ;;
-    esac
-  fi
+  _SMB_ATTEMPT=$(_step_manifest_current_attempt "$_SMB_ROOT" \
+    2>/dev/null) || _SMB_ATTEMPT=""
   _SMB_SIDE="$_SMB_ROOT/run-gates-rows.consumed"
-  [ -f "$_SMB_SIDE" ] || return 0
+  if [ ! -f "$_SMB_SIDE" ]; then
+    # No consumption mark: without a published attempt this is a
+    # legacy retry (retain); with one, the emit-time snapshot
+    # decides (bytes the emit already saw are stale, bytes that
+    # grew after it are live); a missing snapshot predates the
+    # record (grace), garbage refuses.
+    [ -n "$_SMB_ATTEMPT" ] || return 0
+    _SMB_SNAP_FILE="$_SMB_ROOT/emit-fragment"
+    [ -f "$_SMB_SNAP_FILE" ] || return 0
+    _SMB_SNAP=$(cat "$_SMB_SNAP_FILE" 2>/dev/null) || return 1
+    case "$_SMB_SNAP" in
+      none) ;;
+      *[!0-9a-f]*|"") return 1 ;;
+      *) [ "${#_SMB_SNAP}" -eq 64 ] || return 1 ;;
+    esac
+    _SMB_D_NOW=$(sha256sum "$_SMB_FRAG" 2>/dev/null | cut -d' ' -f1) \
+      || return 1
+    [ -n "$_SMB_D_NOW" ] || return 1
+    [ "$_SMB_SNAP" = "$_SMB_D_NOW" ] && return 1
+    return 0
+  fi
   _SMB_LINES=$(wc -l <"$_SMB_SIDE" 2>/dev/null) || return 1
   _SMB_LINES=${_SMB_LINES##* }
   [ "$_SMB_LINES" = "2" ] || return 1
@@ -143,12 +184,9 @@ step_manifest_fragment_bound() {
 step_manifest_fragment_consumed() {
   _SMC_ROOT=$(_step_manifest_root 2>/dev/null) || return 1
   step_manifest_fragment_bound 2>/dev/null || return 1
-  _SMC_ATTEMPT=$(cat "$_SMC_ROOT/emit-attempt" 2>/dev/null) \
-    || return 1
-  case "$_SMC_ATTEMPT" in
-    *[!0-9a-f]*|"") return 1 ;;
-    *) [ "${#_SMC_ATTEMPT}" -eq 32 ] || return 1 ;;
-  esac
+  _SMC_ATTEMPT=$(_step_manifest_current_attempt "$_SMC_ROOT" \
+    2>/dev/null) || return 1
+  [ -n "$_SMC_ATTEMPT" ] || return 1
   _SMC_DIGEST=$(sha256sum "$_SMC_ROOT/run-gates-rows.txt" 2>/dev/null \
     | cut -d' ' -f1) || return 1
   [ -n "$_SMC_DIGEST" ] || return 1
@@ -166,6 +204,21 @@ step_manifest_fragment_consumed() {
     || { rm -f "$_SMC_TMP" 2>/dev/null; return 1; }
   mv "$_SMC_TMP" "$_SMC_SIDE" 2>/dev/null \
     || { rm -f "$_SMC_TMP" 2>/dev/null; return 1; }
+}
+
+# Legacy classifier: true iff the fragment predates the attempt
+# record (a present fragment, no published attempt, no mark
+# residue of any kind). The evidence phase uses it ONLY to tell
+# a legacy retry (skip the attempt-requiring mark with a
+# warning) from a genuine mark-write failure (fail closed).
+# Silent on every path; safe under set -e (guarded throughout).
+step_manifest_fragment_legacy() {
+  _SML_ROOT=$(_step_manifest_root 2>/dev/null) || return 1
+  [ -s "$_SML_ROOT/run-gates-rows.txt" ] || return 1
+  [ -e "$_SML_ROOT/run-gates-rows.consumed" ] && return 1
+  [ -z "$(_step_manifest_current_attempt "$_SML_ROOT" \
+    2>/dev/null)" ] || return 1
+  return 0
 }
 
 # Evidence-attempt reset: recreate the EVIDENCE producer's bindings
