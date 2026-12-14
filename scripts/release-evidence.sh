@@ -382,6 +382,23 @@ case "$PHASES" in
   *emit*)
     printf '%s\n' "$SCOPE_REQ" >"$EVIDENCE_DIR/emit-scope" \
       || fail "cannot record emit scope"
+    # The emit attempt identity: a fresh 128-bit id per emit
+    # invocation, recorded before any prerequisite can fail. The
+    # gate-fragment binding (see step-manifest.sh) honors ONLY
+    # fragments bound to this attempt, so rotating it here
+    # invalidates any prior association -- including on emits
+    # that fail later (a failed emit must never leave the
+    # previous bindings usable, like the handoff above).
+    _EMIT_ATTEMPT_ID=$(python3 -c \
+      'import secrets,sys; sys.stdout.write(secrets.token_hex(16))' \
+      2>/dev/null) || fail "cannot mint emit attempt"
+    case "$_EMIT_ATTEMPT_ID" in
+      *[!0-9a-f]*|"") fail "cannot mint emit attempt" ;;
+      *) [ "${#_EMIT_ATTEMPT_ID}" -eq 32 ] \
+        || fail "cannot mint emit attempt" ;;
+    esac
+    printf '%s\n' "$_EMIT_ATTEMPT_ID" >"$EVIDENCE_DIR/emit-attempt" \
+      || fail "cannot record emit attempt"
     ;;
 esac
 
@@ -2928,8 +2945,22 @@ M_TMP=$(printf '%s' "$M_IDENT_OUT" | grep '^proxy_pair=' | cut -d= -f2-)
 # run-gates.sh fragment: non-driver rows recorded by record_gate()
 # prepend in execution order, with their counts folded into the
 # summary (exact $2 status match -- run-gates keys never contain
-# spaces).
+# spaces). The fold honors ONLY fragments bound to the current
+# emit attempt (see step-manifest.sh): rows already consumed into
+# an older receipt -- a prior run's gate evidence -- are never
+# folded into this one. Legacy copies whose snippet predates the
+# binding keep the presence fold, exactly as before.
 M_FRAG="$EVIDENCE_DIR/run-gates-rows.txt"
+M_FRAG_FOLD=0
+if [ -s "$M_FRAG" ]; then
+  if command -v step_manifest_fragment_bound >/dev/null 2>&1; then
+    if step_manifest_fragment_bound 2>/dev/null; then
+      M_FRAG_FOLD=1
+    fi
+  else
+    M_FRAG_FOLD=1
+  fi
+fi
 # v1 scope snapshot: the fail gate below predates run-gates rows (the
 # fragment fold is new). Run-gates step outcomes are enforced by
 # run-gates.sh itself (per-step guards + FAST_RC), so only RESULTS
@@ -2939,7 +2970,7 @@ M_FRAG="$EVIDENCE_DIR/run-gates-rows.txt"
 # VERIFY time via its MISS status, never here.
 M_PASS_RESULTS=$PASS
 M_MISS_RESULTS=$MISS
-if [ -s "$M_FRAG" ]; then
+if [ "$M_FRAG_FOLD" = "1" ]; then
   M_COUNTS=$(awk '$2 == "PASS" {p++} $2 == "MISS" {m++} $2 == "BLOCKED" {b++} END {print (p+0) ":" (m+0) ":" (b+0)}' "$M_FRAG")
   M_REST=${M_COUNTS#*:}
   PASS=$((PASS + ${M_COUNTS%%:*}))
@@ -2964,6 +2995,18 @@ if [ "${DRIVERS_TIMED:-0}" = "1" ]; then
   done
 fi
 
+# Bind the folded bytes to this attempt: the mark records
+# (attempt, fragment digest) so a same-handoff retry re-honors
+# these exact bytes while a fresh emit (whose rotation changed
+# the attempt) refuses them. Unfolded bytes are never marked; a
+# mark failure fails closed before the manifest is written.
+if [ "$M_FRAG_FOLD" = "1" ]; then
+  if command -v step_manifest_fragment_consumed >/dev/null 2>&1; then
+    step_manifest_fragment_consumed 2>/dev/null \
+      || fail "release-evidence.sh: cannot mark gate fragment consumed"
+  fi
+fi
+
 {
   echo "release evidence manifest"
   echo "stamp: $STAMP (utc)"
@@ -2985,7 +3028,7 @@ fi
   printf '%s\n' "proxy-pair: $M_PAIR"
   printf '%s\n' "checker-pin: $M_PIN"
   echo "pass: $PASS miss: $MISS blocked: $BLOCKED"
-  if [ -s "$M_FRAG" ]; then
+  if [ "$M_FRAG_FOLD" = "1" ]; then
     cat "$M_FRAG"
   fi
   printf '%s' "$RESULTS$M_OMITTED"

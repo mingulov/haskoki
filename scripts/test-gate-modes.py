@@ -53512,6 +53512,710 @@ class TestManifestWriter(FixtureMixin, unittest.TestCase):
                 self.assertEqual(len(hits), 1, target)
                 self.assertIn("|| fail", hits[0], target)
 
+    # -- Wide-fix shell round 1 (demo rev + emit binding) -------------
+
+    WFSHR1_FAKE_IMAGE_ID = "sha256:" + "cb21" * 16
+
+    def wfshr1_write_driver_docker(self, bindir, capture, labels):
+        """Capturing docker double for the REAL demo driver (build).
+
+        Records every argv; answers the build-phase probes (bare
+        builder inspect, sized/digest/label inspects), exits 0 for
+        the staging run, and publishes the fixed image id for
+        `docker build --iidfile`. Fixture only.
+        """
+        stub = Path(bindir) / "docker"
+        stub.write_text("""#!/bin/sh
+# @SENTINEL@: demo-driver capturing docker (fixture only).
+echo "DOCKER $*" >> "@CAPTURE@"
+_sub="$1"; shift
+case "$_sub" in
+  inspect)
+    _fmt=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --format) _fmt="${2:-}"; shift 2;;
+        *) shift;;
+      esac
+    done
+    case "$_fmt" in
+      '{{.Id}}') echo "@IMAGE_ID@";;
+      '{{.Size}}') echo "123456";;
+      '{{.RepoDigests}}') echo "[]";;
+      '{{json .Config.Labels}}') echo '@LABELS@';;
+    esac
+    exit 0;;
+  run)
+    exit 0;;
+  build)
+    _iid=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --iidfile) _iid="${2:-}"; shift 2;;
+        *) shift;;
+      esac
+    done
+    [ -n "$_iid" ] || exit 99
+    echo "@IMAGE_ID@" > "$_iid" || exit 99
+    exit 0;;
+esac
+exit 0
+""".replace("@SENTINEL@", STUB_SENTINEL).replace(
+            "@CAPTURE@", str(capture)).replace(
+                "@IMAGE_ID@", self.WFSHR1_FAKE_IMAGE_ID).replace(
+                    "@LABELS@", labels))
+        self.assertIn(STUB_SENTINEL, stub.read_text())
+        stub.chmod(0o755)
+
+    def wfshr1_plant_demo_bundle(self, dev, ver="0.0.0"):
+        """Plant the post-staging bundle the driver checks for."""
+        tree = Path(dev) / "dist-release" / ("haskoki-%s" % ver)
+        (tree / "lib").mkdir(parents=True)
+        (tree / "lib" / "libhaskoki.so").write_text("fake lib\n")
+        (tree / "bin").mkdir(parents=True)
+        ctl = tree / "bin" / "haskoki-ctl"
+        ctl.write_text("#!/bin/sh\nexit 0\n")
+        ctl.chmod(0o755)
+        (tree / "toolchain-record.txt").write_text("fake record\n")
+
+    def wfshr1_driver_commit(self, dev):
+        """Commit the REAL driver + cabal into a fixture checkout."""
+        driver = Path(dev) / "scripts" / "test-demo-image.sh"
+        driver.parent.mkdir(parents=True, exist_ok=True)
+        driver.write_bytes(
+            (SCRIPTS / "test-demo-image.sh").read_bytes())
+        self.assertEqual(
+            driver.read_bytes(),
+            (SCRIPTS / "test-demo-image.sh").read_bytes())
+        (Path(dev) / "haskoki.cabal").write_text(
+            "cabal-version: 2.4\nname: haskoki\nversion: 0.0.0\n")
+        return self.commit_all(dev, "driver world")
+
+    def wfshr1_demo_labels(self, revision, created,
+                           ver="0.0.0"):
+        return json.dumps({
+            "org.opencontainers.image.revision": revision,
+            "org.opencontainers.image.created": created,
+            "org.opencontainers.image.version": ver,
+            "org.opencontainers.image.source":
+            "https://github.com/mingulov/haskoki"})
+
+    def wfshr1_run_driver_build(self, dev, extra_env):
+        """Run the REAL driver build phase with a capturing double."""
+        root = self.fresh_path("demodrv")
+        bindir = root / "drvbin"
+        bindir.mkdir(parents=True)
+        capture = root / "docker-capture.txt"
+        head = extra_env.get("WFSHR1_HEAD", "")
+        revision = extra_env.get("HASKOKI_DEMO_REVISION", "")
+        labels = "{}"
+        if revision:
+            created = self.git(
+                dev, "show", "-s", "--format=%cI", revision,
+                check=True).stdout.strip()
+            self.assertTrue(created)
+            labels = self.wfshr1_demo_labels(revision, created)
+        self.wfshr1_write_driver_docker(bindir, capture, labels)
+        out = root / "driver-out"
+        env = dict(
+            self.env_base,
+            PATH=str(bindir) + os.pathsep
+            + self.env_base.get("PATH", ""),
+            HASKOKI_DEMO_TEST_OUT=str(out))
+        for key, value in extra_env.items():
+            if not key.startswith("WFSHR1_"):
+                env[key] = value
+        proc = subprocess.run(
+            ["sh", "scripts/test-demo-image.sh", "build"],
+            cwd=str(dev), env=env, capture_output=True,
+            text=True, timeout=120)
+        return proc, capture
+
+    def test_wfshr1_demo_staging_threads_source_rev(self):
+        # Demo staging threads the documented source revision into
+        # the packager call as --source-rev (the value is spliced
+        # into the container argv on the host; nothing is rev-parsed
+        # inside the container). Unset keeps the bare call byte-exact
+        # (the git-checkout default path, with in-container
+        # rev-parse, is unchanged). The REAL driver runs under sh;
+        # docker only captures argv.
+        for with_rev in (False, True):
+            with self.subTest(with_rev=with_rev):
+                root = self.fresh_path("demodrv")
+                dev = root / "dev"
+                dev.mkdir(parents=True)
+                self.git(dev, "-c", "init.defaultBranch=main",
+                         "init", "-q", check=True)
+                head = self.wfshr1_driver_commit(dev)
+                self.wfshr1_plant_demo_bundle(dev)
+                extra = {"WFSHR1_HEAD": head}
+                if with_rev:
+                    extra["HASKOKI_DEMO_REVISION"] = head
+                proc, capture = self.wfshr1_run_driver_build(
+                    dev, extra)
+                combined = proc.stdout + proc.stderr
+                self.assertEqual(proc.returncode, 0, combined)
+                self.assertIn("PASS: test-demo-image.sh (build)",
+                              proc.stdout.splitlines())
+                self.assertIn(
+                    "image id: %s" % self.WFSHR1_FAKE_IMAGE_ID,
+                    combined)
+                runs = [line
+                        for line in capture.read_text().splitlines()
+                        if line.startswith("DOCKER run ")]
+                self.assertEqual(len(runs), 1, capture.read_text())
+                want = ("DOCKER run --rm --network host -v "
+                        "%s:/work -w /work haskoki-dev:ghc-9.10.3 "
+                        "scripts/make-release.sh" % dev)
+                if with_rev:
+                    want += " --source-rev %s" % head
+                    self.assertIn(
+                        "--build-arg REVISION=%s" % head, combined)
+                self.assertEqual(runs[0], want)
+
+    def test_wfshr1_demo_staging_resolves_short_rev_on_host(self):
+        # The threaded value is resolved on the HOST before the bind
+        # mount: a short revision still builds, with the packager
+        # receiving the full SHA while the revision label keeps the
+        # operator's verbatim value. The REAL driver runs under sh;
+        # docker only captures argv.
+        root = self.fresh_path("demodrv")
+        dev = root / "dev"
+        dev.mkdir(parents=True)
+        self.git(dev, "-c", "init.defaultBranch=main",
+                 "init", "-q", check=True)
+        head = self.wfshr1_driver_commit(dev)
+        self.wfshr1_plant_demo_bundle(dev)
+        short = head[:7]
+        self.assertEqual(
+            self.git(dev, "rev-parse", "--verify",
+                     "%s^{commit}" % short,
+                     check=True).stdout.strip(), head)
+        proc, capture = self.wfshr1_run_driver_build(
+            dev, {"HASKOKI_DEMO_REVISION": short})
+        combined = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, combined)
+        self.assertIn("PASS: test-demo-image.sh (build)",
+                      proc.stdout.splitlines())
+        runs = [line
+                for line in capture.read_text().splitlines()
+                if line.startswith("DOCKER run ")]
+        self.assertEqual(len(runs), 1, capture.read_text())
+        self.assertEqual(
+            runs[0],
+            "DOCKER run --rm --network host -v %s:/work -w /work "
+            "haskoki-dev:ghc-9.10.3 scripts/make-release.sh "
+            "--source-rev %s" % (dev, head))
+        self.assertIn("--build-arg REVISION=%s" % short, combined)
+
+    def test_wfshr1_demo_staging_linked_worktree_host_rev(self):
+        # Linked worktrees: the threaded rev is resolved on the HOST
+        # (host git reads the .git-file pointer; the container side
+        # never rev-parses). A linked-worktree build passes with the
+        # host-resolved HEAD threaded into staging and the revision
+        # label alike. The REAL driver runs under sh.
+        main = self.fresh_path("wtmain")
+        main.mkdir()
+        self.git(main, "-c", "init.defaultBranch=main",
+                 "init", "-q", check=True)
+        head = self.wfshr1_driver_commit(main)
+        wt = self.fresh_path("wtlinked")
+        self.git(main, "worktree", "add", str(wt), "HEAD",
+                 check=True)
+        self.addCleanup(self.git, main, "worktree", "remove",
+                        "--force", str(wt))
+        gitfile = wt / ".git"
+        self.assertTrue(gitfile.is_file())
+        self.assertTrue(gitfile.read_text().startswith("gitdir:"))
+        self.wfshr1_plant_demo_bundle(wt)
+        proc, capture = self.wfshr1_run_driver_build(
+            wt, {"HASKOKI_DEMO_REVISION": head})
+        combined = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, combined)
+        self.assertIn("PASS: test-demo-image.sh (build)",
+                      proc.stdout.splitlines())
+        created = self.git(
+            wt, "show", "-s", "--format=%cI", head,
+            check=True).stdout.strip()
+        self.assertTrue(created)
+        self.assertIn("CREATED=%s" % created, combined)
+        runs = [line
+                for line in capture.read_text().splitlines()
+                if line.startswith("DOCKER run ")]
+        self.assertEqual(len(runs), 1, capture.read_text())
+        self.assertEqual(
+            runs[0],
+            "DOCKER run --rm --network host -v %s:/work -w /work "
+            "haskoki-dev:ghc-9.10.3 scripts/make-release.sh "
+            "--source-rev %s" % (wt, head))
+
+    def test_wfshr1_archive_shape_packager_rev_contract(self):
+        # Packager contract pins for the recorded archive shape (the
+        # packager itself is untouched): in a `git archive` of a
+        # pinned rev extracted WITHOUT .git, the REAL packager with
+        # fixture build inputs fails bare with the existing
+        # fail-closed message (genuinely-unknown rev), passes with
+        # the pinned rev threaded as --source-rev (the repair's
+        # effect at the staging step), and refuses a short sha (the
+        # operator threads the full SHA; the driver resolves it on
+        # the host per the legs above).
+        fix = self.widefix_packager_world()
+        head = fix["head"]
+        self.assertEqual(len(head), 40)
+        arch = self.fresh_path("arch")
+        arch.mkdir()
+        tarred = subprocess.run(
+            ["git", "archive", "HEAD"], cwd=str(fix["dev"]),
+            env=self.env_base, capture_output=True, check=True)
+        unpacked = subprocess.run(
+            ["tar", "-x", "-C", str(arch)], input=tarred.stdout,
+            capture_output=True)
+        self.assertEqual(unpacked.returncode, 0, unpacked.stderr)
+        self.assertFalse((arch / ".git").exists())
+        self.assertEqual(
+            (arch / "scripts" / "make-release.sh").read_bytes(),
+            (SCRIPTS / "make-release.sh").read_bytes())
+        fix = dict(
+            fix, dev=arch, out=arch / "dist-release"
+            / "haskoki-0.0.0",
+            env=dict(fix["env"], W2_DEV=str(arch)))
+        proc = self.run_packager(fix)
+        combined = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 1, combined)
+        self.assertIn(
+            "cannot stamp source revision (want 40 hex): unknown",
+            combined)
+        self.assertNotIn("PASS: make-release.sh", proc.stdout)
+        self.assertFalse(
+            (fix["out"] / "toolchain-record.txt").exists())
+        proc = self.run_packager(fix, "--source-rev", head)
+        combined = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, combined)
+        self.assertIn("PASS: make-release.sh (artifact + closure "
+                      "+ record)", proc.stdout.splitlines())
+        record = (fix["out"] / "toolchain-record.txt").read_text()
+        self.assertIn("git SHA: %s\n" % head, record)
+        proc = self.run_packager(fix, "--source-rev", head[:7])
+        combined = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0, combined)
+        self.assertIn("bad --source-rev (want 40 hex)",
+                      combined)
+
+    def test_wfshr1_fresh_emit_drops_prior_gate_rows(self):
+        # Fresh split emit invalidates the prior association (the
+        # exact Tier-2 sequence): a direct gate into an explicit
+        # dir, an advanced checkout, then split --emit-bundle +
+        # --evidence-only. The new-revision receipt contains ZERO
+        # old rows (verbatim or otherwise), the step manifest keeps
+        # no old bindings, the evidence rows are complete, and the
+        # old fragment bytes stay on disk untouched (the ASSOCIATION
+        # is invalidated, never the evidence). All three invocations
+        # still exit 0.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        old_frag = (ev / "run-gates-rows.txt").read_bytes()
+        old_lines = old_frag.decode().splitlines()
+        self.assertEqual(len(old_lines), 12)
+        self.assertEqual([line.split(" ")[0] for line in old_lines],
+                         list(self.NONDRIVER_ORDER))
+        rev1 = self.git(fix["dev"], "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        self.assertIn("rev: %s" % rev1,
+                      (ev / "receipt.txt").read_text())
+        attempt_file = ev / "emit-attempt"
+        attempt1 = (attempt_file.read_text().strip()
+                    if attempt_file.is_file() else None)
+        (fix["dev"] / "app.txt").write_text("v2\n")
+        rev2 = self.commit_all(fix["dev"], "advance checkout")
+        self.assertNotEqual(rev2, rev1)
+        self.emit_ok(fix, ev, scope="full")
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        receipt = (ev / "receipt.txt").read_text()
+        self.assertEqual(receipt, manifest)
+        self.assertIn("rev: %s" % rev2, manifest.splitlines())
+        for key in self.NONDRIVER_ORDER:
+            with self.subTest(key=key):
+                hits = [line for line in manifest.splitlines()
+                        if line.startswith(key + " ")
+                        and re.match(r"^" + re.escape(key)
+                                     + r" (PASS|MISS|BLOCKED|SUBRUN) ",
+                                     line)]
+                self.assertEqual(hits, [])
+        for line in old_lines:
+            self.assertNotIn(line, manifest)
+        entries, order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(set(entries) & set(self.NONDRIVER_ORDER),
+                         set())
+        self.assertEqual(len(order), len(set(order)))
+        self.assertIn("make-release.sh", entries)
+        parsed = self.stub_accept(manifest)
+        row_keys = [key for key, status, _line in parsed["rows"]
+                    if status in ("PASS", "MISS", "BLOCKED",
+                                  "SUBRUN")]
+        self.assertEqual(sorted(entries), sorted(row_keys))
+        self.assertGreater(row_keys, [])
+        # Mechanism: the attempt rotated, the old consumption mark
+        # is untouched, and the fragment bytes are preserved.
+        self.assertIsNotNone(attempt1)
+        self.assertRegex(attempt1, r"^[0-9a-f]{32}$")
+        attempt2 = attempt_file.read_text().strip()
+        self.assertRegex(attempt2, r"^[0-9a-f]{32}$")
+        self.assertNotEqual(attempt2, attempt1)
+        self.assertEqual(
+            (ev / "run-gates-rows.consumed").read_text(),
+            "CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+            % (attempt1, hashlib.sha256(old_frag).hexdigest()))
+        self.assertEqual(
+            (ev / "run-gates-rows.txt").read_bytes(), old_frag)
+
+    def test_wfshr1_same_handoff_retry_after_advance_retains(self):
+        # Companion retention contract: a same-handoff evidence
+        # retry retains the gate prefix in order with identical
+        # bindings -- even when the checkout advanced without a new
+        # emit (the binding is attempt-scoped, never rev-scoped).
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries1, order1 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order1[:len(self.NONDRIVER_ORDER)],
+                         list(self.NONDRIVER_ORDER))
+        (fix["dev"] / "app.txt").write_text("v2\n")
+        rev2 = self.commit_all(fix["dev"], "advance checkout")
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries2, order2 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order2, order1)
+        self.assertEqual(len(order2), len(set(order2)))
+        for key in self.NONDRIVER_ORDER:
+            self.assertEqual(entries2[key], entries1[key], key)
+            log, digest = entries2[key]
+            self.assertEqual(
+                hashlib.sha256(
+                    (ev / log).read_bytes()).hexdigest(),
+                digest, key)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        self.assertIn("rev: %s" % rev2, manifest.splitlines())
+        for key in self.NONDRIVER_ORDER:
+            self.manifest_row(manifest, key)
+        parsed = self.stub_accept(manifest)
+        row_keys = [key for key, status, _line in parsed["rows"]
+                    if status in ("PASS", "MISS", "BLOCKED",
+                                  "SUBRUN")]
+        self.assertEqual(sorted(entries2), sorted(row_keys))
+
+    WFSHR1_BIND_A = "aa" * 16
+    WFSHR1_BIND_1 = "11" * 16
+    WFSHR1_BIND_2 = "22" * 16
+
+    def wfshr1_probe_snippet(self, ev, body):
+        """Run one snippet probe under `sh -e` (EVIDENCE_DIR set)."""
+        script = ". %s\n%s\n" % (
+            shlex.quote(str(SCRIPTS / "step-manifest.sh")), body)
+        return subprocess.run(
+            ["sh", "-e", "-c", script],
+            env=dict(self.env_base, EVIDENCE_DIR=str(ev)),
+            capture_output=True, text=True, timeout=120)
+
+    def wfshr1_seed_ev(self, files):
+        ev = self.fresh_path("bind")
+        ev.mkdir()
+        for name, content in files.items():
+            (ev / name).write_text(content)
+        return ev
+
+    def wfshr1_binding_fixture(self, request=None, extra_step="",
+                               attempt=None, consumed=None):
+        """Seed a direct-run-shaped dir: fragment + manifest.
+
+        The manifest carries two gate bindings plus one evidence
+        binding; run-id is none (no run-request.json) unless a
+        banked request is given -- the vacuous-match shape, so only
+        the attempt binding decides retention.
+        """
+        digest_a = "aa" * 32
+        digest_b = "bb" * 32
+        digest_e = "ee" * 32
+        frag = ("gate-a PASS rc=0 cmd='unit-a' log=%s digest=%s "
+                "path='a.log'\n"
+                "gate-b MISS rc=1 cmd='unit-b' log=%s digest=%s "
+                "path='b.log'\n"
+                % (digest_a, digest_a, digest_b, digest_b))
+        header = ("run-id: %s\n" % ("run-1" if request else "none"))
+        manifest = (
+            header
+            + "step=gate-a log=a.log digest=%s\n" % digest_a
+            + "step=gate-b log=b.log digest=%s\n" % digest_b
+            + extra_step
+            + "step=ev-1 log=e.log digest=%s\n" % digest_e)
+        files = {"run-gates-rows.txt": frag,
+                 "step-manifest.txt": manifest}
+        if request is not None:
+            files["run-request.json"] = json.dumps(request)
+        if attempt is not None:
+            files["emit-attempt"] = attempt + "\n"
+        if consumed is not None:
+            files["run-gates-rows.consumed"] = consumed
+        return self.wfshr1_seed_ev(files), frag, manifest
+
+    def wfshr1_probe_binding(self, ev):
+        """Bound verdict + reset outcome for one seeded dir."""
+        proc = self.wfshr1_probe_snippet(
+            ev,
+            "if step_manifest_fragment_bound 2>/dev/null; then "
+            "echo VERDICT=BOUND; else echo VERDICT=UNBOUND; fi\n"
+            "step_manifest_reset_evidence\n"
+            "echo RESET-RC=$?\n"
+            "echo ---MANIFEST---\n"
+            "cat \"$EVIDENCE_DIR/step-manifest.txt\"")
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("RESET-RC=0", proc.stdout.splitlines())
+        verdict = [line for line in proc.stdout.splitlines()
+                   if line.startswith("VERDICT=")]
+        self.assertEqual(len(verdict), 1, proc.stdout)
+        body = proc.stdout.split("---MANIFEST---\n", 1)[1]
+        return verdict[0], body
+
+    def test_wfshr1_fragment_binding_truth_table(self):
+        # Binding rule, pinned case by case through the REAL
+        # snippet under `sh -e` (a guarded internal failure would
+        # kill the probe shell, failing the leg): live fragments
+        # stay bound (the two-producer contract, with or without a
+        # recorded attempt), consumed-by-current stays bound, and
+        # ONLY consumed-by-another (or an unreadable mark) drops
+        # the prefix -- even when run-id matches, banked or none.
+        digest_a = "aa" * 32
+        digest_b = "bb" * 32
+        keep_none = ("run-id: none\n"
+                     "step=gate-a log=a.log digest=%s\n"
+                     "step=gate-b log=b.log digest=%s\n" % (
+                         digest_a, digest_b))
+        drop_none = "run-id: none\n"
+        att, att1, att2 = (self.WFSHR1_BIND_A,
+                           self.WFSHR1_BIND_1,
+                           self.WFSHR1_BIND_2)
+
+        def mark(attempt, frag_bytes):
+            return ("CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+                    % (attempt, hashlib.sha256(
+                        frag_bytes.encode()).hexdigest()))
+
+        # Live: never consumed, no attempt recorded.
+        ev, frag, _manifest = self.wfshr1_binding_fixture()
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # Live: never consumed, current attempt recorded.
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att)
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # Consumed by the current attempt.
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att, consumed="PLACEHOLDER")
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # Consumed by another attempt: dropped.
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att2, consumed="PLACEHOLDER")
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att1, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # Changed since consumption: live again (a rerun's fresh
+        # rows); membership still applies to the current bytes
+        # (gate-z is not a member, so it stays dropped).
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att, consumed="PLACEHOLDER",
+            extra_step="step=gate-z log=z.log digest=%s\n"
+            % ("cc" * 32))
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att, "stale bytes\n"))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=BOUND", keep_none))
+        # Unparseable consumption mark: refused.
+        for bad in ("not a mark\n",
+                    "",
+                    "CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n\n"
+                    % (att, "dd" * 32)):
+            with self.subTest(bad=repr(bad)):
+                ev, frag, _manifest = self.wfshr1_binding_fixture(
+                    attempt=att, consumed=bad)
+                verdict, body = self.wfshr1_probe_binding(ev)
+                self.assertEqual(
+                    (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # Consumed, but no current attempt to match: refused.
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            consumed="PLACEHOLDER")
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # Banked run-id match does not beat the binding either.
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            request={"run_id": "run-1"}, attempt=att2,
+            consumed="PLACEHOLDER")
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att1, frag))
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", "run-id: run-1\n"))
+        # Missing fragment: unbound, header-only, no crash.
+        ev = self.wfshr1_seed_ev(
+            {"step-manifest.txt":
+             "run-id: none\n"
+             "step=gate-a log=a.log digest=%s\n" % digest_a})
+        verdict, body = self.wfshr1_probe_binding(ev)
+        self.assertEqual(
+            (verdict, body), ("VERDICT=UNBOUND", drop_none))
+        # The check is silent on routine paths (fresh dirs must
+        # not spam stderr on every evidence attempt).
+        ev, _frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att)
+        proc = self.wfshr1_probe_snippet(
+            ev, "step_manifest_fragment_bound\necho RC=$?")
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertIn("RC=0", proc.stdout.splitlines())
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att2, consumed="PLACEHOLDER")
+        (ev / "run-gates-rows.consumed").write_text(
+            mark(att1, frag))
+        proc = self.wfshr1_probe_snippet(
+            ev,
+            "if step_manifest_fragment_bound; then echo RC=0; "
+            "else echo RC=1; fi")
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertIn("RC=1", proc.stdout.splitlines())
+
+    def test_wfshr1_fragment_consumed_mark_writer(self):
+        # The consumption mark writer (REAL snippet, `sh -e`): a
+        # live fragment with a current attempt is marked
+        # (attempt + digest of the bytes folded); a foreign mark
+        # or a missing attempt refuses WITHOUT touching the old
+        # bytes; an absent fragment refuses too.
+        att, att1, att2 = (self.WFSHR1_BIND_A,
+                           self.WFSHR1_BIND_1,
+                           self.WFSHR1_BIND_2)
+        body = ("if step_manifest_fragment_consumed 2>/dev/null; "
+                "then echo MARK=OK; else echo MARK=FAIL; fi")
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att)
+        proc = self.wfshr1_probe_snippet(ev, body)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("MARK=OK", proc.stdout.splitlines())
+        self.assertEqual(
+            (ev / "run-gates-rows.consumed").read_text(),
+            "CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+            % (att, hashlib.sha256(frag.encode()).hexdigest()))
+        ev, frag, _manifest = self.wfshr1_binding_fixture(
+            attempt=att2, consumed="PLACEHOLDER")
+        before = ("CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+                  % (att1, hashlib.sha256(
+                      frag.encode()).hexdigest()))
+        (ev / "run-gates-rows.consumed").write_text(before)
+        proc = self.wfshr1_probe_snippet(ev, body)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("MARK=FAIL", proc.stdout.splitlines())
+        self.assertEqual(
+            (ev / "run-gates-rows.consumed").read_bytes(),
+            before.encode())
+        ev, _frag, _manifest = self.wfshr1_binding_fixture()
+        proc = self.wfshr1_probe_snippet(ev, body)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("MARK=FAIL", proc.stdout.splitlines())
+        self.assertFalse((ev / "run-gates-rows.consumed").exists())
+        ev = self.wfshr1_seed_ev(
+            {"emit-attempt": att + "\n",
+             "step-manifest.txt": "run-id: none\n"})
+        proc = self.wfshr1_probe_snippet(ev, body)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("MARK=FAIL", proc.stdout.splitlines())
+        self.assertFalse((ev / "run-gates-rows.consumed").exists())
+
+    def test_wfshr1_fragment_init_clears_stale_mark(self):
+        # Gate reruns into a reused dir start clean: recreating the
+        # manifest (what the gate runner does after removing it)
+        # drops a stale consumption mark, so fresh rows stay bound
+        # even when byte-identical to consumed ones. The fragment
+        # bytes themselves are never touched here.
+        att = self.WFSHR1_BIND_A
+        digest_a = "aa" * 32
+        frag = ("gate-a PASS rc=0 cmd='unit-a' log=%s digest=%s "
+                "path='a.log'\n" % (digest_a, digest_a))
+        ev = self.wfshr1_seed_ev({
+            "run-gates-rows.txt": frag,
+            "run-gates-rows.consumed":
+            "CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+            % (att, hashlib.sha256(frag.encode()).hexdigest())})
+        self.assertFalse((ev / "step-manifest.txt").exists())
+        proc = self.wfshr1_probe_snippet(
+            ev,
+            "init_step_manifest\n"
+            "echo INIT-RC=$?\n"
+            "step_manifest_fragment_bound 2>/dev/null; "
+            "echo BOUND-RC=$?")
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("INIT-RC=0", proc.stdout.splitlines())
+        self.assertIn("BOUND-RC=0", proc.stdout.splitlines())
+        self.assertFalse(
+            (ev / "run-gates-rows.consumed").exists())
+        self.assertEqual(
+            (ev / "step-manifest.txt").read_text(),
+            "run-id: none\n")
+        self.assertEqual(
+            (ev / "run-gates-rows.txt").read_text(), frag)
+
+    def test_wfshr1_fragment_consumers_closed(self):
+        # Companion class closure (static): every shell reference
+        # to the gate fragment lives in the writer (run-gates.sh,
+        # frozen) or the two binding-honoring consumers (the
+        # evidence fold, the snippet reset/check/mark). A new
+        # fold-by-presence or membership-only reader cannot slip in
+        # silently, and the binding rule keeps one implementation.
+        hits = sorted(
+            path.name for path in SCRIPTS.glob("*.sh")
+            if "run-gates-rows" in path.read_text())
+        self.assertEqual(hits, ["release-evidence.sh", "run-gates.sh",
+                               "step-manifest.sh"])
+        writer = (SCRIPTS / "release-evidence.sh").read_text()
+        self.assertEqual(
+            len(re.findall(r'cat "\$M_FRAG"', writer)), 1)
+        self.assertIn("step_manifest_fragment_bound", writer)
+        snippet = (SCRIPTS / "step-manifest.sh").read_text()
+        self.assertEqual(
+            len(re.findall(r"(?m)^step_manifest_fragment_bound\(\)",
+                           snippet)), 1)
+        self.assertEqual(
+            len(re.findall(
+                r"(?m)^step_manifest_fragment_consumed\(\)",
+                snippet)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

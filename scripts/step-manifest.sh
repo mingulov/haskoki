@@ -56,7 +56,11 @@ PYEOF
 
 # Idempotent init: create the manifest + run-id header iff absent
 # (called before the first append by BOTH producers, and again inside
-# every append so a missing header can never slip through).
+# every append so a missing header can never slip through). A freshly
+# created manifest also drops any consumption mark from a previous
+# association (the gate runner removes the manifest when a new run
+# starts, so a mark met here is stale by construction -- clearing it
+# keeps reruns into a reused dir bound to their own fresh rows).
 init_step_manifest() {
   _ISM_ROOT=$(_step_manifest_root) || return 1
   _ISM_FILE="$_ISM_ROOT/step-manifest.txt"
@@ -64,6 +68,104 @@ init_step_manifest() {
   _ISM_RUN_ID=$(_step_manifest_request_field "$_ISM_ROOT" "run_id")
   [ -n "$_ISM_RUN_ID" ] || _ISM_RUN_ID="none"
   printf 'run-id: %s\n' "$_ISM_RUN_ID" >"$_ISM_FILE" || return 1
+  rm -f "$_ISM_ROOT/run-gates-rows.consumed" 2>/dev/null || true
+}
+
+# Gate-fragment attempt binding: the run-id header alone cannot
+# prove same-run membership for direct runs (all are run-id
+# none), so the EMIT phase records its attempt identity in
+# emit-attempt (release-evidence.sh rotates it on EVERY emit)
+# and the evidence phase marks the folded bytes in
+# run-gates-rows.consumed (CONSUMED_ATTEMPT + FRAGMENT_DIGEST of
+# the exact bytes folded). step_manifest_fragment_bound returns 0
+# iff the fragment is bound to the CURRENT attempt: never
+# consumed (live -- the same-run shape, including contexts that
+# predate the attempt record), or consumed-by-current (a
+# same-handoff retry re-honors its exact bytes). Consumed-by-
+# another (a fresh emit rotated the attempt: the old rows belong
+# to the old receipt), an unreadable mark, or a missing/empty
+# fragment is UNBOUND (nonzero). Silent on every path: routine
+# unbound shapes (fresh dirs) must not spam stderr. Safe under
+# set -e (every fallible expansion is guarded).
+step_manifest_fragment_bound() {
+  _SMB_ROOT=$(_step_manifest_root 2>/dev/null) || return 1
+  _SMB_FRAG="$_SMB_ROOT/run-gates-rows.txt"
+  [ -s "$_SMB_FRAG" ] || return 1
+  _SMB_ATTEMPT=""
+  if [ -f "$_SMB_ROOT/emit-attempt" ]; then
+    _SMB_ATTEMPT=$(cat "$_SMB_ROOT/emit-attempt" 2>/dev/null) \
+      || _SMB_ATTEMPT=""
+    case "$_SMB_ATTEMPT" in
+      *[!0-9a-f]*|"") _SMB_ATTEMPT="" ;;
+      *) [ "${#_SMB_ATTEMPT}" -eq 32 ] || _SMB_ATTEMPT="" ;;
+    esac
+  fi
+  _SMB_SIDE="$_SMB_ROOT/run-gates-rows.consumed"
+  [ -f "$_SMB_SIDE" ] || return 0
+  _SMB_LINES=$(wc -l <"$_SMB_SIDE" 2>/dev/null) || return 1
+  _SMB_LINES=${_SMB_LINES##* }
+  [ "$_SMB_LINES" = "2" ] || return 1
+  _SMB_N1=$(grep -c '^CONSUMED_ATTEMPT=' "$_SMB_SIDE" 2>/dev/null) \
+    || _SMB_N1="0"
+  _SMB_N2=$(grep -c '^FRAGMENT_DIGEST=' "$_SMB_SIDE" 2>/dev/null) \
+    || _SMB_N2="0"
+  [ "$_SMB_N1" = "1" ] || return 1
+  [ "$_SMB_N2" = "1" ] || return 1
+  _SMB_C_ATTEMPT=$(grep '^CONSUMED_ATTEMPT=' "$_SMB_SIDE" 2>/dev/null \
+    | cut -d= -f2-) || _SMB_C_ATTEMPT=""
+  _SMB_C_DIGEST=$(grep '^FRAGMENT_DIGEST=' "$_SMB_SIDE" 2>/dev/null \
+    | cut -d= -f2-) || _SMB_C_DIGEST=""
+  case "$_SMB_C_ATTEMPT" in
+    *[!0-9a-f]*|"") return 1 ;;
+    *) [ "${#_SMB_C_ATTEMPT}" -eq 32 ] || return 1 ;;
+  esac
+  case "$_SMB_C_DIGEST" in
+    *[!0-9a-f]*|"") return 1 ;;
+    *) [ "${#_SMB_C_DIGEST}" -eq 64 ] || return 1 ;;
+  esac
+  _SMB_D_NOW=$(sha256sum "$_SMB_FRAG" 2>/dev/null | cut -d' ' -f1) \
+    || return 1
+  [ -n "$_SMB_D_NOW" ] || return 1
+  [ "$_SMB_C_DIGEST" = "$_SMB_D_NOW" ] || return 0
+  [ -n "$_SMB_ATTEMPT" ] || return 1
+  [ "$_SMB_C_ATTEMPT" = "$_SMB_ATTEMPT" ] || return 1
+  return 0
+}
+
+# Mark the CURRENT fragment bytes consumed by the CURRENT attempt
+# (the evidence phase calls this exactly when it folds the
+# fragment into a receipt). Re-verifies the binding first (a
+# foreign/consumed fragment refuses), then records
+# CONSUMED_ATTEMPT + FRAGMENT_DIGEST via tmp+rename (no torn mark
+# survives a crash or kill). Nonzero WITHOUT touching the old
+# mark when the fragment is unbound, the attempt unknown, or the
+# write fails. Silent; safe under set -e (guarded throughout).
+step_manifest_fragment_consumed() {
+  _SMC_ROOT=$(_step_manifest_root 2>/dev/null) || return 1
+  step_manifest_fragment_bound 2>/dev/null || return 1
+  _SMC_ATTEMPT=$(cat "$_SMC_ROOT/emit-attempt" 2>/dev/null) \
+    || return 1
+  case "$_SMC_ATTEMPT" in
+    *[!0-9a-f]*|"") return 1 ;;
+    *) [ "${#_SMC_ATTEMPT}" -eq 32 ] || return 1 ;;
+  esac
+  _SMC_DIGEST=$(sha256sum "$_SMC_ROOT/run-gates-rows.txt" 2>/dev/null \
+    | cut -d' ' -f1) || return 1
+  [ -n "$_SMC_DIGEST" ] || return 1
+  case "$_SMC_DIGEST" in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#_SMC_DIGEST}" -eq 64 ] || return 1
+  _SMC_SIDE="$_SMC_ROOT/run-gates-rows.consumed"
+  _SMC_TMP="$_SMC_SIDE.mark.$$"
+  rm -f "$_SMC_TMP" 2>/dev/null || true
+  {
+    printf 'CONSUMED_ATTEMPT=%s\n' "$_SMC_ATTEMPT"
+    printf 'FRAGMENT_DIGEST=%s\n' "$_SMC_DIGEST"
+  } >"$_SMC_TMP" 2>/dev/null \
+    || { rm -f "$_SMC_TMP" 2>/dev/null; return 1; }
+  mv "$_SMC_TMP" "$_SMC_SIDE" 2>/dev/null \
+    || { rm -f "$_SMC_TMP" 2>/dev/null; return 1; }
 }
 
 # Evidence-attempt reset: recreate the EVIDENCE producer's bindings
@@ -71,14 +173,17 @@ init_step_manifest() {
 # --evidence-only retry), so every step keeps exactly one line.
 # The gate producer's prefix survives ONLY when bound to the same
 # run: the existing header must carry this root's current run-id,
-# and a line survives iff its key is recorded in the gate fragment
-# (run-gates-rows.txt, first token per row -- run-gates keys never
-# contain spaces). Anything else (prior evidence bindings,
-# interrupted-attempt residue, unparseable lines) is dropped.
-# Single-run two-producer flow is preserved: on the first evidence
-# phase of a gate run the fragment lists exactly the gate keys
-# already appended, so they are retained in order. Fail closed:
-# on any error the original file is left untouched.
+# the fragment must be bound to the current emit attempt (see
+# above -- run-id none matches none vacuously, so the binding
+# decides for direct runs), and a line survives iff its key is
+# recorded in the gate fragment (run-gates-rows.txt, first token
+# per row -- run-gates keys never contain spaces). Anything else
+# (prior evidence bindings, interrupted-attempt residue,
+# unparseable lines) is dropped. Single-run two-producer flow is
+# preserved: on the first evidence phase of a gate run the
+# fragment lists exactly the gate keys already appended, so they
+# are retained in order. Fail closed: on any error the original
+# file is left untouched.
 step_manifest_reset_evidence() {
   _SMR_ROOT=$(_step_manifest_root) || return 1
   _SMR_FILE="$_SMR_ROOT/step-manifest.txt"
@@ -88,11 +193,16 @@ step_manifest_reset_evidence() {
   fi
   _SMR_RUN_ID=$(_step_manifest_request_field "$_SMR_ROOT" "run_id")
   [ -n "$_SMR_RUN_ID" ] || _SMR_RUN_ID="none"
+  if step_manifest_fragment_bound 2>/dev/null; then
+    _SMR_BOUND="1"
+  else
+    _SMR_BOUND="0"
+  fi
   _SMR_TMP="$_SMR_FILE.reset.$$"
-  python3 - "$_SMR_FILE" "$_SMR_ROOT/run-gates-rows.txt" "$_SMR_RUN_ID" >"$_SMR_TMP" <<'PYEOF' || { rm -f "$_SMR_TMP"; return 1; }
+  python3 - "$_SMR_FILE" "$_SMR_ROOT/run-gates-rows.txt" "$_SMR_RUN_ID" "$_SMR_BOUND" >"$_SMR_TMP" <<'PYEOF' || { rm -f "$_SMR_TMP"; return 1; }
 import sys
 
-manifest_path, fragment_path, run_id = sys.argv[1:4]
+manifest_path, fragment_path, run_id, bound = sys.argv[1:5]
 gate_keys = set()
 try:
     with open(fragment_path, "r", encoding="utf-8") as handle:
@@ -107,7 +217,7 @@ with open(manifest_path, "r", encoding="utf-8") as handle:
     lines = handle.read().splitlines()
 header = "run-id: %s" % run_id
 out = [header]
-if lines and lines[0] == header:
+if lines and lines[0] == header and bound == "1":
     seen = set()
     for line in lines[1:]:
         head, sep, _digest = line.rpartition(" digest=")

@@ -32,7 +32,12 @@
 #                           back; anything else overlaps them)
 #   HASKOKI_DEMO_REVISION   source SHA baked into the revision label
 #                           (default unset: revision=unknown; lane
-#                           behavior identical either way)
+#                           behavior identical either way). When set
+#                           it is also threaded into bundle staging
+#                           as the packager's --source-rev, resolved
+#                           on the host before the bind mount
+#                           (archive trees and linked worktrees carry
+#                           no in-container rev-parse).
 #   HASKOKI_DEMO_USE_STAGED consume ./dist-release/haskoki-<ver> as the
 #                           staged bundle WITHOUT rebuilding (CI: the
 #                           release-bundle artifact lands there; default
@@ -168,9 +173,30 @@ else
   note "staging bundle via make-release.sh"
   docker inspect "$BUILDER" >/dev/null 2>&1 \
     || fail "builder image missing (run: docker build -t $BUILDER .)"
-  docker run --rm --network host -v "$PWD:/work" -w /work \
-    "$BUILDER" scripts/make-release.sh > "$OUT/stage-bundle.log" 2>&1 \
-    || fail "bundle staging failed (see $OUT/stage-bundle.log)"
+  # The documented source revision threads into the packager call
+  # (resolved on the HOST before the bind mount: a worktree .git
+  # file's gitdir pointer does not resolve inside the container,
+  # and archive trees carry no .git at all). Host resolution turns
+  # short revisions into the full SHA the packager stamps; when the
+  # host cannot resolve (archive trees), the value passes through
+  # verbatim and the packager's own --source-rev check (40-hex)
+  # fails closed on anything but the documented full SHA. Unset
+  # keeps the bare call (in-container rev-parse default, unchanged).
+  if [ -n "${HASKOKI_DEMO_REVISION:-}" ]; then
+    DEMO_SOURCE_REV=$(git rev-parse --verify \
+      "${HASKOKI_DEMO_REVISION}^{commit}" 2>/dev/null) \
+      || DEMO_SOURCE_REV="$HASKOKI_DEMO_REVISION"
+    [ -n "$DEMO_SOURCE_REV" ] \
+      || DEMO_SOURCE_REV="$HASKOKI_DEMO_REVISION"
+    docker run --rm --network host -v "$PWD:/work" -w /work \
+      "$BUILDER" scripts/make-release.sh --source-rev \
+      "$DEMO_SOURCE_REV" > "$OUT/stage-bundle.log" 2>&1 \
+      || fail "bundle staging failed (see $OUT/stage-bundle.log)"
+  else
+    docker run --rm --network host -v "$PWD:/work" -w /work \
+      "$BUILDER" scripts/make-release.sh > "$OUT/stage-bundle.log" 2>&1 \
+      || fail "bundle staging failed (see $OUT/stage-bundle.log)"
+  fi
   tail -2 "$OUT/stage-bundle.log"
   [ -f "$STAGED_SRC/lib/libhaskoki.so" ] \
     || fail "staged bundle missing lib after build: $STAGED_SRC"
