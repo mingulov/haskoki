@@ -188,7 +188,7 @@ echo "ctl binary: $CTL"
 VER=$(grep -m1 '^version:' haskoki.cabal | awk '{print $2}')
 [ -n "$VER" ] || fail "cannot parse version from haskoki.cabal"
 OUT="${HASKOKI_RELEASE_DIR:-dist-release}/haskoki-$VER"
-rm -rf "$OUT"
+rm -rf "$OUT" || fail "cannot clear prior artifact tree $OUT"
 mkdir -p "$OUT/lib" "$OUT/bin" "$OUT/smoke/include" "$OUT/closure" \
   "$OUT/licenses" \
   || fail "cannot create $OUT"
@@ -331,7 +331,7 @@ echo "bundled provider: $PROVIDER_FILES ($PROVIDER_KIND; from $MODDIR)"
 # ld-linux, vdso}. (libffi/libnuma come from the OS GHC's threaded
 # RTS; the ghcup alpha bindist bundles libffi instead.)
 ldd "$SO" | awk '{print $1}' | grep '\.so' | grep -v '^libHS' | sort -u \
-  > "$OUT/closure/host-deps.txt"
+  > "$OUT/closure/host-deps.txt" || fail "cannot write host-deps record"
 echo "host deps (must be system-only):"
 cat "$OUT/closure/host-deps.txt"
 if grep -v -E "^(libm\.so|libgmp\.so|libffi\.so|libnuma\.so|libc\.so|linux-vdso)|ld-linux" \
@@ -353,7 +353,18 @@ done | sort -uV | tail -1)
 [ -n "$FLOOR" ] || fail "cannot compute glibc floor"
 echo "glibc floor: $FLOOR"
 
-# Review record.
+# Review record. The hash/list inputs are captured (and checked)
+# BEFORE the group write: a pipeline inside the group would mask a
+# failed hash command behind its last stage, and the group
+# redirection itself is a required metadata write (checked) -- the
+# header contract is exit 0 iff the artifact is complete.
+PROVIDER_SHA=$(sha256sum "$OUT/lib/ossl-modules/legacy.so" $EXTRA_CRYPTO_SHA) \
+  || fail "cannot hash provider files"
+[ -n "$PROVIDER_SHA" ] || fail "empty provider hash"
+BUNDLED_LIST=$(ls "$OUT/lib"/libHS*.so | xargs -n1 basename | sort)
+[ -n "$BUNDLED_LIST" ] || fail "empty bundled-lib inventory for review record"
+HOST_DEPS=$(cat "$OUT/closure/host-deps.txt") \
+  || fail "cannot read host-deps record"
 {
   echo "closure review — haskoki $VER ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
   echo "module: $SO"
@@ -367,17 +378,17 @@ echo "glibc floor: $FLOOR"
   echo "($PROVIDER_KIND) from the pinned prefix ($MODDIR);"
   echo "ldd-verified inside the artifact."
   echo "sha256:"
-  sha256sum "$OUT/lib/ossl-modules/legacy.so" $EXTRA_CRYPTO_SHA | sed 's#^#  #'
+  printf '%s\n' "$PROVIDER_SHA" | sed 's#^#  #'
   echo ""
   echo "bundled GHC/store libs ($BUNDLED):"
-  ls "$OUT/lib"/libHS*.so | xargs -n1 basename | sort
+  printf '%s\n' "$BUNDLED_LIST"
   echo ""
   echo "host system deps (documented in INSTALL.md + SUPPORTED-HOSTS.md):"
-  cat "$OUT/closure/host-deps.txt"
+  printf '%s\n' "$HOST_DEPS"
   echo ""
   echo "glibc floor (max GLIBC_* version ref over lib/ + ctl):"
   echo "$FLOOR"
-} > "$OUT/closure/review.txt"
+} > "$OUT/closure/review.txt" || fail "cannot write closure review record"
 cat "$OUT/closure/review.txt"
 
 # GHC + Hackage license texts (every shipped .so needs its grant
@@ -482,13 +493,37 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo "libc, libm, libgmp.so.10, libffi.so.8, libnuma.so.1 — see the"
   echo "OS packages' own copyright files (Debian/Ubuntu:"
   echo "/usr/share/doc/*/copyright)."
-} > "$OUT/licenses/NOTICES.md"
+} > "$OUT/licenses/NOTICES.md" || fail "cannot write third-party notices"
 
+# Toolchain record inputs, captured + validated BEFORE the group
+# write (see the review record above): the source revision is the
+# --source-rev stamp when given, else rev-parse -- either way it
+# must be a full 40-hex SHA, and the freeze/lock digests must be
+# real 64-hex values, before success is reported.
+RECORD_SHA="${SOURCE_REV:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
+case "$RECORD_SHA" in
+  *[!0-9a-f]*) fail "cannot stamp source revision (want 40 hex): $RECORD_SHA" ;;
+esac
+[ "${#RECORD_SHA}" -eq 40 ] \
+  || fail "cannot stamp source revision (want 40 hex): $RECORD_SHA"
+FREEZE_SHA=$(sha256sum cabal.project.freeze 2>/dev/null | awk '{print $1}')
+case "$FREEZE_SHA" in
+  *[!0-9a-f]*) fail "cannot hash cabal.project.freeze" ;;
+esac
+[ "${#FREEZE_SHA}" -eq 64 ] || fail "cannot hash cabal.project.freeze"
+LOCK_SHA=$(sha256sum toolchain.lock 2>/dev/null | awk '{print $1}')
+case "$LOCK_SHA" in
+  *[!0-9a-f]*) fail "cannot hash toolchain.lock" ;;
+esac
+[ "${#LOCK_SHA}" -eq 64 ] || fail "cannot hash toolchain.lock"
+ARTIFACT_SHA=$(cd "$OUT" && find lib bin smoke licenses -type f | sort | xargs sha256sum) \
+  || fail "cannot hash artifact files"
+[ -n "$ARTIFACT_SHA" ] || fail "empty artifact hash listing"
 # Toolchain record.
 {
   echo "toolchain record — haskoki $VER"
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "git SHA: ${SOURCE_REV:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
+  echo "git SHA: $RECORD_SHA"
   echo "git branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
   echo "host ABI: $(uname -srm)"
   echo "builder image: ${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"
@@ -496,15 +531,17 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo "cabal: $(cabal --version 2>/dev/null | head -1)"
   echo "cc: $(cc --version 2>/dev/null | head -1)"
   echo "builder glibc: $(ldd --version 2>/dev/null | head -1)"
-  echo "freeze: cabal.project.freeze sha256 $(sha256sum cabal.project.freeze 2>/dev/null | awk '{print $1}')"
-  echo "toolchain.lock sha256 $(sha256sum toolchain.lock 2>/dev/null | awk '{print $1}') (build-time snapshot; the release manifest carries the packaging-time snapshot)"
+  echo "freeze: cabal.project.freeze sha256 $FREEZE_SHA"
+  echo "toolchain.lock sha256 $LOCK_SHA (build-time snapshot; the release manifest carries the packaging-time snapshot)"
   echo "engine builds:"
   echo "  openssl4 prefix: /opt/openssl-4.1.0"
   /opt/openssl-4.1.0/bin/openssl version 2>/dev/null | sed 's/^/  pinned openssl: /' || echo "  pinned openssl: CLI unavailable"
   echo "  linkage: static libcrypto.a into libhaskoki.so (extra-libraries: :libcrypto.a, exact filename)"
   echo "artifact sha256:"
-  (cd "$OUT" && find lib bin smoke licenses -type f | sort | xargs sha256sum)
-} > "$OUT/toolchain-record.txt"
+  printf '%s\n' "$ARTIFACT_SHA"
+} > "$OUT/toolchain-record.txt" || fail "cannot write toolchain record"
+grep -qx "git SHA: $RECORD_SHA" "$OUT/toolchain-record.txt" \
+  || fail "toolchain record does not carry the stamped source revision"
 
 # INSTALL.md.
 {
@@ -549,7 +586,7 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo "\`bin/haskoki-ctl --version\`. No certification or"
   echo "production-security claim is made for this build (demo scope;"
   echo "see SUPPORTED-HOSTS.md limitations)."
-} > "$OUT/INSTALL.md"
+} > "$OUT/INSTALL.md" || fail "cannot write INSTALL.md"
 
 echo "artifact complete: $OUT"
 du -sh "$OUT" "$OUT/lib"

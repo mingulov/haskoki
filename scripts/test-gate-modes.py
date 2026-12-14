@@ -52964,6 +52964,554 @@ class TestManifestWriter(FixtureMixin, unittest.TestCase):
         self.assertIn("checker-pin: %s" % content_pin,
                       manifest.splitlines())
 
+    # -- Wide-fix round: W2+W5+W6 (Codex wide audit, ruled IN) ---------
+    #
+    # W5: a gate retry in the same exported evidence dir bound the
+    # PREVIOUS baseline verdict into the new receipt (the comparator
+    # log was appended via `tee -a`, never truncated, then hashed
+    # whole by record_gate). W6: an --evidence-only retry duplicated
+    # every evidence-phase step binding (idempotent init + append-only
+    # writes). W2: the packager printed PASS exit 0 after required
+    # provenance writes failed (`set -u` only, metadata groups
+    # unchecked). Every leg below runs the REAL entry points; the
+    # fault injections are fixture-only PATH doubles like the fix-1
+    # selective tee fault.
+
+    def test_widefix_w5_same_dir_rerun_binds_single_verdict(self):
+        # W5: two full gate runs in ONE exported evidence dir. The
+        # bound comparator log after the rerun carries exactly the
+        # SECOND attempt's message + verdict (fresh per attempt),
+        # and the receipt row hashes exactly those bytes. The
+        # fast-lane log is asserted fresh too (class closure: it was
+        # already owned per attempt -- pinned so it cannot regress).
+        fix = self.fix_round_1_world()
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        log1 = (fix["ev"] / "baseline-verdict.log").read_text()
+        self.assertEqual(
+            len(re.findall(r"(?m)^baseline-verdict PASS ", log1)), 1)
+        self.assertIn("pkcs11-baseline-ok: stub match",
+                      log1.splitlines())
+        fix["env"] = dict(
+            fix["env"],
+            FAKE_BASELINE_MSG="pkcs11-baseline-ok: second attempt")
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        log2_bytes = (fix["ev"] / "baseline-verdict.log").read_bytes()
+        log2 = log2_bytes.decode()
+        lines = log2.splitlines()
+        self.assertEqual(len(lines), 2, log2)
+        self.assertEqual(lines[0],
+                         "pkcs11-baseline-ok: second attempt")
+        self.assertRegex(
+            lines[1],
+            r"^baseline-verdict PASS verdict=baseline-match "
+            r"baseline=\S+ msg='pkcs11-baseline-ok: second attempt'$")
+        self.assertNotIn("stub match", log2)
+        manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+        row = self.manifest_row(manifest, "baseline-verdict")
+        digest = hashlib.sha256(log2_bytes).hexdigest()
+        self.assertRegex(
+            row,
+            r"^baseline-verdict PASS rc=0 cmd='(?:[^']|'\\'')*' "
+            r"log=%s digest=%s path='baseline-verdict\.log'$"
+            % (digest, digest))
+        lane_log = (fix["ev"] / "fast-lane.log").read_text()
+        self.assertEqual(
+            len(re.findall(r"(?m)^pkcs11-check exit code: ", lane_log)),
+            1)
+
+    def test_widefix_w5_verdict_capture_failure_is_miss(self):
+        # W5 capture half: the comparator child exits 0 but a
+        # verdict-log write fails (selective tee fault, fixture
+        # only: fails ONLY the Nth tee whose argv names the verdict
+        # log -- 1 = comparator message, 2 = verdict line; every
+        # other tee execs the real binary). PASS is reported only
+        # after BOTH captures succeed: either failure fails the
+        # step with a MISS baseline-verdict row at a nonzero rc
+        # (never a false-PASS row over a failed capture).
+        for fail_on in ("1", "2"):
+            with self.subTest(fail_on=fail_on):
+                fix = self.fix_round_1_world()
+                real_tee = shutil.which("tee",
+                                        path=fix["env"]["PATH"])
+                self.assertTrue(real_tee
+                                and os.path.isfile(real_tee))
+                counter = self.fresh_path("tee-count")
+                bindir = Path(
+                    fix["env"]["PATH"].split(os.pathsep)[0])
+                self.write_stub(
+                    bindir / "tee",
+                    "#!/bin/sh\n# %s: selective verdict-tee fault "
+                    "(fixture only).\n"
+                    "_hit=0\n"
+                    "for _a in \"$@\"; do\n"
+                    "  case \"$_a\" in\n"
+                    "    *baseline-verdict.log) _hit=1 ;;\n"
+                    "  esac\n"
+                    "done\n"
+                    "if [ \"$_hit\" = \"1\" ]; then\n"
+                    "  _n=$(cat %s 2>/dev/null || echo 0)\n"
+                    "  _n=$((_n + 1))\n"
+                    "  printf '%%s' \"$_n\" > %s\n"
+                    "  if [ \"$_n\" = \"%s\" ]; then\n"
+                    "    cat >/dev/null\n"
+                    "    exit 1\n"
+                    "  fi\n"
+                    "fi\n"
+                    "exec \"%s\" \"$@\"\n"
+                    % (STUB_SENTINEL, shlex.quote(str(counter)),
+                       shlex.quote(str(counter)), fail_on, real_tee))
+                proc = self.run_direct(fix["dev"], fix["env"], [])
+                self.assertNotEqual(proc.returncode, 0,
+                                    proc.stdout + proc.stderr)
+                self.assertEqual(
+                    TestFastLane.step_lines(proc.stdout),
+                    ["fast-lane FAIL lane-error"])
+                self.assertNotIn("fast-lane PASS baseline-match",
+                                 proc.stdout)
+                manifest = (fix["ev"] / "MANIFEST.txt").read_text()
+                row = self.manifest_row(manifest, "baseline-verdict")
+                self.assertRegex(
+                    row, r"^baseline-verdict MISS rc=1 cmd=")
+                self.assertTrue(counter.is_file())
+                self.assertGreaterEqual(
+                    int(counter.read_text()), int(fail_on))
+
+    def test_widefix_w6_timed_evidence_retry_single_binding(self):
+        # W6 (the wide verdict's exact shape): two consecutive timed
+        # --evidence-only attempts against one emitted bundle. The
+        # second attempt recreates its bindings: exactly one line
+        # per step (9 keys), in first-attempt order -- never 18.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-w6timed")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        self.emit_ok(fix, evar, scope="full")
+        fix["env"] = dict(fix["env"], HASKOKI_DRIVER_SET="timed")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        _entries1, order1 = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(len(order1), 9, order1)
+        self.assertEqual(
+            sorted(order1),
+            sorted(["test-loader.sh", "test-c-abi.sh",
+                    "test-c-output.sh", "test-c-mutexes.sh",
+                    "test-consumers.sh", "test-client.sh",
+                    "test-ossl4-bounds.sh",
+                    "test-c-abi.sh --negative", "make-release.sh"]))
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries2, order2 = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(order2, order1)
+        self.assertEqual(len(order2), len(set(order2)))
+        self.assertEqual(len(entries2), 9)
+
+    def test_widefix_w6_retry_keeps_gate_prefix_once(self):
+        # W6 two-producer preservation: one full gate run (run-gates
+        # appends its 12 keys, then the evidence phase appends its
+        # own in the SAME run -- banked order), then a standalone
+        # --evidence-only retry. The gate prefix survives exactly
+        # once with its original bindings; the evidence keys are
+        # recreated exactly once; overall order is unchanged.
+        fix = self.fix_round_1_world()
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries1, order1 = self.step_entries(
+            (fix["ev"] / "step-manifest.txt").read_text())
+        self.assertEqual(order1[:len(self.NONDRIVER_ORDER)],
+                         list(self.NONDRIVER_ORDER))
+        self.assertEqual(len(order1), len(set(order1)))
+        proc = self.run_phase(fix, "--evidence-only",
+                              str(fix["ev"]), "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries2, order2 = self.step_entries(
+            (fix["ev"] / "step-manifest.txt").read_text())
+        self.assertEqual(order2, order1)
+        self.assertEqual(len(order2), len(set(order2)))
+        for key in self.NONDRIVER_ORDER:
+            self.assertEqual(entries2[key], entries1[key], key)
+            log, digest = entries2[key]
+            self.assertEqual(
+                hashlib.sha256(
+                    (fix["ev"] / log).read_bytes()).hexdigest(),
+                digest, key)
+
+    def test_widefix_w6_interrupted_attempt_residue_dropped(self):
+        # W6 residue half: a first evidence attempt dies mid-record
+        # (a joined driver log deleted in the join-to-record window
+        # -- the fixture's own fault knob), leaving a PREFIX of
+        # bindings behind. The clean retry must not inherit them:
+        # exactly one line per key, the full row set, no leftovers.
+        fix = self.direct_setup()
+        evar = self.fresh_path("ev-w6mid")
+        evar.mkdir()
+        fix["env"] = dict(fix["env"],
+                          HASKOKI_EVIDENCE_DIR=str(evar))
+        self.emit_ok(fix, evar, scope="full")
+        with open(REPO / "scripts" / "driver-inventory.json") as handle:
+            inventory = json.load(handle)
+        container = [entry["name"] for entry in inventory["drivers"]
+                     if entry["role"] == "container"]
+        self.assertGreaterEqual(len(container), 5)
+        victim = container[3]
+        fix["env"] = dict(
+            fix["env"],
+            HASKOKI_FAKE_DELETE_JOINED_LOG=victim + ".log")
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        _mid, order_mid = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(order_mid, container[:3])
+        fix["env"] = {
+            key: value for key, value in fix["env"].items()
+            if key != "HASKOKI_FAKE_DELETE_JOINED_LOG"}
+        proc = self.run_phase(fix, "--evidence-only", str(evar),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entries, order = self.step_entries(
+            (evar / "step-manifest.txt").read_text())
+        self.assertEqual(len(order), len(set(order)), order)
+        manifest = (evar / "MANIFEST.txt").read_text()
+        parsed = self.stub_accept(manifest)
+        row_keys = [key for key, status, _line in parsed["rows"]
+                    if status in ("PASS", "MISS", "BLOCKED",
+                                  "SUBRUN")]
+        self.assertEqual(sorted(entries), sorted(row_keys))
+        self.assertEqual(order[:len(container)], container)
+
+    WIDEFIX_MODULE_BYTES = b"widefix fake module bytes v1\n"
+    WIDEFIX_LIBHS_BYTES = b"widefix fake bundled lib v1\n"
+    WIDEFIX_LEGACY_BYTES = b"widefix fake legacy provider v1\n"
+    WIDEFIX_FREEZE_BYTES = b"widefix fixture freeze bytes\n"
+
+    def widefix_packager_world(self):
+        """Minimal world running the REAL packager end to end (W2).
+
+        The shipped scripts/make-release.sh runs verbatim under sh;
+        only its expensive/host leaves are doubled (cabal/cc/ghc/nm/
+        ldd/readelf/objdump PATH stubs planting tiny fake build
+        outputs, a stub probe checker). The two absolute host reads
+        (/opt/openssl-4.1.0 provider dir, /usr/share/doc/ghc grant)
+        are satisfied inside a user+mount namespace (tmpfs mounts,
+        host untouched), so the run is the documented default:
+        no args, no HASKOKI_RELEASE_DIR, no --source-rev unless the
+        leg passes one.
+        """
+        unshare = shutil.which("unshare")
+        self.assertTrue(
+            unshare,
+            "unshare required: the W2 packager world isolates its "
+            "absolute host reads in a mount namespace")
+        probe = subprocess.run([unshare, "-rm", "true"],
+                               capture_output=True, text=True)
+        self.assertEqual(
+            probe.returncode, 0,
+            "user+mount namespaces required for the W2 packager "
+            "world: " + probe.stderr)
+        self.assertTrue(Path("/opt").is_dir())
+        self.assertTrue(Path("/usr/share/doc").is_dir())
+        root = self.fresh_path("pkgworld")
+        dev = root / "dev"
+        dev.mkdir(parents=True)
+        self.git(dev, "-c", "init.defaultBranch=main", "init", "-q",
+                 check=True)
+        (dev / "scripts").mkdir()
+        copied = dev / "scripts" / "make-release.sh"
+        copied.write_bytes((SCRIPTS / "make-release.sh").read_bytes())
+        self.assertEqual(copied.read_bytes(),
+                         (SCRIPTS / "make-release.sh").read_bytes())
+        self.write_stub(
+            dev / "scripts" / "check-usdt-probes.py",
+            "#!/usr/bin/env python3\n# %s: probe-check stub "
+            "(fixture only).\nimport sys\nsys.exit(0)\n"
+            % STUB_SENTINEL)
+        self.write_files(dev, {
+            "haskoki.cabal":
+                "cabal-version: 2.4\nname: haskoki\n"
+                "version: 0.0.0\n",
+            "LICENSE": "fixture license\n",
+            "licenses/openssl-LICENSE.txt": "fixture openssl grant\n",
+            "tests/c/release_smoke.c": "int main(void){return 0;}\n",
+            "spec/vendor/pkcs11.h": "/* fixture header */\n",
+            "toolchain.lock":
+                "tarball-url = https://example.invalid/"
+                "openssl-4.1.0.tar.gz\n"
+                "tarball-sha256 = %s\n" % ("ab" * 32),
+            "cabal.project.freeze":
+                self.WIDEFIX_FREEZE_BYTES.decode(),
+        })
+        head = self.commit_all(dev, "packager world")
+        module_src = root / "module.bin"
+        module_src.write_bytes(self.WIDEFIX_MODULE_BYTES)
+        libhs = root / "libHShaskoki-0.0.0-fake.so"
+        libhs.write_bytes(self.WIDEFIX_LIBHS_BYTES)
+        legacy_src = root / "legacy.bin"
+        legacy_src.write_bytes(self.WIDEFIX_LEGACY_BYTES)
+        ghc_copyright = root / "ghc-copyright"
+        ghc_copyright.write_text("fixture GHC grant\n")
+        bindir = root / "pkgbin"
+        bindir.mkdir()
+        self.write_stub(
+            bindir / "cabal",
+            "#!/bin/sh\n# %s: cabal stub (fixture only).\n"
+            "case \"${1:-}\" in\n"
+            "  --version) echo \"cabal-install version 0.0.0.0\"; "
+            "exit 0 ;;\n"
+            "esac\n"
+            "mkdir -p dist-newstyle/fake/haskoki-ctl || exit 99\n"
+            "cp \"$W2_MODULE_SRC\" dist-newstyle/fake/libhaskoki.so "
+            "|| exit 99\n"
+            "printf 'fake ctl\\n' > "
+            "dist-newstyle/fake/haskoki-ctl/haskoki-ctl || exit 99\n"
+            "exit 0\n" % STUB_SENTINEL)
+        self.write_stub(
+            bindir / "cc",
+            "#!/bin/sh\n# %s: cc stub (fixture only).\n"
+            "for _a in \"$@\"; do\n"
+            "  if [ \"$_a\" = \"--version\" ]; then\n"
+            "    echo \"cc (fixture) 0.0.0\"\n"
+            "    exit 0\n"
+            "  fi\n"
+            "done\n"
+            "cat >/dev/null 2>/dev/null\n"
+            "exit 0\n" % STUB_SENTINEL)
+        self.write_stub(
+            bindir / "ghc",
+            "#!/bin/sh\n# %s: ghc stub (fixture only).\n"
+            "case \"${1:-}\" in\n"
+            "  --numeric-version) echo \"9.10.3\" ;;\n"
+            "  *) echo \"The Glorious Glasgow Haskell Compilation "
+            "System, version 9.10.3\" ;;\n"
+            "esac\n"
+            "exit 0\n" % STUB_SENTINEL)
+        self.write_stub(
+            bindir / "nm",
+            "#!/bin/sh\n# %s: nm stub (fixture only).\n"
+            "printf '%%s\\n' \"0000000000000000 T C_GetFunctionList\" "
+            "\"0000000000000000 T main\"\n"
+            "exit 0\n" % STUB_SENTINEL)
+        self.write_stub(
+            bindir / "ldd",
+            "#!/bin/sh\n# %s: ldd stub (fixture only).\n"
+            "_last=\"\"\n"
+            "for _a in \"$@\"; do _last=\"$_a\"; done\n"
+            "case \"$_last\" in\n"
+            "  *libhaskoki.so)\n"
+            "    printf 'libHShaskoki-0.0.0-fake.so => %%s (0x0)\\n' "
+            "\"$W2_LIBHS\"\n"
+            "    printf '%%s\\n' \"libc.so.6 => "
+            "/lib/x86_64-linux-gnu/libc.so.6 (0x0)\" "
+            "\"libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x0)\" "
+            "\"/lib64/ld-linux-x86-64.so.2 (0x0)\"\n"
+            "    ;;\n"
+            "  *)\n"
+            "    printf '%%s\\n' \"libc.so.6 => "
+            "/lib/x86_64-linux-gnu/libc.so.6 (0x0)\"\n"
+            "    ;;\n"
+            "esac\n"
+            "exit 0\n" % STUB_SENTINEL)
+        self.write_stub(
+            bindir / "readelf",
+            "#!/bin/sh\n# %s: readelf stub (fixture only).\n"
+            "printf '%%s\\n' \"There is no dynamic section in this "
+            "file.\"\n"
+            "exit 0\n" % STUB_SENTINEL)
+        self.write_stub(
+            bindir / "objdump",
+            "#!/bin/sh\n# %s: objdump stub (fixture only).\n"
+            "printf '%%s\\n' \"GLIBC_2.34\"\n"
+            "exit 0\n" % STUB_SENTINEL)
+        ns_script = root / "ns-run.sh"
+        self.write_stub(
+            ns_script,
+            "#!/bin/sh\n# %s: packager namespace runner "
+            "(fixture only).\n"
+            "mount -t tmpfs tmpfs /opt || exit 97\n"
+            "mkdir -p /opt/openssl-4.1.0/lib/ossl-modules "
+            "/opt/openssl-4.1.0/bin || exit 97\n"
+            "cp \"$W2_LEGACY_SRC\" "
+            "/opt/openssl-4.1.0/lib/ossl-modules/legacy.so "
+            "|| exit 97\n"
+            "printf '%%s\\n' '#!/bin/sh' "
+            "'echo \"OpenSSL 4.1.0-fixture 1 Jan 2026\"' "
+            "> /opt/openssl-4.1.0/bin/openssl || exit 97\n"
+            "chmod +x /opt/openssl-4.1.0/bin/openssl || exit 97\n"
+            "mount -t tmpfs tmpfs /usr/share/doc || exit 97\n"
+            "mkdir -p /usr/share/doc/ghc || exit 97\n"
+            "cp \"$W2_GHC_COPYRIGHT\" /usr/share/doc/ghc/copyright "
+            "|| exit 97\n"
+            "cd \"$W2_DEV\" || exit 97\n"
+            "exec sh scripts/make-release.sh \"$@\"\n"
+            % STUB_SENTINEL)
+        env = dict(
+            self.env_base,
+            PATH=str(bindir) + os.pathsep
+            + self.env_base.get("PATH", ""),
+            W2_DEV=str(dev), W2_MODULE_SRC=str(module_src),
+            W2_LIBHS=str(libhs), W2_LEGACY_SRC=str(legacy_src),
+            W2_GHC_COPYRIGHT=str(ghc_copyright))
+        self.assertNotIn("HASKOKI_RELEASE_DIR", env)
+        return {"root": root, "dev": dev, "env": env,
+                "bindir": bindir, "ns": ns_script, "head": head,
+                "out": dev / "dist-release" / "haskoki-0.0.0"}
+
+    def run_packager(self, fix, *args):
+        return subprocess.run(
+            ["unshare", "-rm", "sh", str(fix["ns"]), *args],
+            env=fix["env"], capture_output=True, text=True)
+
+    def test_widefix_w2_honest_packager_run_binds_provenance(self):
+        # W2 control (no over-fix): the documented default run --
+        # export-less, no args -- still PASSes, and the record
+        # beneath the banner carries REAL provenance: the checkout
+        # HEAD as git SHA, the recomputed artifact digest of the
+        # shipped module bytes, and the real freeze/lock digests.
+        # A second run with --source-rev stamps exactly the passed
+        # revision (the bundle-phase guarantee W2 protects).
+        fix = self.widefix_packager_world()
+        proc = self.run_packager(fix)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS: make-release.sh (artifact + closure "
+                      "+ record)", proc.stdout.splitlines())
+        out = fix["out"]
+        record = (out / "toolchain-record.txt").read_text()
+        self.assertIn("git SHA: %s\n" % fix["head"], record)
+        module_sha = hashlib.sha256(
+            self.WIDEFIX_MODULE_BYTES).hexdigest()
+        self.assertRegex(
+            record, r"(?m)^%s\s+lib/libhaskoki\.so$" % module_sha)
+        self.assertIn(
+            "freeze: cabal.project.freeze sha256 %s"
+            % hashlib.sha256(self.WIDEFIX_FREEZE_BYTES).hexdigest(),
+            record)
+        lock_sha = hashlib.sha256(
+            (fix["dev"] / "toolchain.lock").read_bytes()).hexdigest()
+        self.assertIn("toolchain.lock sha256 %s" % lock_sha, record)
+        review = (out / "closure" / "review.txt").read_text()
+        self.assertIn(
+            hashlib.sha256(self.WIDEFIX_LEGACY_BYTES).hexdigest(),
+            review)
+        self.assertIn("libHShaskoki-0.0.0-fake.so",
+                      review.splitlines())
+        host_deps = (out / "closure" / "host-deps.txt").read_text()
+        self.assertEqual(
+            sorted(host_deps.splitlines()),
+            ["/lib64/ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6"])
+        notices = (out / "licenses" / "NOTICES.md").read_text()
+        self.assertIn(
+            "Source: https://example.invalid/openssl-4.1.0.tar.gz",
+            notices)
+        self.assertIn("Tarball sha256: %s" % ("ab" * 32), notices)
+        self.assertTrue((out / "INSTALL.md").read_text())
+        passed = "dd" * 20
+        self.assertNotEqual(passed, fix["head"])
+        proc = self.run_packager(fix, "--source-rev", passed)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        record = (out / "toolchain-record.txt").read_text()
+        self.assertIn("git SHA: %s\n" % passed, record)
+        self.assertNotIn("git SHA: %s" % fix["head"], record)
+
+    def test_widefix_w2_readonly_metadata_target_fails(self):
+        # W2: a required metadata write fails (the licenses target
+        # turns read-only mid-run: a fixture cp double remounts it
+        # ro right after the GHC grant copy lands, inside the same
+        # namespace; every other cp execs the real binary). The
+        # packager must fail nonzero with its FAIL idiom and print
+        # NO PASS line (pre-fix it printed PASS and exited 0).
+        fix = self.widefix_packager_world()
+        real_cp = shutil.which("cp", path=fix["env"]["PATH"])
+        self.assertTrue(real_cp and os.path.isfile(real_cp))
+        ro_log = fix["root"] / "ro-mount.log"
+        self.write_stub(
+            fix["bindir"] / "cp",
+            "#!/bin/sh\n# %s: cp double, read-only metadata fault "
+            "(fixture only).\n"
+            "_rc=0\n"
+            "\"%s\" \"$@\" || _rc=$?\n"
+            "if [ \"$_rc\" = \"0\" ]; then\n"
+            "  for _a in \"$@\"; do\n"
+            "    case \"$_a\" in\n"
+            "      */licenses/GHC-copyright)\n"
+            "        _d=$(dirname \"$_a\")\n"
+            "        mount --bind \"$_d\" \"$_d\" 2>/dev/null\n"
+            "        mount -o remount,ro,bind \"$_d\" 2>/dev/null\n"
+            "        echo \"remounted-ro: $_d\" >> \"%s\"\n"
+            "        ;;\n"
+            "    esac\n"
+            "  done\n"
+            "fi\n"
+            "exit \"$_rc\"\n"
+            % (STUB_SENTINEL, real_cp, ro_log))
+        proc = self.run_packager(fix)
+        self.assertTrue(ro_log.is_file(), "fault never injected")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertNotIn("PASS: make-release.sh", proc.stdout)
+        self.assertRegex(proc.stdout, r"(?m)^FAIL: ")
+
+    def test_widefix_w2_hash_failure_fails(self):
+        # W2 hash half: an artifact hash command fails (a fixture
+        # sha256sum double refuses ONLY the freeze file; every
+        # other call execs the real binary). The packager must fail
+        # nonzero with no PASS and publish no toolchain record
+        # (pre-fix the empty digest was recorded under a PASS).
+        fix = self.widefix_packager_world()
+        real_sha = shutil.which("sha256sum", path=fix["env"]["PATH"])
+        self.assertTrue(real_sha and os.path.isfile(real_sha))
+        self.write_stub(
+            fix["bindir"] / "sha256sum",
+            "#!/bin/sh\n# %s: sha256sum double, freeze-hash fault "
+            "(fixture only).\n"
+            "for _a in \"$@\"; do\n"
+            "  case \"$_a\" in\n"
+            "    *cabal.project.freeze)\n"
+            "      echo \"sha256sum: injected freeze fault\" >&2\n"
+            "      exit 1\n"
+            "      ;;\n"
+            "  esac\n"
+            "done\n"
+            "exec \"%s\" \"$@\"\n" % (STUB_SENTINEL, real_sha))
+        proc = self.run_packager(fix)
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertNotIn("PASS: make-release.sh", proc.stdout)
+        self.assertRegex(proc.stdout, r"(?m)^FAIL: ")
+        self.assertFalse(
+            (fix["out"] / "toolchain-record.txt").exists())
+
+    def test_widefix_w2_metadata_write_closure_static(self):
+        # W2 class closure (static half; the execution legs above
+        # are the behavioral proof): EVERY redirection into the
+        # artifact tree is one of the seven inventoried metadata
+        # writes and each carries the fail() guard -- a new
+        # unchecked required write cannot slip in silently.
+        text = (SCRIPTS / "make-release.sh").read_text()
+        targets = re.findall(r'>\s*"\$OUT/([^"]+)"', text)
+        self.assertEqual(
+            sorted(targets),
+            sorted(["closure/ldd-libhaskoki.txt",
+                    "closure/ldd-haskoki-ctl.txt",
+                    "closure/host-deps.txt",
+                    "closure/review.txt",
+                    "licenses/NOTICES.md",
+                    "toolchain-record.txt",
+                    "INSTALL.md"]))
+        logical = text.replace("\\\n", " ")
+        for target in targets:
+            with self.subTest(target=target):
+                hits = [line for line in logical.splitlines()
+                        if '> "$OUT/%s"' % target in line]
+                self.assertEqual(len(hits), 1, target)
+                self.assertIn("|| fail", hits[0], target)
+
 
 if __name__ == "__main__":
     unittest.main()

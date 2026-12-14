@@ -455,6 +455,29 @@ own_fast_path() {
   [ -e "$_OFP_P" ] || [ -L "$_OFP_P" ] || return 0
   return 1
 }
+# fast_verdict_say <line>: echo one comparator/verdict line to
+# stdout AND append it to the verdict log; nonzero when either
+# half of the capture fails (record_gate hashes this log, so a
+# failed capture must never ride under a PASS). run_fast_lane is
+# called under `||`, so errexit cannot check these writes.
+fast_verdict_say() {
+  printf '%s\n' "$1" | tee -a "$_FAST_VERDICT_LOG"
+  _FVS_PIPE=( "${PIPESTATUS[@]}" )
+  [ "${_FVS_PIPE[0]:-1}" -eq 0 ] && [ "${_FVS_PIPE[1]:-1}" -eq 0 ]
+}
+# fast_verdict_fail <verdict-line> <step-literal>: record a FAIL
+# verdict line through the checked capture, then print the bare
+# step line. A capture failure replaces the literal with
+# lane-error (the stage outcome is failure either way).
+fast_verdict_fail() {
+  if ! fast_verdict_say "$1"; then
+    printf '%s\n' "fast-lane FAIL lane-error detail='verdict capture failed'"
+    echo "fast-lane FAIL lane-error"
+    return 1
+  fi
+  echo "fast-lane FAIL $2"
+  return 1
+}
 run_fast_lane() {
   # The single-bundle-owner fast step: emit -> lane -> baseline verdict.
   # Prints the frozen banners + lane/verdict rows + one bare step line;
@@ -464,6 +487,7 @@ run_fast_lane() {
   _FAST_RESULTS="$_FAST_DIR/pkcs11-fast-results.json"
   _FAST_LOG="$_FAST_DIR/fast-lane.log"
   _FAST_ERRLOG="$_FAST_DIR/fast-lane.stderr.log"
+  _FAST_VERDICT_LOG="$_FAST_DIR/baseline-verdict.log"
   # Step-manifest outcome capture (recorded by the caller after this
   # function returns, for BOTH outcomes -- the evidence phase runs
   # even when the fast step fails). Defaults = MISS (fail closed);
@@ -472,8 +496,18 @@ run_fast_lane() {
   _FAST_LANE_LOG=""
   _FAST_LANE_CMD="bash scripts/ci-pkcs11-lane.sh fast (not attempted: bundle not emitted)"
   _FAST_VERDICT_RC=1
-  _FAST_VERDICT_LOG=""
   _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not attempted)"
+  # Fresh comparator log per attempt: own the verdict log to
+  # ABSENT before anything can append to it, so a retry in the
+  # same evidence dir never binds a previous attempt's verdict
+  # into the new receipt (record_gate hashes the whole file).
+  # Owning failure refuses the step before emit (nothing was
+  # consumed, so no opened-input fields).
+  if ! own_fast_path "$_FAST_VERDICT_LOG" 2>/dev/null; then
+    printf '%s\n' "fast-lane FAIL lane-error detail='verdict log unwritable'"
+    echo "fast-lane FAIL lane-error"
+    return 1
+  fi
   # Pre-build output cleanup: remove any prior-run handoff + build
   # records BEFORE emitting, so a failed emit can never resume old
   # evidence (a pre-launch failure writes nothing at all). The lane
@@ -696,11 +730,9 @@ PYEOF
     _FAST_LANE_RC=0
   fi
   echo "=== fast baseline verdict ==="
-  _FAST_VERDICT_LOG="$_FAST_DIR/baseline-verdict.log"
   if [ -n "$_FAST_GATE_FAIL" ]; then
     _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not run: checker unverifiable)"
-    printf '%s\n' "baseline-verdict FAIL verdict=checker-unverifiable baseline=- msg='checker-unverifiable: $_FAST_GATE_WHY'" | tee -a "$_FAST_VERDICT_LOG"
-    echo "fast-lane FAIL checker-unverifiable"
+    fast_verdict_fail "baseline-verdict FAIL verdict=checker-unverifiable baseline=- msg='checker-unverifiable: $_FAST_GATE_WHY'" "checker-unverifiable"
     return 1
   fi
   _FAST_PIN=$(python3 - "$_FAST_RESULTS" 2>/dev/null <<'PYEOF'
@@ -716,8 +748,7 @@ PYEOF
 ) || _FAST_PIN=""
   if [ -z "$_FAST_PIN" ]; then
     _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not run: no recorded checker pin)"
-    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=- msg='no recorded checker pin'" | tee -a "$_FAST_VERDICT_LOG"
-    echo "fast-lane FAIL baseline-unusable"
+    fast_verdict_fail "baseline-verdict FAIL verdict=baseline-unusable baseline=- msg='no recorded checker pin'" "baseline-unusable"
     return 1
   fi
   _FAST_BASELINE="spec/pkcs11-check/baseline-fast-$_FAST_PIN-openssl-memory.json"
@@ -726,20 +757,28 @@ PYEOF
   _FAST_MSG=$(python3 scripts/check-pkcs11-baseline.py "$_FAST_RESULTS" "$_FAST_BASELINE" 2>&1)
   _FAST_CMP_RC=$?
   set -e
-  printf '%s\n' "$_FAST_MSG" | tee -a "$_FAST_VERDICT_LOG"
+  # Both captures (comparator message, then the verdict line)
+  # must succeed before PASS is reported: the row hashes this log.
+  if ! fast_verdict_say "$_FAST_MSG"; then
+    printf '%s\n' "fast-lane FAIL lane-error detail='verdict capture failed'"
+    echo "fast-lane FAIL lane-error"
+    return 1
+  fi
   _FAST_MSG_ESC=$(fast_sq "$_FAST_MSG")
   if [ "$_FAST_CMP_RC" -eq 0 ]; then
-    printf '%s\n' "baseline-verdict PASS verdict=baseline-match baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" | tee -a "$_FAST_VERDICT_LOG"
+    if ! fast_verdict_say "baseline-verdict PASS verdict=baseline-match baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'"; then
+      printf '%s\n' "fast-lane FAIL lane-error detail='verdict capture failed'"
+      echo "fast-lane FAIL lane-error"
+      return 1
+    fi
     echo "fast-lane PASS baseline-match"
     _FAST_VERDICT_RC=0
     return 0
   elif [ "$_FAST_CMP_RC" -eq 1 ]; then
-    printf '%s\n' "baseline-verdict FAIL verdict=baseline-drift baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" | tee -a "$_FAST_VERDICT_LOG"
-    echo "fast-lane FAIL baseline-drift"
+    fast_verdict_fail "baseline-verdict FAIL verdict=baseline-drift baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" "baseline-drift"
     return 1
   else
-    printf '%s\n' "baseline-verdict FAIL verdict=baseline-unusable baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" | tee -a "$_FAST_VERDICT_LOG"
-    echo "fast-lane FAIL baseline-unusable"
+    fast_verdict_fail "baseline-verdict FAIL verdict=baseline-unusable baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" "baseline-unusable"
     return 1
   fi
 }

@@ -66,6 +66,66 @@ init_step_manifest() {
   printf 'run-id: %s\n' "$_ISM_RUN_ID" >"$_ISM_FILE" || return 1
 }
 
+# Evidence-attempt reset: recreate the EVIDENCE producer's bindings
+# for a new attempt in the same root (the documented
+# --evidence-only retry), so every step keeps exactly one line.
+# The gate producer's prefix survives ONLY when bound to the same
+# run: the existing header must carry this root's current run-id,
+# and a line survives iff its key is recorded in the gate fragment
+# (run-gates-rows.txt, first token per row -- run-gates keys never
+# contain spaces). Anything else (prior evidence bindings,
+# interrupted-attempt residue, unparseable lines) is dropped.
+# Single-run two-producer flow is preserved: on the first evidence
+# phase of a gate run the fragment lists exactly the gate keys
+# already appended, so they are retained in order. Fail closed:
+# on any error the original file is left untouched.
+step_manifest_reset_evidence() {
+  _SMR_ROOT=$(_step_manifest_root) || return 1
+  _SMR_FILE="$_SMR_ROOT/step-manifest.txt"
+  if [ ! -f "$_SMR_FILE" ]; then
+    init_step_manifest || return 1
+    return 0
+  fi
+  _SMR_RUN_ID=$(_step_manifest_request_field "$_SMR_ROOT" "run_id")
+  [ -n "$_SMR_RUN_ID" ] || _SMR_RUN_ID="none"
+  _SMR_TMP="$_SMR_FILE.reset.$$"
+  python3 - "$_SMR_FILE" "$_SMR_ROOT/run-gates-rows.txt" "$_SMR_RUN_ID" >"$_SMR_TMP" <<'PYEOF' || { rm -f "$_SMR_TMP"; return 1; }
+import sys
+
+manifest_path, fragment_path, run_id = sys.argv[1:4]
+gate_keys = set()
+try:
+    with open(fragment_path, "r", encoding="utf-8") as handle:
+        for row in handle.read().splitlines():
+            fields = row.split(" ")
+            if len(fields) >= 2 \
+                    and fields[1] in ("PASS", "MISS", "BLOCKED"):
+                gate_keys.add(fields[0])
+except OSError:
+    gate_keys = set()
+with open(manifest_path, "r", encoding="utf-8") as handle:
+    lines = handle.read().splitlines()
+header = "run-id: %s" % run_id
+out = [header]
+if lines and lines[0] == header:
+    seen = set()
+    for line in lines[1:]:
+        head, sep, _digest = line.rpartition(" digest=")
+        if not sep:
+            continue
+        keypart, sep, _log = head.rpartition(" log=")
+        if not sep or not keypart.startswith("step="):
+            continue
+        key = keypart[len("step="):].replace("'\\''", "'")
+        if key in gate_keys and key not in seen:
+            seen.add(key)
+            out.append(line)
+sys.stdout.write("\n".join(out) + "\n")
+PYEOF
+  [ -s "$_SMR_TMP" ] || { rm -f "$_SMR_TMP"; return 1; }
+  mv "$_SMR_TMP" "$_SMR_FILE" || { rm -f "$_SMR_TMP"; return 1; }
+}
+
 # Append one entry; prints the appended log field (relpath or --).
 # step_manifest_append <key> <logpath-or-empty> <digest-or-empty>
 # (frozen signature). A missing/empty log or an empty digest appends

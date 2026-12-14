@@ -2598,9 +2598,15 @@ phase_evidence_only() {
   MISS=0
   BLOCKED=0
   RESULTS=""
-  # This producer's explicit init call (the run-gates.sh producer calls
-  # it too; both are idempotent and the appends re-ensure it).
-  if command -v init_step_manifest >/dev/null 2>&1; then
+  # This producer's attempt boundary: reset the evidence-phase
+  # bindings for THIS attempt (a retry recreates them, one line
+  # per step) while the gate producer's same-run prefix survives
+  # (step-manifest.sh owns the rule). Legacy copies without the
+  # reset keep the idempotent init.
+  if command -v step_manifest_reset_evidence >/dev/null 2>&1; then
+    step_manifest_reset_evidence \
+      || fail "release-evidence.sh: cannot reset step manifest for evidence attempt"
+  elif command -v init_step_manifest >/dev/null 2>&1; then
     init_step_manifest \
       || fail "release-evidence.sh: cannot init step manifest"
   fi
