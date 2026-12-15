@@ -113,6 +113,7 @@ run-gates fragment (internal to composition).
 import fnmatch
 import functools
 import hashlib
+import http.server
 import itertools
 import json
 import os
@@ -138,6 +139,7 @@ ACTOR_SETUP = SCRIPTS / "actor-setup.sh"
 BOOTSTRAP_MIRROR = SCRIPTS / "bootstrap-test-mirror.sh"
 MATRIX_FILE = SCRIPTS / "gate-modes-matrix.json"
 DECIDE_MODE = SCRIPTS / "decide-mode.sh"
+VERIFY_MANIFEST = SCRIPTS / "verify-manifest.py"
 
 STUB_SENTINEL = "HASKOKI-TASK0-FIXTURE-STUB"
 
@@ -6159,7 +6161,8 @@ class TestControllerContract(FixtureMixin, unittest.TestCase):
                      STUB_CHECKER_BYTES_PROBE, STUB_SUITE_FAIL_PYTHON,
                      STUB_SH_PASS, STUB_SUITE_DOCKER,
                      STUB_FAST_LANE, STUB_BASELINE_GATE,
-                     STUB_REPLAY_CHECKER, STUB_READELF):
+                     STUB_REPLAY_CHECKER, STUB_READELF,
+                     STUB_V2_RUNNER):
             self.assertIn(STUB_SENTINEL, stub)
         # (Stage-0's "no decide-mode.sh" shape is snapshotted on fixture
         # data in test_task0_scripts_shape_snapshot, not pinned live --
@@ -47689,6 +47692,14 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         (spec / ("baseline-fast-%s-openssl-memory.json"
                  % self.pin)).write_bytes(self.baseline.read_bytes())
         bank = self.install_bank(src)
+        # Stage-4 world: the verifier + the step recorder ship
+        # beside bank-run (v2 receipts verify against recorded
+        # steps; the fixture predates both files).
+        for name in ("verify-manifest.py", "step-manifest.sh"):
+            target = src / "scripts" / name
+            target.write_bytes((SCRIPTS / name).read_bytes())
+            self.assertEqual(target.read_bytes(),
+                             (SCRIPTS / name).read_bytes())
         head = self.commit_all(src, "verdict skeleton")
         status = self.git(src, "status", "--porcelain",
                           check=True).stdout.strip()
@@ -47882,7 +47893,7 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                 # Stage 2 legitimately fills its owned cells; later
                 # stages extend this tuple the same way.
                 if cmd is not None and not cmd.startswith("n/a"):
-                    self.assertIn(cell["owner"], (0, 1, 2, 3),
+                    self.assertIn(cell["owner"], (0, 1, 2, 3, 4),
                                   (row["key"], column))
 
     def test_recorded_results_match_real_baseline(self):
@@ -49734,6 +49745,8 @@ class TestTaskMode(FixtureMixin, unittest.TestCase):
         (scripts / "bank-run.sh").write_bytes(BANK_RUN.read_bytes())
         (scripts / "store-read.sh").write_bytes(
             STORE_READ.read_bytes())
+        (scripts / "verify-manifest.py").write_bytes(
+            VERIFY_MANIFEST.read_bytes())
         (scripts / "decide-mode.sh").write_bytes(
             DECIDE_MODE.read_bytes())
         (scripts / "decide-mode.sh").chmod(0o755)
@@ -55832,6 +55845,3350 @@ exit 0
         self.assertEqual(runner.count("gate_mint_fail"), 4)
         self.assertLess(emit_inv.index("bundle-handoff.env"),
                         emitter.index("cannot mint emit attempt"))
+
+
+# ---------------------------------------------------------------------------
+# Stage-4 verifier worlds (manifest verifier + markers + admission fixtures)
+# ---------------------------------------------------------------------------
+
+# Schema-v2 receipt writer (fixture only): emits a COMPLETE
+# manifest-schema-2 receipt (full or task shape per the run request) with
+# genuine evidence bytes + step-manifest entries via the REAL checkout
+# step-manifest.sh append path, so the REAL verifier accepts
+# (bytes-fixture, manifest-encoding genuine). Driver keys come from the
+# checkout inventory at runtime (no hardcoded list); the 12 gate keys +
+# the task-subset executed/omitted splits ride in HASKOKI_STUB_GATE_KEYS
+# / HASKOKI_STUB_TASK_KEYS / HASKOKI_STUB_OMITTED_KEYS (comma-separated,
+# prepared by each leg from the frozen literals). Identity headers render
+# with the writer's own rules (exactly-one baseline content pin; exactly
+# the two pair members rehashed; unresolved when unresolvable), so the
+# admission identity comparison exercises genuine values.
+STUB_V2_RUNNER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: schema-v2 receipt writer (fixture only).
+set -eu
+ev="${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}"
+req="$ev/run-request.json"
+[ "${HASKOKI_STUB_EXIT:-0}" = "0" ] || exit "${HASKOKI_STUB_EXIT}"
+[ -f scripts/step-manifest.sh ] \
+  || { echo "v2stub: checkout step-manifest.sh missing" >&2; exit 2; }
+# shellcheck disable=SC1091
+. ./scripts/step-manifest.sh
+command -v step_manifest_append >/dev/null 2>&1 \
+  || { echo "v2stub: append helper missing" >&2; exit 2; }
+V2_EVAL=$(python3 - "$req" <<'PYEOF'
+import json, shlex, sys
+req = json.load(open(sys.argv[1]))
+for key in ("run_id", "nonce", "rev", "mode"):
+    print("V2_%s=%s" % (key.upper(), shlex.quote(req[key])))
+PYEOF
+)
+eval "$V2_EVAL"
+[ -n "${HASKOKI_STUB_GATE_KEYS:-}" ] \
+  || { echo "v2stub: HASKOKI_STUB_GATE_KEYS unset" >&2; exit 2; }
+V2_INV=$(python3 - <<'PYEOF'
+import json
+inv = json.load(open("scripts/driver-inventory.json"))
+direct = [e["name"] for e in inv["drivers"]
+          if e["role"] in ("container", "host")]
+nested = ["%s:%s" % (e["name"], e["parent"]) for e in inv["drivers"]
+          if e["role"] == "nested"]
+print("V2_DIRECT=%s" % ",".join(direct))
+print("V2_NESTED=%s" % ",".join(nested))
+PYEOF
+)
+eval "$V2_INV"
+V2_ABI_NEG="test-c-abi.sh --negative"
+V2_MAKE_RELEASE="make-release.sh"
+if [ "$V2_MODE" = "task" ]; then
+  [ -n "${HASKOKI_STUB_TASK_KEYS:-}" ] \
+    || { echo "v2stub: task keys unset" >&2; exit 2; }
+  [ -n "${HASKOKI_STUB_OMITTED_KEYS:-}" ] \
+    || { echo "v2stub: omitted keys unset" >&2; exit 2; }
+fi
+init_step_manifest || { echo "v2stub: manifest init failed" >&2; exit 2; }
+# One genuine evidence log per emitted key (bytes-fixture); the row +
+# step-manifest entry both bind the same bytes through the genuine
+# append path (relpath echoed back, reused for path=).
+v2_emit_row() {
+  _v2_key=$1
+  _v2_logname=$(printf '%s' "$_v2_key" | tr ' /' '--_')
+  _v2_log="$ev/${_v2_logname}.log"
+  printf 'v2stub evidence for %s\\nrun %s\\n' "$_v2_key" "$V2_RUN_ID" \
+    >"$_v2_log"
+  _v2_sum=$(sha256sum "$_v2_log" | cut -d' ' -f1)
+  _v2_rel=$(step_manifest_append "$_v2_key" "$_v2_log" "$_v2_sum") \
+    || { echo "v2stub: append failed for $_v2_key" >&2; exit 2; }
+  printf '%s PASS rc=0 cmd='"'"'v2stub %s'"'"' log=%s digest=%s path='"'"'%s'"'"'%s\\n' \
+    "$_v2_key" "$_v2_key" "$_v2_sum" "$_v2_sum" "$_v2_rel" "${2:-}"
+}
+V2_ROWS=""
+v2_add() {
+  V2_ROWS="${V2_ROWS}$1
+"
+}
+V2_OLD_IFS=$IFS
+IFS=","
+# shellcheck disable=SC2086
+set -- $HASKOKI_STUB_GATE_KEYS
+IFS=$V2_OLD_IFS
+for _v2_gate in "$@"; do
+  v2_add "$(v2_emit_row "$_v2_gate")"
+done
+if [ "$V2_MODE" = "task" ]; then
+  V2_OLD_IFS=$IFS
+  IFS=","
+  # shellcheck disable=SC2086
+  set -- $HASKOKI_STUB_TASK_KEYS
+  IFS=$V2_OLD_IFS
+  for _v2_key in "$@"; do
+    if [ "$_v2_key" = "$V2_MAKE_RELEASE" ]; then
+      v2_add "$(v2_emit_row "$_v2_key")"
+    else
+      v2_add "$(v2_emit_row "$_v2_key")"
+    fi
+  done
+  V2_OLD_IFS=$IFS
+  IFS=","
+  # shellcheck disable=SC2086
+  set -- $HASKOKI_STUB_OMITTED_KEYS
+  IFS=$V2_OLD_IFS
+  for _v2_key in "$@"; do
+    v2_add "omitted: $_v2_key"
+  done
+else
+  V2_OLD_IFS=$IFS
+  IFS=","
+  # shellcheck disable=SC2086
+  set -- $V2_DIRECT
+  IFS=$V2_OLD_IFS
+  for _v2_key in "$@"; do
+    v2_add "$(v2_emit_row "$_v2_key")"
+  done
+  v2_add "$(v2_emit_row "$V2_ABI_NEG")"
+  v2_add "$(v2_emit_row "$V2_MAKE_RELEASE")"
+fi
+# Bundle tree + staged archive (fixture bytes) + genuine handoff: the
+# tree manifest follows the producer NUL-record recipe exactly, so the
+# verifier recomputation agrees byte for byte.
+V2_TREE="$ev/bundle-tree"
+V2_STAGED="$ev/staged/v2stub-bundle.tar.gz"
+mkdir -p "$V2_TREE/lib" "$ev/staged"
+printf 'v2stub bundle lib\\n' >"$V2_TREE/lib/libhaskoki.so"
+printf 'v2stub bundle meta\\n' >"$V2_TREE/bundle.meta"
+ln -sf lib/libhaskoki.so "$V2_TREE/libhaskoki-alias.so" 2>/dev/null \
+  || printf 'v2stub bundle alias\\n' >"$V2_TREE/libhaskoki-alias.so"
+printf 'v2stub staged archive\\nrun %s\\n' "$V2_RUN_ID" >"$V2_STAGED"
+V2_TREE_DIGEST=$(python3 - "$ev" "$V2_TREE" <<'PYEOF'
+import hashlib, os, stat, sys
+evdir, tree = sys.argv[1], sys.argv[2]
+names = []
+for root, _dirs, files in os.walk(tree):
+    for name in files:
+        full = os.path.join(root, name)
+        rel = os.path.relpath(full, tree)
+        names.append(b"./" + rel.encode("utf-8"))
+    for name in _dirs:
+        full = os.path.join(root, name)
+        if os.path.islink(full):
+            rel = os.path.relpath(full, tree)
+            names.append(b"./" + rel.encode("utf-8"))
+names.sort()
+recs = []
+for name in names:
+    full = os.path.join(tree.encode("utf-8"), name[2:])
+    st = os.lstat(full)
+    mode = format(stat.S_IMODE(st.st_mode), "o").encode("ascii")
+    if stat.S_ISLNK(st.st_mode):
+        recs.append(b"L " + mode + b" " + name + b"\\0"
+                    + os.readlink(full) + b"\\0")
+    else:
+        with open(full, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        recs.append(b"F " + mode + b" " + name + b"\\0"
+                    + digest.encode("ascii") + b"\\0")
+with open(os.path.join(evdir, "tree.manifest"), "wb") as handle:
+    for rec in recs:
+        handle.write(rec)
+with open(os.path.join(evdir, "tree.manifest"), "rb") as handle:
+    sys.stdout.write(hashlib.sha256(handle.read()).hexdigest())
+PYEOF
+)
+V2_ARCH_DIGEST=$(sha256sum "$V2_STAGED" | cut -d' ' -f1)
+{
+  printf '%s\\n' "BUNDLE_TREE=$V2_TREE"
+  printf '%s\\n' "STAGED_ARCHIVE=$V2_STAGED"
+  printf '%s\\n' "TREE_DIGEST=$V2_TREE_DIGEST"
+  printf '%s\\n' "TREE_MANIFEST=$ev/tree.manifest"
+  printf '%s\\n' "ARCHIVE_DIGEST=$V2_ARCH_DIGEST"
+  printf '%s\\n' "BUILD_STATUS=ok"
+  printf '%s\\n' "BUILD_LOG=$ev/make-release.sh.log"
+} >"$ev/bundle-handoff.env"
+# The install + demo rows carry their binding extras; demo phaselogs +
+# subrun lanes are genuine files the verifier rehashes + counts.
+if [ "$V2_MODE" != "task" ]; then
+  V2_TMP_ROWS=""
+  V2_OLD_IFS=$IFS
+  while IFS= read -r _v2_line || [ -n "$_v2_line" ]; do
+    case "$_v2_line" in
+      "test-release-install.sh PASS "*)
+        _v2_line="$_v2_line treedigest=$V2_TREE_DIGEST archivedigest=$V2_ARCH_DIGEST"
+        ;;
+    esac
+    if [ -n "$_v2_line" ]; then
+      V2_TMP_ROWS="${V2_TMP_ROWS}$_v2_line
+"
+    fi
+  done <<EOF
+$V2_ROWS
+EOF
+  IFS=$V2_OLD_IFS
+  V2_ROWS=$V2_TMP_ROWS
+  V2_DEMO="$ev/demo-image"
+  mkdir -p "$V2_DEMO"
+  V2_PHASES=""
+  for _v2_phase in build contracts full compare; do
+    printf 'v2stub %s phase log\\n' "$_v2_phase" \
+      >"$V2_DEMO/$_v2_phase.log"
+    _v2_psum=$(sha256sum "$V2_DEMO/$_v2_phase.log" | cut -d' ' -f1)
+    if [ -n "$V2_PHASES" ]; then V2_PHASES="$V2_PHASES "; fi
+    V2_PHASES="$V2_PHASES$_v2_phase=$_v2_psum"
+  done
+  V2_TMP_ROWS=""
+  V2_OLD_IFS=$IFS
+  while IFS= read -r _v2_line || [ -n "$_v2_line" ]; do
+    case "$_v2_line" in
+      "test-demo-image.sh PASS "*)
+        _v2_line="$_v2_line phaselogs='$V2_PHASES'"
+        ;;
+    esac
+    if [ -n "$_v2_line" ]; then
+      V2_TMP_ROWS="${V2_TMP_ROWS}$_v2_line
+"
+    fi
+  done <<EOF
+$V2_ROWS
+EOF
+  IFS=$V2_OLD_IFS
+  V2_ROWS=$V2_TMP_ROWS
+  for _v2_lane in direct proxy; do
+    _v2_runid="check-$_v2_lane-full-stub9"
+    mkdir -p "$V2_DEMO/full/$_v2_runid"
+    printf 'finding-a\\nfinding-b\\n' \
+      >"$V2_DEMO/full/$_v2_runid/findings.txt"
+    printf 'run dir: %s/full/%s\\n' "$V2_DEMO" "$_v2_runid" \
+      >"$V2_DEMO/full/check-$_v2_lane-full.log"
+    _v2_sum=$(sha256sum "$V2_DEMO/full/check-$_v2_lane-full.log" \
+      | cut -d' ' -f1)
+    step_manifest_append "full-$_v2_lane" \
+      "$V2_DEMO/full/check-$_v2_lane-full.log" "$_v2_sum" >/dev/null \
+      || { echo "v2stub: subrun append failed" >&2; exit 2; }
+    v2_add "full-$_v2_lane SUBRUN rc=1 findings=2 cmd='v2stub full $_v2_lane' log=$_v2_sum logpath=check-$_v2_lane-full.log"
+  done
+  mkdir -p "$V2_DEMO/compare"
+  printf 'run dir: %s/compare/compare-stub9\\nsubruns overlapped\\n' \
+    "$V2_DEMO" >"$V2_DEMO/compare/compare.log"
+  for _v2_lane in direct proxy; do
+    mkdir -p "$V2_DEMO/compare/compare-stub9/$_v2_lane"
+    printf 'finding-a\\nfinding-b\\n' \
+      >"$V2_DEMO/compare/compare-stub9/$_v2_lane/findings.txt"
+    printf 'checker ok\\n' \
+      >"$V2_DEMO/compare/compare-stub9/$_v2_lane/checker.log"
+    _v2_sum=$(sha256sum \
+      "$V2_DEMO/compare/compare-stub9/$_v2_lane/checker.log" \
+      | cut -d' ' -f1)
+    step_manifest_append "compare-$_v2_lane" \
+      "$V2_DEMO/compare/compare-stub9/$_v2_lane/checker.log" "$_v2_sum" \
+      >/dev/null \
+      || { echo "v2stub: subrun append failed" >&2; exit 2; }
+    v2_add "compare-$_v2_lane SUBRUN rc=0 findings=2 cmd='v2stub compare $_v2_lane' log=$_v2_sum logpath=compare-stub9/$_v2_lane/checker.log"
+  done
+  V2_OLD_IFS=$IFS
+  IFS=","
+  # shellcheck disable=SC2086
+  set -- $V2_NESTED
+  IFS=$V2_OLD_IFS
+  for _v2_pair in "$@"; do
+    _v2_name=${_v2_pair%%:*}
+    _v2_parent=${_v2_pair#*:}
+    v2_add "$_v2_name NESTED parent=$_v2_parent (evidence inside parent log)"
+  done
+fi
+V2_PASS=$(printf '%s' "$V2_ROWS" | grep -c " PASS ") || V2_PASS=0
+# Identity headers render with the writer's rules (genuine reads).
+V2_PIN=$(python3 - <<'PYEOF'
+import glob, json, re
+cands = sorted(glob.glob(
+    "spec/pkcs11-check/baseline-fast-*-openssl-memory.json"))
+pin = ""
+if len(cands) == 1:
+    try:
+        cand = json.load(open(cands[0])).get("checker_pin")
+        if isinstance(cand, str) and re.fullmatch(r"[0-9a-f]{40}", cand):
+            pin = cand
+    except Exception:
+        pass
+print(pin or "unresolved")
+PYEOF
+)
+V2_PAIR=$(python3 - "${HASKOKI_PROXY_DIR:-}" <<'PYEOF'
+import hashlib, os, sys
+proxydir = sys.argv[1]
+pair = ""
+if proxydir and os.path.isdir(proxydir):
+    want = ["libpkcs11_proxy_ng_shim.so", "pkcs11-proxy-ng"]
+    if sorted(os.listdir(proxydir)) == sorted(want):
+        hashes = []
+        for member in sorted(want):
+            with open(os.path.join(proxydir, member), "rb") as handle:
+                hashes.append(hashlib.sha256(handle.read()).hexdigest())
+        pair = ":".join(hashes)
+print(pair or "unresolved")
+PYEOF
+)
+{
+  printf '%s\\n' "release evidence manifest"
+  printf '%s\\n' "stamp: 20260601T000000Z (utc)"
+  printf '%s\\n' "rev: $V2_REV"
+  printf '%s\\n' "image: haskoki-dev:ghc-9.10.3"
+  printf '%s\\n' "image id: ${HASKOKI_IMAGE:-unknown}"
+  printf '%s\\n' "install image: ubuntu:26.04"
+  printf '%s\\n' "proxy dir: ${HASKOKI_PROXY_DIR:-<unset>}"
+  printf '%s\\n' "bundle tree: $V2_TREE"
+  printf '%s\\n' "archive: $V2_STAGED"
+  printf '%s\\n' "archive sha256: $V2_ARCH_DIGEST"
+  printf '%s\\n' "manifest-schema: 2"
+  printf '%s\\n' "mode: $V2_MODE"
+  printf '%s\\n' "scope: full"
+  printf '%s\\n' "run-id: $V2_RUN_ID"
+  if [ "$V2_MODE" = "full" ]; then
+    printf '%s\\n' "freshness-nonce: $V2_NONCE"
+  fi
+  printf '%s\\n' "proxy-pair: $V2_PAIR"
+  printf '%s\\n' "checker-pin: $V2_PIN"
+  printf '%s\\n' "pass: $V2_PASS miss: 0 blocked: 0"
+  printf '%s' "$V2_ROWS"
+} >"$ev/MANIFEST.txt"
+cp "$ev/MANIFEST.txt" "$ev/receipt.txt"
+"""
+
+
+class VerifierWorldMixin(FixtureMixin):
+    """World builders + receipt-mutation helpers for the stage-4 suite.
+
+    Plan-frozen literals (mirrored in scripts/verify-manifest.py; the
+    anti-drift legs pin both sides against the matrix + inventory):
+    """
+
+    GATE_KEYS = (
+        "static-region", "forced-clean-build", "hook-gate",
+        "cabal-test-all", "consumer-check", "bench-self-test", "sdist",
+        "usdt-off-built-lib", "executed-join", "funnel-cwd",
+        "fast-lane", "baseline-verdict",
+    )
+    TASK_KEYS = (
+        "static-region", "forced-clean-build", "hook-gate",
+        "cabal-test-all", "make-release.sh", "fast-lane",
+        "baseline-verdict", "test-loader.sh", "test-c-abi.sh",
+        "test-c-abi.sh --negative", "test-c-output.sh",
+        "test-c-mutexes.sh", "test-consumers.sh", "test-client.sh",
+        "test-ossl4-bounds.sh", "executed-join", "funnel-cwd",
+        "usdt-off-built-lib", "consumer-check", "bench-self-test",
+        "sdist",
+    )
+    SUBRUN_KEYS = ("full-direct", "full-proxy", "compare-direct",
+                   "compare-proxy")
+    NESTED_KEY = "test-demo-onboarding.sh"
+    NESTED_PARENT = "test-demo-image.sh"
+    ABI_NEGATIVE_KEY = "test-c-abi.sh --negative"
+    MAKE_RELEASE_KEY = "make-release.sh"
+
+    # -- verifier invocation -------------------------------------------
+    def run_verify(self, argv, cwd, env_extra=None):
+        env = dict(self.env_base)
+        env.update(env_extra or {})
+        return subprocess.run(
+            ["python3", str(VERIFY_MANIFEST), *argv],
+            cwd=str(cwd), env=env, capture_output=True, text=True)
+
+    def assert_accept(self, proc, message):
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn(message, proc.stdout.splitlines())
+
+    def assert_refuse(self, proc, reason=None):
+        self.assertEqual(proc.returncode, 1,
+                         proc.stdout + proc.stderr)
+        self.assertTrue(
+            proc.stdout.startswith("not release evidence: "),
+            proc.stdout + proc.stderr)
+        if reason is not None:
+            self.assertIn(reason, proc.stdout)
+
+    # -- bank harness install (stage-4 set) ------------------------------
+    def install_bank_stage4(self, src, classifier=None):
+        """install_bank + the admission companions (byte-identical)."""
+        bank = self.install_bank(src, classifier)
+        scripts = Path(src) / "scripts"
+        for name in ("verify-manifest.py", "step-manifest.sh",
+                     "driver-inventory.json"):
+            target = scripts / name
+            target.write_bytes((SCRIPTS / name).read_bytes())
+            self.assertEqual(target.read_bytes(),
+                             (SCRIPTS / name).read_bytes())
+        return bank
+
+    # -- receipt parsing (independent of the verifier's own parser) -----
+    @staticmethod
+    def split_receipt(text):
+        """Split receipt bytes into (headers, summary, body lines)."""
+        lines = text.splitlines()
+        heads = {}
+        summary = None
+        body = []
+        seen_summary = False
+        for line in lines[1:]:
+            if not seen_summary and line.startswith("pass: "):
+                summary = line
+                seen_summary = True
+                continue
+            if not seen_summary:
+                if ": " in line:
+                    key, _, value = line.partition(": ")
+                    heads[key] = value
+                continue
+            body.append(line)
+        return heads, summary, body
+
+    @staticmethod
+    def row_key(line):
+        """Key-first row key (status token splits key from fields)."""
+        for status in (" PASS ", " MISS ", " BLOCKED ", " SUBRUN ",
+                       " NESTED "):
+            if status in line:
+                return line.split(status, 1)[0]
+        return None
+
+    def copy_ev(self, world, name):
+        dst = self.fresh_path(name)
+        shutil.copytree(world["ev"], dst, symlinks=True)
+        return dst
+
+    def read_receipt(self, ev):
+        return (Path(ev) / "receipt.txt").read_text()
+
+    def write_receipt(self, ev, text):
+        (Path(ev) / "receipt.txt").write_text(text)
+
+    def drop_body_lines(self, ev, predicate):
+        """Remove body lines matching predicate; fix the tally."""
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        kept = [line for line in body if not predicate(line)]
+        self.rewrite_body(ev, heads, kept)
+
+    def rewrite_body(self, ev, heads, body):
+        """Rewrite receipt.txt with a new body + recomputed tally."""
+        counts = {"PASS": 0, "MISS": 0, "BLOCKED": 0}
+        for line in body:
+            for status in counts:
+                if " %s " % status in line or line.endswith(status):
+                    counts[status] += 1
+                    break
+        lines = ["release evidence manifest"]
+        for key, value in heads.items():
+            lines.append("%s: %s" % (key, value))
+        lines.append("pass: %d miss: %d blocked: %d"
+                     % (counts["PASS"], counts["MISS"],
+                        counts["BLOCKED"]))
+        lines.extend(body)
+        self.write_receipt(ev, "\n".join(lines) + "\n")
+
+    def retarget_header(self, ev, key, value):
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        heads[key] = value
+        self.rewrite_body(ev, heads, body)
+
+    # -- genuine-writer worlds (built once per class) --------------------
+    def planted_request(self, evdir, rev, run_id, nonce, mode,
+                        checker=None, proxy=None, toolchain=None):
+        request = {
+            "rev": rev, "nonce": nonce,
+            "checkout_dir": str(evdir / "checkout"),
+            "evidence_dir": str(evdir),
+            "prev_receipt": None, "checker_pin": checker,
+            "proxy_pair_hash": proxy,
+            "toolchain_image_id": toolchain, "mode": mode,
+            "run_id": run_id, "forced": False,
+            "identity_changed": False, "lane_image_id": None,
+        }
+        (Path(evdir) / "run-request.json").write_text(
+            json.dumps(request, indent=2, sort_keys=True) + "\n")
+        return request
+
+    def verifier_direct_world(self, kind, request=True, tag=None):
+        """Direct world with a banked-shape run request + live pair.
+
+        kind "full" runs no-arg; kind "task" runs --task-mode. The
+        receipt carries genuine run-id/nonce bindings (planted request
+        the writers read) plus genuine pair/pin renders. request=False
+        omits the planted request (dev-only advisory shape). tag
+        overrides the evidence/pair name stem (for two worlds of one
+        kind under a shared class tmp).
+        """
+        self.assertIn(kind, ("full", "task"))
+        stem = kind if tag is None else tag
+        fix = self.direct_setup()
+        dev = fix["dev"]
+        rev = self.git(dev, "rev-parse", "HEAD",
+                       check=True).stdout.strip()
+        pair = self.make_pairdir("pair-%s" % stem,
+                                 b"v2shim-%s" % stem.encode(),
+                                 b"v2proxy-%s" % stem.encode())
+        ev = self.fresh_path("ev-%s" % stem)
+        ev.mkdir()
+        nonce = fresh_nonce()
+        run_id = "bank-20260601T000000Z-%s-%s" % (rev[:7],
+                                                  nonce[:6])
+        if request:
+            self.planted_request(ev, rev, run_id, nonce,
+                                 "task" if kind == "task" else "full")
+        env = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(ev),
+                   HASKOKI_PROXY_DIR=str(pair),
+                   HASKOKI_IMAGE=DIRECT_FIXED_IMAGE_ID)
+        proc = self.run_direct(
+            dev, env, [] if kind == "full" else ["--task-mode"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout[-6000:] + proc.stderr[-6000:])
+        self.assertTrue((ev / "receipt.txt").is_file())
+        return {"dev": dev, "rev": rev, "ev": ev, "run_id": run_id,
+                "nonce": nonce, "env": env, "pair": pair,
+                "proc": proc}
+
+    def verifier_fallback_world(self):
+        """Genuine fallback-shaped bytes via emit + evidence-only."""
+        fix = self.direct_setup()
+        dev = fix["dev"]
+        rev = self.git(dev, "rev-parse", "HEAD",
+                       check=True).stdout.strip()
+        pair = self.make_pairdir("pair-fallback", b"v2shim-fb",
+                                 b"v2proxy-fb")
+        env = dict(fix["env"], HASKOKI_PROXY_DIR=str(pair),
+                   HASKOKI_IMAGE=DIRECT_FIXED_IMAGE_ID)
+        if env.get("FAKE_BUNDLE_TEMPLATE"):
+            self.snapshot_bundle_template(
+                dev, env["FAKE_BUNDLE_TEMPLATE"])
+        ev = self.fresh_path("ev-fallback")
+        proc = subprocess.run(
+            ["bash", "scripts/release-evidence.sh", "--emit-bundle",
+             str(ev), "--scope", "release-evidence-fallback"],
+            cwd=str(dev), env=env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout[-6000:] + proc.stderr[-6000:])
+        proc = subprocess.run(
+            ["bash", "scripts/release-evidence.sh", "--evidence-only",
+             str(ev), "--scope", "release-evidence-fallback"],
+            cwd=str(dev), env=env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout[-6000:] + proc.stderr[-6000:])
+        self.assertTrue((ev / "receipt.txt").is_file())
+        return {"dev": dev, "rev": rev, "ev": ev, "env": env,
+                "pair": pair}
+
+    def verifier_cell_world(self, name="test-loader.sh"):
+        """Fixture cell receipt (9-line form) over genuine log bytes."""
+        root = self.fresh_path("cellroot")
+        cells = root / "cells"
+        cells.mkdir(parents=True)
+        log = cells / ("%s.log" % name)
+        log.write_bytes(b"cell evidence for %s\n" % name.encode())
+        digest = hashlib.sha256(log.read_bytes()).hexdigest()
+        rev = "9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f"
+        receipt = cells / ("%s.receipt" % name)
+        receipt.write_text(
+            "manifest-schema: 2\n"
+            "scope: driver:%s\n"
+            "mode: full\n"
+            "rev: %s\n"
+            "cell: %s\n"
+            "rc: 0\n"
+            "log: cells/%s.log\n"
+            "log-digest: %s\n"
+            "input: driver=%s tier=A\n" % (name, rev, name, name,
+                                           digest, name))
+        return {"root": root, "receipt": receipt, "rev": rev,
+                "name": name, "log": log, "digest": digest}
+
+
+class TestVerifier(VerifierWorldMixin, unittest.TestCase):
+    """Accept + refusal legs for scripts/verify-manifest.py.
+
+    The class worlds (genuine-writer full/task/fallback receipts + a
+    fixture cell) are built FIRST, before every leg (the frozen
+    roundtrip-before-refusals ordering): each leg copies a world,
+    mutates the copy, and asserts the verdict. The verifier binary is
+    missing until stage 4 lands, so every leg here fails pre-change.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        helper = cls("runTest")
+        helper.setUp()
+        cls.addClassCleanup(shutil.rmtree, helper.tmp,
+                            ignore_errors=True)
+        cls.worlds = {
+            "full": helper.verifier_direct_world("full"),
+            "task": helper.verifier_direct_world("task"),
+            "fallback": helper.verifier_fallback_world(),
+            "cell": helper.verifier_cell_world(),
+        }
+
+    def complete_argv(self, ev, world):
+        return ["--manifest", str(Path(ev) / "receipt.txt"),
+                "--rev", world["rev"], "--run-id", world["run_id"],
+                "--nonce", world["nonce"]]
+
+    # -- accept legs -------------------------------------------------
+    def test_complete_path_accepts_genuine_full_receipt(self):
+        world = self.worlds["full"]
+        proc = self.run_verify(
+            self.complete_argv(world["ev"], world), world["dev"])
+        self.assert_accept(proc, "full receipt ok")
+
+    def test_task_path_accepts_genuine_task_receipt(self):
+        world = self.worlds["task"]
+        proc = self.run_verify(
+            self.complete_argv(world["ev"], world) + ["--allow-task"],
+            world["dev"])
+        self.assert_accept(proc, "task receipt ok")
+
+    def test_scoped_path_accepts_fixture_cell(self):
+        world = self.worlds["cell"]
+        proc = self.run_verify(
+            ["--manifest", str(world["receipt"]),
+             "--scope", "driver:%s" % world["name"],
+             "--rev", world["rev"]],
+            self.tmp)
+        self.assert_accept(proc,
+                           "driver receipt ok: %s" % world["name"])
+
+    def test_fallback_path_accepts_genuine_fallback(self):
+        world = self.worlds["fallback"]
+        proc = self.run_verify(
+            ["--manifest", str(Path(world["ev"]) / "receipt.txt"),
+             "--scope", "release-evidence-fallback",
+             "--rev", world["rev"]],
+            world["dev"])
+        self.assert_accept(proc, "fallback receipt ok")
+
+    def test_step_manifest_roundtrip_both_producers(self):
+        # The class full world came through BOTH genuine record paths
+        # (run-gates record_gate + release-evidence record) plus the
+        # genuine demo SUBRUN emitter: SUBRUN entries exist in the
+        # step-manifest, NESTED inherits (no entry), and the genuine
+        # verifier accepts. Binding proofs: dropping a SUBRUN entry
+        # refuses, and dropping the nested parent's entry refuses.
+        world = self.worlds["full"]
+        manifest = (Path(world["ev"]) / "step-manifest.txt").read_text()
+        for key in self.SUBRUN_KEYS:
+            self.assertIn("step=%s " % key, manifest)
+        self.assertNotIn("step=%s " % self.NESTED_KEY, manifest)
+        proc = self.run_verify(
+            self.complete_argv(world["ev"], world), world["dev"])
+        self.assert_accept(proc, "full receipt ok")
+        ev = self.copy_ev(world, "ev-roundtrip-drop-subrun")
+        lines = (Path(ev) / "step-manifest.txt").read_text().splitlines()
+        kept = [line for line in lines
+                if not line.startswith("step=%s " % self.SUBRUN_KEYS[0])]
+        self.assertLess(len(kept), len(lines))
+        (Path(ev) / "step-manifest.txt").write_text(
+            "\n".join(kept) + "\n")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "step-manifest entry mismatch")
+        ev = self.copy_ev(world, "ev-roundtrip-drop-parent")
+        lines = (Path(ev) / "step-manifest.txt").read_text().splitlines()
+        kept = [line for line in lines
+                if not line.startswith(
+                    "step=%s " % self.NESTED_PARENT)]
+        (Path(ev) / "step-manifest.txt").write_text(
+            "\n".join(kept) + "\n")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc)
+
+    def test_push_advisory_accepts_matching_receipt(self):
+        world = self.worlds["task"]
+        ev = self.copy_ev(world, "ev-push")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        heads["ci-run"] = "47106510870"
+        heads["ci-attempt"] = "1"
+        self.rewrite_body(ev, heads, body)
+        proc = self.run_verify(
+            ["--manifest", str(Path(ev) / "receipt.txt"),
+             "--push-advisory", "--ci-run", "47106510870",
+             "--ci-attempt", "1", "--push-sha", world["rev"]],
+            world["dev"])
+        self.assert_accept(proc, "push advisory ok")
+
+    # -- refusal legs (complete path) ---------------------------------
+    def test_unsupported_schema_refused(self):
+        world = self.worlds["full"]
+        for have in ("1", "3"):
+            with self.subTest(schema=have):
+                ev = self.copy_ev(world, "ev-schema-%s" % have)
+                self.retarget_header(ev, "manifest-schema", have)
+                proc = self.run_verify(
+                    self.complete_argv(ev, world), world["dev"])
+                self.assert_refuse(proc, "unsupported manifest schema")
+        ev = self.copy_ev(world, "ev-schema-missing")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        del heads["manifest-schema"]
+        self.rewrite_body(ev, heads, body)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "missing manifest schema")
+
+    def test_complete_path_refuses_task_receipt(self):
+        # mode != full on the complete path, and the genuine task
+        # receipt without --allow-task: both spellings of one rule.
+        world = self.worlds["task"]
+        proc = self.run_verify(
+            self.complete_argv(world["ev"], world), world["dev"])
+        self.assert_refuse(proc, "mode mismatch")
+
+    def test_allow_task_refuses_full_mode(self):
+        # --allow-task selects the task path strictly (never the full
+        # shape under the task flag).
+        world = self.worlds["full"]
+        proc = self.run_verify(
+            self.complete_argv(world["ev"], world) + ["--allow-task"],
+            world["dev"])
+        self.assert_refuse(proc, "mode mismatch")
+
+    def test_miss_row_refused(self):
+        # A MISS row with a valid hash still refuses on the complete
+        # path (status alone decides; the hash is verified too).
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-miss")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        flipped = []
+        for line in body:
+            if line.startswith("test-client.sh PASS "):
+                flipped.append(line.replace(" PASS ", " MISS ", 1))
+            else:
+                flipped.append(line)
+        self.rewrite_body(ev, heads, flipped)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "missed row (test-client.sh)")
+
+    def test_pass_row_bad_rc_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-badrc")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        flipped = [
+            line.replace(" PASS rc=0 ", " PASS rc=1 ", 1)
+            if line.startswith("test-client.sh PASS ") else line
+            for line in body]
+        self.rewrite_body(ev, heads, flipped)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "bad rc (test-client.sh rc=1)")
+
+    def test_pass_row_missing_evidence_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-noevidence")
+        (Path(ev) / "test-client.sh.log").unlink()
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "missing evidence (test-client.sh)")
+        ev = self.copy_ev(world, "ev-nodigest")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        stripped = []
+        for line in body:
+            if line.startswith("test-client.sh PASS "):
+                line = re.sub(r" digest=[0-9a-f]+", "", line)
+            stripped.append(line)
+        self.rewrite_body(ev, heads, stripped)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc)
+
+    def test_rev_mismatch_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-rev")
+        self.retarget_header(ev, "rev", "0" * 40)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "rev mismatch")
+
+    def test_run_id_mismatch_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-runid")
+        self.retarget_header(ev, "run-id",
+                             "bank-20260601T000000Z-0000000-000000")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "run-id mismatch")
+
+    def test_missing_required_row_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-missing-row")
+        self.drop_body_lines(
+            ev, lambda line: self.row_key(line) == "test-client.sh")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc,
+                           "missing required row (test-client.sh)")
+
+    def test_each_gate_key_required(self):
+        # EVERY required non-driver key omitted INDEPENDENTLY refuses.
+        world = self.worlds["full"]
+        for key in self.GATE_KEYS:
+            with self.subTest(key=key):
+                ev = self.copy_ev(world, "ev-gate-%s" % key)
+                self.drop_body_lines(
+                    ev, lambda line, want=key:
+                    self.row_key(line) == want)
+                proc = self.run_verify(
+                    self.complete_argv(ev, world), world["dev"])
+                self.assert_refuse(
+                    proc, "missing required row (%s)" % key)
+
+    def test_verdict_row_removed_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-noverdict")
+        self.drop_body_lines(
+            ev, lambda line: self.row_key(line)
+            == "baseline-verdict")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(
+            proc, "missing required row (baseline-verdict)")
+
+    def test_nested_row_missing_or_misparented_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-nonested")
+        self.drop_body_lines(
+            ev, lambda line: self.row_key(line) == self.NESTED_KEY)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "missing nested row")
+        ev = self.copy_ev(world, "ev-misnested")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        moved = [
+            line.replace("parent=%s" % self.NESTED_PARENT,
+                         "parent=test-client.sh", 1)
+            if self.row_key(line) == self.NESTED_KEY else line
+            for line in body]
+        self.rewrite_body(ev, heads, moved)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "mis-parented")
+
+    def test_subrun_missing_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-nosubrun")
+        self.drop_body_lines(
+            ev, lambda line: self.row_key(line) == "full-direct")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "missing subrun (full-direct)")
+
+    def test_subrun_duplicate_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-dupsubrun")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        dup = [line for line in body
+               if self.row_key(line) == "full-direct"]
+        self.assertEqual(len(dup), 1)
+        self.rewrite_body(ev, heads, body + dup)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "duplicate subrun (full-direct)")
+
+    def test_subrun_wrong_phase_refused(self):
+        # Right bytes attributed to the wrong phase: the full-direct
+        # row points at the compare-direct logpath (with that log's
+        # genuine digest), so the hash matches but the binding is
+        # wrong -- the verifier refuses the misattribution.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-subrun-phase")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        want = [line for line in body
+                if self.row_key(line) == "compare-direct"][0]
+        digest = re.search(r"log=([0-9a-f]+)", want).group(1)
+        logpath = re.search(r"logpath=(\S+)", want).group(1)
+        moved = []
+        for line in body:
+            if self.row_key(line) == "full-direct":
+                line = re.sub(r"log=[0-9a-f]+", "log=%s" % digest,
+                              line)
+                line = re.sub(r"logpath=\S+", "logpath=%s" % logpath,
+                              line)
+            moved.append(line)
+        self.rewrite_body(ev, heads, moved)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc)
+
+    def test_valid_hash_differing_bytes_refused(self):
+        # The recorded digest is genuine for the ORIGINAL bytes; the
+        # bytes on disk changed afterwards -- recomputation refuses.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-tampered")
+        with open(Path(ev) / "test-client.sh.log", "ab") as handle:
+            handle.write(b"tampered\n")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "digest mismatch (test-client.sh)")
+
+    def test_duplicate_and_contradictory_rows_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-duprow")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        one = [line for line in body
+               if self.row_key(line) == "test-client.sh"]
+        self.assertEqual(len(one), 1)
+        self.rewrite_body(ev, heads, body + one)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "duplicate row (test-client.sh)")
+        ev = self.copy_ev(world, "ev-contra")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        contra = [line.replace(" PASS ", " MISS ", 1) for line in one]
+        self.rewrite_body(ev, heads, body + contra)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc)
+
+    def test_substitute_inventory_refused(self):
+        # Rows for a foreign inventory (renamed driver keys) satisfy
+        # neither the required set nor the row vocabulary.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-substitute")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        renamed = [
+            "test-client-fake.sh" + line[len("test-client.sh"):]
+            if line.startswith("test-client.sh PASS ") else line
+            for line in body]
+        self.rewrite_body(ev, heads, renamed)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc)
+
+    def test_wrong_nonce_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-nonce")
+        self.retarget_header(ev, "freshness-nonce", "f" * 16)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "nonce mismatch")
+
+    def test_replayed_run_refused(self):
+        # A prior run's bindings replayed under fresh trusted inputs:
+        # the receipt is byte-genuine for its own run, but the
+        # requested run-id/nonce belong to another run -- refuse.
+        world = self.worlds["full"]
+        other = self.worlds["task"]
+        argv = self.complete_argv(world["ev"], world)
+        argv[argv.index("--run-id") + 1] = other["run_id"]
+        argv[argv.index("--nonce") + 1] = other["nonce"]
+        proc = self.run_verify(argv, world["dev"])
+        self.assert_refuse(proc, "run-id mismatch")
+
+    def test_fast_bundle_substitution_refused(self):
+        # The bundle tree bytes changed after the run (the lane's
+        # input is no longer the recorded tree) -- recomputation
+        # against the trusted handoff refuses. The tree is copied
+        # per-leg (the class world's checkout tree is shared).
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-fastbundle")
+        handoff = Path(ev) / "bundle-handoff.env"
+        raw = [line for line in handoff.read_text().splitlines()
+               if line.startswith("BUNDLE_TREE=")][0]
+        raw = raw.partition("=")[2]
+        tree = Path(raw)
+        if not tree.is_absolute():
+            tree = world["dev"] / tree
+        shadow = Path(ev) / "bundle-tree-shadow"
+        shutil.copytree(tree, shadow, symlinks=True)
+        handoff.write_text(
+            handoff.read_text().replace(
+                "BUNDLE_TREE=%s" % raw, "BUNDLE_TREE=%s" % shadow,
+                1))
+        victim = next(path for path in sorted(shadow.rglob("*"))
+                      if path.is_file() and not path.is_symlink())
+        with open(victim, "ab") as handle:
+            handle.write(b"substituted\n")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "bundle binding mismatch")
+
+    def test_install_bundle_substitution_refused(self):
+        # The staged archive is shadow-copied per-leg (the handoff
+        # path is absolute into the shared class world).
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-installbundle")
+        handoff = Path(ev) / "bundle-handoff.env"
+        raw = [line for line in handoff.read_text().splitlines()
+               if line.startswith("STAGED_ARCHIVE=")][0]
+        raw = raw.partition("=")[2]
+        shadow = Path(ev) / "staged-shadow.tar.gz"
+        shutil.copyfile(raw, shadow)
+        handoff.write_text(
+            handoff.read_text().replace(
+                "STAGED_ARCHIVE=%s" % raw,
+                "STAGED_ARCHIVE=%s" % shadow, 1))
+        with open(shadow, "ab") as handle:
+            handle.write(b"substituted\n")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "bundle binding mismatch")
+
+    def test_foreign_bundle_with_matching_fields_refused(self):
+        # An attacker-consistent bundle (receipt fields + bytes agree
+        # with each other) still fails the TRUSTED record: the handoff
+        # digests recorded at emit time disagree with the row.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-foreign")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        forged_tree = "1" * 64
+        forged_arch = "2" * 64
+        forged = []
+        for line in body:
+            if line.startswith("test-release-install.sh PASS "):
+                line = re.sub(r"treedigest=[0-9a-f]+",
+                              "treedigest=%s" % forged_tree, line)
+                line = re.sub(r"archivedigest=[0-9a-f]+",
+                              "archivedigest=%s" % forged_arch,
+                              line)
+            forged.append(line)
+        self.rewrite_body(ev, heads, forged)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "bundle binding mismatch")
+
+    def test_omitted_line_on_full_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-omitted")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        self.rewrite_body(ev, heads,
+                           body + ["omitted: test-client.sh"])
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "omitted line on full path")
+
+    def test_scope_mismatch_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-scope")
+        self.retarget_header(ev, "scope", "driver:test-client.sh")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "scope mismatch")
+        # A fallback receipt on the complete path refuses; retargeting
+        # its scope to full still refuses (bindings + required set).
+        fallback = self.worlds["fallback"]
+        argv = ["--manifest",
+                str(Path(fallback["ev"]) / "receipt.txt"),
+                "--rev", fallback["rev"], "--run-id", "bank-x",
+                "--nonce", "0" * 16]
+        proc = self.run_verify(argv, fallback["dev"])
+        self.assert_refuse(proc, "scope mismatch")
+        ev = self.copy_ev(fallback, "ev-scope-tampered")
+        self.retarget_header(ev, "scope", "full")
+        argv = ["--manifest", str(Path(ev) / "receipt.txt"),
+                "--rev", fallback["rev"], "--run-id", "bank-x",
+                "--nonce", "0" * 16]
+        proc = self.run_verify(argv, fallback["dev"])
+        self.assert_refuse(proc)
+
+    def test_missing_freshness_marker_refused(self):
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-nomarker")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        del heads["freshness-nonce"]
+        self.rewrite_body(ev, heads, body)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "missing freshness marker")
+
+    def test_miss_surviving_log_real_reader_refuses(self):
+        # Moved from the writer stage (reader half): the MISS row
+        # carries a genuine log digest (verified by recomputation)
+        # AND the complete path still refuses on the MISS status.
+        # Control: tampered MISS bytes refuse on the digest instead.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-misssurv")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        flipped = [
+            line.replace(" PASS ", " MISS ", 1)
+            if line.startswith("test-client.sh PASS ") else line
+            for line in body]
+        self.rewrite_body(ev, heads, flipped)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "missed row (test-client.sh)")
+        ev = self.copy_ev(world, "ev-misssurv-tampered")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        flipped = [
+            line.replace(" PASS ", " MISS ", 1)
+            if line.startswith("test-client.sh PASS ") else line
+            for line in body]
+        self.rewrite_body(ev, heads, flipped)
+        with open(Path(ev) / "test-client.sh.log", "ab") as handle:
+            handle.write(b"tampered\n")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "digest mismatch (test-client.sh)")
+
+    def test_nonce_none_real_reader_refuses(self):
+        # Moved from the writer stage (reader half): the direct-writer
+        # grammar exception parses but the complete path refuses it.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-noncenone")
+        self.retarget_header(ev, "freshness-nonce", "none")
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "nonce mismatch")
+
+    # -- unresolved-identity refusals (controller gap) ------------------
+    def test_unresolved_identity_headers_refused(self):
+        # Each of (a) proxy-pair unresolved, (b) checker-pin
+        # unresolved, (c) non-sha / malformed-sha values in either
+        # header refuses on EVERY header-reading path (full + task
+        # exercised here; fallback shares the reader). Control: the
+        # genuine sha-pair/sha-pin receipt still accepts.
+        bads = {
+            "proxy-pair": ["unresolved", "not-a-hash",
+                           "z" * 64 + ":" + "0" * 64,
+                           "0" * 64],
+            "checker-pin": ["unresolved", "not-a-hash",
+                            "z" * 40, "0" * 39],
+        }
+        for label in ("full", "task"):
+            world = self.worlds[label]
+            argv_tail = [] if label == "full" else ["--allow-task"]
+            for header, values in bads.items():
+                for value in values:
+                    with self.subTest(path=label, header=header,
+                                      value=value[:12]):
+                        ev = self.copy_ev(world, "ev-ident")
+                        self.retarget_header(ev, header, value)
+                        proc = self.run_verify(
+                            self.complete_argv(ev, world)
+                            + argv_tail,
+                            world["dev"])
+                        self.assert_refuse(proc, "identity header")
+        for label in ("full", "task"):
+            world = self.worlds[label]
+            argv_tail = [] if label == "full" else ["--allow-task"]
+            proc = self.run_verify(
+                self.complete_argv(world["ev"], world) + argv_tail,
+                world["dev"])
+            self.assert_accept(
+                proc, "full receipt ok" if label == "full"
+                else "task receipt ok")
+
+    # -- cross-row binding refusals ------------------------------------
+    def test_ordinary_row_wrong_step_log_refused(self):
+        # Step A's row points at step B's log WITH B's genuine digest:
+        # the hash matches, but the step-manifest binding (key A owns
+        # A's log) does not -- refuse, proving the binding is not the
+        # hash.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-wronglog")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        donor = [line for line in body
+                 if self.row_key(line) == "test-c-output.sh"][0]
+        digest = re.search(r"log=([0-9a-f]+)", donor).group(1)
+        path = re.search(r"path='([^']+)'", donor).group(1)
+        moved = []
+        for line in body:
+            if self.row_key(line) == "test-client.sh":
+                line = re.sub(r"log=[0-9a-f]+", "log=%s" % digest,
+                              line)
+                line = re.sub(r"digest=[0-9a-f]+",
+                              "digest=%s" % digest, line)
+                line = re.sub(r"path='[^']+'", "path='%s'" % path,
+                              line)
+            moved.append(line)
+        self.rewrite_body(ev, heads, moved)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc)
+
+    def test_ordinary_row_prior_run_log_refused(self):
+        # A prior run's receipt + step-manifest replayed under fresh
+        # trusted inputs (headers retargeted to the new run, manifest
+        # still bound to the old run-id): digests match, the run
+        # binding does not -- refuse.
+        world = self.worlds["full"]
+        other = self.worlds["task"]
+        ev = self.copy_ev(world, "ev-priorrun")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        heads["run-id"] = other["run_id"]
+        heads["freshness-nonce"] = other["nonce"]
+        self.rewrite_body(ev, heads, body)
+        argv = self.complete_argv(ev, world)
+        argv[argv.index("--run-id") + 1] = other["run_id"]
+        argv[argv.index("--nonce") + 1] = other["nonce"]
+        proc = self.run_verify(argv, world["dev"])
+        self.assert_refuse(proc, "run-id mismatch")
+
+    def test_blocked_manifest_entry_bound(self):
+        # A receipt carrying a BLOCKED row (genuine manifest entry
+        # underneath, as the genuine record_blocked appends) refuses
+        # FOR the blocked status -- the reason names blocked-status,
+        # proving the binding held through the refusal.
+        world = self.worlds["full"]
+        ev = self.copy_ev(world, "ev-blocked")
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        blocked = []
+        for line in body:
+            if line.startswith("test-client.sh PASS "):
+                cmd = re.search(r"cmd='((?:[^']|'')*)'", line)
+                log = re.search(r"log=([0-9a-f]+)", line).group(1)
+                line = ("test-client.sh BLOCKED rc=- cmd='%s' "
+                        "log=%s reason='v2 blocked'" % (
+                            cmd.group(1) if cmd else "x", log))
+            blocked.append(line)
+        self.rewrite_body(ev, heads, blocked)
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "blocked-status")
+
+    def test_exportless_default_pair_accepts(self):
+        # Honest export-less run with the pair provisioned ONLY at the
+        # driver's own default (fixture seam, no export): the receipt
+        # renders the default pair and the complete path accepts (the
+        # honest-leg companion to the unresolved refusal above).
+        fix = self.direct_setup()
+        dev = fix["dev"]
+        rev = self.git(dev, "rev-parse", "HEAD",
+                       check=True).stdout.strip()
+        pair = self.make_pairdir("pair-default", b"shim-default",
+                                 b"proxy-default")
+        ev = self.fresh_path("ev-exportless")
+        ev.mkdir()
+        nonce = fresh_nonce()
+        run_id = "bank-20260601T000000Z-%s-%s" % (rev[:7],
+                                                  nonce[:6])
+        self.planted_request(ev, rev, run_id, nonce, "full")
+        env = dict(fix["env"], HASKOKI_EVIDENCE_DIR=str(ev),
+                   HASKOKI_IMAGE=DIRECT_FIXED_IMAGE_ID,
+                   HASKOKI_FAKE_PROXY_DIR_DEFAULT=str(pair))
+        self.assertNotIn("HASKOKI_PROXY_DIR", env)
+        proc = self.run_direct(dev, env, [])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout[-6000:] + proc.stderr[-6000:])
+        heads, _summary, _body = self.split_receipt(
+            (ev / "receipt.txt").read_text())
+        self.assertEqual(heads["proxy-pair"],
+                         self.pair_hash(b"shim-default",
+                                        b"proxy-default"))
+        proc = self.run_verify(
+            ["--manifest", str(ev / "receipt.txt"), "--rev", rev,
+             "--run-id", run_id, "--nonce", nonce],
+            dev)
+        self.assert_accept(proc, "full receipt ok")
+
+    # -- push receipts --------------------------------------------------
+    def push_world(self, name="ev-pushmut"):
+        world = self.worlds["task"]
+        ev = self.copy_ev(world, name)
+        heads, _summary, body = self.split_receipt(
+            self.read_receipt(ev))
+        heads["ci-run"] = "47106510870"
+        heads["ci-attempt"] = "1"
+        self.rewrite_body(ev, heads, body)
+        return world, ev
+
+    def test_push_receipt_under_allow_task_refused(self):
+        # --allow-task is local-matrix-only: any ci-run header refuses
+        # with the frozen reason.
+        world, ev = self.push_world()
+        proc = self.run_verify(
+            self.complete_argv(ev, world) + ["--allow-task"],
+            world["dev"])
+        self.assert_refuse(
+            proc, "non-local task matrix (ci-run present)")
+
+    def test_push_receipt_on_complete_path_refused(self):
+        # Without --push-advisory the complete path refuses push
+        # receipts, naming the exact mode/scope string.
+        world, ev = self.push_world()
+        proc = self.run_verify(self.complete_argv(ev, world),
+                               world["dev"])
+        self.assert_refuse(proc, "mode=task scope=full")
+
+    def test_push_advisory_mismatched_inputs_refused(self):
+        _world, ev = self.push_world()
+        world = self.worlds["task"]
+        base = ["--manifest", str(Path(ev) / "receipt.txt"),
+                "--push-advisory", "--ci-run", "47106510870",
+                "--ci-attempt", "1", "--push-sha", world["rev"]]
+        for argv in (
+                [a if a != "47106510870" else "1" for a in base],
+                [a if a != world["rev"] else "0" * 40
+                 for a in base]):
+            proc = self.run_verify(argv, world["dev"])
+            self.assert_refuse(proc)
+
+    # -- frozen CLI shape ------------------------------------------------
+    def test_scoped_invocation_rejects_nonce_and_run_id(self):
+        world = self.worlds["cell"]
+        proc = self.run_verify(
+            ["--manifest", str(world["receipt"]),
+             "--scope", "driver:%s" % world["name"],
+             "--rev", world["rev"], "--run-id", "x",
+             "--nonce", "0" * 16],
+            self.tmp)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("usage: verify-manifest.py", proc.stderr)
+
+    def test_legacy_invocation_rejects_nonstandard_attempt(self):
+        proc = self.run_verify(
+            ["--legacy-ci", "47106510870", "abc",
+             "--bytes", str(self.tmp), "--rev", "0" * 40],
+            self.tmp)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("usage: verify-manifest.py", proc.stderr)
+
+    # -- legacy CI bridge -------------------------------------------------
+    # Grounded on the genuine run 47106510870 (attempt 1, head
+    # eefdc0bf, conclusion success, 2026-12-03): the canned payloads
+    # below mirror its genuine Runs/Jobs/Artifacts API shapes
+    # (recorded 2026-12-15; the live-conformance leg re-checks the
+    # eligibility predicate against the genuine API). Refresh
+    # procedure when the retained set expires: re-record the three
+    # payloads (run, attempt-1 jobs, artifacts listing) from the API,
+    # re-derive the 21-member partition in
+    # test_legacy_grounded_partition, and update the recorded IDs.
+    # The SKIP guard below applies ONLY to the live-conformance leg;
+    # every accept/refusal leg serves canned bytes and never skips.
+    LEGACY_RUN_ID = "47106510870"
+    LEGACY_HEAD = "eefdc0bffeb2698525767224f8ae6ded72392f6d"
+    LEGACY_REQUIRED_JOBS = (
+        "haskell", "haskell-usdt", "c-drivers", "bundle",
+        "demo-image-build", "demo-image-shards (contracts)",
+        "demo-image-shards (full)", "demo-image-shards (compare)",
+        "demo-image", "pkcs11-fast",
+    )
+    LEGACY_REQUIRED_MEMBERS = (
+        "haskell-test-log", "haskell-usdt-logs", "c-drivers-logs",
+        "release-bundle", "producer-provenance", "release-sdist",
+        "demo-image-candidate", "demo-image-shard-contracts",
+        "demo-image-shard-full", "demo-image-shard-compare",
+        "demo-image-tested", "pkcs11-fast-report",
+    )
+    # Each of the 21 retained members partitioned with its rationale
+    # (12 required above + 9 informational: absence tolerated).
+    LEGACY_INFORMATIONAL = {
+        "pkcs11-kat-report": "kat lane is informational",
+        "pkcs11-kat-shard-0": "kat lane is informational",
+        "pkcs11-kat-shard-1": "kat lane is informational",
+        "pkcs11-kat-shard-2": "kat lane is informational",
+        "pkcs11-kat-shard-3": "kat lane is informational",
+        "pkcs11-fuzz-report": "fuzz lane is informational",
+        "demo-image-runs": "build-runs log bundle (provenance)",
+        "demo-image-build-runs": "build-runs log bundle (provenance)",
+        "mingulov~haskoki~7F4F1B.dockerbuild":
+            "builder provenance (informational)",
+    }
+
+    def legacy_payloads(self, variant="eligible"):
+        run = {"id": 47106510870, "run_attempt": 1,
+               "head_sha": self.LEGACY_HEAD, "conclusion": "success",
+               "status": "completed"}
+        jobs = [
+            {"id": 144253646949, "name": "release-request",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144255182477, "name": "bundle", "run_attempt": 1,
+             "conclusion": "success", "status": "completed"},
+            {"id": 144255182633, "name": "haskell-usdt",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144255182662, "name": "haskell", "run_attempt": 1,
+             "conclusion": "success", "status": "completed"},
+            {"id": 144255182664, "name": "fetch-data",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144255182669, "name": "c-drivers",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144266172330, "name": "pkcs11-fast",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144266172368, "name": "demo-image-build",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144273063229, "name": "demo-image-shards (full)",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144273063256,
+             "name": "demo-image-shards (contracts)",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144273063271,
+             "name": "demo-image-shards (compare)",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+            {"id": 144298046316, "name": "demo-image",
+             "run_attempt": 1, "conclusion": "success",
+             "status": "completed"},
+        ]
+        artifacts = [
+            {"id": 15721354130, "name": "haskell-test-log",
+             "expired": False},
+            {"id": 15718814209, "name": "haskell-usdt-logs",
+             "expired": False},
+            {"id": 15720073341, "name": "c-drivers-logs",
+             "expired": False},
+            {"id": 15720069485, "name": "release-bundle",
+             "expired": False},
+            {"id": 15722006158, "name": "producer-provenance",
+             "expired": False},
+            {"id": 15720979250, "name": "release-sdist",
+             "expired": False},
+            {"id": 15722283769, "name": "demo-image-candidate",
+             "expired": False},
+            {"id": 15726786551,
+             "name": "demo-image-shard-contracts", "expired": False},
+            {"id": 15727665809, "name": "demo-image-shard-full",
+             "expired": False},
+            {"id": 15727570902, "name": "demo-image-shard-compare",
+             "expired": False},
+            {"id": 15726713742, "name": "demo-image-tested",
+             "expired": False},
+            {"id": 15721764965, "name": "pkcs11-fast-report",
+             "expired": False},
+        ]
+        attempt2 = None
+        if variant == "multi-attempt":
+            run["run_attempt"] = 2
+            attempt2 = {"total_count": 1, "jobs": [
+                {"id": 144266172330, "name": "pkcs11-fast",
+                 "run_attempt": 2, "conclusion": "failure",
+                 "status": "completed"}]}
+        elif variant == "failed-conclusion":
+            run["conclusion"] = "failure"
+        elif variant == "producer-missing":
+            jobs = [job for job in jobs
+                    if job["name"] != "pkcs11-fast"]
+        return {"run": run, "jobs": jobs, "artifacts": artifacts,
+                "attempt2": attempt2}
+
+    def serve_legacy(self, payloads):
+        """Canned API server for the legacy consumer (per-leg)."""
+        run_id = self.LEGACY_RUN_ID
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802 (stdlib handler name)
+                path = self.path.split("?", 1)[0]
+                if path.endswith("/actions/runs/%s" % run_id):
+                    body = payloads["run"]
+                elif path.endswith("/attempts/1/jobs"):
+                    body = {"total_count": len(payloads["jobs"]),
+                            "jobs": payloads["jobs"]}
+                elif path.endswith("/attempts/2/jobs"):
+                    if payloads["attempt2"] is None:
+                        self.send_response(404)
+                        self.send_header("Content-Type",
+                                         "application/json")
+                        self.end_headers()
+                        self.wfile.write(b'{"message":"Not Found"}')
+                        return
+                    body = payloads["attempt2"]
+                elif path.endswith("/artifacts"):
+                    body = {"total_count":
+                            len(payloads["artifacts"]),
+                            "artifacts": payloads["artifacts"]}
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                data = json.dumps(body).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), Handler)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever,
+                                  daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 10)
+        return "http://127.0.0.1:%d" % server.server_port
+
+    def legacy_bytes(self, members="all"):
+        """Fixture artifact set (one small file per member name)."""
+        byted = self.fresh_path("legacy-bytes")
+        byted.mkdir()
+        want = self.LEGACY_REQUIRED_MEMBERS if members == "all" \
+            else members
+        for name in want:
+            (byted / name).write_bytes(
+                b"legacy fixture bytes for %s\n" % name.encode())
+        return byted
+
+    def run_legacy(self, payloads, byted, attempt="1", rev=None):
+        base = self.serve_legacy(payloads)
+        return self.run_verify(
+            ["--legacy-ci", self.LEGACY_RUN_ID, attempt,
+             "--bytes", str(byted), "--rev",
+             self.LEGACY_HEAD if rev is None else rev],
+            self.tmp,
+            {"HASKOKI_GH_API_BASE": base,
+             "HASKOKI_GH_REPO": "fixture/repo"})
+
+    def test_legacy_grounded_partition(self):
+        # The 21-member retained set partitions into exactly the 12
+        # required + the 9 informational (each with its rationale);
+        # the fast lane's single file is not a full receipt.
+        required = set(self.LEGACY_REQUIRED_MEMBERS)
+        info = set(self.LEGACY_INFORMATIONAL)
+        self.assertEqual(len(required), 12)
+        self.assertEqual(len(info), 9)
+        self.assertFalse(required & info)
+        self.assertEqual(len(required | info), 21)
+        self.assertIn("pkcs11-fast-report", required)
+        self.assertNotIn("pkcs11-fast-results.json", required)
+
+    def test_legacy_ci_accepts_grounded_run(self):
+        proc = self.run_legacy(self.legacy_payloads("eligible"),
+                               self.legacy_bytes())
+        self.assert_accept(proc, "legacy receipt ok")
+        # Legacy digests are recorded-not-verified: each required
+        # member's digest is RECOMPUTED at consumption and RECORDED
+        # for audit (bound to the listing's artifact ID).
+        for name in self.LEGACY_REQUIRED_MEMBERS:
+            digest = hashlib.sha256(
+                b"legacy fixture bytes for %s\n" % name.encode()
+            ).hexdigest()
+            self.assertIn("digest %s %s" % (name, digest),
+                          proc.stdout)
+
+    def test_legacy_multi_attempt_run_refused(self):
+        payloads = self.legacy_payloads("multi-attempt")
+        for attempt in ("1", "2"):
+            with self.subTest(attempt=attempt):
+                proc = self.run_legacy(payloads,
+                                       self.legacy_bytes(),
+                                       attempt=attempt)
+                self.assert_refuse(proc)
+
+    def test_legacy_missing_required_refuses(self):
+        members = [name for name in self.LEGACY_REQUIRED_MEMBERS
+                   if name != "pkcs11-fast-report"]
+        proc = self.run_legacy(self.legacy_payloads("eligible"),
+                               self.legacy_bytes(members))
+        self.assert_refuse(proc, "pkcs11-fast-report")
+
+    def test_legacy_missing_informational_eligible(self):
+        # The informational members are absent from the bytes dir
+        # (only the required subset is submitted) -- still accepts.
+        proc = self.run_legacy(self.legacy_payloads("eligible"),
+                               self.legacy_bytes())
+        self.assert_accept(proc, "legacy receipt ok")
+
+    def test_legacy_failed_conclusion_refused(self):
+        proc = self.run_legacy(
+            self.legacy_payloads("failed-conclusion"),
+            self.legacy_bytes())
+        self.assert_refuse(proc)
+
+    def test_legacy_producer_missing_refused(self):
+        proc = self.run_legacy(
+            self.legacy_payloads("producer-missing"),
+            self.legacy_bytes())
+        self.assert_refuse(proc, "pkcs11-fast")
+
+    def test_legacy_rev_mismatch_refused(self):
+        proc = self.run_legacy(self.legacy_payloads("eligible"),
+                               self.legacy_bytes(), rev="0" * 40)
+        self.assert_refuse(proc, "rev mismatch")
+
+    def test_legacy_ci_never_satisfies_local_merge(self):
+        # Legacy acceptance is not a local full receipt: the bytes
+        # dir carries no receipt.txt, so the SEPARATE local gate (the
+        # complete path, which the merge helper consults for the
+        # local proof) refuses it. The merge helper itself re-proves
+        # this at the consumer stage.
+        byted = self.legacy_bytes()
+        proc = self.run_legacy(self.legacy_payloads("eligible"),
+                               byted)
+        self.assert_accept(proc, "legacy receipt ok")
+        self.assertFalse((byted / "receipt.txt").exists())
+        proc = self.run_verify(
+            ["--manifest", str(byted / "receipt.txt"),
+             "--rev", self.LEGACY_HEAD, "--run-id", "bank-x",
+             "--nonce", "0" * 16],
+            self.tmp)
+        self.assert_refuse(proc)
+        # The banked admission path never falls back to the legacy
+        # consumer (modern verify only): the shipped controller
+        # carries no legacy invocation.
+        self.assertNotIn("legacy-ci", BANK_RUN.read_text())
+
+    def test_legacy_grounded_run_live_conformance(self):
+        # Live re-check of the eligibility predicate against the
+        # genuine API (metadata only, no byte downloads). SKIP guard
+        # (test-only): without network access or once the retained
+        # set expires, the leg skips with the refresh procedure
+        # (see the class comment above).
+        try:
+            sock = socket.create_connection(
+                ("api.github.com", 443), timeout=10)
+        except OSError as exc:
+            self.skipTest("no API reachability (%s); refresh: "
+                         "re-record the run/jobs/artifacts payloads "
+                         "above from run %s" % (exc,
+                                                 self.LEGACY_RUN_ID))
+            return
+        sock.close()
+        import urllib.request
+        base = "https://api.github.com/repos/mingulov/haskoki"
+        try:
+            with urllib.request.urlopen(
+                    "%s/actions/runs/%s" % (base,
+                                            self.LEGACY_RUN_ID),
+                    timeout=30) as handle:
+                run = json.load(handle)
+        except Exception as exc:
+            self.skipTest("API read failed (%s); refresh: re-record "
+                         "the payloads above" % exc)
+            return
+        self.assertEqual(run["run_attempt"], 1)
+        self.assertEqual(run["head_sha"], self.LEGACY_HEAD)
+        self.assertEqual(run["conclusion"], "success")
+        try:
+            with urllib.request.urlopen(
+                    "%s/actions/runs/%s/attempts/2/jobs?per_page=5"
+                    % (base, self.LEGACY_RUN_ID),
+                    timeout=30) as handle:
+                attempt2 = json.load(handle)
+            jobs = attempt2.get("jobs", None)
+        except urllib.error.HTTPError as exc:
+            jobs = [] if exc.code == 404 else None
+        except Exception:
+            jobs = None
+        if jobs is None:
+            self.skipTest("attempt-2 probe inconclusive; refresh: "
+                         "re-record the payloads above")
+            return
+        self.assertEqual(jobs, [])
+
+    # -- anti-drift ---------------------------------------------------
+    def verifier_module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "verify_manifest", str(VERIFY_MANIFEST))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_verifier_full_set_matches_matrix_and_inventory(self):
+        # The verifier's required full set == the matrix local_full
+        # executable rows + the inventory direct+nested keys + the
+        # two off-inventory keys (ABI-negative leg + packager row).
+        module = self.verifier_module()
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        with open(SCRIPTS / "driver-inventory.json") as handle:
+            inventory = json.load(handle)["drivers"]
+        driver_keys = {entry["name"] for entry in inventory
+                       if entry["role"] in ("container", "host",
+                                            "nested")}
+        driver_keys |= {self.ABI_NEGATIVE_KEY,
+                        self.MAKE_RELEASE_KEY}
+        matrix_full = set()
+        for row in matrix["rows"]:
+            cell = row["cells"].get("local_full") or {}
+            if cell.get("owner") not in (None, "none") \
+                    and (cell.get("cmd") or
+                         cell.get("status") != "staged-pending"):
+                matrix_full.add(row["key"])
+        missing = set(self.GATE_KEYS) - matrix_full
+        self.assertEqual(missing, set())
+        verifier_full = set(module.REQUIRED_FULL_NON_DRIVER) \
+            | set(module.inventory_driver_keys(
+                [dict(e) for e in inventory]))
+        self.assertEqual(verifier_full & set(self.GATE_KEYS),
+                         set(self.GATE_KEYS))
+        self.assertTrue(driver_keys <= verifier_full)
+
+    def test_verifier_task_set_matches_row0(self):
+        # The verifier's task set == the frozen ROW-0 literal, which
+        # is the plan's task set (independent anti-drift assertion
+        # outside the matrix file).
+        module = self.verifier_module()
+        self.assertEqual(tuple(module.REQUIRED_TASK_KEYS),
+                         self.TASK_KEYS)
+
+    def test_task4_fixtures_derive_from_owned_cells(self):
+        # Frozen naming rule: the manifest-verifier row's stage-4
+        # local cells carry the staged suite command; nothing else
+        # in the file is stage-4-owned.
+        with open(MATRIX_FILE) as handle:
+            matrix = json.load(handle)
+        by_key = {row["key"]: row for row in matrix["rows"]}
+        row = by_key["manifest-verifier"]
+        for column in ("local_task", "local_full"):
+            cell = row["cells"][column]
+            self.assertEqual(cell["owner"], 4)
+            self.assertNotIn("staged-pending",
+                             cell.get("status", ""))
+            self.assertIn("TestVerifier", cell["cmd"])
+        owned = [(row["key"], column)
+                 for row in matrix["rows"]
+                 for column, cell in row["cells"].items()
+                 if isinstance(cell, dict)
+                 and cell.get("owner") == 4]
+        self.assertEqual(sorted(owned),
+                         [("manifest-verifier", "local_full"),
+                          ("manifest-verifier", "local_task")])
+
+
+class TestMarkers(VerifierWorldMixin, unittest.TestCase):
+    """Completion-marker emission through the genuine entry point.
+
+    Exact bytes + exits, all four marker paths (full/task/advisory/
+    static-only), including failure-withholds-success.
+    """
+
+    FULL_MARKER = "gates-full-ok"
+    TASK_MARKER = "gates-task-ok (not release evidence)"
+    ADVISORY_MARKER = "gates-advisory"
+    STATIC_LINE = ("GATES: static-only smoke done (NOT a full pass: "
+                   "build, suites, evidence skipped)")
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        helper = cls("runTest")
+        helper.setUp()
+        cls.addClassCleanup(shutil.rmtree, helper.tmp,
+                            ignore_errors=True)
+        cls.worlds = {
+            "full": helper.verifier_direct_world("full"),
+            "task": helper.verifier_direct_world("task"),
+            "advisory": helper.verifier_direct_world(
+                "task", request=False, tag="advisory"),
+        }
+
+    def test_marker_full_path(self):
+        proc = self.worlds["full"]["proc"]
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn(self.FULL_MARKER, proc.stdout.splitlines())
+        self.assertNotIn(self.TASK_MARKER, proc.stdout.splitlines())
+        self.assertNotIn(self.ADVISORY_MARKER,
+                         proc.stdout.splitlines())
+
+    def test_marker_task_path(self):
+        proc = self.worlds["task"]["proc"]
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn(self.TASK_MARKER, proc.stdout.splitlines())
+        self.assertNotIn(self.FULL_MARKER, proc.stdout.splitlines())
+        self.assertNotIn(self.ADVISORY_MARKER,
+                         proc.stdout.splitlines())
+
+    def test_marker_advisory_path(self):
+        proc = self.worlds["advisory"]["proc"]
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn(self.ADVISORY_MARKER, proc.stdout.splitlines())
+        self.assertNotIn(self.FULL_MARKER, proc.stdout.splitlines())
+        self.assertNotIn(self.TASK_MARKER, proc.stdout.splitlines())
+
+    def test_marker_static_only_keeps_line(self):
+        fix = self.direct_setup()
+        proc = self.run_direct(fix["dev"], fix["env"],
+                               ["--static-only"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn(self.STATIC_LINE, proc.stdout.splitlines())
+        for marker in (self.FULL_MARKER, self.TASK_MARKER,
+                       self.ADVISORY_MARKER):
+            self.assertNotIn(marker, proc.stdout.splitlines())
+
+    def test_marker_failure_withholds_success(self):
+        # A failing full run exits nonzero and emits NO success
+        # marker (the checker gate refusal fails the fast step).
+        fix = self.direct_setup()
+        clone, head = self.make_ambient_checker()
+        fix["env"]["PKCS11_CHECK_DIR"] = str(clone)
+        self.repin_tree_baseline(fix, head,
+                                 content_pin=SYNTH_CHECKER_PIN)
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertNotEqual(proc.returncode, 0)
+        for marker in (self.FULL_MARKER, self.TASK_MARKER,
+                       self.ADVISORY_MARKER):
+            self.assertNotIn(marker, proc.stdout.splitlines())
+
+
+class TestAdmission(VerifierWorldMixin, unittest.TestCase):
+    """Genuine-admission legs: genuine bank-run binary + fixture outer
+    git repo (no mocks: the bank binary is byte-identical, the store is
+    a genuine git repo, reads go through the shipped store_read, and
+    receipts verify through the genuine verifier)."""
+
+    # -- world ------------------------------------------------------
+    def task_key_split(self):
+        """(executed non-gate keys, omitted keys) from frozen inputs."""
+        with open(SCRIPTS / "driver-inventory.json") as handle:
+            inventory = json.load(handle)["drivers"]
+        full_drivers = {entry["name"] for entry in inventory
+                        if entry["role"] in ("container", "host",
+                                             "nested")}
+        full_drivers |= {self.ABI_NEGATIVE_KEY,
+                         self.MAKE_RELEASE_KEY}
+        executed = [key for key in self.TASK_KEYS
+                    if key not in self.GATE_KEYS]
+        omitted = sorted(full_drivers - set(executed))
+        self.assertEqual(len(executed) + len(self.GATE_KEYS), 21)
+        self.assertEqual(len(omitted), 13)
+        return executed, omitted
+
+    def admission_world(self, name="adm", classifier=None,
+                        prev_mode="full"):
+        """Bank world with the v2 stub runner (genuine v2 bytes)."""
+        outer = self.make_outer(name="ws-%s" % name)
+        checker_remote, c1, c2 = self.make_checker()
+        src = self.make_source(
+            {"app.txt": "v1\n",
+             ".gate-modes-active": "gate-modes-active\n"},
+            name="src-%s" % name)
+        parent = self.git(src, "rev-parse", "HEAD",
+                          check=True).stdout.strip()
+        self.write_files(src, self.baseline_files(c2))
+        bank = self.install_bank_stage4(src, classifier)
+        head = self.commit_all(src, "head with harness")
+        pair = self.make_pairdir(
+            "pair-%s" % name, b"shim-%s" % name.encode(),
+            b"proxy-%s" % name.encode())
+        toolchain = "sha256:" + "22" * 32
+        self.make_store(outer, {parent: {
+            "mode": prev_mode, "checker": c2,
+            "proxy": self.pair_hash(
+                b"shim-%s" % name.encode(),
+                b"proxy-%s" % name.encode()),
+            "image": toolchain}})
+        runner = self.write_stub(self.tmp / ("v2-run-%s.sh" % name),
+                                 STUB_V2_RUNNER)
+        env = self.standard_env(outer, runner, checker_remote, pair,
+                                toolchain)
+        executed, omitted = self.task_key_split()
+        env["HASKOKI_STUB_GATE_KEYS"] = ",".join(self.GATE_KEYS)
+        env["HASKOKI_STUB_TASK_KEYS"] = ",".join(executed)
+        env["HASKOKI_STUB_OMITTED_KEYS"] = ",".join(omitted)
+        return {"outer": outer, "src": src, "parent": parent,
+                "head": head, "pair": pair, "toolchain": toolchain,
+                "bank": bank, "runner": runner, "env": env,
+                "c1": c1, "c2": c2,
+                "checker_remote": checker_remote}
+
+    def run_admission(self, world, fault=None, args=(),
+                      env_extra=None, cwd=None, rev=None):
+        """One bank run; returns (proc, nonce, evidence dir or None)."""
+        env = dict(world["env"])
+        env.update(env_extra or {})
+        if fault is not None:
+            env["BANK_RUN_FAULT_AT"] = fault
+        nonce = fresh_nonce()
+        target = world["head"] if rev is None else rev
+        proc = subprocess.run(
+            ["sh", str(world["bank"]), "--rev", target,
+             "--nonce", nonce, *args],
+            cwd=str(world["src"] if cwd is None else cwd),
+            env=env, capture_output=True, text=True)
+        try:
+            ev = self.evidence_dir(world["outer"], target, nonce)
+        except AssertionError:
+            ev = None
+        return proc, nonce, ev
+
+    def run_repair(self, world, rev, fault=None, cwd=None,
+                   env_extra=None):
+        """One --repair-store run (CWD-independent by construction)."""
+        env = dict(self.env_base,
+                   HASKOKI_WS_ROOT=str(world["outer"]))
+        env.update(env_extra or {})
+        if fault is not None:
+            env["BANK_RUN_FAULT_AT"] = fault
+        return subprocess.run(
+            ["sh", str(world["bank"]), "--repair-store", rev],
+            cwd=str(world["src"] if cwd is None else cwd),
+            env=env, capture_output=True, text=True)
+
+    def spawn_bank(self, world, fault=None, args=(), env_extra=None):
+        """Non-blocking bank run (for rendezvous legs)."""
+        env = dict(world["env"])
+        env.update(env_extra or {})
+        if fault is not None:
+            env["BANK_RUN_FAULT_AT"] = fault
+        nonce = fresh_nonce()
+        proc = subprocess.Popen(
+            ["sh", str(world["bank"]), "--rev", world["head"],
+             "--nonce", nonce, *args],
+            cwd=str(world["src"]), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True)
+        self.addCleanup(
+            lambda: proc.poll() is None and proc.kill())
+        return proc, nonce
+
+    def wait_for_file(self, path, timeout=120):
+        """Poll for a rendezvous file (anti-hang only, unasserted)."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if Path(path).exists():
+                return True
+            time.sleep(0.2)
+        return Path(path).exists()
+
+    def store_of(self, world):
+        return world["outer"] / "ws" / "evidence" / "bank-receipts"
+
+    def generations(self, world, rev):
+        store = self.store_of(world)
+        return sorted(path.name for path in store.iterdir()
+                      if path.is_dir() and not path.is_symlink()
+                      and path.name.startswith(rev + "-"))
+
+    def link_target(self, world, rev):
+        return os.readlink(self.store_of(world) / rev)
+
+    def committed_link_target(self, world, rev):
+        proc = self.git(world["outer"], "show",
+                        "HEAD:ws/evidence/bank-receipts/%s" % rev)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout.strip()
+
+    def commit_subjects(self, world):
+        proc = self.git(world["outer"], "log", "--format=%s",
+                        check=True)
+        return proc.stdout.splitlines()
+
+    def assert_admitted(self, world, rev, run_id):
+        """The generation is linked + served-proofed + committed."""
+        store = self.store_of(world)
+        gen = store / ("%s-%s" % (rev, run_id))
+        self.assertTrue((gen / "receipt.txt").is_file())
+        self.assertTrue((gen / "generation.json").is_file())
+        members = json.loads(
+            (gen / "generation.json").read_text())["members"]
+        self.assertEqual(sorted(members),
+                         ["generation.json", "receipt.txt"])
+        target = self.link_target(world, rev)
+        self.assertEqual(target.rstrip("/"), gen.name)
+        self.assertTrue(
+            (store / (".linked-%s-%s" % (rev, run_id))).exists())
+        self.assertEqual(self.committed_link_target(world, rev),
+                         target)
+        subjects = self.commit_subjects(world)
+        self.assertIn("bank-admit %s %s" % (rev, run_id), subjects)
+
+    # -- admission smoke ------------------------------------------------
+    def test_real_admission_and_rerun_preservation(self):
+        # THE point where genuine admission starts: genuine bank-run
+        # + the GENUINE production runner (transplanted direct world,
+        # forced full) + genuine verifier + genuine store (checker
+        # provisioned via the genuine prepare_checker over a file://
+        # fixture remote). Three same-rev runs: the pointer follows
+        # the newest, the newest served generation is retained as
+        # grace, older ones prune; every read stays coherent.
+        fix = TestTaskMode.real_chain_world(
+            self, [({"app.txt": "v2\n"}, "classified head")],
+            name="t4real")
+        rev = fix["head"]
+        run_ids = []
+        for deep in range(3):
+            self.snapshot_bundle_template(fix["src"],
+                                          fix["bundle_template"])
+            proc, nonce = self.run_bank(fix["bank"], rev,
+                                        fix["src"], fix["env"],
+                                        args=("--force-full",))
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            self.assertIn("gates-full-ok",
+                          proc.stdout.splitlines())
+            ev = self.evidence_dir(fix["outer"], rev, nonce)
+            run_id = self.read_json(
+                ev / "run-request.json")["run_id"]
+            run_ids.append(run_id)
+            store = fix["outer"] / "ws" / "evidence" \
+                / "bank-receipts"
+            gen = store / ("%s-%s" % (rev, run_id))
+            self.assertTrue((gen / "receipt.txt").is_file())
+            self.assertEqual(
+                os.readlink(store / rev).rstrip("/"), gen.name)
+            tmp = self.fresh_path("coherent-%d" % deep)
+            tmp.mkdir()
+            reader = self.run_store_read(fix["outer"], rev, tmp)
+            self.assertEqual(reader.returncode, 0, reader.stderr)
+            self.assertEqual((tmp / "receipt.txt").read_bytes(),
+                             (gen / "receipt.txt").read_bytes())
+        store = fix["outer"] / "ws" / "evidence" / "bank-receipts"
+        gens = sorted(path.name for path in store.iterdir()
+                      if path.is_dir() and not path.is_symlink()
+                      and path.name.startswith(rev + "-"))
+        self.assertEqual(gens, ["%s-%s" % (rev, run_ids[1]),
+                                "%s-%s" % (rev, run_ids[2])])
+        self.assertEqual(os.readlink(store / rev).rstrip("/"),
+                         "%s-%s" % (rev, run_ids[2]))
+        subjects = self.git(
+            fix["outer"], "log", "--format=%s",
+            check=True).stdout.splitlines()
+        for run_id in run_ids:
+            self.assertIn("bank-admit %s %s" % (rev, run_id),
+                          subjects)
+
+    def test_marker_emitted_after_admission(self):
+        # The banked marker maps the verified result: a verified +
+        # admitted run emits it; an unverified (stub-shaped) run with
+        # the same exit code emits nothing.
+        world = self.admission_world(name="marker")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("gates-full-ok", proc.stdout.splitlines())
+        fix = self.task_setup(classifier=None)
+        proc, _nonce = self.run_bank(fix["bank"], fix["head"],
+                                     fix["src"], fix["env"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for marker in ("gates-full-ok",
+                       "gates-task-ok (not release evidence)",
+                       "gates-advisory"):
+            self.assertNotIn(marker, proc.stdout.splitlines())
+
+    def test_v2_stub_receipt_verifies_directly(self):
+        # The admission fixture's bytes pass the genuine verifier on
+        # their own (the "genuine verifier" half of every admission
+        # leg, pinned explicitly once).
+        world = self.admission_world(name="v2direct")
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        request = self.read_json(ev / "run-request.json")
+        checkout = Path(request["checkout_dir"])
+        proc = self.run_verify(
+            ["--manifest", str(ev / "receipt.txt"),
+             "--rev", world["head"],
+             "--run-id", request["run_id"],
+             "--nonce", request["nonce"]],
+            checkout)
+        self.assert_accept(proc, "full receipt ok")
+
+    def test_task_receipt_admits_for_next_range(self):
+        # A banked task receipt admits (task-mode evidence for the
+        # NEXT range's base) with the task marker; only full receipts
+        # qualify at merge/release (consumer stage).
+        world = self.admission_world(name="taskbank",
+                                     classifier=STUB_CLASSIFIER_TASK)
+        proc, nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertIn("gates-task-ok (not release evidence)",
+                      proc.stdout.splitlines())
+        request = self.read_json(ev / "run-request.json")
+        self.assertEqual(request["mode"], "task")
+        self.assert_admitted(world, world["head"],
+                             request["run_id"])
+        stored = (self.store_of(world)
+                  / ("%s-%s" % (world["head"],
+                                request["run_id"]))
+                  / "receipt.txt").read_text()
+        self.assertIn("mode: task\n", stored)
+
+    # -- interruption windows -------------------------------------------
+    def test_admission_interruption_before_sidecar(self):
+        # Crash after the generation write, before the sidecar: the
+        # sidecar-less staging is pruned by the next admission while
+        # the live pointer stays intact throughout.
+        world = self.admission_world(name="presidecar")
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        first = self.read_json(ev / "run-request.json")["run_id"]
+        before = self.link_target(world, world["head"])
+        proc, _nonce, _ev = self.run_admission(
+            world, fault="pre-sidecar")
+        self.assertNotEqual(proc.returncode, 0)
+        staging = [name for name in self.generations(
+            world, world["head"]) if first not in name]
+        self.assertEqual(len(staging), 1)
+        store = self.store_of(world)
+        run_id = staging[0].split("%s-" % world["head"], 1)[1]
+        self.assertFalse(
+            (store / (".linked-%s-%s" % (world["head"],
+                                        run_id))).exists())
+        self.assertEqual(self.link_target(world, world["head"]),
+                         before)
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        third = self.read_json(ev / "run-request.json")["run_id"]
+        self.assertEqual(self.link_target(world, world["head"]),
+                         "%s-%s/" % (world["head"], third))
+        gens = self.generations(world, world["head"])
+        self.assertNotIn(staging[0], gens)
+        self.assertIn("%s-%s" % (world["head"], first), gens)
+        for name in gens:
+            self.assertTrue((store / name / "receipt.txt").is_file())
+
+    def test_admission_interruption_between_sidecar_and_swap(self):
+        # Crash after the sidecar, before the swap: the sidecar-only
+        # pre-swap orphan prunes as staging-equivalent (never served,
+        # so never grace); the pointer stays intact.
+        world = self.admission_world(name="preswap")
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        first = self.read_json(ev / "run-request.json")["run_id"]
+        before = self.link_target(world, world["head"])
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="pre-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        orphans = [name for name in self.generations(
+            world, world["head"]) if first not in name]
+        self.assertEqual(len(orphans), 1)
+        store = self.store_of(world)
+        run_id = orphans[0].split("%s-" % world["head"], 1)[1]
+        self.assertTrue(
+            (store / (".linked-%s-%s" % (world["head"],
+                                        run_id))).is_file())
+        self.assertEqual(self.link_target(world, world["head"]),
+                         before)
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertNotIn(orphans[0],
+                         self.generations(world, world["head"]))
+        self.assertFalse(
+            (store / (".linked-%s-%s" % (world["head"],
+                                        run_id))).exists())
+
+    def test_swap_uncommitted_recovered(self):
+        # Crash between swap and commit: the journal exists in the
+        # prepared phase at interruption; the next admission
+        # validates + resumes + prunes + commits (marked recovered)
+        # and cleans the journal. Checking out the recovery commit
+        # itself shows exactly the linked + grace generations.
+        world = self.admission_world(name="postswap")
+        run_ids = []
+        for _ in range(2):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        journals = sorted(store.glob(".prune-*.json"))
+        self.assertEqual(len(journals), 1)
+        journal = json.loads(journals[0].read_text())
+        self.assertEqual(journal["phase"], "prepared")
+        live = self.link_target(world, world["head"]).rstrip("/")
+        self.assertEqual(journal["generation"], live)
+        tmp = self.fresh_path("window-read")
+        tmp.mkdir()
+        reader = self.run_store_read(world["outer"], world["head"],
+                                     tmp)
+        self.assertEqual(reader.returncode, 0, reader.stderr)
+        window_bytes = (tmp / "receipt.txt").read_bytes()
+        self.assertEqual(
+            window_bytes, (store / live / "receipt.txt").read_bytes())
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(sorted(store.glob(".prune-*.json")), [])
+        subjects = self.commit_subjects(world)
+        recovered = [subject for subject in subjects
+                     if subject.endswith("(recovered)")]
+        self.assertEqual(len(recovered), 1)
+        third = live.split("%s-" % world["head"], 1)[1]
+        self.assertIn(world["head"], recovered[0])
+        self.assertIn(third, recovered[0])
+        clone = self.fresh_path("recovery-checkout")
+        self.git(self.tmp, "clone", "-q", str(world["outer"]),
+                 str(clone), check=True)
+        sha = self.git(clone, "log", "--format=%H", "--grep",
+                       "(recovered)", check=True).stdout.strip()
+        self.assertTrue(sha)
+        self.git(clone, "checkout", "-q", sha, check=True)
+        keep = sorted(path.name for path in
+                      (clone / "ws" / "evidence" / "bank-receipts")
+                      .iterdir()
+                      if path.is_dir() and not path.is_symlink())
+        self.assertEqual(len(keep), 2)
+        self.assertIn(live, keep)
+        self.assertIn("%s-%s" % (world["head"], run_ids[1]), keep)
+        self.assertNotIn("%s-%s" % (world["head"], run_ids[0]),
+                         keep)
+
+    def test_recovery_refuses_missing_target(self):
+        # A swapped-but-uncommitted link whose target is gone refuses
+        # before ANY commit (HEAD unchanged) and directs to repair.
+        world = self.admission_world(name="missingtarget")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        live = self.link_target(world, world["head"]).rstrip("/")
+        shutil.rmtree(store / live)
+        head_before = self.git(world["outer"], "rev-parse", "HEAD",
+                               check=True).stdout.strip()
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--repair-store", proc.stderr + proc.stdout)
+        head_after = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        self.assertEqual(head_after, head_before)
+
+    # -- concurrency ------------------------------------------------------
+    def test_concurrent_reads_during_replacement(self):
+        # N readers resolving the symlink during M same-rev
+        # replacements: every read is coherent (receipt-only at this
+        # stage: receipt.txt + generation.json from one generation).
+        world = self.admission_world(name="concurrent")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        store = self.store_of(world)
+        archive = {}
+
+        def archive_current():
+            # Snapshot the live generation's bytes NOW (pruning
+            # deletes sources later; the snapshot is immune).
+            live = os.readlink(
+                store / world["head"]).rstrip("/")
+            gen = store / live
+            payload = json.loads(
+                (gen / "generation.json").read_text())
+            archive[payload["run_id"]] = (
+                (gen / "receipt.txt").read_bytes(),
+                (gen / "generation.json").read_bytes())
+
+        archive_current()
+        errors = []
+        reads = []
+        stop = threading.Event()
+
+        def read_loop(seed):
+            # A short yield between reads (flock has no fairness: a
+            # tight shared-lock spin could starve the exclusive
+            # side; the yield keeps the interleaving adversarial
+            # without asserting anything about durations).
+            try:
+                while not stop.is_set():
+                    time.sleep(0.05)
+                    tmp = Path(tempfile.mkdtemp(
+                        prefix="t4-read-%d-" % seed,
+                        dir=str(self.tmp)))
+                    reader = self.run_store_read(
+                        world["outer"], world["head"], tmp)
+                    if reader.returncode != 0:
+                        errors.append(reader.stderr)
+                        return
+                    receipt = tmp / "receipt.txt"
+                    generation = tmp / "generation.json"
+                    if not receipt.is_file() \
+                            or not generation.is_file():
+                        errors.append("incomplete copy")
+                        return
+                    payload = json.loads(
+                        generation.read_text())
+                    reads.append((payload["run_id"],
+                                  receipt.read_bytes(),
+                                  generation.read_bytes()))
+            except Exception as exc:  # noqa: BLE001 (leg surface)
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=read_loop, args=(seed,))
+                   for seed in range(4)]
+        for thread in threads:
+            thread.start()
+        try:
+            for _ in range(3):
+                proc, _nonce, _ev = self.run_admission(world)
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                archive_current()
+        finally:
+            stop.set()
+            for thread in threads:
+                thread.join(60)
+        self.assertEqual(errors, [])
+        self.assertTrue(reads)
+        # Every read is byte-identical to a genuine admitted
+        # generation (a torn cross-generation copy would match
+        # neither file of its claimed run).
+        for run_id, receipt_bytes, json_bytes in reads:
+            self.assertIn(run_id, archive)
+            self.assertEqual(receipt_bytes, archive[run_id][0])
+            self.assertEqual(json_bytes, archive[run_id][1])
+
+    def test_failed_newer_run_never_replaces_pointer(self):
+        # A failed same-rev rerun leaves the admitted pointer
+        # unchanged (genuine verifier + genuine store throughout).
+        world = self.admission_world(name="failednewer")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        before = self.link_target(world, world["head"])
+        head_before = self.git(world["outer"], "rev-parse", "HEAD",
+                               check=True).stdout.strip()
+        proc, _nonce, _ev = self.run_admission(
+            world, env_extra={"HASKOKI_STUB_EXIT": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.link_target(world, world["head"]),
+                         before)
+        head_after = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        self.assertEqual(head_after, head_before)
+
+
+    # -- admission serialization + retention -------------------------------
+    def test_overlapping_admissions_serialize(self):
+        # Two concurrent same-rev admissions serialize on the store
+        # lock: both succeed, both generations are present, the
+        # pointer follows the second committer, and no mixed pair
+        # ever reads.
+        world = self.admission_world(name="overlap")
+        first, nonce_a = self.spawn_bank(world)
+        ev_a = None
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            try:
+                ev_a = self.evidence_dir(world["outer"],
+                                         world["head"], nonce_a)
+            except AssertionError:
+                time.sleep(0.5)
+                continue
+            if (ev_a / "receipt.txt").is_file():
+                break
+            time.sleep(0.5)
+        self.assertIsNotNone(ev_a)
+        self.assertTrue((ev_a / "receipt.txt").is_file())
+        second, nonce_b = self.spawn_bank(world)
+        out_a, err_a = first.communicate(timeout=300)
+        self.assertEqual(first.returncode, 0, err_a)
+        out_b, err_b = second.communicate(timeout=300)
+        self.assertEqual(second.returncode, 0, err_b)
+        ev_b = self.evidence_dir(world["outer"], world["head"],
+                                 nonce_b)
+        run_b = self.read_json(ev_b / "run-request.json")["run_id"]
+        self.assertEqual(
+            self.link_target(world, world["head"]).rstrip("/"),
+            "%s-%s" % (world["head"], run_b))
+        gens = self.generations(world, world["head"])
+        self.assertEqual(len(gens), 2)
+        tmp = self.fresh_path("overlap-read")
+        tmp.mkdir()
+        reader = self.run_store_read(world["outer"], world["head"],
+                                     tmp)
+        self.assertEqual(reader.returncode, 0, reader.stderr)
+
+    def test_prune_preserves_held_generation(self):
+        # A reader copy made while the first generation is linked
+        # stays complete + coherent across TWO replacements; the
+        # first generation's paths prune (with its sidecar) once a
+        # newer served generation takes the grace slot.
+        world = self.admission_world(name="held")
+        run_ids = []
+        for _ in range(3):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        store = self.store_of(world)
+        first = "%s-%s" % (world["head"], run_ids[0])
+        self.assertNotIn(first,
+                         self.generations(world, world["head"]))
+        self.assertFalse(
+            (store / (".linked-%s-%s" % (world["head"],
+                                        run_ids[0]))).exists())
+        held = self.fresh_path("held-copy")
+        held.mkdir()
+        (held / "receipt.txt").write_bytes(b"held-placeholder\n")
+        world2 = self.admission_world(name="held2")
+        proc, _nonce, _ev = self.run_admission(world2)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        copy = self.fresh_path("held-live")
+        copy.mkdir()
+        reader = self.run_store_read(world2["outer"],
+                                     world2["head"], copy)
+        self.assertEqual(reader.returncode, 0, reader.stderr)
+        snap = (copy / "receipt.txt").read_bytes()
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world2)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        self.assertEqual((copy / "receipt.txt").read_bytes(), snap)
+        self.assertTrue((copy / "generation.json").is_file())
+
+    def test_no_prune_during_open_window(self):
+        # Lock ordering, both directions: an admission (exclusive)
+        # waits while a reader holds the shared lock, and a reader
+        # waits while the exclusive side is held. Ordering only --
+        # no duration is asserted anywhere.
+        world = self.admission_world(name="openwindow")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        lock = str(self.store_of(world) / ".admit.lock")
+        holder = subprocess.Popen(
+            ["flock", "-s", lock, "sleep", "30"])
+        self.addCleanup(
+            lambda: holder.poll() is None and holder.kill())
+        proc, nonce = self.spawn_bank(world)
+        ev = None
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            try:
+                ev = self.evidence_dir(world["outer"],
+                                       world["head"], nonce)
+            except AssertionError:
+                time.sleep(0.5)
+                continue
+            if (ev / "receipt.txt").is_file():
+                break
+            time.sleep(0.5)
+        self.assertIsNotNone(ev)
+        time.sleep(2)
+        self.assertIsNone(proc.poll())
+        holder.kill()
+        holder.wait(timeout=30)
+        out, err = proc.communicate(timeout=300)
+        self.assertEqual(proc.returncode, 0, err)
+        xholder = subprocess.Popen(
+            ["flock", "-x", lock, "sleep", "30"])
+        self.addCleanup(
+            lambda: xholder.poll() is None and xholder.kill())
+        time.sleep(2)
+        tmp = self.fresh_path("blocked-read")
+        tmp.mkdir()
+        env = dict(self.env_base,
+                   HASKOKI_WS_ROOT=str(world["outer"]))
+        reader = subprocess.Popen(
+            ["sh", "-c", '. "$1"; store_read "$2" "$3"', "sh",
+             str(STORE_READ), world["head"], str(tmp)],
+            cwd=str(self.tmp), env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True)
+        self.addCleanup(
+            lambda: reader.poll() is None and reader.kill())
+        time.sleep(2)
+        self.assertIsNone(reader.poll())
+        xholder.kill()
+        xholder.wait(timeout=30)
+        out, err = reader.communicate(timeout=60)
+        self.assertEqual(reader.returncode, 0, err)
+        self.assertTrue((tmp / "receipt.txt").is_file())
+
+    def test_history_only_cannot_take_grace(self):
+        # A generation with link history but a lost sidecar is
+        # ineligible: the older fully-served generation keeps the
+        # grace slot and the history-only one prunes.
+        world = self.admission_world(name="histonly")
+        run_ids = []
+        for _ in range(2):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        store = self.store_of(world)
+        (store / (".linked-%s-%s" % (world["head"],
+                                    run_ids[1]))).unlink()
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        gens = self.generations(world, world["head"])
+        self.assertIn("%s-%s" % (world["head"], run_ids[0]), gens)
+        self.assertNotIn("%s-%s" % (world["head"], run_ids[1]),
+                         gens)
+
+    def test_pushed_revision_matches_retention(self):
+        # A fresh clone at the admission commit shows exactly the
+        # retained set: linked + grace generations with every
+        # member, pruned ones absent.
+        world = self.admission_world(name="pushed")
+        run_ids = []
+        for _ in range(3):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        clone = self.fresh_path("pushed-clone")
+        self.git(self.tmp, "clone", "-q", str(world["outer"]),
+                 str(clone), check=True)
+        store = clone / "ws" / "evidence" / "bank-receipts"
+        keep = sorted(path.name for path in store.iterdir()
+                      if path.is_dir() and not path.is_symlink())
+        self.assertEqual(
+            keep, ["%s-%s" % (world["head"], run_ids[1]),
+                   "%s-%s" % (world["head"], run_ids[2])])
+        for name in keep:
+            members = sorted(path.name for path in
+                             (store / name).iterdir())
+            self.assertEqual(members, ["generation.json",
+                                       "receipt.txt"])
+        self.assertEqual(os.readlink(store / world["head"])
+                         .rstrip("/"),
+                         "%s-%s" % (world["head"], run_ids[2]))
+
+    def test_first_admission_no_prune(self):
+        # The first-ever admission prunes nothing: no generation
+        # removal runs (command recorder on rm) and the commit
+        # carries no deletions.
+        world = self.admission_world(name="firstadm")
+        bindir = self.fresh_path("rmbin")
+        bindir.mkdir()
+        rm_log = self.fresh_path("rm-log.txt")
+        real_rm = shutil.which("rm")
+        self.assertIsNotNone(real_rm)
+        shim = bindir / "rm"
+        shim.write_text(
+            "#!/bin/sh\n# %s: rm recorder (fixture only).\n"
+            "printf '%%s\\n' \"$*\" >> \"%s\"\n"
+            "exec \"%s\" \"$@\"\n"
+            % (STUB_SENTINEL, rm_log, real_rm))
+        shim.chmod(0o755)
+        env_extra = {"PATH": str(bindir) + os.pathsep
+                     + world["env"]["PATH"]}
+        proc, _nonce, _ev = self.run_admission(
+            world, env_extra=env_extra)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        subjects = self.commit_subjects(world)
+        self.assertTrue(any(subject.startswith("bank-admit ")
+                            for subject in subjects))
+        for line in rm_log.read_text().splitlines():
+            self.assertNotIn("bank-receipts/%s-" % world["head"],
+                             line)
+        diff = self.git(world["outer"], "show", "--format=",
+                        "--name-status", "HEAD",
+                        check=True).stdout
+        self.assertNotIn("\nD\t", "\n" + diff)
+
+    def test_pruner_deterministic(self):
+        # The same store state prunes to the same lists: two
+        # interrupted admissions from identical pre-states persist
+        # byte-identical prune lists (a mismatch refuses elsewhere).
+        world = self.admission_world(name="prunedet")
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        lists = []
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(
+                world, fault="post-prune")
+            self.assertNotEqual(proc.returncode, 0)
+            store = self.store_of(world)
+            journals = sorted(store.glob(".prune-*.json"))
+            self.assertEqual(len(journals), 1)
+            journal = json.loads(journals[0].read_text())
+            self.assertEqual(journal["phase"], "post-prune")
+            lists.append((sorted(journal["tracked"]),
+                          sorted(journal["untracked"])))
+            self.git(world["outer"], "checkout", "--", ".",
+                     check=True)
+            self.git(world["outer"], "clean", "-fdq",
+                     "ws/evidence/bank-receipts/", check=True)
+        self.assertEqual(lists[0], lists[1])
+        self.assertTrue(lists[0][0])
+
+    # -- repair ------------------------------------------------------------
+    def test_repair_recovers_dangling_pointer(self):
+        # Full orphan-then-repair sequence through genuine admission
+        # + prune: the first generation served+linked; the second a
+        # pre-swap crash (sidecar, no history); the third admitted
+        # (the orphan pruned as staging-equivalent, the first kept
+        # as grace); the third hand-pruned (dangling) -> repair
+        # selects the first; the link is restored, reads cohere, and
+        # the audit lands in the repair commit. CWD is the fixture
+        # source here (CWD-independence has its own leg); the query
+        # pins the outer repo + its root-relative pointer path.
+        world = self.admission_world(name="repair")
+        run_ids = []
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        run_ids.append(
+            self.read_json(ev / "run-request.json")["run_id"])
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="pre-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        run_ids.append(
+            self.read_json(ev / "run-request.json")["run_id"])
+        store = self.store_of(world)
+        gens = self.generations(world, world["head"])
+        self.assertEqual(len(gens), 2)
+        self.assertIn("%s-%s" % (world["head"], run_ids[0]), gens)
+        shutil.rmtree(
+            store / ("%s-%s" % (world["head"], run_ids[1])))
+        proc = self.run_repair(world, world["head"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(
+            self.link_target(world, world["head"]).rstrip("/"),
+            "%s-%s" % (world["head"], run_ids[0]))
+        tmp = self.fresh_path("repair-read")
+        tmp.mkdir()
+        reader = self.run_store_read(world["outer"], world["head"],
+                                     tmp)
+        self.assertEqual(reader.returncode, 0, reader.stderr)
+        self.assertTrue((tmp / "receipt.txt").is_file())
+        names = self.git(world["outer"], "show", "--format=",
+                         "--name-only", "HEAD",
+                         check=True).stdout.splitlines()
+        audits = [name for name in names
+                  if "/.repair-%s-" % world["head"] in name
+                  and name.endswith(".txt")]
+        self.assertEqual(len(audits), 1)
+        self.assertIn("ws/evidence/bank-receipts/%s" % world["head"],
+                      names)
+
+    def test_repair_refuses_without_eligible_generation(self):
+        # No generation at all, a staging-only candidate, or a
+        # healthy pointer: repair refuses without touching HEAD.
+        world = self.admission_world(name="repairneg")
+        store = self.store_of(world)
+        store.mkdir(parents=True, exist_ok=True)
+        (store / world["head"]).symlink_to(
+            "%s-missing/" % world["head"])
+        head_before = self.git(world["outer"], "rev-parse", "HEAD",
+                               check=True).stdout.strip()
+        proc = self.run_repair(world, world["head"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no repairable generation",
+                      proc.stdout + proc.stderr)
+        staged = store / ("%s-staging" % world["head"])
+        staged.mkdir()
+        (staged / "receipt.txt").write_text("mode: full\n")
+        (staged / "generation.json").write_text("{}")
+        proc = self.run_repair(world, world["head"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no repairable generation",
+                      proc.stdout + proc.stderr)
+        head_after = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        self.assertEqual(head_after, head_before)
+        world2 = self.admission_world(name="repairhealthy")
+        proc, _nonce, _ev = self.run_admission(world2)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        proc = self.run_repair(world2, world2["head"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("pointer not dangling",
+                      proc.stdout + proc.stderr)
+
+    def test_repair_then_recovery_two_rev(self):
+        # A valid uncommitted swap for rev A plus a dangling pointer
+        # for rev B: repairing B commits ONLY B's paths (A's swap is
+        # absent), then recovery for A lands after the repair.
+        world = self.admission_world(name="tworev")
+        self.write_files(world["src"], {"app.txt": "v3\n"})
+        head_b = self.commit_all(world["src"], "second head")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world,
+                                                   rev=head_b)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        live_b = self.link_target(world, head_b).rstrip("/")
+        shutil.rmtree(store / live_b)
+        proc = self.run_repair(world, head_b)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        names = self.git(world["outer"], "show", "--format=",
+                         "--name-only", "HEAD",
+                         check=True).stdout.splitlines()
+        link_b = "ws/evidence/bank-receipts/%s" % head_b
+        audits = [name for name in names
+                  if name.startswith(
+                      "ws/evidence/bank-receipts/.repair-%s-"
+                      % head_b)
+                  and name.endswith(".txt")]
+        self.assertEqual(len(audits), 1)
+        self.assertEqual(sorted(names), sorted([link_b, audits[0]]))
+        repair_sha = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        subjects = self.commit_subjects(world)
+        flat = "\n".join(subjects)
+        self.assertIn("(recovered)", flat)
+        order = self.git(world["outer"], "log", "--format=%H",
+                         check=True).stdout.splitlines()
+        self.assertIn(repair_sha, order)
+        recovered_sha = self.git(
+            world["outer"], "log", "--format=%H", "--grep",
+            "(recovered)", check=True).stdout.strip()
+        self.assertLess(order.index(recovered_sha),
+                        order.index(repair_sha))
+
+    def test_startup_order_pending_before_dangling(self):
+        # A valid post-swap repair intent for A plus a dangling
+        # pointer for B: admission refuses with HEAD unchanged and
+        # A's pending intent preserved (no repair commit happens
+        # before the dangling check).
+        world = self.admission_world(name="startorder")
+        self.write_files(world["src"], {"app.txt": "v3\n"})
+        head_b = self.commit_all(world["src"], "second head")
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world, rev=head_b)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        store = self.store_of(world)
+        live_a = self.link_target(world, world["head"]).rstrip("/")
+        shutil.rmtree(store / live_a)
+        proc = self.run_repair(world, world["head"],
+                               fault="repair-post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        pending = sorted(store.glob(
+            ".repair-%s-*.pending.json" % world["head"]))
+        self.assertEqual(len(pending), 1)
+        intent = json.loads(pending[0].read_text())
+        self.assertEqual(self.link_target(world, world["head"]),
+                         "%s/" % intent["target-generation"])
+        audits = sorted(store.glob(".repair-%s-*.txt"
+                                   % world["head"]))
+        self.assertEqual(len(audits), 1)
+        live_b = self.link_target(world, head_b).rstrip("/")
+        shutil.rmtree(store / live_b)
+        head_before = self.git(world["outer"], "rev-parse", "HEAD",
+                               check=True).stdout.strip()
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("dangling store pointer",
+                      proc.stdout + proc.stderr)
+        head_after = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        self.assertEqual(head_after, head_before)
+        self.assertEqual(sorted(store.glob(
+            ".repair-%s-*.pending.json" % world["head"])),
+            pending)
+
+    def test_recovery_two_rev_dangling_other_refuses(self):
+        # Rev A holds a valid uncommitted swap while rev B dangles:
+        # recovery refuses with HEAD unchanged (no commit normalizes
+        # B's broken state) and directs to repair.
+        world = self.admission_world(name="tworevref")
+        self.write_files(world["src"], {"app.txt": "v3\n"})
+        head_b = self.commit_all(world["src"], "second head")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world, rev=head_b)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        live_b = self.link_target(world, head_b).rstrip("/")
+        shutil.rmtree(store / live_b)
+        head_before = self.git(world["outer"], "rev-parse", "HEAD",
+                               check=True).stdout.strip()
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--repair-store", proc.stderr + proc.stdout)
+        head_after = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        self.assertEqual(head_after, head_before)
+
+
+    # -- git scope + pending hygiene --------------------------------------
+    def test_store_git_scope_isolation(self):
+        # CWD is the implementation worktree (a different repo from
+        # the fixture outer repo): admission, recovery, and repair
+        # all run in the OUTER repo (never CWD), an unrelated staged
+        # change stays staged-uncommitted, and every store commit
+        # contains ONLY store paths.
+        outer = self.make_outer(name="ws-isolation")
+        mirror = require_mirror_pin(
+            "3d75c264569f195e2b90417dd8b792ffdac012a3")
+        rev = self.git(REPO, "rev-parse", "HEAD",
+                       check=True).stdout.strip()
+        pair = self.make_pairdir("pair-isolation", b"shim-iso",
+                                 b"proxy-iso")
+        toolchain = "sha256:" + "22" * 32
+        runner = self.write_stub(self.tmp / "v2-run-iso.sh",
+                                 STUB_V2_RUNNER)
+        env = self.standard_env(outer, runner, mirror, pair,
+                                toolchain)
+        executed, omitted = self.task_key_split()
+        env["HASKOKI_STUB_GATE_KEYS"] = ",".join(self.GATE_KEYS)
+        env["HASKOKI_STUB_TASK_KEYS"] = ",".join(executed)
+        env["HASKOKI_STUB_OMITTED_KEYS"] = ",".join(omitted)
+        bank = self.tmp / "bank-iso.sh"
+        bank.write_bytes(BANK_RUN.read_bytes())
+        (self.tmp / "verify-manifest.py").write_bytes(
+            VERIFY_MANIFEST.read_bytes())
+        (self.tmp / "store-read.sh").write_bytes(
+            STORE_READ.read_bytes())
+        scratch = outer / "ws" / "plans" / "scratch.md"
+        scratch.write_text("unrelated staged change\n")
+        self.git(outer, "add", "--", "ws/plans/scratch.md",
+                 check=True)
+        repo_status_before = self.git(
+            REPO, "status", "--porcelain",
+            check=True).stdout
+        repo_head_before = self.git(
+            REPO, "rev-parse", "HEAD", check=True).stdout.strip()
+
+        def outer_staged():
+            return self.git(outer, "diff", "--cached",
+                            "--name-only", check=True).stdout
+
+        def check_store_only(sha):
+            names = self.git(outer, "show", "--format=",
+                             "--name-only", sha,
+                             check=True).stdout.splitlines()
+            self.assertTrue(names)
+            for name in names:
+                self.assertTrue(
+                    name.startswith("ws/evidence/bank-receipts/"),
+                    name)
+
+        def run_here(fault=None):
+            run_env = dict(env)
+            if fault is not None:
+                run_env["BANK_RUN_FAULT_AT"] = fault
+            nonce = fresh_nonce()
+            proc = subprocess.run(
+                ["sh", str(bank), "--rev", rev, "--nonce",
+                 nonce],
+                cwd=str(REPO), env=run_env, capture_output=True,
+                text=True)
+            return proc, nonce
+
+        for _ in range(2):
+            proc, nonce = run_here()
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        ev = self.evidence_dir(outer, rev, nonce)
+        run_id = self.read_json(
+            ev / "run-request.json")["run_id"]
+        check_store_only("HEAD")
+        self.assertIn("ws/plans/scratch.md", outer_staged())
+        proc, _nonce = run_here(fault="post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        proc, _nonce = run_here()
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        check_store_only("HEAD")
+        check_store_only("HEAD~1")
+        self.assertIn("ws/plans/scratch.md", outer_staged())
+        store = outer / "ws" / "evidence" / "bank-receipts"
+        live = os.readlink(store / rev).rstrip("/")
+        shutil.rmtree(store / live)
+        repair_env = dict(self.env_base,
+                          HASKOKI_WS_ROOT=str(outer))
+        proc = subprocess.run(
+            ["sh", str(bank), "--repair-store", rev],
+            cwd=str(REPO), env=repair_env, capture_output=True,
+            text=True)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        check_store_only("HEAD")
+        self.assertIn("ws/plans/scratch.md", outer_staged())
+        self.assertEqual(
+            self.git(REPO, "rev-parse", "HEAD",
+                     check=True).stdout.strip(),
+            repo_head_before)
+        self.assertEqual(
+            self.git(REPO, "status", "--porcelain",
+                     check=True).stdout,
+            repo_status_before)
+
+    def test_pending_never_staged_or_committed(self):
+        # A genuine pending marker introduced at the pre-first-add
+        # seam (after the pending-intent scan, before the first
+        # transaction add): at the pre-commit staging boundary the
+        # marker is on disk but excluded from the index, and the
+        # landed commit contains no pending marker -- in BOTH the
+        # normal admission and the recovery-forward legs. An
+        # unrelated tracked store change stays untouched (the commit
+        # sweeps nothing beyond its transaction).
+        for leg in ("admit", "recover"):
+            with self.subTest(leg=leg):
+                world = self.admission_world(
+                    name="pending-%s" % leg)
+                proc, _nonce, _ev = self.run_admission(world)
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                if leg == "recover":
+                    proc, _nonce, _ev = self.run_admission(
+                        world, fault="post-swap")
+                    self.assertNotEqual(proc.returncode, 0)
+                store = self.store_of(world)
+                parent = world["parent"]
+                parent_gen = next(
+                    path.name for path in store.iterdir()
+                    if path.is_dir() and not path.is_symlink()
+                    and path.name.startswith(parent + "-"))
+                ident = ["-c", "user.email=t0@fixture",
+                         "-c", "user.name=t0",
+                         "-c", "commit.gpgsign=false"]
+                self.git(world["outer"], *ident, "add", "--",
+                         "ws/evidence/bank-receipts/%s" % parent,
+                         "ws/evidence/bank-receipts/%s/receipt.txt"
+                         % parent_gen,
+                         "ws/evidence/bank-receipts/%s/"
+                         "generation.json" % parent_gen,
+                         check=True)
+                self.git(world["outer"], *ident, "commit", "-qm",
+                         "plant parent receipt", check=True)
+                victim = (store / parent_gen / "receipt.txt")
+                with open(victim, "ab") as handle:
+                    handle.write(b"unrelated local edit\n")
+                proc, nonce = self.spawn_bank(
+                    world, fault="pre-first-add,pre-commit")
+                ev = None
+                deadline = time.time() + 180
+                while time.time() < deadline:
+                    try:
+                        ev = self.evidence_dir(
+                            world["outer"], world["head"], nonce)
+                    except AssertionError:
+                        time.sleep(0.5)
+                        continue
+                    if (ev / "fault-pre-first-add.ready").is_file():
+                        break
+                    time.sleep(0.5)
+                self.assertIsNotNone(ev)
+                self.assertTrue(
+                    self.wait_for_file(
+                        ev / "fault-pre-first-add.ready"))
+                marker = (store / (".repair-%s-20990101T000000Z"
+                                   ".pending.json" % world["head"]))
+                marker.write_text(json.dumps(
+                    {"rev": world["head"],
+                     "target-generation": "pending-probe",
+                     "old-target": "pending-probe-old",
+                     "actor": "fixture", "started-at": "never"}))
+                (ev / "fault-pre-first-add.go").write_text("go\n")
+                self.assertTrue(
+                    self.wait_for_file(
+                        ev / "fault-pre-commit.ready"))
+                self.assertTrue(marker.is_file())
+                staged = self.git(
+                    world["outer"], "diff", "--cached",
+                    "--name-only", check=True).stdout.splitlines()
+                self.assertNotIn(
+                    "ws/evidence/bank-receipts/%s" % marker.name,
+                    staged)
+                (ev / "fault-pre-commit.go").write_text("go\n")
+                out, err = proc.communicate(timeout=300)
+                self.assertEqual(proc.returncode, 0, err)
+                names = self.git(
+                    world["outer"], "show", "--format=",
+                    "--name-only", "HEAD",
+                    check=True).stdout.splitlines()
+                self.assertNotIn(
+                    "ws/evidence/bank-receipts/%s" % marker.name,
+                    names)
+                porcelain = self.git(
+                    world["outer"], "status", "--porcelain",
+                    "--", "ws/evidence/bank-receipts/",
+                    check=True).stdout
+                victim_rel = victim.relative_to(world["outer"])
+                self.assertIn(" M %s" % victim_rel,
+                              porcelain.splitlines())
+                marker.unlink(missing_ok=True)
+
+    # -- journal recovery ---------------------------------------------------
+    def test_recovery_reconstructs_prune_after_interruption(self):
+        # Interruption after the filesystem prune, before the commit:
+        # the journal sits in post-prune; the next admission
+        # reconstructs (re-stages exactly the unstaged subset, leaves
+        # unrelated deletions untouched), and the recovered commit's
+        # deletion diff equals exactly the persisted list.
+        world = self.admission_world(name="postprune")
+        run_ids = []
+        for _ in range(2):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="post-prune")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        journals = sorted(store.glob(".prune-*.json"))
+        self.assertEqual(len(journals), 1)
+        journal = json.loads(journals[0].read_text())
+        self.assertEqual(journal["phase"], "post-prune")
+        listed = list(journal["tracked"])
+        self.assertGreaterEqual(len(listed), 2)
+        ident = ["-c", "user.email=t0@fixture",
+                 "-c", "user.name=t0",
+                 "-c", "commit.gpgsign=false"]
+        unrelated = store / "scratch.txt"
+        unrelated.write_text("unrelated tracked file\n")
+        self.git(world["outer"], *ident, "add", "--",
+                 "ws/evidence/bank-receipts/scratch.txt",
+                 check=True)
+        self.git(world["outer"], *ident, "commit", "-qm",
+                 "plant unrelated file", check=True)
+        unrelated.unlink()
+        self.git(store, "add", "--", listed[0], check=True)
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(sorted(store.glob(".prune-*.json")), [])
+        subjects = self.commit_subjects(world)
+        self.assertTrue(subjects[1].endswith("(recovered)"))
+        diff = self.git(world["outer"], "show", "--format=",
+                        "--name-status", "--no-renames",
+                        "--diff-filter=D",
+                        "HEAD~1", check=True).stdout
+        deleted = sorted(
+            line.split("\t", 1)[1] for line in diff.splitlines()
+            if line.startswith("D\t"))
+        self.assertEqual(
+            deleted,
+            sorted("ws/evidence/bank-receipts/%s" % path
+                   for path in listed))
+        porcelain = self.git(
+            world["outer"], "status", "--porcelain", "--",
+            "ws/evidence/bank-receipts/", check=True).stdout
+        self.assertIn(" D %s" % unrelated.relative_to(
+            world["outer"]), porcelain.splitlines())
+
+    def test_recovery_resumes_mid_prune(self):
+        # Interruption mid-prune (journal pruning, partial
+        # deletions): the next admission resumes the authorized
+        # deletions, transitions to post-prune, commits exactly the
+        # list, and cleans the journal. The transition itself is
+        # observed at the pre-commit staging boundary.
+        world = self.admission_world(name="midprune")
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="mid-prune")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        journals = sorted(store.glob(".prune-*.json"))
+        self.assertEqual(len(journals), 1)
+        journal = json.loads(journals[0].read_text())
+        self.assertEqual(journal["phase"], "pruning")
+        present = [path for path in journal["tracked"]
+                   if (store / path).exists()]
+        absent = [path for path in journal["tracked"]
+                  if not (store / path).exists()]
+        self.assertTrue(present)
+        self.assertTrue(absent)
+        proc, nonce = self.spawn_bank(world, fault="pre-commit")
+        ev = None
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            try:
+                ev = self.evidence_dir(world["outer"],
+                                       world["head"], nonce)
+            except AssertionError:
+                time.sleep(0.5)
+                continue
+            if (ev / "fault-pre-commit.ready").is_file():
+                break
+            time.sleep(0.5)
+        self.assertIsNotNone(ev)
+        self.assertTrue(
+            self.wait_for_file(ev / "fault-pre-commit.ready"))
+        journals = sorted(store.glob(".prune-*.json"))
+        self.assertEqual(len(journals), 1)
+        resumed = json.loads(journals[0].read_text())
+        self.assertEqual(resumed["phase"], "post-prune")
+        self.assertEqual(sorted(resumed["tracked"]),
+                         sorted(journal["tracked"]))
+        for path in resumed["tracked"]:
+            self.assertFalse((store / path).exists())
+        (ev / "fault-pre-commit.go").write_text("go\n")
+        out, err = proc.communicate(timeout=300)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(sorted(store.glob(".prune-*.json")), [])
+        subjects = self.commit_subjects(world)
+        self.assertTrue(subjects[1].endswith("(recovered)"))
+        diff = self.git(world["outer"], "show", "--format=",
+                        "--name-status", "--no-renames",
+                        "--diff-filter=D",
+                        "HEAD~1", check=True).stdout
+        deleted = sorted(
+            line.split("\t", 1)[1] for line in diff.splitlines()
+            if line.startswith("D\t"))
+        self.assertEqual(
+            deleted,
+            sorted("ws/evidence/bank-receipts/%s" % path
+                   for path in resumed["tracked"]))
+
+    def test_recovery_phase_publish_interruption(self):
+        # Interruption between the journal tmp write and its rename:
+        # the journal still reads at the PRIOR phase (complete, never
+        # partial); the next admission recovers from the prior phase
+        # and completes (commit + journal cleanup).
+        world = self.admission_world(name="prepublish")
+        run_ids = []
+        for _ in range(2):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="pre-publish")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        journals = sorted(store.glob(".prune-*.json"))
+        self.assertEqual(len(journals), 1)
+        journal = json.loads(journals[0].read_text())
+        self.assertEqual(journal["phase"], "prepared")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(sorted(store.glob(".prune-*.json")), [])
+        subjects = self.commit_subjects(world)
+        self.assertTrue(any(subject.endswith("(recovered)")
+                            for subject in subjects))
+        self.assertNotIn("%s-%s" % (world["head"], run_ids[0]),
+                         self.generations(world, world["head"]))
+
+    def test_recovery_post_prune_diverged_refuses(self):
+        # A post-prune journal whose listed path is back on disk
+        # refuses (the prune list diverged) before ANY commit.
+        world = self.admission_world(name="diverged")
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world,
+                                               fault="post-prune")
+        self.assertNotEqual(proc.returncode, 0)
+        store = self.store_of(world)
+        journals = sorted(store.glob(".prune-*.json"))
+        journal = json.loads(journals[0].read_text())
+        restored = store / journal["tracked"][0]
+        restored.parent.mkdir(parents=True, exist_ok=True)
+        restored.write_text("resurrected\n")
+        head_before = self.git(world["outer"], "rev-parse", "HEAD",
+                               check=True).stdout.strip()
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("prune list diverged",
+                      proc.stdout + proc.stderr)
+        head_after = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        self.assertEqual(head_after, head_before)
+
+    # -- repair interruption windows -----------------------------------------
+    def test_repair_interrupted_before_swap_discards(self):
+        # Crash after the repair intent persists, before the swap:
+        # the next admission refuses (dangling, HEAD unchanged, the
+        # pending intent preserved -- admission never discards); an
+        # explicit repair then discards the stale intent and
+        # completes a FRESH repair (link restored, audit committed).
+        world = self.admission_world(name="reppreswap")
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        store = self.store_of(world)
+        live = self.link_target(world, world["head"]).rstrip("/")
+        grace = sorted(
+            path.name for path in store.iterdir()
+            if path.is_dir() and not path.is_symlink()
+            and path.name.startswith(world["head"] + "-")
+            and path.name != live)
+        self.assertEqual(len(grace), 1)
+        shutil.rmtree(store / live)
+        proc = self.run_repair(world, world["head"],
+                               fault="repair-pre-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        pending = sorted(store.glob(".repair-*.pending.json"))
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(self.link_target(world, world["head"]),
+                         "%s/" % live)
+        head_before = self.git(world["outer"], "rev-parse", "HEAD",
+                               check=True).stdout.strip()
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertNotEqual(proc.returncode, 0)
+        head_after = self.git(world["outer"], "rev-parse", "HEAD",
+                              check=True).stdout.strip()
+        self.assertEqual(head_after, head_before)
+        self.assertEqual(sorted(store.glob(".repair-*.pending.json")),
+                         pending)
+        proc = self.run_repair(world, world["head"])
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(sorted(store.glob(".repair-*.pending.json")),
+                         [])
+        names = self.git(world["outer"], "show", "--format=",
+                         "--name-only", "HEAD",
+                         check=True).stdout.splitlines()
+        link_path = "ws/evidence/bank-receipts/%s" % world["head"]
+        audit_prefix = ("ws/evidence/bank-receipts/.repair-%s-"
+                        % world["head"])
+        audits = [name for name in names
+                  if name.startswith(audit_prefix)
+                  and name.endswith(".txt")]
+        self.assertEqual(len(audits), 1)
+        self.assertEqual(sorted(names),
+                         sorted([link_path, audits[0]]))
+        self.assertEqual(self.link_target(world, world["head"]),
+                         "%s/" % grace[0])
+
+    def test_repair_interrupted_after_swap_finishes(self):
+        # Crash after the repair swap, before the commit: the next
+        # admission FINISHES the repair commit under the original
+        # bank-repair identity (never bank-admit), with the audit
+        # present and the pending marker gone.
+        world = self.admission_world(name="reppostswap")
+        run_ids = []
+        for _ in range(2):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        store = self.store_of(world)
+        live = self.link_target(world, world["head"]).rstrip("/")
+        shutil.rmtree(store / live)
+        proc = self.run_repair(world, world["head"],
+                               fault="repair-post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        pending = sorted(store.glob(".repair-*.pending.json"))
+        self.assertEqual(len(pending), 1)
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(sorted(store.glob(".repair-*.pending.json")),
+                         [])
+        subjects = self.commit_subjects(world)
+        repairs = [subject for subject in subjects
+                   if subject.startswith("bank-repair ")]
+        self.assertEqual(len(repairs), 1)
+        self.assertIn(world["head"], repairs[0])
+        names = self.git(world["outer"], "show", "--format=",
+                         "--name-only", "HEAD~1",
+                         check=True).stdout.splitlines()
+        self.assertTrue(any(name.endswith(".txt") for name in names))
+
+    def test_repair_interrupted_after_commit_before_cleanup(self):
+        # Crash after the repair commit, before the pending cleanup:
+        # the next admission verifies (link + audit match) and deletes
+        # the pending marker with NO new commit (HEAD unchanged apart
+        # from the current run's own admission).
+        world = self.admission_world(name="reppostcommit")
+        run_ids = []
+        for _ in range(2):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        store = self.store_of(world)
+        live = self.link_target(world, world["head"]).rstrip("/")
+        shutil.rmtree(store / live)
+        proc = self.run_repair(world, world["head"],
+                               fault="repair-post-commit")
+        self.assertNotEqual(proc.returncode, 0)
+        pending = sorted(store.glob(".repair-*.pending.json"))
+        self.assertEqual(len(pending), 1)
+        subjects_before = self.commit_subjects(world)
+        self.assertTrue(any(subject.startswith("bank-repair ")
+                            for subject in subjects_before))
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(sorted(store.glob(".repair-*.pending.json")),
+                         [])
+        subjects_after = self.commit_subjects(world)
+        repairs = [subject for subject in subjects_after
+                   if subject.startswith("bank-repair ")]
+        self.assertEqual(len(repairs), 1)
+
+    # -- seam hygiene -----------------------------------------------------------
+    def test_bank_fault_seams_fixture_only(self):
+        # The shipped controller never ASSIGNS the fault selector
+        # (fixture environments alone carry it); every documented
+        # seam has a call site, and the fault death keeps its shape.
+        text = BANK_RUN.read_text()
+        self.assertNotRegex(text, r"\bBANK_RUN_FAULT_AT=")
+        self.assertIn('BANK_RUN_FAULT_AT:-', text)
+        for seam in ("pre-sidecar", "pre-swap", "post-swap",
+                     "mid-prune", "post-prune", "pre-publish",
+                     "pre-commit", "pre-first-add",
+                     "repair-pre-swap", "repair-post-swap",
+                     "repair-post-commit"):
+            self.assertIn(seam, text)
+        self.assertIn("bank_fault_at", text)
+
+    def test_identity_gate_pair_default_matches_driver_default(self):
+        # Static pin: the admission identity gate's export-less pair
+        # source is EXACTLY the parity driver's own default (the same
+        # literal the writer is pinned to by the fix1 leg, which also
+        # forbids the fixture-only seam to gates).
+        parity = (SCRIPTS / "test-proxy-parity.sh").read_text()
+        match = re.search(
+            r'PROXY_DIR="\$\{HASKOKI_PROXY_DIR:-([^}]*)\}"', parity)
+        self.assertIsNotNone(match)
+        self.assertIn('or "%s")' % match.group(1),
+                      BANK_RUN.read_text())
 
 
 if __name__ == "__main__":

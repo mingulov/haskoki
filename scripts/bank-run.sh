@@ -77,10 +77,49 @@ command -v python3 >/dev/null 2>&1 || {
   exit 1
 }
 
-# --- args ---
+# --- stage-4 admission + repair: early prelude -------------------------------
+# Config + the fail-fast pointer check live here (before the arg parser).
+# The function defs + repair dispatch live late (before the source-tree
+# probe), after the hermetic hardening the static pins require before the
+# first textual git invocation. (Placement follows run order: nothing
+# here invokes git.)
+BANK_STORE_REL="ws/evidence/bank-receipts"
+BANK_COMMIT_NAME="Denis Mingulov"
+BANK_COMMIT_EMAIL="denis@mingulov.com"
+
+# bank_startup_validate_pointers: (i) every live link target exists.
+# A dangling pointer refuses admission before ANY other startup work
+# (HEAD unchanged) and directs to --repair-store.
+bank_startup_validate_pointers() {
+  python3 - "$HASKOKI_WS_ROOT/$BANK_STORE_REL" <<'PYEOF' || exit 1
+import os, re, sys
+store = sys.argv[1]
+if not os.path.isdir(store):
+    sys.exit(0)
+for name in sorted(os.listdir(store)):
+    if name.startswith("."):
+        continue
+    full = os.path.join(store, name)
+    if not os.path.islink(full):
+        continue
+    target = os.readlink(full).rstrip("/")
+    if not target or not os.path.isdir(os.path.join(store, target)):
+        if re.fullmatch(r"[0-9a-f]{40}", name):
+            sys.stderr.write(
+                "bank-run: dangling store pointer %s; refusing "
+                "admission (use --repair-store %s)\n" % (name, name))
+        else:
+            sys.stderr.write(
+                "bank-run: dangling store pointer %s; refusing "
+                "admission\n" % name)
+        sys.exit(1)
+PYEOF
+}
+
 REV=""
 NONCE=""
 FORCED="false"
+REPAIR_REV=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --rev)
@@ -97,20 +136,39 @@ while [ "$#" -gt 0 ]; do
       FORCED="true"
       shift
       ;;
+    --repair-store)
+      [ "$#" -ge 2 ] || usage
+      REPAIR_REV=$2
+      shift 2
+      ;;
     *)
       usage
       ;;
   esac
 done
-[ -n "$REV" ] && [ -n "$NONCE" ] || usage
-case "$REV" in
-  *[!0-9a-f]* | "") usage ;;
-esac
-[ "${#REV}" -eq 40 ] || usage
-case "$NONCE" in
-  *[!0-9a-f]* | "") usage ;;
-esac
-[ "${#NONCE}" -eq 16 ] || usage
+if [ -n "$REPAIR_REV" ]; then
+  [ -z "$REV" ] && [ -z "$NONCE" ] && [ "$FORCED" = "false" ] || usage
+else
+  [ -n "$REV" ] && [ -n "$NONCE" ] || usage
+fi
+if [ -z "$REPAIR_REV" ]; then
+  case "$REV" in
+    *[!0-9a-f]* | "") usage ;;
+  esac
+  [ "${#REV}" -eq 40 ] || usage
+  case "$NONCE" in
+    *[!0-9a-f]* | "") usage ;;
+  esac
+  [ "${#NONCE}" -eq 16 ] || usage
+fi
+
+# Fail fast on a corrupt store: a dangling pointer refuses the run
+# before any work (the same check re-runs at admission startup, which
+# is where recovery from a crash mid-run also lands). Skipped on
+# the repair path (repair exists to fix dangling pointers).
+if [ -z "$REPAIR_REV" ]; then
+  bank_startup_validate_pointers || exit 1
+fi
 
 # --- hermetic run environment (proven by test_bank_run_git_isolation) ---
 export GIT_CONFIG_NOSYSTEM=1
@@ -198,16 +256,21 @@ NONCE6=$(printf '%s' "$NONCE" | cut -c1-6)
 RUN_ID="bank-$UTC-$SHORT-$NONCE6"
 
 EVIDENCE_PARENT="$HASKOKI_WS_ROOT/ws/evidence/bank-runs"
-mkdir -p "$EVIDENCE_PARENT" || {
-  printf 'bank-run: cannot create %s\n' "$EVIDENCE_PARENT" >&2
-  exit 1
-}
 EVIDENCE_DIR="$EVIDENCE_PARENT/$RUN_ID"
-mkdir "$EVIDENCE_DIR" 2>/dev/null || {
-  printf 'bank-run: evidence dir collision: %s\n' "$EVIDENCE_DIR" >&2
-  exit 1
-}
-EVIDENCE_DIR=$(cd "$EVIDENCE_DIR" && pwd -P)
+# No evidence dir on the repair path (no run identity): skip the
+# filesystem effects below (the paths above stay unused there,
+# uncanonicalized -- set but never created, satisfying set -u).
+if [ -z "$REPAIR_REV" ]; then
+  mkdir -p "$EVIDENCE_PARENT" || {
+    printf 'bank-run: cannot create %s\n' "$EVIDENCE_PARENT" >&2
+    exit 1
+  }
+  mkdir "$EVIDENCE_DIR" 2>/dev/null || {
+    printf 'bank-run: evidence dir collision: %s\n' "$EVIDENCE_DIR" >&2
+    exit 1
+  }
+  EVIDENCE_DIR=$(cd "$EVIDENCE_DIR" && pwd -P)
+fi
 CHECKOUT_DIR="$EVIDENCE_DIR/checkout"
 PRE_FILE="$EVIDENCE_DIR/pre-request.json"
 FINAL_FILE="$EVIDENCE_DIR/run-request.json"
@@ -480,6 +543,1089 @@ if headers:
         raise SystemExit(1)
 PYEOF
 }
+
+# --- stage-4 admission + repair (defs) ----------------------------------------
+# Verify-then-admit machinery (post-run) + the repair subcommand. Runs
+# after the hermetic hardening above (placement follows run order).
+
+# bank_fault_at <seam>: crash/pause injection for fixture legs. Honored
+# ONLY via BANK_RUN_FAULT_AT (comma-separated, each seam one-shot per
+# process); the shipped script never assigns that variable (pinned by
+# test_bank_fault_seams_fixture_only), and every seam fails CLOSED
+# (refusal/death, never a false admission).
+bank_fault_at() {
+  _bfa_seam=$1
+  case ",${BANK_RUN_FAULT_AT:-}," in
+    *",$_bfa_seam,"*) ;;
+    *) return 0 ;;
+  esac
+  case " ${BANK_FAULT_FIRED:-} " in
+    *" $_bfa_seam "*) return 0 ;;
+  esac
+  BANK_FAULT_FIRED="${BANK_FAULT_FIRED:-} $_bfa_seam"
+  if [ "$_bfa_seam" = "pre-commit" ] \
+      || [ "$_bfa_seam" = "pre-first-add" ]; then
+    bank_fault_pause "$_bfa_seam"
+  else
+    printf 'bank-run: fault injected at %s (fixture only)\n' \
+      "$_bfa_seam" >&2
+    exit 1
+  fi
+}
+
+# bank_fault_pause <seam>: rendezvous pause (the leg inspects, then
+# resumes). Files live beside the run request (the leg knows the
+# evidence dir from the nonce it minted).
+bank_fault_pause() {
+  _bfp_ready="$EVIDENCE_DIR/fault-$1.ready"
+  _bfp_go="$EVIDENCE_DIR/fault-$1.go"
+  : >"$_bfp_ready" || exit 1
+  _bfp_end=$(($(date +%s) + 120))
+  while [ ! -f "$_bfp_go" ]; do
+    if [ "$(date +%s)" -ge "$_bfp_end" ]; then
+      printf 'bank-run: fault rendezvous timed out at %s\n' \
+        "$1" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+}
+
+# bank_admit_lock: EXCLUSIVE flock on the store lock (fd 8 -- the
+# reader takes the shared side on fd 9, so a distinct fd avoids any
+# rebinding). Held across the whole admission critical section
+# (reconcile through commit through prune); released via
+# bank_admit_unlock or process exit.
+bank_admit_lock() {
+  command -v flock >/dev/null 2>&1 || {
+    printf 'bank-run: flock required\n' >&2
+    exit 1
+  }
+  _bal_lock="$HASKOKI_WS_ROOT/$BANK_STORE_REL/.admit.lock"
+  mkdir -p "$HASKOKI_WS_ROOT/$BANK_STORE_REL" || exit 1
+  exec 8>>"$_bal_lock" || exit 1
+  if ! flock -w "${BANK_RUN_ADMIT_LOCK_TIMEOUT:-300}" 8; then
+    printf 'bank-run: admission lock timeout\n' >&2
+    exit 1
+  fi
+}
+
+bank_admit_unlock() {
+  flock -u 8 2>/dev/null || true
+  exec 8>&- 2>/dev/null || true
+}
+
+# bank_store_commit <message> <path>...: commit exactly the listed
+# transaction paths under the owner identity (frozen commit rule).
+# The pathspec is the explicit transaction path list (never the bare
+# store dir: a dir pathspec would record whole-dir worktree content
+# and sweep unrelated staged or unstaged state into the commit).
+bank_store_commit() {
+  _bsc_msg=$1
+  shift
+  git -C "$HASKOKI_WS_ROOT" -c user.name="$BANK_COMMIT_NAME" \
+    -c user.email="$BANK_COMMIT_EMAIL" \
+    -c commit.gpgsign=false commit -qm "$_bsc_msg" -- "$@" || {
+    printf 'bank-run: store commit failed\n' >&2
+    exit 1
+  }
+}
+
+# bank_journal_publish <journal-path> <json>: atomic publish
+# (write-tmp + fsync + rename + dir-fsync). Same-journal tmp debris
+# from a crashed publish is replaced (the lock excludes writers, so it
+# is ours). The pre-publish fault fires ONLY on the frozen
+# prepared-to-pruning window (the tmp then holds pruning while the
+# published file still reads prepared).
+bank_journal_publish() {
+  _bjp_path=$1
+  _bjp_json=$2
+  _bjp_tmp="$_bjp_path.tmp.$$"
+  rm -f "$_bjp_path".tmp.* 2>/dev/null || true
+  python3 - "$_bjp_tmp" "$_bjp_json" <<'PYEOF' || exit 1
+import os, sys
+tmp, data = sys.argv[1], sys.argv[2].encode("utf-8")
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+try:
+    with os.fdopen(fd, "wb") as handle:
+        fd = None
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+finally:
+    if fd is not None:
+        os.close(fd)
+PYEOF
+  _bjp_phase=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("phase",""))' \
+    "$_bjp_tmp") || exit 1
+  bank_fault_at_pre_publish "$_bjp_phase" || exit 1
+  mv -f "$_bjp_tmp" "$_bjp_path" || exit 1
+  python3 - "$_bjp_path" <<'PYEOF' || exit 1
+import os, sys
+fd = os.open(os.path.dirname(sys.argv[1]), os.O_RDONLY)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+PYEOF
+}
+
+bank_fault_at_pre_publish() {
+  if [ "$1" = "pruning" ]; then
+    bank_fault_at "pre-publish"
+  fi
+  return 0
+}
+
+# bank_pending_scan: (ii) leftover repair intents. Post-swap intents
+# (link == target) FINISH the repair commit under the original
+# identity; post-commit leftovers (commit present) verify + clean with
+# no commit; pre-swap intents (link == old target) are left for
+# explicit repair (admission never discards -- with a dangling pointer
+# the validation above already refused); stale intents (link ==
+# neither) discard. Prints finished=1 when a finish commit landed.
+bank_pending_scan() {
+  python3 - "$HASKOKI_WS_ROOT" "$BANK_STORE_REL" \
+    "$BANK_COMMIT_NAME" "$BANK_COMMIT_EMAIL" <<'PYEOF' || exit 1
+import glob, json, os, subprocess, sys
+ws, rel, name, email = sys.argv[1:5]
+store = os.path.join(ws, rel)
+
+def git(*argv):
+    proc = subprocess.run(
+        ["git", "-C", ws, *argv], capture_output=True, text=True)
+    return proc
+
+def readlink(link):
+    try:
+        return os.readlink(link).rstrip("/")
+    except OSError:
+        return None
+
+for path in sorted(glob.glob(os.path.join(
+        store, ".repair-*.pending.json"))):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            pending = json.load(handle)
+        rev = pending["rev"]
+        target = pending["target-generation"]
+        old = pending["old-target"]
+        utc = pending.get("started-at", "")
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+    link = os.path.join(store, rev)
+    live = readlink(link) if os.path.islink(link) else None
+    if live == old:
+        continue
+    if live != target:
+        sys.stderr.write(
+            "bank-run: discarding stale repair intent %s\n"
+            % os.path.basename(path))
+        try:
+            os.unlink(path)
+        except OSError:
+            sys.stderr.write("bank-run: cannot clean intent\n")
+            sys.exit(1)
+        continue
+    gen = os.path.join(store, target)
+    if not os.path.isfile(os.path.join(gen, "receipt.txt")) \
+            or not os.path.isfile(
+                os.path.join(gen, "generation.json")):
+        sys.stderr.write("bank-run: repair target incomplete\n")
+        sys.exit(1)
+    audit = os.path.join(store, ".repair-%s-%s.txt" % (rev, utc))
+    logged = git("log", "--format=%s", "--grep",
+                 "bank-repair %s %s" % (rev, utc)).stdout.strip()
+    subject = "bank-repair %s %s" % (rev, utc)
+    if logged:
+        shown = git("show", "--format=", "--name-only",
+                    "HEAD").stdout.splitlines()
+        if "%s/%s" % (rel, rev) not in shown \
+                or "%s/.repair-%s-%s.txt" % (rel, rev, utc) \
+                not in shown:
+            sys.stderr.write("bank-run: repair audit mismatch\n")
+            sys.exit(1)
+        try:
+            os.unlink(path)
+        except OSError:
+            sys.stderr.write("bank-run: cannot clean intent\n")
+            sys.exit(1)
+        continue
+    sidecar = ".linked-%s" % target
+    for cand in (os.path.join(gen, "receipt.txt"),
+                 os.path.join(gen, "generation.json"),
+                 os.path.join(store, sidecar), link, audit):
+        if not os.path.exists(cand) and not os.path.islink(cand):
+            sys.stderr.write("bank-run: repair target incomplete\n")
+            sys.exit(1)
+    add = git("add", "--", "%s/%s/receipt.txt" % (rel, target),
+              "%s/%s/generation.json" % (rel, target),
+              "%s/%s" % (rel, sidecar), "%s/%s" % (rel, rev),
+              "%s/.repair-%s-%s.txt" % (rel, rev, utc))
+    if add.returncode != 0:
+        sys.stderr.write("bank-run: repair staging failed\n")
+        sys.exit(1)
+    commit = git("-c", "user.name=%s" % name,
+                 "-c", "user.email=%s" % email,
+                 "-c", "commit.gpgsign=false",
+                 "commit", "-qm", subject, "--", rel)
+    if commit.returncode != 0:
+        sys.stderr.write("bank-run: repair commit failed\n")
+        sys.exit(1)
+    try:
+        again = json.load(open(path, "r", encoding="utf-8"))
+        assert again == pending
+        assert readlink(link) == target
+    except (OSError, ValueError, AssertionError):
+        sys.stderr.write("bank-run: repair verify failed\n")
+        sys.exit(1)
+    try:
+        os.unlink(path)
+    except OSError:
+        sys.stderr.write("bank-run: cannot clean intent\n")
+        sys.exit(1)
+    print("finished %s" % rev)
+PYEOF
+}
+
+# bank_reconcile_swaps: (iii) swapped-but-uncommitted links resume via
+# their journal (prepared: recompute prune; pruning: finish authorized
+# deletions; post-prune: porcelain cross-check), each followed by a
+# commit-forward marked (recovered). Tracked links that differ from
+# HEAD without a journal refuse (no persisted prune list); untracked
+# links without one are planted/foreign and stay untouched.
+# Committed-but-uncleaned journals (link clean) verify + clean with no
+# commit. Prints recovered=<rev> <run-id> per forwarded swap.
+bank_reconcile_swaps() {
+  python3 - "$HASKOKI_WS_ROOT" "$BANK_STORE_REL" \
+    "$BANK_COMMIT_NAME" "$BANK_COMMIT_EMAIL" <<'PYEOF' || exit 1
+import glob, json, os, re, subprocess, sys
+ws, rel, name, email = sys.argv[1:5]
+store = os.path.join(ws, rel)
+
+def git(*argv):
+    return subprocess.run(["git", "-C", ws, *argv],
+                          capture_output=True, text=True)
+
+def readlink(link):
+    try:
+        return os.readlink(link).rstrip("/")
+    except OSError:
+        return None
+
+def head_target(rev):
+    proc = git("show", "HEAD:%s/%s" % (rel, rev))
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip().rstrip("/")
+
+def journal_for(rev, live):
+    cands = sorted(glob.glob(os.path.join(
+        store, ".prune-%s-*.json" % rev)))
+    match = None
+    for path in cands:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                doc = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if doc.get("link_target", "").rstrip("/") == live:
+            if match is not None:
+                sys.stderr.write(
+                    "bank-run: multiple pending journals\n")
+                sys.exit(1)
+            match = (path, doc)
+    for path in cands:
+        if match is None or path != match[0]:
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    doc = json.load(handle)
+            except (OSError, ValueError):
+                continue
+            if doc.get("link_target", "").rstrip("/") != live:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+    return match
+
+def complete_generation(target):
+    gen = os.path.join(store, target)
+    return os.path.isfile(os.path.join(gen, "receipt.txt")) \
+        and os.path.isfile(os.path.join(gen, "generation.json"))
+
+def link_targets_history(rev):
+    proc = git("log", "--format=%H", "-p", "--",
+               "%s/%s" % (rel, rev))
+    if proc.returncode != 0:
+        return []
+    targets = []
+    for line in proc.stdout.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            targets.append(line[1:].rstrip("/"))
+    return targets
+
+def prune_compute(rev, live):
+    gens = sorted(name for name in os.listdir(store)
+                  if name.startswith(rev + "-")
+                  and os.path.isdir(os.path.join(store, name))
+                  and not os.path.islink(os.path.join(store, name)))
+    sidecars = {name for name in os.listdir(store)
+                if name.startswith(".linked-%s-" % rev)}
+    cached = git("ls-files", "--cached", "--", rel)
+    if cached.returncode != 0:
+        sys.stderr.write("bank-run: prune query failed\n")
+        sys.exit(1)
+    have = set(cached.stdout.splitlines())
+    history = link_targets_history(rev)
+    seen_hist = set(history)
+    eligible = {gen for gen in gens
+                if ".linked-%s" % gen in sidecars
+                and gen in seen_hist}
+    grace = None
+    for target in history:
+        if target != live and target in eligible:
+            grace = target
+            break
+    pruned = sorted(gen for gen in gens
+                    if gen != live and gen != grace)
+    tracked, untracked, items = [], [], []
+    for gen in pruned:
+        items.append({"path": gen, "dir": True})
+        gen_tracked = sorted(path for path in have
+                             if path.startswith(
+                                 "%s/%s/" % (rel, gen)))
+        tracked.extend(path[len(rel) + 1:] for path in gen_tracked)
+        disk = os.path.join(store, gen)
+        for root, _dirs, files in os.walk(disk):
+            for name in files:
+                full = os.path.join(root, name)
+                stem = os.path.relpath(full, store)
+                if "%s/%s" % (rel, stem) not in have \
+                        and stem not in untracked:
+                    untracked.append(stem)
+        sidecar = ".linked-%s" % gen
+        if sidecar in sidecars:
+            items.append({"path": sidecar, "dir": False})
+            if "%s/%s" % (rel, sidecar) in have:
+                tracked.append(sidecar)
+            elif sidecar not in untracked:
+                untracked.append(sidecar)
+    for sidecar in sorted(sidecars):
+        gen = sidecar[len(".linked-"):]
+        if not os.path.isdir(os.path.join(store, gen)):
+            items.append({"path": sidecar, "dir": False})
+            if "%s/%s" % (rel, sidecar) in have:
+                tracked.append(sidecar)
+            elif sidecar not in untracked:
+                untracked.append(sidecar)
+    return sorted(tracked), sorted(untracked), items
+
+def publish(path, doc):
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    for stale in glob.glob("%s.tmp.*" % path):
+        try:
+            os.unlink(stale)
+        except OSError:
+            pass
+    data = (json.dumps(doc, indent=2, sort_keys=True) + "\n"
+            ).encode("utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            fd = None
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    finally:
+        if fd is not None:
+            os.close(fd)
+    os.rename(tmp, path)
+    fd = os.open(store, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+if not os.path.isdir(store):
+    sys.exit(0)
+porcelain = git("status", "--porcelain", "--", rel)
+if porcelain.returncode != 0:
+    sys.stderr.write("bank-run: status query failed\n")
+    sys.exit(1)
+revs = {name for name in os.listdir(store)
+        if re.fullmatch(r"[0-9a-f]{40}", name)
+        and os.path.islink(os.path.join(store, name))}
+for line in porcelain.stdout.splitlines():
+    if len(line) > len(rel) + 4 and line[3:].startswith(rel + "/"):
+        stem = line[len(rel) + 4:]
+        if re.fullmatch(r"[0-9a-f]{40}", stem):
+            revs.add(stem)
+revs = sorted(revs)
+for rev in revs:
+    link = os.path.join(store, rev)
+    live = readlink(link)
+    if live is None:
+        continue
+    head = head_target(rev)
+    found = journal_for(rev, live or "")
+    if live == head:
+        if found is not None:
+            path, doc = found
+            if not complete_generation(doc.get("generation", "")):
+                sys.stderr.write(
+                    "bank-run: journal target incomplete\n")
+                sys.exit(1)
+            try:
+                os.unlink(path)
+            except OSError:
+                sys.stderr.write("bank-run: cannot clean journal\n")
+                sys.exit(1)
+        continue
+    if found is None:
+        if head is None:
+            continue
+        sys.stderr.write("bank-run: no persisted prune list\n")
+        sys.exit(1)
+    path, doc = found
+    if doc.get("rev") != rev \
+            or doc.get("generation") != live \
+            or doc.get("run_id", "") != live[len(rev) + 1:]:
+        sys.stderr.write("bank-run: journal identity mismatch\n")
+        sys.exit(1)
+    if not complete_generation(live):
+        sys.stderr.write("bank-run: journal target incomplete\n")
+        sys.exit(1)
+    if doc.get("phase") == "prepared":
+        tracked, untracked, items = prune_compute(rev, live)
+        doc = {"phase": "pruning", "rev": rev,
+               "run_id": doc["run_id"], "generation": live,
+               "sidecar": doc.get("sidecar", ""),
+               "link_target": live, "tracked": tracked,
+               "untracked": untracked, "items": items}
+        publish(path, doc)
+    elif doc.get("phase") not in ("pruning", "post-prune"):
+        sys.stderr.write("bank-run: journal phase unknown\n")
+        sys.exit(1)
+    print("resume %s %s" % (rev, doc["run_id"]))
+PYEOF
+}
+
+# bank_filesystem_prune <journal-path>: delete every listed item
+# still on disk (gen dirs wholesale, sidecars singly). The mid-prune
+# fault fires after the FIRST deletion (partial state, journal still
+# pruning).
+bank_filesystem_prune() {
+  _bfp_journal=$1
+  _bfp_items=$(python3 - "$_bfp_journal" <<'PYEOF' || exit 1
+import json, sys
+doc = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for item in doc.get("items", []):
+    print("%s" % item["path"])
+PYEOF
+)
+  _bfp_first=1
+  # shellcheck disable=SC2162 (paths are newline-free by construction)
+  printf '%s\n' "$_bfp_items" | while IFS= read -r _bfp_rel; do
+    [ -n "$_bfp_rel" ] || continue
+    rm -rf "$HASKOKI_WS_ROOT/$BANK_STORE_REL/$_bfp_rel" || exit 1
+    if [ "$_bfp_first" -eq 1 ]; then
+      _bfp_first=0
+      bank_fault_at "mid-prune" || exit 1
+    fi
+  done
+}
+
+# bank_forward_cross_check <journal-path>: the post-prune porcelain
+# cross-check. Tracked listed paths: staged deletion stays, unstaged
+# deletion stages, PRESENT refuses (prune list diverged); untracked
+# listed paths must be absent (else diverged); porcelain deletions NOT
+# in the list stay untouched. Prints the git-rm pathspec (newline
+# separated, root-relative).
+bank_forward_cross_check() {
+  python3 - "$HASKOKI_WS_ROOT" "$BANK_STORE_REL" "$1" <<'PYEOF' || exit 1
+import json, os, subprocess, sys
+ws, rel, journal = sys.argv[1:4]
+store = os.path.join(ws, rel)
+doc = json.load(open(journal, "r", encoding="utf-8"))
+proc = subprocess.run(
+    ["git", "-C", ws, "status", "--porcelain", "--no-renames",
+     "--", rel],
+    capture_output=True, text=True)
+if proc.returncode != 0:
+    sys.stderr.write("bank-run: status query failed\n")
+    sys.exit(1)
+states = {}
+for line in proc.stdout.splitlines():
+    if len(line) > 3:
+        states[line[3:]] = line[:2]
+for stem in doc.get("tracked", []):
+    rooted = "%s/%s" % (rel, stem)
+    state = states.get(rooted)
+    if state == "D ":
+        continue
+    if state == " D":
+        print(rooted)
+        continue
+    if os.path.lexists(os.path.join(store, stem)):
+        sys.stderr.write("bank-run: prune list diverged\n")
+        sys.exit(1)
+    # Absent from disk and clean in porcelain: already out of the
+    # index (nothing to stage).
+for stem in doc.get("untracked", []):
+    if os.path.lexists(os.path.join(store, stem)):
+        sys.stderr.write("bank-run: prune list diverged\n")
+        sys.exit(1)
+PYEOF
+}
+
+# bank_commit_forward <rev> <run-id>: finish a resumed swap
+# (pruning: authorized deletions; post-prune: cross-check), then stage
+# + commit-forward marked (recovered) + verified journal cleanup.
+bank_commit_forward() {
+  _bcf_rev=$1
+  _bcf_run=$2
+  _bcf_store="$HASKOKI_WS_ROOT/$BANK_STORE_REL"
+  _bcf_journal="$_bcf_store/.prune-$_bcf_rev-$_bcf_run.json"
+  _bcf_phase=$(python3 - "$_bcf_journal" <<'PYEOF' || exit 1
+import json, sys
+print(json.load(open(sys.argv[1], "r", encoding="utf-8"))["phase"])
+PYEOF
+)
+  if [ "$_bcf_phase" = "pruning" ]; then
+    bank_filesystem_prune "$_bcf_journal" || exit 1
+    _bcf_doc=$(python3 - "$_bcf_journal" <<'PYEOF' || exit 1
+import json, sys
+doc = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+doc["phase"] = "post-prune"
+print(json.dumps(doc, indent=2, sort_keys=True))
+PYEOF
+)
+    bank_journal_publish "$_bcf_journal" "$_bcf_doc" || exit 1
+  elif [ "$_bcf_phase" != "post-prune" ]; then
+    printf 'bank-run: journal phase unknown\n' >&2
+    exit 1
+  fi
+  _bcf_rm=$(bank_forward_cross_check "$_bcf_journal") || exit 1
+  _bcf_gen="$_bcf_rev-$_bcf_run"
+  bank_fault_at "pre-first-add" || exit 1
+  set -- \
+    "$BANK_STORE_REL/$_bcf_gen/receipt.txt" \
+    "$BANK_STORE_REL/$_bcf_gen/generation.json" \
+    "$BANK_STORE_REL/.linked-$_bcf_gen" \
+    "$BANK_STORE_REL/$_bcf_rev"
+  git -C "$HASKOKI_WS_ROOT" add -- "$@" || {
+    printf 'bank-run: forward staging failed\n' >&2
+    exit 1
+  }
+  if [ -n "$_bcf_rm" ]; then
+    # shellcheck disable=SC2162 (paths are newline-free by construction)
+    printf '%s\n' "$_bcf_rm" | while IFS= read -r _bcf_path; do
+      [ -n "$_bcf_path" ] || continue
+      git -C "$HASKOKI_WS_ROOT" rm -q -- "$_bcf_path" || exit 1
+    done || {
+      printf 'bank-run: forward staging failed\n' >&2
+      exit 1
+    }
+  fi
+  _bcf_full=$(python3 - "$HASKOKI_WS_ROOT" "$BANK_STORE_REL" \
+    "$_bcf_journal" <<'PYEOF' || exit 1
+import json, subprocess, sys
+ws, rel, journal = sys.argv[1:4]
+doc = json.load(open(journal, "r", encoding="utf-8"))
+proc = subprocess.run(
+    ["git", "-C", ws, "status", "--porcelain", "--no-renames",
+     "--", rel],
+    capture_output=True, text=True)
+if proc.returncode != 0:
+    sys.stderr.write("bank-run: status query failed\n")
+    sys.exit(1)
+states = {}
+for line in proc.stdout.splitlines():
+    if len(line) > 3:
+        states[line[3:]] = line[:2]
+for stem in doc.get("tracked", []):
+    if states.get("%s/%s" % (rel, stem)) in ("D ", " D"):
+        print(stem)
+PYEOF
+)
+  if [ -n "$_bcf_full" ]; then
+    while IFS= read -r _bcf_path; do
+      [ -n "$_bcf_path" ] || continue
+      set -- "$@" "$BANK_STORE_REL/$_bcf_path"
+    done <<BCEOF
+$_bcf_full
+BCEOF
+  fi
+  bank_fault_at "pre-commit" || exit 1
+  bank_store_commit "bank-admit $_bcf_rev $_bcf_run (recovered)" "$@"
+  rm -f "$_bcf_journal" || exit 1
+  [ ! -e "$_bcf_journal" ] || {
+    printf 'bank-run: cannot clean journal\n' >&2
+    exit 1
+  }
+}
+
+# bank_prune_compute <rev> <live-target>: print the prune lists
+# (newline separated: T <store-rel> for HEAD-tracked files,
+# U <store-rel> for untracked members, I <store-rel> <d|f> for removal
+# items). Newest served unlinked generation keeps the grace slot
+# (admission order from link history); staging (no sidecar), never
+# served orphans (sidecar, no history), and older retired prune.
+bank_prune_compute() {
+  python3 - "$HASKOKI_WS_ROOT" "$BANK_STORE_REL" "$1" "$2" <<'PYEOF' || exit 1
+import os, subprocess, sys
+ws, rel, rev, live = sys.argv[1:5]
+store = os.path.join(ws, rel)
+
+def git(*argv):
+    return subprocess.run(["git", "-C", ws, *argv],
+                          capture_output=True, text=True)
+
+gens = sorted(name for name in os.listdir(store)
+              if name.startswith(rev + "-")
+              and os.path.isdir(os.path.join(store, name))
+              and not os.path.islink(os.path.join(store, name)))
+sidecars = {name for name in os.listdir(store)
+            if name.startswith(".linked-%s-" % rev)}
+cached = git("ls-files", "--cached", "--", rel)
+if cached.returncode != 0:
+    sys.stderr.write("bank-run: prune query failed\n")
+    sys.exit(1)
+have = set(cached.stdout.splitlines())
+hist = git("log", "--format=%H", "-p", "--",
+           "%s/%s" % (rel, rev))
+history = []
+if hist.returncode == 0:
+    for line in hist.stdout.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            history.append(line[1:].rstrip("/"))
+seen_hist = set(history)
+eligible = {gen for gen in gens
+            if ".linked-%s" % gen in sidecars
+            and gen in seen_hist}
+grace = None
+for target in history:
+    if target != live and target in eligible:
+        grace = target
+        break
+for gen in sorted(gen for gen in gens
+                  if gen != live and gen != grace):
+    print("I %s d" % gen)
+    for path in sorted(p for p in have
+                       if p.startswith("%s/%s/" % (rel, gen))):
+        print("T %s" % path[len(rel) + 1:])
+    disk = os.path.join(store, gen)
+    for root, _dirs, files in os.walk(disk):
+        for name in sorted(files):
+            stem = os.path.relpath(os.path.join(root, name), store)
+            if "%s/%s" % (rel, stem) not in have:
+                print("U %s" % stem)
+    sidecar = ".linked-%s" % gen
+    if sidecar in sidecars:
+        print("I %s f" % sidecar)
+        if "%s/%s" % (rel, sidecar) in have:
+            print("T %s" % sidecar)
+        else:
+            print("U %s" % sidecar)
+for sidecar in sorted(sidecars):
+    gen = sidecar[len(".linked-"):]
+    if not os.path.isdir(os.path.join(store, gen)):
+        print("I %s f" % sidecar)
+        if "%s/%s" % (rel, sidecar) in have:
+            print("T %s" % sidecar)
+        else:
+            print("U %s" % sidecar)
+PYEOF
+}
+
+# bank_verify_receipt: run the shipped verifier from the trusted
+# checkout with the controller-retained bindings (rev/run-id/nonce
+# from memory, never from the receipt). Task receipts verify via
+# --allow-task. Prints the verdict; refuses (exit 1) on any failure.
+bank_verify_receipt() {
+  _bvr_bin="$BANK_BINDIR/verify-manifest.py"
+  if [ ! -f "$_bvr_bin" ]; then
+    printf 'bank-run: verifier missing; refusing admission\n' >&2
+    exit 1
+  fi
+  _bvr_task=""
+  if [ "$MODE" = "task" ]; then
+    _bvr_task="--allow-task"
+  fi
+  _bvr_out=""
+  _bvr_out=$(cd "$CHECKOUT_DIR" \
+    && python3 "$_bvr_bin" --manifest "$EVIDENCE_DIR/receipt.txt" \
+      --rev "$REV" --run-id "$RUN_ID" --nonce "$NONCE" $_bvr_task \
+      2>&1) || {
+    printf '%s\n' "$_bvr_out" >&2
+    printf 'bank-run: receipt refused; no admission\n' >&2
+    exit 1
+  }
+  printf '%s\n' "$_bvr_out"
+}
+
+# bank_identity_gate: the admission identity comparison (writer rule
+# both sides). The receipt's checker-pin/proxy-pair must equal the
+# values re-resolved at admit time (checkout baseline content pin +
+# handed pair dir rehash, same resolvers the writer used). The
+# toolchain id is NOT compared here (the sticky launch latch already
+# guards image drift). Any mismatch refuses admission.
+bank_identity_gate() {
+  python3 - "$EVIDENCE_DIR/receipt.txt" "$CHECKOUT_DIR" \
+    "${PROXY_HANDOFF:-}" <<'PYEOF' || exit 1
+import glob, hashlib, json, os, re, sys
+receipt, checkout, handoff = sys.argv[1:4]
+try:
+    with open(receipt, "r", encoding="utf-8") as handle:
+        text = handle.read()
+except OSError:
+    sys.stderr.write("bank-run: cannot read receipt\n")
+    sys.exit(1)
+heads = {}
+for line in text.splitlines()[1:]:
+    if line.startswith("pass: "):
+        break
+    if ": " in line:
+        key, _, value = line.partition(": ")
+        heads[key] = value
+cands = sorted(glob.glob(os.path.join(
+    checkout, "spec/pkcs11-check",
+    "baseline-fast-*-openssl-memory.json")))
+pin = ""
+if len(cands) == 1:
+    try:
+        cand = json.load(open(cands[0])).get("checker_pin")
+        if isinstance(cand, str) \
+                and re.fullmatch(r"[0-9a-f]{40}", cand):
+            pin = cand
+    except (OSError, ValueError):
+        pass
+pair = ""
+# Driver default mirror (test-proxy-parity.sh PROXY_DIR; the writer is
+# pinned to the same literal; gates never read the fixture-only seam).
+proxydir = (handoff or os.environ.get("HASKOKI_PROXY_DIR")
+            or "/opt/pkcs11-proxy-ng")
+if proxydir and os.path.isdir(proxydir):
+    want = ["libpkcs11_proxy_ng_shim.so", "pkcs11-proxy-ng"]
+    try:
+        if sorted(os.listdir(proxydir)) == sorted(want):
+            pair = ":".join(
+                hashlib.sha256(open(os.path.join(
+                    proxydir, member), "rb").read()).hexdigest()
+                for member in sorted(want))
+    except OSError:
+        pass
+if heads.get("checker-pin", "unresolved") != (pin or "unresolved"):
+    sys.stderr.write("bank-run: receipt identity mismatch "
+                     "(checker-pin); refusing admission\n")
+    sys.exit(1)
+if heads.get("proxy-pair", "unresolved") != (pair or "unresolved"):
+    sys.stderr.write("bank-run: receipt identity mismatch "
+                     "(proxy-pair); refusing admission\n")
+    sys.exit(1)
+PYEOF
+}
+
+# bank_admission_startup: the frozen startup order -- (i) validate all
+# live pointers, (ii) pending-intent scan, (iii) reconcile uncommitted
+# swaps (each resumed swap commits forward here, before the current
+# run's verification + admission below).
+bank_admission_startup() {
+  bank_startup_validate_pointers || exit 1
+  bank_pending_scan || exit 1
+  _bas_resume=$(bank_reconcile_swaps) || exit 1
+  if [ -n "$_bas_resume" ]; then
+    # shellcheck disable=SC2162 (rev/run-id are newline-free)
+    printf '%s\n' "$_bas_resume" | while IFS= read -r _bas_line; do
+      case "$_bas_line" in
+        "resume "*)
+          _bas_rest=${_bas_line#resume }
+          _bas_rr=${_bas_rest%% *}
+          _bas_run=${_bas_rest#* }
+          bank_commit_forward "$_bas_rr" "$_bas_run" || exit 1
+          ;;
+      esac
+    done || exit 1
+  fi
+}
+
+# bank_admit_current: verify-then-admit the current run (identity
+# gate, verifier, generation write through commit), then the
+# completion marker. Assumes the admission lock is held.
+bank_admit_current() {
+  _bac_store="$HASKOKI_WS_ROOT/$BANK_STORE_REL"
+  _bac_gen="$REV-$RUN_ID"
+  _bac_journal="$_bac_store/.prune-$REV-$RUN_ID.json"
+  bank_identity_gate || exit 1
+  bank_verify_receipt || exit 1
+  mkdir -p "$_bac_store/$_bac_gen" || exit 1
+  cp "$EVIDENCE_DIR/receipt.txt" "$_bac_store/$_bac_gen/receipt.txt" \
+    || exit 1
+  python3 - "$_bac_store/$_bac_gen/generation.json" "$REV" \
+    "$RUN_ID" <<'PYEOF' || exit 1
+import json, sys
+doc = {"rev": sys.argv[2], "run_id": sys.argv[3],
+       "members": ["generation.json", "receipt.txt"]}
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump(doc, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PYEOF
+  bank_fault_at "pre-sidecar" || exit 1
+  : >"$_bac_store/.linked-$_bac_gen" || exit 1
+  bank_fault_at "pre-swap" || exit 1
+  _bac_doc=$(python3 - "$REV" "$RUN_ID" "$_bac_gen" <<'PYEOF' || exit 1
+import json, sys
+rev, run_id, gen = sys.argv[1:4]
+print(json.dumps({"phase": "prepared", "rev": rev, "run_id": run_id,
+                  "generation": gen, "sidecar": ".linked-%s" % gen,
+                  "link_target": gen, "tracked": [], "untracked": [],
+                  "items": []}, indent=2, sort_keys=True))
+PYEOF
+)
+  bank_journal_publish "$_bac_journal" "$_bac_doc" || exit 1
+  ln -sfn "$_bac_gen/" "$_bac_store/$REV" || exit 1
+  bank_fault_at "post-swap" || exit 1
+  _bac_prune=$(bank_prune_compute "$REV" "$_bac_gen") || exit 1
+  _bac_doc=$(python3 - "$REV" "$RUN_ID" "$_bac_gen" \
+    "$_bac_prune" <<'PYEOF' || exit 1
+import json, sys
+rev, run_id, gen, raw = sys.argv[1:5]
+tracked, untracked, items = [], [], []
+for line in raw.splitlines():
+    if line.startswith("T "):
+        tracked.append(line[2:])
+    elif line.startswith("U "):
+        untracked.append(line[2:])
+    elif line.startswith("I "):
+        path, _, kind = line[2:].partition(" ")
+        items.append({"path": path, "dir": kind == "d"})
+print(json.dumps({"phase": "pruning", "rev": rev, "run_id": run_id,
+                  "generation": gen, "sidecar": ".linked-%s" % gen,
+                  "link_target": gen, "tracked": sorted(tracked),
+                  "untracked": sorted(untracked), "items": items},
+                 indent=2, sort_keys=True))
+PYEOF
+)
+  bank_journal_publish "$_bac_journal" "$_bac_doc" || exit 1
+  bank_filesystem_prune "$_bac_journal" || exit 1
+  _bac_doc=$(python3 - "$_bac_journal" <<'PYEOF' || exit 1
+import json, sys
+doc = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+doc["phase"] = "post-prune"
+print(json.dumps(doc, indent=2, sort_keys=True))
+PYEOF
+)
+  bank_journal_publish "$_bac_journal" "$_bac_doc" || exit 1
+  bank_fault_at "post-prune" || exit 1
+  bank_fault_at "pre-first-add" || exit 1
+  _bac_members=$(python3 - \
+    "$_bac_store/$_bac_gen/generation.json" <<'PYEOF' || exit 1
+import json, sys
+doc = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+members = doc.get("members")
+if not isinstance(members, list) or not members \
+        or not all(isinstance(name, str) and name
+                   and "/" not in name for name in members):
+    sys.stderr.write("bank-run: generation inventory invalid\n")
+    sys.exit(1)
+for name in sorted(members):
+    print(name)
+PYEOF
+)
+  set -- \
+    "$BANK_STORE_REL/.linked-$_bac_gen" \
+    "$BANK_STORE_REL/$REV"
+  while IFS= read -r _bac_member; do
+    [ -n "$_bac_member" ] || continue
+    set -- "$@" "$BANK_STORE_REL/$_bac_gen/$_bac_member"
+  done <<BCEOF
+$_bac_members
+BCEOF
+  git -C "$HASKOKI_WS_ROOT" add -- "$@" || {
+    printf 'bank-run: admission staging failed\n' >&2
+    exit 1
+  }
+  _bac_rm=$(python3 - "$_bac_journal" <<'PYEOF' || exit 1
+import json, sys
+doc = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+for stem in doc.get("tracked", []):
+    print(stem)
+PYEOF
+)
+  if [ -n "$_bac_rm" ]; then
+    # shellcheck disable=SC2162 (paths are newline-free by construction)
+    printf '%s\n' "$_bac_rm" | while IFS= read -r _bac_path; do
+      [ -n "$_bac_path" ] || continue
+      git -C "$HASKOKI_WS_ROOT" rm -q -- \
+        "$BANK_STORE_REL/$_bac_path" || exit 1
+    done || {
+      printf 'bank-run: admission staging failed\n' >&2
+      exit 1
+    }
+  fi
+  if [ -n "$_bac_rm" ]; then
+    while IFS= read -r _bac_path; do
+      [ -n "$_bac_path" ] || continue
+      set -- "$@" "$BANK_STORE_REL/$_bac_path"
+    done <<BCEOF
+$_bac_rm
+BCEOF
+  fi
+  bank_fault_at "pre-commit" || exit 1
+  bank_store_commit "bank-admit $REV $RUN_ID" "$@"
+  rm -f "$_bac_journal" || exit 1
+  [ ! -e "$_bac_journal" ] || {
+    printf 'bank-run: cannot clean journal\n' >&2
+    exit 1
+  }
+  if [ "$MODE" = "task" ]; then
+    printf '%s\n' "gates-task-ok (not release evidence)"
+  else
+    printf '%s\n' "gates-full-ok"
+  fi
+}
+
+# bank_repair_store <rev>: restore a dangling pointer to the newest
+# served generation (sidecar + committed link history), then commit
+# the repair with its audit. CWD-independent (every path roots at
+# HASKOKI_WS_ROOT; every git call pins -C).
+bank_repair_store() {
+  _brs_rev=$1
+  case "$_brs_rev" in
+    *[!0-9a-f]* | "") usage ;;
+  esac
+  [ "${#_brs_rev}" -eq 40 ] || usage
+  _brs_store="$HASKOKI_WS_ROOT/$BANK_STORE_REL"
+  _brs_link="$_brs_store/$_brs_rev"
+  bank_admit_lock || exit 1
+  if [ ! -L "$_brs_link" ]; then
+    printf 'bank-run: pointer not dangling\n' >&2
+    exit 1
+  fi
+  _brs_old=$(readlink "$_brs_link" | sed 's:/*$::')
+  if [ -d "$_brs_store/$_brs_old" ]; then
+    printf 'bank-run: pointer not dangling\n' >&2
+    exit 1
+  fi
+  _brs_pick=$(python3 - "$HASKOKI_WS_ROOT" "$BANK_STORE_REL" \
+    "$_brs_rev" <<'PYEOF' || exit 1
+import os, subprocess, sys
+ws, rel, rev = sys.argv[1:4]
+store = os.path.join(ws, rel)
+gens = sorted(name for name in os.listdir(store)
+              if name.startswith(rev + "-")
+              and os.path.isdir(os.path.join(store, name))
+              and not os.path.islink(os.path.join(store, name)))
+sidecars = {name for name in os.listdir(store)
+            if name.startswith(".linked-%s-" % rev)}
+proc = subprocess.run(
+    ["git", "-C", ws, "log", "--format=%H", "-p", "--",
+     "%s/%s" % (rel, rev)], capture_output=True, text=True)
+history = []
+if proc.returncode == 0:
+    for line in proc.stdout.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            history.append(line[1:].rstrip("/"))
+seen = set(history)
+for target in history:
+    if target in gens and ".linked-%s" % target in sidecars \
+            and target in seen:
+        gen = os.path.join(store, target)
+        if os.path.isfile(os.path.join(gen, "receipt.txt")) \
+                and os.path.isfile(
+                    os.path.join(gen, "generation.json")):
+            print(target)
+            sys.exit(0)
+sys.stderr.write("bank-run: no repairable generation\n")
+sys.exit(1)
+PYEOF
+)
+  for _brs_stale in "$_brs_store"/.repair-"$_brs_rev"-*.pending.json; do
+    [ -e "$_brs_stale" ] || break
+    rm -f "$_brs_stale" || exit 1
+  done
+  _brs_utc=$(date -u +%Y%m%dT%H%M%SZ)
+  _brs_pending="$_brs_store/.repair-$_brs_rev-$_brs_utc.pending.json"
+  _brs_audit="$_brs_store/.repair-$_brs_rev-$_brs_utc.txt"
+  python3 - "$_brs_pending" "$_brs_audit" "$_brs_rev" "$_brs_pick" \
+    "$_brs_old" "$_brs_utc" <<'PYEOF' || exit 1
+import json, os, sys
+pending, audit, rev, pick, old, utc = sys.argv[1:7]
+doc = {"rev": rev, "target-generation": pick, "old-target": old,
+       "actor": "bank-run", "started-at": utc}
+for path, data in (
+        (pending,
+         (json.dumps(doc, indent=2, sort_keys=True) + "\n"
+          ).encode("utf-8")),
+        (audit, ("bank-repair %s %s\npointer: %s\nrestored: %s\n"
+                 "was: %s\nactor: bank-run\n"
+                 % (rev, utc, rev, pick, old)).encode("utf-8"))):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            fd = None
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    finally:
+        if fd is not None:
+            os.close(fd)
+PYEOF
+  bank_fault_at "repair-pre-swap" || exit 1
+  ln -sfn "$_brs_pick/" "$_brs_link" || exit 1
+  bank_fault_at "repair-post-swap" || exit 1
+  [ "$(readlink "$_brs_link" | sed 's:/*$::')" = "$_brs_pick" ] || {
+    printf 'bank-run: repair swap failed to verify\n' >&2
+    exit 1
+  }
+  set -- \
+    "$BANK_STORE_REL/$_brs_rev" \
+    "$BANK_STORE_REL/$_brs_pick/receipt.txt" \
+    "$BANK_STORE_REL/$_brs_pick/generation.json" \
+    "$BANK_STORE_REL/.linked-$_brs_pick" \
+    "$BANK_STORE_REL/.repair-$_brs_rev-$_brs_utc.txt"
+  git -C "$HASKOKI_WS_ROOT" add -- "$@" || {
+    printf 'bank-run: repair staging failed\n' >&2
+    exit 1
+  }
+  bank_store_commit "bank-repair $_brs_rev $_brs_utc" "$@"
+  bank_fault_at "repair-post-commit" || exit 1
+  python3 - "$_brs_pending" "$_brs_link" "$_brs_pick" <<'PYEOF' || exit 1
+import json, os, sys
+pending, link, pick = sys.argv[1:4]
+try:
+    json.load(open(pending, "r", encoding="utf-8"))
+except (OSError, ValueError):
+    sys.stderr.write("bank-run: repair verify failed\n")
+    sys.exit(1)
+try:
+    live = os.readlink(link).rstrip("/")
+except OSError:
+    sys.stderr.write("bank-run: repair verify failed\n")
+    sys.exit(1)
+if live != pick:
+    sys.stderr.write("bank-run: repair verify failed\n")
+    sys.exit(1)
+PYEOF
+  rm -f "$_brs_pending" || exit 1
+  [ ! -e "$_brs_pending" ] || {
+    printf 'bank-run: cannot clean intent\n' >&2
+    exit 1
+  }
+  bank_admit_unlock
+  printf 'bank-repair: %s restored to %s\n' "$_brs_rev" "$_brs_pick"
+}
+
+# --- --repair-store dispatch (after the hermetic block: the repair
+# inherits the main hermetic git view; only the graft path differs (no
+# evidence dir on the repair path). Runs before any run work below.)
+if [ -n "$REPAIR_REV" ]; then
+  export GIT_GRAFT_FILE="$HASKOKI_WS_ROOT/ws/evidence/.repair-grafts-absent"
+  bank_repair_store "$REPAIR_REV"
+  exit "$?"
+fi
 
 # --- source tree = the repository enclosing CWD ---
 SRC_TOP=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) || {
@@ -1847,4 +2993,28 @@ if [ "$MODE" = "task" ]; then
 else
   TASK_FLAG=""
 fi
-HASKOKI_EVIDENCE_DIR="$EVIDENCE_DIR" HASKOKI_PROXY_DIR="$PROXY_HANDOFF" HASKOKI_IMAGE="$IMAGE_HANDOFF" bash "$HASKOKI_RUNNER_BIN" $TASK_FLAG
+BANK_RUN_RC=0
+HASKOKI_EVIDENCE_DIR="$EVIDENCE_DIR" HASKOKI_PROXY_DIR="$PROXY_HANDOFF" HASKOKI_IMAGE="$IMAGE_HANDOFF" bash "$HASKOKI_RUNNER_BIN" $TASK_FLAG || BANK_RUN_RC=$?
+# --- stage-4 post-run: result-to-marker mapping + admission ---
+# A failed runner keeps its exit code (no verification, no marker, no
+# admission -- failures withhold every success signal). A passed runner
+# WITHOUT a schema-v2 receipt (fixture stub shapes, which are provably
+# fixture-only, or ancient writers) keeps the stages 0-3 contract
+# (exit = runner exit, no marker, no banking claim). A passed runner
+# WITH a v2 receipt verifies (identity gate + the shipped verifier on
+# controller-retained bindings) and, only on accept, atomically admits
+# under the exclusive store lock, printing the mode's marker. Anything
+# refused exits 1 with the verdict on stderr and admits nothing.
+if [ "$BANK_RUN_RC" -ne 0 ]; then
+  exit "$BANK_RUN_RC"
+fi
+if [ ! -f "$EVIDENCE_DIR/receipt.txt" ] \
+    || ! grep -q '^manifest-schema: ' "$EVIDENCE_DIR/receipt.txt" \
+      2>/dev/null; then
+  exit 0
+fi
+bank_admit_lock || exit 1
+bank_admission_startup || exit 1
+bank_admit_current || exit 1
+bank_admit_unlock
+exit 0

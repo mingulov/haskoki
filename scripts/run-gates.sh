@@ -843,3 +843,18 @@ if [ "$FAST_RC" -ne 0 ] || [ "$EV_RC" -ne 0 ]; then
   exit 1
 fi
 echo "GATES: all passing (25 gates + cabal test + executed join + fast lane + release evidence)"
+# Completion markers (stage 4, frozen bytes + exit 0): the runner's own
+# outcome signal. A banked task run (request present) is task evidence,
+# not release evidence; a bare task run is dev-only advisory; a full
+# pass is full evidence pending verification. Bankability is decided
+# separately by the verifier + admission (failures above exit before
+# any marker, so a marker never marks a failed run).
+if [ "$GATE_MODE" = "task" ]; then
+  if [ -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
+    echo "gates-task-ok (not release evidence)"
+  else
+    echo "gates-advisory"
+  fi
+else
+  echo "gates-full-ok"
+fi
