@@ -123,6 +123,7 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -55565,6 +55566,272 @@ exit 0
         self.assertFalse((ev / "emit-fragment").exists())
         self.assertFalse((ev / "emit-bind").exists())
         self.assertFalse((ev / "run-gates-rows.consumed").exists())
+
+    # -- Wide-fix SHELL fix round 5 (WFS-T2R5-1) ---------------------
+
+    WFSHR5_INVALIDATED = ("bundle-handoff.env", "make-release.sh.rc",
+                          "make-release.sh.cmd", "tree.manifest",
+                          "emit-scope")
+
+    WFSHR5_BAD_MINTS = ("xyz", "aa" * 15, "zz" * 16, "")
+
+    def wfshr5_shadow_secrets(self, dev):
+        """Untracked secrets.py shadowing the stdlib (Tier-2's seam).
+
+        `python3 -c` resolves imports against the cwd, so this file
+        breaks ONLY the two `import secrets` mints (gate + emit
+        attempt); every other fixture python3 invocation imports
+        json/os/re/sys and is unaffected.
+        """
+        (dev / "secrets.py").write_text(
+            "# HASKOKI-TASK0-FIXTURE-STUB: shadow stdlib secrets"
+            " (fixture only).\n"
+            "raise ImportError('shadowed stdlib secrets')\n")
+
+    def wfshr5_malformed_mint_env(self, fix, bad):
+        """Env whose python3 answers the secrets mint with BAD (rc 0).
+
+        A shim first on PATH: argv carrying `secrets` (the mint's
+        `-c` program) prints the malformed token and exits 0; every
+        other invocation execs the real python3 with identical argv
+        (sys.executable -- resolving via the fixture PATH could
+        return a version-manager shim that recurses back here).
+        """
+        real = sys.executable
+        self.assertTrue(real and os.path.isfile(real))
+        bindir = self.fresh_path("mintbindir")
+        bindir.mkdir()
+        (bindir / "python3").write_text(
+            "#!/bin/sh\n# %s: malformed-mint python3 (fixture only).\n"
+            "for _a in \"$@\"; do\n"
+            "  case \"$_a\" in\n"
+            "    *secrets*) printf '%%s\\n' \"$HASKOKI_TEST_MINT_BAD\";"
+            " exit 0 ;;\n"
+            "  esac\n"
+            "done\n"
+            "exec \"%s\" \"$@\"\n" % (STUB_SENTINEL, real))
+        (bindir / "python3").chmod(0o755)
+        return dict(fix["env"],
+                    PATH=str(bindir) + os.pathsep + fix["env"]["PATH"],
+                    HASKOKI_TEST_MINT_BAD=bad)
+
+    def wfshr5_assert_reuse_refused(self, fix, ev, rerun, receipt_before,
+                                   manifest_before):
+        """The failed-mint rerun invalidated; the retry refuses it.
+
+        The rerun exits 1 with the mint-failure message after its
+        fresh static-region row landed; the prior handoff + build
+        records are gone; the documented --evidence-only retry then
+        refuses (nonzero, `bundle handoff missing`) and publishes
+        nothing (MANIFEST + receipt byte-identical).
+        """
+        self.assertEqual(rerun.returncode, 1,
+                         rerun.stdout + rerun.stderr)
+        self.assertIn("GATES: cannot mint gate emit token",
+                      rerun.stderr)
+        frag_lines = (ev / "run-gates-rows.txt").read_text().splitlines()
+        self.assertEqual(len(frag_lines), 1)
+        self.assertTrue(frag_lines[0].startswith("static-region PASS "))
+        for name in self.WFSHR5_INVALIDATED:
+            self.assertFalse((ev / name).exists(), name)
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertIn("bundle handoff missing", proc.stdout)
+        self.assertEqual((ev / "receipt.txt").read_bytes(),
+                         receipt_before)
+        self.assertEqual((ev / "MANIFEST.txt").read_bytes(),
+                         manifest_before)
+        return proc
+
+    def test_wfshr5_mint_failure_reuse_refuses_retry(self):
+        # WFS-T2R5-1 (Tier-2 exact sequence): complete a gate, advance
+        # the checkout, rerun into the same dir with the mint failing
+        # (untracked secrets.py shadowing stdlib). The rerun exits 1
+        # AND invalidates the prior handoff + build records, so the
+        # documented --evidence-only retry REFUSES (nonzero, no new
+        # receipt) instead of folding the fresh static-region row
+        # into a receipt for the old bundle (pre-fix: exit 0 + mixed
+        # receipt for the new revision; a6f3ddbf refused).
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(
+            len((ev / "run-gates-rows.txt").read_text().splitlines()),
+            12)
+        self.assertTrue((ev / "bundle-handoff.env").is_file())
+        (fix["dev"] / "app.txt").write_text("v2\n")
+        rev2 = self.commit_all(fix["dev"], "advance checkout")
+        receipt_before = (ev / "receipt.txt").read_bytes()
+        manifest_before = (ev / "MANIFEST.txt").read_bytes()
+        self.wfshr5_shadow_secrets(fix["dev"])
+        rerun = self.run_direct(fix["dev"], fix["env"], [])
+        self.wfshr5_assert_reuse_refused(fix, ev, rerun, receipt_before,
+                                         manifest_before)
+        self.assertNotIn("rev: %s" % rev2,
+                         (ev / "receipt.txt").read_text())
+
+    def test_wfshr5_malformed_token_reuse_refuses_retry(self):
+        # The malformed-token path invalidates too: the mint command
+        # succeeds but the token fails shape validation (non-hex /
+        # short-hex / wrong-charset-32 / empty), so the reuse rerun
+        # exits 1 with the prior handoff + build records removed and
+        # the retry refuses -- for every malformed shape, with the
+        # fault still present at retry time.
+        for bad in self.WFSHR5_BAD_MINTS:
+            with self.subTest(bad=repr(bad)):
+                fix = self.fix_round_1_world()
+                ev = fix["ev"]
+                proc = self.run_direct(fix["dev"], fix["env"], [])
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                (fix["dev"] / "app.txt").write_text("v2\n")
+                self.commit_all(fix["dev"], "advance checkout")
+                receipt_before = (ev / "receipt.txt").read_bytes()
+                manifest_before = (ev / "MANIFEST.txt").read_bytes()
+                bad_env = self.wfshr5_malformed_mint_env(fix, bad)
+                rerun = self.run_direct(fix["dev"], bad_env, [])
+                self.wfshr5_assert_reuse_refused(
+                    dict(fix, env=bad_env), ev, rerun,
+                    receipt_before, manifest_before)
+
+    def test_wfshr5_success_path_proceeds_and_retains(self):
+        # Successful-mint path unaffected: a clean gate proceeds to a
+        # full 12-row receipt with its handoff honored, and a
+        # same-handoff retry of the completed run retains all 12
+        # rows in order with identical bindings (consumed-by-current,
+        # never a refusal).
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hand_before = (ev / "bundle-handoff.env").read_bytes()
+        hand = TestFastLane.read_handoff(ev / "bundle-handoff.env")
+        self.assertEqual(hand["BUILD_STATUS"], "ok")
+        frag_lines = (ev / "run-gates-rows.txt").read_text().splitlines()
+        self.assertEqual(len(frag_lines), 12)
+        self.assertEqual([line.split(" ")[0] for line in frag_lines],
+                         list(self.NONDRIVER_ORDER))
+        entries1, order1 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order1[:len(self.NONDRIVER_ORDER)],
+                         list(self.NONDRIVER_ORDER))
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((ev / "bundle-handoff.env").read_bytes(),
+                         hand_before)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        self.assertEqual((ev / "receipt.txt").read_text(), manifest)
+        for key in self.NONDRIVER_ORDER:
+            self.manifest_row(manifest, key)
+        entries2, order2 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order2, order1)
+        for key in self.NONDRIVER_ORDER:
+            self.assertEqual(entries2[key], entries1[key], key)
+
+    def test_wfshr5_gate_cancel_retry_still_retains(self):
+        # WFS-T2R3-1 stays closed through the mint repair: the
+        # token-bearing internal emit still binds its exact prefix,
+        # so a cancel at fast-lane launch still retries to all 10
+        # ordered rows + bindings with the consumption mark written
+        # (never the legacy skip, never a refusal).
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        frag10, entries1, _order1 = self.wfshr3_cancel_residue(
+            fix, ev)
+        attempt = (ev / "emit-attempt").read_text().strip()
+        self.assertRegex(attempt, r"^[0-9a-f]{32}$")
+        self.assertEqual(
+            (ev / "emit-bind").read_text(),
+            "BOUND_ATTEMPT=%s\nBOUND_DIGEST=%s\n"
+            % (attempt, hashlib.sha256(frag10).hexdigest()))
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("legacy gate fragment retained",
+                         proc.stderr)
+        manifest = (ev / "MANIFEST.txt").read_text()
+        self.assertEqual((ev / "receipt.txt").read_text(), manifest)
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.manifest_row(manifest, key)
+        entries2, order2 = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order2[:10],
+                         list(self.NONDRIVER_ORDER[:10]))
+        for key in self.NONDRIVER_ORDER[:10]:
+            self.assertEqual(entries2[key], entries1[key], key)
+        self.assertEqual(
+            (ev / "run-gates-rows.consumed").read_text(),
+            "CONSUMED_ATTEMPT=%s\nFRAGMENT_DIGEST=%s\n"
+            % (attempt, hashlib.sha256(frag10).hexdigest()))
+
+    def test_wfshr5_fresh_dir_mint_failure_closed(self):
+        # Fresh-dir mint failure fails closed with no residue
+        # honored: no prior records exist to invalidate, the gate
+        # exits 1 after its static-region row, and --evidence-only
+        # refuses (bundle handoff missing) publishing nothing.
+        fix = self.fix_round_1_world()
+        ev = fix["ev"]
+        self.wfshr5_shadow_secrets(fix["dev"])
+        proc = self.run_direct(fix["dev"], fix["env"], [])
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("GATES: cannot mint gate emit token", proc.stderr)
+        frag_lines = (ev / "run-gates-rows.txt").read_text().splitlines()
+        self.assertEqual(len(frag_lines), 1)
+        self.assertTrue(frag_lines[0].startswith("static-region PASS "))
+        entries, order = self.step_entries(
+            (ev / "step-manifest.txt").read_text())
+        self.assertEqual(order, ["static-region"])
+        self.assertIn("static-region", entries)
+        for name in self.WFSHR5_INVALIDATED:
+            self.assertFalse((ev / name).exists(), name)
+        self.assertFalse((ev / "MANIFEST.txt").exists())
+        self.assertFalse((ev / "receipt.txt").exists())
+        proc = self.run_phase(fix, "--evidence-only", str(ev),
+                              "--scope", "full")
+        self.assertNotEqual(proc.returncode, 0,
+                            proc.stdout + proc.stderr)
+        self.assertIn("bundle handoff missing", proc.stdout)
+        self.assertFalse((ev / "MANIFEST.txt").exists())
+        self.assertFalse((ev / "receipt.txt").exists())
+
+    def test_wfshr5_mint_failure_invalidation_static(self):
+        # Mint-failure invalidation shape (static): one mint still;
+        # every mint-failure path invalidates first through one
+        # helper defined before the mint; the helper removes exactly
+        # the emit-side pre-prerequisite file set; nothing else calls
+        # it; and the only other mint (emit attempt) already sits
+        # below its own invalidation (companion sweep: no other
+        # consumer needs this treatment).
+        runner = (REPO / "scripts" / "run-gates.sh").read_text()
+        emitter = (REPO / "scripts" / "release-evidence.sh").read_text()
+        self.assertEqual(runner.count("secrets.token_hex(16)"), 1)
+        self.assertEqual(runner.count("gate_mint_fail() {"), 1)
+        self.assertLess(runner.index("gate_mint_fail() {"),
+                        runner.index("GATE_EMIT_TOKEN=$(python3"))
+        mint = runner[runner.index("GATE_EMIT_TOKEN=$(python3"):
+                      runner.index("echo \"=== forced clean build")]
+        self.assertEqual(mint.count("gate_mint_fail"), 3, mint)
+        self.assertNotIn("{ echo \"GATES: cannot mint", mint)
+        self.assertEqual(
+            runner.count("GATES: cannot mint gate emit token"), 1)
+        helper = runner[runner.index("gate_mint_fail() {"):
+                        runner.index("# Per-run gate-emit ownership token")]
+        got = set(re.findall(r"\$HASKOKI_EVIDENCE_DIR/([A-Za-z0-9_.-]+)",
+                             helper))
+        self.assertEqual(got, set(self.WFSHR5_INVALIDATED))
+        emit_inv = emitter[emitter.index("Pre-prerequisite invalidation"):
+                           emitter.index("Banked source rev")]
+        want = set(re.findall(r"\$EVIDENCE_DIR/([A-Za-z0-9_.-]+)",
+                              emit_inv))
+        self.assertEqual(got, want)
+        self.assertEqual(runner.count("gate_mint_fail"), 4)
+        self.assertLess(emit_inv.index("bundle-handoff.env"),
+                        emitter.index("cannot mint emit attempt"))
 
 
 if __name__ == "__main__":

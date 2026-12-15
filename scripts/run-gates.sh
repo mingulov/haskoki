@@ -318,20 +318,39 @@ if [ "$GATE_MODE" = "task" ]; then
 else
   export HASKOKI_DRIVER_SET="full"
 fi
+# Mint-failure invalidation (stale refusal): the fragment truncate
+# + manifest re-init + static-region row above already landed. If the
+# ownership-token mint fails, the gate exits before its internal
+# emit -- whose pre-prerequisite invalidation would otherwise have
+# cleared the prior handoff. So every mint-failure path removes the
+# prior handoff + build records FIRST: a later --evidence-only then
+# refuses (bundle handoff missing) instead of folding the fresh
+# static-region row into a receipt for the old bundle. Same file set
+# as the emit-side invalidation in release-evidence.sh; best-effort
+# like it (this dir already proved writable above).
+gate_mint_fail() {
+  rm -rf "$HASKOKI_EVIDENCE_DIR/bundle-handoff.env" \
+    "$HASKOKI_EVIDENCE_DIR/make-release.sh.rc" \
+    "$HASKOKI_EVIDENCE_DIR/make-release.sh.cmd" \
+    "$HASKOKI_EVIDENCE_DIR/tree.manifest" \
+    "$HASKOKI_EVIDENCE_DIR/emit-scope" 2>/dev/null || true
+  echo "GATES: cannot mint gate emit token" >&2
+  exit 1
+}
 # Per-run gate-emit ownership token: minted once per gate run and
 # passed ONLY to the gate's internal emit call below (per-command
 # environment, never exported). The emit binds a pre-handoff prefix
 # to its attempt ONLY on this token (see release-evidence.sh): the
 # driver selector selects drivers and proves nothing about
 # ownership. The per-command assignment wins over any ambient value
-# by construction. A mint failure fails the gate before the build.
+# by construction. A mint failure invalidates the prior handoff +
+# build records, then fails the gate before the build.
 GATE_EMIT_TOKEN=$(python3 -c \
   'import secrets,sys; sys.stdout.write(secrets.token_hex(16))' \
-  2>/dev/null) || { echo "GATES: cannot mint gate emit token" >&2; exit 1; }
+  2>/dev/null) || gate_mint_fail
 case "$GATE_EMIT_TOKEN" in
-  *[!0-9a-f]*|"") { echo "GATES: cannot mint gate emit token" >&2; exit 1; } ;;
-  *) [ "${#GATE_EMIT_TOKEN}" -eq 32 ] \
-    || { echo "GATES: cannot mint gate emit token" >&2; exit 1; } ;;
+  *[!0-9a-f]*|"") gate_mint_fail ;;
+  *) [ "${#GATE_EMIT_TOKEN}" -eq 32 ] || gate_mint_fail ;;
 esac
 echo "=== forced clean build + warnings norm (pinned container) ==="
 # CABAL-JOBS-BEGIN -- extractable block: the integration test
