@@ -56960,6 +56960,127 @@ class TestVerifier(VerifierWorldMixin, unittest.TestCase):
                                world["dev"])
         self.assert_refuse(proc, "digest mismatch (test-client.sh)")
 
+    def test_miss_absent_genuine_bytes_refused_as_missed_row(self):
+        # Reader half for the banked MISS-ABSENT emission: the REAL
+        # record_gate (extracted verbatim -- the banked Task-3 seam)
+        # emits the exact bytes for an absent log; spliced into a
+        # genuine receipt (manifest entry set to the emitted `--`
+        # markers, tally recomputed) the complete AND task paths
+        # refuse `missed row` (brief Step 4: markers verified
+        # byte-exact, NO rehash attempted). Control: the same shape
+        # with any tampered marker still refuses `missing evidence`
+        # (the marker check is load-bearing, never `--`-blind).
+        funcs = subprocess.run(
+            ["sed", "-n", "/^fast_sq() {/,/^}$/p;"
+             "/^record_gate() {/,/^}$/p",
+             str(SCRIPTS / "run-gates.sh")],
+            capture_output=True, text=True, check=True).stdout
+        self.assertIn("record_gate() {", funcs)
+        self.assertIn("fast_sq() {", funcs)
+        harness = self.fresh_path("record-gate-absent-harness.sh")
+        harness.write_text(funcs)
+
+        def emit(label):
+            world = self.worlds[label]
+            _heads, _summary, body0 = self.split_receipt(
+                self.read_receipt(world["ev"]))
+            origins = [line for line in body0
+                       if line.startswith("test-client.sh PASS ")]
+            self.assertEqual(len(origins), 1)
+            start = origins[0].index(" cmd='") + len(" cmd='")
+            pos = start
+            raw = []
+            while True:
+                char = origins[0][pos]
+                if char == "'":
+                    if origins[0][pos + 1:pos + 4] == "\\''":
+                        raw.append("'")
+                        pos += 4
+                        continue
+                    break
+                raw.append(char)
+                pos += 1
+            escaped = origins[0][start:pos]
+            self.assertTrue(
+                origins[0][pos:].startswith("' log="))
+            cmd = "".join(raw)
+            self.assertEqual(escaped.replace("'\\''", "'"), cmd)
+            emitdir = self.fresh_path("ev-missabsent-emit")
+            emitdir.mkdir()
+            env = dict(self.env_base,
+                       HASKOKI_EVIDENCE_DIR=str(emitdir))
+            proc = subprocess.run(
+                ["bash", "-c",
+                 ". %s && . %s && record_gate %s"
+                 % (shlex.quote(
+                     str(SCRIPTS / "step-manifest.sh")),
+                    shlex.quote(str(harness)),
+                    " ".join(shlex.quote(part) for part in
+                             ("test-client.sh", "1",
+                              str(emitdir / "absent.log"),
+                              cmd)))],
+                capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            rows = (emitdir / "run-gates-rows.txt").read_text() \
+                .splitlines()
+            self.assertEqual(rows, [
+                "test-client.sh MISS rc=1 cmd='%s' "
+                "log= digest=- path=-" % escaped])
+            entries = [line for line in
+                       (emitdir / "step-manifest.txt").read_text()
+                       .splitlines()
+                       if line.startswith("step=test-client.sh ")]
+            self.assertEqual(entries,
+                             ["step=test-client.sh log=-- digest=--"])
+            return rows[0], entries[0]
+
+        def splice(label, row, entry):
+            world = self.worlds[label]
+            ev = self.copy_ev(world, "ev-missabsent-%s" % label)
+            heads, _summary, body = self.split_receipt(
+                self.read_receipt(ev))
+            origins = [line for line in body
+                       if line.startswith("test-client.sh PASS ")]
+            self.assertEqual(len(origins), 1)
+            self.assertEqual(body.count(origins[0]), 1)
+            self.rewrite_body(
+                ev, heads,
+                [row if line == origins[0] else line
+                 for line in body])
+            manifest_path = Path(ev) / "step-manifest.txt"
+            lines = manifest_path.read_text().splitlines()
+            kept = [entry
+                    if line.startswith("step=test-client.sh ")
+                    else line for line in lines]
+            self.assertIn(entry, kept)
+            manifest_path.write_text("\n".join(kept) + "\n")
+            argv = self.complete_argv(ev, world)
+            if label == "task":
+                argv = argv + ["--allow-task"]
+            return self.run_verify(argv, world["dev"])
+
+        for label in ("full", "task"):
+            with self.subTest(path=label):
+                row, entry = emit(label)
+                proc = splice(label, row, entry)
+                self.assert_refuse(proc,
+                                   "missed row (test-client.sh)")
+        genuine, entry = emit("full")
+        self.assertTrue(
+            genuine.endswith(" log= digest=- path=-"))
+        prefix = genuine[:-len(" log= digest=- path=-")]
+        tampers = [
+            prefix + " log=%s digest=- path=-" % ("ab" * 32),
+            prefix + " log= digest=%s path=-" % ("ab" * 32),
+            prefix + " log= digest=- path='elsewhere.log'",
+        ]
+        for tamper in tampers:
+            with self.subTest(tamper=tamper[-20:]):
+                proc = splice("full", tamper, entry)
+                self.assert_refuse(proc,
+                                   "missing evidence (test-client.sh)")
+
     def test_nonce_none_real_reader_refuses(self):
         # Moved from the writer stage (reader half): the direct-writer
         # grammar exception parses but the complete path refuses it.
@@ -57078,6 +57199,121 @@ class TestVerifier(VerifierWorldMixin, unittest.TestCase):
         proc = self.run_verify(self.complete_argv(ev, world),
                                world["dev"])
         self.assert_refuse(proc, "blocked-status")
+
+    def test_blocked_empty_log_genuine_bytes_refused_for_blocked_status(
+            self):
+        # Brief Step 4 BLOCKED leaf, `--` half: the REAL
+        # record_blocked (extracted verbatim from the banked writer
+        # -- the same seam as the record_gate legs) with an
+        # unreadable log emits `log=` EMPTY plus a `--` manifest
+        # entry; spliced into a genuine receipt (tally recomputed)
+        # the complete AND task paths refuse `refused for
+        # blocked-status` (NO rehash, NO digest compare). The
+        # sha-log half stays pinned by
+        # test_blocked_manifest_entry_bound. (Production trigger:
+        # none found -- every banked call site writes the
+        # diagnostic first (seat-A analysis, stands); the shape is
+        # the writer's honest-error emission for an unreadable
+        # log.)
+        funcs = subprocess.run(
+            ["sed", "-n", "/^sq() {/,/^}$/p;"
+             "/^record_blocked() {/,/^}$/p",
+             str(SCRIPTS / "release-evidence.sh")],
+            capture_output=True, text=True, check=True).stdout
+        self.assertIn("record_blocked() {", funcs)
+        self.assertIn("sq() {", funcs)
+        harness = self.fresh_path("record-blocked-harness.sh")
+        harness.write_text(funcs)
+
+        def emit(label):
+            world = self.worlds[label]
+            _heads, _summary, body0 = self.split_receipt(
+                self.read_receipt(world["ev"]))
+            origins = [line for line in body0
+                       if line.startswith("test-client.sh PASS ")]
+            self.assertEqual(len(origins), 1)
+            start = origins[0].index(" cmd='") + len(" cmd='")
+            pos = start
+            raw = []
+            while True:
+                char = origins[0][pos]
+                if char == "'":
+                    if origins[0][pos + 1:pos + 4] == "\\''":
+                        raw.append("'")
+                        pos += 4
+                        continue
+                    break
+                raw.append(char)
+                pos += 1
+            escaped = origins[0][start:pos]
+            self.assertTrue(
+                origins[0][pos:].startswith("' log="))
+            cmd = "".join(raw)
+            self.assertEqual(escaped.replace("'\\''", "'"), cmd)
+            emitdir = self.fresh_path("ev-blockedempty-emit")
+            emitdir.mkdir()
+            env = dict(self.env_base,
+                       EVIDENCE_DIR=str(emitdir))
+            proc = subprocess.run(
+                ["bash", "-c",
+                 ". %s && . %s && record_blocked %s && "
+                 "printf '%%s' \"$RESULTS\""
+                 % (shlex.quote(
+                     str(SCRIPTS / "step-manifest.sh")),
+                    shlex.quote(str(harness)),
+                    " ".join(shlex.quote(part) for part in
+                             ("test-client.sh",
+                              str(emitdir / "absent.log"),
+                              cmd, "v2 blocked")))],
+                capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            out = proc.stdout.splitlines()
+            self.assertEqual(len(out), 2)
+            self.assertEqual(
+                out[1],
+                "test-client.sh BLOCKED rc=- cmd='%s' "
+                "log= reason='v2 blocked'" % escaped)
+            entries = [line for line in
+                       (emitdir / "step-manifest.txt").read_text()
+                       .splitlines()
+                       if line.startswith("step=test-client.sh ")]
+            self.assertEqual(entries,
+                             ["step=test-client.sh log=-- digest=--"])
+            return out[1], entries[0]
+
+        def splice(label, row, entry):
+            world = self.worlds[label]
+            ev = self.copy_ev(world, "ev-blockedempty-%s" % label)
+            heads, _summary, body = self.split_receipt(
+                self.read_receipt(ev))
+            origins = [line for line in body
+                       if line.startswith("test-client.sh PASS ")]
+            self.assertEqual(len(origins), 1)
+            self.assertEqual(body.count(origins[0]), 1)
+            self.rewrite_body(
+                ev, heads,
+                [row if line == origins[0] else line
+                 for line in body])
+            manifest_path = Path(ev) / "step-manifest.txt"
+            lines = manifest_path.read_text().splitlines()
+            kept = [entry
+                    if line.startswith("step=test-client.sh ")
+                    else line for line in lines]
+            self.assertIn(entry, kept)
+            manifest_path.write_text("\n".join(kept) + "\n")
+            argv = self.complete_argv(ev, world)
+            if label == "task":
+                argv = argv + ["--allow-task"]
+            return self.run_verify(argv, world["dev"])
+
+        for label in ("full", "task"):
+            with self.subTest(path=label):
+                row, entry = emit(label)
+                proc = splice(label, row, entry)
+                self.assert_refuse(
+                    proc,
+                    "refused for blocked-status (test-client.sh)")
 
     def test_exportless_default_pair_accepts(self):
         # Honest export-less run with the pair provisioned ONLY at the
@@ -59127,6 +59363,88 @@ class TestAdmission(VerifierWorldMixin, unittest.TestCase):
                          "--name-only", "HEAD~1",
                          check=True).stdout.splitlines()
         self.assertTrue(any(name.endswith(".txt") for name in names))
+
+    def test_pending_scan_repair_finish_ignores_in_store_bystander(self):
+        # Two crashes + one clean run (finding T4-R1-A-1): rev B
+        # holds an uncommitted post-swap link (crash A) while rev
+        # A's interrupted repair finishes at the next admission
+        # (crash B); the `bank-repair` finish commit contains
+        # EXACTLY rev A's transaction paths (never the rev-B
+        # bystander swap, never the dangling generation's
+        # deletions), a fresh checkout at the repair commit carries
+        # NO dangling pointer, and rev B's journal still forwards
+        # (recovery commit, never a silent unlink).
+        world = self.admission_world(name="sweepbystander")
+        self.write_files(world["src"], {"app.txt": "v3\n"})
+        head_b = self.commit_all(world["src"], "second head")
+        rev_a = world["head"]
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        proc, _nonce, _ev = self.run_admission(world, rev=head_b)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        store = self.store_of(world)
+        cold_b = self.link_target(world, head_b).rstrip("/")
+        proc, _nonce, _ev = self.run_admission(world, rev=head_b,
+                                               fault="post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        live_b = self.link_target(world, head_b).rstrip("/")
+        self.assertNotEqual(live_b, cold_b)
+        journals_b = sorted(store.glob(".prune-%s-*.json" % head_b))
+        self.assertEqual(len(journals_b), 1)
+        self.assertEqual(
+            json.loads(journals_b[0].read_text())["phase"],
+            "prepared")
+        live_a = self.link_target(world, rev_a).rstrip("/")
+        shutil.rmtree(store / live_a)
+        proc = self.run_repair(world, rev_a,
+                               fault="repair-post-swap")
+        self.assertNotEqual(proc.returncode, 0)
+        pending = sorted(store.glob(
+            ".repair-%s-*.pending.json" % rev_a))
+        self.assertEqual(len(pending), 1)
+        intent = json.loads(pending[0].read_text())
+        self.assertEqual(self.link_target(world, rev_a),
+                         "%s/" % intent["target-generation"])
+        self.assertEqual(self.link_target(world, head_b).rstrip("/"),
+                         live_b)
+        self.assertEqual(sorted(store.glob(".prune-%s-*.json"
+                                           % head_b)),
+                         journals_b)
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        repair_sha = self.git(
+            world["outer"], "log", "--format=%H", "--grep",
+            "bank-repair %s" % rev_a,
+            check=True).stdout.strip()
+        self.assertTrue(repair_sha)
+        names = self.git(world["outer"], "show", "--format=",
+                         "--name-only", repair_sha,
+                         check=True).stdout.splitlines()
+        link_a = "ws/evidence/bank-receipts/%s" % rev_a
+        audits = [name for name in names
+                  if name.startswith(
+                      "ws/evidence/bank-receipts/.repair-%s-"
+                      % rev_a)
+                  and name.endswith(".txt")]
+        self.assertEqual(len(audits), 1)
+        self.assertEqual(sorted(names), sorted([link_a, audits[0]]))
+        clone = self.fresh_path("sweep-checkout")
+        self.git(self.tmp, "clone", "-q", str(world["outer"]),
+                 str(clone), check=True)
+        self.git(clone, "checkout", "-q", repair_sha, check=True)
+        clone_store = clone / "ws" / "evidence" / "bank-receipts"
+        target_b = os.readlink(clone_store / head_b).rstrip("/")
+        self.assertTrue((clone_store / target_b).is_dir(),
+                        target_b)
+        subjects = self.commit_subjects(world)
+        recovered = [subject for subject in subjects
+                     if subject.startswith("bank-admit %s " % head_b)
+                     and subject.endswith("(recovered)")]
+        self.assertEqual(len(recovered), 1)
 
     def test_repair_interrupted_after_commit_before_cleanup(self):
         # Crash after the repair commit, before the pending cleanup:

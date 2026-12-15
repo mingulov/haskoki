@@ -759,17 +759,18 @@ for path in sorted(glob.glob(os.path.join(
         if not os.path.exists(cand) and not os.path.islink(cand):
             sys.stderr.write("bank-run: repair target incomplete\n")
             sys.exit(1)
-    add = git("add", "--", "%s/%s/receipt.txt" % (rel, target),
-              "%s/%s/generation.json" % (rel, target),
-              "%s/%s" % (rel, sidecar), "%s/%s" % (rel, rev),
-              "%s/.repair-%s-%s.txt" % (rel, rev, utc))
+    paths = ["%s/%s/receipt.txt" % (rel, target),
+             "%s/%s/generation.json" % (rel, target),
+             "%s/%s" % (rel, sidecar), "%s/%s" % (rel, rev),
+             "%s/.repair-%s-%s.txt" % (rel, rev, utc)]
+    add = git("add", "--", *paths)
     if add.returncode != 0:
         sys.stderr.write("bank-run: repair staging failed\n")
         sys.exit(1)
     commit = git("-c", "user.name=%s" % name,
                  "-c", "user.email=%s" % email,
                  "-c", "commit.gpgsign=false",
-                 "commit", "-qm", subject, "--", rel)
+                 "commit", "-qm", subject, "--", *paths)
     if commit.returncode != 0:
         sys.stderr.write("bank-run: repair commit failed\n")
         sys.exit(1)

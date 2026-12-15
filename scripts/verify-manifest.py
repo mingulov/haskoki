@@ -419,11 +419,23 @@ def check_identity_headers(heads):
     return pair, pin
 
 
-def verify_ordinary_row(key, fields, root, manifest):
-    """PASS/MISS/BLOCKED row evidence binding (leaf: ordinary)."""
+def verify_ordinary_row(key, fields, root, manifest, status="PASS"):
+    """PASS/MISS row evidence binding (leaf: ordinary).
+
+    status selects the MISS-ABSENT leaf: a MISS row whose manifest
+    entry is (--, --) with byte-exact receipt markers (log EMPTY +
+    digest=- + path=-, the genuine record_gate MISS-ABSENT
+    emission) refuses `missed row` with NO rehash (brief Step 4);
+    anything else on that shape fails closed as missing evidence.
+    """
     for need in ("rc", "log", "digest", "path"):
         if need not in fields:
             refuse("missing evidence (%s)" % key)
+    if status == "MISS" and manifest.get(key) == ("--", "--"):
+        if fields["log"] != "" or fields["digest"] != "-" \
+                or fields["path"] != "-":
+            refuse("missing evidence (%s)" % key)
+        refuse("missed row (%s)" % key)
     if not SHA64.match(fields["log"]) \
             or not SHA64.match(fields["digest"]):
         refuse("missing evidence (%s)" % key)
@@ -454,13 +466,15 @@ def verify_blocked_row(key, fields, root, manifest):
             refuse("missing evidence (%s)" % key)
     if fields["rc"] != "-":
         refuse("bad rc (%s rc=%s)" % (key, fields.get("rc")))
+    if key in manifest:
+        xpath, xdigest = manifest[key]
+        if xpath == "--" or xdigest == "--":
+            return
     if not SHA64.match(fields["log"]):
         refuse("missing evidence (%s)" % key)
     if key not in manifest:
         refuse("step-manifest entry mismatch (%s)" % key)
     xpath, xdigest = manifest[key]
-    if xpath == "--" or xdigest == "--":
-        return
     if fields["log"] != xdigest:
         refuse("digest mismatch (%s)" % key)
     full = anchored(root, xpath)
@@ -731,7 +745,7 @@ def verify_rows(rows, root, manifest, nested_want):
         elif status == "NESTED":
             nested_seen[key] = fields.get("parent")
         elif status == "MISS":
-            verify_ordinary_row(key, fields, root, manifest)
+            verify_ordinary_row(key, fields, root, manifest, "MISS")
             refuse("missed row (%s)" % key)
         elif status == "BLOCKED":
             verify_blocked_row(key, fields, root, manifest)
@@ -769,7 +783,7 @@ def verify_rows_task(rows, root, manifest):
         if status == "NESTED":
             refuse("unexpected row (%s)" % key)
         if status == "MISS":
-            verify_ordinary_row(key, fields, root, manifest)
+            verify_ordinary_row(key, fields, root, manifest, "MISS")
             refuse("missed row (%s)" % key)
         if status == "BLOCKED":
             verify_blocked_row(key, fields, root, manifest)
