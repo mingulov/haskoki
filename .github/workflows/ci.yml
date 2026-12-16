@@ -70,9 +70,9 @@ concurrency:
   cancel-in-progress: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' && inputs.mode == 'release') }}
 
 env:
-  # One canonical data location shared by the fetch job (cache save)
-  # and the kat lane (cache restore).
-  PKCS11_CHECK_DATA_DIR: ${{ github.workspace }}/data
+  # (No workflow-level PKCS11_CHECK_DATA_DIR: the fast lane must see
+  # it truly unset; kat/fuzz restore the exact inherited value in
+  # their own job env. The fetch job uses literal `data` paths.)
   # Releases retain the qualified fast-lane pin; overrides are build-only.
   FRAMEWORK_REF: ${{ inputs.mode == 'release' && '3d75c264569f195e2b90417dd8b792ffdac012a3' || github.event.inputs.framework_ref || '3d75c264569f195e2b90417dd8b792ffdac012a3' }}
   RELEASE_MODE: ${{ inputs.mode || 'build' }}
@@ -1259,16 +1259,25 @@ jobs:
     # loudly); both lanes run crash-free.
     env:
       PKCS11_CHECK_COUNTERS_FLUSH_K: "100"
+      HASKOKI_LANE_HERMETIC: "1"
+      UV_CACHE_DIR: /tmp/uv-cache
     # The staged bundle was built on ubuntu:26.04 (glibc 2.42+) and
     # cannot dlopen on the older host runner: run the lane in the
     # matching userland (haskell/c-drivers precedent).
     container:
       image: ubuntu:26.04
     steps:
-      # Base packages FIRST: without git installed, actions/checkout
-      # falls back to a REST tarball without .git, which the lane's
-      # PKCS11_CHECK_DIR validation would reject (it rev-parses the
-      # checkout for the results envelope).
+      # Image fingerprint FIRST (before Base packages): the pristine
+      # container image is observed here via the frozen file list
+      # (sha256sum is coreutils: present in the fresh image, fails
+      # the step if any listed file is absent).
+      - name: Collect image fingerprint
+        run: |
+          sha256sum /etc/os-release /usr/lib/x86_64-linux-gnu/libc.so.6 /var/lib/dpkg/status | tee image-fingerprint.txt
+      # Base packages before any checkout: without git installed,
+      # actions/checkout falls back to a REST tarball without .git,
+      # which the lane's PKCS11_CHECK_DIR validation would reject
+      # (it rev-parses the checkout for the results envelope).
       - name: Base packages + uv
         run: |
           set -euo pipefail
@@ -1297,7 +1306,8 @@ jobs:
           repository: mingulov/pkcs11-check
           ref: ${{ env.FRAMEWORK_REF }}
           path: pkcs11-check
-      - run: uv sync --project pkcs11-check --frozen --extra dev
+      # (No standalone uv sync: the hermetic lane owns provisioning
+      # and runs it under the controlled env itself.)
       - name: Download bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1312,7 +1322,9 @@ jobs:
           test -f "$ART/lib/libhaskoki.so" || { echo "staged bundle broken: $ART"; exit 2; }
       - name: Run fast lane
         run: |
+          unset PKCS11_CHECK_DATA_DIR
           ART=$(echo dist-release/haskoki-*)
+          HASKOKI_CHECKER_PIN=$(git -C pkcs11-check rev-parse HEAD) \
           PKCS11_CHECK_DIR=pkcs11-check \
             bash scripts/ci-pkcs11-lane.sh fast "$ART" pkcs11-fast-results.json
       - name: Diff against frozen baseline
@@ -1340,7 +1352,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkcs11-fast-report
-          path: pkcs11-fast-results.json
+          path: |
+            pkcs11-fast-results.json
+            image-fingerprint.txt
           if-no-files-found: warn
 
   # ------------------------------------------------------------------
@@ -1355,6 +1369,7 @@ jobs:
     # Same counter-batching as pkcs11-fast (see there).
     env:
       PKCS11_CHECK_COUNTERS_FLUSH_K: "100"
+      PKCS11_CHECK_DATA_DIR: ${{ github.workspace }}/data
     # The staged bundle was built on ubuntu:26.04 (glibc 2.42+) and
     # cannot dlopen on the older host runner: run the lane in the
     # matching userland (haskell/c-drivers precedent).
@@ -1432,12 +1447,36 @@ jobs:
           except Exception as e:  # noqa: BLE001
               print(f"### {lane}: no JSON report ({e})")
           PY
+          # Selection-evidence dump (best-effort: never fails the
+          # step, so reporting cannot mask lane results; the
+          # aggregator fails closed on missing IDs instead).
+          python3 - pkcs11-fuzz-results.json <<'PY' || true
+          import json, sys
+          try:
+              doc = json.load(open(sys.argv[1]))
+          except Exception:  # noqa: BLE001
+              doc = {}
+          summary = doc.get("summary", {})
+          with open("summary-counts.json", "w") as handle:
+              json.dump(summary, handle, indent=1, sort_keys=True)
+              handle.write("\n")
+          ids = sorted({entry.get("nodeid", "")
+                        for unit in doc.get("units", [])
+                        for entry in unit.get("tests", [])
+                        if entry.get("nodeid")})
+          with open("nodeids-sorted.txt", "w") as handle:
+              for nodeid in ids:
+                  handle.write(nodeid + "\n")
+          PY
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkcs11-fuzz-report
-          path: pkcs11-fuzz-results.json
+          path: |
+            pkcs11-fuzz-results.json
+            summary-counts.json
+            nodeids-sorted.txt
           if-no-files-found: warn
 
   # ------------------------------------------------------------------
@@ -1459,6 +1498,7 @@ jobs:
     # vector files are the worst case for K=1 per-call persistence.
     env:
       PKCS11_CHECK_COUNTERS_FLUSH_K: "100"
+      PKCS11_CHECK_DATA_DIR: ${{ github.workspace }}/data
     # The staged bundle was built on ubuntu:26.04 (glibc 2.42+) and
     # cannot dlopen on the older host runner: run the lane in the
     # matching userland (haskell/c-drivers precedent).

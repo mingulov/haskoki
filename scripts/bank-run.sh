@@ -1128,6 +1128,9 @@ PYEOF
     "$BANK_STORE_REL/$_bcf_gen/generation.json" \
     "$BANK_STORE_REL/.linked-$_bcf_gen" \
     "$BANK_STORE_REL/$_bcf_rev"
+  if [ -f "$_bcf_store/$_bcf_gen/fingerprint" ]; then
+    set -- "$@" "$BANK_STORE_REL/$_bcf_gen/fingerprint"
+  fi
   git -C "$HASKOKI_WS_ROOT" add -- "$@" || {
     printf 'bank-run: forward staging failed\n' >&2
     exit 1
@@ -1376,11 +1379,22 @@ bank_admit_current() {
   mkdir -p "$_bac_store/$_bac_gen" || exit 1
   cp "$EVIDENCE_DIR/receipt.txt" "$_bac_store/$_bac_gen/receipt.txt" \
     || exit 1
+  # Task 2f: image fingerprint joins the generation when the lane
+  # produced one (members stay receipt-only otherwise).
+  _bac_fp=0
+  if [ -f "$EVIDENCE_DIR/image-fingerprint.txt" ]; then
+    cp "$EVIDENCE_DIR/image-fingerprint.txt" \
+      "$_bac_store/$_bac_gen/fingerprint" || exit 1
+    _bac_fp=1
+  fi
   python3 - "$_bac_store/$_bac_gen/generation.json" "$REV" \
-    "$RUN_ID" <<'PYEOF' || exit 1
+    "$RUN_ID" "$_bac_fp" <<'PYEOF' || exit 1
 import json, sys
+members = ["generation.json", "receipt.txt"]
+if sys.argv[4] == "1":
+    members.append("fingerprint")
 doc = {"rev": sys.argv[2], "run_id": sys.argv[3],
-       "members": ["generation.json", "receipt.txt"]}
+       "members": sorted(members)}
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
     json.dump(doc, handle, indent=2, sort_keys=True)
     handle.write("\n")
@@ -1599,6 +1613,9 @@ PYEOF
     "$BANK_STORE_REL/$_brs_pick/generation.json" \
     "$BANK_STORE_REL/.linked-$_brs_pick" \
     "$BANK_STORE_REL/.repair-$_brs_rev-$_brs_utc.txt"
+  if [ -f "$_brs_store/$_brs_pick/fingerprint" ]; then
+    set -- "$@" "$BANK_STORE_REL/$_brs_pick/fingerprint"
+  fi
   git -C "$HASKOKI_WS_ROOT" add -- "$@" || {
     printf 'bank-run: repair staging failed\n' >&2
     exit 1
@@ -2003,6 +2020,67 @@ resolve_toolchain_id() {
 
 resolve_lane_id() {
   resolve_image_id "ubuntu:26.04"
+}
+
+# Task 2f: hermetic lane setup (gated on HASKOKI_LANE_HERMETIC=1 in
+# this process): docker required for lane steps, shared uv-cache
+# default, hermetic flags exported to the runner env (via export,
+# never on the frozen invocation line).
+bank_hermetic_setup() {
+  [ "${HASKOKI_LANE_HERMETIC:-0}" = "1" ] || return 0
+  _bhs_docker="${HASKOKI_DOCKER_BIN:-docker}"
+  command -v "$_bhs_docker" >/dev/null 2>&1 || {
+    printf 'bank-run: no-docker: lane steps need docker\n' >&2
+    exit 1
+  }
+  if [ -z "${UV_CACHE_DIR:-}" ]; then
+    UV_CACHE_DIR="$EVIDENCE_DIR/uv-cache"
+    mkdir -p "$UV_CACHE_DIR" || {
+      printf 'bank-run: cannot create uv-cache\n' >&2
+      exit 1
+    }
+  fi
+  export UV_CACHE_DIR
+  export HASKOKI_LANE_HERMETIC=1
+  if [ -z "${HASKOKI_LANE_CONTAINER+set}" ]; then
+    HASKOKI_LANE_CONTAINER=1
+  fi
+  export HASKOKI_LANE_CONTAINER
+}
+
+# Task 2f: bank-run observes the ACTUAL lane container digest via
+# CREATE/INSPECT/START (D_pre -> create -> D_run -> assert -> start
+# -a -> rm, CID removal trap-armed) and prints the ASSERTED digest.
+bank_lane_handshake() {
+  _blh_docker="${HASKOKI_DOCKER_BIN:-docker}"
+  _blh_pre=$("$_blh_docker" inspect --format '{{.Id}}' \
+    "ubuntu:26.04" 2>/dev/null) || {
+    printf 'bank-run: lane image missing: %s\n' "ubuntu:26.04" >&2
+    exit 1
+  }
+  [ -n "$_blh_pre" ] || {
+    printf 'bank-run: lane image missing: %s\n' "ubuntu:26.04" >&2
+    exit 1
+  }
+  _blh_cid=$("$_blh_docker" create "ubuntu:26.04" true 2>/dev/null) \
+    || {
+      printf 'bank-run: lane create failed\n' >&2
+      exit 1
+    }
+  _blh_run=$("$_blh_docker" inspect --format '{{.Image}}' \
+    "$_blh_cid" 2>/dev/null) || _blh_run=""
+  if [ "$_blh_pre" != "$_blh_run" ]; then
+    "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
+    printf 'bank-run: lane image digest mismatch (tag moved)\n' >&2
+    exit 1
+  fi
+  "$_blh_docker" start -a "$_blh_cid" >/dev/null 2>&1 || {
+    "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
+    printf 'bank-run: lane start failed\n' >&2
+    exit 1
+  }
+  "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
+  printf '%s' "$_blh_pre"
 }
 
 # --- previous-receipt discovery: newest receipt whose rev is an ancestor
@@ -2440,6 +2518,28 @@ prepare_checker() {
   export PKCS11_CHECK_DIR
 }
 prepare_checker || exit 1
+# Task 2f: consume the prepare_checker() export, assert it (the lane
+# inherits exactly this binding).
+if [ -n "${CHECKER_PRE:-}" ]; then
+  [ -n "${PKCS11_CHECK_DIR:-}" ] || {
+    printf 'bank-run: checker export missing\n' >&2
+    exit 1
+  }
+  case "$PKCS11_CHECK_DIR" in
+    /*) ;;
+    *) printf 'bank-run: checker export not absolute\n' >&2; exit 1 ;;
+  esac
+  [ -d "$PKCS11_CHECK_DIR" ] || {
+    printf 'bank-run: checker export missing dir\n' >&2
+    exit 1
+  }
+else
+  [ -z "${PKCS11_CHECK_DIR:-}" ] || {
+    printf 'bank-run: checker export leaked (pin unresolved)\n' >&2
+    exit 1
+  }
+fi
+bank_hermetic_setup || exit 1
 
 # --- LAUNCH-TIME RE-RESOLUTION with STICKY FULL ---
 # This comparison runs AFTER classification and checker provisioning
@@ -2512,7 +2612,11 @@ fi
 # dispatch task mode on the stale snapshot with the latch clear. Resolving
 # first keeps the lookup inside the sampled window (the sample below
 # observes drift the lookup raced with); the retained ID feeds FINAL.
-LANE_ID=$(resolve_lane_id)
+if [ "${HASKOKI_LANE_HERMETIC:-0}" = "1" ]; then
+  LANE_ID=$(bank_lane_handshake) || exit 1
+else
+  LANE_ID=$(resolve_lane_id)
+fi
 
 # --- post-reclassification identity sample (third latch observation) ---
 # Sampled AFTER the observability re-classification AND the lane-image

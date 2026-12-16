@@ -3167,6 +3167,36 @@ fi
   fi
   printf '%s\n' "proxy-pair: $M_PAIR"
   printf '%s\n' "checker-pin: $M_PIN"
+  # Task 2f: lane: provenance lines, one per lane-provenance-*.json
+  # in the evidence dir (header block: the frozen verifier ignores
+  # unknown headers; nothing is emitted without lane evidence).
+  if ls "$EVIDENCE_DIR"/lane-provenance-*.json >/dev/null 2>&1; then
+    for _M_PROV in "$EVIDENCE_DIR"/lane-provenance-*.json; do
+      python3 - "$_M_PROV" <<'PYEOF' || exit 1
+import json, re, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+order = ("rev", "pin", "uv", "lock", "env", "interp", "interpver",
+         "img_local", "img_ci", "mounts", "data", "args", "ctrl",
+         "eff", "fp")
+safe = re.compile(r"^[A-Za-z0-9_@%+=:,./-]+$")
+def sq(value):
+    if isinstance(value, dict):
+        value = json.dumps(value, sort_keys=True)
+    else:
+        value = str(value)
+    if safe.match(value):
+        return value
+    return "'" + value.replace("'", "'\\''") + "'"
+missing = [key for key in ("lane",) + order if key not in doc]
+if missing:
+    raise SystemExit("lane provenance %s lacks %s"
+                     % (sys.argv[1], ",".join(missing)))
+print("lane: %s %s" % (
+    doc["lane"],
+    " ".join("%s=%s" % (key, sq(doc[key])) for key in order)))
+PYEOF
+    done
+  fi
   echo "pass: $PASS miss: $MISS blocked: $BLOCKED"
   if [ "$M_FRAG_FOLD" = "1" ]; then
     cat "$M_FRAG"

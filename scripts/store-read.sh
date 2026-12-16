@@ -135,11 +135,15 @@ if disk - declared:
 if declared - disk:
     raise SystemExit(3)
 # STAGED MEMBERSHIP (explicit per-stage set, checked BEFORE copying): this
-# stage mandates receipt.txt + generation.json and supports nothing else;
-# the fingerprint joins BOTH sets at stage 5. A receipt-less inventory must
+# stage mandates receipt.txt + generation.json and supports the optional
+# "fingerprint" member (Task 2f stage 5: hermetic lanes bank the
+# receipt+fingerprint pair; non-hermetic lanes bank receipt-only
+# generations, so the fingerprint joins SUPPORTED but stays out of
+# MANDATORY -- the Task 0 "BOTH sets" note predates the default-off
+# hermetic gate and is CORRECTED here). A receipt-less inventory must
 # refuse here, never read as "no usable previous receipt" downstream.
 MANDATORY = {"receipt.txt", "generation.json"}
-SUPPORTED = {"receipt.txt", "generation.json"}  # + "fingerprint" at stage 5
+SUPPORTED = {"receipt.txt", "generation.json", "fingerprint"}
 if not MANDATORY <= declared:
     raise SystemExit(4)
 if not declared <= SUPPORTED:

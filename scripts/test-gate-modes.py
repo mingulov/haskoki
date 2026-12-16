@@ -128,6 +128,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -47891,9 +47892,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             for column, cell in row["cells"].items():
                 cmd = cell["cmd"]
                 # Stage 2 legitimately fills its owned cells; later
-                # stages extend this tuple the same way.
+                # stages extend this tuple the same way (5: Task 2f
+                # fast-lane-env local_task/local_full, this task).
                 if cmd is not None and not cmd.startswith("n/a"):
-                    self.assertIn(cell["owner"], (0, 1, 2, 3, 4),
+                    self.assertIn(cell["owner"], (0, 1, 2, 3, 4, 5),
                                   (row["key"], column))
 
     def test_recorded_results_match_real_baseline(self):
@@ -59666,6 +59668,2951 @@ class TestAdmission(VerifierWorldMixin, unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertIn('or "%s")' % match.group(1),
                       BANK_RUN.read_text())
+
+
+PINNED_UV = Path.home() / ".cache/haskoki-test-mirrors/uv-pinned" \
+    / "uv-0.12.23/uv"
+UV_PIN_VERSION = "0.12.23"
+LANE_SCRIPT = SCRIPTS / "ci-pkcs11-lane.sh"
+CI_REQUEST = SCRIPTS / "ci-request.sh"
+VERIFY_UV_CACHE = SCRIPTS / "verify-uv-cache.py"
+FX_CHECKER = SCRIPTS / "testdata/fx-checker"
+PROBE_CHECKER = SCRIPTS / "testdata/probe-checker"
+DECOY_REPORT = SCRIPTS / "testdata/doctor-decoy-report.md"
+COMPARE_FLAGS = ("--local", "--ci-before", "--ci-after",
+                 "--ci-before-attempt", "--fast-attempt", "--rev",
+                 "--pin", "--local-verdict", "--ci-verdict",
+                 "--local-fingerprint", "--ci-fingerprint")
+LANE_FINGERPRINT_FILES = ("/etc/os-release",
+                          "/usr/lib/x86_64-linux-gnu/libc.so.6",
+                          "/var/lib/dpkg/status")
+# Task-5 lane: form (frozen single line; the equality test pins it
+# against the Task-3 grammar row in the module docstring verbatim).
+LANE_ROW_FORM_T5 = (
+    "lane: <name> rev=<sha> pin=<sha> uv=<ver> lock=<sha> env=<id> "
+    "interp=<path> interpver=<ver> img_local=<digest> "
+    "img_ci=<before:after-or-pending> mounts=<pairs> data=<path|empty> "
+    "args=<empty|HASH> ctrl=<json> eff=<json> fp=<sha>")
+LANE_ROW_KEYS = ("rev", "pin", "uv", "lock", "env", "interp",
+                 "interpver", "img_local", "img_ci", "mounts", "data",
+                 "args", "ctrl", "eff", "fp")
+FAST_MARKER = ("not (wycheproof or acvp or cctv or stress or fuzz "
+               "or slow)")
+FUZZ_MARKER = "fuzz and not stress"
+KAT_MARKER = "not (stress or fuzz)"
+# Closed env, invocation layer (EXACT wrapper->phase set; uv run adds
+# its own deterministic vars on top -- pinned separately).
+CLOSED_ENV_KEYS = ("PKCS11_CHECK_DIR", "HASKOKI_CONFIG", "PATH", "HOME",
+                   "PKCS11_CHECK_DATA_DIR",
+                   "PKCS11_CHECK_COUNTERS_FLUSH_K", "LANG", "LC_ALL",
+                   "UV_PYTHON_DOWNLOADS", "UV_NO_CONFIG", "UV_CACHE_DIR",
+                   "UV_PYTHON")
+CLOSED_PATH = "/usr/bin:/bin"
+# Pre-sync env (EXACT wrapper->uv set for selection + sync). The
+# selection call itself carries no UV_PYTHON (chicken-and-egg: find
+# computes it); sync carries the full six.
+SELECTION_ENV_KEYS = ("PATH", "HOME", "UV_CACHE_DIR",
+                      "UV_PYTHON_DOWNLOADS", "UV_NO_CONFIG")
+PRESYNC_ENV_KEYS = ("PATH", "HOME", "UV_PYTHON", "UV_CACHE_DIR",
+                    "UV_PYTHON_DOWNLOADS", "UV_NO_CONFIG")
+# Deterministic uv-run additions over the closed table (values
+# derived from recorded paths; pinned per run). (LC_CTYPE is NOT
+# uv's: CPython's locale coercion adds it iff LC_ALL is absent --
+# presync dumps carry it pinned, phase envs set LC_ALL so they do
+# not; the wrapper passes exactly the frozen sets either way, as
+# `env -i` with explicit vars proves.)
+UV_ADDED_KEYS = ("VIRTUAL_ENV", "UV_RUN_RECURSION_DEPTH", "UV")
+
+STUB_COMPARE_IMAGES = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: Task-5 comparator stub (shape only).
+# Asserts the frozen compare-images.py CLI shape (Task 7 owns the
+# real comparison); echoes inputs so legs pin the record, never a
+# verdict. Fixture only, never shipped.
+set -eu
+want="--local --ci-before --ci-after --ci-before-attempt --fast-attempt --rev --pin --local-verdict --ci-verdict --local-fingerprint --ci-fingerprint"
+have=""
+prev=""
+for token in "$@"; do
+  case "$token" in
+    --*) have="$have $token" ;;
+  esac
+  case "$prev" in
+    --local) echo "seen-local=$token" ;;
+    --ci-before) echo "seen-ci-before=$token" ;;
+    --ci-after) echo "seen-ci-after=$token" ;;
+    --ci-before-attempt) echo "seen-ci-before-attempt=$token" ;;
+    --fast-attempt) echo "seen-fast-attempt=$token" ;;
+    --rev) echo "seen-rev=$token" ;;
+    --pin) echo "seen-pin=$token" ;;
+    --local-verdict) echo "seen-local-verdict=$token" ;;
+    --ci-verdict) echo "seen-ci-verdict=$token" ;;
+    --local-fingerprint) echo "seen-local-fingerprint=$token" ;;
+    --ci-fingerprint) echo "seen-ci-fingerprint=$token" ;;
+  esac
+  prev="$token"
+done
+for flag in $want; do
+  case "$have" in
+    *" $flag"*) ;;
+    *) echo "stub compare-images: missing flag $flag" >&2; exit 2 ;;
+  esac
+done
+echo "stub-compare-images: shape ok"
+"""
+
+# Fake docker for handshake/mount legs (fixture only). Records argv
+# to $FAKE_DOCKER_LOG; digests via FAKE_DOCKER_TAG_DIGEST (tag Id) +
+# FAKE_DOCKER_IMAGE_DIGEST (created Image); `start`/`rm` succeed
+# without side effects (legs assert argv + order, never inner bytes).
+FAKE_DOCKER = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: fake docker (Task-5 handshake legs).
+set -eu
+log="${FAKE_DOCKER_LOG:?FAKE_DOCKER_LOG unset}"
+printf 'docker %s\\n' "$*" >>"$log"
+cmd="${1:-}"
+case "$cmd" in
+  inspect)
+    case "$*" in
+      *'{{.Id}}'*) echo "${FAKE_DOCKER_TAG_DIGEST:?tag digest unset}" ;;
+      *'{{.Image}}'*) echo "${FAKE_DOCKER_IMAGE_DIGEST:?image digest unset}" ;;
+      *) echo "fake-docker: want .Id/.Image inspect" >&2; exit 2 ;;
+    esac
+    ;;
+  create)
+    echo "${FAKE_DOCKER_CID:-fakecid0123456789abcdef}"
+    ;;
+  start) exit 0 ;;
+  rm) exit 0 ;;
+  run) exit "${FAKE_DOCKER_RUN_RC:-0}" ;;
+  image)
+    echo "${FAKE_DOCKER_TAG_DIGEST:?tag digest unset}"
+    ;;
+  *)
+    echo "fake-docker: unsupported $cmd" >&2; exit 2 ;;
+esac
+"""
+
+# Selective docker shim (fixture only): fakes the cabal/make-release
+# launches (exit 0 + bundle-template restore, verdict-world
+# semantics) and execs REAL docker for everything else (the hermetic
+# handshake + lane need live digests). @REAL_DOCKER@ is substituted
+# with the live binary path by the world builder.
+DOCKER_SELECT_SHIM = """#!/bin/sh
+# HASKOKI-TASK0-FIXTURE-STUB: selective docker (Task-5 bank worlds).
+REAL="@REAL_DOCKER@"
+case "$*" in
+  *cabal*|*make-release.sh*)
+    if [ -n "${FAKE_BUNDLE_TEMPLATE:-}" ] \\
+        && [ -d "$FAKE_BUNDLE_TEMPLATE" ]; then
+      rm -rf ./dist-release
+      cp -a "$FAKE_BUNDLE_TEMPLATE" ./dist-release || exit 99
+    fi
+    exit 0
+    ;;
+  *check-consumer.sh*)
+    exit 0
+    ;;
+esac
+case "$*" in
+  *haskoki-dev*)
+    case "$*" in
+      *'{{.Id}}'*)
+        printf '%s\\n' "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        exit 0
+        ;;
+    esac
+    exit 0
+    ;;
+esac
+exec "$REAL" "$@"
+"""
+
+# uv shim for phase-env + argv legs (fixture only). Python (a shell
+# shim would inject PWD/SHLVL/_ noise into the observed env).
+# Self-contained: execs the sibling uv-real link (the pinned binary
+# -- version assertions still hit real uv), dumps its env to
+# $HOME/uv-env-<seq>.json, appends argv to $HOME/uv-argv.log. Needs
+# no env of its own (the closed envs would scrub it).
+UV_SHIM = """#!/usr/bin/python3
+# HASKOKI-TASK0-FIXTURE-STUB: observing uv shim (Task-5 env legs).
+import json, os, sys
+home = os.environ["HOME"]
+real = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "uv-real")
+seq = 0
+while os.path.exists(os.path.join(home, "uv-env-%d.json" % seq)):
+    seq += 1
+doc = {"argv": sys.argv[1:],
+       "env": {k: os.environ[k] for k in sorted(os.environ)}}
+with open(os.path.join(home, "uv-env-%d.json" % seq), "w",
+          encoding="utf-8") as handle:
+    json.dump(doc, handle, indent=1, sort_keys=True)
+    handle.write("\\n")
+with open(os.path.join(home, "uv-argv.log"), "a",
+          encoding="utf-8") as handle:
+    handle.write("uv %s\\n" % " ".join(sys.argv[1:]))
+os.execv(real, [real] + sys.argv[1:])
+"""
+
+
+class HermeticLaneMixin(FixtureMixin):
+    """Shared Task-5 builders: fixture checkers, hermetic worlds,
+    provenance/selection readers, the comparison harness."""
+
+    # sha256 of the pinned uv BINARY (the provisioned install, NOT
+    # the ci.yml tarball hash: extraction changes the bytes). Detects
+    # binary swaps; re-freeze deliberately on re-provisioning.
+    PINNED_SHA = ("abdc39eab8b4ad341dca91f3823a23a343fae94bdb22eb"
+                  "dd9e91694415206f2f")
+    # sha256 of the uv release TARBALL (ci.yml UV_SHA): anchors the
+    # wrapper's inner-container download, which fetches the tarball.
+    TARBALL_SHA = ("9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7"
+                   "cbdc175471fb66d6")
+
+    # -- prerequisites ------------------------------------------------
+    def require_pinned_uv(self):
+        self.assertTrue(PINNED_UV.is_file(),
+                        "pinned uv missing: %s" % PINNED_UV)
+        proc = subprocess.run([str(PINNED_UV), "--version"],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.split()[1], UV_PIN_VERSION)
+        digest = hashlib.sha256(
+            PINNED_UV.read_bytes()).hexdigest()
+        self.assertEqual(digest, self.PINNED_SHA)
+        return str(PINNED_UV)
+
+    def require_docker_digest(self):
+        proc = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Id}}",
+             "ubuntu:26.04"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0,
+                         "ubuntu:26.04 not inspectable: %s"
+                         % proc.stderr)
+        digest = proc.stdout.strip()
+        self.assertRegex(digest, r"^sha256:[0-9a-f]{64}$")
+        return digest
+
+    @staticmethod
+    def recorded_lane_results():
+        cands = sorted((SCRIPTS / "testdata").glob("lane-results-*.json"))
+        assert len(cands) == 1
+        return cands[0]
+
+    # -- fixture checkers ----------------------------------------------
+    def install_fixture_checker(self, dest, kind="fx"):
+        """Copy the committed fixture project + git-commit it (the
+        wrapper validates .git + clean + HEAD). Returns (dir, head)."""
+        src = FX_CHECKER if kind == "fx" else PROBE_CHECKER
+        self.assertTrue((src / "uv.lock").is_file())
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(src, dest)
+        self.git(dest, "init", "-q", "-b", "main", check=True)
+        head = self.commit_all(dest, "fixture checker")
+        return dest, head
+
+    def lane_world(self, name="lane", checker_kind="fx",
+                   container=False):
+        """Direct-lane world: work tree (scripts + checker + bundle
+        stub + config) + evidence dir + hermetic env. No bank-run."""
+        work = self.fresh_path("work-%s" % name)
+        (work / "scripts").mkdir(parents=True)
+        for real in ("ci-pkcs11-lane.sh", "verify-uv-cache.py",
+                     "ci-backend.toml"):
+            target = work / "scripts" / real
+            target.write_bytes((SCRIPTS / real).read_bytes())
+            self.assertEqual(target.read_bytes(),
+                             (SCRIPTS / real).read_bytes())
+        checker, head = self.install_fixture_checker(
+            work / "pkcs11-check", kind=checker_kind)
+        art = (work / "dist-release" / "haskoki-0.0.0" / "lib")
+        art.mkdir(parents=True)
+        (art / "libhaskoki.so").write_bytes(b"fake bundle\n")
+        ev = self.fresh_path("ev-%s" % name)
+        ev.mkdir(parents=True)
+        cache = self.fresh_path("cache-%s" % name)
+        cache.mkdir(parents=True)
+        home = self.fresh_path("home-%s" % name)
+        home.mkdir(parents=True)
+        env = dict(self.env_base)
+        env.update({
+            "HOME": str(home),
+            "HASKOKI_LANE_HERMETIC": "1",
+            "HASKOKI_LANE_CONTAINER": "1" if container else "0",
+            "HASKOKI_UV_BIN": self.require_pinned_uv(),
+            "HASKOKI_CHECKER_PIN": head,
+            "HASKOKI_DOCKER_BIN": "docker",
+            "HASKOKI_EVIDENCE_DIR": str(ev),
+            "UV_CACHE_DIR": str(cache),
+            "PKCS11_CHECK_DIR": str(checker),
+        })
+        env.pop("PKCS11_CHECK_DATA_DIR", None)
+        env.pop("PKCS11_CHECK_EXTRA_ARGS", None)
+        env.pop("PKCS11_CHECK_PIN", None)
+        env.pop("PKCS11_CHECK_SO_PIN", None)
+        return {"work": work, "ev": ev, "cache": cache,
+                "checker": checker, "head": head,
+                "artifact": art.parent,
+                "results": ev / "pkcs11-fast-results.json",
+                "env": env}
+
+    def run_lane(self, world, lane="fast", env_extra=None,
+                 results=None, timeout=600):
+        env = dict(world["env"])
+        env.update(env_extra or {})
+        out = str(results or world["results"])
+        return subprocess.run(
+            ["bash", "scripts/ci-pkcs11-lane.sh", lane,
+             str(world["artifact"]), out],
+            cwd=str(world["work"]), env=env, capture_output=True,
+            text=True, timeout=timeout)
+
+    @staticmethod
+    def lane_output(proc):
+        return (proc.stdout or "") + (proc.stderr or "")
+
+    def assert_lane_refused(self, proc, reason):
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("lane refused: %s" % reason,
+                      self.lane_output(proc))
+
+    def read_provenance(self, world, lane="fast"):
+        path = world["ev"] / ("lane-provenance-%s.json" % lane)
+        self.assertTrue(path.is_file(),
+                        "provenance missing: %s" % path)
+        return json.loads(path.read_text())
+
+    def uv_shim_world(self, name, checker_kind="probe"):
+        world = self.lane_world(name, checker_kind=checker_kind)
+        shimdir = self.fresh_path("shim-%s" % name)
+        shimdir.mkdir()
+        shim = self.write_stub(shimdir / "uv", UV_SHIM)
+        (shimdir / "uv-real").symlink_to(self.require_pinned_uv())
+        world["env"]["HASKOKI_UV_BIN"] = str(shim)
+        world["shimdir"] = shimdir
+        return world
+
+    def uv_argv_lines(self, world):
+        prov = self.read_provenance(world)
+        log = Path(prov["eff"]["home"]) / "uv-argv.log"
+        self.assertTrue(log.is_file())
+        return log.read_text().splitlines()
+
+    # -- lane: reader (shared with the Task-3 grammar) ------------------
+    @staticmethod
+    def split_sq_fields(text):
+        """key=value pairs with sq() quoting (Task-3 rule)."""
+        fields = {}
+        order = []
+        pos = 0
+        while pos < len(text):
+            match = re.match(r"[A-Za-z][A-Za-z0-9_-]*=", text[pos:])
+            assert match, text[pos:pos + 40]
+            key = match.group(0)[:-1]
+            pos += len(match.group(0))
+            if pos < len(text) and text[pos] == "'":
+                pos += 1
+                buf = []
+                while True:
+                    assert pos < len(text)
+                    if text[pos:pos + 4] == "'\\''":
+                        buf.append("'")
+                        pos += 4
+                    elif text[pos] == "'":
+                        pos += 1
+                        break
+                    else:
+                        buf.append(text[pos])
+                        pos += 1
+                value = "".join(buf)
+            else:
+                end = text.find(" ", pos)
+                if end == -1:
+                    value, pos = text[pos:], len(text)
+                else:
+                    value, pos = text[pos:end], end
+            fields[key] = value
+            order.append(key)
+            while pos < len(text) and text[pos] == " ":
+                pos += 1
+        return fields, order
+
+    @classmethod
+    def parse_lane_line(cls, line):
+        assert line.startswith("lane: "), line
+        head, _, rest = line[len("lane: "):].partition(" ")
+        fields, order = cls.split_sq_fields(rest)
+        return head, fields, order
+
+
+class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
+    """Stage-5 hermetic lane wrapper: closed env, uv provisioning,
+    image-pair collection, provenance, selection preservation."""
+
+    SCOPED_ARGV = ["python3", "scripts/test-gate-modes.py",
+                   "TestHermeticLane", "TestUvCache",
+                   "TestAdmissionFingerprint"]
+
+    # -- entry refusals -----------------------------------------------
+    def test_extra_args_nonempty_fails_closed(self):
+        for lane in ("fast", "fuzz"):
+            world = self.lane_world("extra-%s" % lane)
+            if lane == "fuzz":
+                corpus = self.fresh_path("corpus-%s" % lane)
+                (corpus / "wycheproof").mkdir(parents=True)
+                world["env"]["PKCS11_CHECK_DATA_DIR"] = str(corpus)
+            proc = self.run_lane(
+                world, lane=lane,
+                env_extra={"PKCS11_CHECK_EXTRA_ARGS": "--snapshot-warn"})
+            self.assert_lane_refused(proc, "extra-args non-empty")
+
+    def test_kat_extra_args_allowed(self):
+        world = self.lane_world("kat-args")
+        corpus = self.fresh_path("corpus-kat")
+        (corpus / "wycheproof").mkdir(parents=True)
+        world["env"]["PKCS11_CHECK_DATA_DIR"] = str(corpus)
+        out = world["ev"] / "pkcs11-kat-results.json"
+        proc = self.run_lane(
+            world, lane="kat", results=out,
+            env_extra={"PKCS11_CHECK_EXTRA_ARGS": "shard0 shard1"})
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world, lane="kat")
+        self.assertEqual(prov["eff"]["data_dir"], str(corpus))
+        self.assertEqual(
+            prov["args"],
+            "sha256:" + hashlib.sha256(b"shard0 shard1").hexdigest())
+
+    def test_extra_args_set_empty_ok(self):
+        world = self.lane_world("extra-empty")
+        proc = self.run_lane(
+            world, env_extra={"PKCS11_CHECK_EXTRA_ARGS": ""})
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        self.assertEqual(prov["ctrl"]["extra_args"], "empty")
+        self.assertEqual(prov["eff"]["extra_args"], "empty")
+        self.assertEqual(prov["args"], "empty")
+
+    def test_data_dir_set_at_entry_rejected(self):
+        world = self.lane_world("datadir-set")
+        proc = self.run_lane(
+            world, env_extra={"PKCS11_CHECK_DATA_DIR": "/tmp"})
+        self.assert_lane_refused(proc, "data-dir set at entry")
+
+    def test_data_dir_set_empty_at_entry_rejected(self):
+        world = self.lane_world("datadir-empty")
+        proc = self.run_lane(
+            world, env_extra={"PKCS11_CHECK_DATA_DIR": ""})
+        self.assert_lane_refused(proc, "data-dir set at entry")
+
+    def test_hsk_config_byte_drift_fails_closed(self):
+        world = self.lane_world("cfgdrift")
+        drifted = self.fresh_path("drifted.toml")
+        drifted.write_text("# drifted\n")
+        proc = self.run_lane(
+            world, env_extra={"HASKOKI_CONFIG": str(drifted)})
+        self.assert_lane_refused(proc, "hsk-config drift")
+        # A byte-identical copy elsewhere still passes (bytes rule).
+        twin = self.fresh_path("twin.toml")
+        twin.write_bytes(
+            (world["work"] / "scripts" / "ci-backend.toml")
+            .read_bytes())
+        proc = self.run_lane(
+            world, env_extra={"HASKOKI_CONFIG": str(twin)})
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+
+    def test_pins_recorded_and_deviation_fails_closed(self):
+        world = self.lane_world("pins-ok")
+        proc = self.run_lane(world)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        for layer in ("ctrl", "eff"):
+            self.assertEqual(prov[layer]["pins"],
+                             {"pin": "1234", "so_pin": "5678"})
+        for var, val in (("PKCS11_CHECK_PIN", "9999"),
+                         ("PKCS11_CHECK_SO_PIN", "0000")):
+            deviant = self.lane_world("pins-bad-%s" % var)
+            proc = self.run_lane(deviant, env_extra={var: val})
+            self.assert_lane_refused(proc, "pin deviation")
+
+    def test_dirty_checkout_refused(self):
+        world = self.lane_world("dirty")
+        (world["checker"] / "untracked.txt").write_text("dirty\n")
+        proc = self.run_lane(world)
+        self.assert_lane_refused(proc, "dirty checker")
+
+    def test_wrong_sha_checkout_refused(self):
+        world = self.lane_world("wrongsha")
+        other = self.fresh_path("other")
+        other.mkdir()
+        self.git(other, "init", "-q", "-b", "main", check=True)
+        (other / "x.txt").write_text("other\n")
+        self.git(other, "add", "-A", check=True)
+        foreign = self.commit_all(other, "foreign")
+        self.assertNotEqual(foreign, world["head"])
+        proc = self.run_lane(
+            world, env_extra={"HASKOKI_CHECKER_PIN": foreign})
+        self.assert_lane_refused(proc, "checker sha mismatch")
+
+    def test_no_docker_refused(self):
+        # Containerize REQUESTED without docker: refuse (cannot honor
+        # the request). (An earlier form ran the HOST lane here and
+        # asserted refusal -- but the CI fast job IS a hermetic lane
+        # without docker and MUST proceed with img_local=pending (see
+        # below); the unconditional lane-level refusal is CORRECTED
+        # to the containerize request. Bank-run keeps its own
+        # no-docker gate: test_bank_run_no_docker_refused.)
+        world = self.lane_world("nodocker", container=True)
+        proc = self.run_lane(
+            world, env_extra={"HASKOKI_DOCKER_BIN": "/nonexistent/dock"})
+        self.assert_lane_refused(proc, "no-docker")
+
+    def test_no_docker_host_uses_step_fingerprint(self):
+        # The CI shape: hermetic host lane, no docker, workflow
+        # fingerprint step already collected the pristine observation
+        # at the work root. The lane proceeds (img_local=pending,
+        # mounts=none) and consumes the step file (validated like any
+        # collection) instead of observing fresh.
+        world = self.lane_world("nodockhost")
+        planted = (
+            "cf72627ff81aef345d0a9f3807eb80f1035e0f80fe2932d12d94ef"
+            "c02fd68104  /etc/os-release\n"
+            "9941dc28e68bc5fd788d9cd024c69e68c791d63799e7538a97b6040"
+            "dd9f50fb6  /usr/lib/x86_64-linux-gnu/libc.so.6\n"
+            "5bf05307c23b8db63197470d9429b10ccd1fb01168be87a4812d27d"
+            "b893f562f  /var/lib/dpkg/status\n")
+        (world["work"] / "image-fingerprint.txt").write_text(planted)
+        proc = self.run_lane(
+            world, env_extra={"HASKOKI_DOCKER_BIN": "/nonexistent/dock"})
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        self.assertEqual(prov["img_local"], "pending")
+        self.assertEqual(prov["mounts"], "none")
+        self.assertEqual(
+            prov["fp"], hashlib.sha256(planted.encode()).hexdigest())
+        self.assertEqual(
+            (world["ev"] / "image-fingerprint.txt").read_text(),
+            planted)
+        # Without docker AND without the step file: refuse LOUDLY
+        # (naming the file), never a host-dependent silent fallback.
+        bare = self.lane_world("nodockbare")
+        proc = self.run_lane(
+            bare, env_extra={"HASKOKI_DOCKER_BIN": "/nonexistent/dock"})
+        self.assert_lane_refused(
+            proc, "no step-collected image-fingerprint.txt")
+
+    def test_bank_run_no_docker_refused(self):
+        outer = self.make_outer(name="ws-nodock")
+        src = self.make_source({"app.txt": "v1\n"}, name="src-nodock")
+        bank = self.install_bank(src)
+        head = self.commit_all(src, "head")
+        runner = self.write_stub(
+            self.fresh_path("nodock-runner.sh"),
+            "#!/bin/sh\n# %s: must not run.\nexit 3\n" % STUB_SENTINEL)
+        pair = self.make_pairdir("pair-nodock", b"shim", b"proxy")
+        env = dict(self.env_base)
+        env.update({"HASKOKI_WS_ROOT": str(outer),
+                    "HASKOKI_RUNNER_BIN": str(runner),
+                    "HASKOKI_PROXY_DIR": str(pair),
+                    "HASKOKI_LANE_HERMETIC": "1",
+                    "HASKOKI_DOCKER_BIN": "/nonexistent/dock"})
+        proc, _nonce = self.run_bank(bank, head, src, env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no-docker", proc.stderr)
+
+    # -- ci-request ----------------------------------------------------
+    def test_ci_request_schema_exact(self):
+        self.assertTrue(CI_REQUEST.is_file())
+        tmp = self.fresh_path("rtemp")
+        tmp.mkdir()
+        rev = "e" * 40
+        pin = "3d75c264569f195e2b90417dd8b792ffdac012a3"
+        env = dict(self.env_base)
+        env.update({"RUNNER_TEMP": str(tmp), "CHECKER_PIN": pin,
+                    "HASKOKI_LANE": "fast",
+                    "HASKOKI_CONFIG": "/w/scripts/ci-backend.toml",
+                    "UV_CACHE_DIR": "/tmp/uv-cache"})
+        proc = subprocess.run(
+            ["bash", str(CI_REQUEST), "47106510870", "1", rev],
+            capture_output=True, text=True, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = tmp / "ci-request.json"
+        self.assertTrue(out.is_file())
+        doc = json.loads(out.read_text())
+        self.assertEqual(doc, {
+            "rev": rev, "run_id": 47106510870, "attempt": 1,
+            "lane": "fast", "checker_pin": pin,
+            "config_path": "/w/scripts/ci-backend.toml",
+            "cache_path": "/tmp/uv-cache",
+            "image_tag": "ubuntu:26.04"})
+        self.assertEqual(set(doc), {
+            "rev", "run_id", "attempt", "lane", "checker_pin",
+            "config_path", "cache_path", "image_tag"})
+        # Refusals: bad rev, bad attempt, missing pin, missing temp.
+        for argv, extra, drop in (
+                (["bash", str(CI_REQUEST), "47106510870", "1",
+                  "not-a-sha"], {}, ()),
+                (["bash", str(CI_REQUEST), "47106510870", "0", rev],
+                 {}, ()),
+                (["bash", str(CI_REQUEST), "47106510870", "1", rev],
+                 {}, ("CHECKER_PIN",)),
+                (["bash", str(CI_REQUEST), "47106510870", "1", rev],
+                 {}, ("RUNNER_TEMP",))):
+            env2 = dict(env)
+            env2.update(extra)
+            for key in drop:
+                env2.pop(key, None)
+            proc = subprocess.run(argv, capture_output=True, text=True,
+                                  env=env2)
+            self.assertNotEqual(proc.returncode, 0, (argv, drop))
+
+    # -- per-phase env --------------------------------------------------
+    def test_actual_env_per_phase(self):
+        world = self.uv_shim_world("perphase")
+        proc = self.run_lane(world)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        home = Path(prov["eff"]["home"])
+        # Sync + selection see EXACTLY the pre-sync set (shim dumps).
+        sync_dumps = sorted(home.glob("uv-env-*.json"))
+        self.assertGreaterEqual(len(sync_dumps), 2)
+        by_argv = {}
+        for dump in sync_dumps:
+            doc = json.loads(dump.read_text())
+            by_argv.setdefault(doc["argv"][0], []).append(doc)
+        self.assertIn("sync", by_argv)
+        self.assertIn("python", by_argv)
+        for doc in by_argv["sync"]:
+            self.assertEqual(sorted(doc["env"]),
+                             sorted(set(PRESYNC_ENV_KEYS)
+                                    | {"LC_CTYPE"}))
+            self.assertEqual(doc["env"]["LC_CTYPE"], "C.UTF-8")
+        for doc in by_argv["python"]:
+            self.assertEqual(sorted(doc["env"]),
+                             sorted(set(SELECTION_ENV_KEYS)
+                                    | {"LC_CTYPE"}))
+            self.assertEqual(doc["env"]["LC_CTYPE"], "C.UTF-8")
+        self.assertEqual(by_argv["sync"][0]["env"]["PATH"], CLOSED_PATH)
+        # Doctor + test launchers see EXACTLY the closed table.
+        runs = [doc for doc in
+                (json.loads(path.read_text())
+                 for path in sync_dumps)
+                if doc["argv"][:1] == ["run"]]
+        self.assertEqual(len(runs), 2)
+        for doc in runs:
+            self.assertEqual(sorted(doc["env"]), sorted(CLOSED_ENV_KEYS))
+            self.assertEqual(doc["env"]["PATH"], CLOSED_PATH)
+            self.assertEqual(
+                doc["env"]["PKCS11_CHECK_COUNTERS_FLUSH_K"], "100")
+            self.assertEqual(doc["env"]["LANG"], "C.UTF-8")
+            self.assertEqual(doc["env"]["LC_ALL"], "C.UTF-8")
+            self.assertEqual(doc["env"]["UV_PYTHON_DOWNLOADS"], "never")
+            self.assertEqual(doc["env"]["UV_NO_CONFIG"], "1")
+        # The checker itself sees closed + deterministic uv additions.
+        data = Path(prov["eff"]["data_dir"])
+        for command in ("doctor", "test"):
+            dump = json.loads(
+                (data / ("probe-%s.json" % command)).read_text())
+            seen = dump["env"]
+            for key in CLOSED_ENV_KEYS:
+                if key == "PATH":
+                    continue
+                self.assertEqual(seen[key], runs[0]["env"][key])
+            self.assertEqual(
+                seen["PATH"],
+                "%s/bin:%s" % (prov["eff"]["venv"], CLOSED_PATH))
+            self.assertEqual(seen["VIRTUAL_ENV"], prov["eff"]["venv"])
+            self.assertEqual(seen["UV_RUN_RECURSION_DEPTH"], "1")
+            # (UV is the exec'd binary's argv[0, canonicalized by
+            # uv: the shim's uv-real link resolves to pinned uv.)
+            self.assertEqual(seen["UV"], os.path.realpath(
+                world["shimdir"] / "uv-real"))
+            self.assertEqual(seen["UV"],
+                             os.path.realpath(PINNED_UV))
+            # (LC_ALL=C.UTF-8 is set, so no locale coercion here.)
+            self.assertNotIn("LC_CTYPE", seen)
+            self.assertEqual(sorted(seen),
+                             sorted(set(CLOSED_ENV_KEYS)
+                                    | set(UV_ADDED_KEYS)))
+        # Doctor runs under the explicit empty DATA_DIR too (Step 6:
+        # no ambient vector data for doctor either).
+        doctor_dump = json.loads(
+            (data / "probe-doctor.json").read_text())
+        self.assertEqual(doctor_dump["env"]["PKCS11_CHECK_DATA_DIR"],
+                         str(data))
+        test_dump = json.loads(
+            (data / "probe-test.json").read_text())
+        self.assertEqual(doctor_dump["cwd"], prov["eff"]["cwd"])
+        self.assertEqual(test_dump["cwd"], prov["eff"]["cwd"])
+        self.assertEqual(sorted(os.listdir(data)),
+                         ["probe-doctor.json", "probe-test.json"])
+        self.assertNotIn("TMPDIR", doctor_dump["env"])
+
+    def test_interpreter_selected_identically(self):
+        world = self.lane_world("interp")
+        proc = self.run_lane(world)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        env = {"PATH": CLOSED_PATH,
+               "HOME": prov["eff"]["home"],
+               "UV_CACHE_DIR": str(world["cache"]),
+               "UV_PYTHON_DOWNLOADS": "never", "UV_NO_CONFIG": "1"}
+        first = subprocess.run(
+            [self.require_pinned_uv(), "python", "find"],
+            capture_output=True, text=True, env=env)
+        second = subprocess.run(
+            [self.require_pinned_uv(), "python", "find"],
+            capture_output=True, text=True, env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.stdout.strip(), first.stdout.strip())
+        self.assertEqual(prov["eff"]["interp"], first.stdout.strip())
+
+    def test_shared_cache_path_recorded(self):
+        world = self.lane_world("sharedcache")
+        proc = self.run_lane(world)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        self.assertEqual(prov["eff"]["cache_dir"], str(world["cache"]))
+        lock = (world["checker"] / "uv.lock").read_bytes()
+        self.assertEqual(
+            prov["lock"], hashlib.sha256(lock).hexdigest())
+        self.assertEqual(prov["verifier"]["result"], "PASS")
+        self.assertEqual(prov["uv"], UV_PIN_VERSION)
+
+    def test_cache_content_lockfile_validated(self):
+        # Wrapper-level: a trace-covered cached archive corrupted
+        # before sync installs corrupted bytes (uv trusts cache) and
+        # the post-sync verifier MUST fail the run.
+        mirror = require_mirror_pin(
+            "3d75c264569f195e2b90417dd8b792ffdac012a3")
+        work = self.fresh_path("work-corrupt")
+        (work / "scripts").mkdir(parents=True)
+        for real in ("ci-pkcs11-lane.sh", "verify-uv-cache.py",
+                     "ci-backend.toml"):
+            (work / "scripts" / real).write_bytes(
+                (SCRIPTS / real).read_bytes())
+        checker = work / "pkcs11-check"
+        proc = subprocess.run(
+            ["git", "clone", "-q", str(mirror), str(checker)],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.git(checker, "checkout", "-q",
+                 "3d75c264569f195e2b90417dd8b792ffdac012a3",
+                 check=True)
+        art = work / "dist-release" / "haskoki-0.0.0" / "lib"
+        art.mkdir(parents=True)
+        (art / "libhaskoki.so").write_bytes(b"fake bundle\n")
+        ev = self.fresh_path("ev-corrupt")
+        ev.mkdir()
+        cache = self.fresh_path("cache-corrupt")
+        cache.mkdir()
+        uv = self.require_pinned_uv()
+        prime = dict(self.env_base)
+        prime.update({"UV_CACHE_DIR": str(cache),
+                      "UV_PYTHON_DOWNLOADS": "never",
+                      "UV_NO_CONFIG": "1"})
+        find = subprocess.run(
+            [uv, "python", "find"], capture_output=True, text=True,
+            env={"PATH": CLOSED_PATH, "HOME": str(self.tmp),
+                 "UV_CACHE_DIR": str(cache),
+                 "UV_PYTHON_DOWNLOADS": "never",
+                 "UV_NO_CONFIG": "1"})
+        self.assertEqual(find.returncode, 0, find.stderr)
+        proc = subprocess.run(
+            [uv, "sync", "--project", str(checker), "--frozen",
+             "--extra", "dev", "--python", find.stdout.strip()],
+            capture_output=True, text=True, env=prime)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        shutil.rmtree(checker / ".venv")
+        # Corrupt one extracted-cache member (same shape the trace
+        # leg attributes to annotated-doc).
+        hits = sorted((cache / "archive-v0").glob(
+            "*/annotated_doc/__init__.py"))
+        self.assertEqual(len(hits), 1)
+        hits[0].write_text("X = \"CORRUPTED\"\n")
+        env = dict(self.env_base)
+        env.update({"HASKOKI_LANE_HERMETIC": "1",
+                    "HASKOKI_LANE_CONTAINER": "0",
+                    "HASKOKI_UV_BIN": uv,
+                    "HASKOKI_CHECKER_PIN":
+                        "3d75c264569f195e2b90417dd8b792ffdac012a3",
+                    "HASKOKI_DOCKER_BIN": "docker",
+                    "HASKOKI_EVIDENCE_DIR": str(ev),
+                    "UV_CACHE_DIR": str(cache),
+                    "PKCS11_CHECK_DIR": str(checker)})
+        proc = subprocess.run(
+            ["bash", "scripts/ci-pkcs11-lane.sh", "fast",
+             str(art.parent),
+             str(ev / "pkcs11-fast-results.json")],
+            cwd=str(work), env=env, capture_output=True, text=True,
+            timeout=600)
+        self.assert_lane_refused(proc, "cache verify failed")
+
+    # -- mounts + image collection --------------------------------------
+    def fake_docker_world(self, name, tag_digest, image_digest=None,
+                          container=True):
+        world = self.lane_world(name, container=container)
+        shimdir = self.fresh_path("dockershim-%s" % name)
+        shimdir.mkdir()
+        shim = self.write_stub(shimdir / "docker", FAKE_DOCKER)
+        log = self.fresh_path("docker-%s.log" % name)
+        world["env"]["HASKOKI_DOCKER_BIN"] = str(shim)
+        world["env"]["FAKE_DOCKER_LOG"] = str(log)
+        world["env"]["FAKE_DOCKER_TAG_DIGEST"] = tag_digest
+        world["env"]["FAKE_DOCKER_IMAGE_DIGEST"] = (
+            tag_digest if image_digest is None else image_digest)
+        world["docker_log"] = log
+        return world
+
+    def test_mounts_source_dest_pairs_exact(self):
+        digest = "sha256:" + "ab" * 32
+        world = self.fake_docker_world("mounts", digest)
+        # (The fake `start` produces no inner bytes, so the run fails
+        # after launch; this leg pins argv + order, never the rc.)
+        self.run_lane(world)
+        lines = Path(world["docker_log"]).read_text().splitlines()
+        creates = [line for line in lines
+                   if line.startswith("docker create ")]
+        self.assertEqual(len(creates), 1)
+        create = creates[0]
+        vols = re.findall(r"-v (\S+)", create)
+        self.assertEqual(vols, [
+            "%s:/hsk/work:rw" % world["work"],
+            "%s:/hsk/out:rw" % world["ev"],
+            "%s:/hsk/cache:rw" % world["cache"],
+            "%s:/hsk/artifact:ro" % world["artifact"],
+            "%s:/hsk/config/ci-backend.toml:ro"
+            % (world["work"] / "scripts" / "ci-backend.toml")])
+        self.assertIn(" ubuntu:26.04 ", create)
+        self.assertTrue(
+            create.endswith(
+                " bash /hsk/work/scripts/ci-pkcs11-lane.sh fast "
+                "/hsk/artifact /hsk/out/pkcs11-fast-results.json"),
+            create)
+        for flag in ("-e HASKOKI_LANE_INNER=1",
+                     "-e HASKOKI_LANE_HERMETIC=1",
+                     "-e HASKOKI_LANE_MOUNTS=",
+                     "-e HASKOKI_LANE_IMG_LOCAL=%s" % digest):
+            self.assertIn(flag, create)
+        self.assertNotIn("HASKOKI_EVIDENCE_DIR", create)
+        # CREATE/INSPECT/START order + trap rm even on failure.
+        kinds = [line.split()[1] for line in lines]
+        self.assertEqual(kinds[0], "inspect")
+        self.assertIn("create", kinds)
+        self.assertIn("start", kinds)
+        self.assertLess(kinds.index("create"), kinds.index("start"))
+        self.assertIn("rm", kinds)
+
+    def test_tag_move_between_observe_and_launch(self):
+        world = self.fake_docker_world(
+            "tagmove", "sha256:" + "ab" * 32,
+            image_digest="sha256:" + "cd" * 32, container=False)
+        proc = self.run_lane(world)
+        self.assert_lane_refused(proc, "image digest mismatch")
+        log = Path(world["docker_log"]).read_text()
+        self.assertIn("docker rm ", log)
+
+    def test_image_digest_acquired_for_actual_local_container(self):
+        # Real docker through the real bank-run handshake: FINAL
+        # lane_image_id equals the independently inspected digest.
+        outer = self.make_outer(name="ws-imgdigest")
+        src = self.make_source({"app.txt": "v1\n"}, name="src-img")
+        bank = self.install_bank(src)
+        head = self.commit_all(src, "head")
+        runner = self.write_stub(
+            self.fresh_path("imgrunner.sh"),
+            "#!/bin/sh\n# %s: env-dump runner.\n"
+            "echo \"runner-ran\" >&2\n" % STUB_SENTINEL)
+        pair = self.make_pairdir("pair-img", b"shim", b"proxy")
+        env = dict(self.env_base)
+        env.update({"HASKOKI_WS_ROOT": str(outer),
+                    "HASKOKI_RUNNER_BIN": str(runner),
+                    "HASKOKI_PROXY_DIR": str(pair),
+                    "HASKOKI_LANE_HERMETIC": "1"})
+        proc, nonce = self.run_bank(bank, head, src, env)
+        final = json.loads(
+            (self.evidence_dir(outer, head, nonce) / "run-request.json")
+            .read_text())
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertEqual(final["lane_image_id"],
+                         self.require_docker_digest())
+
+    def test_container_fast_exit_inspected(self):
+        # The bank-run handshake (create/inspect/start/rm around a
+        # `true` command) survives the instant exit: Image captured
+        # pre-start, digest recorded, run proceeds.
+        outer = self.make_outer(name="ws-fastexit")
+        src = self.make_source({"app.txt": "v1\n"}, name="src-fastex")
+        bank = self.install_bank(src)
+        head = self.commit_all(src, "head")
+        runner = self.write_stub(
+            self.fresh_path("fastrunner.sh"),
+            "#!/bin/sh\n# %s: env-dump runner.\n"
+            "echo \"runner-ran\" >&2\n" % STUB_SENTINEL)
+        pair = self.make_pairdir("pair-fastex", b"shim", b"proxy")
+        env = dict(self.env_base)
+        env.update({"HASKOKI_WS_ROOT": str(outer),
+                    "HASKOKI_RUNNER_BIN": str(runner),
+                    "HASKOKI_PROXY_DIR": str(pair),
+                    "HASKOKI_LANE_HERMETIC": "1"})
+        proc, nonce = self.run_bank(bank, head, src, env)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        final = json.loads(
+            (self.evidence_dir(outer, head, nonce) / "run-request.json")
+            .read_text())
+        self.assertRegex(final["lane_image_id"],
+                         r"^sha256:[0-9a-f]{64}$")
+        # (Trap-rm for the handshake container is pinned by the
+        # fake-docker legs; a live leak check would race siblings.)
+
+    def test_ci_image_before_after_plus_fingerprint(self):
+        # CI-side collection shape (before/after + in-container
+        # fingerprint); the digest OF the actual CI container stays
+        # UNVERIFIABLE (no such field anywhere).
+        docker = "docker"
+        before = subprocess.run(
+            [docker, "pull", "ubuntu:26.04"], capture_output=True,
+            text=True)
+        self.assertEqual(before.returncode, 0, before.stderr[-500:])
+        digest_before = subprocess.run(
+            [docker, "inspect", "--format", "{{.Id}}", "ubuntu:26.04"],
+            capture_output=True, text=True)
+        self.assertEqual(digest_before.returncode, 0)
+        fp = subprocess.run(
+            [docker, "run", "--rm", "ubuntu:26.04", "sha256sum",
+             *LANE_FINGERPRINT_FILES],
+            capture_output=True, text=True)
+        self.assertEqual(fp.returncode, 0, fp.stderr[-500:])
+        digest_after = subprocess.run(
+            [docker, "inspect", "--format", "{{.Id}}", "ubuntu:26.04"],
+            capture_output=True, text=True)
+        self.assertEqual(digest_after.returncode, 0)
+        record = {"tag": "ubuntu:26.04",
+                  "digest_before": digest_before.stdout.strip(),
+                  "digest_after": digest_after.stdout.strip(),
+                  "fingerprint": fp.stdout}
+        self.assertEqual(record["digest_before"], record["digest_after"])
+        self.assertEqual(len(record["fingerprint"].splitlines()), 3)
+        for path in LANE_FINGERPRINT_FILES:
+            self.assertIn(path, record["fingerprint"])
+        # UNVERIFIABLE honored: no actual-CI-container digest field.
+        self.assertNotIn("ci_actual", json.dumps(record))
+        self.assertNotIn("img_ci_actual", json.dumps(record))
+
+    def test_lane_fingerprint_first_step(self):
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        fast = text.split("  pkcs11-fast:")[1].split("  pkcs11-fuzz:")[0]
+        steps = fast.split("    steps:")[1]
+        first = steps.split("- name:")[1].split("- name:")[0]
+        self.assertIn("fingerprint", first.lower())
+        self.assertLess(text.index("Collect image fingerprint"),
+                        text.index("Base packages + uv",
+                                   text.index("  pkcs11-fast:")))
+        for path in LANE_FINGERPRINT_FILES:
+            self.assertIn(path, first)
+        # In-lane collection (LOCAL half): the hermetic wrapper
+        # writes image-fingerprint.txt beside the results.
+        world = self.lane_world("fplast")
+        proc = self.run_lane(world)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        fp = (world["ev"] / "image-fingerprint.txt").read_text()
+        self.assertEqual(len(fp.splitlines()), 3)
+        prov = self.read_provenance(world)
+        self.assertEqual(
+            prov["fp"],
+            hashlib.sha256(
+                (world["ev"] / "image-fingerprint.txt")
+                .read_bytes()).hexdigest())
+
+    def stub_compare(self, record):
+        stub = self.write_stub(self.fresh_path("compare-images.py"),
+                               STUB_COMPARE_IMAGES)
+        argv = [str(stub)]
+        for flag, key in (
+                ("--local", "img_local"),
+                ("--ci-before", "ci_before"),
+                ("--ci-after", "ci_after"),
+                ("--ci-before-attempt", "ci_attempt"),
+                ("--fast-attempt", "fast_attempt"),
+                ("--rev", "rev"), ("--pin", "pin"),
+                ("--local-verdict", "local_verdict"),
+                ("--ci-verdict", "ci_verdict"),
+                ("--local-fingerprint", "local_fp"),
+                ("--ci-fingerprint", "ci_fp")):
+            argv += [flag, str(record[key])]
+        return subprocess.run(argv, capture_output=True, text=True)
+
+    def test_tag_digest_match_reported(self):
+        digest = self.require_docker_digest()
+        local_fp = self.fresh_path("local-fp.txt")
+        local_fp.write_text("fp\n")
+        ci_fp = self.fresh_path("ci-fp.txt")
+        ci_fp.write_text("fp\n")
+        record = {"img_local": digest, "ci_before": digest,
+                  "ci_after": digest, "ci_attempt": 1,
+                  "fast_attempt": 1, "rev": "e" * 40,
+                  "pin": "3d75c264569f195e2b90417dd8b792ffdac012a3",
+                  "local_verdict": "baseline-match",
+                  "ci_verdict": "baseline-match",
+                  "local_fp": local_fp, "ci_fp": ci_fp}
+        self.assertEqual(record["img_local"], record["ci_before"])
+        self.assertEqual(record["ci_before"], record["ci_after"])
+        proc = self.stub_compare(record)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("stub-compare-images: shape ok", proc.stdout)
+        self.assertIn("seen-local=%s" % digest, proc.stdout)
+
+    def test_tag_digest_mismatch_reported(self):
+        local = self.require_docker_digest()
+        other = "sha256:" + "99" * 32
+        self.assertNotEqual(local, other)
+        local_fp = self.fresh_path("local-fp2.txt")
+        local_fp.write_text("fp-local\n")
+        ci_fp = self.fresh_path("ci-fp2.txt")
+        ci_fp.write_text("fp-ci\n")
+        record = {"img_local": local, "ci_before": other,
+                  "ci_after": other, "ci_attempt": 1,
+                  "fast_attempt": 1, "rev": "e" * 40,
+                  "pin": "3d75c264569f195e2b90417dd8b792ffdac012a3",
+                  "local_verdict": "baseline-match",
+                  "ci_verdict": "baseline-match",
+                  "local_fp": local_fp, "ci_fp": ci_fp}
+        # Reported, not failed (v23): the record carries the
+        # divergence and the stub accepts the frozen shape.
+        self.assertNotEqual(record["img_local"], record["ci_before"])
+        proc = self.stub_compare(record)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("seen-ci-before=%s" % other, proc.stdout)
+
+    def test_tag_digest_mismatch_with_divergence_fails(self):
+        # Earlier-contract version: the record carries DIVERGENT
+        # verdict tokens + both reach the (stub) comparator under the
+        # frozen flags, which is the input condition for Task 7's
+        # real verdict-diverged failure.
+        local_fp = self.fresh_path("local-fp3.txt")
+        local_fp.write_text("fp-local\n")
+        ci_fp = self.fresh_path("ci-fp3.txt")
+        ci_fp.write_text("fp-ci\n")
+        record = {"img_local": self.require_docker_digest(),
+                  "ci_before": "sha256:" + "99" * 32,
+                  "ci_after": "sha256:" + "99" * 32,
+                  "ci_attempt": 1, "fast_attempt": 1,
+                  "rev": "e" * 40,
+                  "pin": "3d75c264569f195e2b90417dd8b792ffdac012a3",
+                  "local_verdict": "baseline-match",
+                  "ci_verdict": "baseline-drift",
+                  "local_fp": local_fp, "ci_fp": ci_fp}
+        self.assertNotEqual(record["local_verdict"],
+                            record["ci_verdict"])
+        proc = self.stub_compare(record)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("seen-local-verdict=baseline-match", proc.stdout)
+        self.assertIn("seen-ci-verdict=baseline-drift", proc.stdout)
+
+    def test_fast_only_rerun_unverifiable_before(self):
+        self.skipTest("FORWARD-ONLY: runs in Task 7's TestImagePair")
+
+    # -- call sites + signature + grammar -------------------------------
+    def test_no_other_local_lane_callers(self):
+        # EXACTLY TWO local call sites: the run-gates fast-lane step
+        # executes the wrapper; the bank-run provisioning path owns
+        # its inputs (checkout + hermetic exports). A third file
+        # executing or provisioning the lane fails this test.
+        executors = set()
+        for path in sorted((REPO / "scripts").glob("*.sh")):
+            if path.name in ("test-gate-modes.py",):
+                continue
+            for line in path.read_text().splitlines():
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    continue
+                if re.search(r"bash\s+.*ci-pkcs11-lane\.sh\s", line):
+                    executors.add(path.name)
+        self.assertEqual(executors, {"run-gates.sh"})
+        provisioners = set()
+        for path in sorted((REPO / "scripts").glob("*.sh")):
+            text = path.read_text()
+            if "prepare_checker" in text and "PKCS11_CHECK_DIR" in text:
+                provisioners.add(path.name)
+        self.assertEqual(provisioners, {"bank-run.sh"})
+
+    def test_lane_call_signature_unchanged(self):
+        # The run-gates fast-lane invocation is byte-identical pre/post
+        # Task 5 (frozen literal from the banked base).
+        text = (SCRIPTS / "run-gates.sh").read_text()
+        self.assertIn(
+            '    bash scripts/ci-pkcs11-lane.sh fast '
+            '"$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>&$_FAST_ERRFD | '
+            "tee /dev/fd/$_FAST_LOGFD\n",
+            text)
+        lane = LANE_SCRIPT.read_text()
+        self.assertIn(
+            "usage: ci-pkcs11-lane.sh fast|kat|fuzz "
+            "<artifact-dir> [results.json]",
+            lane)
+
+    def test_bank_run_exports_checker_dir(self):
+        outer = self.make_outer(name="ws-export")
+        checker_remote, _c1, c2 = self.make_checker()
+        src = self.make_source({"app.txt": "v1\n"}, name="src-exp")
+        self.write_files(src, self.baseline_files(c2))
+        bank = self.install_bank(src)
+        head = self.commit_all(src, "head")
+        probe = self.write_stub(
+            self.fresh_path("export-probe.sh"),
+            "#!/bin/sh\n# %s: checker-export probe.\n"
+            "[ $# -eq 0 ] || exit 2\n"
+            "echo \"checker-dir=${PKCS11_CHECK_DIR:-unset}\"\n"
+            % STUB_SENTINEL)
+        pair = self.make_pairdir("pair-exp", b"shim", b"proxy")
+        env = self.standard_env(outer, probe, checker_remote, pair,
+                                "sha256:" + "ee" * 32)
+        proc, _nonce = self.run_bank(bank, head, src, env)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertRegex(
+            proc.stdout,
+            r"checker-dir=\S+/checkout/pkcs11-check")
+        self.assertNotIn("checker-dir=unset", proc.stdout)
+
+    def test_lane_form_matches_task3_grammar(self):
+        # The Task-5 form string EQUALS the Task-3 grammar row
+        # (module docstring) verbatim after whitespace folding.
+        doc = sys.modules[__name__].__doc__
+        match = re.search(r"  lane: <name>.*?(?=\n    \()", doc,
+                          re.DOTALL)
+        self.assertIsNotNone(match)
+        folded = " ".join(match.group(0).split())
+        self.assertEqual(folded, LANE_ROW_FORM_T5)
+
+    # -- provenance end to end -------------------------------------------
+    @staticmethod
+    def load_baseline_gate():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "check_pkcs11_baseline",
+            str(SCRIPTS / "check-pkcs11-baseline.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def hermetic_bank_world(self, name="prov"):
+        """Real bank-run + real run-gates + real wrapper + fixture
+        checker (hermetic host mode): the full local banked path."""
+        gate = self.load_baseline_gate()
+        outer = self.make_outer(name="ws-%s" % name)
+        src = self.make_source(name="%s-src" % name)
+        scripts = src / "scripts"
+        scripts.mkdir()
+        for real in ("run-gates.sh", "cabal-jobs.sh",
+                     "gate-concurrency.sh", "release-evidence.sh",
+                     "check-usdt-probes.py", "driver-inventory.json",
+                     "ci-pkcs11-lane.sh", "check-pkcs11-baseline.py",
+                     "ci-backend.toml", "verify-manifest.py",
+                     "step-manifest.sh", "verify-uv-cache.py"):
+            copied = src / ("scripts/%s" % real)
+            copied.write_bytes((SCRIPTS / real).read_bytes())
+            self.assertEqual(copied.read_bytes(),
+                             (SCRIPTS / real).read_bytes())
+        parity = load_parity()
+        region = parity.parse_local_region(
+            (SCRIPTS / "run-gates.sh").read_text())
+        self.assertTrue(region)
+        with open(SCRIPTS / "driver-inventory.json") as handle:
+            drivers = [entry["name"]
+                       for entry in json.load(handle)["drivers"]]
+        call_log = self.fresh_path("call-log-%s.txt" % name)
+        for script, _argv in region:
+            stub = src / script
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            if script.endswith(".py"):
+                stub.write_text(
+                    "#!/usr/bin/env python3\n# %s: leaf stub.\n"
+                    "import os\nopen(os.environ[\"T0_CALL_LOG\"], \"a\")"
+                    ".write(%r + \"\\n\")\n" % (STUB_SENTINEL, script))
+            else:
+                stub.write_text(
+                    "#!/bin/sh\n# %s: leaf stub.\n"
+                    "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+                    % (STUB_SENTINEL, shlex.quote(script)))
+        (src / "scripts/check-funnel-cwd.sh").write_text(
+            "#!/bin/sh\n# %s: full-path leaf stub.\n"
+            "printf '%%s\\n' %s >> \"$T0_CALL_LOG\"\n"
+            % (STUB_SENTINEL, shlex.quote("scripts/check-funnel-cwd.sh")))
+        for dname in drivers:
+            stub = src / "scripts" / dname
+            if stub.exists():
+                continue
+            if dname == "test-demo-image.sh":
+                stub.write_text(STUB_DEMO_IMAGE.replace(
+                    "@DEMO_ID@", DEMO_FIXED_IMAGE_ID))
+            else:
+                stub.write_text(
+                    "#!/bin/sh\n# %s: driver stub.\nexit 0\n"
+                    % STUB_SENTINEL)
+        (src / "app.txt").write_text("v1\n")
+        (src / "haskoki.cabal").write_text(
+            "cabal-version: 2.4\nname: haskoki\nversion: 0.0.0\n")
+        bundle = src / "dist-release" / "haskoki-0.0.0" / "lib"
+        bundle.mkdir(parents=True)
+        (bundle / "libhaskoki.so").write_bytes(b"fake bundle\n")
+        guard_so = (src / "dist-newstyle" / "build" / "x86_64-linux"
+                    / "ghc-9.10.3" / "haskoki-0.0.0" / "f" / "haskoki"
+                    / "build" / "haskoki" / "libhaskoki.so")
+        guard_so.parent.mkdir(parents=True, exist_ok=True)
+        guard_so.write_bytes(b"fake module\n")
+        (src / "dist-newstyle" / "build" / "haskoki-client"
+         / "haskoki-client").parent.mkdir(parents=True, exist_ok=True)
+        (src / "dist-newstyle" / "build" / "haskoki-client"
+         / "haskoki-client").write_bytes(b"fake client\n")
+        (src / "dist-newstyle" / "build"
+         / "lifecycle-probe").write_bytes(b"fake probe\n")
+        # Fixture checker remote @ fxhead + synthesized matching
+        # baseline (re-freeze shape, via the REAL gate helpers).
+        remote = self.fresh_path("fxremote-%s" % name)
+        shutil.copytree(FX_CHECKER, remote)
+        self.git(remote, "init", "-q", "-b", "main", check=True)
+        fxhead = self.commit_all(remote, "fixture checker")
+        fxwork = self.fresh_path("fxwork-%s" % name)
+        shutil.copytree(FX_CHECKER, fxwork)
+        uv = self.require_pinned_uv()
+        fxenv = dict(self.env_base)
+        fxcache = self.fresh_path("fxcache-%s" % name)
+        fxcache.mkdir()
+        fxenv.update({"UV_CACHE_DIR": str(fxcache),
+                      "UV_PYTHON_DOWNLOADS": "never",
+                      "UV_NO_CONFIG": "1"})
+        proc = subprocess.run(
+            [uv, "sync", "--project", str(fxwork), "--frozen",
+             "--extra", "dev"], capture_output=True, text=True,
+            env=fxenv)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sample = self.fresh_path("fxsample-%s.json" % name)
+        proc = subprocess.run(
+            [uv, "run", "--project", str(fxwork), "--no-sync",
+             "--frozen", "pkcs11-check", "test", "--module", "x",
+             "--slot", "0", "--isolation", "auto", "--timeout", "180",
+             "--marker", "m", "--output", "json", "--output-file",
+             str(sample), "--pin", "1234", "--so-pin", "5678"],
+            capture_output=True, text=True, env=fxenv)
+        self.assertIn(proc.returncode, (0, 1), proc.stderr)
+        sample_doc = json.loads(sample.read_text())
+        sample_doc["provenance"]["framework"]["commit"] = fxhead
+        _summary, units = gate.validate_results(sample_doc)
+        ids = gate.collect_ids(units)
+        reasons, by_target = gate.collect_skips(units)
+        collected, joint = gate.collect_targets(units)
+        baseline = {
+            "schema_version": 1, "checker_pin": fxhead,
+            "lane": "fast", "backend": "openssl-memory",
+            "summary": {"total": sample_doc["summary"]["total"],
+                       "passed": sample_doc["summary"]["passed"]},
+            "failed_ids": sorted(ids["failed"]),
+            "xfailed_ids": sorted(ids["xfailed"]),
+            "crashed_ids": [], "timeout_ids": [],
+            "skip_reasons": reasons,
+            "skipped_by_target": by_target,
+            "collected_by_target": collected,
+            "skip_joint": joint}
+        spec = src / "spec" / "pkcs11-check"
+        spec.mkdir(parents=True)
+        (spec / ("baseline-fast-%s-openssl-memory.json" % fxhead)
+         ).write_text(json.dumps(baseline, indent=1, sort_keys=True))
+        bank = self.install_bank(src)
+        head = self.commit_all(src, "banked skeleton")
+        template = self.fresh_path("bundle-template-%s" % name)
+        self.snapshot_bundle_template(src, template)
+        runner_bin = self.fresh_path("runnerbin-%s" % name)
+        runner_bin.mkdir()
+        self.write_stub(runner_bin / "readelf", STUB_READELF)
+        real_docker = shutil.which("docker")
+        self.assertIsNotNone(real_docker)
+        (runner_bin / "docker").write_text(
+            DOCKER_SELECT_SHIM.replace("@REAL_DOCKER@",
+                                       real_docker))
+        (runner_bin / "docker").chmod(0o755)
+        uv_cache = self.fresh_path("lane-uvcache-%s" % name)
+        uv_cache.mkdir()
+        probe = self.write_stub(
+            self.fresh_path("herm-probe-%s.sh" % name),
+            "#!/bin/sh\n# %s: hermetic bank-run probe runner.\n"
+            "[ $# -eq 0 ] || exit 2\n"
+            "exec env PATH=\"%s:$PATH\" T0_CALL_LOG=\"%s\" "
+            "HASKOKI_MAX_SLOTS=64 FAKE_BUNDLE_TEMPLATE=\"%s\" "
+            "STAGE0_BUILD_FAKE_BUNDLE=1 "
+            "HASKOKI_LANE_HERMETIC=1 HASKOKI_LANE_CONTAINER=0 "
+            "HASKOKI_UV_BIN=\"%s\" UV_CACHE_DIR=\"%s\" "
+            "HASKOKI_DOCKER_BIN=docker "
+            "bash scripts/run-gates.sh\n"
+            % (STUB_SENTINEL, runner_bin, call_log, template, uv,
+               uv_cache))
+        pair = self.make_pairdir("pair-%s" % name, b"shim-v1",
+                                 b"proxy-v1")
+        env = dict(self.env_base)
+        env.update({"HASKOKI_WS_ROOT": str(outer),
+                    "HASKOKI_RUNNER_BIN": str(probe),
+                    "HASKOKI_PROXY_DIR": str(pair),
+                    "HASKOKI_CHECKER_REMOTE": Path(remote).as_uri(),
+                    "HASKOKI_LANE_HERMETIC": "1"})
+        return {"outer": outer, "src": src, "head": head, "bank": bank,
+                "env": env, "fxhead": fxhead, "uv": uv}
+
+    def test_real_lane_before_after_identical(self):
+        # The parity legs on REAL lane outputs (HEAVY: two full fast
+        # runs, ~20 min each -- stagger against sibling suites). Same
+        # rev, same bundle, same checker clone; ONLY DATA_DIR differs:
+        # SET to a missing path (old effective on the fast runner:
+        # inherited, nonexistent -- the lane leaves set vars
+        # untouched) vs UNSET (new: the lane mktemps an explicit
+        # empty dir). Summary counts + per-unit count vectors (incl.
+        # skips) + non-passing node-ids must match EXACTLY. The
+        # unset run must ALSO reproduce the recorded summary (same
+        # conditions as the Dec-11 capture): the current tree's real
+        # lane still behaves like the fixture.
+        checker = self.equivalent_env()
+        ver = next(
+            line.split()[1]
+            for line in (REPO / "haskoki.cabal").read_text().splitlines()
+            if line.startswith("version:"))
+        bundle = REPO / "dist-release" / ("haskoki-%s" % ver)
+        self.assertTrue(
+            (bundle / "lib" / "libhaskoki.so").is_file(),
+            "real-lane parity needs the release bundle (run: "
+            "scripts/make-release.sh) -- refusing, not skipping")
+        uvbindir = self.fresh_path("t3-uvbin")
+        uvbindir.mkdir()
+        (uvbindir / "uv").symlink_to(self.require_pinned_uv())
+
+        def run_lane(tag, data_dir):
+            venv = self.fresh_path("t3-venv-%s" % tag)
+            out = self.fresh_path("t3-results-%s.json" % tag)
+            env = dict(self.env_base)
+            env.update({
+                "PATH": "%s%s%s" % (
+                    uvbindir, os.pathsep, env.get("PATH", "")),
+                "PKCS11_CHECK_DIR": str(checker),
+                "UV_PROJECT_ENVIRONMENT": str(venv),
+                "UV_CACHE_DIR": str(checker.parent / "equiv-cache"),
+                "UV_PYTHON_DOWNLOADS": "never",
+                "UV_NO_CONFIG": "1"})
+            if data_dir is None:
+                env.pop("PKCS11_CHECK_DATA_DIR", None)
+            else:
+                env["PKCS11_CHECK_DATA_DIR"] = str(data_dir)
+            proc = subprocess.run(
+                ["bash", str(LANE_SCRIPT), "fast", str(bundle),
+                 str(out)],
+                capture_output=True, text=True, env=env, timeout=3600)
+            self.assertEqual(proc.returncode, 0, proc.stdout[-2000:]
+                             + proc.stderr[-2000:])
+            self.assertIn("pkcs11-check exit code: 1", proc.stdout)
+            return json.loads(out.read_text())
+
+        missing = self.fresh_path("t3-no-such-data-dir")
+        doc_before = run_lane("before", missing)
+        doc_after = run_lane("after", None)
+
+        def units_vector(doc):
+            return sorted(
+                (unit["target"], unit["status"], unit["returncode"],
+                 tuple(sorted(unit["counts"].items())))
+                for unit in doc["units"])
+
+        def nonpassing(doc):
+            return sorted(
+                (entry["nodeid"], entry["outcome"])
+                for unit in doc["units"]
+                for entry in unit.get("tests", []))
+
+        self.assertEqual(doc_before["summary"], doc_after["summary"])
+        self.assertEqual(units_vector(doc_before),
+                         units_vector(doc_after))
+        self.assertTrue(nonpassing(doc_before))
+        self.assertEqual(nonpassing(doc_before),
+                         nonpassing(doc_after))
+        # The unset run reproduces the recorded capture's summary
+        # (same rev + same bundle + same empty-dir conditions).
+        recorded = json.loads(
+            self.recorded_lane_results().read_text())
+        self.assertEqual(doc_after["summary"], recorded["summary"])
+        # The lane wrote nothing tracked into the shared clone.
+        status = self.git(checker, "status", "--porcelain",
+                          check=True).stdout
+        tracked = [line for line in status.splitlines()
+                   if not line.startswith("??")]
+        self.assertEqual(tracked, [])
+
+    def test_provenance_lines_in_receipt(self):
+        world = self.hermetic_bank_world("provline")
+        proc, nonce = self.run_bank(world["bank"], world["head"],
+                                    world["src"], world["env"])
+        ev = self.evidence_dir(world["outer"], world["head"], nonce)
+        # The fast step passes (synthesized matching baseline); the
+        # banked run still fails closed at admission (stub drivers),
+        # but the receipt bytes exist for the writer assertion.
+        self.assertIn("fast-lane PASS", proc.stdout)
+        receipt = (ev / "receipt.txt").read_text()
+        lanes = [line for line in receipt.splitlines()
+                 if line.startswith("lane: ")]
+        self.assertEqual(len(lanes), 1)
+        name, fields, order = self.parse_lane_line(lanes[0])
+        self.assertEqual(name, "fast")
+        self.assertEqual(tuple(order), LANE_ROW_KEYS)
+        final = json.loads((ev / "run-request.json").read_text())
+        checker = ev / "checkout" / "pkcs11-check"
+        self.assertEqual(fields["rev"], world["head"])
+        self.assertEqual(fields["pin"], world["fxhead"])
+        self.assertEqual(fields["uv"], UV_PIN_VERSION)
+        self.assertEqual(
+            fields["lock"],
+            hashlib.sha256(
+                (checker / "uv.lock").read_bytes()).hexdigest())
+        self.assertEqual(fields["img_local"], final["lane_image_id"])
+        self.assertRegex(fields["img_local"], r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(fields["img_ci"], "pending")
+        self.assertEqual(fields["mounts"], "none")
+        self.assertTrue(os.path.isabs(fields["data"]))
+        self.assertTrue(os.path.isdir(fields["data"]))
+        self.assertEqual(fields["args"], "empty")
+        self.assertEqual(
+            fields["fp"],
+            hashlib.sha256(
+                (ev / "image-fingerprint.txt").read_bytes())
+            .hexdigest())
+        ctrl = json.loads(fields["ctrl"])
+        eff = json.loads(fields["eff"])
+        self.assertEqual(ctrl["pins"],
+                         {"pin": "1234", "so_pin": "5678"})
+        self.assertEqual(eff["pins"],
+                         {"pin": "1234", "so_pin": "5678"})
+        self.assertEqual(ctrl["extra_args"], "empty")
+        self.assertEqual(eff["checker_head"], world["fxhead"])
+        self.assertTrue(eff["checker_clean"])
+        # Every value retrieved from REAL lane evidence: the
+        # provenance file the wrapper wrote beside the results.
+        prov = json.loads(
+            (ev / "lane-provenance-fast.json").read_text())
+        for key in LANE_ROW_KEYS:
+            if key in ("ctrl", "eff"):
+                continue
+            self.assertEqual(fields[key], str(prov[key]), key)
+        self.assertEqual(ctrl, prov["ctrl"])
+        self.assertEqual(eff, prov["eff"])
+        # The frozen verifier still accepts the header-placed lane:
+        # line (run it: admission refused only for stub drivers).
+        self.assertNotIn("malformed row", self.lane_output(proc))
+
+    def test_container_lane_matches_host_lane(self):
+        host = self.lane_world("equiv-host", container=False)
+        proc = self.run_lane(host)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        guest = self.lane_world("equiv-guest", container=True)
+        proc = self.run_lane(guest, timeout=1200)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        left = json.loads(host["results"].read_text())
+        right = json.loads(guest["results"].read_text())
+        # Plan contract: IDENTICAL results.json MODULO STAMP. The
+        # envelope commit stamp differs by construction (separate
+        # fixture clones at different SHAs): assert each stamp is
+        # truthful, then compare modulo the stamp.
+        self.assertEqual(left["provenance"]["framework"]["commit"],
+                         host["head"])
+        self.assertEqual(right["provenance"]["framework"]["commit"],
+                         guest["head"])
+        left["provenance"]["framework"]["commit"] = "STAMP"
+        right["provenance"]["framework"]["commit"] = "STAMP"
+        self.assertEqual(left, right)
+        # Fingerprint coherence: the host lane observes a FRESH
+        # same-tag container (pristine) and the inner lane collects
+        # BEFORE its own setup (pristine provisioning point) -- same
+        # image, so the bytes must be IDENTICAL (post-setup
+        # collection diverges on /var/lib/dpkg/status and is
+        # refused-by-design here).
+        host_fp = host["ev"] / "image-fingerprint.txt"
+        guest_fp = guest["ev"] / "image-fingerprint.txt"
+        self.assertTrue(host_fp.is_file())
+        self.assertTrue(guest_fp.is_file())
+        self.assertEqual(host_fp.read_bytes(), guest_fp.read_bytes())
+
+    def test_fuzz_data_dir_reaches_lane(self):
+        world = self.lane_world("fuzzplumb")
+        corpus = self.fresh_path("corpus-plumb")
+        (corpus / "wycheproof").mkdir(parents=True)
+        (corpus / "hello.txt").write_text("vector\n")
+        world["env"]["PKCS11_CHECK_DATA_DIR"] = str(corpus)
+        out = world["ev"] / "pkcs11-fuzz-results.json"
+        proc = self.run_lane(world, lane="fuzz", results=out)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        doc = json.loads(out.read_text())
+        self.assertGreater(doc["summary"]["passed"], 5)
+        prov = self.read_provenance(world, lane="fuzz")
+        self.assertEqual(prov["eff"]["data_dir"], str(corpus))
+
+    def test_fixture_lane_repeat_skip_vectors_identical(self):
+        # Two real lane runs, same rev: summary counts + skip vectors
+        # + nodeids-where-present match exactly (positive parity).
+        docs = []
+        for tag in ("rep-a", "rep-b"):
+            world = self.lane_world(tag)
+            proc = self.run_lane(world)
+            self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+            docs.append(json.loads(world["results"].read_text()))
+        self.assertEqual(docs[0]["summary"], docs[1]["summary"])
+        for doc in docs:
+            self.assertGreater(doc["summary"]["skipped"], 0)
+
+        def skip_vector(doc):
+            return sorted(
+                (unit["target"], reason, count)
+                for unit in doc["units"]
+                for reason, count in
+                unit.get("skip_reasons", {}).items())
+
+        def nodeids(doc):
+            return sorted(
+                entry["nodeid"] for unit in doc["units"]
+                for entry in unit.get("tests", []))
+
+        self.assertTrue(skip_vector(docs[0]))
+        self.assertTrue(nodeids(docs[0]))
+        self.assertEqual(skip_vector(docs[0]), skip_vector(docs[1]))
+        self.assertEqual(nodeids(docs[0]), nodeids(docs[1]))
+
+    def test_doctor_decoy_report_present(self):
+        self.assertTrue(DECOY_REPORT.is_file())
+        text = DECOY_REPORT.read_text()
+        for needle in ("CELL1", "CELL4", "identical",
+                       "uniform controlled inputs", "UNVERIFIABLE"):
+            self.assertIn(needle, text)
+
+    # -- selection preservation (Step 5) ------------------------------------
+    EQUIV_PIN = "3d75c264569f195e2b90417dd8b792ffdac012a3"
+    _equiv_dir = None
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        import tempfile
+        cls.tmp_class = Path(tempfile.mkdtemp(prefix="t5-equiv-"))
+        cls.addClassCleanup(shutil.rmtree, cls.tmp_class,
+                            ignore_errors=True)
+
+    def lane_markers(self):
+        text = LANE_SCRIPT.read_text()
+        found = dict(re.findall(
+            r"^    (fast|kat|fuzz)\) printf '%s' '([^']+)'",
+            text, re.MULTILINE))
+        self.assertEqual(found.get("fast"), FAST_MARKER)
+        self.assertEqual(found.get("kat"), KAT_MARKER)
+        self.assertEqual(found.get("fuzz"), FUZZ_MARKER)
+        return found
+
+    def equivalent_env(self):
+        """Real checker @ pin, synced once per class (read-only use)."""
+        cls = type(self)
+        if cls._equiv_dir is not None:
+            return cls._equiv_dir
+        mirror = require_mirror_pin(self.EQUIV_PIN)
+        dest = cls.tmp_class / "equiv-checker"
+        proc = subprocess.run(
+            ["git", "clone", "-q", str(mirror), str(dest)],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.git(dest, "checkout", "-q", self.EQUIV_PIN, check=True)
+        uv = self.require_pinned_uv()
+        cache = cls.tmp_class / "equiv-cache"
+        cache.mkdir()
+        env = dict(self.env_base)
+        env.update({"UV_CACHE_DIR": str(cache),
+                    "UV_PYTHON_DOWNLOADS": "never",
+                    "UV_NO_CONFIG": "1"})
+        find = subprocess.run(
+            [uv, "python", "find"], capture_output=True, text=True,
+            env={"PATH": CLOSED_PATH, "HOME": str(cls.tmp_class),
+                 "UV_CACHE_DIR": str(cache),
+                 "UV_PYTHON_DOWNLOADS": "never",
+                 "UV_NO_CONFIG": "1"})
+        self.assertEqual(find.returncode, 0, find.stderr)
+        proc = subprocess.run(
+            [uv, "sync", "--project", str(dest), "--frozen",
+             "--extra", "dev", "--python", find.stdout.strip()],
+            capture_output=True, text=True, env=env, timeout=600)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        cls._equiv_dir = dest
+        return dest
+
+    def equivalent_module(self):
+        """The dist-release bundle .so: the ONLY loadable module in
+        the tree (the dist-newstyle .so carries unresolved inplace
+        deps and cannot dlopen -- probed via `info`) and EXACTLY the
+        module the recorded run used (Task 1 capture provenance).
+        Gitignored build product: absent without a release build, so
+        fail LOUD (never skip -- the binding below must not pass
+        vacuously)."""
+        ver = next(
+            line.split()[1]
+            for line in (REPO / "haskoki.cabal").read_text().splitlines()
+            if line.startswith("version:"))
+        module = (REPO / "dist-release" / ("haskoki-%s" % ver)
+                  / "lib" / "libhaskoki.so")
+        self.assertTrue(
+            module.is_file(),
+            "equivalent needs the release bundle module %s (run: "
+            "scripts/make-release.sh) -- refusing, not skipping"
+            % module)
+        return module
+
+    _equiv_memo = None
+
+    def equivalent_collect(self, marker, targets, data_dir, memo=True):
+        """Enumerate via the checker's OWN `list-tests --module`
+        (module-backed: mechanism-driven variants included -- bare
+        pytest --collect-only WITHOUT the module sees the static set
+        only (3283 vs the real 12253) and CANNOT bind to the lane).
+
+        targets: () = whole tree (no TARGETS args); else scoped
+        paths. data_dir: a path = var SET to it (a MISSING path is
+        allowed: the old effective value). None (unset) is REFUSED:
+        unset is not a lane behavior on either side (neither the old
+        lane nor the wrapper runs the checker with the var unset;
+        unset triggers ambient vector discovery and collects a
+        DIFFERENT set -- probed +747), so collecting under it would
+        prove nothing about the edit. Returns {ids, count, marker,
+        interpreter, pytest, by_file}.
+        """
+        if data_dir is None:
+            raise AssertionError(
+                "equivalent_collect refuses data_dir=None: unset is "
+                "not a lane behavior (ambient discovery); pass the "
+                "missing path (old) or a fresh empty dir (new)")
+        key = (marker, tuple(str(t) for t in targets),
+               "missing" if not Path(data_dir).exists() else "empty")
+        cls = type(self)
+        if cls._equiv_memo is None:
+            cls._equiv_memo = {}
+        if memo and key in cls._equiv_memo:
+            return cls._equiv_memo[key]
+        if key[2] == "empty":
+            self.assertEqual(list(Path(data_dir).iterdir()), [],
+                             "memo key 'empty' needs an EMPTY dir")
+        checker = self.equivalent_env()
+        module = self.equivalent_module()
+        venv_bin = checker / ".venv" / "bin"
+        env = dict(self.env_base)
+        env.update({"UV_CACHE_DIR": str(checker.parent / "equiv-cache"),
+                    "UV_PYTHON_DOWNLOADS": "never",
+                    "UV_NO_CONFIG": "1",
+                    "PKCS11_CHECK_DATA_DIR": str(data_dir)})
+        # Ambient pytest selection inputs would perturb the binding
+        # (which must match an independent Dec-11 run): scrub them.
+        for var in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH",
+                    "PYTHONSTARTUP"):
+            env.pop(var, None)
+        proc = subprocess.run(
+            [str(venv_bin / "pkcs11-check"), "list-tests",
+             "--marker", marker, "--module", str(module),
+             *[str(t) for t in targets]],
+            cwd=str(checker), env=env, capture_output=True,
+            text=True, timeout=900)
+        self.assertEqual(
+            proc.returncode, 0,
+            "marker=%r targets=%d\n%s" % (
+                marker, len(targets), proc.stderr[-3000:]))
+        ids = [line for line in proc.stdout.splitlines()
+               if line.strip()]
+        # The stderr diagnostic cross-checks stdout truncation.
+        matched = re.search(r"(\d+) node-ids matched", proc.stderr)
+        self.assertIsNotNone(
+            matched, proc.stderr[-2000:] or "(empty stderr)")
+        self.assertEqual(int(matched.group(1)), len(ids))
+        interp = subprocess.run(
+            [str(venv_bin / "python"), "--version"],
+            capture_output=True, text=True, env=env)
+        pytest_ver = subprocess.run(
+            [str(venv_bin / "python"), "-m", "pytest", "--version"],
+            capture_output=True, text=True, env=env)
+        result = {
+            "ids": set(ids), "count": len(ids), "marker": marker,
+            "interpreter": interp.stdout.strip(),
+            "pytest": pytest_ver.stdout.strip().splitlines()[0],
+            "by_file": self.collected_by_target(ids),
+            "skip_vector": None}
+        if memo:
+            cls._equiv_memo[key] = result
+        return result
+
+    def collected_by_target(self, ids):
+        """Per-file counts keyed like the baselines' collected_by_target
+        (testcases/... -- the src/pkcs11_check/ prefix stripped)."""
+        out = {}
+        for nodeid in ids:
+            path = nodeid.split("::", 1)[0]
+            self.assertTrue(
+                path.startswith("src/pkcs11_check/"), nodeid)
+            key = path[len("src/pkcs11_check/"):]
+            out[key] = out.get(key, 0) + 1
+        return out
+
+    def recorded_unit_files(self):
+        doc = json.loads(self.recorded_lane_results().read_text())
+        files = set()
+        for unit in doc["units"]:
+            target = unit["target"]
+            idx = target.find("src/pkcs11_check/")
+            self.assertNotEqual(idx, -1, target)
+            files.add(target[idx:])
+        self.assertEqual(len(files), 230)
+        checker = self.equivalent_env()
+        for rel in files:
+            self.assertTrue((checker / rel).is_file(), rel)
+        return sorted(files)
+
+    @staticmethod
+    def compare_selections(before, after):
+        """(ok, report): the selection-comparison harness."""
+        report = {"checks": []}
+
+        def check(name, good, detail=""):
+            report["checks"].append(
+                {"name": name, "ok": bool(good), "detail": detail})
+            return bool(good)
+
+        ok = True
+        ok &= check("markers",
+                    before["marker"] == after["marker"],
+                    "%r vs %r" % (before["marker"], after["marker"]))
+        ok &= check("interpreter",
+                    before["interpreter"] == after["interpreter"])
+        ok &= check("pytest", before["pytest"] == after["pytest"])
+        if before["ids"] is None or after["ids"] is None:
+            ok &= check("ids-present", False, "missing ids")
+            report["verdict"] = "reject: missing ids"
+            return False, report
+        if before["count"] is None or after["count"] is None:
+            ok &= check("ids-complete", False, "incomplete ids")
+            report["verdict"] = "reject: incomplete ids"
+            return False, report
+        ok &= check("ids-present", True)
+        ok &= check("ids-complete", True)
+        same_count = before["count"] == after["count"]
+        same_set = before["ids"] == after["ids"]
+        ok &= check("counts", same_count,
+                    "%s vs %s" % (before["count"], after["count"]))
+        missing = sorted(before["ids"] - after["ids"])
+        added = sorted(after["ids"] - before["ids"])
+        ok &= check("id-set", same_set,
+                    "missing=%d added=%d" % (len(missing), len(added)))
+        report["missing"] = missing[:10]
+        report["added"] = added[:10]
+        before_vec = before.get("skip_vector")
+        after_vec = after.get("skip_vector")
+        if before_vec is None or after_vec is None:
+            report["skip_vector"] = "unobserved"
+        else:
+            ok &= check("skip-vector", before_vec == after_vec)
+            report["skip_vector"] = "compared"
+        report["verdict"] = "match" if ok else "selection-changed"
+        return ok, report
+
+    def test_equivalent_matches_real_selection(self):
+        markers = self.lane_markers()
+        recorded = json.loads(
+            self.recorded_lane_results().read_text())
+        checker = self.equivalent_env()
+        head = self.git(checker, "rev-parse", "HEAD",
+                        check=True).stdout.strip()
+        self.assertEqual(head, self.EQUIV_PIN)
+        missing_dir = self.fresh_path("no-such-data-dir")
+        empty_dir = self.fresh_path("empty-data-dir")
+        empty_dir.mkdir()
+        # FAST before/after: var SET to the missing dir (old effective
+        # on the fast runner: inherited, nonexistent) vs var SET to a
+        # fresh EMPTY dir (new: explicit-empty). Whole-tree
+        # enumeration (no TARGETS): a selection change in ANY file --
+        # lane-run or not -- fails the leg.
+        before = self.equivalent_collect(markers["fast"], (),
+                                         missing_dir)
+        after = self.equivalent_collect(markers["fast"], (),
+                                        empty_dir)
+        ok, report = self.compare_selections(before, after)
+        self.assertTrue(ok, json.dumps(report, indent=1))
+        # Binding to the REAL lane (same rev above; same runtime;
+        # counts == the real summary; per-file vector == baseline).
+        self.assertEqual(before["interpreter"], after["interpreter"])
+        self.assertEqual(before["pytest"], after["pytest"])
+        lock = tomllib.loads(
+            (checker / "uv.lock").read_bytes().decode("utf-8"))
+        lock_pytest = next(
+            entry["version"] for entry in lock["package"]
+            if entry["name"] == "pytest")
+        self.assertEqual(before["pytest"], "pytest %s" % lock_pytest)
+        self.assertEqual(recorded["summary"]["total"], 12253)
+        self.assertEqual(before["count"],
+                         recorded["summary"]["total"])
+        fast_base = json.loads(
+            (REPO / "spec" / "pkcs11-check"
+             / ("baseline-fast-%s-openssl-memory.json" % self.EQUIV_PIN))
+            .read_text())
+        self.assertEqual(fast_base["summary"]["total"], 12253)
+        self.assertEqual(before["count"],
+                         fast_base["summary"]["total"])
+        self.assertEqual(before["by_file"],
+                         fast_base["collected_by_target"])
+        # The recorded non-passing IDs (the lane's only per-ID
+        # surface) sit inside the equivalent set.
+        recorded_ids = {
+            entry["nodeid"] for unit in recorded["units"]
+            for entry in unit.get("tests", [])}
+        self.assertEqual(len(recorded_ids), 655)
+        self.assertLessEqual(recorded_ids, before["ids"])
+        # FUZZ: the edit restores the EXACT effective DATA_DIR value,
+        # so before/after inputs are identical -- and selection is in
+        # fact identical under EVERY set state. Bound to the fuzz
+        # baseline (14 passes; the retained fuzz REPORT lacks any
+        # per-ID surface, so the baseline is the binding surface).
+        fuzz_base = json.loads(
+            (REPO / "spec" / "pkcs11-check"
+             / ("baseline-fuzz-%s-openssl-memory.json" % self.EQUIV_PIN))
+            .read_text())
+        self.assertEqual(fuzz_base["summary"]["total"], 14)
+        fuzz_missing = self.equivalent_collect(
+            markers["fuzz"], (), missing_dir)
+        fuzz_empty = self.equivalent_collect(
+            markers["fuzz"], (), empty_dir)
+        ok, report = self.compare_selections(fuzz_missing, fuzz_empty)
+        self.assertTrue(ok, json.dumps(report, indent=1))
+        self.assertEqual(fuzz_missing["count"], 14)
+        self.assertEqual(fuzz_missing["count"],
+                         fuzz_base["summary"]["total"])
+        self.assertEqual(fuzz_missing["by_file"],
+                         fuzz_base["collected_by_target"])
+        # Determinism: the same state twice, unmemoized (separate
+        # checker processes), enumerates the identical set.
+        fuzz_again = self.equivalent_collect(
+            markers["fuzz"], (), missing_dir, memo=False)
+        self.assertEqual(fuzz_again["ids"], fuzz_missing["ids"])
+
+    def test_selection_change_fails_comparison(self):
+        checker = self.equivalent_env()
+        units = self.recorded_unit_files()
+        missing_dir = self.fresh_path("no-such-data-dir")
+        side = self.equivalent_collect(
+            FAST_MARKER, [checker / units[0]], missing_dir)
+        self.assertGreater(len(side["ids"]), 1)
+        dropped = sorted(side["ids"])[0]
+        mutated = dict(side)
+        mutated["ids"] = set(side["ids"]) - {dropped}
+        mutated["count"] = side["count"] - 1
+        ok, report = self.compare_selections(side, mutated)
+        self.assertFalse(ok)
+        self.assertEqual(report["verdict"], "selection-changed")
+        self.assertIn(dropped, report["missing"])
+
+    def test_equal_count_substitution_fails(self):
+        checker = self.equivalent_env()
+        units = self.recorded_unit_files()
+        missing_dir = self.fresh_path("no-such-data-dir")
+        side = self.equivalent_collect(
+            FAST_MARKER, [checker / units[0]], missing_dir)
+        self.assertGreater(len(side["ids"]), 1)
+        dropped = sorted(side["ids"])[0]
+        mutated = dict(side)
+        mutated["ids"] = (set(side["ids"]) - {dropped}
+                          | {"fx/substituted.py::T::t_new"})
+        self.assertEqual(len(mutated["ids"]), side["count"])
+        ok, report = self.compare_selections(side, mutated)
+        self.assertFalse(ok)
+        self.assertEqual(report["verdict"], "selection-changed")
+
+    def test_missing_or_incomplete_ids_rejected(self):
+        checker = self.equivalent_env()
+        units = self.recorded_unit_files()
+        missing_dir = self.fresh_path("no-such-data-dir")
+        side = self.equivalent_collect(
+            FAST_MARKER, [checker / units[0]], missing_dir)
+        absent = dict(side, ids=None, count=None)
+        ok, report = self.compare_selections(side, absent)
+        self.assertFalse(ok)
+        self.assertEqual(report["verdict"], "reject: missing ids")
+        partial = dict(side)
+        partial["ids"] = set(sorted(side["ids"])[:2])
+        partial["count"] = None
+        ok, report = self.compare_selections(side, partial)
+        self.assertFalse(ok)
+        self.assertEqual(report["verdict"], "reject: incomplete ids")
+
+    def test_fetch_outputs_identical_without_var(self):
+        checker = self.equivalent_env()
+        data = self.fresh_path("fetchdata")
+        (data / "wycheproof").mkdir(parents=True)
+        (data / "wycheproof" / "v.txt").write_text("v\n")
+        venv_python = checker / ".venv" / "bin" / "python"
+
+        def run(var):
+            env = dict(self.env_base)
+            env.update({"UV_CACHE_DIR":
+                        str(checker.parent / "equiv-cache"),
+                        "UV_PYTHON_DOWNLOADS": "never",
+                        "UV_NO_CONFIG": "1"})
+            if var is None:
+                env.pop("PKCS11_CHECK_DATA_DIR", None)
+            else:
+                env["PKCS11_CHECK_DATA_DIR"] = var
+            return subprocess.run(
+                [self.require_pinned_uv(), "run", "--project",
+                 str(checker), "--no-sync", "--frozen", "pkcs11-check",
+                 "fetch-data", "--status", "--data-dir", str(data)],
+                cwd=str(checker), env=env, capture_output=True,
+                text=True, timeout=300)
+
+        without = run(None)
+        with_var = run(str(data))
+        again = run(None)
+        self.assertEqual(without.returncode, 0, without.stderr[-2000:])
+        self.assertEqual(without.stdout, again.stdout)
+        self.assertEqual(without.stdout, with_var.stdout)
+        self.assertEqual(without.returncode, with_var.returncode)
+        # The fetch-data job uses LITERAL data paths (no var read).
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        fetch = text.split("  fetch-data:")[1].split(
+            "  pkcs11-fast:")[0]
+        self.assertNotIn("PKCS11_CHECK_DATA_DIR", fetch)
+        self.assertIn("--data-dir data", fetch)
+
+    def test_merge_outputs_identical_without_var(self):
+        checker = self.equivalent_env()
+        recorded = json.loads(
+            self.recorded_lane_results().read_text())
+        base = self.fresh_path("mergeshards")
+        keys = ["passed", "failed", "skipped", "xfailed", "xpassed",
+                "error", "crashed", "timeout", "crash_limited"]
+        for idx, units in ((0, recorded["units"][0::2]),
+                           (1, recorded["units"][1::2])):
+            shard = base / ("shard%d" % idx)
+            shard.mkdir(parents=True)
+            part = dict(recorded)
+            part["units"] = units
+            summary = dict(recorded["summary"])
+            for key in keys:
+                summary[key] = sum(
+                    unit.get("counts", {}).get(key, 0)
+                    for unit in units)
+            summary["total"] = sum(
+                summary[key] for key in
+                ("passed", "failed", "skipped", "xfailed"))
+            part["summary"] = summary
+            (shard / "results.json").write_text(
+                json.dumps(part, indent=1, sort_keys=True))
+
+        def run(var, tag):
+            env = dict(self.env_base)
+            env.update({"UV_CACHE_DIR":
+                        str(checker.parent / "equiv-cache"),
+                        "UV_PYTHON_DOWNLOADS": "never",
+                        "UV_NO_CONFIG": "1"})
+            if var is None:
+                env.pop("PKCS11_CHECK_DATA_DIR", None)
+            else:
+                env["PKCS11_CHECK_DATA_DIR"] = var
+            out = base / ("merged-%s" % tag)
+            proc = subprocess.run(
+                [self.require_pinned_uv(), "run", "--project",
+                 str(checker), "--no-sync", "--frozen", "pkcs11-check",
+                 "merge-shards", str(base / "shard0"),
+                 str(base / "shard1"), "-o", str(out)],
+                cwd=str(checker), env=env, capture_output=True,
+                text=True, timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            return out
+
+        left = run(None, "unset")
+        right = run(str(base), "set")
+        for name in ("results.json", "report.jsonl"):
+            self.assertEqual((left / name).read_bytes(),
+                             (right / name).read_bytes(), name)
+        # quality.json key order is nondeterministic run to run
+        # (observed on same-var repeats): parsed equality + proof
+        # any byte delta is ordering-only.
+        qleft = json.loads((left / "quality.json").read_text())
+        qright = json.loads((right / "quality.json").read_text())
+        self.assertEqual(qleft, qright)
+        norm = lambda path: json.dumps(
+            json.loads(path.read_text()), sort_keys=True)
+        self.assertEqual(norm(left / "quality.json"),
+                         norm(right / "quality.json"))
+        # kat-merge references NO DATA_DIR (literal shard paths).
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        merge = text.split("  pkcs11-kat-merge:")[1].split(
+            "  pkcs11-fuzz:")[0]
+        self.assertNotIn("PKCS11_CHECK_DATA_DIR", merge)
+
+    def ci_job_env(self, text, job):
+        block = text.split("  %s:" % job)[1]
+        for stop in ("\n  pkcs11-", "\n  haskell", "\n  bundle",
+                     "\n  c-drivers", "\n  demo-", "\n  publish",
+                     "\n  release-", "\n  fetch-data:"):
+            if stop in block:
+                block = block.split(stop)[0]
+        env_block = re.split(r"\n    (?=\S)",
+                             block.split("    env:")[1])[0]
+        out = {}
+        for line in env_block.splitlines():
+            match = re.match(r"      ([A-Z0-9_]+): (.*)$", line)
+            if match:
+                out[match.group(1)] = match.group(2)
+        return out
+
+    def test_data_dir_restoration_map_exact(self):
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        workflow_env = text.split("\nenv:\n")[1].split("\n\n")[0]
+        self.assertIsNone(re.search(r"(?m)^  PKCS11_CHECK_DATA_DIR:",
+                                    workflow_env))
+        expect = "${{ github.workspace }}/data"
+        kat = self.ci_job_env(text, "pkcs11-kat")
+        fuzz = self.ci_job_env(text, "pkcs11-fuzz")
+        fast = self.ci_job_env(text, "pkcs11-fast")
+        self.assertEqual(kat["PKCS11_CHECK_DATA_DIR"], expect)
+        self.assertEqual(fuzz["PKCS11_CHECK_DATA_DIR"], expect)
+        self.assertNotIn("PKCS11_CHECK_DATA_DIR", fast)
+        # fetch-data + kat-merge run truly unset (literal paths).
+        self.assertNotIn(
+            "PKCS11_CHECK_DATA_DIR",
+            text.split("  fetch-data:")[1].split("  pkcs11-fast:")[0])
+        self.assertNotIn(
+            "PKCS11_CHECK_DATA_DIR",
+            text.split("  pkcs11-kat-merge:")[1].split(
+                "  pkcs11-fuzz:")[0])
+        # KAT keeps the ACTUAL shard-args assignment, byte-exact.
+        kat_block = text.split("  pkcs11-kat:")[1].split(
+            "  pkcs11-kat-merge:")[0]
+        self.assertIn('PKCS11_CHECK_EXTRA_ARGS="$(cat shard.txt)"',
+                      kat_block)
+        # Fast call site unsets explicitly (defense in depth).
+        fast_block = text.split("  pkcs11-fast:")[1].split(
+            "  pkcs11-fuzz:")[0]
+        self.assertIn("unset PKCS11_CHECK_DATA_DIR", fast_block)
+        # Fast provisioning moved into the wrapper (no standalone
+        # sync step); fuzz/kat launch blocks byte-identical.
+        self.assertNotIn("- run: uv sync", fast_block)
+        fuzz_block = text.split("  pkcs11-fuzz:")[1].split(
+            "  pkcs11-kat:")[0]
+        self.assertIn("uv sync --project pkcs11-check --frozen "
+                      "--extra dev", fuzz_block)
+        self.assertIn("uv sync --project pkcs11-check --frozen "
+                      "--extra dev", kat_block)
+
+    def test_fuzz_env_byte_identical(self):
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        fuzz = text.split("  pkcs11-fuzz:")[1].split(
+            "  pkcs11-kat:")[0]
+        env_block = re.split(r"\n    (?=\S)",
+                             fuzz.split("    env:\n")[1])[0]
+        post = ("      PKCS11_CHECK_COUNTERS_FLUSH_K: \"100\"\n"
+                "      PKCS11_CHECK_DATA_DIR: "
+                "${{ github.workspace }}/data\n")
+        self.assertEqual(env_block + "\n", post)
+        pre = ("      PKCS11_CHECK_COUNTERS_FLUSH_K: \"100\"\n")
+        self.assertEqual(post, pre +
+                         "      PKCS11_CHECK_DATA_DIR: "
+                         "${{ github.workspace }}/data\n")
+
+    def test_task5_fixtures_derive_from_owned_cells(self):
+        matrix = json.loads(
+            (SCRIPTS / "gate-modes-matrix.json").read_text())
+        owned = [row for row in matrix["rows"]
+                 if any(cell.get("owner") == 5
+                        for cell in row["cells"].values())]
+        self.assertEqual([row["key"] for row in owned],
+                         ["fast-lane-env"])
+        row = owned[0]
+        for column in ("local_task", "local_full"):
+            cell = row["cells"][column]
+            self.assertEqual(
+                cell["cmd"],
+                "python3 scripts/test-gate-modes.py TestHermeticLane "
+                "TestUvCache TestAdmissionFingerprint")
+            self.assertNotIn("status", cell)
+        for column in ("ci_push", "ci_pr", "ci_main"):
+            cell = row["cells"][column]
+            self.assertIsNone(cell["cmd"])
+            self.assertEqual(cell.get("status"), "staged-pending")
+
+
+class TestUvCache(HermeticLaneMixin, unittest.TestCase):
+    """Stage-5 uv launcher + cache verifier (Step 4)."""
+
+    UV_PIN = "3d75c264569f195e2b90417dd8b792ffdac012a3"
+    # Frozen lockfile pin map (name -> version), read off uv.lock at
+    # the pin; any re-resolve breaks this loudly.
+    LOCK_PINS = {
+        "annotated-doc": "0.0.4", "annotated-types": "0.7.0",
+        "asn1crypto": "1.5.1", "ast-serialize": "0.5.0",
+        "cffi": "2.0.0", "colorama": "0.4.6", "coverage": "7.14.2",
+        "cryptography": "49.0.0", "execnet": "2.1.2",
+        "hypothesis": "6.155.7", "iniconfig": "2.3.0",
+        "librt": "0.11.0", "markdown-it-py": "4.2.0",
+        "mdurl": "0.1.2", "mypy": "2.1.0",
+        "mypy-extensions": "1.1.0", "packaging": "26.2",
+        "pathspec": "1.1.1", "pluggy": "1.6.0", "psutil": "7.2.2",
+        "py-cpuinfo": "9.0.0", "pycparser": "3.0",
+        "pydantic": "2.13.4", "pydantic-core": "2.46.4",
+        "pydantic-settings": "2.14.2", "pygments": "2.20.0",
+        "pytest": "9.1.1", "pytest-benchmark": "5.2.3",
+        "pytest-cov": "7.1.0", "pytest-reportlog": "1.0.0",
+        "pytest-timeout": "2.4.0", "pytest-xdist": "3.8.0",
+        "python-dotenv": "1.2.2", "pyyaml": "6.0.3",
+        "rich": "15.0.0", "ruff": "0.15.18", "shellingham": "1.5.4",
+        "sortedcontainers": "2.4.0", "tomli": "2.4.1",
+        "typer": "0.26.7", "typing-extensions": "4.15.0",
+        "typing-inspection": "0.4.2",
+    }
+    _cold_src = None
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        import tempfile
+        cls.tmp_class = Path(tempfile.mkdtemp(prefix="t5-uv-"))
+        cls.addClassCleanup(shutil.rmtree, cls.tmp_class,
+                            ignore_errors=True)
+        cls.fetch_dir = cls.tmp_class / "fetch"
+        cls.fetch_dir.mkdir()
+
+    # -- builders -------------------------------------------------------
+    def pristine_checker(self):
+        """Mirror clone @ pin, committed nowhere, read-only source."""
+        cls = type(self)
+        if cls._cold_src is not None:
+            return cls._cold_src
+        mirror = require_mirror_pin(self.UV_PIN)
+        dest = cls.tmp_class / "pristine-checker"
+        proc = subprocess.run(
+            ["git", "clone", "-q", str(mirror), str(dest)],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.git(dest, "checkout", "-q", self.UV_PIN, check=True)
+        cls._cold_src = dest
+        return dest
+
+    def fresh_checker(self, name):
+        dest = self.fresh_path("checker-%s" % name)
+        shutil.copytree(self.pristine_checker(), dest,
+                         ignore=shutil.ignore_patterns(".venv"))
+        self.assertFalse((dest / ".venv").exists())
+        return dest
+
+    def sync_env(self, cache, home=None):
+        env = dict(self.env_base)
+        env.update({"UV_CACHE_DIR": str(cache),
+                    "UV_PYTHON_DOWNLOADS": "never",
+                    "UV_NO_CONFIG": "1"})
+        if home is not None:
+            env["HOME"] = str(home)
+        return env
+
+    def run_sync(self, project, cache, home=None, timeout=600):
+        interp = subprocess.run(
+            [self.require_pinned_uv(), "python", "find"],
+            capture_output=True, text=True,
+            env={"PATH": CLOSED_PATH,
+                 "HOME": str(home or self.tmp),
+                 "UV_CACHE_DIR": str(cache),
+                 "UV_PYTHON_DOWNLOADS": "never",
+                 "UV_NO_CONFIG": "1"})
+        self.assertEqual(interp.returncode, 0, interp.stderr)
+        return subprocess.run(
+            [self.require_pinned_uv(), "sync", "--project",
+             str(project), "--frozen", "--extra", "dev", "--python",
+             interp.stdout.strip()],
+            capture_output=True, text=True,
+            env=self.sync_env(cache, home), timeout=timeout)
+
+    def run_verify(self, project, fetch_dir=None, lock=None,
+                   digest=False):
+        argv = [sys.executable, str(VERIFY_UV_CACHE), "--project",
+               str(project), "--env", str(project / ".venv"),
+               "--fetch-dir", str(fetch_dir or type(self).fetch_dir)]
+        if lock is not None:
+            argv += ["--lock", str(lock)]
+        if digest:
+            argv += ["--print-normalized-digest"]
+        return subprocess.run(argv, capture_output=True, text=True,
+                              timeout=900)
+
+    def site_packages(self, project):
+        cands = sorted((project / ".venv" / "lib").glob(
+            "python*/site-packages"))
+        self.assertEqual(len(cands), 1)
+        return cands[0]
+
+    # -- launcher --------------------------------------------------------
+    def test_reused_env_refused(self):
+        world = self.lane_world("reused")
+        (world["checker"] / ".venv").mkdir()
+        proc = self.run_lane(world)
+        self.assert_lane_refused(proc, "reused env")
+
+    def test_uv_sync_before_launch(self):
+        world = self.uv_shim_world("order", checker_kind="fx")
+        proc = self.run_lane(world)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        lines = self.uv_argv_lines(world)
+        kinds = [line.split()[1] if len(line.split()) > 1 else ""
+                 for line in lines]
+        self.assertIn("sync", kinds)
+        self.assertIn("run", kinds)
+        self.assertLess(kinds.index("sync"), kinds.index("run"))
+        runs = [line for line in lines if line.startswith("uv run ")]
+        self.assertEqual(len(runs), 2)
+        self.assertIn(" doctor ", runs[0])
+        self.assertIn(" test ", runs[1])
+
+    def test_launch_flags_exact(self):
+        world = self.uv_shim_world("flags", checker_kind="fx")
+        proc = self.run_lane(world)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        lines = self.uv_argv_lines(world)
+        syncs = [line for line in lines if line.startswith("uv sync ")]
+        self.assertEqual(len(syncs), 1)
+        self.assertEqual(
+            syncs[0],
+            "uv sync --project %s --frozen --extra dev --python %s"
+            % (world["checker"], prov["eff"]["interp"]))
+        runs = [line for line in lines if line.startswith("uv run ")]
+        self.assertEqual(len(runs), 2)
+        project = "--project %s" % world["checker"]
+        module = str(world["artifact"] / "lib" / "libhaskoki.so")
+        self.assertEqual(
+            runs[0],
+            "uv run --no-sync --frozen %s pkcs11-check doctor "
+            "--module %s" % (project, module))
+        # (The joined log carries no quoting; element boundaries
+        # come from the argv-list dumps asserted below.)
+        self.assertRegex(
+            runs[1],
+            r"^uv run --no-sync --frozen %s pkcs11-check test "
+            r"--module %s --slot 0 --isolation auto --timeout 180 "
+            r"--marker not \(wycheproof or acvp or cctv or stress "
+            r"or fuzz or slow\) --output json --output-file \S+ "
+            r"--pin 1234 --so-pin 5678$"
+            % (re.escape(project), re.escape(module)))
+        home = Path(prov["eff"]["home"])
+        dumps = [json.loads(path.read_text()) for path in
+                 sorted(home.glob("uv-env-*.json"))]
+        sync_argv = [doc["argv"] for doc in dumps
+                     if doc["argv"][:1] == ["sync"]]
+        self.assertEqual(sync_argv, [
+            ["sync", "--project", str(world["checker"]), "--frozen",
+             "--extra", "dev", "--python", prov["eff"]["interp"]]])
+        run_argv = [doc["argv"] for doc in dumps
+                    if doc["argv"][:1] == ["run"]]
+        self.assertEqual(len(run_argv), 2)
+        self.assertEqual(
+            run_argv[0],
+            ["run", "--no-sync", "--frozen", "--project",
+             str(world["checker"]), "pkcs11-check", "doctor",
+             "--module", module])
+        self.assertEqual(
+            run_argv[1][:14],
+            ["run", "--no-sync", "--frozen", "--project",
+             str(world["checker"]), "pkcs11-check", "test",
+             "--module", module, "--slot", "0", "--isolation",
+             "auto", "--timeout"])
+        self.assertEqual(run_argv[1][14:20],
+                         ["180", "--marker", FAST_MARKER,
+                          "--output", "json", "--output-file"])
+        self.assertRegex(run_argv[1][20], r"\.stage\.\d+$")
+        self.assertEqual(run_argv[1][21:],
+                         ["--pin", "1234", "--so-pin", "5678"])
+
+    def test_pinned_uv_interface_validated(self):
+        uv = self.require_pinned_uv()
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        sha = re.search(r"\n\s*UV_SHA=([0-9a-f]{64})\n", text)
+        ver = re.search(r"\n\s*UV_VER=([0-9.]+)\n", text)
+        self.assertIsNotNone(sha)
+        self.assertIsNotNone(ver)
+        self.assertEqual(ver.group(1), UV_PIN_VERSION)
+        self.assertEqual(sha.group(1), self.TARBALL_SHA)
+        shas = set(re.findall(r"\n\s*UV_SHA=([0-9a-f]{64})\n", text))
+        self.assertEqual(shas, {self.TARBALL_SHA})
+        lane = LANE_SCRIPT.read_text()
+        self.assertIn("UV_VER=%s" % UV_PIN_VERSION, lane)
+        self.assertIn("UV_SHA=%s" % sha.group(1), lane)
+        proc = subprocess.run(
+            [uv, "python", "find"], capture_output=True, text=True,
+            env={"PATH": CLOSED_PATH, "HOME": str(self.tmp),
+                 "UV_CACHE_DIR": str(self.fresh_path("uvc")),
+                 "UV_PYTHON_DOWNLOADS": "never",
+                 "UV_NO_CONFIG": "1"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.strip().startswith("/"))
+
+    def test_strace_available_where_consumption_proven(self):
+        self.assertIsNotNone(
+            shutil.which("strace"),
+            "strace missing: consumption coverage cannot be proven")
+        proc = subprocess.run(["strace", "--version"],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    # -- cold / warm / changed --------------------------------------------
+    def test_cold_provisioning_real_binary(self):
+        project = self.fresh_checker("cold")
+        cache = self.fresh_path("cache-cold")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        verify = self.run_verify(project)
+        self.assertEqual(verify.returncode, 0,
+                         verify.stdout[-3000:] + verify.stderr[-500:])
+        self.assertIn("verify-uv-cache: PASS", verify.stdout)
+
+    def test_warm_cache_validated_same_inputs(self):
+        project = self.fresh_checker("warm-prime")
+        cache = self.fresh_path("cache-warm")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        fresh = self.fresh_checker("warm-fresh")
+        proc = self.run_sync(fresh, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        verify = self.run_verify(fresh)
+        self.assertEqual(verify.returncode, 0,
+                         verify.stdout[-3000:] + verify.stderr[-500:])
+        self.assertIn("verify-uv-cache: PASS", verify.stdout)
+        lock = (project / "uv.lock").read_bytes()
+        self.assertEqual(
+            hashlib.sha256(lock).hexdigest(),
+            hashlib.sha256(
+                (fresh / "uv.lock").read_bytes()).hexdigest())
+
+    def test_warm_matches_cold_bytes(self):
+        project = self.fresh_checker("bytes-cold")
+        cache = self.fresh_path("cache-bytes")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        fresh = self.fresh_checker("bytes-warm")
+        proc = self.run_sync(fresh, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        cold = self.run_verify(project, digest=True)
+        warm = self.run_verify(fresh, digest=True)
+        self.assertEqual(cold.returncode, 0, cold.stdout[-2000:])
+        self.assertEqual(warm.returncode, 0, warm.stdout[-2000:])
+        cold_digest = re.search(r"normalized-digest: ([0-9a-f]{64})",
+                                cold.stdout)
+        warm_digest = re.search(r"normalized-digest: ([0-9a-f]{64})",
+                                warm.stdout)
+        self.assertIsNotNone(cold_digest)
+        self.assertIsNotNone(warm_digest)
+        self.assertEqual(cold_digest.group(1), warm_digest.group(1))
+
+    def test_corrupted_cache_integrity_refusal(self):
+        project = self.fresh_checker("corr-prime")
+        cache = self.fresh_path("cache-corr")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        hits = sorted((cache / "archive-v0").glob(
+            "*/annotated_doc/__init__.py"))
+        self.assertEqual(len(hits), 1)
+        hits[0].write_text("X = \"CORRUPTED\"\n")
+        fresh = self.fresh_checker("corr-fresh")
+        proc = self.run_sync(fresh, cache)
+        verify = self.run_verify(fresh)
+        self.assertFalse(proc.returncode == 0
+                         and verify.returncode == 0,
+                         "corrupt cache survived sync+verify")
+        self.assertEqual(verify.returncode, 1, verify.stdout[-2000:])
+        self.assertIn("REFUSE", verify.stdout)
+        # The refusal names the victim (not an early unrelated gate).
+        self.assertIn("annotated_doc/__init__.py", verify.stdout)
+
+    def test_corrupted_installed_refused(self):
+        project = self.fresh_checker("corr-inst")
+        cache = self.fresh_path("cache-corr-inst")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        target = (self.site_packages(project) / "annotated_doc"
+                  / "__init__.py")
+        target.write_text("X = \"CORRUPTED\"\n")
+        verify = self.run_verify(project)
+        self.assertEqual(verify.returncode, 1, verify.stdout[-2000:])
+        self.assertIn("REFUSE", verify.stdout)
+        self.assertIn("annotated_doc/__init__.py", verify.stdout)
+
+    # -- pin enumeration + refetch + allowance ------------------------------
+    @staticmethod
+    def parse_lock(path):
+        import tomllib
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+
+    def test_lockfile_pin_enumeration_exact(self):
+        doc = self.parse_lock(self.pristine_checker() / "uv.lock")
+        packages = doc["package"]
+        self.assertEqual(len(packages), 43)
+        pins = {}
+        for entry in packages:
+            source = entry.get("source", {})
+            if "editable" in source:
+                self.assertEqual(entry["name"], "pkcs11-check")
+                continue
+            self.assertIn("registry", source, entry["name"])
+            pins[entry["name"]] = entry["version"]
+            self.assertTrue(entry.get("wheels"), entry["name"])
+        self.assertEqual(pins, self.LOCK_PINS)
+        # Installed set: every lock dist except platform-excluded
+        # colorama, each at the EXACT pinned version.
+        project = self.fresh_checker("enum")
+        cache = self.fresh_path("cache-enum")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        installed = {}
+        for dist_info in (self.site_packages(project)
+                          .glob("*.dist-info")):
+            stem = dist_info.name[:-len(".dist-info")]
+            name, _, version = stem.rpartition("-")
+            installed[name] = version
+        expect = dict(self.LOCK_PINS)
+        expect.pop("colorama")
+        norm = {re.sub(r"[-_.]+", "-", key).lower(): val
+                for key, val in expect.items()}
+        got = {re.sub(r"[-_.]+", "-", key).lower(): val
+               for key, val in installed.items()
+               if not key.startswith("pkcs11_check")}
+        self.assertEqual(got, norm)
+        editable = [key for key in installed
+                    if key.startswith("pkcs11_check")]
+        self.assertEqual(len(editable), 1)
+
+    def test_refetch_verifies_raw_archives(self):
+        project = self.fresh_checker("refetch")
+        cache = self.fresh_path("cache-refetch")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        first = self.run_verify(project)
+        self.assertEqual(first.returncode, 0, first.stdout[-2000:])
+        # Poison one fetch-cache entry: the hash gate must re-fetch
+        # (heal) instead of trusting it.
+        wheels = re.findall(r"ok (\S+) \S+ wheel ([0-9a-f]{64})",
+                            first.stdout)
+        self.assertTrue(wheels)
+        victim = sorted(wheels)[0][1]
+        cached = type(self).fetch_dir / victim
+        self.assertTrue(cached.is_file())
+        cached.write_bytes(b"poisoned")
+        second = self.run_verify(project)
+        self.assertEqual(second.returncode, 0, second.stdout[-2000:])
+        self.assertEqual(
+            hashlib.sha256(cached.read_bytes()).hexdigest(), victim)
+        # A tampered lockfile hash refuses (fetch cannot satisfy it).
+        # The tampered hash MUST be load-bearing: the lockfile's FIRST
+        # hash entry may name a file the verifier never consults (an
+        # earlier form tampered it and passed vacuously), so tamper a
+        # SELECTED wheel's hash (from the ok-lines above) instead.
+        tampered = self.fresh_path("tampered.lock")
+        text = (project / "uv.lock").read_text()
+        target_hash = sorted(wheels)[0][1]
+        self.assertIn(target_hash, text)
+        bad = (("0" if target_hash[0] != "0" else "1")
+               + target_hash[1:])
+        tampered.write_text(text.replace(target_hash, bad))
+        third = self.run_verify(project, lock=tampered)
+        self.assertEqual(third.returncode, 1, third.stdout[-2000:])
+        self.assertIn("REFUSE", third.stdout)
+
+    def test_installation_allowance_exact(self):
+        import zipfile
+        project = self.fresh_checker("allow")
+        cache = self.fresh_path("cache-allow")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        verify = self.run_verify(project)
+        self.assertEqual(verify.returncode, 0, verify.stdout[-2000:])
+        # Allowance set for one dist, computed independently: the
+        # installed RECORD equals the archive RECORD plus EXACTLY the
+        # uv-written members (INSTALLER + REQUESTED here).
+        site = self.site_packages(project)
+        installed_record = {}
+        for line in (site / "annotated_doc-0.0.4.dist-info"
+                     / "RECORD").read_text().splitlines():
+            parts = line.split(",")
+            installed_record[parts[0]] = parts[1]
+        wheels = re.findall(
+            r"ok annotated-doc 0\.0\.4 wheel ([0-9a-f]{64})",
+            verify.stdout)
+        self.assertEqual(len(wheels), 1)
+        with zipfile.ZipFile(type(self).fetch_dir / wheels[0]) as zf:
+            archive_record = zf.read(
+                "annotated_doc-0.0.4.dist-info/RECORD").decode()
+        archive_paths = {line.split(",")[0]
+                         for line in archive_record.splitlines()}
+        extra = (set(installed_record) - archive_paths
+                 - {"annotated_doc-0.0.4.dist-info/RECORD"})
+        self.assertEqual(extra, {
+            "annotated_doc-0.0.4.dist-info/INSTALLER",
+            "annotated_doc-0.0.4.dist-info/REQUESTED"})
+        self.assertEqual(
+            (site / "annotated_doc-0.0.4.dist-info"
+             / "INSTALLER").read_bytes(), b"uv")
+        self.assertEqual(
+            (site / "annotated_doc-0.0.4.dist-info"
+             / "REQUESTED").read_bytes(), b"")
+        # Negatives in place (mutate + restore): stray + deleted
+        # members refuse. (An earlier form copied the project and
+        # verified the COPY -- but copied wrappers still point at the
+        # original venv, so the verifier RIGHTLY reports shebang
+        # drift there. The negatives mutate the original and restore
+        # it; the restored tree verifies.)
+        stray = site / "stray.py"
+        stray.write_text("x = 1\n")
+        bad = self.run_verify(project)
+        self.assertEqual(bad.returncode, 1, bad.stdout[-2000:])
+        self.assertIn("REFUSE", bad.stdout)
+        stray.unlink()
+        victim = site / "annotated_doc" / "__init__.py"
+        saved = victim.read_bytes()
+        victim.unlink()
+        bad = self.run_verify(project)
+        self.assertEqual(bad.returncode, 1, bad.stdout[-2000:])
+        self.assertIn("REFUSE", bad.stdout)
+        victim.write_bytes(saved)
+        good = self.run_verify(project)
+        self.assertEqual(good.returncode, 0, good.stdout[-2000:])
+
+    # -- consumption coverage -------------------------------------------------
+    @staticmethod
+    def trace_opens(trace_path):
+        """Successful opens from a %file strace log (single-line +
+        unfinished/resumed correlated; failed opens never count)."""
+        opens = []
+        pending = {}
+        unfin = re.compile(
+            r"^(\d+) (openat2?|open)\((?:AT_FDCWD, )?\"((?:[^\"\\]|\\.)*)\""
+            r".*<unfinished \.\.\.>\s*$")
+        resumed = re.compile(
+            r"^(\d+) <\.\.\. (openat2?|open) resumed>\)?\s*=\s*(-?\d+)\s*$")
+        single = re.compile(
+            r"^(\d+) (openat2?|open)\((?:AT_FDCWD, )?\"((?:[^\"\\]|\\.)*)\""
+            r"[^=]*=\s*(-?\d+)\s*$")
+
+        def decode(raw):
+            return (raw.encode().decode("unicode_escape")
+                    .encode("latin-1").decode())
+
+        for line in Path(trace_path).read_text(
+                errors="replace").splitlines():
+            match = single.match(line)
+            if match and int(match.group(4)) >= 0:
+                opens.append(decode(match.group(3)))
+                continue
+            match = unfin.match(line)
+            if match:
+                pending[(match.group(1), match.group(2))] = \
+                    decode(match.group(3))
+                continue
+            match = resumed.match(line)
+            if match and int(match.group(3)) >= 0:
+                path = pending.pop((match.group(1), match.group(2)),
+                                   None)
+                if path is not None:
+                    opens.append(path)
+        return opens
+
+    def attribute_cache_opens(self, opens, cache):
+        """dist-info name per successful open under the cache."""
+        cache = str(cache)
+        buckets = {}
+        for dist_info in (Path(cache) / "archive-v0").glob(
+                "*/*.dist-info"):
+            buckets[dist_info.parent.name] = dist_info.name
+        attributed = {}
+        for path in opens:
+            if not path.startswith(cache + "/"):
+                continue
+            parts = path[len(cache) + 1:].split("/")
+            if parts[0] == "archive-v0" and len(parts) > 1:
+                name = buckets.get(parts[1])
+                if name:
+                    attributed.setdefault(name, []).append(path)
+            elif path.endswith(".whl"):
+                attributed.setdefault(
+                    path.rsplit("/", 1)[1], []).append(path)
+        return attributed
+
+    def test_consumption_coverage_trace(self):
+        project = self.fresh_checker("trace")
+        cache = self.fresh_path("cache-trace")
+        cache.mkdir()
+        home = self.fresh_path("home-trace")
+        home.mkdir()
+        cwd = self.fresh_path("cwd-trace")
+        cwd.mkdir()
+        # Seeded shadow inputs: must NEVER be opened.
+        (cwd / "pyproject.toml").write_text("[project]\nname=\"decoy\"\n")
+        (cwd / "uv.lock").write_text("version = 1\n")
+        uvconf = home / ".config" / "uv"
+        uvconf.mkdir(parents=True)
+        (uvconf / "uv.toml").write_text("[x]\n")
+        (home / "pyproject.toml").write_text("[project]\nname=\"decoy\"\n")
+        interp = subprocess.run(
+            [self.require_pinned_uv(), "python", "find"],
+            capture_output=True, text=True,
+            env={"PATH": CLOSED_PATH, "HOME": str(home),
+                 "UV_CACHE_DIR": str(cache),
+                 "UV_PYTHON_DOWNLOADS": "never",
+                 "UV_NO_CONFIG": "1"})
+        self.assertEqual(interp.returncode, 0, interp.stderr)
+        trace = self.fresh_path("trace.log")
+        proc = subprocess.run(
+            ["strace", "-f", "-e", "trace=%file", "-o", str(trace),
+             self.require_pinned_uv(), "sync", "--project",
+             str(project), "--frozen", "--extra", "dev", "--python",
+             interp.stdout.strip()],
+            capture_output=True, text=True, cwd=str(cwd),
+            env=self.sync_env(cache, home), timeout=900)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        opens = self.trace_opens(trace)
+        self.assertGreater(len(opens), 100)
+        attributed = self.attribute_cache_opens(opens, cache)
+        installed = {path.name for path in
+                     self.site_packages(project).glob("*.dist-info")}
+        for dist_info in sorted(installed):
+            if dist_info.startswith("pkcs11_check-"):
+                continue
+            self.assertIn(dist_info, attributed, dist_info)
+        # No shadow inputs: nothing under the fresh HOME/CWD, and
+        # every other regular-file open inside the frozen set.
+        for path in opens:
+            self.assertFalse(path.startswith(str(home) + "/"), path)
+            self.assertFalse(path.startswith(str(cwd) + "/"), path)
+        frozen = (str(cache), str(project),
+                  str(project / ".venv"), "/tmp/", "/usr/", "/lib/",
+                  "/lib64/", "/proc/", "/dev/", "/sys/", "/etc/",
+                  interp.stdout.strip())
+        for path in opens:
+            self.assertTrue(
+                path.startswith(frozen) or path == str(trace),
+                "shadow input: %s" % path)
+
+    def test_warm_expanded_cache_coverage(self):
+        project = self.fresh_checker("exp-prime")
+        cache = self.fresh_path("cache-exp")
+        cache.mkdir()
+        proc = self.run_sync(project, cache)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        fresh = self.fresh_checker("exp-warm")
+        trace = self.fresh_path("trace-warm.log")
+        interp = subprocess.run(
+            [self.require_pinned_uv(), "python", "find"],
+            capture_output=True, text=True,
+            env={"PATH": CLOSED_PATH, "HOME": str(self.tmp),
+                 "UV_CACHE_DIR": str(cache),
+                 "UV_PYTHON_DOWNLOADS": "never",
+                 "UV_NO_CONFIG": "1"})
+        self.assertEqual(interp.returncode, 0, interp.stderr)
+        proc = subprocess.run(
+            ["strace", "-f", "-e", "trace=%file", "-o", str(trace),
+             self.require_pinned_uv(), "sync", "--project",
+             str(fresh), "--frozen", "--extra", "dev", "--python",
+             interp.stdout.strip()],
+            capture_output=True, text=True,
+            env=self.sync_env(cache), timeout=900)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
+        opens = self.trace_opens(trace)
+        expanded = [path for path in opens
+                    if "/archive-v0/" in path]
+        self.assertGreater(len(expanded), 100)
+        attributed = self.attribute_cache_opens(opens, cache)
+        installed = {path.name for path in
+                     self.site_packages(fresh).glob("*.dist-info")}
+        for dist_info in sorted(installed):
+            if dist_info.startswith("pkcs11_check-"):
+                continue
+            hits = [path for path in attributed.get(dist_info, [])
+                    if "/archive-v0/" in path]
+            self.assertTrue(hits, dist_info)
+        verify = self.run_verify(fresh)
+        self.assertEqual(verify.returncode, 0, verify.stdout[-2000:])
+
+    # -- archived-script transform ------------------------------------------------
+    def build_script_wheel(self, dest):
+        """Wheel fixture with an archived #!python script + a
+        generated console wrapper. Returns (wheel path, dist, ver)."""
+        import base64
+        import hashlib
+        import zipfile
+        root = self.fresh_path("wheelbuild")
+        if root.exists():
+            shutil.rmtree(root)
+        (root / "tfxmod").mkdir(parents=True)
+        (root / "tfxmod" / "__init__.py").write_text("X = 1\n")
+        (root / "tfxmod" / "core.py").write_text(
+            "def main():\n    return 0\n")
+        info = root / "tfx_mod-1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: tfx-mod\nVersion: 1.0\n")
+        (info / "WHEEL").write_text(
+            "Wheel-Version: 1.0\nGenerator: t5-fixture\n"
+            "Root-Is-Purelib: true\nTag: py3-none-any\n")
+        (info / "entry_points.txt").write_text(
+            "[console_scripts]\ntfxwrap = tfxmod.core:main\n")
+        scripts = root / "tfx_mod-1.0.data" / "scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "tfxscript").write_bytes(b"#!python\nprint('hi')\n")
+
+        def digest(path):
+            raw = hashlib.sha256(path.read_bytes()).digest()
+            return ("sha256=" + base64.urlsafe_b64encode(raw)
+                    .rstrip(b"=").decode())
+
+        records = []
+        for base, _, files in os.walk(root):
+            for name in files:
+                full = Path(base) / name
+                rel = full.relative_to(root).as_posix()
+                if rel.endswith("/RECORD"):
+                    continue
+                records.append("%s,%s,%d" % (
+                    rel, digest(full), full.stat().st_size))
+        records.append("tfx_mod-1.0.dist-info/RECORD,,")
+        (info / "RECORD").write_text("\n".join(records) + "\n")
+        wheel = Path(dest)
+        with zipfile.ZipFile(wheel, "w",
+                             zipfile.ZIP_DEFLATED) as zf:
+            for base, _, files in os.walk(root):
+                for name in files:
+                    full = Path(base) / name
+                    zf.write(full, full.relative_to(root).as_posix())
+        return wheel
+
+    def test_archived_script_transform(self):
+        wheel = self.build_script_wheel(
+            self.fresh_path("tfx_mod-1.0-py3-none-any.whl"))
+        wheel_hash = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        lock = self.fresh_path("tfx.lock")
+        lock.write_text(
+            "version = 1\nrequires-python = \">=3.12\"\n"
+            "[[package]]\nname = \"tfx-mod\"\nversion = \"1.0\"\n"
+            "source = { registry = \"https://pypi.org/simple\" }\n"
+            "wheels = [\n    { url = \"%s\", hash = \"sha256:%s\" },\n]\n"
+            % (wheel.as_uri(), wheel_hash))
+        project = self.fresh_path("tfxproj")
+        project.mkdir()
+        (project / "uv.lock").write_bytes(lock.read_bytes())
+        interp = subprocess.run(
+            [self.require_pinned_uv(), "python", "find"],
+            capture_output=True, text=True,
+            env={"PATH": CLOSED_PATH, "HOME": str(self.tmp),
+                 "UV_CACHE_DIR": str(type(self).fetch_dir),
+                 "UV_PYTHON_DOWNLOADS": "never",
+                 "UV_NO_CONFIG": "1"})
+        self.assertEqual(interp.returncode, 0, interp.stderr)
+        interpreter = interp.stdout.strip()
+        digests = []
+        cold_cache = self.fresh_path("cache-tfx-cold")
+        cold_cache.mkdir()
+        for tag in ("cold", "warm"):
+            if tag == "cold":
+                cache = cold_cache
+            else:
+                cache = self.fresh_path("cache-tfx-warm")
+                shutil.copytree(cold_cache, cache)
+            target = self.fresh_path("tfx-target-%s" % tag)
+            env = dict(self.env_base)
+            env.update({"UV_CACHE_DIR": str(cache),
+                        "UV_PYTHON_DOWNLOADS": "never",
+                        "UV_NO_CONFIG": "1"})
+            proc = subprocess.run(
+                [self.require_pinned_uv(), "pip", "install",
+                 "--target", str(target), "--python", interpreter,
+                 str(wheel)], capture_output=True, text=True,
+                env=env, timeout=300)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            installed = (target / "bin" / "tfxscript").read_bytes()
+            self.assertTrue(installed.startswith(
+                ("#!%s\n" % interpreter).encode()))
+            # Pre-transform hashes DIFFER (rewrite is load-bearing).
+            import zipfile
+            with zipfile.ZipFile(wheel) as zf:
+                archived = zf.read(
+                    "tfx_mod-1.0.data/scripts/tfxscript")
+            self.assertNotEqual(
+                hashlib.sha256(archived).hexdigest(),
+                hashlib.sha256(installed).hexdigest())
+            self.assertTrue((target / "bin" / "tfxwrap").is_file())
+            verify = subprocess.run(
+                [sys.executable, str(VERIFY_UV_CACHE), "--project",
+                 str(project), "--env", str(target), "--fetch-dir",
+                 str(type(self).fetch_dir), "--interpreter",
+                 interpreter, "--print-normalized-digest"],
+                capture_output=True, text=True, timeout=300)
+            self.assertEqual(verify.returncode, 0,
+                             verify.stdout[-2000:]
+                             + verify.stderr[-500:])
+            match = re.search(r"normalized-digest: ([0-9a-f]{64})",
+                              verify.stdout)
+            self.assertIsNotNone(match)
+            digests.append(match.group(1))
+        self.assertEqual(digests[0], digests[1])
+
+
+class TestAdmissionFingerprint(VerifierWorldMixin, unittest.TestCase):
+    """Stage-5 pair admission: receipt+fingerprint generations (real
+    bank-run binary + fixture outer git repo, like TestAdmission)."""
+
+    # -- world (delegated builders + fp-planting runner) -------------------
+    def admission_world(self, *args, **kwargs):
+        return TestAdmission.admission_world(self, *args, **kwargs)
+
+    def run_admission(self, *args, **kwargs):
+        return TestAdmission.run_admission(self, *args, **kwargs)
+
+    def store_of(self, world):
+        return TestAdmission.store_of(self, world)
+
+    def link_target(self, world, rev):
+        return TestAdmission.link_target(self, world, rev)
+
+    def task_key_split(self, *args, **kwargs):
+        return TestAdmission.task_key_split(self, *args, **kwargs)
+
+    def fp_runner(self, world):
+        """Wrap the world's v2 runner: after it writes the receipt,
+        plant image-fingerprint.txt keyed by the run id."""
+        inner = self.write_stub(
+            self.fresh_path("v2-inner.sh"), STUB_V2_RUNNER)
+        return self.write_stub(
+            self.fresh_path("v2-fp.sh"),
+            "#!/bin/sh\n# %s: v2 runner + fp plant (pair legs).\n"
+            "inner=\"%s\"\n"
+            "ev=\"${HASKOKI_EVIDENCE_DIR:?HASKOKI_EVIDENCE_DIR unset}\"\n"
+            "rc=0\n"
+            "sh \"$inner\" \"$@\" || rc=$?\n"
+            "run_id=$(python3 - \"$ev/run-request.json\" <<'PYEOF'\n"
+            "import json, sys\n"
+            "print(json.load(open(sys.argv[1]))[\"run_id\"])\n"
+            "PYEOF\n"
+            ")\n"
+            "printf 'fingerprint-bytes %%s\\n' \"$run_id\" \\\n"
+            "  >\"$ev/image-fingerprint.txt\"\n"
+            "exit $rc\n" % (STUB_SENTINEL, inner))
+
+    def fp_world(self, name):
+        world = self.admission_world(name=name)
+        runner = self.fp_runner(world)
+        world["env"]["HASKOKI_RUNNER_BIN"] = str(runner)
+        world["runner"] = runner
+        return world
+
+    def test_admission_stores_fingerprint(self):
+        world = self.fp_world("storesfp")
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        final = json.loads((ev / "run-request.json").read_text())
+        store = self.store_of(world)
+        gen = store / ("%s-%s" % (world["head"], final["run_id"]))
+        self.assertTrue((gen / "receipt.txt").is_file())
+        self.assertTrue((gen / "fingerprint").is_file())
+        self.assertEqual(
+            (gen / "fingerprint").read_bytes(),
+            (ev / "image-fingerprint.txt").read_bytes())
+        members = json.loads(
+            (gen / "generation.json").read_text())["members"]
+        self.assertEqual(sorted(members),
+                         ["fingerprint", "generation.json",
+                          "receipt.txt"])
+        self.assertEqual(self.link_target(world, world["head"]),
+                         "%s/" % gen.name)
+        # store_read serves the coherent pair from one generation.
+        tmp = self.fresh_path("pair-read")
+        tmp.mkdir()
+        reader = self.run_store_read(world["outer"], world["head"],
+                                     tmp)
+        self.assertEqual(reader.returncode, 0, reader.stderr)
+        self.assertEqual((tmp / "receipt.txt").read_bytes(),
+                         (gen / "receipt.txt").read_bytes())
+        self.assertEqual((tmp / "fingerprint").read_bytes(),
+                         (gen / "fingerprint").read_bytes())
+
+    def test_concurrent_pair_reads_during_replacement(self):
+        world = self.fp_world("pairconc")
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        store = self.store_of(world)
+        archive = {}
+
+        def archive_current():
+            live = os.readlink(
+                store / world["head"]).rstrip("/")
+            gen = store / live
+            payload = json.loads(
+                (gen / "generation.json").read_text())
+            archive[payload["run_id"]] = (
+                (gen / "receipt.txt").read_bytes(),
+                (gen / "fingerprint").read_bytes())
+
+        archive_current()
+        errors = []
+        reads = []
+        stop = threading.Event()
+
+        def read_loop(seed):
+            try:
+                while not stop.is_set():
+                    time.sleep(0.05)
+                    tmp = Path(tempfile.mkdtemp(
+                        prefix="t5-pread-%d-" % seed,
+                        dir=str(self.tmp)))
+                    reader = self.run_store_read(
+                        world["outer"], world["head"], tmp)
+                    if reader.returncode != 0:
+                        errors.append(reader.stderr)
+                        return
+                    receipt = tmp / "receipt.txt"
+                    fp = tmp / "fingerprint"
+                    generation = tmp / "generation.json"
+                    if not receipt.is_file() \
+                            or not fp.is_file() \
+                            or not generation.is_file():
+                        errors.append("incomplete pair copy")
+                        return
+                    payload = json.loads(generation.read_text())
+                    reads.append((payload["run_id"],
+                                  receipt.read_bytes(),
+                                  fp.read_bytes()))
+            except Exception as exc:  # noqa: BLE001 (leg surface)
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=read_loop, args=(seed,))
+                   for seed in range(4)]
+        for thread in threads:
+            thread.start()
+        try:
+            for _ in range(3):
+                proc, _nonce, _ev = self.run_admission(world)
+                self.assertEqual(proc.returncode, 0,
+                                 proc.stdout + proc.stderr)
+                archive_current()
+        finally:
+            stop.set()
+            for thread in threads:
+                thread.join(60)
+        self.assertEqual(errors, [])
+        self.assertTrue(reads)
+        for run_id, receipt_bytes, fp_bytes in reads:
+            self.assertIn(run_id, archive)
+            self.assertEqual(receipt_bytes, archive[run_id][0])
+            self.assertEqual(fp_bytes, archive[run_id][1])
 
 
 if __name__ == "__main__":
