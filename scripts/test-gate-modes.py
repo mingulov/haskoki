@@ -57650,6 +57650,46 @@ class TestVerifier(VerifierWorldMixin, unittest.TestCase):
                                self.legacy_bytes(members))
         self.assert_refuse(proc, "pkcs11-fast-report")
 
+    def test_legacy_empty_member_refused(self):
+        # A required member contributing zero bytes refuses with the
+        # frozen member-missing reason -- both shapes: an emptied
+        # directory (failed-extraction residue: the dest dir survives
+        # while its bytes never land) and a 0-byte file (truncated
+        # download). No required member is legitimately empty: every
+        # retained artifact in the grounded run's listing carries a
+        # nonzero byte count, and the grounded accept leg pins the
+        # nonzero shapes.
+        payloads = self.legacy_payloads("eligible")
+        with self.subTest(shape="empty-dir"):
+            byted = self.legacy_bytes()
+            report = byted / "pkcs11-fast-report"
+            report.unlink()
+            report.mkdir()
+            proc = self.run_legacy(payloads, byted)
+            self.assert_refuse(
+                proc,
+                "legacy member missing (pkcs11-fast-report)")
+        with self.subTest(shape="empty-file"):
+            byted = self.legacy_bytes()
+            (byted / "haskell-test-log").write_bytes(b"")
+            proc = self.run_legacy(payloads, byted)
+            self.assert_refuse(
+                proc, "legacy member missing (haskell-test-log)")
+
+    def test_legacy_nonempty_dir_member_accepts(self):
+        # Over-refusal guard for the empty-member rule: a required
+        # member as a directory carrying files still digests and
+        # accepts (the rule refuses only zero-file trees).
+        byted = self.legacy_bytes()
+        report = byted / "pkcs11-fast-report"
+        report.unlink()
+        report.mkdir()
+        (report / "pkcs11-fast-results.json").write_bytes(
+            b'{"ok": true}\n')
+        proc = self.run_legacy(self.legacy_payloads("eligible"),
+                               byted)
+        self.assert_accept(proc, "legacy receipt ok")
+
     def test_legacy_missing_informational_eligible(self):
         # The informational members are absent from the bytes dir
         # (only the required subset is submitted) -- still accepts.
@@ -59479,6 +59519,125 @@ class TestAdmission(VerifierWorldMixin, unittest.TestCase):
         repairs = [subject for subject in subjects_after
                    if subject.startswith("bank-repair ")]
         self.assertEqual(len(repairs), 1)
+
+    def test_repair_post_commit_with_intervening_commit_finishes(self):
+        # Crash after the repair commit, before the pending cleanup,
+        # with an ORDINARY outer commit landing between the crash and
+        # the next admission: the finish path verifies HEAD's
+        # link+audit CONTENTS against the pending intent (not HEAD's
+        # changed-path list) and deletes the pending marker with NO
+        # new commit of its own -- HEAD afterwards is the current
+        # run's own admission on top of the unrelated commit.
+        world = self.admission_world(name="repintervene")
+        run_ids = []
+        for _ in range(2):
+            proc, _nonce, ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            run_ids.append(
+                self.read_json(ev / "run-request.json")["run_id"])
+        store = self.store_of(world)
+        rev = world["head"]
+        live = self.link_target(world, rev).rstrip("/")
+        shutil.rmtree(store / live)
+        proc = self.run_repair(world, rev,
+                               fault="repair-post-commit")
+        self.assertNotEqual(proc.returncode, 0)
+        pending = sorted(store.glob(".repair-*.pending.json"))
+        self.assertEqual(len(pending), 1)
+        intent = json.loads(pending[0].read_text())
+        target = intent["target-generation"]
+        audit_name = ".repair-%s-%s.txt" % (
+            rev, intent["started-at"])
+        audit_bytes = (store / audit_name).read_bytes()
+        # An ordinary outer change lands before the next admission
+        # (tracked file, committed -- the pending intent is NOT part
+        # of it: admission paths never sweep it in).
+        plans = world["outer"] / "ws" / "plans" \
+            / "2026-11-29-haskoki-next-release-plan.md"
+        plans.write_text(plans.read_text() + "unrelated note\n")
+        ident = ["-c", "user.email=t0@fixture", "-c",
+                 "user.name=t0", "-c", "commit.gpgsign=false"]
+        self.git(world["outer"], *ident, "add", "--",
+                 "ws/plans/2026-11-29-haskoki-next-release-plan.md",
+                 check=True)
+        self.git(world["outer"], *ident, "commit", "-qm",
+                 "unrelated outer note", check=True,
+                 date=self.tick())
+        names = self.git(world["outer"], "show", "--format=",
+                         "--name-only", "HEAD",
+                         check=True).stdout.splitlines()
+        self.assertEqual(
+            names,
+            ["ws/plans/2026-11-29-haskoki-next-release-plan.md"])
+        proc, _nonce, ev = self.run_admission(world)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        self.assertEqual(
+            sorted(store.glob(".repair-*.pending.json")), [])
+        subjects = self.commit_subjects(world)
+        self.assertTrue(subjects[0].startswith(
+            "bank-admit %s " % rev))
+        self.assertEqual(subjects[1], "unrelated outer note")
+        repairs = [subject for subject in subjects
+                   if subject.startswith("bank-repair ")]
+        self.assertEqual(len(repairs), 1)
+        self.assertEqual((store / audit_name).read_bytes(),
+                         audit_bytes)
+        self.assertEqual(
+            self.git(world["outer"], "show",
+                     "HEAD:ws/evidence/bank-receipts/%s"
+                     % audit_name, check=True).stdout,
+            audit_bytes.decode("utf-8"))
+        self.assert_admitted(
+            world, rev,
+            self.read_json(ev / "run-request.json")["run_id"])
+
+    def test_repair_post_commit_tampered_link_still_refuses(self):
+        # Tamper control for the post-commit finish: a later commit
+        # MOVES the recorded link (the worktree link is intact, so
+        # the stale-intent arm does not apply) -- the retry still
+        # refuses with the frozen mismatch reason and preserves the
+        # pending marker (fail-closed; the content check binds the
+        # finish to the exact committed bytes).
+        world = self.admission_world(name="reptamper")
+        for _ in range(2):
+            proc, _nonce, _ev = self.run_admission(world)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+        store = self.store_of(world)
+        rev = world["head"]
+        live = self.link_target(world, rev).rstrip("/")
+        shutil.rmtree(store / live)
+        proc = self.run_repair(world, rev,
+                               fault="repair-post-commit")
+        self.assertNotEqual(proc.returncode, 0)
+        pending = sorted(store.glob(".repair-*.pending.json"))
+        self.assertEqual(len(pending), 1)
+        intent = json.loads(pending[0].read_text())
+        target = intent["target-generation"]
+        link = store / rev
+        # Tamper: commit a moved link, then restore the worktree
+        # link to the intent target (uncommitted) so the finish arm
+        # -- not the stale-intent arm -- judges the retry.
+        link.unlink()
+        link.symlink_to("%s/" % intent["old-target"])
+        ident = ["-c", "user.email=t0@fixture", "-c",
+                 "user.name=t0", "-c", "commit.gpgsign=false"]
+        self.git(world["outer"], *ident, "add", "--",
+                 "ws/evidence/bank-receipts/%s" % rev,
+                 check=True)
+        self.git(world["outer"], *ident, "commit", "-qm",
+                 "tamper moves link", check=True, date=self.tick())
+        link.unlink()
+        link.symlink_to("%s/" % target)
+        proc, _nonce, _ev = self.run_admission(world)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("repair audit mismatch", proc.stderr)
+        self.assertEqual(
+            sorted(store.glob(".repair-*.pending.json")), pending)
+        self.assertEqual(self.link_target(world, rev),
+                         "%s/" % target)
 
     # -- seam hygiene -----------------------------------------------------------
     def test_bank_fault_seams_fixture_only(self):

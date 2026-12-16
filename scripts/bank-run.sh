@@ -739,11 +739,23 @@ for path in sorted(glob.glob(os.path.join(
                  "bank-repair %s %s" % (rev, utc)).stdout.strip()
     subject = "bank-repair %s %s" % (rev, utc)
     if logged:
-        shown = git("show", "--format=", "--name-only",
-                    "HEAD").stdout.splitlines()
-        if "%s/%s" % (rel, rev) not in shown \
-                or "%s/.repair-%s-%s.txt" % (rel, rev, utc) \
-                not in shown:
+        head_link = subprocess.run(
+            ["git", "-C", ws, "show",
+             "HEAD:%s/%s" % (rel, rev)], capture_output=True)
+        head_audit = subprocess.run(
+            ["git", "-C", ws, "show",
+             "HEAD:%s/.repair-%s-%s.txt" % (rel, rev, utc)],
+            capture_output=True)
+        try:
+            with open(audit, "rb") as handle:
+                pending_audit = handle.read()
+        except OSError:
+            pending_audit = None
+        if head_link.returncode != 0 \
+                or head_link.stdout.rstrip(b"/") \
+                != target.encode("utf-8") \
+                or head_audit.returncode != 0 \
+                or head_audit.stdout != pending_audit:
             sys.stderr.write("bank-run: repair audit mismatch\n")
             sys.exit(1)
         try:

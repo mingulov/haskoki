@@ -1035,10 +1035,13 @@ def member_digest(path):
     if os.path.islink(path):
         return None
     if os.path.isfile(path):
+        if os.path.getsize(path) == 0:
+            return None
         return sha256_file(path)
     if not os.path.isdir(path):
         return None
     digest = hashlib.sha256()
+    seen = 0
     for root, _dirs, files in os.walk(path):
         for name in sorted(files):
             full = os.path.join(root, name)
@@ -1050,6 +1053,9 @@ def member_digest(path):
                 return None
             digest.update(rel.encode("utf-8") + b"\0"
                           + content.encode("ascii"))
+            seen += 1
+    if seen == 0:
+        return None
     return digest.hexdigest()
 
 
