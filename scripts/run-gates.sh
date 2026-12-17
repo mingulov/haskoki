@@ -22,7 +22,9 @@
 # library unit registers - Cabal-9341, found by the first direct
 # invocation), and check-funnel-cwd.sh runs the built
 # model-test binary from /tmp, so it runs AFTER the tests build it.
-# Every docker invocation honors timeout -s KILL + --network host.
+# Every docker invocation in this script honors timeout -s KILL +
+# --network host, except the hermetic pkcs11 lane container, which
+# scripts/ci-pkcs11-lane.sh creates and owns.
 #
 # PR vs release/nightly driver split (F-7 / T-6): per-PR CI (the
 # `c-drivers` job) runs only the TIMED DETERMINISTIC subset -

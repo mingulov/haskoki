@@ -153,6 +153,20 @@ requires that packaged archive and tests installation on bare images.
 These commands build or launch containers; use GitHub when local resources
 are limited.
 
+Local full gate: `bash scripts/run-gates.sh` needs docker, and its
+checker-backed fast lane runs only against a pkcs11-check checkout that
+
+- sits INSIDE the work checkout (the lane container mounts only the work
+  tree) and is named by `PKCS11_CHECK_DIR`; unset, or a checkout outside the
+  tree, fails the lane `checker-unverifiable` or refuses it;
+- is clean and at exactly the pin recorded in
+  `spec/pkcs11-check/baseline-fast-*-openssl-memory.json` (a different HEAD
+  refuses with a checker sha mismatch);
+- has no `.venv` left by an earlier run (the lane refuses a reused env, so
+  remove the checkout's `.venv` before each run).
+
+From a linked git worktree, also export `HASKOKI_SOURCE_REV=<40-hex HEAD>`.
+
 Changing OpenSSL, compiler, or frozen dependencies requires rebuilding and
 qualifying the artifacts under a new release identity. Release files include
 toolchain records and component notices; see the [dependency inventory](dependency-inventory.md).
