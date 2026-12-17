@@ -286,8 +286,15 @@ instance CryptoBackend Synthetic where
       mkey <- resolveKeyBytes env key
       case mkey of
         B.EngineFail err -> pure (B.EngineFail err)
-        B.EngineOk kb ->
-          pure (B.EngineOk (classOaepSeal (signIdentity kb) params input))
+        B.EngineOk kb -> case (rsaModulusOf kb, B.digestOutLen (oaepHash params)) of
+          (Nothing, _) -> pure (B.EngineFail (BackendBadKey "pkeyEncrypt"
+            "OAEP sealing needs an RSA key"))
+          (_, Nothing) -> pure (B.EngineFail (BackendBadParam "pkeyEncrypt"
+            "OAEP needs a fixed-width main hash"))
+          (Just n, Just h) -> case classOaepSeal (BS.length n) h (signIdentity kb) params input of
+            Just ct -> pure (B.EngineOk ct)
+            Nothing -> pure (B.EngineFail (BackendBadParam "pkeyEncrypt"
+              "OAEP input is wider than the modulus allows"))
   pkeyEncrypt be RsaPkcs1 key input =
     runGuarded be "pkeyEncrypt" (pkcs1Supported be) $ \env -> do
       mkey <- resolveKeyBytes env key
@@ -318,9 +325,18 @@ instance CryptoBackend Synthetic where
       mkey <- resolveKeyBytes env key
       case mkey of
         B.EngineFail err -> pure (B.EngineFail err)
-        B.EngineOk kb -> case classOaepOpen (signIdentity kb) params input of
-          Just pt -> pure (B.EngineOk pt)
-          Nothing -> pure (B.EngineFail (BackendAuthFailed "pkeyDecrypt"))
+        B.EngineOk kb -> case (rsaModulusOf kb, B.digestOutLen (oaepHash params)) of
+          (Nothing, _) -> pure (B.EngineFail (BackendBadKey "pkeyDecrypt"
+            "OAEP opening needs an RSA key"))
+          (_, Nothing) -> pure (B.EngineFail (BackendBadParam "pkeyDecrypt"
+            "OAEP needs a fixed-width main hash"))
+          (Just n, Just h)
+            | BS.length input /= BS.length n ->
+                pure (B.EngineFail (BackendBadParam "pkeyDecrypt"
+                  "OAEP input is not modulus-wide"))
+            | otherwise -> case classOaepOpen (BS.length n) h (signIdentity kb) params input of
+                Just pt -> pure (B.EngineOk pt)
+                Nothing -> pure (B.EngineFail (BackendAuthFailed "pkeyDecrypt"))
   pkeyDecrypt be RsaPkcs1 key input =
     runGuarded be "pkeyDecrypt" (pkcs1Supported be) $ \env -> do
       mkey <- resolveKeyBytes env key

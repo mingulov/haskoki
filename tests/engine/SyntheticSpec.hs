@@ -1387,8 +1387,8 @@ caseRsaCompWrap = withSynth "11" $ \env -> do
   let oid = Just (ObjectId 7)
       target = "sixteen bytes xx" :: BS.ByteString
       params = encodeWrapCompRsaParams "SHA256" "SHA256" BS.empty 256
-  -- Synthetic RSA halves are DER with a shared modulus: the
-  -- 48-byte tag-sized seal frames modulus-wide (256 + 24).
+  -- Synthetic RSA halves are DER with a shared modulus: the KEK
+  -- seal is modulus-wide and the wrapped target follows (256 + 24).
   (priv, mpub) <- expectOk "gen rsa-2048" =<< generateKey env (GenRSA 2048 65537)
   pub <- case mpub of
     Just p -> pure p
@@ -1770,35 +1770,56 @@ caseAeadCcmRoundtrip = do
 caseOaepRoundtrip :: IO ()
 caseOaepRoundtrip = withSynth "11" $ \env -> do
   let sha256 = RsaOaep (OaepParams D_SHA256 D_SHA256 BS.empty)
+      sha512 = RsaOaep (OaepParams D_SHA512 D_SHA256 BS.empty)
       labeled = RsaOaep (OaepParams D_SHA256 D_SHA256 "label")
-  ct <- expectOk "seal" =<< pkeyEncrypt env sha256 key32 "secret bytes"
-  assertEqual "tag growth" (BS.length "secret bytes" + 16) (BS.length ct)
-  pt <- expectOk "open" =<< pkeyDecrypt env sha256 key32 ct
+  (priv, mPub) <- expectOk "gen rsa" =<< generateKey env (GenRSA 2048 65537)
+  pub <- case mPub of
+    Just p -> pure p
+    Nothing -> assertFailure "rsa gen must return a pair"
+  (otherPriv, _) <- expectOk "gen other rsa" =<< generateKey env (GenRSA 2048 65537)
+  ct <- expectOk "seal" =<< pkeyEncrypt env sha256 pub "secret bytes"
+  assertEqual "modulus-wide" 256 (BS.length ct)
+  pt <- expectOk "open" =<< pkeyDecrypt env sha256 priv ct
   assertEqual "reversible" "secret bytes" pt
   -- Every parameter binds: label, hash, MGF, key, and tampering.
-  ctL <- expectOk "seal labeled" =<< pkeyEncrypt env labeled key32 "secret bytes"
+  ctL <- expectOk "seal labeled" =<< pkeyEncrypt env labeled pub "secret bytes"
   assertBool "label separates" (ctL /= ct)
-  ptL <- expectOk "open labeled" =<< pkeyDecrypt env labeled key32 ctL
+  ptL <- expectOk "open labeled" =<< pkeyDecrypt env labeled priv ctL
   assertEqual "labeled reversible" "secret bytes" ptL
   expectAuthFailed "unlabeled open of labeled rejected" =<<
-    pkeyDecrypt env sha256 key32 ctL
+    pkeyDecrypt env sha256 priv ctL
   expectAuthFailed "wrong hash rejected" =<<
-    pkeyDecrypt env (RsaOaep (OaepParams D_SHA512 D_SHA256 BS.empty)) key32 ct
+    pkeyDecrypt env (RsaOaep (OaepParams D_SHA512 D_SHA256 BS.empty)) priv ct
   expectAuthFailed "wrong mgf rejected" =<<
-    pkeyDecrypt env (RsaOaep (OaepParams D_SHA256 D_SHA512 BS.empty)) key32 ct
+    pkeyDecrypt env (RsaOaep (OaepParams D_SHA256 D_SHA512 BS.empty)) priv ct
   expectAuthFailed "wrong key rejected" =<<
-    pkeyDecrypt env sha256 otherKey32 ct
+    pkeyDecrypt env sha256 otherPriv ct
   expectAuthFailed "tampered rejected" =<<
-    pkeyDecrypt env sha256 key32 (BS.map complement ct)
-  expectAuthFailed "short rejected" =<<
-    pkeyDecrypt env sha256 key32 "short"
-  expectAuthFailed "empty rejected" =<<
-    pkeyDecrypt env sha256 key32 BS.empty
-  -- Empty plaintext still seals (tag-only envelope).
-  ct0 <- expectOk "seal empty" =<< pkeyEncrypt env sha256 key32 BS.empty
-  assertEqual "empty tag-only" 16 (BS.length ct0)
-  pt0 <- expectOk "open empty" =<< pkeyDecrypt env sha256 key32 ct0
+    pkeyDecrypt env sha256 priv (BS.map complement ct)
+  -- The libcrypto length rules: input over k - 2*hLen - 2 (190 for
+  -- SHA-256, 126 for SHA-512) and ciphertext that is not
+  -- modulus-wide are parameter errors.
+  expectBadParam "overlong sha256 input" =<<
+    pkeyEncrypt env sha256 pub (BS.replicate 191 0x41)
+  expectBadParam "overlong sha512 input" =<<
+    pkeyEncrypt env sha512 pub (BS.replicate 127 0x41)
+  expectBadParam "short ciphertext" =<< pkeyDecrypt env sha256 priv "short"
+  expectBadParam "empty ciphertext" =<< pkeyDecrypt env sha256 priv BS.empty
+  expectBadParam "wide ciphertext" =<< pkeyDecrypt env sha256 priv (ct <> "x")
+  -- Boundaries seal modulus-wide and reverse; empty plaintext too.
+  ctB <- expectOk "seal boundary" =<<
+    pkeyEncrypt env sha256 pub (BS.replicate 190 0x41)
+  assertEqual "boundary modulus-wide" 256 (BS.length ctB)
+  ptB <- expectOk "open boundary" =<< pkeyDecrypt env sha256 priv ctB
+  assertEqual "boundary reversible" (BS.replicate 190 0x41) ptB
+  ct0 <- expectOk "seal empty" =<< pkeyEncrypt env sha256 pub BS.empty
+  assertEqual "empty modulus-wide" 256 (BS.length ct0)
+  pt0 <- expectOk "open empty" =<< pkeyDecrypt env sha256 priv ct0
   assertEqual "empty reversible" BS.empty pt0
+  -- A non-RSA key cannot seal or open.
+  expectBadKey "non-rsa seal refused" =<<
+    pkeyEncrypt env sha256 key32 "secret bytes"
+  expectBadKey "non-rsa open refused" =<< pkeyDecrypt env sha256 key32 ct
 
 casePkcs1Roundtrip :: IO ()
 casePkcs1Roundtrip = withSynth "11" $ \env -> do
@@ -1831,7 +1852,7 @@ casePkcs1Roundtrip = withSynth "11" $ \env -> do
   assertBool "domains separate" (ctO /= ct)
   expectAuthFailed "oaep open of v1.5 rejected" =<<
     pkeyDecrypt env oaep priv ct
-  expectBadParam "v1.5 open of oaep rejected" =<<
+  expectAuthFailed "v1.5 open of oaep rejected" =<<
     pkeyDecrypt env RsaPkcs1 priv ctO
   -- Boundary and empty plaintext seal modulus-wide and reverse.
   ctB <- expectOk "seal boundary" =<<

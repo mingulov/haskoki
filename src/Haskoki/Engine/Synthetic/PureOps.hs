@@ -434,32 +434,42 @@ classDh spec base peer = prfBytes
   (frame ["haskoki-synth/class-dh/v1", BC8.pack (show spec), base, peer])
   synthDhWidth
 
--- | Synthetic OAEP seal: deterministic, reversible, param-bound.
--- The body is a keystream XOR over (identity, params, input); the
--- 16-byte tag authenticates (identity, params, body), so a wrong
--- label, hash, MGF, or key fails the open with a verdict-shaped
--- 'Nothing'.
-classOaepSeal :: ByteString -> OaepParams -> ByteString -> ByteString
-classOaepSeal identity params input =
-  body <> prfBytes (frame (oaepTagFrame identity params body)) 16
+-- | Synthetic OAEP seal over a @k@-byte modulus: deterministic,
+-- reversible, param-bound, and modulus-wide like the real row. The
+-- envelope is a two-byte length and the input, zero-filled to
+-- @k - 8@ bytes and XORed with the (identity, params) stream, then
+-- an 8-byte tag over (identity, params, body), so a wrong label,
+-- hash, MGF, or key fails the open with a verdict-shaped
+-- 'Nothing'. Inputs over @k - 2*hLen - 2@ bytes (@hLen@ the
+-- digest width of the main hash) are 'Nothing', never a crash.
+classOaepSeal :: Int -> Int -> ByteString -> OaepParams -> ByteString -> Maybe ByteString
+classOaepSeal k hashLen identity params input
+  | k < 2 * hashLen + 11 || BS.length input > k - 2 * hashLen - 2 = Nothing
+  | otherwise = Just (body <> prfBytes (frame (oaepTagFrame identity params body)) 8)
   where
+    n = BS.length input
+    plain = BS.pack [fromIntegral (n `div` 256), fromIntegral (n `mod` 256)]
+      <> input <> BS.replicate (k - 8 - 2 - n) 0
     body = BS.packZipWith xor
-      (prfBytes (frame (oaepStreamFrame identity params)) (BS.length input))
-      input
+      (prfBytes (frame (oaepStreamFrame identity params)) (k - 8)) plain
 
--- | Open a synthetic OAEP envelope: recompute the tag (mismatch is
--- 'Nothing'), then XOR back. Short inputs are 'Nothing', never a
--- crash.
-classOaepOpen :: ByteString -> OaepParams -> ByteString -> Maybe ByteString
-classOaepOpen identity params sealed
-  | BS.length sealed < 16 = Nothing
-  | not (ctEq tag (prfBytes (frame (oaepTagFrame identity params body)) 16)) =
+-- | Open a synthetic OAEP envelope of exactly @k@ bytes: recompute
+-- the tag (mismatch is 'Nothing'), XOR back, and read the length
+-- prefix (an out-of-range length is 'Nothing'). Wrong-width inputs
+-- are 'Nothing' too, never a crash; callers check the width first
+-- for the length-range code.
+classOaepOpen :: Int -> Int -> ByteString -> OaepParams -> ByteString -> Maybe ByteString
+classOaepOpen k hashLen identity params sealed
+  | BS.length sealed /= k || k < 2 * hashLen + 11 = Nothing
+  | not (ctEq tag (prfBytes (frame (oaepTagFrame identity params body)) 8)) =
       Nothing
-  | otherwise = Just (BS.packZipWith xor
-      (prfBytes (frame (oaepStreamFrame identity params)) (BS.length body))
-      body)
+  | n > k - 2 * hashLen - 2 = Nothing
+  | otherwise = Just (BS.take n (BS.drop 2 plain))
   where
-    (body, tag) = BS.splitAt (BS.length sealed - 16) sealed
+    (body, tag) = BS.splitAt (k - 8) sealed
+    plain = BS.packZipWith xor
+      (prfBytes (frame (oaepStreamFrame identity params)) (k - 8)) body
+    n = fromIntegral (BS.index plain 0) * 256 + fromIntegral (BS.index plain 1)
 
 -- | OAEP parameter framing shared by the stream and the tag.
 oaepParamFrame :: OaepParams -> [ByteString]

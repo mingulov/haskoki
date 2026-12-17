@@ -183,10 +183,11 @@ wrapCompRsaModulusBytes mat = case parseRsaPublic mat of
     Nothing -> Nothing
 
 -- | Frame one OAEP seal as the modulus-wide head: exact-k
--- seals pass through (the real backend); seals at exactly the
--- expected seal width zero-pad to k (the tag-sized synthetic
--- backend - the structural agreement with the driver, like the
--- ECDH opaque transport length); anything else refuses (an
+-- seals pass through (the real and synthetic backends); seals at
+-- exactly the expected seal width zero-pad to k (a backend whose
+-- seal is narrower than the modulus - the structural agreement
+-- with the driver, like the ECDH opaque transport length);
+-- anything else refuses (an
 -- over-wide or wrong-short seal would strip to a wrong head).
 wrapCompRsaFrameHead :: Int -> Int -> ByteString -> Maybe ByteString
 wrapCompRsaFrameHead k sealLen raw

@@ -3235,18 +3235,33 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
   Just targetMat <- pure (keyBytesOf target)
   -- Length queries answer the modulus width and plan no crypto.
   mapM_ (queryOk m2 st pubH targetH) [(rsaPkcsMech, BS.empty), (rsaOaepMech, oaep)]
-  -- Both paddings wrap the raw material. (The synthetic v1.5 seal
-  -- is modulus-wide like the real row; the synthetic OAEP seal is
-  -- tag-sized. The real-backend roundtrip is pinned in
-  -- RoutingE2ESpec caseDriverRsaWrap.)
+  -- Both paddings wrap the raw material, modulus-wide like the real
+  -- rows. (The real-backend roundtrip is pinned in RoutingE2ESpec
+  -- caseDriverRsaWrap.)
   blob15 <- wrapOk m2 st answer rsaPkcsMech BS.empty pubH targetH
   assertEqual "v1.5 synthetic length" 256 (BS.length blob15)
   assertBool "v1.5 blob differs from plaintext" (blob15 /= targetMat)
   blobO <- wrapOk m2 st answer rsaOaepMech oaep pubH targetH
-  assertEqual "oaep synthetic length" 32 (BS.length blobO)
+  assertEqual "oaep synthetic length" 256 (BS.length blobO)
   assertBool "padding domains separate" (blob15 /= blobO)
   blobL <- wrapOk m2 st answer rsaOaepMech oaepLabel pubH targetH
   assertBool "labeled row differs" (blobL /= blobO)
+  -- The token unwraps the blob it wrapped itself, on both rows: the
+  -- planner accepts the wrapped length and the synthetic open
+  -- recovers the target material.
+  mapM_ (\(mech, params, blob) ->
+    case planUnwrapKey defaultRules m2 st mech params privH blob
+      [ (AttrClass, ValULong ckoSecretKey)
+      , (AttrKeyType, ValULong ckkAes)
+      , (AttrToken, ValBool False)
+      ] of
+      KeyEffect _ fx -> do
+        res <- answer m2 fx
+        case res of
+          GotBytes bs -> assertEqual ("own blob unwraps " ++ show mech) targetMat bs
+          other -> assertFailure ("own blob unwrap failed: " ++ show other)
+      other -> assertFailure ("own blob unwrap plan is not an effect: " ++ show other)
+    ) [(rsaPkcsMech, BS.empty, blob15), (rsaOaepMech, oaep, blobO)]
   -- Unwrap plans pair raw pending work with the unwrap effect
   -- (coherent, modulus-wide blob), and the finisher stores the
   -- answer raw (no PKCS#7 framing to strip).
