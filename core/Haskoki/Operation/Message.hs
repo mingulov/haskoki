@@ -43,6 +43,7 @@ module Haskoki.Operation.Message
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 
 import Haskoki.Model (SessionState)
 import Haskoki.Operation
@@ -85,6 +86,7 @@ import Haskoki.Operation
   , validateOperationIn
   )
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
+import Haskoki.Operation.Signature (isGenericPrehashMech)
 import Haskoki.Output (OutputPlan (..), planOneShot, verdictPlan)
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
 import Haskoki.Recipe.MlDsa
@@ -92,7 +94,10 @@ import Haskoki.Recipe.MlDsa
   , MldsaRecipe (..)
   , mldsaRecipeFor
   )
+import Haskoki.Recipe.RsaOaep (rsaOaepRecipeFor)
+import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
 import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
+import Haskoki.Recipe.RsaX931 (rsaX931ParamsValid, rsaX931RecipeFor)
 import Haskoki.Recipe.SlhDsa
   ( SlhdsaMode (..)
   , SlhdsaRecipe (..)
@@ -232,6 +237,22 @@ checkAad fam aad
       _ -> Left (mkDeny CKR_ARGUMENTS_BAD
         "verify messages carry no associated data")
 
+-- | 'checkAad' plus the row rule: the raw single-part RSA cipher
+-- rows (v1.5, X.509, OAEP) are not AEAD and carry no associated
+-- data, so a nonempty AAD refuses 'CKR_ARGUMENTS_BAD' at plan time
+-- instead of reaching the driver after the auth gate.
+checkMsgAad :: MsgFamily -> MechanismId -> ByteString -> Either StepDeny ()
+checkMsgAad fam mech aad = checkAad fam aad >> rowRule
+  where
+    rowRule
+      | familyAad fam, not (BS.null aad), nonAeadRsa =
+          Left (mkDeny CKR_ARGUMENTS_BAD
+            "single-part cipher mechanism takes no associated data")
+      | otherwise = Right ()
+    nonAeadRsa = isRsaPkcsCipherMech mech
+      || isJust (rsaX509RecipeFor mech)
+      || isJust (rsaOaepRecipeFor mech)
+
 -- | Per-message parameter check (F-9\/FINAL-101): the AEAD
 -- per-message image must be canonical @gcm-params\/1@ (tag length,
 -- IV length, IV; the AAD travels on the effect, never embedded).
@@ -239,7 +260,8 @@ checkAad fam aad
 -- this check and refuse 'CKR_ARGUMENTS_BAD' - the documented
 -- F-GCM-SHAPE refusal - instead of leaking through to a
 -- 'CKR_GENERAL_ERROR' effect failure. The raw single-part RSA
--- rows (v1.5 and X.509) take no per-message parameters at all and
+-- rows (v1.5 and X.509) and the parameterless sign rows (hash-bound
+-- v1.5, X.509, X9.31) take no per-message parameters at all and
 -- refuse any nonempty block the same way. Every other mechanism
 -- passes untouched (their rows keep today's behavior and codes).
 checkMsgCipherParams :: MechanismId -> ByteString -> Either StepDeny ()
@@ -257,6 +279,14 @@ checkMsgCipherParams mech params
   , not (rsaX509ParamsValid r params) =
       Left (mkDeny CKR_ARGUMENTS_BAD
         "single-part cipher mechanism takes no per-message parameters")
+  | Just r <- rsaPkcs1RecipeFor mech
+  , not (rsaPkcs1ParamsValid r params) =
+      Left (mkDeny CKR_ARGUMENTS_BAD
+        "RSA v1.5 takes no per-message parameters")
+  | Just r <- rsaX931RecipeFor mech
+  , not (rsaX931ParamsValid r params) =
+      Left (mkDeny CKR_ARGUMENTS_BAD
+        "RSA X9.31 takes no per-message parameters")
   | otherwise = Right ()
 
 -- | Per-call parameters override when present: a nonempty 'MsgNext'
@@ -287,13 +317,18 @@ isPrehashMech mech = mlPre || slhPre
 -- fail in the driver). The stored block is ignored for
 -- pre-hash rows ('planMessageBegin' refuses nonempty blocks,
 -- so it is always empty). Every other row keeps the
--- 'nextParams' merge.
+-- 'nextParams' merge, and a merged nonempty block on a
+-- parameterless row refuses 'CKR_ARGUMENTS_BAD' here (plan time,
+-- before the gate on the one-shots) instead of surfacing from the
+-- driver as 'CKR_GENERAL_ERROR'.
 msgEffectParams :: MechanismId -> ByteString -> ByteString -> ByteString -> Either StepDeny ByteString
 msgEffectParams mech initPa stored incoming
   | isPrehashMech mech, BS.null incoming = Right initPa
   | isPrehashMech mech = Left (mkDeny CKR_ARGUMENTS_BAD
       "pre-hash rows take no per-message parameters")
-  | otherwise = Right (nextParams stored incoming)
+  | otherwise = merged <$ checkMsgCipherParams mech merged
+  where
+    merged = nextParams stored incoming
 
 -- | Length preflight for message accumulation: the monomorphic
 -- message entry over the open message's buffered bytes plus the
@@ -341,9 +376,15 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
     Nothing -> case msInner ms of
       MsgOpen {} -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
         "a message is already open"))
-      MsgIdle -> case checkAad fam (mbAad begin) of
+      MsgIdle -> case checkMsgAad fam (commonMech (msCommon ms)) (mbAad begin) of
         Left d -> (ops, st, denyOutcome d)
         Right ()
+          -- Generic pre-hash rows are single-part only (the classic
+          -- updates and finals refuse them the same way).
+          | fam == MsgSign || fam == MsgVerify
+          , isGenericPrehashMech (commonMech (msCommon ms)) ->
+              (ops, st, denyOutcome (mkDeny CKR_MECHANISM_INVALID
+                "single-part mechanism takes no multipart messages"))
           | fam == MsgEncrypt || fam == MsgDecrypt
           , isRsaPkcsCipherMech (commonMech (msCommon ms)) ->
               (ops, st, denyOutcome (mkDeny CKR_MECHANISM_INVALID
@@ -657,7 +698,7 @@ runCipherOneShot ops st fam dir params aad input = case withMessageSlot ops fam 
     Nothing -> case msInner ms of
       MsgOpen {} -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
         "cannot run a one-shot in the middle of a multipart message"))
-      MsgIdle -> case checkAad fam aad of
+      MsgIdle -> case checkMsgAad fam (commonMech (msCommon ms)) aad of
         Left d -> (ops, st, denyOutcome d)
         Right ()
           | BS.length params > maxBuffered

@@ -8,7 +8,7 @@ next, end-next, one-shot, finish, short-buffer retry, outer final).
 {-# LANGUAGE OverloadedStrings #-}
 module MessageSpec (spec) where
 
-import Control.Monad (forM_)
+import Control.Monad (forM_, unless, when)
 import qualified Data.ByteString as BS
 import Data.Bits (xor)
 import Data.ByteString (ByteString)
@@ -166,6 +166,8 @@ spec = testGroup "message operations"
   , testCase "message boundary request regions" caseMessageRequestRegions
   , testCase "rsa-pkcs message: one-shot plans, begin refuses" caseRsaPkcsMessage
   , testCase "single-part rsa rows refuse per-message params" caseSingleRsaMsgParams
+  , testCase "single-part rsa sign rows refuse per-message params" caseSingleRsaSignMsgParams
+  , testCase "single-part rsa cipher rows refuse message aad" caseSingleRsaCipherMsgAad
   , testCase "doomed pre-hash one-shot spends no grant" casePrehashOneShotNoGrantSpend
   , testCase "doomed cipher one-shot length spends no grant" caseCipherLengthNoGrantSpend
   , testCase "oaep message one-shot keeps per-message params" caseOaepMsgParamsAccepted
@@ -987,8 +989,8 @@ casePrehashMlMessage = do
       genPa = encodeMldsaPrehashParams HedgePreferred "CTX" sha256
       varPa = encodeMldsaParams HedgePreferred "CTX"
       dig = BS.replicate 32 0xD1
-  prehashRowLegs "ml-generic" prehashMlGenMech genPa dig
-  prehashRowLegs "ml-variant" prehashMlVarMech varPa "hello, world"
+  prehashRowLegs "ml-generic" True prehashMlGenMech genPa dig
+  prehashRowLegs "ml-variant" False prehashMlVarMech varPa "hello, world"
 
 casePrehashSlhMessage :: IO ()
 casePrehashSlhMessage = do
@@ -996,18 +998,19 @@ casePrehashSlhMessage = do
       genPa = encodeSlhdsaPrehashParams SlhPreferred "CTX" sha256
       varPa = encodeSlhdsaParams SlhPreferred "CTX"
       dig = BS.replicate 32 0xD1
-  prehashRowLegs "slh-generic" prehashSlhGenMech genPa dig
-  prehashRowLegs "slh-variant" prehashSlhVarMech varPa "hello, world"
+  prehashRowLegs "slh-generic" True prehashSlhGenMech genPa dig
+  prehashRowLegs "slh-variant" False prehashSlhVarMech varPa "hello, world"
 
 -- | One pre-hash row (generic or variant) through the sign and
--- verify message paths: one-shot and multipart Begin/Next plan
--- their effects over the validated INIT parameters (context
--- honored) exactly like the classic calls, and per-message bytes
--- refuse (pre-hash rows take none). Message planners do not
+-- verify message paths: one-shot and (variants only) multipart
+-- Begin/Next plan their effects over the validated INIT parameters
+-- (context honored) exactly like the classic calls, and per-message
+-- bytes refuse (pre-hash rows take none). The generic rows are
+-- single-part only, so their multipart begin refuses. Message planners do not
 -- length-check generic input (the driver width-checks); the
 -- assertions here pin parameters and equivalence only.
-prehashRowLegs :: String -> MechanismId -> ByteString -> ByteString -> IO ()
-prehashRowLegs tag mech initPa input = do
+prehashRowLegs :: String -> Bool -> MechanismId -> ByteString -> ByteString -> IO ()
+prehashRowLegs tag generic mech initPa input = do
   let sArgs = InitArgs OpSign mech initPa (Just signKey) Nothing Nothing
       vArgs = InitArgs OpVerify mech initPa (Just signKey) Nothing Nothing
       (partA, partB) = BS.splitAt (BS.length input `div` 2) input
@@ -1023,22 +1026,23 @@ prehashRowLegs tag mech initPa input = do
       assertEqual (tag ++ ": one-shot input") input (fxInput fx)
       pure (fxParams fx)
     other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
-  -- Multipart Begin/Next ends with the same init params over the
-  -- concatenation (Begin/Next equivalence).
-  let (opsB, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
-      (opsC, stC, b) = planMessageBegin opsB testSession MsgSign (MsgBegin BS.empty BS.empty)
-  assertEqual (tag ++ ": begin ok") CKR_OK (soCode b)
-  let (opsD, stD, n1) = planMessageNext opsC stC MsgSign (MsgNextSign BS.empty partA False)
-  assertEqual (tag ++ ": next buffers") CKR_OK (soCode n1)
-  assertEqual (tag ++ ": intermediate next plans nothing") [] (soEffects n1)
-  let (_, _, nEnd) = planMessageNext opsD stD MsgSign (MsgNextSign BS.empty partB True)
-  assertEqual (tag ++ ": end ok") CKR_OK (soCode nEnd)
-  case soEffects nEnd of
-    [fx@(FxMessageSign {})] -> do
-      assertEqual (tag ++ ": end params are init params") initPa (fxParams fx)
-      assertEqual (tag ++ ": end input is the concatenation") input (fxInput fx)
-      assertEqual (tag ++ ": one-shot equals multipart") onePa (fxParams fx)
-    other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
+  unless generic $ do
+    -- Multipart Begin/Next ends with the same init params over the
+    -- concatenation (Begin/Next equivalence).
+    let (opsB, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
+        (opsC, stC, b) = planMessageBegin opsB testSession MsgSign (MsgBegin BS.empty BS.empty)
+    assertEqual (tag ++ ": begin ok") CKR_OK (soCode b)
+    let (opsD, stD, n1) = planMessageNext opsC stC MsgSign (MsgNextSign BS.empty partA False)
+    assertEqual (tag ++ ": next buffers") CKR_OK (soCode n1)
+    assertEqual (tag ++ ": intermediate next plans nothing") [] (soEffects n1)
+    let (_, _, nEnd) = planMessageNext opsD stD MsgSign (MsgNextSign BS.empty partB True)
+    assertEqual (tag ++ ": end ok") CKR_OK (soCode nEnd)
+    case soEffects nEnd of
+      [fx@(FxMessageSign {})] -> do
+        assertEqual (tag ++ ": end params are init params") initPa (fxParams fx)
+        assertEqual (tag ++ ": end input is the concatenation") input (fxInput fx)
+        assertEqual (tag ++ ": one-shot equals multipart") onePa (fxParams fx)
+      other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
   -- Verify one-shot carries the init params.
   let (opsV, iV) = initMessageOperation MsgVerify prehashMsgEnv emptySessionOps testSession vArgs
   assertEqual (tag ++ ": verify init ok") CKR_OK (ioCode iV)
@@ -1051,29 +1055,47 @@ prehashRowLegs tag mech initPa input = do
       assertEqual (tag ++ ": verify input") input (fxInput fx)
       assertEqual (tag ++ ": verify witness") "witness" (fxSig fx)
     other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
-  -- Verify Begin/Next ends with the same init params.
-  let (opsVB, _) = initMessageOperation MsgVerify prehashMsgEnv emptySessionOps testSession vArgs
-      (opsVC, stVC, _) = planMessageBegin opsVB testSession MsgVerify (MsgBegin BS.empty BS.empty)
-      (opsVD, stVD, vn1) = planMessageNext opsVC stVC MsgVerify (MsgNextVerify BS.empty partA Nothing)
-  assertEqual (tag ++ ": verify next buffers") CKR_OK (soCode vn1)
-  let (_, _, vnEnd) = planMessageNext opsVD stVD MsgVerify (MsgNextVerify BS.empty partB (Just "witness"))
-  assertEqual (tag ++ ": verify end ok") CKR_OK (soCode vnEnd)
-  case soEffects vnEnd of
-    [fx@(FxMessageVerify {})] ->
-      assertEqual (tag ++ ": verify end params are init params") initPa (fxParams fx)
-    other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
+  unless generic $ do
+    -- Verify Begin/Next ends with the same init params.
+    let (opsVB, _) = initMessageOperation MsgVerify prehashMsgEnv emptySessionOps testSession vArgs
+        (opsVC, stVC, _) = planMessageBegin opsVB testSession MsgVerify (MsgBegin BS.empty BS.empty)
+        (opsVD, stVD, vn1) = planMessageNext opsVC stVC MsgVerify (MsgNextVerify BS.empty partA Nothing)
+    assertEqual (tag ++ ": verify next buffers") CKR_OK (soCode vn1)
+    let (_, _, vnEnd) = planMessageNext opsVD stVD MsgVerify (MsgNextVerify BS.empty partB (Just "witness"))
+    assertEqual (tag ++ ": verify end ok") CKR_OK (soCode vnEnd)
+    case soEffects vnEnd of
+      [fx@(FxMessageVerify {})] ->
+        assertEqual (tag ++ ": verify end params are init params") initPa (fxParams fx)
+      other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
   -- Per-message bytes refuse at every entry: one-shot (no
   -- mutation), begin (never opens), and next (aborts the message
   -- while the outer context survives).
   let (opsR, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
       (_, _, r1) = planMessageOneShot opsR testSession MsgSign "sig" (MsgOneShotSign "junk" input)
   assertEqual (tag ++ ": one-shot params refused") CKR_ARGUMENTS_BAD (soCode r1)
-  let (_, _, r2) = planMessageBegin opsR testSession MsgSign (MsgBegin "junk" BS.empty)
-  assertEqual (tag ++ ": begin params refused") CKR_ARGUMENTS_BAD (soCode r2)
-  let (opsR2, stR2, _) = planMessageBegin opsR testSession MsgSign (MsgBegin BS.empty BS.empty)
-      (opsR3, _, r3) = planMessageNext opsR2 stR2 MsgSign (MsgNextSign "junk" partA True)
-  assertEqual (tag ++ ": next params refused") CKR_ARGUMENTS_BAD (soCode r3)
-  assertEqual (tag ++ ": refused next keeps the slot") [SlotSign] (activeSlots opsR3)
+  unless generic $ do
+    let (_, _, r2) = planMessageBegin opsR testSession MsgSign (MsgBegin "junk" BS.empty)
+    assertEqual (tag ++ ": begin params refused") CKR_ARGUMENTS_BAD (soCode r2)
+    let (opsR2, stR2, _) = planMessageBegin opsR testSession MsgSign (MsgBegin BS.empty BS.empty)
+        (opsR3, _, r3) = planMessageNext opsR2 stR2 MsgSign (MsgNextSign "junk" partA True)
+    assertEqual (tag ++ ": next params refused") CKR_ARGUMENTS_BAD (soCode r3)
+    assertEqual (tag ++ ": refused next keeps the slot") [SlotSign] (activeSlots opsR3)
+  -- The generic rows are single-part only: a multipart begin
+  -- refuses the shape code on both families, with or without a
+  -- parameter block, and the outer context survives for the
+  -- one-shot messages (variants take Begin/Next above).
+  when generic $ do
+    let (opsG, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
+        (opsGV, _) = initMessageOperation MsgVerify prehashMsgEnv emptySessionOps testSession vArgs
+    forM_ [BS.empty, "junk"] $ \pa -> do
+      let (opsG1, _, g1) = planMessageBegin opsG testSession MsgSign (MsgBegin pa BS.empty)
+          (opsGV1, _, gv1) = planMessageBegin opsGV testSession MsgVerify (MsgBegin pa BS.empty)
+      assertEqual (tag ++ ": sign begin refuses") CKR_MECHANISM_INVALID (soCode g1)
+      assertEqual (tag ++ ": sign begin keeps the outer") [SlotSign] (activeSlots opsG1)
+      assertEqual (tag ++ ": verify begin refuses") CKR_MECHANISM_INVALID (soCode gv1)
+      assertEqual (tag ++ ": verify begin keeps the outer") [SlotVerify] (activeSlots opsGV1)
+      let (_, _, g2) = planMessageOneShot opsG1 testSession MsgSign "sig" (MsgOneShotSign BS.empty input)
+      assertEqual (tag ++ ": one-shot after refused begin plans") CKR_OK (soCode g2)
   -- A staged retry carrying per-message bytes refuses WITHOUT
   -- consuming the staged output: the C_SignMessage and
   -- C_SignMessageNext recall paths gate the recall's parameters
@@ -1109,20 +1131,21 @@ prehashRowLegs tag mech initPa input = do
         (encodeMsgOneShot (MsgOneShotSign BS.empty input))
         opsS
     other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
-  -- Next leg: a multipart end stages, then the same retry contract.
-  let (opsN0, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
-      (opsN1, stN1, _) = planMessageBegin opsN0 testSession MsgSign (MsgBegin BS.empty BS.empty)
-      (opsN2, _, nN) = planMessageNext opsN1 stN1 MsgSign (MsgNextSign BS.empty input True)
-  case soEffects nN of
-    [fx] -> do
-      let (opsNS, shortN) = finishMessage F_SignMessageNext MsgSign opsN2 SlotSign "sig"
-            (runMessageSignEffect fx) (IntentBuffer 2)
-      assertEqual (tag ++ ": next short stages") CKR_BUFFER_TOO_SMALL (soCode shortN)
-      checkStagedRetry (tag ++ ": staged next") F_SignMessageNext
-        (encodeMsgNext (MsgNextSign "junk" input True))
-        (encodeMsgNext (MsgNextSign BS.empty input True))
-        opsNS
-    other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
+  unless generic $ do
+    -- Next leg: a multipart end stages, then the same retry contract.
+    let (opsN0, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
+        (opsN1, stN1, _) = planMessageBegin opsN0 testSession MsgSign (MsgBegin BS.empty BS.empty)
+        (opsN2, _, nN) = planMessageNext opsN1 stN1 MsgSign (MsgNextSign BS.empty input True)
+    case soEffects nN of
+      [fx] -> do
+        let (opsNS, shortN) = finishMessage F_SignMessageNext MsgSign opsN2 SlotSign "sig"
+              (runMessageSignEffect fx) (IntentBuffer 2)
+        assertEqual (tag ++ ": next short stages") CKR_BUFFER_TOO_SMALL (soCode shortN)
+        checkStagedRetry (tag ++ ": staged next") F_SignMessageNext
+          (encodeMsgNext (MsgNextSign "junk" input True))
+          (encodeMsgNext (MsgNextSign BS.empty input True))
+          opsNS
+      other -> assertFailure (tag ++ ": expected one effect, got " ++ show other)
 
 -- ---------------------------------------------------------------------------
 -- Part B: family and codec mismatch
@@ -1696,6 +1719,95 @@ caseSingleRsaMsgParams = mapM_ leg [("rsa-pkcs", MechanismId 0x1), ("rsa-x509", 
       let (_, _, ok) = planMessageOneShot ops1 testSession MsgEncrypt "ct"
             (MsgOneShotCipher BS.empty BS.empty "hello")
       assertEqual (tag ++ ": empty params control") CKR_OK (soCode ok)
+
+-- | A nonempty per-message parameter block on the parameterless
+-- sign and verify message rows (raw v1.5, hash-bound v1.5, X.509,
+-- X9.31) refuses 'CKR_ARGUMENTS_BAD' at plan time on the one-shot
+-- and next paths instead of reaching the driver as
+-- 'CKR_GENERAL_ERROR'; the outer context survives the refusal.
+-- Controls: the empty-parameter one-shot plans, and a row that
+-- takes per-message parameters (HMAC) still plans with them.
+caseSingleRsaSignMsgParams :: IO ()
+caseSingleRsaSignMsgParams = do
+  mapM_ leg
+    [ ("rsa-pkcs", MechanismId (mustGeneratedId "CKM_RSA_PKCS"))
+    , ("sha256-rsa-pkcs", MechanismId (mustGeneratedId "CKM_SHA256_RSA_PKCS"))
+    , ("rsa-x509", MechanismId (mustGeneratedId "CKM_RSA_X_509"))
+    , ("rsa-x931", MechanismId (mustGeneratedId "CKM_RSA_X9_31"))
+    ]
+  -- Control: a mechanism that takes per-message parameters.
+  let (opsH, iH) = initMessageOperation MsgSign testEnv emptySessionOps testSession signArgs
+  assertEqual "hmac init ok" CKR_OK (ioCode iH)
+  let (_, _, okH) = planMessageOneShot opsH testSession MsgSign "sig"
+        (MsgOneShotSign "per-message" "hello")
+  assertEqual "hmac per-message params unchanged" CKR_OK (soCode okH)
+  where
+    leg (tag, mech) = do
+      let env = testEnv { oeCaps = mkCapabilities [(mech, OpSign), (mech, OpVerify)] }
+          sArgs = InitArgs OpSign mech BS.empty (Just signKey) Nothing Nothing
+          vArgs = InitArgs OpVerify mech BS.empty (Just signKey) Nothing Nothing
+          (ops0, i0) = initMessageOperation MsgSign env emptySessionOps testSession sArgs
+          (opsV0, iV0) = initMessageOperation MsgVerify env emptySessionOps testSession vArgs
+      assertEqual (tag ++ ": sign init ok") CKR_OK (ioCode i0)
+      assertEqual (tag ++ ": verify init ok") CKR_OK (ioCode iV0)
+      let (ops1, _, bad) = planMessageOneShot ops0 testSession MsgSign "sig"
+            (MsgOneShotSign "per-message" "hello")
+      assertEqual (tag ++ ": sign params refused") CKR_ARGUMENTS_BAD (soCode bad)
+      assertEqual (tag ++ ": sign no effect") [] (soEffects bad)
+      assertEqual (tag ++ ": sign outer survives") [SlotSign] (activeSlots ops1)
+      let (opsV1, _, badV) = planMessageOneShot opsV0 testSession MsgVerify "vrf"
+            (MsgOneShotVerify "per-message" "hello" "witness")
+      assertEqual (tag ++ ": verify params refused") CKR_ARGUMENTS_BAD (soCode badV)
+      assertEqual (tag ++ ": verify no effect") [] (soEffects badV)
+      assertEqual (tag ++ ": verify outer survives") [SlotVerify] (activeSlots opsV1)
+      -- Next path: an open message refuses the block too.
+      let (ops2, st2, b) = planMessageBegin ops1 testSession MsgSign (MsgBegin BS.empty BS.empty)
+      assertEqual (tag ++ ": begin ok") CKR_OK (soCode b)
+      let (_, _, badN) = planMessageNext ops2 st2 MsgSign (MsgNextSign "per-message" "hello" True)
+      assertEqual (tag ++ ": next params refused") CKR_ARGUMENTS_BAD (soCode badN)
+      assertEqual (tag ++ ": next no effect") [] (soEffects badN)
+      let (opsV2, stV2, bV) = planMessageBegin opsV1 testSession MsgVerify (MsgBegin BS.empty BS.empty)
+      assertEqual (tag ++ ": verify begin ok") CKR_OK (soCode bV)
+      let (_, _, badVN) = planMessageNext opsV2 stV2 MsgVerify
+            (MsgNextVerify "per-message" "hello" (Just "witness"))
+      assertEqual (tag ++ ": verify next params refused") CKR_ARGUMENTS_BAD (soCode badVN)
+      -- Control: empty-parameter one-shots plan.
+      let (_, _, ok) = planMessageOneShot ops1 testSession MsgSign "sig"
+            (MsgOneShotSign BS.empty "hello")
+      assertEqual (tag ++ ": empty sign params control") CKR_OK (soCode ok)
+      let (_, _, okV) = planMessageOneShot opsV1 testSession MsgVerify "vrf"
+            (MsgOneShotVerify BS.empty "hello" "witness")
+      assertEqual (tag ++ ": empty verify params control") CKR_OK (soCode okV)
+
+-- | A nonempty AAD on the non-AEAD raw RSA cipher message rows
+-- (v1.5, X.509, OAEP) refuses 'CKR_ARGUMENTS_BAD' at plan time on
+-- the one-shot and begin paths, before the auth gate, instead of
+-- reaching the driver as 'CKR_MECHANISM_INVALID'; the outer context
+-- survives. Control: the empty-AAD one-shot plans.
+caseSingleRsaCipherMsgAad :: IO ()
+caseSingleRsaCipherMsgAad = mapM_ leg
+  [ ("rsa-pkcs", MechanismId (mustGeneratedId "CKM_RSA_PKCS"))
+  , ("rsa-x509", MechanismId (mustGeneratedId "CKM_RSA_X_509"))
+  , ("rsa-oaep", MechanismId (mustGeneratedId "CKM_RSA_PKCS_OAEP"))
+  ]
+  where
+    leg (tag, mech) = do
+      let env = testEnv { oeCaps = mkCapabilities [(mech, OpEncrypt), (mech, OpDecrypt)] }
+          params = if tag == "rsa-oaep" then encodeOaepParams "SHA_1" "SHA_1" BS.empty else BS.empty
+          args = pkcsEncArgs { iaMech = mech, iaParams = params }
+          (ops0, i0) = initMessageOperation MsgEncrypt env emptySessionOps testSession args
+      assertEqual (tag ++ ": init ok") CKR_OK (ioCode i0)
+      let (ops1, _, bad) = planMessageOneShot ops0 testSession MsgEncrypt "ct"
+            (MsgOneShotCipher BS.empty "aad" "hello")
+      assertEqual (tag ++ ": one-shot aad refused") CKR_ARGUMENTS_BAD (soCode bad)
+      assertEqual (tag ++ ": no effect") [] (soEffects bad)
+      assertEqual (tag ++ ": outer survives") [SlotEncrypt] (activeSlots ops1)
+      let (ops2, _, badB) = planMessageBegin ops1 testSession MsgEncrypt (MsgBegin BS.empty "aad")
+      assertEqual (tag ++ ": begin aad refused") CKR_ARGUMENTS_BAD (soCode badB)
+      assertEqual (tag ++ ": begin keeps the outer") [SlotEncrypt] (activeSlots ops2)
+      let (_, _, ok) = planMessageOneShot ops2 testSession MsgEncrypt "ct"
+            (MsgOneShotCipher BS.empty BS.empty "hello")
+      assertEqual (tag ++ ": empty aad control") CKR_OK (soCode ok)
 
 -- ---------------------------------------------------------------------------
 -- A doomed pre-hash one-shot spends no context-specific grant

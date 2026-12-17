@@ -23,6 +23,7 @@ module Haskoki.Operation.Signature
   , planSignFinal
   , finishSign
   , retrySignFinal
+  , isGenericPrehashMech
   , planVerifyUpdate
   , planVerifyOneShot
   , planVerifyFinal
