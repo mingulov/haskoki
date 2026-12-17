@@ -1261,6 +1261,10 @@ jobs:
       PKCS11_CHECK_COUNTERS_FLUSH_K: "100"
       HASKOKI_LANE_HERMETIC: "1"
       UV_CACHE_DIR: /tmp/uv-cache
+      # The fingerprint step's output lives OUTSIDE the workspace:
+      # actions/checkout deletes the workspace contents when it
+      # clones, which would erase a file written before it.
+      HASKOKI_STEP_FINGERPRINT: /tmp/image-fingerprint.txt
     # The staged bundle was built on ubuntu:26.04 (glibc 2.42+) and
     # cannot dlopen on the older host runner: run the lane in the
     # matching userland (haskell/c-drivers precedent).
@@ -1269,11 +1273,13 @@ jobs:
     steps:
       # Image fingerprint FIRST (before Base packages): the pristine
       # container image is observed here via the frozen file list
-      # (sha256sum is coreutils: present in the fresh image, fails
-      # the step if any listed file is absent).
+      # (sha256sum is coreutils: present in the fresh image). A
+      # redirect, not a pipe: the step fails if sha256sum fails (a
+      # `| tee` would report tee's status; no pipefail here).
       - name: Collect image fingerprint
         run: |
-          sha256sum /etc/os-release /usr/lib/x86_64-linux-gnu/libc.so.6 /var/lib/dpkg/status | tee image-fingerprint.txt
+          sha256sum /etc/os-release /usr/lib/x86_64-linux-gnu/libc.so.6 /var/lib/dpkg/status > "$HASKOKI_STEP_FINGERPRINT"
+          cat "$HASKOKI_STEP_FINGERPRINT"
       # Base packages before any checkout: without git installed,
       # actions/checkout falls back to a REST tarball without .git,
       # which the lane's PKCS11_CHECK_DIR validation would reject
@@ -1296,6 +1302,8 @@ jobs:
           install -m 0755 /tmp/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv
           rm -rf "$UV_TGZ" /tmp/uv-x86_64-unknown-linux-gnu
           uv --version
+          # Cold shared cache for the hermetic lane's controlled sync.
+          mkdir -p "$UV_CACHE_DIR"
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -42,7 +42,16 @@
 #   HASKOKI_LANE_HERMETIC 1: hermetic lane (closed env, wrapper-owned
 #                         uv provisioning, provenance; see header note)
 #   HASKOKI_LANE_CONTAINER 1 (with hermetic): run inside ubuntu:26.04
-#   HASKOKI_UV_BIN        uv binary (default: uv; version-asserted)
+#   HASKOKI_UV_BIN        uv binary (default: uv, resolved ONCE to an
+#                         absolute path; that exact path is version-
+#                         asserted AND executed for every phase)
+#   HASKOKI_STEP_FINGERPRINT  no-docker CI lane: the workflow step's
+#                         pristine image-fingerprint.txt (default
+#                         <work>/image-fingerprint.txt; the workflow
+#                         writes it OUTSIDE the checkout, which wipes
+#                         the workspace)
+#   HASKOKI_LANE_KEEP_RUNROOT 1: keep the per-run scratch dirs
+#                         (diagnostics; default: removed on exit)
 #   HASKOKI_CHECKER_PIN   expected checker HEAD (default: run-request
 #                         pin, else self-attested HEAD)
 #   HASKOKI_DOCKER_BIN    docker binary (default: docker)
@@ -93,12 +102,19 @@ lane_refuse() {
 
 _HH_CID=""
 _H_STAGE=""
+_H_RUNROOT=""
 _hh_cleanup() {
   if [ -n "$_HH_CID" ] && [ -n "${_H_DOCKER:-}" ]; then
     $_H_DOCKER rm "$_HH_CID" >/dev/null 2>&1 || true
   fi
   if [ -n "$_H_STAGE" ]; then
     rm -f "$_H_STAGE"
+  fi
+  # Per-run scratch (home/cwd/data/uv-fetch): removed on EVERY exit
+  # path (refusals included) so reruns neither accumulate residue nor
+  # inherit a previous run's HOME. Diagnostics may keep it.
+  if [ -n "$_H_RUNROOT" ] && [ "${HASKOKI_LANE_KEEP_RUNROOT:-0}" != "1" ]; then
+    rm -rf "$_H_RUNROOT"
   fi
 }
 
@@ -113,9 +129,13 @@ hermetic_inner_prologue() {
   sha256sum /etc/os-release /usr/lib/x86_64-linux-gnu/libc.so.6 \
     /var/lib/dpkg/status >/tmp/hsk-fp-early.txt \
     || fail "inner setup failed: pristine fingerprint"
+  chmod 0644 /tmp/hsk-fp-early.txt
   export DEBIAN_FRONTEND=noninteractive
   apt-get update || fail "inner setup failed: apt-get update"
-  apt-get install -y --no-install-recommends ca-certificates curl git python3 \
+  # The package list EQUALS the CI Base-packages step (the real
+  # bundle needs libgmp10/libffi8/libnuma1 to dlopen: doctor fails
+  # without them; asserted by test_inner_prologue_packages_match_ci).
+  apt-get install -y --no-install-recommends ca-certificates curl git python3 libgmp10 libffi8 libnuma1 \
     || fail "inner setup failed: apt-get install"
   rm -rf /tmp/uv-x86_64-unknown-linux-gnu /tmp/uv.tgz
   curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VER}/uv-x86_64-unknown-linux-gnu.tar.gz" \
@@ -128,12 +148,37 @@ hermetic_inner_prologue() {
 }
 
 hermetic_observe() {
-  # Print the tag's current Id (D_pre), refusing when uninspectable.
+  # Set _HO_DIGEST to the tag's current Id (D_pre), refusing when
+  # uninspectable. Callers read the variable: a refusal raised inside
+  # $(...) would only leave the subshell and be lost.
   _ho_image=$1
+  _HO_DIGEST=""
   _ho_d_pre=$($_H_DOCKER inspect --format '{{.Id}}' "$_ho_image" 2>/dev/null) \
     || lane_refuse "lane image missing: $_ho_image"
   [ -n "$_ho_d_pre" ] || lane_refuse "lane image missing: $_ho_image"
-  printf '%s' "$_ho_d_pre"
+  _HO_DIGEST="$_ho_d_pre"
+}
+
+# Remove every artifact this lane run publishes (or whose presence a
+# later receipt would read as THIS run's evidence) BEFORE the first
+# refusal can happen, in every evidence location: a refused or failed
+# rerun in a reused dir must never leave a previous run's provenance,
+# fingerprint or results behind (the W5 stale-reuse class).
+# $1 = also remove the image fingerprint (modes that write one); a
+# file that IS the workflow step's source fingerprint is kept.
+lane_clear_stale() {
+  _lcs_fp=$1
+  for _lcs_dir in "$_H_OUTDIR" "${HASKOKI_EVIDENCE_DIR:-}"; do
+    [ -n "$_lcs_dir" ] || continue
+    rm -f "$_lcs_dir/lane-provenance-$LANE.json"
+    if [ "$_lcs_fp" = "1" ]; then
+      if [ -n "${_H_STEP_FP:-}" ] && [ "$_lcs_dir/image-fingerprint.txt" -ef "$_H_STEP_FP" ]; then
+        continue
+      fi
+      rm -f "$_lcs_dir/image-fingerprint.txt"
+    fi
+  done
+  rm -f "$_H_OUT"
 }
 
 hermetic_create_assert_start() {
@@ -180,8 +225,12 @@ hermetic_phase_run() {
 hermetic_provenance() {
   # Write lane-provenance-<lane>.json beside OUT from validated vars.
   _H_PROV="$_H_OUTDIR/lane-provenance-$LANE.json"
-  _H_FP_SHA=$(sha256sum "$_H_FP" | cut -d' ' -f1) \
-    || lane_refuse "fingerprint unreadable"
+  if [ -n "$_H_FP" ]; then
+    _H_FP_SHA=$(sha256sum "$_H_FP" | cut -d' ' -f1) \
+      || lane_refuse "fingerprint unreadable"
+  else
+    _H_FP_SHA="none"
+  fi
   _H_LOCK_SHA=$(sha256sum "$_H_CHECKER/uv.lock" | cut -d' ' -f1) \
     || lane_refuse "lockfile unreadable"
   _H_CFG_SHA=$(sha256sum "$_H_CFG" | cut -d' ' -f1) \
@@ -195,7 +244,7 @@ hermetic_provenance() {
     CFG="$_H_CFG" CACHE="$_H_CACHE" HOMEF="$_H_HOME" \
     CWDF="$_H_CWD" VENV="$_H_VENV" DATAC="$_H_DATA_CALLER" \
     FLUSHC="$_H_FLUSH_CALLER" EXTRA="$_H_EXTRA_STATE" \
-    UVB="$_H_UV" VRES="$_H_VRES" VVER="$_H_VVER" VSKIP="$_H_VSKIP" \
+    UVB="$_H_UV" MODE="$_H_MODE" VRES="$_H_VRES" VVER="$_H_VVER" VSKIP="$_H_VSKIP" \
     python3 - <<'PYEOF' || lane_refuse "provenance unwritable"
 import hashlib, json, os
 e = os.environ
@@ -216,7 +265,7 @@ doc = {
     "interp": e["INTERP"], "interpver": e["INTERPV"],
     "img_local": e["IMGL"], "img_ci": "pending",
     "mounts": e["MOUNTS"], "data": e["DATAE"], "args": e["EXTRA"],
-    "fp": e["FPS"],
+    "fp": e["FPS"], "mode": e["MODE"],
     "ctrl": {"checker_dir": e["CHECKER"], "checker_pin": e["PIN"],
              "pin_source": e["PINSRC"], "config": e["CFG"],
              "cache_dir": e["CACHE"],
@@ -256,9 +305,22 @@ hermetic_main() {
     || fail "lane must be fast, kat or fuzz"
   LANE="$_H_LANE"
   _H_INNER="${HASKOKI_LANE_INNER:-0}"
-  trap '_hh_cleanup' EXIT INT TERM
-  if [ "$_H_INNER" = "1" ]; then
+  trap '_hh_cleanup' EXIT
+  trap '_hh_cleanup; exit 130' INT
+  trap '_hh_cleanup; exit 143' TERM
+  if [ "$_H_INNER" = "1" ] && [ "${HASKOKI_LANE_STAGE:-1}" = "1" ]; then
+    # Stage 1 (root): provision the container userland + pinned uv,
+    # then DROP to the invoking user's uid:gid for the lane itself,
+    # so everything the lane writes into the bind mounts is owned by
+    # the invoker (no root-owned residue the invoker cannot remove).
     hermetic_inner_prologue
+    if [ "$(id -u)" = "0" ] && [ -n "${HASKOKI_LANE_UID:-}" ] \
+      && [ "${HASKOKI_LANE_UID}" != "0" ]; then
+      exec setpriv "--reuid=$HASKOKI_LANE_UID" \
+        "--regid=${HASKOKI_LANE_GID:-$HASKOKI_LANE_UID}" --clear-groups \
+        env HOME=/tmp HASKOKI_LANE_STAGE=2 bash "$0" "$@" \
+        || fail "inner privilege drop failed"
+    fi
   fi
   _H_WORK=$(pwd -P) || fail "cannot resolve work dir"
   case "$_H_ART_IN" in
@@ -269,6 +331,32 @@ hermetic_main() {
     /*) _H_OUT="$_H_OUT_IN" ;;
     *) _H_OUT="$_H_WORK/$_H_OUT_IN" ;;
   esac
+  _H_OUTDIR=$(dirname "$_H_OUT")
+  _H_DOCKER="${HASKOKI_DOCKER_BIN:-docker}"
+  # Execution mode (decided BEFORE any refusal so stale artifacts are
+  # cleared first): container-inner | container (outer, containerize)
+  # | ci-host (no docker daemon: the CI job IS the container) | host
+  # (docker around but NOT containerized: records no image identity).
+  _H_NODOCKER=0
+  if [ "$_H_INNER" = "1" ]; then
+    _H_MODE="container-inner"
+  elif [ "${HASKOKI_LANE_CONTAINER:-0}" = "1" ]; then
+    _H_MODE="container"
+  elif ! command -v "$_H_DOCKER" >/dev/null 2>&1; then
+    _H_MODE="ci-host"
+    _H_NODOCKER=1
+  else
+    _H_MODE="host"
+  fi
+  _H_STEP_FP=""
+  if [ "$_H_MODE" = "ci-host" ]; then
+    _H_STEP_FP="${HASKOKI_STEP_FINGERPRINT:-$_H_WORK/image-fingerprint.txt}"
+  fi
+  if [ "$_H_MODE" = "host" ]; then
+    lane_clear_stale 0
+  else
+    lane_clear_stale 1
+  fi
   _H_SO="$_H_ART/lib/libhaskoki.so"
   [ -f "$_H_SO" ] || fail "artifact module missing: $_H_SO (run: scripts/make-release.sh)"
   # Entry checks (pure shell): extra args, DATA_DIR at entry, PINs.
@@ -302,31 +390,42 @@ hermetic_main() {
     lane_refuse "pin deviation (provisioning-time defaults only)"
   fi
   _H_FLUSH_CALLER="${PKCS11_CHECK_COUNTERS_FLUSH_K:-unset}"
-  # Tools: uv (version-asserted), docker, cache, config, checker.
-  _H_UV="${HASKOKI_UV_BIN:-uv}"
-  _H_UV_VER_OUT=$("$_H_UV" --version 2>/dev/null) \
-    || lane_refuse "uv unavailable: $_H_UV"
-  _H_UV_VER_TOK=$(printf '%s' "$_H_UV_VER_OUT" | cut -d' ' -f2)
-  [ "$_H_UV_VER_TOK" = "$UV_VER" ] \
-    || lane_refuse "uv version mismatch (want $UV_VER, got $_H_UV_VER_TOK)"
+  # Tools: uv (resolved ONCE to an absolute path, that exact path
+  # version-asserted and later executed -- the closed phase PATH
+  # would otherwise resolve a DIFFERENT `uv`), docker, cache, config,
+  # checker. The OUTER of a containerized lane never runs uv (the
+  # inner provisions + asserts the pinned binary), so it needs none.
+  if [ "$_H_MODE" = "container" ]; then
+    _H_UV="${HASKOKI_UV_BIN:-uv}"
+  else
+    _H_UV_IN="${HASKOKI_UV_BIN:-uv}"
+    case "$_H_UV_IN" in
+      */*) _H_UV="$_H_UV_IN" ;;
+      *) _H_UV=$(command -v "$_H_UV_IN" 2>/dev/null) \
+           || lane_refuse "uv unavailable: $_H_UV_IN" ;;
+    esac
+    case "$_H_UV" in
+      /*) ;;
+      *) _H_UV="$_H_WORK/$_H_UV" ;;
+    esac
+    _H_UV_VER_OUT=$("$_H_UV" --version 2>/dev/null) \
+      || lane_refuse "uv unavailable: $_H_UV"
+    _H_UV_VER_TOK=$(printf '%s' "$_H_UV_VER_OUT" | cut -d' ' -f2)
+    [ "$_H_UV_VER_TOK" = "$UV_VER" ] \
+      || lane_refuse "uv version mismatch (want $UV_VER, got $_H_UV_VER_TOK)"
+  fi
   [ -n "${UV_CACHE_DIR:-}" ] || lane_refuse "uv-cache unset"
   case "$UV_CACHE_DIR" in
     /*) _H_CACHE="$UV_CACHE_DIR" ;;
     *) _H_CACHE="$_H_WORK/$UV_CACHE_DIR" ;;
   esac
-  [ -d "$_H_CACHE" ] || lane_refuse "uv-cache missing: $_H_CACHE"
-  _H_DOCKER="${HASKOKI_DOCKER_BIN:-docker}"
-  _H_NODOCKER=0
-  if [ "$_H_INNER" != "1" ] \
+  # A cold cache is honest (the CI job has none yet): provision it
+  # here so the controlled sync never meets a missing dir.
+  mkdir -p "$_H_CACHE" 2>/dev/null || true
+  [ -d "$_H_CACHE" ] || lane_refuse "uv-cache uncreatable: $_H_CACHE"
+  if [ "$_H_MODE" = "container" ] \
     && ! command -v "$_H_DOCKER" >/dev/null 2>&1; then
-    # No docker: containerize requests refuse (cannot honor); host
-    # lanes proceed with img_local=pending (the CI fast job IS a
-    # hermetic lane without docker; bank-run keeps its own no-docker
-    # gate upstream).
-    if [ "${HASKOKI_LANE_CONTAINER:-0}" = "1" ]; then
-      lane_refuse "no-docker (containerize needs docker)"
-    fi
-    _H_NODOCKER=1
+    lane_refuse "no-docker (containerize needs docker)"
   fi
   _H_CFG="${HASKOKI_CONFIG:-$_H_WORK/scripts/ci-backend.toml}"
   case "$_H_CFG" in
@@ -384,17 +483,18 @@ PYEOF
   echo "module: $_H_SO"
   echo "config: $_H_CFG"
   echo "marker: $_H_MARKER"
-  echo "mode: hermetic$([ "$_H_INNER" = "1" ] && echo " (inner)" || echo "")"
+  echo "mode: hermetic ($_H_MODE)"
   # Containerize (outer only).
   if [ "$_H_INNER" != "1" ] \
     && [ "${HASKOKI_LANE_CONTAINER:-0}" = "1" ]; then
     hermetic_containerize
     exit $?
   fi
-  # Fresh run dirs under the OUT dir (auditable, test-cleaned).
-  _H_OUTDIR=$(dirname "$_H_OUT")
+  # Fresh run dirs under the OUT dir (unique per run -- $$ is 1 in
+  # every container --, removed by the exit trap).
   mkdir -p "$_H_OUTDIR" || fail "cannot create $_H_OUTDIR"
-  _H_RUNROOT="$_H_OUTDIR/lane-run-$_H_LANE-$$"
+  _H_RUNROOT=$(mktemp -d "$_H_OUTDIR/lane-run-$_H_LANE-XXXXXX") \
+    || fail "cannot create run root"
   mkdir -p "$_H_RUNROOT/home" "$_H_RUNROOT/cwd" \
     || fail "cannot create run dirs"
   _H_HOME="$_H_RUNROOT/home"
@@ -420,14 +520,11 @@ PYEOF
       || lane_refuse "inner missing mount record"
     _H_IMG="$HASKOKI_LANE_IMG_LOCAL"
     _H_MOUNTS="$HASKOKI_LANE_MOUNTS"
-  elif [ "$_H_NODOCKER" = "1" ]; then
-    _H_IMG="pending"
-    _H_MOUNTS="none"
   else
-    _H_IMG_PRE_HOST=$(hermetic_observe "$HERMETIC_IMAGE")
-    hermetic_create_assert_start "$_H_IMG_PRE_HOST" \
-      "$HERMETIC_IMAGE" true
-    _H_IMG="$_HH_DIGEST"
+    # ci-host / host: the lane runs HERE, not in a container this
+    # wrapper created or observed: no image digest is recorded
+    # (`pending`, mounts `none`); a host run claims no image identity.
+    _H_IMG="pending"
     _H_MOUNTS="none"
   fi
   # Provision: select interpreter, sync, verify after every sync.
@@ -531,41 +628,45 @@ except (OSError, ValueError, KeyError, TypeError) as e:
 PYEOF
   _H_STAGE=""
   echo "envelope: checker $_H_HEAD recorded in $_H_OUT"
-  # Fingerprint: inner collects inside THE lane container; host
-  # observes a fresh same-tag container via the frozen command.
+  # Fingerprint: inner collects inside THE lane container; the CI
+  # (no docker) lane consumes the workflow step's pristine
+  # collection from inside the very container it runs in; a host
+  # run (docker around, no container) has no honest image
+  # observation and records none.
   _H_FP="$_H_OUTDIR/image-fingerprint.txt"
   if [ "$_H_INNER" = "1" ]; then
     [ -f /tmp/hsk-fp-early.txt ] \
       || lane_refuse "inner produced no pristine fingerprint"
     cp /tmp/hsk-fp-early.txt "$_H_FP" \
       || lane_refuse "fingerprint failed"
-  elif [ "$_H_NODOCKER" = "1" ]; then
-    # CI job container: no daemon to observe a fresh image with; the
-    # workflow's fingerprint step (BEFORE Base packages) already
-    # collected the pristine observation at the work root -- consume
-    # it (completeness-validated below like any collection). An
-    # absent file refuses LOUDLY (never a host-dependent silent
-    # fallback).
-    _H_STEP_FP="$_H_WORK/image-fingerprint.txt"
+  elif [ "$_H_MODE" = "ci-host" ]; then
+    # The workflow's fingerprint step (BEFORE Base packages) already
+    # collected the pristine observation at a path the checkout
+    # cannot wipe -- consume it (completeness-validated below like
+    # any collection). An absent file refuses LOUDLY (never a
+    # host-dependent silent fallback).
     [ -f "$_H_STEP_FP" ] || lane_refuse \
       "no step-collected image-fingerprint.txt at $_H_STEP_FP (no docker: pre-collect via the frozen sha256sum command)"
-    cp "$_H_STEP_FP" "$_H_FP" || lane_refuse "fingerprint copy failed"
+    if [ ! "$_H_STEP_FP" -ef "$_H_FP" ]; then
+      cp "$_H_STEP_FP" "$_H_FP" || lane_refuse "fingerprint copy failed"
+    fi
   else
-    $_H_DOCKER run --rm "$HERMETIC_IMAGE" sha256sum /etc/os-release \
-      /usr/lib/x86_64-linux-gnu/libc.so.6 /var/lib/dpkg/status \
-      >"$_H_FP" || lane_refuse "fingerprint failed"
+    _H_FP=""
   fi
-  [ "$(wc -l <"$_H_FP" | tr -d ' ')" = "3" ] \
-    || lane_refuse "fingerprint incomplete"
-  grep -q /etc/os-release "$_H_FP" \
-    && grep -q /usr/lib/x86_64-linux-gnu/libc.so.6 "$_H_FP" \
-    && grep -q /var/lib/dpkg/status "$_H_FP" \
-    || lane_refuse "fingerprint incomplete"
+  if [ -n "$_H_FP" ]; then
+    [ "$(wc -l <"$_H_FP" | tr -d ' ')" = "3" ] \
+      || lane_refuse "fingerprint incomplete"
+    grep -q /etc/os-release "$_H_FP" \
+      && grep -q /usr/lib/x86_64-linux-gnu/libc.so.6 "$_H_FP" \
+      && grep -q /var/lib/dpkg/status "$_H_FP" \
+      || lane_refuse "fingerprint incomplete"
+  fi
   hermetic_resolve_rev
   hermetic_provenance
-  if [ "$_H_INNER" != "1" ] && [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
+  if [ "$_H_INNER" != "1" ] && [ -n "$_H_FP" ] \
+    && [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
     _H_EVF="$HASKOKI_EVIDENCE_DIR/image-fingerprint.txt"
-    if [ "$_H_EVF" != "$_H_FP" ]; then
+    if [ ! "$_H_EVF" -ef "$_H_FP" ]; then
       cp "$_H_FP" "$_H_EVF" || lane_refuse "fingerprint copy failed"
     fi
   fi
@@ -623,7 +724,8 @@ hermetic_containerize() {
   mkdir -p "$_H_OUTDIR_HOST" || fail "cannot create $_H_OUTDIR_HOST"
   _H_PAIRS="$_H_WORK:/hsk/work:rw,$_H_OUTDIR_HOST:/hsk/out:rw,$_H_CACHE:/hsk/cache:rw,$_H_ART:/hsk/artifact:ro,$_H_CFG:/hsk/config/ci-backend.toml:ro"
   hermetic_resolve_rev
-  _H_IMG_PRE=$(hermetic_observe "$HERMETIC_IMAGE")
+  hermetic_observe "$HERMETIC_IMAGE"
+  _H_IMG_PRE="$_HO_DIGEST"
   set -- \
     -v "$_H_WORK:/hsk/work:rw" \
     -v "$_H_OUTDIR_HOST:/hsk/out:rw" \
@@ -641,6 +743,8 @@ hermetic_containerize() {
     -e "HASKOKI_LANE_MOUNTS=$_H_PAIRS" \
     -e "HASKOKI_LANE_IMG_LOCAL=$_H_IMG_PRE" \
     -e "HASKOKI_LANE_REV=$_H_REV" \
+    -e "HASKOKI_LANE_UID=$(id -u)" \
+    -e "HASKOKI_LANE_GID=$(id -g)" \
     -e "PKCS11_CHECK_PIN=${PKCS11_CHECK_PIN:-1234}" \
     -e "PKCS11_CHECK_SO_PIN=${PKCS11_CHECK_SO_PIN:-5678}"
   if [ -n "$_H_FUZZDATA" ]; then
@@ -688,6 +792,14 @@ ART="$2"
 OUT="${3:-pkcs11-$LANE-results.json}"
 
 [ "$LANE" = "fast" ] || [ "$LANE" = "kat" ] || [ "$LANE" = "fuzz" ] || fail "lane must be fast, kat or fuzz"
+# A non-hermetic run records no lane provenance: a previous hermetic
+# run's record in a reused evidence dir must not survive to be read
+# as THIS run's `lane:` row (stale-reuse class; cleared before any
+# refusal below).
+rm -f "$(dirname "$OUT")/lane-provenance-$LANE.json"
+if [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
+  rm -f "$HASKOKI_EVIDENCE_DIR/lane-provenance-$LANE.json"
+fi
 SO="$ART/lib/libhaskoki.so"
 [ -f "$SO" ] || fail "artifact module missing: $SO (run: scripts/make-release.sh)"
 CFG="${HASKOKI_CONFIG:-scripts/ci-backend.toml}"

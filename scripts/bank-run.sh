@@ -1376,23 +1376,23 @@ bank_admit_current() {
   _bac_journal="$_bac_store/.prune-$REV-$RUN_ID.json"
   bank_identity_gate || exit 1
   bank_verify_receipt || exit 1
+  # Task 2f stage 5: the image fingerprint is a MANDATORY generation
+  # member (Task 0 frozen: it joins BOTH store-read sets at stage 5):
+  # no fingerprint, no admission (checked BEFORE any generation dir
+  # exists, so a refusal leaves no unlinked residue).
+  [ -f "$EVIDENCE_DIR/image-fingerprint.txt" ] || {
+    printf 'bank-run: no image fingerprint in the evidence dir; refusing admission\n' >&2
+    exit 1
+  }
   mkdir -p "$_bac_store/$_bac_gen" || exit 1
   cp "$EVIDENCE_DIR/receipt.txt" "$_bac_store/$_bac_gen/receipt.txt" \
     || exit 1
-  # Task 2f: image fingerprint joins the generation when the lane
-  # produced one (members stay receipt-only otherwise).
-  _bac_fp=0
-  if [ -f "$EVIDENCE_DIR/image-fingerprint.txt" ]; then
-    cp "$EVIDENCE_DIR/image-fingerprint.txt" \
-      "$_bac_store/$_bac_gen/fingerprint" || exit 1
-    _bac_fp=1
-  fi
+  cp "$EVIDENCE_DIR/image-fingerprint.txt" \
+    "$_bac_store/$_bac_gen/fingerprint" || exit 1
   python3 - "$_bac_store/$_bac_gen/generation.json" "$REV" \
-    "$RUN_ID" "$_bac_fp" <<'PYEOF' || exit 1
+    "$RUN_ID" <<'PYEOF' || exit 1
 import json, sys
-members = ["generation.json", "receipt.txt"]
-if sys.argv[4] == "1":
-    members.append("fingerprint")
+members = ["generation.json", "receipt.txt", "fingerprint"]
 doc = {"rev": sys.argv[2], "run_id": sys.argv[3],
        "members": sorted(members)}
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
@@ -2022,26 +2022,42 @@ resolve_lane_id() {
   resolve_image_id "ubuntu:26.04"
 }
 
-# Task 2f: hermetic lane setup (gated on HASKOKI_LANE_HERMETIC=1 in
-# this process): docker required for lane steps, shared uv-cache
-# default, hermetic flags exported to the runner env (via export,
-# never on the frozen invocation line).
+# Task 2f: hermetic lane setup. The bankable lane is the HERMETIC,
+# CONTAINERIZED lane BY DEFAULT (plan: the wrapper containerizes the
+# local lane; bank-run REQUIRES docker for lane steps -- absent ->
+# refuse closed, frozen reason `no-docker`). Exports reach the runner
+# (and so run-gates -> lane) via export, never on the frozen
+# invocation line.
+#   HASKOKI_LANE_HERMETIC  unset/empty/1 -> hermetic (default);
+#                          0 -> EXPLICIT opt-out: the legacy
+#                          non-hermetic lane (diagnostics only: no
+#                          `lane:` provenance row; stated loudly).
+#   HASKOKI_LANE_CONTAINER default 1 (containerized).
+#   UV_CACHE_DIR           default $EVIDENCE_DIR/uv-cache (the lane
+#                          provisions the directory).
+# Docker is required regardless of the opt-out: the controller's own
+# lane-image handshake (below) and fingerprint need it.
 bank_hermetic_setup() {
-  [ "${HASKOKI_LANE_HERMETIC:-0}" = "1" ] || return 0
   _bhs_docker="${HASKOKI_DOCKER_BIN:-docker}"
   command -v "$_bhs_docker" >/dev/null 2>&1 || {
     printf 'bank-run: no-docker: lane steps need docker\n' >&2
     exit 1
   }
+  case "${HASKOKI_LANE_HERMETIC:-}" in
+    ""|1) HASKOKI_LANE_HERMETIC=1 ;;
+    0)
+      printf 'bank-run: HASKOKI_LANE_HERMETIC=0: explicit opt-out; the lane runs NON-hermetic (no lane: provenance row)\n' >&2
+      ;;
+    *)
+      printf 'bank-run: HASKOKI_LANE_HERMETIC must be 0 or 1\n' >&2
+      exit 1
+      ;;
+  esac
+  export HASKOKI_LANE_HERMETIC
   if [ -z "${UV_CACHE_DIR:-}" ]; then
     UV_CACHE_DIR="$EVIDENCE_DIR/uv-cache"
-    mkdir -p "$UV_CACHE_DIR" || {
-      printf 'bank-run: cannot create uv-cache\n' >&2
-      exit 1
-    }
   fi
   export UV_CACHE_DIR
-  export HASKOKI_LANE_HERMETIC=1
   if [ -z "${HASKOKI_LANE_CONTAINER+set}" ]; then
     HASKOKI_LANE_CONTAINER=1
   fi
@@ -2051,6 +2067,10 @@ bank_hermetic_setup() {
 # Task 2f: bank-run observes the ACTUAL lane container digest via
 # CREATE/INSPECT/START (D_pre -> create -> D_run -> assert -> start
 # -a -> rm, CID removal trap-armed) and prints the ASSERTED digest.
+# The started container runs the frozen fingerprint command (the
+# lane-command analog on a pristine same-digest container): its output
+# becomes $EVIDENCE_DIR/image-fingerprint.txt (admission needs it; a
+# containerized lane overwrites it with its own in-container collection).
 bank_lane_handshake() {
   _blh_docker="${HASKOKI_DOCKER_BIN:-docker}"
   _blh_pre=$("$_blh_docker" inspect --format '{{.Id}}' \
@@ -2062,7 +2082,9 @@ bank_lane_handshake() {
     printf 'bank-run: lane image missing: %s\n' "ubuntu:26.04" >&2
     exit 1
   }
-  _blh_cid=$("$_blh_docker" create "ubuntu:26.04" true 2>/dev/null) \
+  _blh_cid=$("$_blh_docker" create "ubuntu:26.04" sha256sum \
+    /etc/os-release /usr/lib/x86_64-linux-gnu/libc.so.6 \
+    /var/lib/dpkg/status 2>/dev/null) \
     || {
       printf 'bank-run: lane create failed\n' >&2
       exit 1
@@ -2074,12 +2096,23 @@ bank_lane_handshake() {
     printf 'bank-run: lane image digest mismatch (tag moved)\n' >&2
     exit 1
   fi
-  "$_blh_docker" start -a "$_blh_cid" >/dev/null 2>&1 || {
+  _blh_fp="$EVIDENCE_DIR/image-fingerprint.txt"
+  rm -f "$_blh_fp"
+  "$_blh_docker" start -a "$_blh_cid" >"$_blh_fp" 2>/dev/null || {
     "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
+    rm -f "$_blh_fp"
     printf 'bank-run: lane start failed\n' >&2
     exit 1
   }
   "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
+  if [ "$(wc -l <"$_blh_fp" | tr -d ' ')" != "3" ] \
+    || ! grep -q /etc/os-release "$_blh_fp" \
+    || ! grep -q /usr/lib/x86_64-linux-gnu/libc.so.6 "$_blh_fp" \
+    || ! grep -q /var/lib/dpkg/status "$_blh_fp"; then
+    rm -f "$_blh_fp"
+    printf 'bank-run: lane fingerprint incomplete\n' >&2
+    exit 1
+  fi
   printf '%s' "$_blh_pre"
 }
 
@@ -2612,10 +2645,16 @@ fi
 # dispatch task mode on the stale snapshot with the latch clear. Resolving
 # first keeps the lookup inside the sampled window (the sample below
 # observes drift the lookup raced with); the retained ID feeds FINAL.
-if [ "${HASKOKI_LANE_HERMETIC:-0}" = "1" ]; then
-  LANE_ID=$(bank_lane_handshake) || exit 1
+LANE_ID=$(bank_lane_handshake) || exit 1
+# A malformed lane Id (not sha256:<64 hex>) is recorded as unresolved
+# (null), exactly as before: the ID is evidence only.
+_lid_hex=${LANE_ID#sha256:}
+if [ "$_lid_hex" = "$LANE_ID" ] || [ "${#_lid_hex}" -ne 64 ]; then
+  LANE_ID=""
 else
-  LANE_ID=$(resolve_lane_id)
+  case "$_lid_hex" in
+    *[!0-9a-f]*) LANE_ID="" ;;
+  esac
 fi
 
 # --- post-reclassification identity sample (third latch observation) ---

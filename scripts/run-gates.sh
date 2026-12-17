@@ -655,6 +655,38 @@ PYEOF
       echo "fast-lane FAIL bundle-error"
       return 1
     fi
+    # Task 2f: the lane runs HERMETIC and CONTAINERIZED by default
+    # (plan: docker REQUIRED for lane steps; absent -> refuse closed,
+    # frozen reason no-docker). HASKOKI_LANE_HERMETIC=0 is the EXPLICIT
+    # opt-out (the legacy non-hermetic lane: diagnostics only, no
+    # `lane:` provenance row). bank-run exports the same defaults; this
+    # block makes a direct run-gates invocation agree with it. The
+    # lane CALL below is byte-identical to the banked one.
+    case "${HASKOKI_LANE_HERMETIC:-}" in
+      ""|1) HASKOKI_LANE_HERMETIC=1 ;;
+      0) ;;
+      *)
+        printf '%s\n' "fast-lane FAIL lane-error detail='HASKOKI_LANE_HERMETIC must be 0 or 1'"
+        echo "fast-lane FAIL lane-error"
+        return 1
+        ;;
+    esac
+    export HASKOKI_LANE_HERMETIC
+    if [ "$HASKOKI_LANE_HERMETIC" = "1" ]; then
+      if ! command -v "${HASKOKI_DOCKER_BIN:-docker}" >/dev/null 2>&1; then
+        printf '%s\n' "fast-lane FAIL lane-error detail='no-docker'"
+        echo "fast-lane FAIL lane-error"
+        return 1
+      fi
+      if [ -z "${HASKOKI_LANE_CONTAINER+set}" ]; then
+        HASKOKI_LANE_CONTAINER=1
+      fi
+      export HASKOKI_LANE_CONTAINER
+      if [ -z "${UV_CACHE_DIR:-}" ]; then
+        UV_CACHE_DIR="$_FAST_DIR/uv-cache"
+      fi
+      export UV_CACHE_DIR
+    fi
     # Lane destinations are OWNED before the launch is attempted: the
     # results path + both logs must be establishable as writable files
     # first (a destination that cannot be made writable IS the refusal
