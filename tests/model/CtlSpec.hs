@@ -37,7 +37,7 @@ spec = testGroup "Haskoki-ctl"
   , testCase "capabilities scopes the native engine binding" caseNativeScope
   , testCase "scenario run executes deterministically" caseScenario
   , testCase "scenario fixture carries no ignored rules" caseScenarioRulesEmpty
-  , testCase "scenario file keeps a non-ASCII name (R6 F-3)" caseScenarioUtf8Name
+  , testCase "scenario file keeps a non-ASCII name" caseScenarioUtf8Name
   , testCase "help never claims live control" caseHelpHonest
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "interfaces line names configured and effective values" caseInterfacesEffective
@@ -436,7 +436,7 @@ caseHelpHonest = do
   assertBool "no live-control claim" (not ("live control" `isInfixOf` h))
 
 -- | The scenario-file loader shares the control parser: a raw UTF-8
--- scenario name parses to the same code points (R6 F-3 control).
+-- scenario name parses to the same code points (control).
 caseScenarioUtf8Name :: IO ()
 caseScenarioUtf8Name = do
   let body = TE.encodeUtf8 (T.pack

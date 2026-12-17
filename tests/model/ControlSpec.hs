@@ -31,9 +31,9 @@ spec = testGroup "Control"
   , testCase "mutations need a test-enabled instance" caseTestGate
   , testCase "responses fit the budget (paginated)" casePaginated
   , testCase "unsafe-debug gates test key/PIN material" caseUnsafeDebug
-  , testCase "request strings are UTF-8 and echo exactly (R6 F-3)" caseUtf8Echo
-  , testCase "invalid UTF-8 request is malformed_json (R6 F-3)" caseInvalidUtf8
-  , testCase "surrogate-pair escape round-trips (R6 F-3)" caseSurrogatePair
+  , testCase "request strings are UTF-8 and echo exactly" caseUtf8Echo
+  , testCase "invalid UTF-8 request is malformed_json" caseInvalidUtf8
+  , testCase "surrogate-pair escape round-trips" caseSurrogatePair
   ]
 
 mkState :: Bool -> Bool -> IO ControlState
@@ -206,3 +206,15 @@ caseSurrogatePair = do
   let req = BC8.pack "{\"schema_version\":1,\"command\":\"status\",\"arguments\":{},\"correlation_id\":\"\\ud83d\\ude00\"}"
   (_, b, _) <- dispatchControl st req (Just 65536)
   assertEqual "astral correlation_id" (Just (JStr "\x1F600")) (replyField "correlation_id" b)
+  -- Range guards: only a high escape followed by a low escape
+  -- combines; everything else keeps one Char per escape.
+  let p = parseJson . BC8.pack
+  assertEqual "adjacent BMP escapes" (Right (JStr "\xe9\xe8")) (p "\"\\u00e9\\u00e8\"")
+  assertEqual "lone high" (Right (JStr "\xD83D")) (p "\"\\ud83d\"")
+  assertEqual "lone low" (Right (JStr "\xDE00")) (p "\"\\ude00\"")
+  assertEqual "high then BMP" (Right (JStr "\xD83D\xe9")) (p "\"\\ud83d\\u00e9\"")
+  assertEqual "BMP then lone low" (Right (JStr "\xe9\xDE00")) (p "\"\\u00e9\\ude00\"")
+  assertEqual "private-use then low" (Right (JStr "\xE000\xDE00")) (p "\"\\ue000\\ude00\"")
+  assertEqual "high then private-use" (Right (JStr "\xD83D\xE000")) (p "\"\\ud83d\\ue000\"")
+  assertEqual "reversed pair" (Right (JStr "\xDE00\xD83D")) (p "\"\\ude00\\ud83d\"")
+  assertEqual "lone surrogate re-renders" (BC8.pack "\"\\ud83d\"") (renderJson (JStr "\xD83D"))
