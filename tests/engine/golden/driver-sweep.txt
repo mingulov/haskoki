@@ -152,16 +152,16 @@ CKM_RSA_PKCS|generate-key|empty|keyless|GotCryptoError CryptoFailed "driver: mal
 CKM_RSA_PKCS|generate-key|malformed|keyless|GotCryptoError CryptoFailed "driver: keygen takes no mechanism params"
 CKM_RSA_PKCS|cipher-enc|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|cipher-enc|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_RSA_PKCS|cipher-enc|empty|present|GotBytes len=33 fnv=5d48f1c011af84ff
-CKM_RSA_PKCS|cipher-enc|empty|present-der|GotBytes len=33 fnv=79bdf9b1bd5ed64f
+CKM_RSA_PKCS|cipher-enc|empty|present|GotCryptoError CryptoBadKey "pkeyEncrypt" "PKCS#1 v1.5 sealing needs an RSA key"
+CKM_RSA_PKCS|cipher-enc|empty|present-der|GotCryptoError CryptoBadKey "pkeyEncrypt" "PKCS#1 v1.5 sealing needs an RSA key"
 CKM_RSA_PKCS|cipher-enc|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|cipher-enc|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_RSA_PKCS|cipher-enc|malformed|present|GotCryptoError CryptoFailed "driver: v1.5 cipher takes no mechanism parameters"
 CKM_RSA_PKCS|cipher-enc|malformed|present-der|GotCryptoError CryptoFailed "driver: v1.5 cipher takes no mechanism parameters"
 CKM_RSA_PKCS|cipher-dec|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|cipher-dec|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_RSA_PKCS|cipher-dec|empty|present|GotCryptoError CryptoAuthFailed "pkeyDecrypt"
-CKM_RSA_PKCS|cipher-dec|empty|present-der|GotCryptoError CryptoAuthFailed "pkeyDecrypt"
+CKM_RSA_PKCS|cipher-dec|empty|present|GotCryptoError CryptoBadKey "pkeyDecrypt" "PKCS#1 v1.5 opening needs an RSA key"
+CKM_RSA_PKCS|cipher-dec|empty|present-der|GotCryptoError CryptoBadKey "pkeyDecrypt" "PKCS#1 v1.5 opening needs an RSA key"
 CKM_RSA_PKCS|cipher-dec|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|cipher-dec|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_RSA_PKCS|cipher-dec|malformed|present|GotCryptoError CryptoFailed "driver: v1.5 cipher takes no mechanism parameters"
@@ -232,16 +232,16 @@ CKM_RSA_PKCS|msg-verify|malformed|present|GotCryptoError CryptoFailed "RSA v1.5 
 CKM_RSA_PKCS|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "RSA v1.5 takes empty mechanism parameters"
 CKM_RSA_PKCS|wrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|wrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_RSA_PKCS|wrap|empty|present|GotBytes len=33 fnv=5d48f1c011af84ff
-CKM_RSA_PKCS|wrap|empty|present-der|GotBytes len=33 fnv=79bdf9b1bd5ed64f
+CKM_RSA_PKCS|wrap|empty|present|GotCryptoError CryptoBadKey "pkeyEncrypt" "PKCS#1 v1.5 sealing needs an RSA key"
+CKM_RSA_PKCS|wrap|empty|present-der|GotCryptoError CryptoBadKey "pkeyEncrypt" "PKCS#1 v1.5 sealing needs an RSA key"
 CKM_RSA_PKCS|wrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|wrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_RSA_PKCS|wrap|malformed|present|GotCryptoError CryptoFailed "driver: v1.5 wrap takes no mechanism parameters"
 CKM_RSA_PKCS|wrap|malformed|present-der|GotCryptoError CryptoFailed "driver: v1.5 wrap takes no mechanism parameters"
 CKM_RSA_PKCS|unwrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|unwrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_RSA_PKCS|unwrap|empty|present|GotCryptoError CryptoAuthFailed "pkeyDecrypt"
-CKM_RSA_PKCS|unwrap|empty|present-der|GotCryptoError CryptoAuthFailed "pkeyDecrypt"
+CKM_RSA_PKCS|unwrap|empty|present|GotCryptoError CryptoBadKey "pkeyDecrypt" "PKCS#1 v1.5 opening needs an RSA key"
+CKM_RSA_PKCS|unwrap|empty|present-der|GotCryptoError CryptoBadKey "pkeyDecrypt" "PKCS#1 v1.5 opening needs an RSA key"
 CKM_RSA_PKCS|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RSA_PKCS|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_RSA_PKCS|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: v1.5 wrap takes no mechanism parameters"
@@ -290,7 +290,6 @@ CKM_RSA_PKCS|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_RSA_PKCS|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_RSA_PKCS|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_RSA_PKCS|verify-chained|empty|present|GotValid True
-CKM_RSA_PKCS|cipher-dec-chained|empty|present|GotBytes len=17 fnv=1cbee95015ce5620
 CKM_RSA_PKCS|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_RSA_9796|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_RSA_9796|digest|malformed|keyless|CryptoUnsupported<=fx>

@@ -293,8 +293,13 @@ instance CryptoBackend Synthetic where
       mkey <- resolveKeyBytes env key
       case mkey of
         B.EngineFail err -> pure (B.EngineFail err)
-        B.EngineOk kb ->
-          pure (B.EngineOk (classPkcs1Seal (signIdentity kb) input))
+        B.EngineOk kb -> case rsaModulusOf kb of
+          Nothing -> pure (B.EngineFail (BackendBadKey "pkeyEncrypt"
+            "PKCS#1 v1.5 sealing needs an RSA key"))
+          Just n -> case classPkcs1Seal (BS.length n) (signIdentity kb) input of
+            Just ct -> pure (B.EngineOk ct)
+            Nothing -> pure (B.EngineFail (BackendBadParam "pkeyEncrypt"
+              "PKCS#1 v1.5 input is wider than the modulus allows"))
   pkeyEncrypt be RsaX509 key input =
     runGuarded be "pkeyEncrypt" (x509Supported be) $ \env -> do
       mkey <- resolveKeyBytes env key
@@ -321,9 +326,16 @@ instance CryptoBackend Synthetic where
       mkey <- resolveKeyBytes env key
       case mkey of
         B.EngineFail err -> pure (B.EngineFail err)
-        B.EngineOk kb -> case classPkcs1Open (signIdentity kb) input of
-          Just pt -> pure (B.EngineOk pt)
-          Nothing -> pure (B.EngineFail (BackendAuthFailed "pkeyDecrypt"))
+        B.EngineOk kb -> case rsaModulusOf kb of
+          Nothing -> pure (B.EngineFail (BackendBadKey "pkeyDecrypt"
+            "PKCS#1 v1.5 opening needs an RSA key"))
+          Just n
+            | BS.length input /= BS.length n ->
+                pure (B.EngineFail (BackendBadParam "pkeyDecrypt"
+                  "PKCS#1 v1.5 input is not modulus-wide"))
+            | otherwise -> case classPkcs1Open (BS.length n) (signIdentity kb) input of
+                Just pt -> pure (B.EngineOk pt)
+                Nothing -> pure (B.EngineFail (BackendAuthFailed "pkeyDecrypt"))
   pkeyDecrypt be RsaX509 key input =
     runGuarded be "pkeyDecrypt" (x509Supported be) $ \env -> do
       mkey <- resolveKeyBytes env key

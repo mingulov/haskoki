@@ -3235,11 +3235,12 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
   Just targetMat <- pure (keyBytesOf target)
   -- Length queries answer the modulus width and plan no crypto.
   mapM_ (queryOk m2 st pubH targetH) [(rsaPkcsMech, BS.empty), (rsaOaepMech, oaep)]
-  -- Both paddings wrap the raw material. (The synthetic seal is
-  -- tag-sized, not modulus-wide; the modulus-wide real-backend
-  -- roundtrip is pinned in RoutingE2ESpec caseDriverRsaWrap.)
+  -- Both paddings wrap the raw material. (The synthetic v1.5 seal
+  -- is modulus-wide like the real row; the synthetic OAEP seal is
+  -- tag-sized. The real-backend roundtrip is pinned in
+  -- RoutingE2ESpec caseDriverRsaWrap.)
   blob15 <- wrapOk m2 st answer rsaPkcsMech BS.empty pubH targetH
-  assertEqual "v1.5 synthetic length" 32 (BS.length blob15)
+  assertEqual "v1.5 synthetic length" 256 (BS.length blob15)
   assertBool "v1.5 blob differs from plaintext" (blob15 /= targetMat)
   blobO <- wrapOk m2 st answer rsaOaepMech oaep pubH targetH
   assertEqual "oaep synthetic length" 32 (BS.length blobO)

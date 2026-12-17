@@ -1803,30 +1803,49 @@ caseOaepRoundtrip = withSynth "11" $ \env -> do
 casePkcs1Roundtrip :: IO ()
 casePkcs1Roundtrip = withSynth "11" $ \env -> do
   let oaep = RsaOaep (OaepParams D_SHA256 D_SHA256 BS.empty)
-  ct <- expectOk "seal" =<< pkeyEncrypt env RsaPkcs1 key32 "secret bytes"
-  assertEqual "tag growth" (BS.length "secret bytes" + 16) (BS.length ct)
-  pt <- expectOk "open" =<< pkeyDecrypt env RsaPkcs1 key32 ct
+  (priv, mPub) <- expectOk "gen rsa" =<< generateKey env (GenRSA 2048 65537)
+  pub <- case mPub of
+    Just p -> pure p
+    Nothing -> assertFailure "rsa gen must return a pair"
+  (otherPriv, _) <- expectOk "gen other rsa" =<< generateKey env (GenRSA 2048 65537)
+  ct <- expectOk "seal" =<< pkeyEncrypt env RsaPkcs1 pub "secret bytes"
+  assertEqual "modulus-wide" 256 (BS.length ct)
+  pt <- expectOk "open" =<< pkeyDecrypt env RsaPkcs1 priv ct
   assertEqual "reversible" "secret bytes" pt
-  -- Key binds, tampering and truncation fail shut.
+  -- Key binds, tampering fails shut.
   expectAuthFailed "wrong key rejected" =<<
-    pkeyDecrypt env RsaPkcs1 otherKey32 ct
+    pkeyDecrypt env RsaPkcs1 otherPriv ct
   expectAuthFailed "tampered rejected" =<<
-    pkeyDecrypt env RsaPkcs1 key32 (BS.map complement ct)
-  expectAuthFailed "short rejected" =<<
-    pkeyDecrypt env RsaPkcs1 key32 "short"
+    pkeyDecrypt env RsaPkcs1 priv (BS.map complement ct)
+  -- The libcrypto length rules: input over k-11 and ciphertext
+  -- that is not modulus-wide are parameter errors.
+  expectBadParam "overlong input" =<<
+    pkeyEncrypt env RsaPkcs1 pub (BS.replicate 246 0x41)
+  expectBadParam "short ciphertext" =<<
+    pkeyDecrypt env RsaPkcs1 priv "short"
+  expectBadParam "wide ciphertext" =<<
+    pkeyDecrypt env RsaPkcs1 priv (ct <> "x")
   -- Padding domains never cross-open: a v1.5 envelope is not
   -- OAEP, and an OAEP envelope is not v1.5.
-  ctO <- expectOk "seal oaep" =<< pkeyEncrypt env oaep key32 "secret bytes"
+  ctO <- expectOk "seal oaep" =<< pkeyEncrypt env oaep pub "secret bytes"
   assertBool "domains separate" (ctO /= ct)
   expectAuthFailed "oaep open of v1.5 rejected" =<<
-    pkeyDecrypt env oaep key32 ct
-  expectAuthFailed "v1.5 open of oaep rejected" =<<
-    pkeyDecrypt env RsaPkcs1 key32 ctO
-  -- Empty plaintext still seals (tag-only envelope).
-  ct0 <- expectOk "seal empty" =<< pkeyEncrypt env RsaPkcs1 key32 BS.empty
-  assertEqual "empty tag-only" 16 (BS.length ct0)
-  pt0 <- expectOk "open empty" =<< pkeyDecrypt env RsaPkcs1 key32 ct0
+    pkeyDecrypt env oaep priv ct
+  expectBadParam "v1.5 open of oaep rejected" =<<
+    pkeyDecrypt env RsaPkcs1 priv ctO
+  -- Boundary and empty plaintext seal modulus-wide and reverse.
+  ctB <- expectOk "seal boundary" =<<
+    pkeyEncrypt env RsaPkcs1 pub (BS.replicate 245 0x41)
+  assertEqual "boundary modulus-wide" 256 (BS.length ctB)
+  ptB <- expectOk "open boundary" =<< pkeyDecrypt env RsaPkcs1 priv ctB
+  assertEqual "boundary reversible" (BS.replicate 245 0x41) ptB
+  ct0 <- expectOk "seal empty" =<< pkeyEncrypt env RsaPkcs1 pub BS.empty
+  assertEqual "empty modulus-wide" 256 (BS.length ct0)
+  pt0 <- expectOk "open empty" =<< pkeyDecrypt env RsaPkcs1 priv ct0
   assertEqual "empty reversible" BS.empty pt0
+  -- A non-RSA key cannot seal.
+  expectBadKey "non-rsa key refused" =<<
+    pkeyEncrypt env RsaPkcs1 key32 "secret bytes"
 
 caseX509Roundtrip :: IO ()
 caseX509Roundtrip = withSynth "11" $ \env -> do

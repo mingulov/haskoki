@@ -477,31 +477,40 @@ oaepTagFrame :: ByteString -> OaepParams -> ByteString -> [ByteString]
 oaepTagFrame identity params body =
   "haskoki-synth/class-oaep-tag/v1" : identity : oaepParamFrame params ++ [body]
 
--- | Synthetic PKCS#1 v1.5 seal: the OAEP construction with its own
--- domain tags, so v1.5 and OAEP envelopes never cross-open. No
--- parameter framing (v1.5 carries none); the tag still binds
--- (identity, body), so a wrong key fails the open.
-classPkcs1Seal :: ByteString -> ByteString -> ByteString
-classPkcs1Seal identity input =
-  body <> prfBytes (frame (pkcs1TagFrame identity body)) 16
+-- | Synthetic PKCS#1 v1.5 seal over a @k@-byte modulus: the OAEP
+-- construction with its own domain tags, so v1.5 and OAEP envelopes
+-- never cross-open. The envelope is modulus-wide like the real
+-- row: a two-byte length and the input, zero-filled to @k - 8@
+-- bytes and XORed with the identity-keyed stream, then an 8-byte
+-- tag over (identity, body). Inputs over @k - 11@ bytes are
+-- 'Nothing' (the real row's bound), never a crash.
+classPkcs1Seal :: Int -> ByteString -> ByteString -> Maybe ByteString
+classPkcs1Seal k identity input
+  | k < 11 || BS.length input > k - 11 = Nothing
+  | otherwise = Just (body <> prfBytes (frame (pkcs1TagFrame identity body)) 8)
   where
-    body = BS.packZipWith xor
-      (prfBytes (frame (pkcs1StreamFrame identity)) (BS.length input))
-      input
+    n = BS.length input
+    plain = BS.pack [fromIntegral (n `div` 256), fromIntegral (n `mod` 256)]
+      <> input <> BS.replicate (k - 8 - 2 - n) 0
+    body = BS.packZipWith xor (prfBytes (frame (pkcs1StreamFrame identity)) (k - 8)) plain
 
--- | Open a synthetic v1.5 envelope: recompute the tag (mismatch is
--- 'Nothing'), then XOR back. Short inputs are 'Nothing', never a
--- crash.
-classPkcs1Open :: ByteString -> ByteString -> Maybe ByteString
-classPkcs1Open identity sealed
-  | BS.length sealed < 16 = Nothing
-  | not (ctEq tag (prfBytes (frame (pkcs1TagFrame identity body)) 16)) =
+-- | Open a synthetic v1.5 envelope of exactly @k@ bytes: recompute
+-- the tag (mismatch is 'Nothing'), XOR back, and read the length
+-- prefix (an out-of-range length is 'Nothing'). Wrong-width inputs
+-- are 'Nothing' too, never a crash; callers check the width first
+-- for the length-range code.
+classPkcs1Open :: Int -> ByteString -> ByteString -> Maybe ByteString
+classPkcs1Open k identity sealed
+  | BS.length sealed /= k || k < 11 = Nothing
+  | not (ctEq tag (prfBytes (frame (pkcs1TagFrame identity body)) 8)) =
       Nothing
-  | otherwise = Just (BS.packZipWith xor
-      (prfBytes (frame (pkcs1StreamFrame identity)) (BS.length body))
-      body)
+  | n > k - 11 = Nothing
+  | otherwise = Just (BS.take n (BS.drop 2 plain))
   where
-    (body, tag) = BS.splitAt (BS.length sealed - 16) sealed
+    (body, tag) = BS.splitAt (k - 8) sealed
+    plain = BS.packZipWith xor
+      (prfBytes (frame (pkcs1StreamFrame identity)) (k - 8)) body
+    n = fromIntegral (BS.index plain 0) * 256 + fromIntegral (BS.index plain 1)
 
 pkcs1StreamFrame :: ByteString -> [ByteString]
 pkcs1StreamFrame identity =

@@ -1804,6 +1804,26 @@ casePkcsCipherSynthetic = withSynth "11" $ \env -> do
         | otherwise = keyFor oid
   (ct, pt) <- roundPkcsCipher env resolve "hello-synth-v15"
   assertEqual "synthetic round-trip recovers" "hello-synth-v15" pt
+  assertEqual "synthetic ciphertext is modulus-wide" 256 (BS.length ct)
+  -- The same length rules as the libcrypto shim: k-11 input bound
+  -- (245 here) and a modulus-wide ciphertext on decrypt.
+  (ct245, pt245) <- roundPkcsCipher env resolve (BS.replicate 245 0x41)
+  assertEqual "synthetic boundary reversible" (BS.replicate 245 0x41) pt245
+  assertEqual "synthetic boundary modulus-wide" 256 (BS.length ct245)
+  (ct0, pt0) <- roundPkcsCipher env resolve BS.empty
+  assertEqual "synthetic empty reversible" BS.empty pt0
+  assertEqual "synthetic empty modulus-wide" 256 (BS.length ct0)
+  (opsO, finO, _) <- runCipherOneShot env resolve F_Encrypt SlotEncrypt
+    OpEncrypt pkcsEncKeyP (BS.replicate 246 0x41)
+  assertEqual "synthetic overlong encrypt code" CKR_DATA_LEN_RANGE (soCode finO)
+  assertEqual "synthetic overlong encrypt frees" [] (activeSlots opsO)
+  mapM_ (\n -> do
+    (opsL, finL, _) <- runCipherOneShot env resolve F_Decrypt SlotDecrypt
+      OpDecrypt pkcsDecKeyP (BS.replicate n 0x00)
+    assertEqual ("synthetic decrypt length " ++ show n)
+      CKR_ENCRYPTED_DATA_LEN_RANGE (soCode finL)
+    assertEqual ("synthetic decrypt length frees " ++ show n) [] (activeSlots opsL)
+    ) [100, 255, 257]
   -- Synthetic envelopes bind (identity, body): foreign blobs fail
   -- the open and surface ENCRYPTED_DATA_INVALID.
   (opsZ, finZ, _) <- runCipherOneShot env resolve F_Decrypt SlotDecrypt
