@@ -293,8 +293,8 @@ call sites above); the rest serve the code at the edge.
 | Occurrence | Role | Line |
 | --- | --- | --- |
 | `core/Haskoki/Operation/Cipher.hs:50` | export | `, interpretError` |
-| `core/Haskoki/Operation/Cipher.hs:565` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Cipher.hs:635` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Cipher.hs:705` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Digest.hs:37` | export | `, interpretError` |
 | `core/Haskoki/Operation/Digest.hs:294` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Digest.hs:323` | call site (serving) | `, denyOutcomeR (mkDeny (interpretError fid (TyCrypto err)) ("digest feed failed: " ++ show err))` |
@@ -465,9 +465,9 @@ at generation time; a dead pointer fails the generator by name.
 | `interpretError` | `core/Haskoki/Operation/Effect.hs:231`, `core/Haskoki/Operation/Effect.hs:232` | 31 |
 | `cryptoCode` | `core/Haskoki/Operation/Effect.hs:69`, `core/Haskoki/Operation/Effect.hs:70` | 4 |
 | `denyCode` | `core/Haskoki/Operation.hs:771`, `core/Haskoki/Operation.hs:772`, `core/Haskoki/Session.hs:187`, `core/Haskoki/Session.hs:188`, `src/Haskoki/Runtime/Detached/Join.hs:162`, `src/Haskoki/Runtime/Detached/Join.hs:163`, `src/Haskoki/Runtime/Detached/Join.hs:164`, `src/Haskoki/Runtime/Detached/Join.hs:165`, `src/Haskoki/Runtime/Detached/Join.hs:166`, `ffi/Haskoki/FFI/Async.hs:1805`, `ffi/Haskoki/FFI/Async.hs:1806`, `ffi/Haskoki/FFI/Async.hs:1807`, `ffi/Haskoki/FFI/Async.hs:1808`, `ffi/Haskoki/FFI/Async.hs:1809` | 21 |
-| `denyOutcome` | `core/Haskoki/Operation.hs:776`, `core/Haskoki/Operation.hs:777` | 243 |
+| `denyOutcome` | `core/Haskoki/Operation.hs:776`, `core/Haskoki/Operation.hs:777` | 245 |
 | `denyOutcomeR` | `core/Haskoki/Operation.hs:783`, `core/Haskoki/Operation.hs:784` | 13 |
-| `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 268 |
+| `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 270 |
 | `rejectDeny` | `core/Haskoki/Operation.hs:663`, `core/Haskoki/Operation.hs:699`, `core/Haskoki/Operation.hs:737` | 11 |
 | `admitCode` | `core/Haskoki/Session.hs:331`, `core/Haskoki/Session.hs:332` | 37 |
 | `saveCode` | `core/Haskoki/Snapshot.hs:258`, `core/Haskoki/Snapshot.hs:259` | 3 |
@@ -479,8 +479,8 @@ at generation time; a dead pointer fails the generator by name.
 | `initDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:174`, `src/Haskoki/Runtime/Lifecycle.hs:175` | 4 |
 | `finalizeDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:204`, `src/Haskoki/Runtime/Lifecycle.hs:205` | 4 |
 | `waitCode` | `src/Haskoki/Runtime/Events.hs:145`, `src/Haskoki/Runtime/Events.hs:146`, `src/Haskoki/Runtime/Events.hs:147`, `src/Haskoki/Runtime/Events.hs:148` | 5 |
-| `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:393`, `src/Haskoki/Runtime/Control.hs:394` | 4 |
-| `outcomeRV` | `src/Haskoki/Runtime/Control.hs:422`, `src/Haskoki/Runtime/Control.hs:423`, `src/Haskoki/Runtime/Control.hs:424` | 4 |
+| `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:406`, `src/Haskoki/Runtime/Control.hs:407` | 4 |
+| `outcomeRV` | `src/Haskoki/Runtime/Control.hs:435`, `src/Haskoki/Runtime/Control.hs:436`, `src/Haskoki/Runtime/Control.hs:437` | 4 |
 | `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3135`, `ffi/Haskoki/FFI/Standard.hs:3136`, `ffi/Haskoki/FFI/Standard.hs:3137`, `ffi/Haskoki/FFI/Standard.hs:3138`, `ffi/Haskoki/FFI/Standard.hs:3139` | 21 |
 | `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:77`, `core/Haskoki/ReturnCode/Generated.hs:78` | 73 |
 | `rvOf` | `ffi/Haskoki/FFI/Async.hs:389`, `ffi/Haskoki/FFI/Async.hs:390`, `ffi/Haskoki/FFI/Exports.hs:156`, `ffi/Haskoki/FFI/Exports.hs:157`, `ffi/Haskoki/FFI/Instance.hs:88`, `ffi/Haskoki/FFI/Instance.hs:89` | 88 |
