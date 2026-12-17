@@ -45404,6 +45404,8 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
         fix["env"].pop("UV_CACHE_DIR", None)
         self.run_fast(fix)
         calls = fix["call_log"].read_text()
+        # INTENTIONAL: a direct run-gates run (diagnostic) keeps its
+        # cache in its own evidence dir; only bank-run shares one.
         self.assertIn(
             "lane-env: hermetic=1 container=1 uvcache=%s/uv-cache"
             % evar, calls)
@@ -63079,6 +63081,9 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
                     uvbindir, os.pathsep, env.get("PATH", "")),
                 "PKCS11_CHECK_DIR": str(checker),
                 "UV_PROJECT_ENVIRONMENT": str(venv),
+                # Same interpreter as the enumeration environment (the
+                # version binding below proves it).
+                "UV_PYTHON": str(checker / ".venv" / "bin" / "python"),
                 "UV_CACHE_DIR": str(checker.parent / "equiv-cache"),
                 "UV_PYTHON_DOWNLOADS": "never",
                 "UV_NO_CONFIG": "1",
@@ -63090,7 +63095,26 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
                 capture_output=True, text=True, env=env, timeout=1800)
             self.assertEqual(proc.returncode, 0, proc.stdout[-2000:]
                              + proc.stderr[-2000:])
-            return json.loads(out.read_text())
+            # The versions of the env the LANE provisioned (not the
+            # enumeration's env): fix4 T5-T2R2-1.
+            py = subprocess.run(
+                [str(venv / "bin" / "python"), "--version"],
+                capture_output=True, text=True, env=env)
+            pt = subprocess.run(
+                [str(venv / "bin" / "python"), "-m", "pytest",
+                 "--version"], capture_output=True, text=True, env=env)
+            self.assertEqual(py.returncode, 0, py.stderr)
+            self.assertEqual(pt.returncode, 0, pt.stderr)
+            doc = json.loads(out.read_text())
+            doc["_lane_versions"] = (
+                py.stdout.strip(),
+                (pt.stdout + pt.stderr).strip().splitlines()[0])
+            return doc
+
+        def bind_versions(doc, enum):
+            self.assertEqual(
+                doc["_lane_versions"],
+                (enum["interpreter"], enum["pytest"]))
 
         def units_vector(doc):
             return sorted(
@@ -63109,6 +63133,8 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
             enum = self.equivalent_collect(
                 markers["fuzz"], (), data_dir, memo=False)
             self.assertEqual(doc["summary"]["total"], enum["count"])
+            # Same interpreter and pytest as the enumeration record.
+            bind_versions(doc, enum)
             self.assertEqual(
                 {vec[0]: sum(count for _name, count in vec[3]
                              if _name in ("passed", "failed", "skipped",
@@ -63135,6 +63161,16 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
                           | {"src/pkcs11_check/testcases/x.py::T::n"})
         ok, _report = self.compare_selections(enum_a, mutated)
         self.assertFalse(ok)
+        # Version control: a changed RECORDED version with identical
+        # ids/counts must fail the lane-vs-enumeration binding.
+        for key, idx in (("interpreter", 0), ("pytest", 1)):
+            changed = dict(enum_b)
+            changed[key] = changed[key] + "-changed"
+            self.assertEqual(changed["ids"], enum_b["ids"])
+            self.assertEqual(changed["count"], enum_b["count"])
+            with self.assertRaises(AssertionError, msg=key):
+                bind_versions(doc_b, changed)
+        bind_versions(doc_b, enum_b)
 
     def test_selection_change_fails_comparison(self):
         checker = self.equivalent_env()

@@ -679,9 +679,14 @@ PYEOF
     # (plan: docker REQUIRED for lane steps; absent -> refuse closed,
     # frozen reason no-docker). HASKOKI_LANE_HERMETIC=0 is the EXPLICIT
     # opt-out (the legacy non-hermetic lane: diagnostics only, no
-    # `lane:` provenance row). bank-run exports the same defaults; this
-    # block makes a direct run-gates invocation agree with it. The
-    # lane CALL below is byte-identical to the banked one.
+    # `lane:` provenance row). bank-run exports the same hermetic and
+    # container defaults; this block makes a direct run-gates
+    # invocation agree with it on those. The uv cache default is
+    # INTENTIONALLY different: a direct (diagnostic) run gets a
+    # cache inside its own evidence dir, isolated from every other
+    # run; only the banked path (bank-run) shares the stable
+    # workspace-scoped cache. The lane CALL below is byte-identical
+    # to the banked one.
     case "${HASKOKI_LANE_HERMETIC:-}" in
       ""|1) HASKOKI_LANE_HERMETIC=1 ;;
       0) ;;
@@ -703,6 +708,7 @@ PYEOF
       fi
       export HASKOKI_LANE_CONTAINER
       if [ -z "${UV_CACHE_DIR:-}" ]; then
+        # Direct-run default (diagnostic, per evidence dir; see above).
         UV_CACHE_DIR="$_FAST_DIR/uv-cache"
       fi
       export UV_CACHE_DIR

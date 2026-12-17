@@ -2039,6 +2039,13 @@ resolve_lane_id() {
 #                          wins. The lane provisions the directory and
 #                          verifies it after every sync; checker
 #                          environments stay fresh per run.
+#                          Recovery: if the shared cache is ever
+#                          corrupted (a failed post-sync verification
+#                          that persists across runs), remove that one
+#                          directory and rerun; it is a pure cache and
+#                          is repopulated from the pinned mirrors. A
+#                          direct run-gates run is not affected (its
+#                          cache lives in its own evidence dir).
 # Docker is required: the controller's own lane-image handshake (below)
 # and fingerprint need it.
 bank_hermetic_setup() {
