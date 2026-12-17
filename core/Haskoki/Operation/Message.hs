@@ -332,7 +332,7 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
       MsgIdle -> case checkAad fam (mbAad begin) of
         Left d -> (ops, st, denyOutcome d)
         Right ()
-          | (fam == MsgEncrypt || fam == MsgDecrypt)
+          | fam == MsgEncrypt || fam == MsgDecrypt
           , isRsaPkcsCipherMech (commonMech (msCommon ms)) ->
               (ops, st, denyOutcome (mkDeny CKR_MECHANISM_INVALID
                 "single-part cipher mechanism takes no multipart messages"))
@@ -1016,8 +1016,8 @@ retryMessageStagedFor fam params ops kind intent
 retryMsgNextFor
   :: MsgFamily -> MsgNext -> SessionOps -> OutputIntent
   -> (SessionOps, StepOutcome)
-retryMsgNextFor fam next ops intent =
-  retryMessageStagedFor fam (mnParams next) ops (msgFamilyKind fam) intent
+retryMsgNextFor fam next ops =
+  retryMessageStagedFor fam (mnParams next) ops (msgFamilyKind fam)
 
 -- | A staged message retry for a decoded one-shot recall: the
 -- recall's per-message parameters gate the retry (see
@@ -1025,8 +1025,8 @@ retryMsgNextFor fam next ops intent =
 retryMsgOneShotFor
   :: MsgFamily -> MsgOneShot -> SessionOps -> OutputIntent
   -> (SessionOps, StepOutcome)
-retryMsgOneShotFor fam one ops intent =
-  retryMessageStagedFor fam (moParams one) ops (msgFamilyKind fam) intent
+retryMsgOneShotFor fam one ops =
+  retryMessageStagedFor fam (moParams one) ops (msgFamilyKind fam)
 
 -- ---------------------------------------------------------------------------
 -- Outer final

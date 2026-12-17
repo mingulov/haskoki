@@ -1328,7 +1328,7 @@ caseDriverMldsaPrehash = withBackend $ \env -> do
   vBad <- runEffect env res
     (FxVerify mldsaPhMech (Just pubOid) ctxParams msg (BS.map (255 -) sigC))
   assertEqual "variant tamper rejects" (GotValid False) vBad
-  dig <- digestOneShot env D_SHA256 msg >>= \r -> case r of
+  dig <- digestOneShot env D_SHA256 msg >>= \case
     EngineOk d -> pure d
     other -> assertFailure ("digest failed: " ++ show other)
   sigG <- runEffect env res (FxSign mldsaGenMech (Just privOid) genParams dig)
@@ -1385,7 +1385,7 @@ caseDriverSlhdsaPrehash = withBackend $ \env -> do
   vBad <- runEffect env res
     (FxVerify slhdsaPhMech (Just pubOid) ctxParams msg (BS.map (255 -) sigC))
   assertEqual "variant tamper rejects" (GotValid False) vBad
-  dig <- digestOneShot env D_SHA256 msg >>= \r -> case r of
+  dig <- digestOneShot env D_SHA256 msg >>= \case
     EngineOk d -> pure d
     other -> assertFailure ("digest failed: " ++ show other)
   sigG <- runEffect env res (FxSign slhdsaGenMech (Just privOid) genParams dig)

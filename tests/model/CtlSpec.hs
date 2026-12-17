@@ -9,6 +9,7 @@ module CtlSpec (spec) where
 import qualified Data.ByteString.Char8 as BC8
 import qualified Data.ByteString as BS
 import Control.Exception (bracket, finally)
+import Control.Monad (when)
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Unique (hashUnique, newUnique)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
@@ -387,7 +388,7 @@ caseConfigInitMissingOperand = do
       r3 <- runCtl ["config", "init", "--output", "--output"]
       assertBool "--output --output exits nonzero" (ceCode r3 /= 0)
    ) `finally` (do now <- doesFileExist "--force"
-                   if now && not hadForceFile then removeFile "--force" else pure ())
+                   when (now && not hadForceFile) (removeFile "--force"))
 
 -- | @config init --output f@ writes, refuses to overwrite without
 -- @--force@, and honors @--force@ in either position.

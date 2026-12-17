@@ -843,8 +843,7 @@ mldsaPh29Priv = hex $ concat
 
 -- | ACVP mldsa-siggen tcId 29: message (1 bytes).
 mldsaPh29Msg :: ByteString
-mldsaPh29Msg = hex $ concat
-  ["DE"]
+mldsaPh29Msg = hex "DE"
 
 -- | ACVP mldsa-siggen tcId 29: context (191 bytes).
 mldsaPh29Ctx :: ByteString
@@ -1657,13 +1656,11 @@ mldsaPhV25Pub = hex $ concat
 
 -- | ACVP mldsa-sigver tcId 25: message (1 bytes).
 mldsaPhV25Msg :: ByteString
-mldsaPhV25Msg = hex $ concat
-  ["D3"]
+mldsaPhV25Msg = hex "D3"
 
 -- | ACVP mldsa-sigver tcId 25: context (50 bytes).
 mldsaPhV25Ctx :: ByteString
-mldsaPhV25Ctx = hex $ concat
-  ["15544868628DE6010ECBD5EBE532F0DD92A036B58AD428B8D246347F5622CF7CC440322EC39339A07193BBC4FC09AF3DE4DE"]
+mldsaPhV25Ctx = hex "15544868628DE6010ECBD5EBE532F0DD92A036B58AD428B8D246347F5622CF7CC440322EC39339A07193BBC4FC09AF3DE4DE"
 
 -- | ACVP mldsa-sigver tcId 25: valid signature, embedded verbatim.
 mldsaPhV25Sig :: ByteString
@@ -2033,15 +2030,13 @@ caseRealMldsaKeygen = withBackend $ \env -> do
 
 -- | ACVP slhdsa-siggen tcId 171 (SLH-DSA-SHA2-128s, preHash SHAKE-128): PKCS#8-wrapped signing key.
 slhPh171Priv :: ByteString
-slhPh171Priv = hex $ concat
-  ["3052020100300b06096086480165030403140440398641f026c6e895d3b2a74b3fd6c57ad8448540bc83f965c8295f7d812c"
-  ,"f76ec82ba9867bd795a9cc5ad5cd00afea333b944759f25559d5e53d77886effb36a"
-  ]
+slhPh171Priv = hex $
+  "3052020100300b06096086480165030403140440398641f026c6e895d3b2a74b3fd6c57ad8448540bc83f965c8295f7d812c"
+  ++ "f76ec82ba9867bd795a9cc5ad5cd00afea333b944759f25559d5e53d77886effb36a"
 
 -- | ACVP slhdsa-siggen tcId 171: message (1 bytes).
 slhPh171Msg :: ByteString
-slhPh171Msg = hex $ concat
-  ["AE"]
+slhPh171Msg = hex "AE"
 
 -- | ACVP slhdsa-siggen tcId 171: context (180 bytes).
 slhPh171Ctx :: ByteString
@@ -2217,22 +2212,19 @@ slhPh171Sig = hex $ concat
 
 -- | ACVP slhdsa-siggen tcId 169 (SLH-DSA-SHA2-128s, preHash SHA2-512): PKCS#8-wrapped signing key.
 slhPh169Priv :: ByteString
-slhPh169Priv = hex $ concat
-  ["3052020100300b06096086480165030403140440db0f674def7c1178db54ff611696cb5f831b97c2808ced508a24e5115e39"
-  ,"897a07235460dcfa49d591591159e3f2518e24218dc1b0e79d11e9f9f479c70bb428"
-  ]
+slhPh169Priv = hex $
+  "3052020100300b06096086480165030403140440db0f674def7c1178db54ff611696cb5f831b97c2808ced508a24e5115e39"
+  ++ "897a07235460dcfa49d591591159e3f2518e24218dc1b0e79d11e9f9f479c70bb428"
 
 -- | ACVP slhdsa-siggen tcId 169: message (29 bytes).
 slhPh169Msg :: ByteString
-slhPh169Msg = hex $ concat
-  ["24213CBECE6C3548F6B46F72D7F1517A8FD80A2D97331932961A22C422"]
+slhPh169Msg = hex "24213CBECE6C3548F6B46F72D7F1517A8FD80A2D97331932961A22C422"
 
 -- | ACVP slhdsa-siggen tcId 169: context (53 bytes).
 slhPh169Ctx :: ByteString
-slhPh169Ctx = hex $ concat
-  ["B27198DC45E4F7D83FFBD1EC3D629EDFB3AA010EF7F5D84CB58FDAD339A2AC73953E894C3590EF63FFDC307705041418F1F8"
-  ,"578396"
-  ]
+slhPh169Ctx = hex $
+  "B27198DC45E4F7D83FFBD1EC3D629EDFB3AA010EF7F5D84CB58FDAD339A2AC73953E894C3590EF63FFDC307705041418F1F8"
+  ++ "578396"
 
 -- | ACVP slhdsa-siggen tcId 169: deterministic signature, embedded verbatim.
 slhPh169Sig :: ByteString
@@ -2399,10 +2391,9 @@ slhPh169Sig = hex $ concat
 
 -- | ACVP slhdsa-siggen tcId 175 (SLH-DSA-SHA2-128s, preHash SHAKE-256): PKCS#8-wrapped signing key.
 slhPh175Priv :: ByteString
-slhPh175Priv = hex $ concat
-  ["3052020100300b06096086480165030403140440ac804ee0adec2b6c39050c0a94e77329a0f1cb3c9de92243265b9acb64a9"
-  ,"21cec29887cb546451d11da7fbbef545629fc802188f7aeca4dadb881218b6c4f622"
-  ]
+slhPh175Priv = hex $
+  "3052020100300b06096086480165030403140440ac804ee0adec2b6c39050c0a94e77329a0f1cb3c9de92243265b9acb64a9"
+  ++ "21cec29887cb546451d11da7fbbef545629fc802188f7aeca4dadb881218b6c4f622"
 
 -- | ACVP slhdsa-siggen tcId 175: message (429 bytes).
 slhPh175Msg :: ByteString
@@ -2420,8 +2411,7 @@ slhPh175Msg = hex $ concat
 
 -- | ACVP slhdsa-siggen tcId 175: context (1 bytes).
 slhPh175Ctx :: ByteString
-slhPh175Ctx = hex $ concat
-  ["35"]
+slhPh175Ctx = hex "35"
 
 -- | ACVP slhdsa-siggen tcId 175: deterministic signature, embedded verbatim.
 slhPh175Sig :: ByteString
@@ -2588,8 +2578,7 @@ slhPh175Sig = hex $ concat
 
 -- | ACVP slhdsa-sigver tcId 271 (SLH-DSA-SHA2-128s, preHash SHAKE-256): SPKI-wrapped verify key.
 slhPhV271Pub :: ByteString
-slhPhV271Pub = hex $ concat
-  ["3030300b0609608648016503040314032100e679ffc5f01cfd5cb21e426b1a6aa5161725e8385e134d3da58df193b1c4d154"]
+slhPhV271Pub = hex "3030300b0609608648016503040314032100e679ffc5f01cfd5cb21e426b1a6aa5161725e8385e134d3da58df193b1c4d154"
 
 -- | ACVP slhdsa-sigver tcId 271: message (4867 bytes).
 slhPhV271Msg :: ByteString
