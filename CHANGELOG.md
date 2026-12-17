@@ -1,6 +1,37 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0.0] - 2026-12-18
+
+Breadth and hardening release: PQC pre-hash mechanisms, the RSA
+`CKM_RSA_PKCS` single-part cipher, stricter refusal ordering, and
+CI/release process changes. Detail in
+[docs/release-notes-0.7.0.0.md](docs/release-notes-0.7.0.0.md).
+Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
+
+### Fixed
+
+- The control channel parses requests as UTF-8 and combines
+  surrogate-pair escapes; `config init` parses its command line
+  correctly; CTR multipart exhaustion is detected.
+- Pre-hash per-message parameters, per-message parameters or AAD
+  on single-part RSA rows, and ragged cipher one-shot lengths are
+  refused before the authentication gate. Generic pre-hash rows
+  are single-part only in the message API.
+- A staged single-part final that refuses now terminates the
+  operation.
+- The default (synthetic) engine bounds RSA PKCS#1 v1.5 and OAEP
+  inputs like the OpenSSL engine, and its wrap blobs are
+  modulus-wide.
+
+### CI
+
+- Advisory `Push fast` workflow for non-main branches; a final,
+  route-named `full` check that publishing requires; manual
+  release dispatch now requires the `sha` input.
+- Hermetic fast lane with a pinned uv; local `run-gates.sh`
+  prerequisites documented in `docs/toolchain.md`.
+- The receipt and bank gate machinery is removed; the repository
+  no longer depends on any external workspace.
 
 ### Added
 
