@@ -232,22 +232,24 @@ checkAad fam aad
       _ -> Left (mkDeny CKR_ARGUMENTS_BAD
         "verify messages carry no associated data")
 
--- | Per-message GCM parameter check (F-9\/FINAL-101): the AEAD
+-- | Per-message parameter check (F-9\/FINAL-101): the AEAD
 -- per-message image must be canonical @gcm-params\/1@ (tag length,
 -- IV length, IV; the AAD travels on the effect, never embedded).
 -- Native @CK_GCM_MESSAGE_PARAMS@ images and truncated shapes fail
 -- this check and refuse 'CKR_ARGUMENTS_BAD' - the documented
 -- F-GCM-SHAPE refusal - instead of leaking through to a
--- 'CKR_GENERAL_ERROR' effect failure. Non-GCM mechanisms pass
--- untouched (their rows keep today's behavior and codes).
+-- 'CKR_GENERAL_ERROR' effect failure. The raw single-part RSA
+-- rows (v1.5 and X.509) take no per-message parameters at all and
+-- refuse any nonempty block the same way. Every other mechanism
+-- passes untouched (their rows keep today's behavior and codes).
 checkMsgCipherParams :: MechanismId -> ByteString -> Either StepDeny ()
 checkMsgCipherParams mech params
   | Just r <- gcmRecipeFor mech
   , not (gcmParamsValid r params) =
       Left (mkDeny CKR_ARGUMENTS_BAD
         "GCM per-message parameters rejected by the recipe")
-  -- Single-part raw RSA rows take no parameters at all (R6 F-2):
-  -- refuse here instead of failing in the driver after the gate.
+  -- Single-part raw RSA rows take no parameters at all: refuse
+  -- here instead of failing in the driver after the gate.
   | isRsaPkcsCipherMech mech, not (BS.null params) =
       Left (mkDeny CKR_ARGUMENTS_BAD
         "single-part cipher mechanism takes no per-message parameters")
@@ -350,9 +352,10 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
               || BS.length (mbAad begin) > maxBuffered ->
               (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
                 "message parameters exceed the buffer bound"))
-          -- Present-but-invalid GCM parameters refuse here; an
-          -- empty block stays open so a later part can supply
-          -- them (the 'nextParams' override rule).
+          -- Present-but-invalid parameters (GCM images, any block
+          -- on the raw RSA rows) refuse here; an empty block stays
+          -- open so a later part can supply them (the 'nextParams'
+          -- override rule).
           | not (BS.null (mbParams begin))
           , Left d <- checkMsgCipherParams
               (commonMech (msCommon ms)) (mbParams begin) ->
@@ -665,6 +668,10 @@ runCipherOneShot ops st fam dir params aad input = case withMessageSlot ops fam 
           | Left d <- checkMsgCipherParams
               (commonMech (msCommon ms)) params ->
               (ops, st, denyOutcome d)
+          -- Input-length refusals need only init fields, so they
+          -- run BEFORE the gate: a doomed call spends no grant.
+          | Just d <- encryptLengthDeny dir ms input ->
+              (ops, st, denyOutcome d)
           | otherwise -> case gateMessage ops st ms of
               Left denied -> denied
               Right (o, s, ms') -> case (dir, msCipher ms') of
@@ -676,19 +683,11 @@ runCipherOneShot ops st fam dir params aad input = case withMessageSlot ops fam 
                       planEffect o s ms' input
                   | isAesStreamMech (commonMech (msCommon ms')) ->
                       planEffect o s ms' input
-                  | isCtsMech (commonMech (msCommon ms'))
-                  , BS.length input < csBlock spec ->
-                      (o, s, denyOutcome (mkDeny CKR_DATA_LEN_RANGE
-                        "cts encrypt needs at least one block of input"))
                   | csPad spec -> case pkcs7Pad (csBlock spec) input of
                       Nothing ->
                         (o, s, denyOutcome (mkDeny CKR_GENERAL_ERROR
                           "cipher shape escapes the PKCS#7 range"))
                       Just padded -> planEffect o s ms' padded
-                  | BS.length input `mod` csBlock spec /= 0
-                  , not (isCtsMech (commonMech (msCommon ms'))) ->
-                      (o, s, denyOutcome (mkDeny CKR_DATA_LEN_RANGE
-                        "unpadded encrypt needs block-aligned input"))
                   | otherwise -> planEffect o s ms' input
                 (DirDecrypt, Just _) -> planEffect o s ms' input
                 _ -> (o, s, denyOutcome (mkDeny CKR_GENERAL_ERROR
@@ -704,6 +703,27 @@ runCipherOneShot ops st fam dir params aad input = case withMessageSlot ops fam 
             ++ show (BS.length input) ++ " bytes"] [] Nothing
       )
       where sc = msCommon ms'
+
+-- | Pre-gate length refusals for a cipher one-shot encrypt: the CTS
+-- stealing floor and unpadded block alignment. Framed rows only
+-- (asymmetric and AES stream rows take any length).
+encryptLengthDeny :: CipherDir -> MsgState -> ByteString -> Maybe StepDeny
+encryptLengthDeny DirEncrypt ms input
+  | Just spec <- msCipher ms
+  , not (isUnframedCipher mech || isAesStreamMech mech)
+  , isCtsMech mech
+  , BS.length input < csBlock spec =
+      Just (mkDeny CKR_DATA_LEN_RANGE
+        "cts encrypt needs at least one block of input")
+  | Just spec <- msCipher ms
+  , not (isUnframedCipher mech || isAesStreamMech mech)
+  , not (isCtsMech mech)
+  , not (csPad spec)
+  , BS.length input `mod` csBlock spec /= 0 =
+      Just (mkDeny CKR_DATA_LEN_RANGE
+        "unpadded encrypt needs block-aligned input")
+  where mech = commonMech (msCommon ms)
+encryptLengthDeny _ _ _ = Nothing
 
 -- | Sign one-shot: the input becomes the buffered message the
 -- single planned effect signs.
@@ -724,7 +744,7 @@ runSignOneShot ops st fam params input = case withMessageSlot ops fam of
               "one-shot message exceeds the buffer bound"))
         -- The per-message parameter refusal needs only the init
         -- fields, so it runs BEFORE the gate: a doomed call spends
-        -- no context-specific grant (R6 F-1).
+        -- no context-specific grant.
         | otherwise -> case msgEffectParams (commonMech (msCommon ms))
             (commonParams (msCommon ms)) BS.empty params of
           Left d -> (ops, st, denyOutcome d)
@@ -766,7 +786,7 @@ runVerifyOneShot ops st fam params input witness = case withMessageSlot ops fam 
               "one-shot message exceeds the buffer bound"))
         -- The per-message parameter refusal needs only the init
         -- fields, so it runs BEFORE the gate: a doomed call spends
-        -- no context-specific grant (R6 F-1).
+        -- no context-specific grant.
         | otherwise -> case msgEffectParams (commonMech (msCommon ms))
             (commonParams (msCommon ms)) BS.empty params of
           Left d -> (ops, st, denyOutcome d)

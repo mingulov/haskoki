@@ -117,6 +117,7 @@ import Haskoki.Registry
   , curatedRegistry
   , mkCapabilities
   )
+import Haskoki.Recipe.RsaOaep (encodeOaepParams)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Request (FunctionId (..), Request (..), OutputIntent (..), OutputRegion (..))
 import Haskoki.Rules (defaultRules)
@@ -166,6 +167,8 @@ spec = testGroup "message operations"
   , testCase "rsa-pkcs message: one-shot plans, begin refuses" caseRsaPkcsMessage
   , testCase "single-part rsa rows refuse per-message params" caseSingleRsaMsgParams
   , testCase "doomed pre-hash one-shot spends no grant" casePrehashOneShotNoGrantSpend
+  , testCase "doomed cipher one-shot length spends no grant" caseCipherLengthNoGrantSpend
+  , testCase "oaep message one-shot keeps per-message params" caseOaepMsgParamsAccepted
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1669,14 +1672,14 @@ caseRsaPkcsMessage = do
   assertEqual "decrypt outer survives" [SlotDecrypt] (activeSlots opsD1)
 
 -- ---------------------------------------------------------------------------
--- R6 F-2: single-part RSA rows refuse per-message parameters at plan time
+-- Single-part RSA rows refuse per-message parameters at plan time
 -- ---------------------------------------------------------------------------
 
 -- | A nonempty per-message parameter block on the raw RSA rows
 -- (v1.5 and X.509 take none) refuses 'CKR_ARGUMENTS_BAD' at plan
 -- time instead of reaching the driver as 'CKR_GENERAL_ERROR'; the
--- refused call spends no grant and keeps the outer context. Control:
--- the empty-parameter one-shot plans unchanged.
+-- refused call keeps the outer context. Control: the empty-parameter
+-- one-shot plans unchanged.
 caseSingleRsaMsgParams :: IO ()
 caseSingleRsaMsgParams = mapM_ leg [("rsa-pkcs", MechanismId 0x1), ("rsa-x509", MechanismId 0x3)]
   where
@@ -1695,7 +1698,7 @@ caseSingleRsaMsgParams = mapM_ leg [("rsa-pkcs", MechanismId 0x1), ("rsa-x509", 
       assertEqual (tag ++ ": empty params control") CKR_OK (soCode ok)
 
 -- ---------------------------------------------------------------------------
--- R6 F-1: a doomed pre-hash one-shot spends no context-specific grant
+-- A doomed pre-hash one-shot spends no context-specific grant
 -- ---------------------------------------------------------------------------
 
 casePrehashOneShotNoGrantSpend :: IO ()
@@ -1727,7 +1730,68 @@ casePrehashOneShotNoGrantSpend = do
         (MsgOneShotVerify "junk" "hello" "witness")
   assertEqual "verify doomed call" CKR_ARGUMENTS_BAD (soCode badV)
   assertEqual "verify grant kept" LoginContextUser (ssLogin stV1)
+  assertEqual "verify slot still pending" (Just AuthPending) (slotAuth opsV1 SlotVerify)
   let (_, stV2, okV) = planMessageOneShot opsV1 stV1 MsgVerify "vrf"
         (MsgOneShotVerify BS.empty "hello" "witness")
   assertEqual "verify corrected call" CKR_OK (soCode okV)
   assertEqual "verify control spends the grant" LoginUser (ssLogin stV2)
+
+-- ---------------------------------------------------------------------------
+-- A doomed cipher one-shot length refusal spends no grant
+-- ---------------------------------------------------------------------------
+
+-- | An always-authenticate key, a context-specific grant, and a
+-- 15-byte message the unpadded or CTS row cannot take: the refusal
+-- keeps the grant and the pending slot, and a valid message then
+-- plans without a new login (and spends the grant). Control: a
+-- padded CBC row takes the same ragged input.
+caseCipherLengthNoGrantSpend :: IO ()
+caseCipherLengthNoGrantSpend = mapM_ leg
+  [ ("cbc unpadded ragged", aesCbcMech, CipherSpec 16 False)
+  , ("cts floor", ctsMech, CipherSpec 16 False)
+  ]
+  >> control
+  where
+    ctsMech = MechanismId (mustGeneratedId "CKM_AES_CTS")
+    authKey = aesKey { kpAlwaysAuth = True }
+    logged = testSession { ssLogin = LoginUser }
+    granted = testSession { ssLogin = LoginContextUser }
+    envFor mech = testEnv { oeCaps = mkCapabilities [(mech, OpEncrypt)] }
+    one n = MsgOneShotCipher BS.empty BS.empty (BS.replicate n 0x41)
+    leg (tag, mech, cspec) = do
+      let args = encryptArgs { iaMech = mech, iaKey = Just authKey, iaCipher = Just cspec }
+          (ops0, i0) = initMessageOperation MsgEncrypt (envFor mech) emptySessionOps logged args
+      assertEqual (tag ++ ": init ok") CKR_OK (ioCode i0)
+      assertEqual (tag ++ ": slot pending") (Just AuthPending) (slotAuth ops0 SlotEncrypt)
+      let (ops1, st1, bad) = planMessageOneShot ops0 granted MsgEncrypt "ct" (one 15)
+      assertEqual (tag ++ ": short refused") CKR_DATA_LEN_RANGE (soCode bad)
+      assertEqual (tag ++ ": grant kept") LoginContextUser (ssLogin st1)
+      assertEqual (tag ++ ": slot still pending") (Just AuthPending) (slotAuth ops1 SlotEncrypt)
+      let (_, st2, ok) = planMessageOneShot ops1 st1 MsgEncrypt "ct" (one 16)
+      assertEqual (tag ++ ": valid length plans") CKR_OK (soCode ok)
+      assertEqual (tag ++ ": valid call spends the grant") LoginUser (ssLogin st2)
+    control = do
+      let (ops0, _) = initMessageOperation MsgEncrypt testEnv emptySessionOps logged
+            (encryptArgs { iaKey = Just authKey })
+          (_, st1, ok) = planMessageOneShot ops0 granted MsgEncrypt "ct" (one 15)
+      assertEqual "padded cbc takes ragged input" CKR_OK (soCode ok)
+      assertEqual "padded control spends the grant" LoginUser (ssLogin st1)
+
+-- ---------------------------------------------------------------------------
+-- OAEP message rows carry real per-message parameters
+-- ---------------------------------------------------------------------------
+
+-- | The planner must not refuse a nonempty per-message block on the
+-- OAEP row (the driver parses it as OAEP parameters), unlike the raw
+-- RSA rows.
+caseOaepMsgParamsAccepted :: IO ()
+caseOaepMsgParamsAccepted = do
+  let mech = MechanismId (mustGeneratedId "CKM_RSA_PKCS_OAEP")
+      env = testEnv { oeCaps = mkCapabilities [(mech, OpEncrypt)] }
+      oaepPa = encodeOaepParams "SHA_1" "SHA_1" BS.empty
+      args = pkcsEncArgs { iaMech = mech, iaParams = oaepPa }
+      (ops0, i0) = initMessageOperation MsgEncrypt env emptySessionOps testSession args
+  assertEqual "oaep init ok" CKR_OK (ioCode i0)
+  let (_, _, o) = planMessageOneShot ops0 testSession MsgEncrypt "ct"
+        (MsgOneShotCipher (encodeOaepParams "SHA_1" "SHA_1" "label") BS.empty "hello")
+  assertEqual "nonempty per-message params plan" CKR_OK (soCode o)
