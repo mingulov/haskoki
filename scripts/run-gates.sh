@@ -522,6 +522,19 @@ run_fast_lane() {
   _FAST_LOG="$_FAST_DIR/fast-lane.log"
   _FAST_ERRLOG="$_FAST_DIR/fast-lane.stderr.log"
   _FAST_VERDICT_LOG="$_FAST_DIR/baseline-verdict.log"
+  # Every artifact the lane writes into the evidence dir is owned to
+  # ABSENT at step entry, BEFORE any refusal path (no-docker, invalid
+  # flag, unverifiable checker, bundle error): a previous run's
+  # `lane:` provenance row or image fingerprint must never reach this
+  # run's receipt. A fingerprint that IS the CI step's own file stays.
+  # (A diagnostic HASKOKI_LANE_HERMETIC=0 run therefore leaves no
+  # fingerprint: a bank run that went through it cannot be admitted.)
+  rm -f "$_FAST_DIR/lane-provenance-fast.json" 2>/dev/null || true
+  if [ -z "${HASKOKI_STEP_FINGERPRINT:-}" ] \
+    || [ ! "$_FAST_DIR/image-fingerprint.txt" -ef \
+      "$HASKOKI_STEP_FINGERPRINT" ]; then
+    rm -f "$_FAST_DIR/image-fingerprint.txt" 2>/dev/null || true
+  fi
   # Step-manifest outcome capture (recorded by the caller after this
   # function returns, for BOTH outcomes -- the evidence phase runs
   # even when the fast step fails). Defaults = MISS (fail closed);

@@ -2043,24 +2043,26 @@ bank_hermetic_setup() {
     printf 'bank-run: no-docker: lane steps need docker\n' >&2
     exit 1
   }
-  case "${HASKOKI_LANE_HERMETIC:-}" in
-    ""|1) HASKOKI_LANE_HERMETIC=1 ;;
-    0)
-      printf 'bank-run: HASKOKI_LANE_HERMETIC=0: explicit opt-out; the lane runs NON-hermetic (no lane: provenance row)\n' >&2
-      ;;
-    *)
-      printf 'bank-run: HASKOKI_LANE_HERMETIC must be 0 or 1\n' >&2
-      exit 1
-      ;;
-  esac
+  # No opt-out on the banking path: a bankable lane run is hermetic
+  # AND containerized (frozen plan Task 5). Unset takes the default;
+  # any SET value other than 1 is refused (0 and empty included).
+  if [ -n "${HASKOKI_LANE_HERMETIC+set}" ] \
+    && [ "$HASKOKI_LANE_HERMETIC" != "1" ]; then
+    printf 'bank-run: HASKOKI_LANE_HERMETIC must be 1 (no opt-out on the banking path)\n' >&2
+    exit 1
+  fi
+  HASKOKI_LANE_HERMETIC=1
   export HASKOKI_LANE_HERMETIC
   if [ -z "${UV_CACHE_DIR:-}" ]; then
     UV_CACHE_DIR="$EVIDENCE_DIR/uv-cache"
   fi
   export UV_CACHE_DIR
-  if [ -z "${HASKOKI_LANE_CONTAINER+set}" ]; then
-    HASKOKI_LANE_CONTAINER=1
+  if [ -n "${HASKOKI_LANE_CONTAINER+set}" ] \
+    && [ "$HASKOKI_LANE_CONTAINER" != "1" ]; then
+    printf 'bank-run: HASKOKI_LANE_CONTAINER must be 1 (no opt-out on the banking path)\n' >&2
+    exit 1
   fi
+  HASKOKI_LANE_CONTAINER=1
   export HASKOKI_LANE_CONTAINER
 }
 

@@ -352,11 +352,7 @@ hermetic_main() {
   if [ "$_H_MODE" = "ci-host" ]; then
     _H_STEP_FP="${HASKOKI_STEP_FINGERPRINT:-$_H_WORK/image-fingerprint.txt}"
   fi
-  if [ "$_H_MODE" = "host" ]; then
-    lane_clear_stale 0
-  else
-    lane_clear_stale 1
-  fi
+  lane_clear_stale 1
   _H_SO="$_H_ART/lib/libhaskoki.so"
   [ -f "$_H_SO" ] || fail "artifact module missing: $_H_SO (run: scripts/make-release.sh)"
   # Entry checks (pure shell): extra args, DATA_DIR at entry, PINs.
@@ -446,6 +442,11 @@ hermetic_main() {
     *) _H_CHECKER="$_H_WORK/$_H_CHECKER" ;;
   esac
   [ -d "$_H_CHECKER" ] || lane_refuse "checker dir missing: $_H_CHECKER"
+  # Canonicalize ONCE (like _H_WORK, which is `pwd -P`): every later
+  # prefix comparison is between physical paths, so a checkout reached
+  # through a symlinked or `..` path is not a false "outside work".
+  _H_CHECKER=$(cd "$_H_CHECKER" && pwd -P) \
+    || lane_refuse "checker dir missing: $_H_CHECKER"
   [ -e "$_H_CHECKER/.git" ] || lane_refuse "$_H_CHECKER is not a git checkout"
   [ -f "$_H_CHECKER/pyproject.toml" ] \
     || lane_refuse "$_H_CHECKER has no pyproject.toml (not the checker root?)"
@@ -712,11 +713,13 @@ hermetic_containerize() {
   _H_CKREL=${_H_CHECKER#"$_H_WORK"/}
   _H_BASE=$(basename "$_H_OUT")
   if [ "$_H_LANE" = "fuzz" ] && [ "$_H_DATA_CALLER" = "set" ]; then
-    case "$PKCS11_CHECK_DATA_DIR" in
+    _H_DATA_PHYS=$(cd "$PKCS11_CHECK_DATA_DIR" 2>/dev/null && pwd -P) \
+      || lane_refuse "data dir missing: $PKCS11_CHECK_DATA_DIR"
+    case "$_H_DATA_PHYS" in
       "$_H_WORK"/*) ;;
       *) lane_refuse "data outside work checkout" ;;
     esac
-    _H_FUZZDATA="/hsk/work/${PKCS11_CHECK_DATA_DIR#"$_H_WORK"/}"
+    _H_FUZZDATA="/hsk/work/${_H_DATA_PHYS#"$_H_WORK"/}"
   else
     _H_FUZZDATA=""
   fi
@@ -774,7 +777,7 @@ assert doc["img_local"] == os.environ["_H_IMG_CK"], "img"
 PYEOF
   if [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
     _H_EVF="$HASKOKI_EVIDENCE_DIR/image-fingerprint.txt"
-    if [ "$_H_EVF" != "$_H_INNER_FP" ]; then
+    if [ ! "$_H_EVF" -ef "$_H_INNER_FP" ]; then
       cp "$_H_INNER_FP" "$_H_EVF" || lane_refuse "fingerprint copy failed"
     fi
   fi
@@ -796,10 +799,17 @@ OUT="${3:-pkcs11-$LANE-results.json}"
 # run's record in a reused evidence dir must not survive to be read
 # as THIS run's `lane:` row (stale-reuse class; cleared before any
 # refusal below).
-rm -f "$(dirname "$OUT")/lane-provenance-$LANE.json"
-if [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
-  rm -f "$HASKOKI_EVIDENCE_DIR/lane-provenance-$LANE.json"
-fi
+for _lg_dir in "$(dirname "$OUT")" "${HASKOKI_EVIDENCE_DIR:-}"; do
+  [ -n "$_lg_dir" ] || continue
+  rm -f "$_lg_dir/lane-provenance-$LANE.json"
+  # ... nor a previous hermetic run's image fingerprint (a legacy run
+  # observed no image); the CI step's own file is never touched.
+  if [ -z "${HASKOKI_STEP_FINGERPRINT:-}" ] \
+    || [ ! "$_lg_dir/image-fingerprint.txt" -ef \
+      "$HASKOKI_STEP_FINGERPRINT" ]; then
+    rm -f "$_lg_dir/image-fingerprint.txt"
+  fi
+done
 SO="$ART/lib/libhaskoki.so"
 [ -f "$SO" ] || fail "artifact module missing: $SO (run: scripts/make-release.sh)"
 CFG="${HASKOKI_CONFIG:-scripts/ci-backend.toml}"

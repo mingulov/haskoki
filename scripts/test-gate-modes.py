@@ -940,6 +940,13 @@ _ART="$2"; _OUT="$3"
 echo "lane-art: $_ART" >> "$T0_CALL_LOG"
 echo "lane-out: $_OUT" >> "$T0_CALL_LOG"
 [ -d "$_ART" ] || { echo "stub lane: artifact dir missing: $_ART" >&2; exit 3; }
+# Models the containerized hermetic lane: it (re)writes the image
+# fingerprint beside the evidence (the mandatory stage-5 member).
+if [ "${HASKOKI_LANE_HERMETIC:-0}" = "1" ] \
+  && [ "${HASKOKI_LANE_CONTAINER:-0}" = "1" ] \
+  && [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
+  printf '%s' '@@FP@@' > "$HASKOKI_EVIDENCE_DIR/image-fingerprint.txt"
+fi
 _RC="${FAKE_LANE_RC:-0}"
 if [ "$_RC" = "0" ]; then
   if [ "${FAKE_LANE_SKIP_WRITE:-0}" != "1" ]; then
@@ -959,6 +966,8 @@ if [ "${FAKE_LANE_PRINT_RAW:-1}" = "1" ]; then
 fi
 exit "$_RC"
 """
+
+STUB_FAST_LANE = STUB_FAST_LANE.replace("@@FP@@", FIXTURE_FINGERPRINT)
 
 # Controllable baseline-gate stub (stage-1 fixture only): poses as
 # scripts/check-pkcs11-baseline.py (python -- it runs under the real
@@ -32297,8 +32306,9 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                 eff["FRAMEWORK_REF"],
                 "3d75c264569f195e2b90417dd8b792ffdac012a3")
             self.assertEqual(eff["CABAL_DIR"], emu_ws + "/.cabal")
-            self.assertEqual(
-                eff["PKCS11_CHECK_DATA_DIR"], emu_ws + "/data")
+            # (Task 5 removed the workflow-level data dir: the static
+            # step renders it ABSENT; kat/fuzz jobs restore it.)
+            self.assertNotIn("PKCS11_CHECK_DATA_DIR", eff)
             self.assertEqual(eff["LANG"], "C.UTF-8")
             self.assertEqual(eff["LC_ALL"], "C.UTF-8")
             for plumbing in ("PATH", "HASKOKI_TEST_SUITE_CALL_LOG"):
@@ -32996,8 +33006,7 @@ class TestMatrixRow0(FixtureMixin, unittest.TestCase):
                     eff["FRAMEWORK_REF"],
                     "3d75c264569f195e2b90417dd8b792ffdac012a3")
                 self.assertEqual(eff["CABAL_DIR"], ws + "/.cabal")
-                self.assertEqual(
-                    eff["PKCS11_CHECK_DATA_DIR"], ws + "/data")
+                self.assertNotIn("PKCS11_CHECK_DATA_DIR", eff)
                 self.assertEqual(eff["LANG"], "C.UTF-8")
                 self.assertEqual(eff["LC_ALL"], "C.UTF-8")
         # The declared text keeps the literal (see
@@ -45392,6 +45401,11 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                 ("nodocker", {"HASKOKI_DOCKER_BIN": "/nonexistent/d"},
                  "no-docker")):
             evar = self.fresh_path("ev-ref-%s" % label)
+            evar.mkdir()
+            stale = [evar / "lane-provenance-fast.json",
+                     evar / "image-fingerprint.txt"]
+            for path in stale:
+                path.write_text("previous run\n")
             fix = self.fast_setup(env_extra=dict(
                 extra, HASKOKI_EVIDENCE_DIR=str(evar),
                 FAKE_LANE_LOG_ENV="1"))
@@ -45404,6 +45418,12 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                              ["fast-lane FAIL lane-error"], label)
             self.assertNotIn("lane-argv:", fix["call_log"].read_text(),
                              label)
+            # fix2 B-4: the previous run's lane artifacts are gone
+            # (they would otherwise be emitted as THIS receipt's
+            # `lane:` row); a diagnostic run leaves no bankable
+            # fingerprint either.
+            for path in stale:
+                self.assertFalse(path.exists(), (label, path.name))
 
     def test_fast_lane_doctor_failure_fails(self):
         # Doctor failure: no test line at all, and the real lane does
@@ -47939,10 +47959,19 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
                     if line.startswith("probe-checker-dir: ")]
             self.assertEqual(len(seen), 1)
             self.assertTrue(seen[0].endswith("/checkout/pkcs11-check"))
+            # The fixture's run-gates leg is the legacy (HERMETIC=0)
+            # DIAGNOSTIC shape: its step/verdict rows are real, but it
+            # can never be banked -- run-gates leaves no image
+            # fingerprint, so admission refuses even on a matching
+            # verdict (fix2 A-2: no opt-out on the banking path).
+            self.assertNotEqual(proc.returncode, 0)
             if want_rc == 0:
-                self.assertEqual(proc.returncode, 0, proc.stderr[-4000:])
-            else:
-                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("refusing admission", proc.stderr)
+            store = world["outer"] / "ws" / "evidence" / "bank-receipts"
+            self.assertEqual(
+                [path.name for path in store.glob(
+                    "%s-*" % world["head"])] if store.exists() else [],
+                [])
             self.assertNotIn("checker-unverifiable", proc.stdout)
             self.assertEqual(self.step_lines(proc.stdout), [want_step])
             verdict = self.verdict_rows(proc.stdout)
@@ -60668,6 +60697,133 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         self.assertFalse(prov.exists(),
                          "legacy rerun left stale provenance")
 
+    def test_stale_artifacts_cleared_evidence_dir_distinct_from_results(self):
+        # M6 class (fix2 A-3/B-4): EVERY artifact the lane owns (the
+        # `lane-provenance-<lane>.json` row source and the image
+        # fingerprint) is removed from BOTH the results dir and the
+        # evidence dir before the run can use or refuse -- on the
+        # legacy, host and hermetic-refusal shapes -- with the
+        # evidence dir DIFFERENT from the results dir (a clear that
+        # only covers one of them survives). Controls: the other
+        # lane's record and unrelated files stay; the CI step's own
+        # fingerprint file is never deleted.
+        digest = "sha256:" + "ab" * 32
+        shapes = (
+            ("legacy", {"HASKOKI_LANE_HERMETIC": "0"}, False),
+            ("host", {"HASKOKI_LANE_CONTAINER": "0"}, True),
+            ("hermetic-refusal", {}, True),
+        )
+        for label, extra, with_docker in shapes:
+            with self.subTest(shape=label):
+                if with_docker:
+                    world = self.fake_docker_world(
+                        "stale2-%s" % label, digest, container=False)
+                else:
+                    world = self.lane_world("stale2-%s" % label)
+                outdir = self.fresh_path("out-%s" % label)
+                outdir.mkdir()
+                results = outdir / "pkcs11-fast-results.json"
+                planted = []
+                for where in (world["ev"], outdir):
+                    for name in ("lane-provenance-fast.json",
+                                 "image-fingerprint.txt"):
+                        (where / name).write_text("stale\n")
+                        planted.append(where / name)
+                    (where / "lane-provenance-fuzz.json").write_text(
+                        "other lane\n")
+                    (where / "keep.txt").write_text("keep\n")
+                results.write_text("stale results\n")
+                # Fails before any lane work (the bundle is missing /
+                # the checker is unset): the clearing must already
+                # have happened.
+                world["env"].update(extra)
+                proc = subprocess.run(
+                    ["bash", "scripts/ci-pkcs11-lane.sh", "fast",
+                     str(world["work"] / "no-such-artifact"),
+                     str(results)],
+                    cwd=str(world["work"]), env=world["env"],
+                    capture_output=True, text=True, timeout=600)
+                self.assertNotEqual(proc.returncode, 0,
+                                    self.lane_output(proc))
+                for path in planted:
+                    self.assertFalse(path.exists(),
+                                     "%s survived (%s)" % (path, label))
+                if label != "legacy":
+                    # (The legacy path owns its results later, in its
+                    # own stale-output step; not part of this class.)
+                    self.assertFalse(results.exists(), label)
+                for where in (world["ev"], outdir):
+                    self.assertEqual(
+                        (where / "lane-provenance-fuzz.json").read_text(),
+                        "other lane\n")
+                    self.assertEqual(
+                        (where / "keep.txt").read_text(), "keep\n")
+        # The CI step's own fingerprint file (the workflow step's
+        # output) is never deleted, even when it lives in the
+        # evidence dir.
+        world = self.lane_world("stale2-step")
+        step = world["ev"] / "image-fingerprint.txt"
+        step.write_text(self.STEP_FP_TEXT)
+        world["env"]["HASKOKI_STEP_FINGERPRINT"] = str(step)
+        world["env"]["HASKOKI_DOCKER_BIN"] = "/nonexistent/dock"
+        world["env"]["PKCS11_CHECK_DIR"] = ""
+        proc = self.run_lane(world)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(step.read_text(), self.STEP_FP_TEXT)
+
+    def test_trailing_slash_evidence_dir_container_lane(self):
+        # fix2 B-3: `HASKOKI_EVIDENCE_DIR=<dir>/` (tab completion) must
+        # not make the inner fingerprint "copy onto itself" after the
+        # whole containerized lane ran: paths are compared by identity
+        # (-ef), not by string. Real docker lane.
+        world = self.lane_world("slash", container=True)
+        world["env"]["HASKOKI_EVIDENCE_DIR"] = str(world["ev"]) + "/"
+        proc = self.run_lane(world, timeout=1200)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        fp = (world["ev"] / "image-fingerprint.txt").read_text()
+        self.assertEqual(len(fp.splitlines()), 3)
+        self.assertTrue(
+            (world["ev"] / "lane-provenance-fast.json").is_file())
+
+    def test_checker_through_symlinked_work_path_not_outside_work(self):
+        # fix2 B-3 (class sibling): the work dir is `pwd -P`; a checker
+        # named through a symlinked spelling of the SAME checkout is
+        # inside it. Control: a checker genuinely outside the work
+        # checkout is still refused.
+        digest = "sha256:" + "ab" * 32
+        world = self.fake_docker_world("symwork", digest)
+        link = self.fresh_path("work-link")
+        link.symlink_to(world["work"])
+        world["env"]["PKCS11_CHECK_DIR"] = str(link / "pkcs11-check")
+        proc = self.run_lane(world)
+        self.assertNotIn("checker outside work checkout",
+                         self.lane_output(proc))
+        self.assertIn("lane refused: inner produced no results",
+                      self.lane_output(proc))
+        world = self.fake_docker_world("symout", digest)
+        alt, althead = self.install_fixture_checker(
+            self.fresh_path("sym-outside-checker"))
+        world["env"]["PKCS11_CHECK_DIR"] = str(alt)
+        world["env"]["HASKOKI_CHECKER_PIN"] = althead
+        proc = self.run_lane(world)
+        self.assert_lane_refused_with(proc, "checker outside work checkout")
+
+    def test_run_gates_clears_lane_artifacts_before_any_refusal(self):
+        # fix2 B-4: run-gates owns the lane's evidence-dir artifacts to
+        # ABSENT at fast-step entry, so a refusal BEFORE the lane
+        # launches (no-docker, invalid flag, ...) cannot leave a
+        # previous run's `lane:` row source. Static order pin + the
+        # CI step's own file stays.
+        text = (SCRIPTS / "run-gates.sh").read_text()
+        body = text.split("run_fast_lane() {")[1]
+        clear = body.index('rm -f "$_FAST_DIR/lane-provenance-fast.json"')
+        self.assertLess(clear, body.index("detail='no-docker'"))
+        self.assertLess(
+            clear, body.index("detail='HASKOKI_LANE_HERMETIC must be"))
+        self.assertLess(clear, body.index("own_fast_path"))
+        self.assertIn('-ef \\\n      "$HASKOKI_STEP_FINGERPRINT"',
+                      body[clear:clear + 700])
+
     def test_container_world_inspect_failure_reports_image_missing(self):
         # B-7: lane_refuse inside $(...) lost the exit; the observe
         # failure must surface as the frozen reason, before any
@@ -61664,29 +61820,40 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         self.assertEqual(final["lane_image_id"], "sha256:" + "cc" * 32)
 
     def test_bank_run_hermetic_default_controls_not_over_fixed(self):
-        # Caller-provided values are respected (no over-fix) ...
+        # No-over-fix control: a caller-provided cache dir and the
+        # explicit =1 values are respected ...
         proc, ev, _final = self.bank_env_probe(
             "hctl", env_edit={"UV_CACHE_DIR": "/tmp/caller-cache",
-                              "HASKOKI_LANE_CONTAINER": "0"})
+                              "HASKOKI_LANE_HERMETIC": "1",
+                              "HASKOKI_LANE_CONTAINER": "1"})
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         out = proc.stdout.splitlines()
         self.assertIn("hermetic=1", out)
-        self.assertIn("container=0", out)
+        self.assertIn("container=1", out)
         self.assertIn("uvcache=/tmp/caller-cache", out)
-        # ... the EXPLICIT opt-out reaches the runner as 0 and is
-        # stated loudly (never silent) ...
-        proc, ev, _final = self.bank_env_probe(
-            "hopt", env_edit={"HASKOKI_LANE_HERMETIC": "0"})
-        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
-        self.assertIn("hermetic=0", proc.stdout.splitlines())
-        self.assertIn("explicit opt-out", proc.stderr)
-        # ... and an invalid value refuses before any run.
-        proc, ev, final = self.bank_env_probe(
-            "hbad", env_edit={"HASKOKI_LANE_HERMETIC": "yes"})
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("HASKOKI_LANE_HERMETIC must be 0 or 1",
-                      proc.stderr)
-        self.assertNotIn("hermetic=", proc.stdout)
+
+    def test_bank_run_has_no_opt_out(self):
+        # Frozen plan Task 5: a bankable lane run is hermetic AND
+        # containerized. On the banking path every SET value other
+        # than 1 (0, empty, junk) is refused loudly BEFORE any run;
+        # nothing is admitted and the runner never starts.
+        for label, var, value in (
+                ("h0", "HASKOKI_LANE_HERMETIC", "0"),
+                ("hempty", "HASKOKI_LANE_HERMETIC", ""),
+                ("hbad", "HASKOKI_LANE_HERMETIC", "yes"),
+                ("c0", "HASKOKI_LANE_CONTAINER", "0"),
+                ("cempty", "HASKOKI_LANE_CONTAINER", ""),
+                ("cbad", "HASKOKI_LANE_CONTAINER", "no")):
+            with self.subTest(case=label):
+                proc, ev, final = self.bank_env_probe(
+                    "noopt-%s" % label, env_edit={var: value})
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(
+                    "bank-run: %s must be 1 (no opt-out on the "
+                    "banking path)" % var, proc.stderr)
+                self.assertNotIn("hermetic=", proc.stdout)
+                self.assertNotIn("container=", proc.stdout)
+                self.assertFalse((ev / "image-fingerprint.txt").exists())
 
     def test_bank_run_handshake_fingerprint_completeness(self):
         # The controller-observed fingerprint (the handshake's
