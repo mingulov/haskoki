@@ -34499,7 +34499,7 @@
   "by_module": {
    "total_calls": 111070,
    "by_module": {
-    "/home/user/src/m/haskoki-ws/ws/worktrees/phase3-070/dist-release/haskoki-0.6.5.0/lib/libhaskoki.so": {
+    "dist-release/haskoki-0.6.5.0/lib/libhaskoki.so": {
      "calls": 111070,
      "buckets": {
       "module_init": {
@@ -53247,7 +53247,7 @@
     "by_module": {
      "total_calls": 111070,
      "by_module": {
-      "/home/user/src/m/haskoki-ws/ws/worktrees/phase3-070/dist-release/haskoki-0.6.5.0/lib/libhaskoki.so": {
+      "dist-release/haskoki-0.6.5.0/lib/libhaskoki.so": {
        "calls": 111070,
        "buckets": {
         "module_init": {
