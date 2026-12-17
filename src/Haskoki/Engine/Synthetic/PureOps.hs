@@ -444,7 +444,7 @@ classDh spec base peer = prfBytes
 -- digest width of the main hash) are 'Nothing', never a crash.
 classOaepSeal :: Int -> Int -> ByteString -> OaepParams -> ByteString -> Maybe ByteString
 classOaepSeal k hashLen identity params input
-  | k < 2 * hashLen + 11 || BS.length input > k - 2 * hashLen - 2 = Nothing
+  | k < 2 * hashLen + 2 || BS.length input > k - 2 * hashLen - 2 = Nothing
   | otherwise = Just (body <> prfBytes (frame (oaepTagFrame identity params body)) 8)
   where
     n = BS.length input
@@ -460,7 +460,7 @@ classOaepSeal k hashLen identity params input
 -- for the length-range code.
 classOaepOpen :: Int -> Int -> ByteString -> OaepParams -> ByteString -> Maybe ByteString
 classOaepOpen k hashLen identity params sealed
-  | BS.length sealed /= k || k < 2 * hashLen + 11 = Nothing
+  | BS.length sealed /= k || k < 2 * hashLen + 2 = Nothing
   | not (ctEq tag (prfBytes (frame (oaepTagFrame identity params body)) 8)) =
       Nothing
   | n > k - 2 * hashLen - 2 = Nothing

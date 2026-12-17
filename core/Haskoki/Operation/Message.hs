@@ -364,7 +364,10 @@ gateMessage ops st ms =
 -- Single-part-only cipher rows (raw PKCS#1 v1.5) refuse multipart
 -- begins outright ('CKR_MECHANISM_INVALID'): one-shot messages
 -- still run, and the outer context survives for them. Sign/verify
--- families are unaffected.
+-- begins refuse the generic pre-hash rows outright (single-part
+-- only, the same code), and a nonempty parameter block on a
+-- parameterless row or AAD on a non-AEAD RSA cipher row refuses
+-- 'CKR_ARGUMENTS_BAD' here, before the gate.
 planMessageBegin
   :: SessionOps -> SessionState -> MsgFamily -> MsgBegin
   -> (SessionOps, SessionState, StepOutcome)

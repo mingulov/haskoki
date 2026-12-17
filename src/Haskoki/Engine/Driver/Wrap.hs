@@ -163,9 +163,9 @@ runEcdhCompUnwrap env r unwrapKey params blob = case keyBytesOf unwrapKey of
 -- PUBLIC key, KWP-seal the target under the KEK, answer the
 -- modulus-wide OAEP head plus the KWP tail. Served
 -- primitives only (generateKey, pkeyEncrypt, the KWP cipher
--- entry); the KEK never persists. Tag-sized synthetic seals
--- frame modulus-wide through the recipe (exact-k real seals
--- pass through).
+-- entry); the KEK never persists. Exact-k seals (real and
+-- synthetic) pass through the recipe framing; a narrower seal
+-- would frame modulus-wide there.
 runRsaCompWrap :: CryptoBackend b => BackendEnv b -> WrapCompRsaRecipe -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
 runRsaCompWrap env _ wrapKey params target = case keyBytesOf wrapKey of
   Nothing -> pure (GotCryptoError (CryptoBadKey "driver"

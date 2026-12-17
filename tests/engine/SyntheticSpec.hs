@@ -143,6 +143,7 @@ spec = testGroup "synthetic engine"
   , testCase "RSA v1.5 specs roundtrip per digest" caseRsaRoundtrip
   , testCase "RSA-PSS specs roundtrip per salt" casePssRoundtrip
   , testCase "RSA-OAEP envelopes bind params" caseOaepRoundtrip
+  , testCase "RSA-OAEP small moduli keep the libcrypto bound" caseOaepSmallModulus
   , testCase "RSA PKCS#1 v1.5 envelopes roundtrip, never cross-open" casePkcs1Roundtrip
   , testCase "RSA-X.509 k-blocks roundtrip, pad left" caseX509Roundtrip
   , testCase "RSA-X.509 signatures roundtrip per key" caseX509Sign
@@ -1820,6 +1821,40 @@ caseOaepRoundtrip = withSynth "11" $ \env -> do
   expectBadKey "non-rsa seal refused" =<<
     pkeyEncrypt env sha256 key32 "secret bytes"
   expectBadKey "non-rsa open refused" =<< pkeyDecrypt env sha256 key32 ct
+
+-- | The OAEP bound is exactly k - 2*hLen - 2 down to the smallest
+-- modulus that can carry an empty message: a 512-bit modulus with
+-- SHA-224 (hLen 28) takes 6 bytes, a 1088-bit modulus with SHA-512
+-- (hLen 64) takes 6 bytes, and a modulus of 2*hLen + 2 bytes takes
+-- the empty message only. The synthetic seal reads only the modulus
+-- width, so the keys are hand-built SPKI images (no generation).
+caseOaepSmallModulus :: IO ()
+caseOaepSmallModulus = withSynth "11" $ \env -> mapM_ (leg env)
+  [ ("512-bit sha224", 64, D_SHA224, 6)
+  , ("1088-bit sha512", 136, D_SHA512, 6)
+  , ("smallest sha256", 66, D_SHA256, 0)
+  ]
+  where
+    leg env (tag, k, hash, bound) = do
+      let key = KeyDer (spkiOfModulus k)
+          rsa = RsaOaep (OaepParams hash D_SHA256 BS.empty)
+          msg = BS.replicate bound 0x41
+      ct <- expectOk (tag ++ ": boundary seals") =<< pkeyEncrypt env rsa key msg
+      assertEqual (tag ++ ": modulus-wide") k (BS.length ct)
+      pt <- expectOk (tag ++ ": boundary opens") =<< pkeyDecrypt env rsa key ct
+      assertEqual (tag ++ ": boundary reversible") msg pt
+      expectBadParam (tag ++ ": one byte over refused") =<<
+        pkeyEncrypt env rsa key (BS.replicate (bound + 1) 0x41)
+    spkiOfModulus k =
+      let n = BS.pack (0x00 : 0xC1 : replicate (k - 1) 0x55)
+          int v = BS.pack [0x02] <> derLen (BS.length v) <> v
+          pkcs1 = tlv 0x30 (int n <> int (BS.pack [1, 0, 1]))
+          algId = tlv 0x30 (BS.pack [0x06, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1, 0x05, 0])
+      in tlv 0x30 (algId <> tlv 0x03 (BS.cons 0 pkcs1))
+    tlv t v = BS.cons t (derLen (BS.length v) <> v)
+    derLen l
+      | l < 128 = BS.pack [fromIntegral l]
+      | otherwise = BS.pack [0x81, fromIntegral l]
 
 casePkcs1Roundtrip :: IO ()
 casePkcs1Roundtrip = withSynth "11" $ \env -> do
