@@ -712,21 +712,24 @@ runSignOneShot ops st fam params input = case withMessageSlot ops fam of
         | BS.length params > maxBuffered || BS.length input > maxBuffered ->
             (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
               "one-shot message exceeds the buffer bound"))
-        | otherwise -> case gateMessage ops st ms of
+        -- The per-message parameter refusal needs only the init
+        -- fields, so it runs BEFORE the gate: a doomed call spends
+        -- no context-specific grant (R6 F-1).
+        | otherwise -> case msgEffectParams (commonMech (msCommon ms))
+            (commonParams (msCommon ms)) BS.empty params of
+          Left d -> (ops, st, denyOutcome d)
+          Right pa -> case gateMessage ops st ms of
             Left denied -> denied
             Right (o, s, ms') ->
               let sc = msCommon ms'
-              in case msgEffectParams (commonMech sc) (commonParams sc) BS.empty params of
-                Left d -> (o, s, denyOutcome d)
-                Right pa ->
-                  ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
-                  , s
-                  , StepOutcome CKR_OK
-                      [FxMessageSign (commonMech sc) (commonKey sc) pa input]
-                      Nothing
-                      ["message one-shot planned over "
-                        ++ show (BS.length input) ++ " bytes"] [] Nothing
-                  )
+              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
+                 , s
+                 , StepOutcome CKR_OK
+                     [FxMessageSign (commonMech sc) (commonKey sc) pa input]
+                     Nothing
+                     ["message one-shot planned over "
+                       ++ show (BS.length input) ++ " bytes"] [] Nothing
+                 )
 
 -- | Verify one-shot: the single effect over the input plus the
 -- witness. An empty witness is invalid without an effect, before
@@ -751,21 +754,24 @@ runVerifyOneShot ops st fam params input witness = case withMessageSlot ops fam 
         | BS.length params > maxBuffered || BS.length input > maxBuffered ->
             (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
               "one-shot message exceeds the buffer bound"))
-        | otherwise -> case gateMessage ops st ms of
+        -- The per-message parameter refusal needs only the init
+        -- fields, so it runs BEFORE the gate: a doomed call spends
+        -- no context-specific grant (R6 F-1).
+        | otherwise -> case msgEffectParams (commonMech (msCommon ms))
+            (commonParams (msCommon ms)) BS.empty params of
+          Left d -> (ops, st, denyOutcome d)
+          Right pa -> case gateMessage ops st ms of
             Left denied -> denied
             Right (o, s, ms') ->
               let sc = msCommon ms'
-              in case msgEffectParams (commonMech sc) (commonParams sc) BS.empty params of
-                Left d -> (o, s, denyOutcome d)
-                Right pa ->
-                  ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
-                  , s
-                  , StepOutcome CKR_OK
-                      [FxMessageVerify (commonMech sc) (commonKey sc) pa input witness]
-                      Nothing
-                      ["message one-shot planned over "
-                        ++ show (BS.length input) ++ " bytes"] [] Nothing
-                  )
+              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
+                 , s
+                 , StepOutcome CKR_OK
+                     [FxMessageVerify (commonMech sc) (commonKey sc) pa input witness]
+                     Nothing
+                     ["message one-shot planned over "
+                       ++ show (BS.length input) ++ " bytes"] [] Nothing
+                 )
 
 -- ---------------------------------------------------------------------------
 -- Finish and retry

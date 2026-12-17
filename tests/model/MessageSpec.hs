@@ -164,6 +164,7 @@ spec = testGroup "message operations"
   , testCase "message boundary owned frames" caseMessageOwnedFrames
   , testCase "message boundary request regions" caseMessageRequestRegions
   , testCase "rsa-pkcs message: one-shot plans, begin refuses" caseRsaPkcsMessage
+  , testCase "doomed pre-hash one-shot spends no grant" casePrehashOneShotNoGrantSpend
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1665,3 +1666,41 @@ caseRsaPkcsMessage = do
   let (opsD1, _, bD) = planMessageBegin opsD testSession MsgDecrypt begin1
   assertEqual "pkcs decrypt begin code" CKR_MECHANISM_INVALID (soCode bD)
   assertEqual "decrypt outer survives" [SlotDecrypt] (activeSlots opsD1)
+
+-- ---------------------------------------------------------------------------
+-- R6 F-1: a doomed pre-hash one-shot spends no context-specific grant
+-- ---------------------------------------------------------------------------
+
+casePrehashOneShotNoGrantSpend :: IO ()
+casePrehashOneShotNoGrantSpend = do
+  let pa = encodeMldsaParams HedgePreferred "CTX"
+      mech = prehashMlVarMech
+      authKey = signKey { kpAlwaysAuth = True }
+      logged = testSession { ssLogin = LoginUser }
+      granted = testSession { ssLogin = LoginContextUser }
+      sArgs = InitArgs OpSign mech pa (Just authKey) Nothing Nothing
+      vArgs = InitArgs OpVerify mech pa (Just authKey) Nothing Nothing
+  -- Sign.
+  let (ops0, i0) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps logged sArgs
+  assertEqual "sign init ok" CKR_OK (ioCode i0)
+  assertEqual "sign slot pending" (Just AuthPending) (slotAuth ops0 SlotSign)
+  let (ops1, st1, bad) = planMessageOneShot ops0 granted MsgSign "sig"
+        (MsgOneShotSign "junk" "hello")
+  assertEqual "sign doomed call" CKR_ARGUMENTS_BAD (soCode bad)
+  assertEqual "sign grant kept" LoginContextUser (ssLogin st1)
+  assertEqual "sign slot still pending" (Just AuthPending) (slotAuth ops1 SlotSign)
+  let (_, st2, ok) = planMessageOneShot ops1 st1 MsgSign "sig"
+        (MsgOneShotSign BS.empty "hello")
+  assertEqual "sign corrected call" CKR_OK (soCode ok)
+  assertEqual "sign control spends the grant" LoginUser (ssLogin st2)
+  -- Verify.
+  let (opsV0, iV) = initMessageOperation MsgVerify prehashMsgEnv emptySessionOps logged vArgs
+  assertEqual "verify init ok" CKR_OK (ioCode iV)
+  let (opsV1, stV1, badV) = planMessageOneShot opsV0 granted MsgVerify "vrf"
+        (MsgOneShotVerify "junk" "hello" "witness")
+  assertEqual "verify doomed call" CKR_ARGUMENTS_BAD (soCode badV)
+  assertEqual "verify grant kept" LoginContextUser (ssLogin stV1)
+  let (_, stV2, okV) = planMessageOneShot opsV1 stV1 MsgVerify "vrf"
+        (MsgOneShotVerify BS.empty "hello" "witness")
+  assertEqual "verify corrected call" CKR_OK (soCode okV)
+  assertEqual "verify control spends the grant" LoginUser (ssLogin stV2)
