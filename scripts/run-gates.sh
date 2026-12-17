@@ -151,6 +151,7 @@ python3 scripts/check-actions-pinned.py .github/workflows/hpc.yml
 python3 scripts/check-actions-pinned.py .github/workflows/prop-nightly.yml
 python3 scripts/check-actions-pinned.py .github/workflows/qualification.yml
 python3 scripts/check-actions-pinned.py .github/workflows/haskell-reference.yml
+python3 scripts/check-actions-pinned.py .github/workflows/push-fast.yml
 # F-4..F-8 fix-round regression (durable, stdlib-only): evasive-form
 # negative controls + F-6/F-7 structural asserts. Same --self-test
 # the CI static-gates step runs.
@@ -166,6 +167,7 @@ python3 scripts/test-cabal-jobs.py
 python3 scripts/test-release-nm-gate.py
 # Shell-helper config: the generated backend.toml names the real path.
 python3 scripts/test-shell-config.py
+python3 scripts/test-push-fast.py
 # Ownership-matrix driver controls (fake binaries, no build).
 python3 scripts/test-ownership-matrix-controls.py
 python3 scripts/test-release-request.py
