@@ -1,28 +1,57 @@
 #!/usr/bin/env python3
-"""Gate parity: every CI static-loop invocation must run in run-gates.sh.
+"""Gate parity: CI static steps and run-gates.sh run the same commands.
 
-Compares exact invocations (script + argv) from the `Static gates
-(build-free)` step of `.github/workflows/ci.yml` against the static
-region of `scripts/run-gates.sh` (between the `=== static gates` and
-`=== forced build` markers). Local extras are permitted (the local
-runner is intentionally a superset: release-evidence fixtures and
-journey self-tests run locally and in other CI jobs); anything the
-CI loop runs but the local gate does not is a FAIL naming the exact
-missing command line.
+Compares exact invocations (script + argv) from the single `Static
+gates (build-free)` step under the `haskell` job of BOTH
+`.github/workflows/ci.yml` and `.github/workflows/push-fast.yml`
+against the static region of `scripts/run-gates.sh` (between the
+`=== static gates` and `=== forced build` markers), in both
+directions:
+
+* a CI command missing locally is a FAIL;
+* a local command missing from a CI file is a FAIL unless it is in
+  the literal LOCAL_EXTRAS set below (adding one means editing this
+  script);
+* each CI file must carry exactly ONE marked static step, inside the
+  `haskell` job (a duplicate or a step moved out of the job is a FAIL).
 
 STDLIB ONLY. Run from anywhere:
   python3 scripts/check-gates-parity.py [--ci PATH] [--local PATH]
   python3 scripts/check-gates-parity.py --self-test
 """
 import argparse
+import re
 import shlex
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 CI_DEFAULT = REPO / ".github" / "workflows" / "ci.yml"
+PUSH_FAST_DEFAULT = REPO / ".github" / "workflows" / "push-fast.yml"
+CI_FILES_DEFAULT = [CI_DEFAULT, PUSH_FAST_DEFAULT]
 LOCAL_DEFAULT = REPO / "scripts" / "run-gates.sh"
 STEP_MARKER = "- name: Static gates (build-free)"
+STEP_RE = re.compile(r"^      - name: Static gates \(build-free\)[ \t]*$", re.M)
+
+# Local-only invocations (normalised: `python3 -I` reduced to the
+# script) that the CI static steps intentionally do not run. Each has
+# a reason; any addition requires editing this script.
+LOCAL_EXTRAS = {
+    # release-evidence runner fixtures: fake docker/timeout/build only
+    ("scripts/test-release-evidence.py", ()),
+    # gate-concurrency helper units: local runner only
+    ("scripts/test-gate-concurrency.py", ()),
+    # cabal plan probe self-test: local adaptive-jobs wiring only
+    ("scripts/check-cabal-plan.py", ("--self-test",)),
+    # adaptive cabal-jobs wiring tests: local runner only
+    ("scripts/test-cabal-jobs.py", ()),
+    # demo direct/proxy subrun overlap (fake lanes): local runner only
+    ("scripts/test-demo-subruns.py", ()),
+    # client journeys aggregate controls; run locally as `python3 -I`
+    ("tests/journeys/journeys.py", ("--self-test",)),
+    # client journeys shell self-test: local runner only
+    ("scripts/test-client-journeys.sh", ("--self-test",)),
+}
 
 # CI jobs outside the parity scope (documented, reviewed): the parity
 # set is the haskell-job static step only. Release controls
@@ -40,17 +69,40 @@ def _tokens(line):
     return shlex.split(line, comments=True)
 
 
+def job_block(text, name):
+    """Text of top-level job `name` under `jobs:` ('' when absent)."""
+    jobs = re.search(r"^jobs:[ \t]*$", text, re.M)
+    if not jobs:
+        return ""
+    body = text[jobs.end():]
+    m = re.search(r"^  %s:[ \t]*$" % re.escape(name), body, re.M)
+    if not m:
+        return ""
+    rest = body[m.end():]
+    end = re.search(r"^(?:  [A-Za-z0-9_-]+:[ \t]*$|\S)", rest, re.M)
+    return rest[:end.start()] if end else rest
+
+
 def parse_ci_step(text):
     """Return the ordered invocation list [(script, argv), ...].
+
+    The marked step must occur exactly once in the file and exactly
+    once inside the `haskell` job.
 
     Expands the `for g in ...` loop INCLUDING its body arguments, so
     a body change (`python3 scripts/$g.py --strict`) is verified, not
     assumed. Conditionals fail closed: the static step must stay flat.
     """
-    start = text.find(STEP_MARKER)
-    if start < 0:
-        raise ValueError("CI static-gates step not found")
-    rest = text[start:]
+    total = len(STEP_RE.findall(text))
+    hjob = job_block(text, "haskell")
+    in_job = len(STEP_RE.findall(hjob))
+    if in_job == 0:
+        raise ValueError("CI static-gates step not found in the haskell job")
+    if in_job > 1 or total != in_job:
+        raise ValueError("expected exactly one marked static step under the "
+                         "haskell job (haskell: %d, file: %d)" % (in_job, total))
+    start = STEP_RE.search(hjob).start()
+    rest = hjob[start:]
     nxt = rest.find("\n      - name: ", 1)
     block = rest[:nxt] if nxt > 0 else rest
     invocations = []
@@ -161,35 +213,52 @@ def parse_local_region(text):
 
 
 def check(ci_path, local_path):
+    """One CI file vs the local region: (ci, local, missing, extra)."""
     ci = parse_ci_step(Path(ci_path).read_text())
     local = parse_local_region(Path(local_path).read_text())
-    local_set = set(local)
+    local_set, ci_set = set(local), set(ci)
     missing = [inv for inv in ci if inv not in local_set]
-    return ci, local, missing
+    extra = [inv for inv in local
+             if inv not in ci_set and inv not in LOCAL_EXTRAS]
+    return ci, local, missing, extra
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ci", default=str(CI_DEFAULT))
+    ap.add_argument("--ci", action="append",
+                    help="CI workflow (repeatable; default ci.yml + push-fast.yml)")
     ap.add_argument("--local", default=str(LOCAL_DEFAULT))
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
-    try:
-        ci, local, missing = check(args.ci, args.local)
-    except (OSError, ValueError) as exc:
-        print("gates-parity: FAIL: %s" % exc)
-        return 1
-    if missing:
-        print("gates-parity: FAIL: %d CI invocation(s) missing locally:"
-              % len(missing))
-        for script, argv in missing:
-            print("  missing: python3 %s %s" % (script, " ".join(argv)))
-        return 1
-    print("gates-parity: ok: %d CI invocations all present locally "
-          "(%d local invocations)" % (len(ci), len(local)))
-    return 0
+    failed = 0
+    for ci_path in args.ci or [str(p) for p in CI_FILES_DEFAULT]:
+        label = Path(ci_path).name
+        try:
+            ci, local, missing, extra = check(ci_path, args.local)
+        except (OSError, ValueError) as exc:
+            print("gates-parity: FAIL: %s: %s" % (label, exc))
+            failed = 1
+            continue
+        if missing:
+            print("gates-parity: FAIL: %s: %d CI invocation(s) missing locally:"
+                  % (label, len(missing)))
+            for script, argv in missing:
+                print("  missing: python3 %s %s" % (script, " ".join(argv)))
+            failed = 1
+        if extra:
+            print("gates-parity: FAIL: %s: %d local invocation(s) missing "
+                  "from the CI step (not in LOCAL_EXTRAS):" % (label, len(extra)))
+            for script, argv in extra:
+                print("  extra: python3 %s %s" % (script, " ".join(argv)))
+            failed = 1
+        if not missing and not extra:
+            print("gates-parity: ok: %s: %d CI invocations all present locally "
+                  "(%d local invocations, %d allowed local extras)"
+                  % (label, len(ci), len(local),
+                     len([i for i in local if i in LOCAL_EXTRAS])))
+    return failed
 
 
 def self_test():
@@ -243,32 +312,72 @@ def self_test():
                 "python3 scripts/check-c.py --self-test\n"
                 "fi\n"
                 "echo \"=== forced clean build ===\"\n")
+    def wrap(step, job="haskell"):
+        return "jobs:\n  %s:\n    steps:\n%s" % (job, step)
+
+    def drop_c(ci):
+        return ci.replace("          python3 scripts/check-c.py --self-test\n", "")
+
+    local_extra = local_ok.replace(
+        "echo \"=== forced", "python3 scripts/check-z.py\necho \"=== forced")
+    local_allowed = local_ok.replace(
+        "echo \"=== forced",
+        "python3 scripts/test-release-evidence.py\necho \"=== forced")
+    # (label, [ci texts], local text, want rc, words expected in output)
     cases = [
-        ("matching pair passes", ci_ok, local_ok, 0, []),
-        ("missing check fails", ci_ok, local_drifted, 1,
+        ("matching pair passes", [wrap(ci_ok)], local_ok, 0, []),
+        ("missing check fails", [wrap(ci_ok)], local_drifted, 1,
          ["check-c.py"]),
-        ("argv mismatch fails", ci_ok, local_argv, 1, ["--self-test"]),
-        ("loop body args verified", ci_args, local_args, 0, []),
-        ("loop body args missing fails", ci_args, local_noargs, 1,
+        ("argv mismatch fails", [wrap(ci_ok)], local_argv, 1, ["--self-test"]),
+        ("loop body args verified", [wrap(ci_args)], local_args, 0, []),
+        ("loop body args missing fails", [wrap(ci_args)], local_noargs, 1,
          ["check-b.py"]),
-        ("quoted hash arg survives", ci_quoted, local_quoted, 0, []),
-        ("conditional local gate fails loud", ci_ok, local_if, 1,
+        ("quoted hash arg survives", [wrap(ci_quoted)], local_quoted, 0, []),
+        ("conditional local gate fails loud", [wrap(ci_ok)], local_if, 1,
          ["check-c.py"]),
+        ("two identical CI files pass", [wrap(ci_ok), wrap(ci_ok)],
+         local_ok, 0, []),
+        ("command removed from first CI copy fails",
+         [wrap(drop_c(ci_ok)), wrap(ci_ok)], local_ok, 1, ["check-c.py"]),
+        ("command removed from second CI copy fails",
+         [wrap(ci_ok), wrap(drop_c(ci_ok))], local_ok, 1, ["check-c.py"]),
+        ("changed argument in second CI copy fails",
+         [wrap(ci_ok),
+          wrap(ci_ok.replace("check-c.py --self-test",
+                             "check-c.py --self-test --x"))],
+         local_ok, 1, ["--x"]),
+        ("local command absent from CI fails",
+         [wrap(ci_ok)], local_extra, 1, ["check-z.py"]),
+        ("listed local extra passes", [wrap(ci_ok)], local_allowed, 0, []),
+        ("duplicated marked step fails", [wrap(ci_ok + ci_ok)], local_ok, 1,
+         ["exactly one"]),
+        ("duplicated marked step in second copy fails",
+         [wrap(ci_ok), wrap(ci_ok + ci_ok)], local_ok, 1, ["exactly one"]),
+        ("marked step outside haskell fails", [wrap(ci_ok, "other")],
+         local_ok, 1, ["haskell job"]),
+        ("marked step in haskell and another job fails",
+         [wrap(ci_ok) + "  other:\n    steps:\n" + ci_ok], local_ok, 1,
+         ["exactly one"]),
+        ("marker only in a comment is not a step",
+         [wrap("      # - name: Static gates (build-free)\n")], local_ok, 1,
+         ["haskell job"]),
     ]
     failed = 0
+    import contextlib
+    import io
     with tempfile.TemporaryDirectory() as tmp:
-        for label, ci_text, local_text, want_rc, want_words in cases:
-            ci_p = Path(tmp) / "ci.yml"
+        for label, ci_texts, local_text, want_rc, want_words in cases:
             local_p = Path(tmp) / "run-gates.sh"
-            ci_p.write_text(ci_text)
             local_p.write_text(local_text)
-            try:
-                _, _, missing = check(str(ci_p), str(local_p))
-                rc = 1 if missing else 0
-            except ValueError:
-                rc, missing = 1, []
-            detail = " ".join("%s %s" % (s, " ".join(a)) for s, a in missing)
-            ok = rc == want_rc and all(w in detail or rc == 0
+            args = ["--local", str(local_p)]
+            for n, ci_text in enumerate(ci_texts):
+                ci_p = Path(tmp) / ("ci%d.yml" % n)
+                ci_p.write_text(ci_text)
+                args += ["--ci", str(ci_p)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = main(args)
+            ok = rc == want_rc and all(w in out.getvalue() or rc == 0
                                        for w in want_words)
             print("%s: self-test %s" % ("ok" if ok else "FAIL", label))
             failed += not ok
