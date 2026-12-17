@@ -518,15 +518,16 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
 
 -- | A cipher-final-pinned staged retry ('planRetryable'):
 -- single-part-only rows (raw PKCS#1 v1.5) refuse a final recall
--- with 'CKR_MECHANISM_INVALID' (the update/final code) WITHOUT
--- consuming the legitimately staged one-shot output (the proper
--- one-shot retry still drains it); every other slot retries
--- through 'retryStaged' exactly as before. (The generic pre-hash
--- 'retrySignFinal' precedent.)
+-- with 'CKR_MECHANISM_INVALID' (the update/final code) and, like
+-- every other erroring final, terminate the operation (the staged
+-- output goes with it; the proper one-shot recall is not a final
+-- and still drains through 'retryStaged'); every other slot
+-- retries through 'retryStaged' exactly as before. (The generic
+-- pre-hash 'retrySignFinal' precedent.)
 retryCipherFinal :: SlotKind -> SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
 retryCipherFinal kind ops intent = case withCipherSlot ops kind of
   Right (_, sc, _) | isRsaPkcsCipherMech (commonMech sc) ->
-    (ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
+    (removeSingle kind ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
       "single-part cipher mechanism takes no multipart final"))
   _ -> retryStaged ops kind intent
 

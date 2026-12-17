@@ -351,14 +351,15 @@ planSignFinal ops st _name = case withPlainSlot ops SlotSign of
 
 -- | A sign-final-pinned staged retry ('planRetryable'):
 -- generic pre-hash rows are single-part only, so a final recall
--- refuses @CKR_MECHANISM_INVALID@ (the update code) WITHOUT
--- consuming the legitimately staged one-shot output (the proper
--- one-shot retry still drains it); every other slot retries
--- through 'retryStaged' exactly as before.
+-- refuses @CKR_MECHANISM_INVALID@ (the update code) and, like every
+-- other erroring final, terminates the operation (the staged
+-- output goes with it; the proper one-shot recall is a sign call,
+-- not a final, and still drains through 'retryStaged'); every other
+-- slot retries through 'retryStaged' exactly as before.
 retrySignFinal :: SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
 retrySignFinal ops intent = case withPlainSlot ops SlotSign of
   Right sc | isGenericPrehashMech (commonMech sc) ->
-    (ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
+    (removeSingle SlotSign ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
       "generic pre-hash takes no multipart calls"))
   _ -> retryStaged ops SlotSign intent
 

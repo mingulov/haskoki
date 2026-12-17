@@ -685,8 +685,8 @@ caseGenericFinals = do
   assertEqual "verify final plans nothing" [] (soEffects oV)
   assertEqual "verify final frees" [] (activeSlots opsV')
   -- A final recall against staged one-shot output refuses the
-  -- same code WITHOUT consuming the staged signature: the
-  -- proper one-shot retry still drains it.
+  -- same code and terminates the operation; the proper one-shot
+  -- retry on the staged state (control) still drains it.
   let (ops0, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
       (ops1, _, o1) = planSignOneShot ops0 testSession "signature" (BS.replicate 32 0)
   assertEqual "exact digest plans" 1 (length (soEffects o1))
@@ -696,8 +696,8 @@ caseGenericFinals = do
   assertEqual "short buffer stages" CKR_BUFFER_TOO_SMALL (soCode fin)
   let (ops3, retry) = retrySignFinal ops2 (IntentBuffer 2420)
   assertEqual "staged final code" CKR_MECHANISM_INVALID (soCode retry)
-  assertEqual "staged final keeps the slot" [SlotSign] (activeSlots ops3)
-  let (ops4, drain) = retryStaged ops3 SlotSign (IntentBuffer 2420)
+  assertEqual "staged final terminates the slot" [] (activeSlots ops3)
+  let (ops4, drain) = retryStaged ops2 SlotSign (IntentBuffer 2420)
   assertEqual "one-shot retry still drains" CKR_OK (soCode drain)
   assertEqual "drain frees" [] (activeSlots ops4)
   -- Non-generic rows keep the classic recall: a staged variant

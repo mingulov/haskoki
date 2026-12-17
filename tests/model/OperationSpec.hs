@@ -245,7 +245,7 @@ spec = testGroup "operation lifecycles"
   , testCase "preflight bounds message parts; outer survives" casePreflightMessageNext
   , testCase "preflight rejects oversized dual update" casePreflightDualUpdate
   , testCase "rsa-pkcs cipher: one-shot plans, multipart refuses" caseRsaPkcsCipher
-  , testCase "rsa-pkcs cipher: final retry refuses, staged output survives" caseRsaPkcsCipherFinalRetry
+  , testCase "rsa-pkcs cipher: final retry refuses and terminates" caseRsaPkcsCipherFinalRetry
   , testCase "rsa-pkcs cipher: init enforces the public/private key roles" caseRsaPkcsCipherKeyRoles
   ]
 
@@ -2879,18 +2879,19 @@ caseRsaPkcsCipher = do
   assertEqual "pkcs dual init code" CKR_MECHANISM_INVALID (ioCode iDual)
 
 -- | A final recall against staged one-shot output on the raw v1.5
--- row refuses the single-part shape code WITHOUT consuming the
--- staged bytes: a size query stages through 'IntentNull' and a
--- short buffer through a small 'IntentBuffer', and in both cases
--- the proper one-shot retry still drains the output (the generic
--- pre-hash 'retrySignFinal' precedent). Non-P-04 rows keep the
+-- row refuses the single-part shape code and terminates the
+-- operation, as every erroring final does: a size query stages
+-- through 'IntentNull' and a short buffer through a small
+-- 'IntentBuffer', and in both cases the proper one-shot retry
+-- (not a final) still drains the output from the staged state
+-- (the generic pre-hash 'retrySignFinal' precedent). Non-P-04 rows keep the
 -- classic recall: a staged AES final drains through the final
 -- retry.
 caseRsaPkcsCipherFinalRetry :: IO ()
 caseRsaPkcsCipherFinalRetry = do
-  -- Encrypt side after a one-shot size query: the final refuses,
-  -- the slot and its staged bytes survive, and the original
-  -- one-shot retry drains them.
+  -- Encrypt side after a one-shot size query: the final refuses
+  -- and frees the slot; the one-shot retry on the staged state
+  -- (control) drains the bytes.
   let (opsE, _) = initOperation pkcsEnv emptySessionOps testSession pkcsEncArgs
       (ops1, _, o1) = planCipherOneShot opsE testSession SlotEncrypt
         "cipher" "hello-v15"
@@ -2901,13 +2902,13 @@ caseRsaPkcsCipherFinalRetry = do
   assertEqual "size query stages" CKR_BUFFER_TOO_SMALL (soCode fin)
   let (ops3, retry) = retryCipherFinal SlotEncrypt ops2 (IntentBuffer 512)
   assertEqual "staged final code" CKR_MECHANISM_INVALID (soCode retry)
-  assertEqual "staged final keeps the slot" [SlotEncrypt] (activeSlots ops3)
-  let (ops4, drain) = retryStaged ops3 SlotEncrypt (IntentBuffer 512)
+  assertEqual "staged final terminates the slot" [] (activeSlots ops3)
+  let (ops4, drain) = retryStaged ops2 SlotEncrypt (IntentBuffer 512)
   assertEqual "one-shot retry still drains" CKR_OK (soCode drain)
   assertEqual "drained bytes" (Just ct) (stagedBytes drain)
   assertEqual "drain frees" [] (activeSlots ops4)
   -- Decrypt side after a short buffer: the same refusal, the same
-  -- survival, the same one-shot drain.
+  -- termination, the same one-shot drain control.
   let (opsD, _) = initOperation pkcsEnv emptySessionOps testSession pkcsDecArgs
       (ops5, _, o5) = planCipherOneShot opsD testSession SlotDecrypt
         "cipher" ct
@@ -2918,8 +2919,8 @@ caseRsaPkcsCipherFinalRetry = do
   assertEqual "short buffer stages" CKR_BUFFER_TOO_SMALL (soCode finD)
   let (ops7, retryD) = retryCipherFinal SlotDecrypt ops6 (IntentBuffer 512)
   assertEqual "staged decrypt final code" CKR_MECHANISM_INVALID (soCode retryD)
-  assertEqual "staged decrypt final keeps the slot" [SlotDecrypt] (activeSlots ops7)
-  let (ops8, drainD) = retryStaged ops7 SlotDecrypt (IntentBuffer 512)
+  assertEqual "staged decrypt final terminates the slot" [] (activeSlots ops7)
+  let (ops8, drainD) = retryStaged ops6 SlotDecrypt (IntentBuffer 512)
   assertEqual "decrypt one-shot retry still drains" CKR_OK (soCode drainD)
   assertEqual "decrypt drained bytes" (Just pt) (stagedBytes drainD)
   assertEqual "decrypt drain frees" [] (activeSlots ops8)
