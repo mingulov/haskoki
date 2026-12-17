@@ -80,7 +80,9 @@ fail() {
 # env, wrapper-owned uv provisioning (pinned 0.12.23), optional
 # containerization (HASKOKI_LANE_CONTAINER=1), provenance + image
 # fingerprint per run. Call signature UNCHANGED; the legacy path
-# below is byte-identical in behavior when the flag is unset.
+# below keeps its launch behavior when the flag is unset, but first
+# owns its destinations (stale results, `lane:` provenance, image
+# fingerprint) so a refusal can never leave a previous run's.
 # UV_VER/UV_SHA mirror ci.yml (checked by TestUvCache).
 UV_VER=0.12.23
 UV_SHA=9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6
@@ -386,6 +388,11 @@ hermetic_main() {
     lane_refuse "pin deviation (provisioning-time defaults only)"
   fi
   _H_FLUSH_CALLER="${PKCS11_CHECK_COUNTERS_FLUSH_K:-unset}"
+  # The controller-layer observation was made by the OUTER lane: the
+  # inner (which cannot see the caller's environment) carries it.
+  if [ "$_H_INNER" = "1" ] && [ -n "${HASKOKI_LANE_OUTER_FLUSH:-}" ]; then
+    _H_FLUSH_CALLER="$HASKOKI_LANE_OUTER_FLUSH"
+  fi
   # Tools: uv (resolved ONCE to an absolute path, that exact path
   # version-asserted and later executed -- the closed phase PATH
   # would otherwise resolve a DIFFERENT `uv`), docker, cache, config,
@@ -475,6 +482,12 @@ PYEOF
   fi
   if [ -z "$_H_PIN" ]; then
     _H_PIN="$_H_HEAD"; _H_PIN_SRC="self"
+  fi
+  # Same for the pin SOURCE: the outer hands the pin down through
+  # HASKOKI_CHECKER_PIN (so the inner always sees "env"); the original
+  # source is controller metadata.
+  if [ "$_H_INNER" = "1" ] && [ -n "${HASKOKI_LANE_OUTER_PINSRC:-}" ]; then
+    _H_PIN_SRC="$HASKOKI_LANE_OUTER_PINSRC"
   fi
   [ "$_H_HEAD" = "$_H_PIN" ] \
     || lane_refuse "checker sha mismatch (HEAD $_H_HEAD != pin $_H_PIN)"
@@ -742,6 +755,8 @@ hermetic_containerize() {
     -e HASKOKI_CONFIG=/hsk/config/ci-backend.toml \
     -e UV_CACHE_DIR=/hsk/cache \
     -e "HASKOKI_CHECKER_PIN=$_H_PIN" \
+    -e "HASKOKI_LANE_OUTER_PINSRC=$_H_PIN_SRC" \
+    -e "HASKOKI_LANE_OUTER_FLUSH=$_H_FLUSH_CALLER" \
     -e "HASKOKI_UV_BIN=/usr/local/bin/uv" \
     -e "HASKOKI_LANE_MOUNTS=$_H_PAIRS" \
     -e "HASKOKI_LANE_IMG_LOCAL=$_H_IMG_PRE" \
@@ -799,6 +814,7 @@ OUT="${3:-pkcs11-$LANE-results.json}"
 # run's record in a reused evidence dir must not survive to be read
 # as THIS run's `lane:` row (stale-reuse class; cleared before any
 # refusal below).
+rm -f "$OUT" 2>/dev/null || true
 for _lg_dir in "$(dirname "$OUT")" "${HASKOKI_EVIDENCE_DIR:-}"; do
   [ -n "$_lg_dir" ] || continue
   rm -f "$_lg_dir/lane-provenance-$LANE.json"

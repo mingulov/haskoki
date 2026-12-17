@@ -530,6 +530,13 @@ run_fast_lane() {
   # (A diagnostic HASKOKI_LANE_HERMETIC=0 run therefore leaves no
   # fingerprint: a bank run that went through it cannot be admitted.)
   rm -f "$_FAST_DIR/lane-provenance-fast.json" 2>/dev/null || true
+  # The lane's results and both logs are owned to ABSENT here too
+  # (best effort; the guarded writable-file checks immediately before
+  # the launch stay authoritative): a refusal before the launch must
+  # not leave the previous run's results/logs beside the new rows.
+  own_fast_path "$_FAST_RESULTS" 2>/dev/null || true
+  own_fast_path "$_FAST_LOG" 2>/dev/null || true
+  own_fast_path "$_FAST_ERRLOG" 2>/dev/null || true
   if [ -z "${HASKOKI_STEP_FINGERPRINT:-}" ] \
     || [ ! "$_FAST_DIR/image-fingerprint.txt" -ef \
       "$HASKOKI_STEP_FINGERPRINT" ]; then

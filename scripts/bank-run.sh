@@ -2028,15 +2028,19 @@ resolve_lane_id() {
 # refuse closed, frozen reason `no-docker`). Exports reach the runner
 # (and so run-gates -> lane) via export, never on the frozen
 # invocation line.
-#   HASKOKI_LANE_HERMETIC  unset/empty/1 -> hermetic (default);
-#                          0 -> EXPLICIT opt-out: the legacy
-#                          non-hermetic lane (diagnostics only: no
-#                          `lane:` provenance row; stated loudly).
-#   HASKOKI_LANE_CONTAINER default 1 (containerized).
-#   UV_CACHE_DIR           default $EVIDENCE_DIR/uv-cache (the lane
-#                          provisions the directory).
-# Docker is required regardless of the opt-out: the controller's own
-# lane-image handshake (below) and fingerprint need it.
+#   HASKOKI_LANE_HERMETIC  unset -> 1 (the only accepted value; any
+#                          other SET value, 0 and empty included, is
+#                          refused: NO opt-out on the banking path).
+#   HASKOKI_LANE_CONTAINER unset -> 1 (same: only 1 is accepted).
+#   UV_CACHE_DIR           default $HASKOKI_WS_ROOT/ws/evidence/uv-cache:
+#                          ONE stable workspace-scoped shared cache
+#                          (outside every evidence dir, so a later run
+#                          reuses a populated cache); an explicit value
+#                          wins. The lane provisions the directory and
+#                          verifies it after every sync; checker
+#                          environments stay fresh per run.
+# Docker is required: the controller's own lane-image handshake (below)
+# and fingerprint need it.
 bank_hermetic_setup() {
   _bhs_docker="${HASKOKI_DOCKER_BIN:-docker}"
   command -v "$_bhs_docker" >/dev/null 2>&1 || {
@@ -2054,7 +2058,7 @@ bank_hermetic_setup() {
   HASKOKI_LANE_HERMETIC=1
   export HASKOKI_LANE_HERMETIC
   if [ -z "${UV_CACHE_DIR:-}" ]; then
-    UV_CACHE_DIR="$EVIDENCE_DIR/uv-cache"
+    UV_CACHE_DIR="$HASKOKI_WS_ROOT/ws/evidence/uv-cache"
   fi
   export UV_CACHE_DIR
   if [ -n "${HASKOKI_LANE_CONTAINER+set}" ] \
@@ -2068,11 +2072,14 @@ bank_hermetic_setup() {
 
 # Task 2f: bank-run observes the ACTUAL lane container digest via
 # CREATE/INSPECT/START (D_pre -> create -> D_run -> assert -> start
-# -a -> rm, CID removal trap-armed) and prints the ASSERTED digest.
+# -a -> rm) and prints the ASSERTED digest. The CID's removal is
+# INT/TERM trap-armed from the moment `docker create` returns it until
+# the confirmed final rm (this runs in the command-substitution
+# subshell that owns the CID, so the trap is armed in that context).
 # The started container runs the frozen fingerprint command (the
 # lane-command analog on a pristine same-digest container): its output
-# becomes $EVIDENCE_DIR/image-fingerprint.txt (admission needs it; a
-# containerized lane overwrites it with its own in-container collection).
+# becomes $EVIDENCE_DIR/image-fingerprint.txt (admission needs it; the
+# containerized lane REPLACES it with its own in-container collection).
 bank_lane_handshake() {
   _blh_docker="${HASKOKI_DOCKER_BIN:-docker}"
   _blh_pre=$("$_blh_docker" inspect --format '{{.Id}}' \
@@ -2091,22 +2098,31 @@ bank_lane_handshake() {
       printf 'bank-run: lane create failed\n' >&2
       exit 1
     }
+  _blh_fp="$EVIDENCE_DIR/image-fingerprint.txt"
+  # shellcheck disable=SC2064
+  trap '"$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true; rm -f "$_blh_fp"; exit 130' INT
+  trap '"$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true; rm -f "$_blh_fp"; exit 143' TERM
   _blh_run=$("$_blh_docker" inspect --format '{{.Image}}' \
     "$_blh_cid" 2>/dev/null) || _blh_run=""
   if [ "$_blh_pre" != "$_blh_run" ]; then
     "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
+    trap - INT TERM
     printf 'bank-run: lane image digest mismatch (tag moved)\n' >&2
     exit 1
   fi
-  _blh_fp="$EVIDENCE_DIR/image-fingerprint.txt"
   rm -f "$_blh_fp"
   "$_blh_docker" start -a "$_blh_cid" >"$_blh_fp" 2>/dev/null || {
     "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
     rm -f "$_blh_fp"
+    trap - INT TERM
     printf 'bank-run: lane start failed\n' >&2
     exit 1
   }
-  "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1 || true
+  # Disarm only once the removal is confirmed (a failed rm keeps the
+  # trap armed for a retry on interruption).
+  if "$_blh_docker" rm "$_blh_cid" >/dev/null 2>&1; then
+    trap - INT TERM
+  fi
   if [ "$(wc -l <"$_blh_fp" | tr -d ' ')" != "3" ] \
     || ! grep -q /etc/os-release "$_blh_fp" \
     || ! grep -q /usr/lib/x86_64-linux-gnu/libc.so.6 "$_blh_fp" \

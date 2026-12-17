@@ -13,8 +13,8 @@
 # Writes $RUNNER_TEMP/ci-request.json with EXACTLY the keys
 # {rev, run_id, attempt, lane, checker_pin, config_path, cache_path,
 # image_tag} (no nonce: freshness binds via run_id+attempt).
-# Call sites land with the Task 6/7 consumers; this commit ships +
-# tests the generator only.
+# Call site: the existing `pkcs11-fast` CI job (ci.yml, step
+# "Generate lane request"); the Task 7 consumers read the file.
 set -eu
 
 fail() {

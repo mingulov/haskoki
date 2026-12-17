@@ -871,7 +871,11 @@ case "$1" in
     ;;
   create)
     cid="lanecid$$$(date +%N)"
-    cat "$state/last-id" > "$state/$cid.image" 2>/dev/null || exit 1
+    if [ -n "${HASKOKI_TEST_LANE_DOCKER_IMAGE_OVERRIDE:-}" ]; then
+      printf '%s\\n' "$HASKOKI_TEST_LANE_DOCKER_IMAGE_OVERRIDE" > "$state/$cid.image"
+    else
+      cat "$state/last-id" > "$state/$cid.image" 2>/dev/null || exit 1
+    fi
     printf '%s' "$*" > "$state/$cid.cmd"
     printf '%s\\n' "$cid"
     ;;
@@ -879,6 +883,11 @@ case "$1" in
     cid=""
     for a in "$@"; do cid="$a"; done
     [ -f "$state/$cid.cmd" ] || exit 1
+    if [ -n "${HASKOKI_TEST_LANE_DOCKER_BLOCK:-}" ]; then
+      : > "$HASKOKI_TEST_LANE_DOCKER_BLOCK"
+      sleep 600
+      exit 1
+    fi
     case "$(cat "$state/$cid.cmd")" in
       *sha256sum*)
         printf '%s\\n' \\
@@ -892,6 +901,7 @@ case "$1" in
   rm)
     cid=""
     for a in "$@"; do cid="$a"; done
+    printf '%s\\n' "$cid" >> "$state/rm.log"
     rm -f "$state/$cid.image" "$state/$cid.cmd"
     ;;
   *) exec docker "$@" ;;
@@ -1383,6 +1393,32 @@ class FixtureMixin:
                               cwd=str(cwd), env=env, capture_output=True,
                               text=True, timeout=timeout)
         return proc, nonce
+
+    def run_bank_interrupted(self, bank, rev, cwd, env_extra, marker,
+                             signum):
+        """Start bank-run in its OWN process group, wait (no timing
+        assertion: a plain wait for the marker file the stub docker
+        creates when its blocking step is reached) and deliver `signum`
+        to the whole group, like a terminal Ctrl-C / a kill of the job.
+        Returns (CompletedProcess-like, nonce)."""
+        env = dict(self.env_base)
+        env.update(env_extra or {})
+        nonce = fresh_nonce()
+        popen = subprocess.Popen(
+            ["sh", str(bank), "--rev", rev, "--nonce", nonce],
+            cwd=str(cwd), env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, start_new_session=True)
+        marker = Path(marker)
+        while not marker.exists():
+            if popen.poll() is not None:
+                break
+            time.sleep(0.05)
+        self.assertTrue(marker.exists(),
+                        "stub never reached its blocking step")
+        os.killpg(popen.pid, signum)
+        out, err = popen.communicate(timeout=600)
+        return subprocess.CompletedProcess(
+            popen.args, popen.returncode, out, err), nonce
 
     def evidence_dir(self, outer, rev, nonce):
         cands = list((outer / "ws" / "evidence" / "bank-runs").glob(
@@ -45403,7 +45439,10 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             evar = self.fresh_path("ev-ref-%s" % label)
             evar.mkdir()
             stale = [evar / "lane-provenance-fast.json",
-                     evar / "image-fingerprint.txt"]
+                     evar / "image-fingerprint.txt",
+                     evar / "pkcs11-fast-results.json",
+                     evar / "fast-lane.log",
+                     evar / "fast-lane.stderr.log"]
             for path in stale:
                 path.write_text("previous run\n")
             fix = self.fast_setup(env_extra=dict(
@@ -49711,7 +49750,11 @@ class TestFastLane(FixtureMixin, unittest.TestCase):
             bindir / "rm",
             "#!/bin/sh\n# %s: read-only-dir fault (fixture only).\n"
             "\"%s\" \"$@\"\n_rc=$?\n"
-            "case \"$*\" in *pkcs11-fast-results.json*)\n"
+            "# The fault lands in the pre-launch window: the removal of\n"
+            "# the lane-binding check's own scratch (run-gates revalidates\n"
+            "# the bundle immediately before the launch) flips the\n"
+            "# evidence dir read-only, once.\n"
+            "case \"$*\" in *.tree-manifest.lane-check*)\n"
             "  if [ ! -e \"%s\" ]; then : > \"%s\";"
             " chmod a-w \"%s\"; fi;;\n"
             "esac\nexit $_rc\n"
@@ -60064,6 +60107,119 @@ os.execv(real, [real] + sys.argv[1:])
 """
 
 
+class FakeTlsUpstream:
+    """Controlled upstream for the checker's fetch operations: a local
+    HTTPS-proxy (CONNECT) that terminates TLS with a throwaway CA
+    (handed to the client through SSL_CERT_FILE) and serves FIXED
+    bytes for every request: a deterministic zip for `*.zip` archive
+    URLs, `disabled` for everything else. Each request line is logged,
+    so a run's requests are part of its observable output."""
+
+    def __init__(self, workdir, disabled=b"# disabled tests fixture\n"):
+        import io
+        import socketserver
+        import ssl
+        import zipfile
+        self.dir = Path(workdir)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.ca = self.dir / "ca.pem"
+        self.ca_key = self.dir / "ca.key"
+        self.log = self.dir / "requests.log"
+        self.log.write_text("")
+        self.disabled = disabled
+        self.lock = threading.Lock()
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", str(self.ca_key), "-out", str(self.ca),
+             "-subj", "/CN=t5-test-ca", "-days", "2",
+             "-addext", "basicConstraints=critical,CA:TRUE",
+             "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+            check=True, capture_output=True)
+        outer = self
+
+        def zip_body(top):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                for name, data in (("testvectors/a.json", b'{"v":1}\n'),
+                                   ("LICENSE", b"lic\n")):
+                    zf.writestr(zipfile.ZipInfo(
+                        "%s/%s" % (top, name), (2020, 1, 1, 0, 0, 0)),
+                        data)
+            return buf.getvalue()
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                line = self.rfile.readline().decode()
+                if not line.startswith("CONNECT"):
+                    return
+                host = line.split()[1].split(":")[0]
+                while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                    pass
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n\r\n")
+                self.wfile.flush()
+                cert, key = outer.leaf(host)
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.load_cert_chain(cert, key)
+                conn = ctx.wrap_socket(self.request, server_side=True)
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    data += chunk
+                path = data.split(b" ", 2)[1].decode()
+                with outer.lock:
+                    with open(outer.log, "a") as handle:
+                        handle.write("%s%s\n" % (host, path))
+                if path.endswith(".zip"):
+                    body = zip_body(path.rsplit("/", 1)[1][:-4])
+                else:
+                    body = outer.disabled
+                conn.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"
+                    b"Connection: close\r\n\r\n" % len(body) + body)
+                conn.close()
+
+        class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def leaf(self, host):
+        with self.lock:
+            cert = self.dir / ("%s.crt" % host)
+            key = self.dir / ("%s.key" % host)
+            if not cert.exists():
+                csr = self.dir / ("%s.csr" % host)
+                ext = self.dir / ("%s.ext" % host)
+                ext.write_text("subjectAltName=DNS:%s\n" % host)
+                subprocess.run(
+                    ["openssl", "req", "-newkey", "rsa:2048", "-nodes",
+                     "-keyout", str(key), "-out", str(csr),
+                     "-subj", "/CN=%s" % host], check=True,
+                    capture_output=True)
+                subprocess.run(
+                    ["openssl", "x509", "-req", "-in", str(csr),
+                     "-CA", str(self.ca), "-CAkey", str(self.ca_key),
+                     "-CAcreateserial", "-out", str(cert), "-days", "2",
+                     "-extfile", str(ext)], check=True,
+                    capture_output=True)
+            return str(cert), str(key)
+
+    def env(self):
+        return {"HTTPS_PROXY": "http://127.0.0.1:%d" % self.port,
+                "SSL_CERT_FILE": str(self.ca)}
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 class HermeticLaneMixin(FixtureMixin):
     """Shared Task-5 builders: fixture checkers, hermetic worlds,
     provenance/selection readers, the comparison harness."""
@@ -60709,15 +60865,16 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         # fingerprint file is never deleted.
         digest = "sha256:" + "ab" * 32
         shapes = (
-            ("legacy", {"HASKOKI_LANE_HERMETIC": "0"}, False),
-            ("host", {"HASKOKI_LANE_CONTAINER": "0"}, True),
-            ("hermetic-refusal", {}, True),
+            ("legacy", {"HASKOKI_LANE_HERMETIC": "0"}, False, False),
+            ("host", {"HASKOKI_LANE_CONTAINER": "0"}, True, False),
+            ("container", {}, True, True),
         )
-        for label, extra, with_docker in shapes:
+        for label, extra, with_docker, container in shapes:
             with self.subTest(shape=label):
                 if with_docker:
                     world = self.fake_docker_world(
-                        "stale2-%s" % label, digest, container=False)
+                        "stale2-%s" % label, digest,
+                        container=container)
                 else:
                     world = self.lane_world("stale2-%s" % label)
                 outdir = self.fresh_path("out-%s" % label)
@@ -60748,10 +60905,10 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
                 for path in planted:
                     self.assertFalse(path.exists(),
                                      "%s survived (%s)" % (path, label))
-                if label != "legacy":
-                    # (The legacy path owns its results later, in its
-                    # own stale-output step; not part of this class.)
-                    self.assertFalse(results.exists(), label)
+                # fix3 T2R1-7: the results destination is owned
+                # before the first refusal on EVERY path, legacy
+                # included.
+                self.assertFalse(results.exists(), label)
                 for where in (world["ev"], outdir):
                     self.assertEqual(
                         (where / "lane-provenance-fuzz.json").read_text(),
@@ -61174,6 +61331,100 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
                          proc.stdout[-1500:] + proc.stderr[-1500:])
 
     # -- ci-request ----------------------------------------------------
+    @staticmethod
+    def workflow_step_run(job_text, name):
+        """(index, dedented `run:` block) of the step called `name` in
+        one job's text (block-scalar steps only: the shape every
+        pkcs11-fast step uses)."""
+        steps = job_text.split("    steps:\n", 1)[1]
+        parts = re.split(r"(?m)^      - ", steps)
+        for idx, part in enumerate(parts[1:]):
+            if not part.startswith("name: %s\n" % name):
+                continue
+            lines = part.splitlines()
+            at = next(i for i, line in enumerate(lines)
+                      if line.startswith("        run: |"))
+            body = []
+            for line in lines[at + 1:]:
+                if line.strip() and not line.startswith("          "):
+                    break
+                body.append(line[10:] if line.strip() else "")
+            return idx, "\n".join(body) + "\n"
+        raise AssertionError("step %r not found" % name)
+
+    def test_ci_fast_job_generates_lane_request(self):
+        # fix3 T2R1-2: the EXISTING pkcs11-fast CI route generates its
+        # runtime request (actual run id/attempt, classified rev,
+        # resolved checker pin, absolute tracked config + cache) and
+        # checks it against the launch inputs, BEFORE the lane runs.
+        # The step is rendered from the workflow and executed.
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        fast = text.split("\n  pkcs11-fast:")[1].split(
+            "\n  pkcs11-fuzz:")[0]
+        gen_at, block = self.workflow_step_run(
+            fast, "Generate lane request")
+        lane_at, lane_block = self.workflow_step_run(
+            fast, "Run fast lane")
+        self.assertLess(gen_at, lane_at)
+        self.assertIn("scripts/ci-request.sh", block)
+        for var in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+                    "RUNNER_TEMP"):
+            self.assertIn(var, block)
+
+        def world(name):
+            work = self.fresh_path("ci-work-%s" % name)
+            (work / "scripts").mkdir(parents=True)
+            for real in ("ci-request.sh", "ci-backend.toml"):
+                (work / "scripts" / real).write_bytes(
+                    (SCRIPTS / real).read_bytes())
+            self.git(work, "-c", "init.defaultBranch=main", "init",
+                     "-q", check=True)
+            head = self.commit_all(work, "work head")
+            checker = work / "pkcs11-check"
+            checker.mkdir()
+            (checker / "f.txt").write_text("x\n")
+            self.git(checker, "-c", "init.defaultBranch=main", "init",
+                     "-q", check=True)
+            pin = self.commit_all(checker, "checker head")
+            rt = self.fresh_path("rt-%s" % name)
+            rt.mkdir()
+            env = dict(self.env_base)
+            env.update({
+                "GITHUB_WORKSPACE": str(work),
+                "GITHUB_RUN_ID": "47106510870",
+                "GITHUB_RUN_ATTEMPT": "3",
+                "GITHUB_SHA": head, "RUNNER_TEMP": str(rt),
+                "UV_CACHE_DIR": "/tmp/uv-cache"})
+            return work, head, pin, rt, env
+
+        work, head, pin, rt, env = world("ok")
+        proc = subprocess.run(["bash", "-c", block], cwd=str(work),
+                              env=env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0,
+                         proc.stdout + proc.stderr)
+        doc = json.loads((rt / "ci-request.json").read_text())
+        self.assertEqual(doc, {
+            "rev": head, "run_id": 47106510870, "attempt": 3,
+            "lane": "fast", "checker_pin": pin,
+            "config_path": "%s/scripts/ci-backend.toml" % work,
+            "cache_path": "/tmp/uv-cache",
+            "image_tag": "ubuntu:26.04"})
+        # No-over-fix control above; refusals below: a classified rev
+        # that is not the checked-out one, a missing run id, a
+        # relative cache all fail the step.
+        for label, edit in (
+                ("rev-mismatch", {"GITHUB_SHA": "0" * 40}),
+                ("no-run-id", {"GITHUB_RUN_ID": ""}),
+                ("relative-cache", {"UV_CACHE_DIR": "rel-cache"})):
+            with self.subTest(case=label):
+                work, head, pin, rt, env = world(label)
+                env.update(edit)
+                proc = subprocess.run(
+                    ["bash", "-c", block], cwd=str(work), env=env,
+                    capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0,
+                                    proc.stdout + proc.stderr)
+
     def test_ci_request_schema_exact(self):
         self.assertTrue(CI_REQUEST.is_file())
         tmp = self.fresh_path("rtemp")
@@ -61552,6 +61803,33 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         self.assertNotIn("ci_actual", json.dumps(record))
         self.assertNotIn("img_ci_actual", json.dumps(record))
 
+    def test_container_provenance_carries_controller_observations(self):
+        # fix3 T2R1-9: the controller layer of a CONTAINERIZED lane's
+        # provenance records what the OUTER lane observed (the caller's
+        # PKCS11_CHECK_COUNTERS_FLUSH_K and the original pin source),
+        # not the inner's recomputation (`unset` / always `env`). The
+        # effective values stay the fixed 100 / the pin. Real docker;
+        # supplied + unset controls.
+        world = self.lane_world("ctrlobs-set", container=True)
+        world["env"]["PKCS11_CHECK_COUNTERS_FLUSH_K"] = "100"
+        world["env"].pop("HASKOKI_CHECKER_PIN")
+        proc = self.run_lane(world, timeout=1200)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        self.assertEqual(prov["ctrl"]["flush_k_caller"], "100")
+        self.assertEqual(prov["ctrl"]["pin_source"], "self")
+        self.assertEqual(prov["eff"]["env"]["PKCS11_CHECK_COUNTERS_FLUSH_K"],
+                         "100")
+        world = self.lane_world("ctrlobs-unset", container=True)
+        world["env"].pop("PKCS11_CHECK_COUNTERS_FLUSH_K", None)
+        proc = self.run_lane(world, timeout=1200)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        prov = self.read_provenance(world)
+        self.assertEqual(prov["ctrl"]["flush_k_caller"], "unset")
+        self.assertEqual(prov["ctrl"]["pin_source"], "env")
+        self.assertEqual(prov["eff"]["env"]["PKCS11_CHECK_COUNTERS_FLUSH_K"],
+                         "100")
+
     def test_lane_fingerprint_first_step(self):
         text = (REPO / ".github/workflows/ci.yml").read_text()
         fast = text.split("  pkcs11-fast:")[1].split("  pkcs11-fuzz:")[0]
@@ -61763,12 +62041,14 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
             r"checker-dir=\S+/checkout/pkcs11-check")
         self.assertNotIn("checker-dir=unset", proc.stdout)
 
-    def bank_env_probe(self, name, env_edit=None, drop=()):
+    def bank_env_probe(self, name, env_edit=None, drop=(), outer=None,
+                       interrupt=None):
         """Real bank-run (REAL handoff, stub runner printing the env
         the runner ACTUALLY receives); no hermetic flag injected
         anywhere unless `env_edit` adds one. Returns (proc, evidence
         dir, final run-request or None)."""
-        outer = self.make_outer(name="ws-%s" % name)
+        if outer is None:
+            outer = self.make_outer(name="ws-%s" % name)
         checker_remote, _c1, c2 = self.make_checker()
         src = self.make_source({"app.txt": "v1\n"}, name="src-%s" % name)
         self.write_files(src, self.baseline_files(c2))
@@ -61792,7 +62072,11 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         saved = self.env_base
         self.env_base = base
         try:
-            proc, nonce = self.run_bank(bank, head, src, env)
+            if interrupt is None:
+                proc, nonce = self.run_bank(bank, head, src, env)
+            else:
+                proc, nonce = self.run_bank_interrupted(
+                    bank, head, src, env, *interrupt)
         finally:
             self.env_base = saved
         ev = self.evidence_dir(outer, head, nonce)
@@ -61812,7 +62096,12 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         out = proc.stdout.splitlines()
         self.assertIn("hermetic=1", out)
         self.assertIn("container=1", out)
-        self.assertIn("uvcache=%s/uv-cache" % ev, out)
+        # The default cache is the ONE workspace-scoped shared path,
+        # outside every evidence dir (fix3 T2R1-3).
+        outer = ev.parents[3]
+        self.assertEqual(ev.parent, outer / "ws" / "evidence" / "bank-runs")
+        self.assertIn("uvcache=%s/ws/evidence/uv-cache" % outer, out)
+        self.assertNotIn("uvcache=%s/uv-cache" % ev, out)
         fp = (ev / "image-fingerprint.txt").read_text()
         self.assertEqual(len(fp.splitlines()), 3)
         for path in LANE_FINGERPRINT_FILES:
@@ -61831,6 +62120,112 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         self.assertIn("hermetic=1", out)
         self.assertIn("container=1", out)
         self.assertIn("uvcache=/tmp/caller-cache", out)
+
+    def test_bank_run_default_cache_shared_across_runs(self):
+        # fix3 T2R1-3: two REAL controller invocations (different run
+        # ids, different evidence dirs) on one workspace export the
+        # SAME default cache (a later run reuses a populated cache;
+        # concurrent default runs share it), while the checker
+        # environments stay per-run. No-over-fix: an explicit
+        # UV_CACHE_DIR still wins.
+        outer = self.make_outer(name="ws-sharedcache")
+        seen = []
+        evs = []
+        for tag in ("sc1", "sc2"):
+            proc, ev, _final = self.bank_env_probe(tag, outer=outer)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+            line = [item for item in proc.stdout.splitlines()
+                    if item.startswith("uvcache=")]
+            self.assertEqual(len(line), 1, proc.stdout)
+            seen.append(line[0])
+            evs.append(ev)
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual(seen[0],
+                         "uvcache=%s/ws/evidence/uv-cache" % outer)
+        self.assertNotEqual(evs[0], evs[1])
+        for ev in evs:
+            self.assertNotIn(str(ev), seen[0])
+        proc, ev, _final = self.bank_env_probe(
+            "sc3", outer=outer,
+            env_edit={"UV_CACHE_DIR": "/tmp/explicit-cache"})
+        self.assertIn("uvcache=/tmp/explicit-cache",
+                      proc.stdout.splitlines())
+
+    def test_concurrent_lanes_share_one_cache(self):
+        # fix3 T2R1-3 (qualification): two legitimate lane runs (own
+        # checker environments, own evidence dirs) on ONE shared cache
+        # at the same time both pass and both post-sync verifications
+        # accept the shared cache.
+        shared = self.fresh_path("shared-cache")
+        shared.mkdir()
+        worlds = []
+        for tag in ("cc1", "cc2"):
+            world = self.lane_world("conc-%s" % tag)
+            world["env"]["UV_CACHE_DIR"] = str(shared)
+            worlds.append(world)
+        results = [None, None]
+
+        def go(idx):
+            results[idx] = self.run_lane(worlds[idx])
+
+        threads = [threading.Thread(target=go, args=(i,))
+                   for i in (0, 1)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        for idx, proc in enumerate(results):
+            self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+            self.assertTrue(
+                (worlds[idx]["ev"] / "lane-provenance-fast.json").is_file())
+        self.assertNotEqual(worlds[0]["ev"], worlds[1]["ev"])
+
+    def test_handshake_interrupt_removes_controller_container(self):
+        # fix3 T2R1-8: INT and TERM delivered while the controller's
+        # attached fingerprint container runs remove THAT container
+        # (trap armed on CID acquisition) and refuse the run; the
+        # undisturbed run removes it too (disarmed after the rm), and
+        # the pre-existing within-handshake mismatch still refuses with
+        # the container removed. No timing assertions: the stub docker
+        # blocks until signalled and announces itself through a marker.
+        for label, signum in (("int", signal.SIGINT),
+                              ("term", signal.SIGTERM)):
+            with self.subTest(signal=label):
+                state = self.fresh_path("lane-docker-state-%s" % label)
+                marker = self.fresh_path("blocked-%s" % label)
+                proc, ev, final = self.bank_env_probe(
+                    "intr-%s" % label,
+                    env_edit={
+                        "HASKOKI_TEST_LANE_DOCKER_STATE": str(state),
+                        "HASKOKI_TEST_LANE_DOCKER_BLOCK": str(marker)},
+                    interrupt=(marker, signum))
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn("hermetic=", proc.stdout)
+                removed = (state / "rm.log").read_text().split()
+                self.assertEqual(len(removed), 1, removed)
+                self.assertFalse(
+                    (state / ("%s.cmd" % removed[0])).exists())
+                self.assertFalse(
+                    (ev / "image-fingerprint.txt").exists())
+        # Controls: the undisturbed run removes exactly its container.
+        state = self.fresh_path("lane-docker-state-ok")
+        proc, ev, _final = self.bank_env_probe(
+            "intr-ok", env_edit={
+                "HASKOKI_TEST_LANE_DOCKER_STATE": str(state)})
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertEqual(len((state / "rm.log").read_text().split()), 1)
+        # Mismatch (tag moved between inspect and create): refused, the
+        # created container removed, no fingerprint left.
+        state = self.fresh_path("lane-docker-state-mm")
+        proc, ev, _final = self.bank_env_probe(
+            "intr-mm", env_edit={
+                "HASKOKI_TEST_LANE_DOCKER_STATE": str(state),
+                "HASKOKI_TEST_LANE_DOCKER_IMAGE_OVERRIDE":
+                    "sha256:" + "dd" * 32})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("lane image digest mismatch", proc.stderr)
+        self.assertEqual(len((state / "rm.log").read_text().split()), 1)
+        self.assertFalse((ev / "image-fingerprint.txt").exists())
 
     def test_bank_run_has_no_opt_out(self):
         # Frozen plan Task 5: a bankable lane run is hermetic AND
@@ -62403,10 +62798,11 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
     _equiv_memo = None
 
     def equivalent_collect(self, marker, targets, data_dir, memo=True):
-        """Enumerate via the checker's OWN `list-tests --module`
-        (module-backed: mechanism-driven variants included -- bare
-        pytest --collect-only WITHOUT the module sees the static set
-        only (3283 vs the real 12253) and CANNOT bind to the lane).
+        """Enumerate via pytest's `--collect-only` (the plan's method:
+        the ONLY per-ID surface), module-backed through the checker's
+        `--p11-module` option so the mechanism-driven variants are
+        included (without the module: the static 3283, not the lane's
+        12253).
 
         targets: () = whole tree (no TARGETS args); else scoped
         paths. data_dir: a path = var SET to it (a MISSING path is
@@ -62446,22 +62842,36 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         for var in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH",
                     "PYTHONSTARTUP"):
             env.pop(var, None)
+        # The plan's method, LITERALLY: pytest's documented
+        # `--collect-only` CLI (one node-id per line under `-qq`), run
+        # by the checker environment's own pytest, scoped to the
+        # checker's test-case tree (a bare run would also collect the
+        # checker's OWN unit tests under tests/), with the module under
+        # test handed to the checker's pytest plugin (`--p11-module`:
+        # mechanism-driven variants only exist once the module is
+        # known -- without it the set is the static 3283, not the
+        # lane's 12253).
+        scope = ([str(t) for t in targets] if targets
+                 else ["src/pkcs11_check/testcases"])
         proc = subprocess.run(
-            [str(venv_bin / "pkcs11-check"), "list-tests",
-             "--marker", marker, "--module", str(module),
-             *[str(t) for t in targets]],
+            [str(venv_bin / "python"), "-m", "pytest",
+             "--collect-only", "-qq", "-p", "no:cacheprovider",
+             "-m", marker, "--p11-module", str(module), *scope],
             cwd=str(checker), env=env, capture_output=True,
             text=True, timeout=900)
         self.assertEqual(
             proc.returncode, 0,
-            "marker=%r targets=%d\n%s" % (
-                marker, len(targets), proc.stderr[-3000:]))
-        ids = [line for line in proc.stdout.splitlines()
-               if line.strip()]
-        # The stderr diagnostic cross-checks stdout truncation.
-        matched = re.search(r"(\d+) node-ids matched", proc.stderr)
+            "marker=%r targets=%d\n%s%s" % (
+                marker, len(targets), proc.stdout[-1500:],
+                proc.stderr[-1500:]))
+        ids = [line.strip() for line in proc.stdout.splitlines()
+               if "::" in line and not line.startswith(" ")]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate node-ids")
+        # pytest's own summary line cross-checks stdout truncation.
+        matched = re.search(r"(\d+)(?:/\d+)? tests? collected",
+                            proc.stdout)
         self.assertIsNotNone(
-            matched, proc.stderr[-2000:] or "(empty stderr)")
+            matched, proc.stdout[-2000:] or "(empty stdout)")
         self.assertEqual(int(matched.group(1)), len(ids))
         interp = subprocess.run(
             [str(venv_bin / "python"), "--version"],
@@ -62630,6 +63040,102 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
             markers["fuzz"], (), missing_dir, memo=False)
         self.assertEqual(fuzz_again["ids"], fuzz_missing["ids"])
 
+    def test_real_fuzz_lanes_bound_to_equivalent_enumeration(self):
+        # fix3 T2R1-5: BOTH real fuzz invocation shapes run through the
+        # real lane (legacy path, as the CI fuzz job does) on the SAME
+        # rev, interpreter, pytest and bundle: PKCS11_CHECK_DATA_DIR
+        # SET to a missing path (the old effective state before the
+        # corpus exists) and SET to an existing empty dir (the restored
+        # job-level value once the data dir exists). Each real summary
+        # is bound to the pytest `--collect-only` enumeration taken
+        # under the SAME data-dir state (count == summary total,
+        # per-file counts == the units' counts, same interpreter and
+        # pytest); the two real runs must agree EXACTLY (summary and
+        # per-unit vectors) and match the fuzz baseline.
+        markers = self.lane_markers()
+        checker = self.equivalent_env()
+        ver = next(
+            line.split()[1]
+            for line in (REPO / "haskoki.cabal").read_text().splitlines()
+            if line.startswith("version:"))
+        bundle = REPO / "dist-release" / ("haskoki-%s" % ver)
+        self.assertTrue(
+            (bundle / "lib" / "libhaskoki.so").is_file(),
+            "real-fuzz parity needs the release bundle (run: "
+            "scripts/make-release.sh) -- refusing, not skipping")
+        uvbindir = self.fresh_path("fz-uvbin")
+        uvbindir.mkdir()
+        (uvbindir / "uv").symlink_to(self.require_pinned_uv())
+        missing = self.fresh_path("fz-no-such-data-dir")
+        empty = self.fresh_path("fz-empty-data-dir")
+        empty.mkdir()
+
+        def run_lane(tag, data_dir):
+            venv = self.fresh_path("fz-venv-%s" % tag)
+            out = self.fresh_path("fz-results-%s.json" % tag)
+            env = dict(self.env_base)
+            env.update({
+                "PATH": "%s%s%s" % (
+                    uvbindir, os.pathsep, env.get("PATH", "")),
+                "PKCS11_CHECK_DIR": str(checker),
+                "UV_PROJECT_ENVIRONMENT": str(venv),
+                "UV_CACHE_DIR": str(checker.parent / "equiv-cache"),
+                "UV_PYTHON_DOWNLOADS": "never",
+                "UV_NO_CONFIG": "1",
+                "PKCS11_CHECK_DATA_DIR": str(data_dir)})
+            env.pop("HASKOKI_LANE_HERMETIC", None)
+            proc = subprocess.run(
+                ["bash", str(LANE_SCRIPT), "fuzz", str(bundle),
+                 str(out)],
+                capture_output=True, text=True, env=env, timeout=1800)
+            self.assertEqual(proc.returncode, 0, proc.stdout[-2000:]
+                             + proc.stderr[-2000:])
+            return json.loads(out.read_text())
+
+        def units_vector(doc):
+            return sorted(
+                (unit["target"].split("src/pkcs11_check/", 1)[1],
+                 unit["status"], unit["returncode"],
+                 tuple(sorted(unit["counts"].items())))
+                for unit in doc["units"])
+
+        fuzz_base = json.loads(
+            (REPO / "spec" / "pkcs11-check"
+             / ("baseline-fuzz-%s-openssl-memory.json" % self.EQUIV_PIN))
+            .read_text())
+        sides = []
+        for tag, data_dir in (("missing", missing), ("empty", empty)):
+            doc = run_lane(tag, data_dir)
+            enum = self.equivalent_collect(
+                markers["fuzz"], (), data_dir, memo=False)
+            self.assertEqual(doc["summary"]["total"], enum["count"])
+            self.assertEqual(
+                {vec[0]: sum(count for _name, count in vec[3]
+                             if _name in ("passed", "failed", "skipped",
+                                          "xfailed", "xpassed", "error",
+                                          "crashed", "timeout"))
+                 for vec in units_vector(doc)},
+                enum["by_file"])
+            self.assertEqual(enum["by_file"],
+                             fuzz_base["collected_by_target"])
+            self.assertEqual(doc["summary"]["passed"],
+                             fuzz_base["summary"]["passed"])
+            sides.append((doc, enum))
+        (doc_a, enum_a), (doc_b, enum_b) = sides
+        self.assertEqual(doc_a["summary"], doc_b["summary"])
+        self.assertEqual(units_vector(doc_a), units_vector(doc_b))
+        ok, report = self.compare_selections(enum_a, enum_b)
+        self.assertTrue(ok, json.dumps(report, indent=1))
+        # No-over-fix control: a changed enumeration is NOT absorbed
+        # by the binding (one id substituted for another keeps the
+        # count but fails the comparison).
+        mutated = dict(enum_b)
+        dropped = sorted(enum_b["ids"])[0]
+        mutated["ids"] = (set(enum_b["ids"]) - {dropped}
+                          | {"src/pkcs11_check/testcases/x.py::T::n"})
+        ok, _report = self.compare_selections(enum_a, mutated)
+        self.assertFalse(ok)
+
     def test_selection_change_fails_comparison(self):
         checker = self.equivalent_env()
         units = self.recorded_unit_files()
@@ -62716,6 +63222,86 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
             "  pkcs11-fast:")[0]
         self.assertNotIn("PKCS11_CHECK_DATA_DIR", fetch)
         self.assertIn("--data-dir data", fetch)
+
+    def fetch_ops_observation(self, data_var, upstream, checker, data):
+        """Run the workflow's production fetch operations
+        (`fetch-data all`, `fetch-disabled`, then the status line)
+        against the CONTROLLED upstream, in a freshly emptied data dir,
+        with PKCS11_CHECK_DATA_DIR set to the dir (the old workflow
+        level state) or absent (the new one). Returns the complete
+        observation: per-operation rc + normalized output, the full
+        file inventory with sha256, and the upstream request log."""
+        if data.exists():
+            shutil.rmtree(data)
+        data.mkdir(parents=True)
+        upstream.log.write_text("")
+        venv_bin = checker / ".venv" / "bin"
+        obs = {"ops": []}
+        for op in (["fetch-data", "all", "--data-dir", str(data)],
+                   ["fetch-disabled", "--data-dir", str(data)],
+                   ["fetch-data", "--status", "--data-dir", str(data)]):
+            env = {"PATH": CLOSED_PATH, "HOME": str(data.parent),
+                   "NO_COLOR": "1", "COLUMNS": "200", "TERM": "dumb"}
+            env.update(upstream.env())
+            if data_var:
+                env["PKCS11_CHECK_DATA_DIR"] = str(data)
+            proc = subprocess.run(
+                [str(venv_bin / "pkcs11-check"), *op], cwd=str(checker),
+                env=env, capture_output=True, text=True, timeout=600)
+            text = (proc.stdout + "\n--stderr--\n" + proc.stderr)
+            text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+            lines = [line.rstrip() for line in text.splitlines()
+                     if "Downloading" not in line]
+            obs["ops"].append((" ".join(op[:1] + op[1:2]), proc.returncode,
+                               "\n".join(lines).replace(str(data),
+                                                         "<DATA>")))
+        inventory = {}
+        for path in sorted(data.rglob("*")):
+            if path.is_file():
+                inventory[path.relative_to(data).as_posix()] = \
+                    hashlib.sha256(path.read_bytes()).hexdigest()
+        obs["inventory"] = inventory
+        obs["requests"] = sorted(upstream.log.read_text().splitlines())
+        return obs
+
+    def test_fetch_operations_identical_without_var(self):
+        # fix3 T2R1-6: the workflow's PRODUCTION fetch operations
+        # (`fetch-data all`, `fetch-disabled`) run against identical
+        # CONTROLLED upstream inputs with the old environment state
+        # (workflow-level PKCS11_CHECK_DATA_DIR set to the data dir)
+        # and the new (variable absent); the COMPLETE observation --
+        # per-operation rc and output, every produced file with its
+        # sha256, the upstream requests -- must be identical. The
+        # status comparison above stays as an extra observation.
+        checker = self.equivalent_env()
+        upstream = FakeTlsUpstream(self.fresh_path("fake-upstream"))
+        self.addCleanup(upstream.close)
+        data = self.fresh_path("fetch-ops-data")
+        old = self.fetch_ops_observation(True, upstream, checker, data)
+        new = self.fetch_ops_observation(False, upstream, checker, data)
+        again = self.fetch_ops_observation(False, upstream, checker,
+                                           data)
+        self.assertEqual(old, new)
+        self.assertEqual(new, again)
+        # Non-vacuous: the upstream really served the production
+        # operations (both archive and baseline requests), and the
+        # disabled-tests bytes landed.
+        self.assertTrue(any("wycheproof" in req
+                            for req in new["requests"]), new["requests"])
+        self.assertTrue(any(req.endswith("disabled-tests.txt")
+                            for req in new["requests"]),
+                        new["requests"])
+        self.assertEqual(
+            new["inventory"].get("disabled-tests.txt"),
+            hashlib.sha256(b"# disabled tests fixture\n").hexdigest())
+        # No-over-fix / sensitivity: a different upstream payload IS
+        # visible in the observation (the comparison can fail).
+        other = FakeTlsUpstream(self.fresh_path("fake-upstream-2"),
+                                disabled=b"# different\n")
+        self.addCleanup(other.close)
+        changed = self.fetch_ops_observation(False, other, checker,
+                                             data)
+        self.assertNotEqual(new["inventory"], changed["inventory"])
 
     def test_merge_outputs_identical_without_var(self):
         checker = self.equivalent_env()
@@ -63347,19 +63933,28 @@ class TestUvCache(HermeticLaneMixin, unittest.TestCase):
         self.assertEqual(good.returncode, 0, good.stdout[-2000:])
 
     # -- consumption coverage -------------------------------------------------
+    OPEN_WRITE_FLAGS = ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC",
+                        "O_APPEND")
+
     @staticmethod
-    def trace_opens(trace_path):
+    def trace_open_records(trace_path):
         """Successful opens from a %file strace log (single-line +
-        unfinished/resumed correlated; failed opens never count)."""
-        opens = []
+        unfinished/resumed correlated; failed opens never count) as
+        (path, flags) with the ACCESS FLAGS retained: an open that
+        creates/writes is an OUTPUT, not a consumed input (callers
+        classify; see `trace_opens` / `trace_creates`)."""
+        records = []
         pending = {}
         unfin = re.compile(
-            r"^(\d+) (openat2?|open)\((?:AT_FDCWD, )?\"((?:[^\"\\]|\\.)*)\""
+            r"^(\d+) (openat2?|open)\((?:AT_FDCWD, )?"
+            r"\"((?:[^\"\\]|\\.)*)\",\s*(?:\{flags=)?([A-Z_|0-9x]+)"
             r".*<unfinished \.\.\.>\s*$")
         resumed = re.compile(
-            r"^(\d+) <\.\.\. (openat2?|open) resumed>\)?\s*=\s*(-?\d+)\s*$")
+            r"^(\d+) <\.\.\. (openat2?|open) resumed>\)?\s*=\s*(-?\d+)"
+            r"\s*$")
         single = re.compile(
-            r"^(\d+) (openat2?|open)\((?:AT_FDCWD, )?\"((?:[^\"\\]|\\.)*)\""
+            r"^(\d+) (openat2?|open)\((?:AT_FDCWD, )?"
+            r"\"((?:[^\"\\]|\\.)*)\",\s*(?:\{flags=)?([A-Z_|0-9x]+)"
             r"[^=]*=\s*(-?\d+)\s*$")
 
         def decode(raw):
@@ -63369,21 +63964,129 @@ class TestUvCache(HermeticLaneMixin, unittest.TestCase):
         for line in Path(trace_path).read_text(
                 errors="replace").splitlines():
             match = single.match(line)
-            if match and int(match.group(4)) >= 0:
-                opens.append(decode(match.group(3)))
+            if match and int(match.group(5)) >= 0:
+                records.append(
+                    (decode(match.group(3)), match.group(4)))
                 continue
             match = unfin.match(line)
             if match:
-                pending[(match.group(1), match.group(2))] = \
-                    decode(match.group(3))
+                pending[(match.group(1), match.group(2))] = (
+                    decode(match.group(3)), match.group(4))
                 continue
             match = resumed.match(line)
             if match and int(match.group(3)) >= 0:
-                path = pending.pop((match.group(1), match.group(2)),
-                                   None)
-                if path is not None:
-                    opens.append(path)
-        return opens
+                rec = pending.pop((match.group(1), match.group(2)),
+                                  None)
+                if rec is not None:
+                    records.append(rec)
+        return records
+
+    @classmethod
+    def open_is_write(cls, flags):
+        return any(flag in flags.split("|")
+                   for flag in cls.OPEN_WRITE_FLAGS)
+
+    @classmethod
+    def trace_opens(cls, trace_path):
+        """Paths of successful READ opens (consumed inputs)."""
+        return [path for path, flags in cls.trace_open_records(trace_path)
+                if not cls.open_is_write(flags)]
+
+    @classmethod
+    def trace_creates(cls, trace_path):
+        """Paths of successful opens that create or write (outputs)."""
+        return [path for path, flags in cls.trace_open_records(trace_path)
+                if cls.open_is_write(flags)]
+
+    def classify_read_input(self, path, cache, project, interp, trace):
+        """Category of one consumed (read) input, None when it is not
+        an expected input. EXPLICIT: the cache, the project's own
+        declared inputs and its own environment, the selected
+        interpreter's installation, and a short list of
+        runtime-system files -- never a broad /tmp, /etc or /usr
+        prefix."""
+        cache, project = str(cache), str(project)
+        if path.startswith(cache + "/") or path == cache:
+            return "cache"
+        if path in (project, project + "/pyproject.toml",
+                    project + "/uv.lock"):
+            return "project-input"
+        if path.startswith(project + "/.venv/") \
+                or path == project + "/.venv":
+            return "project-venv"
+        if path.startswith(project + "/"):
+            return "project-tree"
+        if path == interp or any(
+                path == root or path.startswith(root + "/")
+                for root in self.interpreter_roots(interp)):
+            return "interpreter"
+        if path in self.RUNTIME_SYSTEM_FILES:
+            return "runtime-system"
+        for pattern in self.RUNTIME_SYSTEM_PATTERNS:
+            if re.match(pattern, path):
+                return "runtime-system"
+        return None
+
+    # The runtime-system files the sync may read (loader, locale,
+    # name-service and crypto-policy configuration, kernel
+    # introspection): EXPLICIT names/shapes, never a broad /etc, /usr
+    # or /tmp prefix -- an input outside this list and outside the
+    # cache/project/interpreter is a shadow input.
+    RUNTIME_SYSTEM_FILES = frozenset((
+        "/etc/ld.so.cache", "/etc/localtime", "/etc/hosts",
+        "/etc/host.conf", "/etc/resolv.conf", "/etc/nsswitch.conf",
+        "/etc/os-release", "/etc/passwd", "/etc/group",
+        "/etc/ssl/openssl.cnf", "/etc/pki/tls/openssl.cnf",
+        "/etc/crypto-policies/back-ends/opensslcnf.config",
+        "/etc/pki/tls/openssl.d",
+        "/usr/lib/locale/locale-archive",
+        "/usr/lib64/gconv/gconv-modules.cache",
+        "/usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache",
+        "/proc/self/cgroup", "/proc/self/maps", "/proc/self/mountinfo",
+        "/proc/sys/vm/overcommit_memory", "/proc/sys/crypto/fips_enabled",
+        "/sys/devices/system/cpu/online",
+        "/sys/devices/system/cpu/possible",
+        "/sys/devices/system/cpu/present",
+        "/sys/kernel/mm/transparent_hugepage/enabled",
+        "/dev/urandom", "/dev/null"))
+    RUNTIME_SYSTEM_PATTERNS = (
+        r"^(/usr)?/lib(64)?(/x86_64-linux-gnu)?/lib[A-Za-z0-9_+-]+"
+        r"\.so(\.[0-9]+)*$",
+        r"^(/usr)?/lib(64)?(/x86_64-linux-gnu)?/libpython3\.[0-9]+"
+        r"\.so(\.[0-9]+)*$",
+        r"^/etc/pki/tls/openssl\.d/[A-Za-z0-9_.-]+\.conf$",
+        r"^/sys/fs/cgroup/[A-Za-z0-9_./-]*/?cpu\.max$",
+    )
+
+    @staticmethod
+    def interpreter_roots(interp):
+        """The selected interpreter's own installation: its stdlib and
+        platform-stdlib directories, asked of the interpreter itself
+        (no guessed /usr/lib prefix)."""
+        out = subprocess.run(
+            [interp, "-c",
+             "import sysconfig;"
+             "print(sysconfig.get_path('stdlib'));"
+             "print(sysconfig.get_path('platstdlib'))"],
+            capture_output=True, text=True, env={"PATH": CLOSED_PATH})
+        roots = {line.strip() for line in out.stdout.splitlines()
+                 if line.strip()}
+        return {os.path.realpath(r) for r in roots} | roots
+
+    def assert_inputs_classified(self, reads, creates, cache, project,
+                                 interp, trace, forbidden=()):
+        unknown = []
+        for path in reads:
+            if path == str(trace):
+                continue
+            for root in forbidden:
+                self.assertFalse(
+                    path == str(root) or path.startswith(str(root) + "/"),
+                    "shadow input under %s: %s" % (root, path))
+            if self.classify_read_input(
+                    path, cache, project, interp, trace) is None:
+                unknown.append(path)
+        self.assertEqual(unknown, [], "unclassified inputs")
 
     def attribute_cache_opens(self, opens, cache):
         """dist-info name per successful open under the cache."""
@@ -63447,19 +64150,11 @@ class TestUvCache(HermeticLaneMixin, unittest.TestCase):
             if dist_info.startswith("pkcs11_check-"):
                 continue
             self.assertIn(dist_info, attributed, dist_info)
-        # No shadow inputs: nothing under the fresh HOME/CWD, and
-        # every other regular-file open inside the frozen set.
-        for path in opens:
-            self.assertFalse(path.startswith(str(home) + "/"), path)
-            self.assertFalse(path.startswith(str(cwd) + "/"), path)
-        frozen = (str(cache), str(project),
-                  str(project / ".venv"), "/tmp/", "/usr/", "/lib/",
-                  "/lib64/", "/proc/", "/dev/", "/sys/", "/etc/",
-                  interp.stdout.strip())
-        for path in opens:
-            self.assertTrue(
-                path.startswith(frozen) or path == str(trace),
-                "shadow input: %s" % path)
+        # No shadow inputs: every READ open is explicitly classified
+        # (writes/creates are outputs and are classified separately).
+        self.assert_inputs_classified(
+            opens, self.trace_creates(trace), cache, project,
+            interp.stdout.strip(), trace, forbidden=(home, cwd))
 
     def test_warm_expanded_cache_coverage(self):
         project = self.fresh_checker("exp-prime")
@@ -63498,8 +64193,60 @@ class TestUvCache(HermeticLaneMixin, unittest.TestCase):
             hits = [path for path in attributed.get(dist_info, [])
                     if "/archive-v0/" in path]
             self.assertTrue(hits, dist_info)
+        # The warm leg gets the SAME explicit input classification
+        # (fix3 T2R1-4): reads are classified, creates are outputs.
+        self.assert_inputs_classified(
+            opens, self.trace_creates(trace), cache, fresh,
+            interp.stdout.strip(), trace)
         verify = self.run_verify(fresh)
         self.assertEqual(verify.returncode, 0, verify.stdout[-2000:])
+
+    def test_trace_classification_negatives(self):
+        # fix3 T2R1-4: the two DEMONSTRATED false acceptances are now
+        # rejected. (1) a successful READ of a shadow input under /tmp
+        # is not an expected input; (2) a successful WRITE/CREATE under
+        # the expanded archive is an output, never consumption of the
+        # distribution. No-over-fix controls: a real cache read and a
+        # runtime-system file are accepted.
+        cache = self.fresh_path("neg-cache")
+        (cache / "archive-v0" / "a" / "foo-1.0.dist-info").mkdir(
+            parents=True)
+        project = self.fresh_path("neg-project")
+        project.mkdir()
+        trace = self.fresh_path("neg-trace.log")
+        trace.write_text(
+            '15 openat(AT_FDCWD, "/tmp/uv-shadow.toml", O_RDONLY) = 4\n'
+            '15 openat(AT_FDCWD, "%(c)s/archive-v0/a/foo/x.py", '
+            'O_WRONLY|O_CREAT, 0666) = 5\n'
+            '15 openat(AT_FDCWD, "%(c)s/archive-v0/a/foo-1.0.dist-info'
+            '/RECORD", O_RDONLY|O_CLOEXEC) = 6\n'
+            '15 openat(AT_FDCWD, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC)'
+            ' = 7\n' % {"c": cache})
+        reads = self.trace_opens(trace)
+        creates = self.trace_creates(trace)
+        self.assertEqual(creates, ["%s/archive-v0/a/foo/x.py" % cache])
+        self.assertNotIn(creates[0], reads)
+        self.assertIn("/tmp/uv-shadow.toml", reads)
+        interp = "/usr/bin/python3"
+        self.assertIsNone(self.classify_read_input(
+            "/tmp/uv-shadow.toml", cache, project, interp, trace))
+        with self.assertRaises(AssertionError):
+            self.assert_inputs_classified(
+                reads, creates, cache, project, interp, trace)
+        # (2) attribution is fed READS only: the create is absent from
+        # them, the real read attributes.
+        attributed = self.attribute_cache_opens(reads, cache)
+        self.assertEqual(list(attributed), ["foo-1.0.dist-info"])
+        self.assertEqual(len(attributed["foo-1.0.dist-info"]), 1)
+        # Controls.
+        self.assertEqual(self.classify_read_input(
+            "%s/archive-v0/a/foo-1.0.dist-info/RECORD" % cache, cache,
+            project, interp, trace), "cache")
+        self.assertEqual(self.classify_read_input(
+            "/etc/ld.so.cache", cache, project, interp, trace),
+            "runtime-system")
+        self.assertIsNone(self.classify_read_input(
+            "/etc/shadow-ish.conf", cache, project, interp, trace))
 
     # -- archived-script transform ------------------------------------------------
     def build_script_wheel(self, dest):
