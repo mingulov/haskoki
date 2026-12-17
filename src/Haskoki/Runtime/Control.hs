@@ -65,6 +65,7 @@ import Data.ByteString (ByteString)
 import Data.Char (isDigit, isSpace)
 import Data.List (intercalate)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
 import Foreign.ForeignPtr (ForeignPtr, mallocForeignPtrBytes, withForeignPtr)
 import Foreign.Marshal.Utils (copyBytes, fillBytes)
@@ -117,11 +118,13 @@ maxJsonDepth = 32
 
 -- | Strict parse: the whole input must be one value.
 parseJson :: ByteString -> Either String Json
-parseJson bs = case parseValue 0 (BC8.unpack bs) of
-  Left err -> Left err
-  Right (v, rest)
-    | all isSpace rest -> Right v
-    | otherwise -> Left ("trailing bytes after JSON value: " ++ take 20 rest)
+parseJson bs = case TE.decodeUtf8' bs of
+  Left _ -> Left "invalid UTF-8"
+  Right txt -> case parseValue 0 (T.unpack txt) of
+    Left err -> Left err
+    Right (v, rest)
+      | all isSpace rest -> Right v
+      | otherwise -> Left ("trailing bytes after JSON value: " ++ take 20 rest)
 
 parseValue :: Int -> String -> Either String (Json, String)
 parseValue depth s
@@ -179,6 +182,11 @@ parseStr = go []
     go acc ('\\' : 'n' : cs) = go ('\n' : acc) cs
     go acc ('\\' : 'r' : cs) = go ('\r' : acc) cs
     go acc ('\\' : 't' : cs) = go ('\t' : acc) cs
+    go acc ('\\' : 'u' : h1 : h2 : h3 : h4 : '\\' : 'u' : l1 : l2 : l3 : l4 : cs)
+      | all isHex [h1, h2, h3, h4, l1, l2, l3, l4]
+      , hi <- hex4 [h1, h2, h3, h4], lo <- hex4 [l1, l2, l3, l4]
+      , hi >= 0xD800, hi <= 0xDBFF, lo >= 0xDC00, lo <= 0xDFFF =
+          go (toEnum (0x10000 + (hi - 0xD800) * 0x400 + (lo - 0xDC00)) : acc) cs
     go acc ('\\' : 'u' : h1 : h2 : h3 : h4 : cs)
       | all isHex [h1, h2, h3, h4] =
           go (toEnum (hex4 [h1, h2, h3, h4]) : acc) cs
@@ -237,7 +245,7 @@ renderJson = BC8.pack . go
       -- config value like a unicode schedule name would corrupt
       -- (U+2013 narrowed to a raw 0x13). Astral characters escape
       -- as a UTF-16 surrogate pair (JSON-correct; the local
-      -- parser reads the pair as two escapes). ASCII renders
+      -- parser combines the pair into one Char). ASCII renders
       -- byte-identical to before.
       | c > '\xFFFF' =
           let n = fromEnum c - 0x10000

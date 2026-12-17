@@ -11,6 +11,8 @@ import qualified Data.ByteString as BS
 import Control.Exception (bracket, finally)
 import Control.Monad (when)
 import Data.List (isInfixOf, isPrefixOf)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.Unique (hashUnique, newUnique)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath ((</>))
@@ -35,6 +37,7 @@ spec = testGroup "Haskoki-ctl"
   , testCase "capabilities scopes the native engine binding" caseNativeScope
   , testCase "scenario run executes deterministically" caseScenario
   , testCase "scenario fixture carries no ignored rules" caseScenarioRulesEmpty
+  , testCase "scenario file keeps a non-ASCII name (R6 F-3)" caseScenarioUtf8Name
   , testCase "help never claims live control" caseHelpHonest
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "interfaces line names configured and effective values" caseInterfacesEffective
@@ -431,3 +434,13 @@ caseHelpHonest = do
   assertBool "mentions owned instance" ("owned" `isInfixOf` h)
   assertBool "no remote-control claim" (not ("remote live control" `isInfixOf` h))
   assertBool "no live-control claim" (not ("live control" `isInfixOf` h))
+
+-- | The scenario-file loader shares the control parser: a raw UTF-8
+-- scenario name parses to the same code points (R6 F-3 control).
+caseScenarioUtf8Name :: IO ()
+caseScenarioUtf8Name = do
+  let body = TE.encodeUtf8 (T.pack
+        "{\"schema_version\":1,\"name\":\"d\\u00e9mo-\\ud83d\\ude00-démo\",\"rules\":[],\"steps\":[{\"action\":\"initialize\"}]}")
+  case parseJson body >>= validateScenario of
+    Left err -> assertFailure ("non-ASCII scenario must validate: " ++ err)
+    Right sc -> assertEqual "name code points" "d\233mo-\128512-d\233mo" (scName sc)

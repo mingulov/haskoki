@@ -8,6 +8,8 @@ module ControlSpec (spec) where
 
 import qualified Data.ByteString.Char8 as BC8
 import Data.List (isInfixOf)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
@@ -29,6 +31,9 @@ spec = testGroup "Control"
   , testCase "mutations need a test-enabled instance" caseTestGate
   , testCase "responses fit the budget (paginated)" casePaginated
   , testCase "unsafe-debug gates test key/PIN material" caseUnsafeDebug
+  , testCase "request strings are UTF-8 and echo exactly (R6 F-3)" caseUtf8Echo
+  , testCase "invalid UTF-8 request is malformed_json (R6 F-3)" caseInvalidUtf8
+  , testCase "surrogate-pair escape round-trips (R6 F-3)" caseSurrogatePair
   ]
 
 mkState :: Bool -> Bool -> IO ControlState
@@ -152,3 +157,52 @@ caseUnsafeDebug = do
   stDbg <- mkState True True
   (_, dbgBody, _) <- dispatchControl stDbg statusReq (Just 65536)
   assertBool "unsafe-debug reveals fixture marker" ("fixture_pin" `isInfixOf` BC8.unpack dbgBody)
+
+utf8 :: String -> BC8.ByteString
+utf8 = TE.encodeUtf8 . T.pack
+
+replyField :: String -> BC8.ByteString -> Maybe Json
+replyField k body = case parseJson body of
+  Right (JObj kvs) -> lookup k kvs
+  _ -> Nothing
+
+-- | Raw UTF-8 request strings (RFC 8259) echo as the same code
+-- points: correlation_id and the loaded scenario name. The ASCII
+-- control keeps its exact wire bytes.
+caseUtf8Echo :: IO ()
+caseUtf8Echo = do
+  st <- mkState True False
+  let req corr = utf8 ("{\"schema_version\":1,\"command\":\"status\",\"arguments\":{},\"correlation_id\":\""
+        ++ corr ++ "\"}")
+  (_, b1, _) <- dispatchControl st (req "запрос-1") (Just 65536)
+  assertEqual "cyrillic correlation_id" (Just (JStr "запрос-1")) (replyField "correlation_id" b1)
+  (_, b2, _) <- dispatchControl st (req "plain-7") (Just 65536)
+  assertBool "ascii echo bytes" (BC8.pack "\"correlation_id\":\"plain-7\"}" `BC8.isSuffixOf` b2)
+  gen <- case replyField "generation" b2 of
+    Just (JNum g) -> pure g
+    _ -> pure 0
+  let load = utf8 ("{\"schema_version\":1,\"command\":\"scenario.load\",\"arguments\":"
+        ++ "{\"expected_generation\":" ++ show gen ++ ",\"scenario\":{\"schema_version\":1,"
+        ++ "\"name\":\"démo\",\"rules\":[],\"steps\":[{\"action\":\"initialize\"}]}}}")
+  (_, b3, _) <- dispatchControl st load (Just 65536)
+  assertEqual "scenario name echo" (Just (JStr "démo")) (replyField "loaded" b3)
+
+caseInvalidUtf8 :: IO ()
+caseInvalidUtf8 = do
+  st <- mkState True False
+  let bad = BC8.pack "{\"schema_version\":1,\"command\":\"status\",\"arguments\":{},\"correlation_id\":\"\xff\xfe\"}"
+  (code, body, _) <- dispatchControl st bad (Just 65536)
+  assertEqual "argument error" (fromIntegral (returnCodeToRV CKR_ARGUMENTS_BAD)) code
+  assertBool "malformed_json" ("malformed_json" `isInfixOf` BC8.unpack body)
+
+-- | An astral character escaped as a UTF-16 pair parses to ONE
+-- Char, and the reply re-renders that pair.
+caseSurrogatePair :: IO ()
+caseSurrogatePair = do
+  assertEqual "pair combines" (Right (JStr "\x1F600")) (parseJson (BC8.pack "\"\\ud83d\\ude00\""))
+  assertEqual "raw astral" (Right (JStr "\x1F600")) (parseJson (utf8 "\"\x1F600\""))
+  assertEqual "render round trip" (BC8.pack "\"\\ud83d\\ude00\"") (renderJson (JStr "\x1F600"))
+  st <- mkState True False
+  let req = BC8.pack "{\"schema_version\":1,\"command\":\"status\",\"arguments\":{},\"correlation_id\":\"\\ud83d\\ude00\"}"
+  (_, b, _) <- dispatchControl st req (Just 65536)
+  assertEqual "astral correlation_id" (Just (JStr "\x1F600")) (replyField "correlation_id" b)
