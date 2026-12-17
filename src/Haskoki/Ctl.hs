@@ -197,11 +197,8 @@ runCtl unknown = pure (CtlExit 2 "" ("unknown command: " ++ unwords unknown ++ "
 toCtlExit :: (Int, String, String) -> CtlExit
 toCtlExit (code, out, err) = CtlExit code out err
 
--- | @--flag VALUE@ lookup. An option-shaped token (@--...@)
--- is never a value (the @config init@ rule, shared): the scan
--- skips the flag and keeps looking for a real operand, so a
--- missing operand reports usage instead of opening a file named
--- after another flag.
+-- | @--flag VALUE@ lookup. An option-shaped token (@--...@) is never a
+-- value (the @config init@ rule): a missing operand reports usage.
 flag :: String -> [String] -> Maybe String
 flag _ [] = Nothing
 flag _ [_] = Nothing

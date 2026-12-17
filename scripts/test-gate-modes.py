@@ -6455,7 +6455,7 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
 
     def test_uv_version_mismatch_refused(self):
         # A-5/B-4: a uv that reports another version is refused (the
-        # pin is the point of G2), bare name and explicit path alike.
+        # pin is the point of the uv pin), bare name and explicit path alike.
         world = self.lane_world("uv-wrong")
         wrongdir = self.fresh_path("wrong-uv")
         wrongdir.mkdir()
@@ -6559,7 +6559,7 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
                          "legacy rerun left stale provenance")
 
     def test_stale_artifacts_cleared_evidence_dir_distinct_from_results(self):
-        # M6 class (fix2 A-3/B-4): EVERY artifact the lane owns (the
+        # Class closure: EVERY artifact the lane owns (the
         # `lane-provenance-<lane>.json` row source) is removed from BOTH the results dir and the
         # evidence dir before the run can use or refuse -- on the
         # legacy, host and hermetic-refusal shapes -- with the
@@ -6720,8 +6720,38 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         self.assertEqual(len(list(keep["ev"].glob("lane-run-*"))), 1)
 
 
+    def test_lane_banner_distinguishes_mode(self):
+        # The mode banner is the only place a run log shows whether a
+        # hermetic run was ci-host, host or container (and that it was
+        # hermetic at all, unlike a legacy run).
+        world = self.lane_world("banner-cihost")
+        proc = self.run_lane(world, env_extra={
+            "HASKOKI_DOCKER_BIN": "/nonexistent/dock"})
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        self.assertIn("mode: hermetic (ci-host)", proc.stdout)
+        host = self.fake_docker_world(
+            "banner-host", "sha256:" + "ab" * 32, container=False)
+        proc = self.run_lane(host)
+        self.assertEqual(proc.returncode, 0, self.lane_output(proc))
+        self.assertIn("mode: hermetic (host)", proc.stdout)
+        guest = self.fake_docker_world("banner-container",
+                                       "sha256:" + "ab" * 32)
+        proc = self.run_lane(guest)
+        self.assertIn("mode: hermetic (container)", proc.stdout)
+
+    def test_only_run_gates_launches_the_lane(self):
+        # A third script executing the lane locally fails this test.
+        executors = set()
+        for path in sorted((REPO / "scripts").glob("*.sh")):
+            for line in path.read_text().splitlines():
+                if line.strip().startswith("#"):
+                    continue
+                if re.search(r"bash\s+.*ci-pkcs11-lane\.sh\s", line):
+                    executors.add(path.name)
+        self.assertEqual(executors, {"run-gates.sh"})
+
     def test_lane_refusal_matrix_honest_inputs(self):
-        # B-8: the M7 refusal matrix -- one leg per lane_refuse reason
+        # Refusal matrix -- one leg per lane_refuse reason
         # an honest operator/CI invocation can hit (49 reasons exist;
         # the rest are internal-consistency belts of the same script).
         def with_checker(world, maker):
@@ -7197,8 +7227,7 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
     # -- call sites + signature + grammar -------------------------------
 
     def test_lane_call_signature_unchanged(self):
-        # The run-gates fast-lane invocation is byte-identical pre/post
-        # Task 5 (frozen literal from the banked base).
+        # The run-gates fast-lane invocation is a frozen literal.
         text = (SCRIPTS / "run-gates.sh").read_text()
         self.assertIn(
             '    bash scripts/ci-pkcs11-lane.sh fast '
@@ -7497,7 +7526,7 @@ class TestHermeticLane(HermeticLaneMixin, unittest.TestCase):
         """The dist-release bundle .so: the ONLY loadable module in
         the tree (the dist-newstyle .so carries unresolved inplace
         deps and cannot dlopen -- probed via `info`) and EXACTLY the
-        module the recorded run used (Task 1 capture provenance).
+        module the recorded run used (recorded capture provenance).
         Gitignored build product: absent without a release build, so
         fail LOUD (never skip -- the binding below must not pass
         vacuously)."""
