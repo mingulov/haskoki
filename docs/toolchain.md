@@ -161,7 +161,7 @@ checker-backed fast lane runs only against a pkcs11-check checkout that
   tree, fails the lane `checker-unverifiable` or refuses it;
 - is clean and at exactly the pin recorded in
   `spec/pkcs11-check/baseline-fast-*-openssl-memory.json` (a different HEAD
-  refuses with a checker sha mismatch);
+  fails the gate `checker-unverifiable`: checker HEAD does not match baseline pin);
 - has no `.venv` left by an earlier run (the lane refuses a reused env, so
   remove the checkout's `.venv` before each run).
 
