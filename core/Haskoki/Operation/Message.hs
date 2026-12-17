@@ -92,6 +92,7 @@ import Haskoki.Recipe.MlDsa
   , MldsaRecipe (..)
   , mldsaRecipeFor
   )
+import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
 import Haskoki.Recipe.SlhDsa
   ( SlhdsaMode (..)
   , SlhdsaRecipe (..)
@@ -245,6 +246,15 @@ checkMsgCipherParams mech params
   , not (gcmParamsValid r params) =
       Left (mkDeny CKR_ARGUMENTS_BAD
         "GCM per-message parameters rejected by the recipe")
+  -- Single-part raw RSA rows take no parameters at all (R6 F-2):
+  -- refuse here instead of failing in the driver after the gate.
+  | isRsaPkcsCipherMech mech, not (BS.null params) =
+      Left (mkDeny CKR_ARGUMENTS_BAD
+        "single-part cipher mechanism takes no per-message parameters")
+  | Just r <- rsaX509RecipeFor mech
+  , not (rsaX509ParamsValid r params) =
+      Left (mkDeny CKR_ARGUMENTS_BAD
+        "single-part cipher mechanism takes no per-message parameters")
   | otherwise = Right ()
 
 -- | Per-call parameters override when present: a nonempty 'MsgNext'

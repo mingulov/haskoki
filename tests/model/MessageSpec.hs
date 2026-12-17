@@ -164,6 +164,7 @@ spec = testGroup "message operations"
   , testCase "message boundary owned frames" caseMessageOwnedFrames
   , testCase "message boundary request regions" caseMessageRequestRegions
   , testCase "rsa-pkcs message: one-shot plans, begin refuses" caseRsaPkcsMessage
+  , testCase "single-part rsa rows refuse per-message params" caseSingleRsaMsgParams
   , testCase "doomed pre-hash one-shot spends no grant" casePrehashOneShotNoGrantSpend
   ]
 
@@ -1666,6 +1667,32 @@ caseRsaPkcsMessage = do
   let (opsD1, _, bD) = planMessageBegin opsD testSession MsgDecrypt begin1
   assertEqual "pkcs decrypt begin code" CKR_MECHANISM_INVALID (soCode bD)
   assertEqual "decrypt outer survives" [SlotDecrypt] (activeSlots opsD1)
+
+-- ---------------------------------------------------------------------------
+-- R6 F-2: single-part RSA rows refuse per-message parameters at plan time
+-- ---------------------------------------------------------------------------
+
+-- | A nonempty per-message parameter block on the raw RSA rows
+-- (v1.5 and X.509 take none) refuses 'CKR_ARGUMENTS_BAD' at plan
+-- time instead of reaching the driver as 'CKR_GENERAL_ERROR'; the
+-- refused call spends no grant and keeps the outer context. Control:
+-- the empty-parameter one-shot plans unchanged.
+caseSingleRsaMsgParams :: IO ()
+caseSingleRsaMsgParams = mapM_ leg [("rsa-pkcs", MechanismId 0x1), ("rsa-x509", MechanismId 0x3)]
+  where
+    leg (tag, mech) = do
+      let env = testEnv { oeCaps = mkCapabilities [(mech, OpEncrypt), (mech, OpDecrypt)] }
+          args = pkcsEncArgs { iaMech = mech }
+          (ops0, i0) = initMessageOperation MsgEncrypt env emptySessionOps testSession args
+      assertEqual (tag ++ ": init ok") CKR_OK (ioCode i0)
+      let (ops1, _, bad) = planMessageOneShot ops0 testSession MsgEncrypt "ct"
+            (MsgOneShotCipher "per-message" BS.empty "hello")
+      assertEqual (tag ++ ": params refused") CKR_ARGUMENTS_BAD (soCode bad)
+      assertEqual (tag ++ ": no effect") [] (soEffects bad)
+      assertEqual (tag ++ ": outer survives") [SlotEncrypt] (activeSlots ops1)
+      let (_, _, ok) = planMessageOneShot ops1 testSession MsgEncrypt "ct"
+            (MsgOneShotCipher BS.empty BS.empty "hello")
+      assertEqual (tag ++ ": empty params control") CKR_OK (soCode ok)
 
 -- ---------------------------------------------------------------------------
 -- R6 F-1: a doomed pre-hash one-shot spends no context-specific grant
