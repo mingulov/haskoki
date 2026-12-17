@@ -538,6 +538,13 @@ grantAdmitsPending :: SessionState -> Bool
 grantAdmitsPending st =
   not (ssLogin st == LoginContextUser && hasAuthPendingOp (ssOps st))
 
+-- | Why the P-04 key-role check refused: encryption takes the
+-- public half, decryption the private half. Total: the role
+-- check only fails on encrypt/decrypt.
+rsaPkcsRoleWhy :: Operation -> String
+rsaPkcsRoleWhy OpEncrypt = "RSA PKCS encryption takes a public key"
+rsaPkcsRoleWhy _ = "RSA PKCS decryption takes a private key"
+
 -- | Key-shape and key-binding checks: keyed ops need a key, unkeyed
 -- ops take none, and a bound key must resolve and be visible (an
 -- unknown, stale or invisible handle refuses 'CKR_KEY_HANDLE_INVALID':
@@ -573,13 +580,6 @@ grantAdmitsPending st =
 -- ('mechAllowed') sits between them: a key that names its
 -- mechanisms refuses unlisted ones with
 -- @KEY_FUNCTION_NOT_PERMITTED@.
--- | Why the P-04 key-role check refused: encryption takes the
--- public half, decryption the private half. Total: the role
--- check only fails on encrypt/decrypt.
-rsaPkcsRoleWhy :: Operation -> String
-rsaPkcsRoleWhy OpEncrypt = "RSA PKCS encryption takes a public key"
-rsaPkcsRoleWhy _ = "RSA PKCS decryption takes a private key"
-
 checkKeyBinding
   :: OpEnv -> SessionState -> InitArgs -> Either StepDeny (Maybe ObjectId, OpAuth)
 checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
