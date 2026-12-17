@@ -53,6 +53,7 @@ class RequestTests(unittest.TestCase):
             "RELEASE_MODE": "release", "RELEASE_VERSION": "0.3.0.0",
             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
             "GITHUB_SHA": git(self.root, "rev-parse", "HEAD"),
+            "RELEASE_SHA": git(self.root, "rev-parse", "HEAD"),
             "GITHUB_REPOSITORY": "mingulov/haskoki", "GITHUB_RUN_ID": "1234",
             "HASKOKI_RELEASE_SIGNING_KEY": "private-key-fixture",
         }
@@ -79,6 +80,27 @@ class RequestTests(unittest.TestCase):
         self.api_mock.assert_not_called()
         self.assertEqual(git(self.root, "ls-remote", "origin", "refs/tags/*"), "")
 
+    def test_manual_release_requires_matching_full_sha_before_any_lookup(self):
+        other = "b" * 40
+        for value in [None, "", self.env["GITHUB_SHA"][:12], self.env["GITHUB_SHA"].upper(),
+                      self.env["GITHUB_SHA"] + "\n", other]:
+            with self.subTest(sha=value):
+                env = {k: v for k, v in self.env.items() if k != "RELEASE_SHA"}
+                if value is not None:
+                    env["RELEASE_SHA"] = value
+                with self.assertRaisesRegex(release.Refusal, "RELEASE_SHA|sha"):
+                    release.preflight(self.root, env)
+                self.api_mock.assert_not_called()
+                self.assertEqual(git(self.root, "ls-remote", "origin", "refs/tags/*"), "")
+
+    def test_release_sha_is_ignored_outside_manual_release(self):
+        self.assertIsNone(self.request(RELEASE_MODE="build", GITHUB_REF="refs/heads/topic",
+                                       RELEASE_VERSION="", RELEASE_SHA="bad"))
+        git(self.root, "tag", "v0.3.0.0")
+        git(self.root, "push", "-q", "origin", "v0.3.0.0")
+        self.assertEqual(self.request(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v0.3.0.0",
+                                      RELEASE_MODE="build", RELEASE_SHA="")["tag"], "v0.3.0.0")
+
     def test_non_main_release_is_rejected(self):
         with self.assertRaisesRegex(release.Refusal, "main"):
             self.request(GITHUB_REF="refs/heads/topic")
@@ -96,7 +118,7 @@ class RequestTests(unittest.TestCase):
 
     def test_checkout_must_equal_selected_sha(self):
         with self.assertRaisesRegex(release.Refusal, "checkout"):
-            self.request(GITHUB_SHA="a" * 40)
+            self.request(GITHUB_SHA="a" * 40, RELEASE_SHA="a" * 40)
 
     def test_version_drift_in_entrypoint_is_rejected(self):
         (self.root / "docker/haskoki-demo").write_text('VERSION="0.2.0.0"\n')
@@ -110,7 +132,8 @@ class RequestTests(unittest.TestCase):
         git(self.root, "add", "new")
         git(self.root, "commit", "-qm", "Second fixture")
         with self.assertRaisesRegex(release.Refusal, "different commit"):
-            self.request(GITHUB_SHA=git(self.root, "rev-parse", "HEAD"))
+            head = git(self.root, "rev-parse", "HEAD")
+            self.request(GITHUB_SHA=head, RELEASE_SHA=head)
 
     def test_exact_sha_tag_retry_is_accepted(self):
         git(self.root, "tag", "-a", "v0.3.0.0", "-m", "Fixture tag")

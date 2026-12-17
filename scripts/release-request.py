@@ -142,6 +142,13 @@ def request_context(root, env):
         return None
     if manual and ref != "refs/heads/main":
         raise Refusal("manual releases must select main")
+    if manual:
+        # Pin the dispatch to the locally qualified commit (main may have advanced).
+        release_sha = env.get("RELEASE_SHA", "")
+        if re.fullmatch(r"[0-9a-f]{40}", release_sha) is None:
+            raise Refusal("manual releases require the sha input: the full 40-hex qualified commit")
+        if release_sha != env.get("GITHUB_SHA", ""):
+            raise Refusal("sha input does not equal the selected main tip")
     version = env.get("RELEASE_VERSION", "") if manual else ref.removeprefix("refs/tags/v")
     if re.fullmatch(VERSION, version) is None:
         raise Refusal("version must be four decimal components, for example 0.3.0.0")

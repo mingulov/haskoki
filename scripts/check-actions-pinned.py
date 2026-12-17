@@ -760,12 +760,12 @@ def e2e_quoted_needs_text() -> str:
     quoted forms and attributed the successor's list to publish."""
     t = DEFAULT.read_text()
     mangled = t.replace(
-        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]\n",
+        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image, full]\n",
         '    "needs": [haskell, bundle, pkcs11-fast, demo-image]\n', 1)
     pub_at = mangled.index("  publish:\n")
     nxt = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", mangled[pub_at + 10:])
     succ = ('  "zzz":\n'
-            '    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]\n')
+            '    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image, full]\n')
     at = pub_at + 10 + nxt.start()
     return mangled[:at] + succ + mangled[at:]
 SELF_CASES = [
@@ -2821,8 +2821,8 @@ def probe_mutations(ci: str, docker: str):
                                        "        # shell: bash\n")
     without_shell = _replace_first_in_cdrv(ci, "        shell: bash\n", "")
     needs_sub = ci.replace(
-        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]\n",
-        "    needs: [release-request, haskell, haskell-usdt, bundle, pkcs11-fast, demo-image] # c-drivers\n",
+        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image, full]\n",
+        "    needs: [release-request, haskell, haskell-usdt, bundle, pkcs11-fast, demo-image, full] # c-drivers\n",
         1)
     echo_sub = docker.replace(
         "         --only-binary=:all: \\\n"
@@ -2838,9 +2838,9 @@ def probe_mutations(ci: str, docker: str):
         "        shell: bash\n"
         "        for reference\"\n")
     needs_str = ci.replace(
-        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]\n",
+        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image, full]\n",
         "    name: \"staged release\n"
-        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]\n"
+        "    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image, full]\n"
         "    trailer\"\n",
         1)
     midline_echo = docker.replace(

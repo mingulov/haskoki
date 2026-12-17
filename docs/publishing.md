@@ -2,7 +2,11 @@
 
 Use **Actions -> CI and Release -> Run workflow** to publish the demo.
 Select **main**, set **mode** to **release**, and enter the exact Cabal
-**version** without `v` (matching `haskoki.cabal`).
+**version** without `v` (matching `haskoki.cabal`) and the **sha** input: the
+full 40-hex commit you qualified locally with the full gate. It must equal the
+current main tip; the run refuses before any write otherwise (build mode
+ignores it). From the CLI:
+`gh workflow run ci.yml --ref main -f mode=release -f version=X.Y.Z.W -f sha=<full 40-hex main tip>`.
 The default **build** mode
 only builds and tests artifacts. A release always uses the selected
 commit recorded by GitHub, even if main changes while the jobs run.

@@ -56,6 +56,10 @@ on:
         description: "Release only: exact Cabal version, e.g. 0.3.0.0 (no v)"
         default: ""
         type: string
+      sha:
+        description: "Release only: full 40-hex commit qualified locally; must equal the current main tip"
+        default: ""
+        type: string
       framework_ref:
         description: "mingulov/pkcs11-check ref (tag/branch/sha)"
         default: "3d75c264569f195e2b90417dd8b792ffdac012a3"
@@ -77,6 +81,7 @@ env:
   FRAMEWORK_REF: ${{ inputs.mode == 'release' && '3d75c264569f195e2b90417dd8b792ffdac012a3' || github.event.inputs.framework_ref || '3d75c264569f195e2b90417dd8b792ffdac012a3' }}
   RELEASE_MODE: ${{ inputs.mode || 'build' }}
   RELEASE_VERSION: ${{ inputs.version || '' }}
+  RELEASE_SHA: ${{ inputs.sha || '' }}
   # Structural tests read UTF-8 sources with locale-dependent
   # decoders (Dockerfile precedent: the builder image sets the same
   # pair); the bare ubuntu:26.04 container defaults to C.
@@ -962,6 +967,35 @@ jobs:
           path: driver-out/
           if-no-files-found: error
 
+  # Final gate: one check per route. Every mandatory producer must be
+  # `success`. None of the nine has a job-level skip condition (only
+  # demo-image carries always()), so a non-success result is always a real
+  # failure, cancellation or an upstream-induced skip; never a legitimate
+  # skip. fetch-data, pkcs11-kat, pkcs11-kat-merge and pkcs11-fuzz stay
+  # informational and are deliberately not listed.
+  full:
+    name: ${{ github.event_name == 'pull_request' && 'PR-full' || github.event_name == 'workflow_dispatch' && 'Dispatch-full' || startsWith(github.ref, 'refs/tags/') && 'Tag-full' || 'Main-full' }}
+    needs: [release-request, haskell, haskell-usdt, c-drivers, bundle, pkcs11-fast, demo-image-build, demo-image-shards, demo-image]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every mandatory job to be success
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          bad = 0
+          for name, job in sorted(needs.items()):
+              result = job.get("result")
+              print(f"{name}: {result}")
+              bad += result != "success"
+          sys.exit(1 if bad or not needs else 0)
+          PY
+
   # ------------------------------------------------------------------
   # Publish (CD): the only job with publication permissions. Main release
   # dispatches and owner-pushed tags use the same run's verified artifacts.
@@ -989,7 +1023,7 @@ jobs:
   # creates keys.
   # ------------------------------------------------------------------
   publish:
-    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image]
+    needs: [release-request, haskell, haskell-usdt, bundle, c-drivers, pkcs11-fast, demo-image, full]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 45

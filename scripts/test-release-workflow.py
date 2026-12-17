@@ -107,6 +107,47 @@ class WorkflowTests(unittest.TestCase):
         for job in ["haskell", "c-drivers", "bundle", "fetch-data"]:
             self.assertEqual(field(section(self.jobs, job, 2), "needs", 4), "release-request")
 
+    def needs_of(self, job):
+        raw = field(section(self.jobs, job, 2), "needs", 4)
+        return ast.literal_eval(re.sub(r"([a-z][a-z0-9-]*)", r"'\1'", raw if raw.startswith("[") else f"[{raw}]"))
+
+    def test_full_job_gates_exactly_the_nine_mandatory_producers(self):
+        full = section(self.jobs, "full", 2)
+        nine = ["release-request", "haskell", "haskell-usdt", "c-drivers", "bundle",
+                "pkcs11-fast", "demo-image-build", "demo-image-shards", "demo-image"]
+        self.assertEqual(sorted(self.needs_of("full")), sorted(nine))
+        self.assertEqual(field(full, "if", 4), "always()")
+        self.assertEqual(field(full, "permissions", 4), "{}")
+        self.assertNotIn("uses:", full)
+        self.assertNotIn("secrets.", full)
+        for route, want in [(("pull_request", "refs/pull/1/merge"), "PR-full"),
+                            (("push", "refs/heads/main"), "Main-full"),
+                            (("push", "refs/tags/v0.7.0.0"), "Tag-full"),
+                            (("workflow_dispatch", "refs/heads/main"), "Dispatch-full")]:
+            with self.subTest(route=route):
+                self.assertEqual(evaluate(field(full, "name", 4), *route, ""), want)
+        self.assertIn("toJSON(needs)", full)
+        self.assertIn('result != "success"', full)
+
+    def test_informational_jobs_gate_neither_full_nor_publish(self):
+        for job in ["fetch-data", "pkcs11-kat", "pkcs11-kat-merge", "pkcs11-fuzz"]:
+            self.assertNotIn(job, self.needs_of("full"))
+            self.assertNotIn(job, self.needs_of("publish"))
+        self.assertNotIn("full", self.needs_of("full"))
+
+    def test_publish_keeps_old_needs_and_adds_full(self):
+        old = {"release-request", "haskell", "haskell-usdt", "bundle", "c-drivers", "pkcs11-fast", "demo-image"}
+        self.assertEqual(set(self.needs_of("publish")), old | {"full"})
+        self.assertIn("needs.demo-image.outputs.imageid", self.publish)
+
+    def test_release_sha_input_is_optional_and_wired(self):
+        dispatch = section(section(self.text, "on", 0), "workflow_dispatch", 2)
+        sha = section(section(dispatch, "inputs", 4), "sha", 6)
+        self.assertEqual(field(sha, "type", 8), "string")
+        self.assertEqual(field(sha, "default", 8), '""')
+        self.assertNotIn("required", sha)
+        self.assertEqual(field(section(self.text, "env", 0), "RELEASE_SHA", 2), "${{ inputs.sha || '' }}")
+
     def test_demo_gate_always_runs_and_requires_build_and_all_shards(self):
         build = section(self.jobs, "demo-image-build", 2)
         shards = section(self.jobs, "demo-image-shards", 2)
