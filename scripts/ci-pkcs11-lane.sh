@@ -45,15 +45,10 @@
 #   HASKOKI_UV_BIN        uv binary (default: uv, resolved ONCE to an
 #                         absolute path; that exact path is version-
 #                         asserted AND executed for every phase)
-#   HASKOKI_STEP_FINGERPRINT  no-docker CI lane: the workflow step's
-#                         pristine image-fingerprint.txt (default
-#                         <work>/image-fingerprint.txt; the workflow
-#                         writes it OUTSIDE the checkout, which wipes
-#                         the workspace)
 #   HASKOKI_LANE_KEEP_RUNROOT 1: keep the per-run scratch dirs
 #                         (diagnostics; default: removed on exit)
-#   HASKOKI_CHECKER_PIN   expected checker HEAD (default: run-request
-#                         pin, else self-attested HEAD)
+#   HASKOKI_CHECKER_PIN   expected checker HEAD (default: self-attested
+#                         HEAD)
 #   HASKOKI_DOCKER_BIN    docker binary (default: docker)
 #
 # Exit status: 0 on doctor-pass + test exit 0/1; 1 otherwise.
@@ -78,11 +73,11 @@ fail() {
 
 # Task 2f hermetic lane (HASKOKI_LANE_HERMETIC=1): closed per-phase
 # env, wrapper-owned uv provisioning (pinned 0.12.23), optional
-# containerization (HASKOKI_LANE_CONTAINER=1), provenance + image
-# fingerprint per run. Call signature UNCHANGED; the legacy path
-# below keeps its launch behavior when the flag is unset, but first
-# owns its destinations (stale results, `lane:` provenance, image
-# fingerprint) so a refusal can never leave a previous run's.
+# containerization (HASKOKI_LANE_CONTAINER=1), provenance per run.
+# Call signature UNCHANGED; the legacy path below keeps its launch
+# behavior when the flag is unset, but first owns its destinations
+# (stale results, `lane:` provenance) so a refusal can never leave a
+# previous run's.
 # UV_VER/UV_SHA mirror ci.yml (checked by TestUvCache).
 UV_VER=0.12.23
 UV_SHA=9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6
@@ -123,15 +118,6 @@ _hh_cleanup() {
 hermetic_inner_prologue() {
   # Inner-container setup (mirrors the CI Base-packages step):
   # userland + pinned uv. Runs INSIDE the lane container only.
-  # Fingerprint FIRST (frozen provisioning point): the pristine
-  # observation, BEFORE setup mutates /var/lib/dpkg/status (apt
-  # install changes it: grounded pristine 5bf05307... vs post-apt
-  # 7f98d133...). The main flow moves this file into place below
-  # and never re-collects.
-  sha256sum /etc/os-release /usr/lib/x86_64-linux-gnu/libc.so.6 \
-    /var/lib/dpkg/status >/tmp/hsk-fp-early.txt \
-    || fail "inner setup failed: pristine fingerprint"
-  chmod 0644 /tmp/hsk-fp-early.txt
   export DEBIAN_FRONTEND=noninteractive
   apt-get update || fail "inner setup failed: apt-get update"
   # The package list EQUALS the CI Base-packages step (the real
@@ -161,24 +147,14 @@ hermetic_observe() {
   _HO_DIGEST="$_ho_d_pre"
 }
 
-# Remove every artifact this lane run publishes (or whose presence a
-# later receipt would read as THIS run's evidence) BEFORE the first
-# refusal can happen, in every evidence location: a refused or failed
-# rerun in a reused dir must never leave a previous run's provenance,
-# fingerprint or results behind (the W5 stale-reuse class).
-# $1 = also remove the image fingerprint (modes that write one); a
-# file that IS the workflow step's source fingerprint is kept.
+# Remove every artifact this lane run publishes BEFORE the first refusal
+# can happen, in every evidence location: a refused or failed rerun in a
+# reused dir must never leave a previous run's provenance or results
+# behind (stale-reuse class).
 lane_clear_stale() {
-  _lcs_fp=$1
   for _lcs_dir in "$_H_OUTDIR" "${HASKOKI_EVIDENCE_DIR:-}"; do
     [ -n "$_lcs_dir" ] || continue
     rm -f "$_lcs_dir/lane-provenance-$LANE.json"
-    if [ "$_lcs_fp" = "1" ]; then
-      if [ -n "${_H_STEP_FP:-}" ] && [ "$_lcs_dir/image-fingerprint.txt" -ef "$_H_STEP_FP" ]; then
-        continue
-      fi
-      rm -f "$_lcs_dir/image-fingerprint.txt"
-    fi
   done
   rm -f "$_H_OUT"
 }
@@ -227,12 +203,6 @@ hermetic_phase_run() {
 hermetic_provenance() {
   # Write lane-provenance-<lane>.json beside OUT from validated vars.
   _H_PROV="$_H_OUTDIR/lane-provenance-$LANE.json"
-  if [ -n "$_H_FP" ]; then
-    _H_FP_SHA=$(sha256sum "$_H_FP" | cut -d' ' -f1) \
-      || lane_refuse "fingerprint unreadable"
-  else
-    _H_FP_SHA="none"
-  fi
   _H_LOCK_SHA=$(sha256sum "$_H_CHECKER/uv.lock" | cut -d' ' -f1) \
     || lane_refuse "lockfile unreadable"
   _H_CFG_SHA=$(sha256sum "$_H_CFG" | cut -d' ' -f1) \
@@ -241,7 +211,7 @@ hermetic_provenance() {
   LANE="$_H_LANE" REV="$_H_REV" PIN="$_H_PIN" UVV="$UV_VER" \
     LOCKH="$_H_LOCK_SHA" INTERP="$_H_INTERP" INTERPV="$_H_INTERPV" \
     IMGL="$_H_IMG" MOUNTS="$_H_MOUNTS" DATAE="$_H_DATA_EFF" \
-    FPS="$_H_FP_SHA" OUTP="$_H_PROV" CFGS="$_H_CFG_SHA" \
+    OUTP="$_H_PROV" CFGS="$_H_CFG_SHA" \
     CHECKER="$_H_CHECKER" HEAD="$_H_HEAD" PINSRC="$_H_PIN_SRC" \
     CFG="$_H_CFG" CACHE="$_H_CACHE" HOMEF="$_H_HOME" \
     CWDF="$_H_CWD" VENV="$_H_VENV" DATAC="$_H_DATA_CALLER" \
@@ -267,7 +237,7 @@ doc = {
     "interp": e["INTERP"], "interpver": e["INTERPV"],
     "img_local": e["IMGL"], "img_ci": "pending",
     "mounts": e["MOUNTS"], "data": e["DATAE"], "args": e["EXTRA"],
-    "fp": e["FPS"], "mode": e["MODE"],
+    "mode": e["MODE"],
     "ctrl": {"checker_dir": e["CHECKER"], "checker_pin": e["PIN"],
              "pin_source": e["PINSRC"], "config": e["CFG"],
              "cache_dir": e["CACHE"],
@@ -350,11 +320,7 @@ hermetic_main() {
   else
     _H_MODE="host"
   fi
-  _H_STEP_FP=""
-  if [ "$_H_MODE" = "ci-host" ]; then
-    _H_STEP_FP="${HASKOKI_STEP_FINGERPRINT:-$_H_WORK/image-fingerprint.txt}"
-  fi
-  lane_clear_stale 1
+  lane_clear_stale
   _H_SO="$_H_ART/lib/libhaskoki.so"
   [ -f "$_H_SO" ] || fail "artifact module missing: $_H_SO (run: scripts/make-release.sh)"
   # Entry checks (pure shell): extra args, DATA_DIR at entry, PINs.
@@ -464,21 +430,10 @@ hermetic_main() {
   [ -z "$_H_GIT_STATUS" ] || lane_refuse "dirty checker ($_H_CHECKER)"
   _H_HEAD=$(git -c safe.directory="$_H_CHECKER" -C "$_H_CHECKER" \
     rev-parse HEAD) || lane_refuse "cannot resolve $_H_CHECKER HEAD"
-  # Pin: explicit env > run-request.json > self-attested HEAD.
+  # Pin: explicit env > self-attested HEAD.
   _H_PIN=""; _H_PIN_SRC=""
   if [ -n "${HASKOKI_CHECKER_PIN:-}" ]; then
     _H_PIN="$HASKOKI_CHECKER_PIN"; _H_PIN_SRC="env"
-  elif [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] \
-    && [ -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
-    _H_PIN=$(python3 - "$HASKOKI_EVIDENCE_DIR/run-request.json" <<'PYEOF' 2>/dev/null
-import json, sys
-try:
-    print(json.load(open(sys.argv[1])).get("checker_pin", ""))
-except (OSError, ValueError):
-    print("")
-PYEOF
-) || _H_PIN=""
-    [ -n "$_H_PIN" ] && _H_PIN_SRC="run-request"
   fi
   if [ -z "$_H_PIN" ]; then
     _H_PIN="$_H_HEAD"; _H_PIN_SRC="self"
@@ -642,71 +597,19 @@ except (OSError, ValueError, KeyError, TypeError) as e:
 PYEOF
   _H_STAGE=""
   echo "envelope: checker $_H_HEAD recorded in $_H_OUT"
-  # Fingerprint: inner collects inside THE lane container; the CI
-  # (no docker) lane consumes the workflow step's pristine
-  # collection from inside the very container it runs in; a host
-  # run (docker around, no container) has no honest image
-  # observation and records none.
-  _H_FP="$_H_OUTDIR/image-fingerprint.txt"
-  if [ "$_H_INNER" = "1" ]; then
-    [ -f /tmp/hsk-fp-early.txt ] \
-      || lane_refuse "inner produced no pristine fingerprint"
-    cp /tmp/hsk-fp-early.txt "$_H_FP" \
-      || lane_refuse "fingerprint failed"
-  elif [ "$_H_MODE" = "ci-host" ]; then
-    # The workflow's fingerprint step (BEFORE Base packages) already
-    # collected the pristine observation at a path the checkout
-    # cannot wipe -- consume it (completeness-validated below like
-    # any collection). An absent file refuses LOUDLY (never a
-    # host-dependent silent fallback).
-    [ -f "$_H_STEP_FP" ] || lane_refuse \
-      "no step-collected image-fingerprint.txt at $_H_STEP_FP (no docker: pre-collect via the frozen sha256sum command)"
-    if [ ! "$_H_STEP_FP" -ef "$_H_FP" ]; then
-      cp "$_H_STEP_FP" "$_H_FP" || lane_refuse "fingerprint copy failed"
-    fi
-  else
-    _H_FP=""
-  fi
-  if [ -n "$_H_FP" ]; then
-    [ "$(wc -l <"$_H_FP" | tr -d ' ')" = "3" ] \
-      || lane_refuse "fingerprint incomplete"
-    grep -q /etc/os-release "$_H_FP" \
-      && grep -q /usr/lib/x86_64-linux-gnu/libc.so.6 "$_H_FP" \
-      && grep -q /var/lib/dpkg/status "$_H_FP" \
-      || lane_refuse "fingerprint incomplete"
-  fi
   hermetic_resolve_rev
   hermetic_provenance
-  if [ "$_H_INNER" != "1" ] && [ -n "$_H_FP" ] \
-    && [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
-    _H_EVF="$HASKOKI_EVIDENCE_DIR/image-fingerprint.txt"
-    if [ ! "$_H_EVF" -ef "$_H_FP" ]; then
-      cp "$_H_FP" "$_H_EVF" || lane_refuse "fingerprint copy failed"
-    fi
-  fi
   echo "PASS: ci-pkcs11-lane.sh ($LANE; findings in $_H_OUT)"
 }
 
 hermetic_resolve_rev() {
-  # Inner inherits the outer-resolved rev; outer: run-request.json >
-  # work HEAD > unknown.
+  # Inner inherits the outer-resolved rev; outer: work HEAD > unknown.
   if [ "$_H_INNER" = "1" ]; then
     [ -n "${HASKOKI_LANE_REV:-}" ] || lane_refuse "inner missing rev"
     _H_REV="$HASKOKI_LANE_REV"
     return 0
   fi
   _H_REV="unknown"
-  if [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] \
-    && [ -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
-    _H_REV=$(python3 - "$HASKOKI_EVIDENCE_DIR/run-request.json" <<'PYEOF' 2>/dev/null
-import json, sys
-try:
-    print(json.load(open(sys.argv[1])).get("rev", "unknown"))
-except (OSError, ValueError):
-    print("unknown")
-PYEOF
-) || _H_REV="unknown"
-  fi
   if { [ "$_H_REV" = "unknown" ] || [ -z "$_H_REV" ]; } \
     && [ -e "$_H_WORK/.git" ]; then
     _H_REV=$(git -c safe.directory="$_H_WORK" -C "$_H_WORK" \
@@ -775,14 +678,12 @@ hermetic_containerize() {
   _hc_rc=$?
   _H_IMG="$_HH_DIGEST"
   _H_INNER_PROV="$_H_OUTDIR_HOST/lane-provenance-$_H_LANE.json"
-  _H_INNER_FP="$_H_OUTDIR_HOST/image-fingerprint.txt"
   _H_INNER_OUT="$_H_OUTDIR_HOST/$_H_BASE"
   if [ "$_hc_rc" -ne 0 ]; then
     exit $_hc_rc
   fi
   [ -f "$_H_INNER_OUT" ] || lane_refuse "inner produced no results"
   [ -f "$_H_INNER_PROV" ] || lane_refuse "inner produced no provenance"
-  [ -f "$_H_INNER_FP" ] || lane_refuse "inner produced no fingerprint"
   _H_PAIRS_CK="$_H_PAIRS" _H_IMG_CK="$_H_IMG" _H_PROV_CK="$_H_INNER_PROV" python3 - <<'PYEOF' \
     || lane_refuse "inner provenance mismatch"
 import json, os
@@ -790,12 +691,6 @@ doc = json.load(open(os.environ["_H_PROV_CK"]))
 assert doc["mounts"] == os.environ["_H_PAIRS_CK"], "mounts"
 assert doc["img_local"] == os.environ["_H_IMG_CK"], "img"
 PYEOF
-  if [ -n "${HASKOKI_EVIDENCE_DIR:-}" ]; then
-    _H_EVF="$HASKOKI_EVIDENCE_DIR/image-fingerprint.txt"
-    if [ ! "$_H_EVF" -ef "$_H_INNER_FP" ]; then
-      cp "$_H_INNER_FP" "$_H_EVF" || lane_refuse "fingerprint copy failed"
-    fi
-  fi
   return 0
 }
 
@@ -818,13 +713,6 @@ rm -f "$OUT" 2>/dev/null || true
 for _lg_dir in "$(dirname "$OUT")" "${HASKOKI_EVIDENCE_DIR:-}"; do
   [ -n "$_lg_dir" ] || continue
   rm -f "$_lg_dir/lane-provenance-$LANE.json"
-  # ... nor a previous hermetic run's image fingerprint (a legacy run
-  # observed no image); the CI step's own file is never touched.
-  if [ -z "${HASKOKI_STEP_FINGERPRINT:-}" ] \
-    || [ ! "$_lg_dir/image-fingerprint.txt" -ef \
-      "$HASKOKI_STEP_FINGERPRINT" ]; then
-    rm -f "$_lg_dir/image-fingerprint.txt"
-  fi
 done
 SO="$ART/lib/libhaskoki.so"
 [ -f "$SO" ] || fail "artifact module missing: $SO (run: scripts/make-release.sh)"

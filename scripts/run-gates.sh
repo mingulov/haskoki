@@ -32,17 +32,14 @@
 # release/nightly path (this manifest only): test-finalize-race.sh,
 # test-sim-threaded.sh, test-async-attached.sh,
 # test-async-detached.sh, test-control-events.sh, test-lifecycle.sh,
-# test-crypto-routed.sh, test-proxy-parity.sh. No-arg and --full run
-# the FULL 17-driver manifest; --task-mode runs the timed
-# deterministic subset (the same 7 drivers + ABI leg). The static
-# region is identical in every mode.
+# test-crypto-routed.sh, test-proxy-parity.sh. The run executes the FULL
+# 17-driver manifest. The static region is the only partial mode
+# (--static-only).
 #
 #   Run (from haskoki/, on the HOST):
-#     bash scripts/run-gates.sh [--static-only|--task-mode|--full]
+#     bash scripts/run-gates.sh [--static-only]
 #   --static-only runs the parity gate plus the static region and
 #   stops before the container build: a fast dev smoke, NOT a pass.
-#   --task-mode runs the task step set; --full runs the full step
-#   set (the default with no flag).
 #   Env (passed through to the evidence manifest):
 #     HASKOKI_PROXY_DIR     host dir with the canonical proxy pair
 #     HASKOKI_EVIDENCE_DIR  evidence root (default ./dist-release-evidence/<utc-stamp>)
@@ -53,43 +50,17 @@ if [ -z "${BASH_VERSION:-}" ]; then
   exit 2
 fi
 cd "$(dirname "$0")/.."
-if [ -n "${1:-}" ] && [ "$1" != "--static-only" ] \
-    && [ "$1" != "--task-mode" ] && [ "$1" != "--full" ]; then
-  echo "usage: bash scripts/run-gates.sh [--static-only|--task-mode|--full]" >&2
+if [ -n "${1:-}" ] && [ "$1" != "--static-only" ]; then
+  echo "usage: bash scripts/run-gates.sh [--static-only]" >&2
   exit 2
 fi
 IMAGE="${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"
 export HASKOKI_IMAGE="$IMAGE"
-# Banked source rev: under bank-run the run-request beside the evidence
-# dir carries the PRE rev; thread it to the bundle build + manifest so
-# the record never depends on in-container rev-parse (a worktree .git
-# file's gitdir pointer does not resolve inside the container). The
-# checkout-bound request is AUTHORITATIVE when present (an inherited
-# ambient export never overrides the banked PRE rev); without a bound
-# request the ambient value (if any) stands, and release-evidence fails
-# closed on malformed values.
-if [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] \
-    && [ -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
-  _RR_REV=$(HASKOKI_RR_CWD="$PWD" python3 - "$HASKOKI_EVIDENCE_DIR/run-request.json" <<'PYEOF' 2>/dev/null
-import json, os, sys
-try:
-    req = json.load(open(sys.argv[1]))
-    rev, cdir = req.get("rev"), req.get("checkout_dir")
-    ok = (isinstance(rev, str) and len(rev) == 40
-          and all(c in "0123456789abcdef" for c in rev)
-          and isinstance(cdir, str)
-          and os.path.realpath(cdir) == os.path.realpath(os.environ["HASKOKI_RR_CWD"]))
-    if ok:
-        print(rev)
-except Exception:
-    pass
-PYEOF
-) || _RR_REV=""
-  case "$_RR_REV" in
-    "") ;; # no bound request: the ambient value (if any) stands
-    *) export HASKOKI_SOURCE_REV="$_RR_REV" ;;
-  esac
-fi
+# Source rev: a caller whose checkout is a linked worktree (the .git
+# file's gitdir pointer does not resolve inside the toolchain container)
+# exports HASKOKI_SOURCE_REV=<40-hex> and it is threaded to the bundle
+# build + manifest (release-evidence fails closed on malformed values).
+# Unset: the pre-existing in-container behavior, unchanged.
 # Tree-state contract: dev runs record HEAD + tracked dirtiness and
 # warn; release-evidence runs set HASKOKI_REQUIRE_CLEAN_TREE=1 and
 # fail closed on tracked modifications (untracked scratch never
@@ -110,71 +81,9 @@ fi
 for tool in python3 git docker openssl cc nm strip timeout mktemp; do
   command -v "$tool" >/dev/null 2>&1 || { echo "GATES: $tool required but not found (host prerequisite)"; exit 2; }
 done
-# Step-manifest shared snippet (sourced when present; without it only
-# the fragment rows below are recorded -- receipts without a
-# step-manifest are never accepted by the stage 4 verifier).
-if [ -f "scripts/step-manifest.sh" ]; then
-  . "scripts/step-manifest.sh"
-fi
 fast_sq() {
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
 }
-# record_gate: run-gates.sh's row recorder (frozen function). Appends
-# the non-driver step row to the run-gates-rows.txt fragment AND the
-# step-manifest entry via the shared snippet (fail closed on any
-# recording failure). record_gate <key> <rc> <logpath> <cmd>; run-gates
-# steps never block, so PASS/MISS only (BLOCKED rows originate in
-# release-evidence.sh record_blocked()). A passed step whose log is
-# unhashable (absent, or a swapped pathname such as the
-# held-descriptor plant, whose bytes live on a held inode) records
-# MISS-ABSENT with the TRUE rc: the run outcome stands (the step
-# genuinely passed) while the receipt refuses at verify time (MISS
-# status). Fail-closed at the verifier, never at record time --
-# record-time refusal would fail runs whose evidence is held, not
-# lost.
-record_gate() {
-  _RG_KEY=$1; _RG_RC=$2; _RG_LOG=$3; _RG_CMD=$4
-  [ -n "${HASKOKI_EVIDENCE_DIR:-}" ] || { echo "GATES: evidence dir unset at record time for $_RG_KEY" >&2; exit 1; }
-  _RG_SUM=""
-  if [ -n "$_RG_LOG" ] && [ -f "$_RG_LOG" ]; then
-    _RG_SUM=$(sha256sum "$_RG_LOG" 2>/dev/null | cut -d' ' -f1)
-  fi
-  _RG_REL="--"
-  if command -v step_manifest_append >/dev/null 2>&1; then
-    if [ -n "$_RG_SUM" ]; then
-      _RG_REL=$(step_manifest_append "$_RG_KEY" "$_RG_LOG" "$_RG_SUM") \
-        || { echo "GATES: cannot record step manifest for $_RG_KEY" >&2; exit 1; }
-    else
-      step_manifest_append "$_RG_KEY" "" "" >/dev/null \
-        || { echo "GATES: cannot record step manifest for $_RG_KEY" >&2; exit 1; }
-    fi
-  elif [ -n "$_RG_SUM" ]; then
-    case "$_RG_LOG" in
-      "$HASKOKI_EVIDENCE_DIR"/*) _RG_REL=${_RG_LOG#"$HASKOKI_EVIDENCE_DIR"/} ;;
-      *) _RG_REL=$_RG_LOG ;;
-    esac
-  fi
-  _RG_CESC=$(fast_sq "$_RG_CMD")
-  _RG_RESC=$(fast_sq "$_RG_REL")
-  if [ "$_RG_RC" = "0" ] && [ -n "$_RG_SUM" ]; then
-    printf '%s\n' "$_RG_KEY PASS rc=$_RG_RC cmd='$_RG_CESC' log=$_RG_SUM digest=$_RG_SUM path='$_RG_RESC'" \
-      >>"$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || exit 1
-  else
-    if [ -n "$_RG_SUM" ]; then
-      printf '%s\n' "$_RG_KEY MISS rc=$_RG_RC cmd='$_RG_CESC' log=$_RG_SUM digest=$_RG_SUM path='$_RG_RESC'" \
-        >>"$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || exit 1
-    else
-      printf '%s\n' "$_RG_KEY MISS rc=$_RG_RC cmd='$_RG_CESC' log= digest=- path=-" \
-        >>"$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || exit 1
-    fi
-  fi
-}
-# Static-region evidence: stdout tees to static-region.log for the
-# static block only (restored right after; the log feeds the
-# static-region row). The static lines themselves are untouched, so
-# parity is unaffected.
-exec 9>&1
-exec > >(tee static-region.log)
 echo "=== static gates (build-free; parity first) ==="
 python3 scripts/check-gates-parity.py
 python3 scripts/check-gates-parity.py --self-test
@@ -264,8 +173,6 @@ python3 scripts/test-release-workflow.py
 python3 scripts/test-demo-shards.py
 # Demo direct/proxy subrun overlap (fake lanes only, no containers).
 python3 scripts/test-demo-subruns.py
-# Gate-modes banking controller contract + matrix ROW-0 fixtures.
-python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0
 # Client journeys: leg-table aggregate controls (build-free).
 python3 -I tests/journeys/journeys.py --self-test
 sh scripts/test-client-journeys.sh --self-test
@@ -273,16 +180,11 @@ if [ "${1:-}" = "--static-only" ]; then
   echo "GATES: static-only smoke done (NOT a full pass: build, suites, evidence skipped)"
   exit 0
 fi
-# Restore stdout (end of the static-region tee) and allocate the
-# evidence dir up front: every record_gate() call below needs it. A
-# fresh gate run truncates the fragment + step-manifest (a reused dir
-# never mixes runs). --static-only exits above, unchanged.
-exec >&9 9>&-
-# The default dir is allocated EXCLUSIVELY (mktemp): a timestamp-only
-# name lets two same-second runs share one dir. A relative dir (default
-# or inherited) resolves against this checkout, absolutely. Moved up
-# front (was beside the fast lane): every record_gate() call below
-# needs the dir. --static-only exits above, unchanged.
+# Allocate the evidence dir up front (the fast lane and the evidence
+# phase share it). The default dir is allocated EXCLUSIVELY (mktemp): a
+# timestamp-only name lets two same-second runs share one dir. A
+# relative dir (default or inherited) resolves against this checkout,
+# absolutely.
 if [ -z "${HASKOKI_EVIDENCE_DIR:-}" ]; then
   _EV_PARENT="$PWD/dist-release-evidence"
   mkdir -p "$_EV_PARENT" \
@@ -296,62 +198,9 @@ case "$HASKOKI_EVIDENCE_DIR" in
   *) HASKOKI_EVIDENCE_DIR="$PWD/$HASKOKI_EVIDENCE_DIR" ;;
 esac
 export HASKOKI_EVIDENCE_DIR
-# Provided dirs may not exist yet (emit used to create them lazily);
-# the fragment truncate below needs the dir up front.
+# Provided dirs may not exist yet (emit used to create them lazily).
 mkdir -p "$HASKOKI_EVIDENCE_DIR" \
   || { echo "GATES: cannot create evidence dir $HASKOKI_EVIDENCE_DIR" >&2; exit 2; }
-: > "$HASKOKI_EVIDENCE_DIR/run-gates-rows.txt" || { echo "GATES: cannot truncate run-gates-rows.txt" >&2; exit 1; }
-rm -f "$HASKOKI_EVIDENCE_DIR/step-manifest.txt"
-if command -v init_step_manifest >/dev/null 2>&1; then
-  init_step_manifest || { echo "GATES: cannot init step manifest" >&2; exit 1; }
-fi
-record_gate "static-region" 0 "static-region.log" "run-gates.sh static region (parity-gated, build-free)"
-# Mode selection (past the static region, which is identical in every
-# mode): --task-mode runs the task set, anything else runs full. The
-# flag wins over any inherited HASKOKI_DRIVER_SET.
-GATE_MODE="full"
-if [ "${1:-}" = "--task-mode" ]; then
-  GATE_MODE="task"
-fi
-if [ "$GATE_MODE" = "task" ]; then
-  export HASKOKI_DRIVER_SET="timed"
-else
-  export HASKOKI_DRIVER_SET="full"
-fi
-# Mint-failure invalidation (stale refusal): the fragment truncate
-# + manifest re-init + static-region row above already landed. If the
-# ownership-token mint fails, the gate exits before its internal
-# emit -- whose pre-prerequisite invalidation would otherwise have
-# cleared the prior handoff. So every mint-failure path removes the
-# prior handoff + build records FIRST: a later --evidence-only then
-# refuses (bundle handoff missing) instead of folding the fresh
-# static-region row into a receipt for the old bundle. Same file set
-# as the emit-side invalidation in release-evidence.sh; best-effort
-# like it (this dir already proved writable above).
-gate_mint_fail() {
-  rm -rf "$HASKOKI_EVIDENCE_DIR/bundle-handoff.env" \
-    "$HASKOKI_EVIDENCE_DIR/make-release.sh.rc" \
-    "$HASKOKI_EVIDENCE_DIR/make-release.sh.cmd" \
-    "$HASKOKI_EVIDENCE_DIR/tree.manifest" \
-    "$HASKOKI_EVIDENCE_DIR/emit-scope" 2>/dev/null || true
-  echo "GATES: cannot mint gate emit token" >&2
-  exit 1
-}
-# Per-run gate-emit ownership token: minted once per gate run and
-# passed ONLY to the gate's internal emit call below (per-command
-# environment, never exported). The emit binds a pre-handoff prefix
-# to its attempt ONLY on this token (see release-evidence.sh): the
-# driver selector selects drivers and proves nothing about
-# ownership. The per-command assignment wins over any ambient value
-# by construction. A mint failure invalidates the prior handoff +
-# build records, then fails the gate before the build.
-GATE_EMIT_TOKEN=$(python3 -c \
-  'import secrets,sys; sys.stdout.write(secrets.token_hex(16))' \
-  2>/dev/null) || gate_mint_fail
-case "$GATE_EMIT_TOKEN" in
-  *[!0-9a-f]*|"") gate_mint_fail ;;
-  *) [ "${#GATE_EMIT_TOKEN}" -eq 32 ] || gate_mint_fail ;;
-esac
 echo "=== forced clean build + warnings norm (pinned container) ==="
 # CABAL-JOBS-BEGIN -- extractable block: the integration test
 # (scripts/test-cabal-jobs.py) executes these lines verbatim with
@@ -382,69 +231,32 @@ test "${rc[1]}" -eq 0 || { echo "GATES: build log write failed (log untrustworth
 rc=0
 grep -F 'warning: [GHC-' haskell-build.log || rc=$?
 if [ "$rc" -eq 0 ]; then echo "GATES: GHC warnings in the clean build (norm is zero)"; exit 1; elif [ "$rc" -ne 1 ]; then echo "GATES: warning scan failed (grep exit $rc)"; exit "$rc"; fi
-record_gate "forced-clean-build" 0 "haskell-build.log" "timeout -s KILL 2400 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"cabal update && cabal clean && cabal build all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS\""
 echo "=== hook gate + cabal test all (pinned container) ==="
-set +e
-timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "scripts/make-release.sh --check-hooks-only \"\$(cabal list-bin --enable-tests --enable-benchmarks haskoki-ctl)\" 'main|hs_main'" 2>&1 | tee hook-gate.log
-HOOK_RC=("${PIPESTATUS[@]}")
-set -e
-test "${HOOK_RC[0]}" -eq 0 || { echo "GATES: dependency hook gate failed"; exit 1; }
-test "${HOOK_RC[1]}" -eq 0 || { echo "GATES: hook log write failed (log untrustworthy)"; exit 1; }
-record_gate "hook-gate" 0 "hook-gate.log" "timeout -s KILL 2400 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"scripts/make-release.sh --check-hooks-only \\\"\$(cabal list-bin --enable-tests --enable-benchmarks haskoki-ctl)\\\" 'main|hs_main'\""
+timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "scripts/make-release.sh --check-hooks-only \"\$(cabal list-bin --enable-tests --enable-benchmarks haskoki-ctl)\" 'main|hs_main'"
 set +e
 timeout -s KILL 2400 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" cabal test all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS --test-show-details=direct 2>&1 | tee haskell-test.log
 rc=("${PIPESTATUS[@]}")
 set -e
 test "${rc[0]}" -eq 0 || { echo "GATES: cabal test failed (see haskell-test.log)"; exit 1; }
 test "${rc[1]}" -eq 0 || { echo "GATES: test log write failed"; exit 1; }
-record_gate "cabal-test-all" 0 "haskell-test.log" "timeout -s KILL 2400 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE cabal test all --enable-tests --enable-benchmarks --jobs=$CABAL_JOBS --test-show-details=direct"
 python3 scripts/check-test-execution.py --scan-log haskell-test.log
 python3 scripts/check-cabal-plan.py --scan-log haskell-test.log
 echo "=== out-of-tree consumer check (pinned container) ==="
-set +e
-timeout -s KILL 1200 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" bash scripts/check-consumer.sh 2>&1 | tee consumer-check.log
-CONSUMER_RC=("${PIPESTATUS[@]}")
-set -e
-test "${CONSUMER_RC[0]}" -eq 0 || exit "${CONSUMER_RC[0]}"
-test "${CONSUMER_RC[1]}" -eq 0 || exit 1
-record_gate "consumer-check" 0 "consumer-check.log" "timeout -s KILL 1200 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE bash scripts/check-consumer.sh"
+timeout -s KILL 1200 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" bash scripts/check-consumer.sh
 echo "=== benchmark self-test + sdist build (exact build above) ==="
-set +e
-timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "BENCH_BIN=\$(cabal list-bin bench:buffered-updates) && test -x \"\$BENCH_BIN\" && \"\$BENCH_BIN\" --self-test" 2>&1 | tee bench-self-test.log
-BENCH_RC=("${PIPESTATUS[@]}")
-set -e
-test "${BENCH_RC[0]}" -eq 0 || exit "${BENCH_RC[0]}"
-test "${BENCH_RC[1]}" -eq 0 || exit 1
-record_gate "bench-self-test" 0 "bench-self-test.log" "timeout -s KILL 600 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"BENCH_BIN=\\\$(cabal list-bin bench:buffered-updates) && test -x \\\"\\\$BENCH_BIN\\\" && \\\"\\\$BENCH_BIN\\\" --self-test\""
-set +e
-timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal sdist" 2>&1 | tee sdist.log
-SDIST_RC=("${PIPESTATUS[@]}")
-set -e
-test "${SDIST_RC[0]}" -eq 0 || exit "${SDIST_RC[0]}"
-test "${SDIST_RC[1]}" -eq 0 || exit 1
-record_gate "sdist" 0 "sdist.log" "timeout -s KILL 600 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"cabal sdist\""
+timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "BENCH_BIN=\$(cabal list-bin bench:buffered-updates) && test -x \"\$BENCH_BIN\" && \"\$BENCH_BIN\" --self-test"
+timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal sdist"
 echo "=== usdt off-manifest check (built lib) ==="
 # The default-flags build carries zero probe notes (mirrors the CI
 # USDT off-manifest gate step: fresh flib ensure, exactly-one module
-# search, expect-off verdict). Runs in both modes.
-set +e
-timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal build flib:haskoki" 2>&1 | tee usdt-off-built-lib.log
-USDT_RC=("${PIPESTATUS[@]}")
-set -e
-test "${USDT_RC[0]}" -eq 0 || exit "${USDT_RC[0]}"
-test "${USDT_RC[1]}" -eq 0 || exit 1
+# search, expect-off verdict). Runs in every full run.
+timeout -s KILL 600 docker run --rm --network host -v "$PWD:/work" -w /work "$IMAGE" sh -c "cabal build flib:haskoki"
 n=0; SO=""
 for f in dist-newstyle/build/*/ghc-*/haskoki-*/f/haskoki/build/haskoki/libhaskoki.so; do
   n=$((n+1)); SO=$f
 done
 test "$n" = "1" || { echo "expected exactly one flib, found $n"; exit 1; }
-set +e
-python3 scripts/check-usdt-probes.py --so "$SO" --expect-off 2>&1 | tee -a usdt-off-built-lib.log
-USDT_RC2=("${PIPESTATUS[@]}")
-set -e
-test "${USDT_RC2[0]}" -eq 0 || exit "${USDT_RC2[0]}"
-test "${USDT_RC2[1]}" -eq 0 || exit 1
-record_gate "usdt-off-built-lib" 0 "usdt-off-built-lib.log" "timeout -s KILL 600 docker run --rm --network host -v \"$PWD:/work\" -w /work $IMAGE sh -c \"cabal build flib:haskoki\" && python3 scripts/check-usdt-probes.py --so \"$SO\" --expect-off"
+python3 scripts/check-usdt-probes.py --so "$SO" --expect-off
 echo "=== executed test-tree join (builder context, needs the built suites) ==="
 # The container run above exited 0, so every suite passed; the join
 # binds that success to the reviewed intended groups. Suite binaries
@@ -454,21 +266,9 @@ echo "=== executed test-tree join (builder context, needs the built suites) ==="
 # (--docker-image): the host never launches container-built binaries
 # directly, and no host runtime/library compatibility is assumed.
 # The join itself stays host-side (pure text over the captures).
-set +e
-timeout -s KILL 2400 python3 scripts/check-test-execution.py --collect --build-root dist-newstyle --dir test-trees --result pass --docker-image "$IMAGE" 2>&1 | tee executed-join.log
-JOIN_RC=("${PIPESTATUS[@]}")
-set -e
-test "${JOIN_RC[0]}" -eq 0 || exit "${JOIN_RC[0]}"
-test "${JOIN_RC[1]}" -eq 0 || exit 1
-record_gate "executed-join" 0 "executed-join.log" "timeout -s KILL 2400 python3 scripts/check-test-execution.py --collect --build-root dist-newstyle --dir test-trees --result pass --docker-image \"$IMAGE\""
+timeout -s KILL 2400 python3 scripts/check-test-execution.py --collect --build-root dist-newstyle --dir test-trees --result pass --docker-image "$IMAGE"
 echo "=== static gate 25 (needs the built tests) ==="
-set +e
-bash scripts/check-funnel-cwd.sh 2>&1 | tee funnel-cwd.log
-FUNNEL_RC=("${PIPESTATUS[@]}")
-set -e
-test "${FUNNEL_RC[0]}" -eq 0 || exit "${FUNNEL_RC[0]}"
-test "${FUNNEL_RC[1]}" -eq 0 || exit 1
-record_gate "funnel-cwd" 0 "funnel-cwd.log" "bash scripts/check-funnel-cwd.sh"
+bash scripts/check-funnel-cwd.sh
 own_fast_path() {
   # $1 = fast-lane output path (results/log). The emit-path owning
   # discipline, shared: rm -rf first (normal prior-run outputs); when
@@ -491,9 +291,9 @@ own_fast_path() {
 }
 # fast_verdict_say <line>: echo one comparator/verdict line to
 # stdout AND append it to the verdict log; nonzero when either
-# half of the capture fails (record_gate hashes this log, so a
-# failed capture must never ride under a PASS). run_fast_lane is
-# called under `||`, so errexit cannot check these writes.
+# half of the capture fails (a failed capture must never ride under a
+# PASS). run_fast_lane is called under `||`, so errexit cannot check
+# these writes.
 fast_verdict_say() {
   printf '%s\n' "$1" | tee -a "$_FAST_VERDICT_LOG"
   _FVS_PIPE=( "${PIPESTATUS[@]}" )
@@ -524,37 +324,20 @@ run_fast_lane() {
   _FAST_VERDICT_LOG="$_FAST_DIR/baseline-verdict.log"
   # Every artifact the lane writes into the evidence dir is owned to
   # ABSENT at step entry, BEFORE any refusal path (no-docker, invalid
-  # flag, unverifiable checker, bundle error): a previous run's
-  # `lane:` provenance row or image fingerprint must never reach this
-  # run's receipt. A fingerprint that IS the CI step's own file stays.
-  # (A diagnostic HASKOKI_LANE_HERMETIC=0 run therefore leaves no
-  # fingerprint: a bank run that went through it cannot be admitted.)
+  # flag, unverifiable checker, bundle error): a previous run's `lane:`
+  # provenance file must never be mistaken for this run's. The lane's
+  # results and both logs are owned to ABSENT here too (best effort;
+  # the guarded writable-file checks immediately before the launch stay
+  # authoritative): a refusal before the launch must not leave the
+  # previous run's results/logs beside the new rows.
   rm -f "$_FAST_DIR/lane-provenance-fast.json" 2>/dev/null || true
-  # The lane's results and both logs are owned to ABSENT here too
-  # (best effort; the guarded writable-file checks immediately before
-  # the launch stay authoritative): a refusal before the launch must
-  # not leave the previous run's results/logs beside the new rows.
   own_fast_path "$_FAST_RESULTS" 2>/dev/null || true
   own_fast_path "$_FAST_LOG" 2>/dev/null || true
   own_fast_path "$_FAST_ERRLOG" 2>/dev/null || true
-  if [ -z "${HASKOKI_STEP_FINGERPRINT:-}" ] \
-    || [ ! "$_FAST_DIR/image-fingerprint.txt" -ef \
-      "$HASKOKI_STEP_FINGERPRINT" ]; then
-    rm -f "$_FAST_DIR/image-fingerprint.txt" 2>/dev/null || true
-  fi
-  # Step-manifest outcome capture (recorded by the caller after this
-  # function returns, for BOTH outcomes -- the evidence phase runs
-  # even when the fast step fails). Defaults = MISS (fail closed);
-  # each completed stage clears its own rc below.
   _FAST_LANE_RC=1
-  _FAST_LANE_LOG=""
-  _FAST_LANE_CMD="bash scripts/ci-pkcs11-lane.sh fast (not attempted: bundle not emitted)"
-  _FAST_VERDICT_RC=1
-  _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not attempted)"
   # Fresh comparator log per attempt: own the verdict log to
   # ABSENT before anything can append to it, so a retry in the
   # same evidence dir never binds a previous attempt's verdict
-  # into the new receipt (record_gate hashes the whole file).
   # Owning failure refuses the step before emit (nothing was
   # consumed, so no opened-input fields).
   if ! own_fast_path "$_FAST_VERDICT_LOG" 2>/dev/null; then
@@ -572,8 +355,7 @@ run_fast_lane() {
     "$_FAST_DIR/make-release.sh.cmd" "$_FAST_DIR/tree.manifest" \
     2>/dev/null || true
   _FAST_EMIT_RC=0
-  HASKOKI_GATE_EMIT_TOKEN="$GATE_EMIT_TOKEN" \
-    bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" --scope full \
+  bash scripts/release-evidence.sh --emit-bundle "$_FAST_DIR" \
     || _FAST_EMIT_RC=$?
   _FAST_HANDOFF="$_FAST_DIR/bundle-handoff.env"
   _FAST_STATUS=""
@@ -583,7 +365,6 @@ run_fast_lane() {
   if [ "$_FAST_EMIT_RC" -ne 0 ] || [ "$_FAST_STATUS" != "ok" ]; then
     printf '%s\n' "bundle Ashford: BUILD_STATUS=[${_FAST_STATUS:-missing}] (see $_FAST_DIR/make-release.sh.log and $_FAST_DIR/stage-archive.log)"
     echo "fast-lane FAIL bundle-error"
-    _FAST_LANE_LOG="$_FAST_DIR/make-release.sh.log"
     return 1
   fi
   _FAST_TREE=$(grep '^BUNDLE_TREE=' "$_FAST_HANDOFF" | cut -d= -f2-)
@@ -670,7 +451,7 @@ PYEOF
     # against the handoff NOW, immediately before spawning the lane; any
     # failure means the lane never launches (no lane row: nothing was
     # consumed) and the step fails with the bundle-error literal.
-    if ! bash scripts/release-evidence.sh --check-bundle "$_FAST_DIR" --scope full; then
+    if ! bash scripts/release-evidence.sh --check-bundle "$_FAST_DIR"; then
       printf '%s\n' "bundle binding refused at lane launch (live inputs differ from validated handoff)"
       echo "fast-lane FAIL bundle-error"
       return 1
@@ -679,14 +460,9 @@ PYEOF
     # (plan: docker REQUIRED for lane steps; absent -> refuse closed,
     # frozen reason no-docker). HASKOKI_LANE_HERMETIC=0 is the EXPLICIT
     # opt-out (the legacy non-hermetic lane: diagnostics only, no
-    # `lane:` provenance row). bank-run exports the same hermetic and
-    # container defaults; this block makes a direct run-gates
-    # invocation agree with it on those. The uv cache default is
-    # INTENTIONALLY different: a direct (diagnostic) run gets a
-    # cache inside its own evidence dir, isolated from every other
-    # run; only the banked path (bank-run) shares the stable
-    # workspace-scoped cache. The lane CALL below is byte-identical
-    # to the banked one.
+    # `lane:` provenance row). A direct run-gates invocation gets a
+    # uv cache inside its own evidence dir, isolated from every other
+    # run (a shared cache needs an explicit UV_CACHE_DIR).
     case "${HASKOKI_LANE_HERMETIC:-}" in
       ""|1) HASKOKI_LANE_HERMETIC=1 ;;
       0) ;;
@@ -767,8 +543,6 @@ PYEOF
     # check from stderr. Stderr is retained for diagnostics. Both
     # captures use the held descriptors (stderr duplicated, stdout via
     # tee on /dev/fd): no pathname open happens at launch time.
-    _FAST_LANE_CMD="bash scripts/ci-pkcs11-lane.sh fast $_FAST_TREE_ABS $_FAST_RESULTS"
-    _FAST_LANE_LOG="$_FAST_LOG"
     bash scripts/ci-pkcs11-lane.sh fast "$_FAST_TREE_ABS" "$_FAST_RESULTS" 2>&$_FAST_ERRFD | tee /dev/fd/$_FAST_LOGFD
     _FAST_PIPE=( "${PIPESTATUS[@]}" )
     _FAST_RAW=""
@@ -824,7 +598,6 @@ PYEOF
   fi
   echo "=== fast baseline verdict ==="
   if [ -n "$_FAST_GATE_FAIL" ]; then
-    _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not run: checker unverifiable)"
     fast_verdict_fail "baseline-verdict FAIL verdict=checker-unverifiable baseline=- msg='checker-unverifiable: $_FAST_GATE_WHY'" "checker-unverifiable"
     return 1
   fi
@@ -840,12 +613,10 @@ if isinstance(commit, str) and commit:
 PYEOF
 ) || _FAST_PIN=""
   if [ -z "$_FAST_PIN" ]; then
-    _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py (not run: no recorded checker pin)"
     fast_verdict_fail "baseline-verdict FAIL verdict=baseline-unusable baseline=- msg='no recorded checker pin'" "baseline-unusable"
     return 1
   fi
   _FAST_BASELINE="spec/pkcs11-check/baseline-fast-$_FAST_PIN-openssl-memory.json"
-  _FAST_VERDICT_CMD="python3 scripts/check-pkcs11-baseline.py $_FAST_RESULTS $_FAST_BASELINE"
   set +e
   _FAST_MSG=$(python3 scripts/check-pkcs11-baseline.py "$_FAST_RESULTS" "$_FAST_BASELINE" 2>&1)
   _FAST_CMP_RC=$?
@@ -865,7 +636,6 @@ PYEOF
       return 1
     fi
     echo "fast-lane PASS baseline-match"
-    _FAST_VERDICT_RC=0
     return 0
   elif [ "$_FAST_CMP_RC" -eq 1 ]; then
     fast_verdict_fail "baseline-verdict FAIL verdict=baseline-drift baseline=$_FAST_BASELINE msg='$_FAST_MSG_ESC'" "baseline-drift"
@@ -878,41 +648,13 @@ PYEOF
 # The fast lane owns the bundle: emit -> lane -> verdict first, then the
 # evidence phase consumes the SAME dir. Evidence runs even when the fast
 # step fails (independent collection continues); either failing fails.
-# (The evidence dir is allocated up front now, beside the static
-# record: every record_gate() call needs it.)
-# A bare --task-mode run carries no banked run request: dev-only
-# advisory, never bankable (a banked task run always has one).
-if [ "$GATE_MODE" = "task" ] \
-    && [ ! -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
-  echo "GATES: task-mode direct run — advisory only (no banked run request; not bankable)"
-fi
 FAST_RC=0
 run_fast_lane || FAST_RC=$?
-# Fast-lane rows (BOTH outcomes: PASS when the stage completed, else
-# MISS with surviving-or-absent evidence -- the evidence phase below
-# composes the manifest either way, folding these rows in).
-record_gate "fast-lane" "${_FAST_LANE_RC:-1}" "${_FAST_LANE_LOG:-}" "${_FAST_LANE_CMD:-fast lane (unknown)}"
-record_gate "baseline-verdict" "${_FAST_VERDICT_RC:-1}" "${_FAST_VERDICT_LOG:-}" "${_FAST_VERDICT_CMD:-baseline verdict (unknown)}"
 echo "=== release evidence (drivers + install) ==="
 EV_RC=0
-bash scripts/release-evidence.sh --evidence-only "$HASKOKI_EVIDENCE_DIR" --scope full || EV_RC=$?
+bash scripts/release-evidence.sh --evidence-only "$HASKOKI_EVIDENCE_DIR" || EV_RC=$?
 if [ "$FAST_RC" -ne 0 ] || [ "$EV_RC" -ne 0 ]; then
   echo "GATES: fast lane or release evidence failed (fast=$FAST_RC evidence=$EV_RC)"
   exit 1
 fi
 echo "GATES: all passing (25 gates + cabal test + executed join + fast lane + release evidence)"
-# Completion markers (stage 4, frozen bytes + exit 0): the runner's own
-# outcome signal. A banked task run (request present) is task evidence,
-# not release evidence; a bare task run is dev-only advisory; a full
-# pass is full evidence pending verification. Bankability is decided
-# separately by the verifier + admission (failures above exit before
-# any marker, so a marker never marks a failed run).
-if [ "$GATE_MODE" = "task" ]; then
-  if [ -f "$HASKOKI_EVIDENCE_DIR/run-request.json" ]; then
-    echo "gates-task-ok (not release evidence)"
-  else
-    echo "gates-advisory"
-  fi
-else
-  echo "gates-full-ok"
-fi

@@ -237,7 +237,6 @@ jobs:
           python3 scripts/test-release-nm-gate.py
           python3 scripts/test-demo-shards.py
           python3 scripts/test-shell-config.py
-          python3 scripts/test-gate-modes.py TestControllerContract TestMatrixRow0
           python3 scripts/publish-coverage.py --check
           python3 scripts/generate-ckr-matrix.py --check
           python3 scripts/generate-ckr-matrix.py --self-test
@@ -1261,25 +1260,12 @@ jobs:
       PKCS11_CHECK_COUNTERS_FLUSH_K: "100"
       HASKOKI_LANE_HERMETIC: "1"
       UV_CACHE_DIR: /tmp/uv-cache
-      # The fingerprint step's output lives OUTSIDE the workspace:
-      # actions/checkout deletes the workspace contents when it
-      # clones, which would erase a file written before it.
-      HASKOKI_STEP_FINGERPRINT: /tmp/image-fingerprint.txt
     # The staged bundle was built on ubuntu:26.04 (glibc 2.42+) and
     # cannot dlopen on the older host runner: run the lane in the
     # matching userland (haskell/c-drivers precedent).
     container:
       image: ubuntu:26.04
     steps:
-      # Image fingerprint FIRST (before Base packages): the pristine
-      # container image is observed here via the frozen file list
-      # (sha256sum is coreutils: present in the fresh image). A
-      # redirect, not a pipe: the step fails if sha256sum fails (a
-      # `| tee` would report tee's status; no pipefail here).
-      - name: Collect image fingerprint
-        run: |
-          sha256sum /etc/os-release /usr/lib/x86_64-linux-gnu/libc.so.6 /var/lib/dpkg/status > "$HASKOKI_STEP_FINGERPRINT"
-          cat "$HASKOKI_STEP_FINGERPRINT"
       # Base packages before any checkout: without git installed,
       # actions/checkout falls back to a REST tarball without .git,
       # which the lane's PKCS11_CHECK_DIR validation would reject
@@ -1328,32 +1314,6 @@ jobs:
           tar xzf release-bundle.tar.gz
           ART=$(echo dist-release/haskoki-*)
           test -f "$ART/lib/libhaskoki.so" || { echo "staged bundle broken: $ART"; exit 2; }
-      # Runtime request for THIS run (existing-CI-fast route): actual
-      # run id + attempt, the classified revision, the resolved
-      # requested checker identity (the framework checkout's HEAD) and
-      # the absolute tracked config + cache paths, written through the
-      # frozen generator and then checked against the launch inputs.
-      # (The aggregator/digest consumers of this file are Task 7.)
-      - name: Generate lane request
-        run: |
-          set -euo pipefail
-          PIN=$(git -C pkcs11-check rev-parse HEAD)
-          REV=$(git rev-parse HEAD)
-          CHECKER_PIN="$PIN" HASKOKI_LANE=fast \
-          HASKOKI_CONFIG="$GITHUB_WORKSPACE/scripts/ci-backend.toml" \
-            sh scripts/ci-request.sh "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$REV"
-          python3 - "$RUNNER_TEMP/ci-request.json" "$REV" "$PIN" <<'PY'
-          import json, os, sys
-          doc = json.load(open(sys.argv[1]))
-          assert doc["rev"] == sys.argv[2], "rev"
-          assert doc["rev"] == os.environ["GITHUB_SHA"], "classified rev"
-          assert doc["checker_pin"] == sys.argv[3], "checker pin"
-          assert doc["run_id"] == int(os.environ["GITHUB_RUN_ID"]), "run id"
-          assert doc["attempt"] == int(os.environ["GITHUB_RUN_ATTEMPT"]), "attempt"
-          assert doc["lane"] == "fast", "lane"
-          assert os.path.isabs(doc["config_path"]) and os.path.isfile(doc["config_path"]), "config"
-          assert doc["cache_path"] == os.environ["UV_CACHE_DIR"] and os.path.isabs(doc["cache_path"]), "cache"
-          PY
       - name: Run fast lane
         run: |
           unset PKCS11_CHECK_DATA_DIR
@@ -1386,9 +1346,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkcs11-fast-report
-          path: |
-            pkcs11-fast-results.json
-            image-fingerprint.txt
+          path: pkcs11-fast-results.json
           if-no-files-found: warn
 
   # ------------------------------------------------------------------
@@ -1481,36 +1439,12 @@ jobs:
           except Exception as e:  # noqa: BLE001
               print(f"### {lane}: no JSON report ({e})")
           PY
-          # Selection-evidence dump (best-effort: never fails the
-          # step, so reporting cannot mask lane results; the
-          # aggregator fails closed on missing IDs instead).
-          python3 - pkcs11-fuzz-results.json <<'PY' || true
-          import json, sys
-          try:
-              doc = json.load(open(sys.argv[1]))
-          except Exception:  # noqa: BLE001
-              doc = {}
-          summary = doc.get("summary", {})
-          with open("summary-counts.json", "w") as handle:
-              json.dump(summary, handle, indent=1, sort_keys=True)
-              handle.write("\n")
-          ids = sorted({entry.get("nodeid", "")
-                        for unit in doc.get("units", [])
-                        for entry in unit.get("tests", [])
-                        if entry.get("nodeid")})
-          with open("nodeids-sorted.txt", "w") as handle:
-              for nodeid in ids:
-                  handle.write(nodeid + "\n")
-          PY
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkcs11-fuzz-report
-          path: |
-            pkcs11-fuzz-results.json
-            summary-counts.json
-            nodeids-sorted.txt
+          path: pkcs11-fuzz-results.json
           if-no-files-found: warn
 
   # ------------------------------------------------------------------
