@@ -310,9 +310,9 @@ call sites above); the rest serve the code at the edge.
 | `core/Haskoki/Operation/KeyManagement/Currency.hs:44` | export | `, interpretError` |
 | `core/Haskoki/Operation/KeyManagement/Currency.hs:401` | call site (serving) | `let code = interpretError (workFunction w) (TyCrypto e)` |
 | `core/Haskoki/Operation/Message.hs:64` | export | `, interpretError` |
-| `core/Haskoki/Operation/Message.hs:908` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Message.hs:971` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Message.hs:1024` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Message.hs:911` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Message.hs:974` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Message.hs:1027` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Signature.hs:55` | export | `, interpretError` |
 | `core/Haskoki/Operation/Signature.hs:405` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Signature.hs:536` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
