@@ -170,6 +170,11 @@ checker-backed fast lane runs only against a pkcs11-check checkout that
 
 From a linked git worktree, also export `HASKOKI_SOURCE_REV=<40-hex HEAD>`.
 
+The proxy-parity driver needs the canonical pkcs11-proxy-ng pair
+(daemon and shim, hashes pinned in `scripts/test-proxy-parity.sh`)
+in `/opt/pkcs11-proxy-ng`, or in the directory named by
+`HASKOKI_PROXY_DIR`; without it the full gate misses that step.
+
 Changing OpenSSL, compiler, or frozen dependencies requires rebuilding and
 qualifying the artifacts under a new release identity. Release files include
 toolchain records and component notices; see the [dependency inventory](dependency-inventory.md).

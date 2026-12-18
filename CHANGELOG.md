@@ -24,8 +24,9 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
 - `C_GetObjectSize` is routed (a refused stub in 0.6.5.0).
 - `C_WrapKeyAuthenticated` and `C_UnwrapKeyAuthenticated` (3.2) are
   served for AES-CBC authenticated wrap (stubs in 0.6.5.0).
-- `profile = "restricted"` config value: refuses the catalog
-  example PINs on a persistent store (`store-demo-pins-refused`).
+- `profile = "restricted"` config value: refuses to seed or freeze
+  the catalog example PINs on a persistent store
+  (`store-demo-pins-refused`).
 - `haskoki-ctl`: `doctor SYMPTOM`, `config init --output FILE
   [--force]`, `capabilities --json`, and `store unlock` (clears an
   offline store's PIN retry counters and locks).
@@ -40,7 +41,7 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
   consecutive strike locks the SO role (`CKR_PIN_LOCKED`).
 - Persisting the catalog example PINs onto a durable store warns
   with a `demo-pins:` line.
-- Ragged cipher one-shot lengths in the message API are refused
+- Ragged encrypt one-shot lengths in the message API are refused
   before the authentication gate.
 - RSA message rows answer `CKR_ARGUMENTS_BAD` before the
   authentication gate for inputs they do not take: a nonempty
@@ -48,8 +49,8 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
   encrypt/decrypt (was `CKR_GENERAL_ERROR`), and a nonempty AAD on
   `CKM_RSA_X_509` and `CKM_RSA_PKCS_OAEP` encrypt/decrypt (was
   `CKR_MECHANISM_INVALID`).
-- The synthetic engine (in-process; the C library always runs
-  OpenSSL) bounds RSA PKCS#1 v1.5 and OAEP input lengths like
+- The synthetic test engine (test suites only; the C library always
+  runs OpenSSL) bounds RSA PKCS#1 v1.5 and OAEP input lengths like
   OpenSSL; its wrapped blobs are modulus-wide.
 - The demo image's `compare` runs its direct and proxied sub-runs
   concurrently; `HASKOKI_DEMO_SERIAL_SUBRUNS=1` restores the serial
