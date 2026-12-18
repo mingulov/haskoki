@@ -72,6 +72,8 @@ spec mkScope = testGroup "Store commands"
   , testCase "unlock: no output carries a PIN" caseUnlockNoPins
   , testCase "seed: example PINs warn on stderr" caseSeedDemoPinsWarns
   , testCase "migrate: frozen example PINs warn" caseMigrateDemoPinsWarns
+  , testCase "migrate: PIN digits in the scratch path and clock are not PIN bytes" caseMigratePinDigitsInRunTokens
+  , testCase "PIN byte check: strict outside the cut run tokens" casePinBytesCheckStrict
   , testCase "restricted: seed refuses" caseRestrictedSeedRefuses
   , testCase "restricted: freeze refuses" caseRestrictedFreezeRefuses
   , testCase "check: a current store is ok (exit 0)" caseCheckOk
@@ -432,8 +434,7 @@ caseSeedDemoPinsWarns = withScratch "ctl-seed-warn" $ \dir -> do
   warned <- readFile capture
   assertBool "seed warns" ("demo-pins:" `isInfixOf` warned)
   assertNoPins "seed warning" warned
-  assertBool "no SO PIN bytes" (not ("5678" `isInfixOf` warned))
-  assertBool "no user PIN bytes" (not ("1234" `isInfixOf` warned))
+  assertNoDemoPinBytes dir warned
   let store2 = dir </> "seed2.sqlite"; capture2 = dir </> "stderr2.log"
   cfgPath2 <- writeProfileStoreConfig (dir </> "c2.toml") store2
     "real-crypto" ["haskoki-demo"] ["58213946"] ["12873465"]
@@ -457,8 +458,64 @@ caseMigrateDemoPinsWarns = withScratch "ctl-migrate-warn" $ \dir -> do
   assertBool "freeze warns" ("demo-pins:" `isInfixOf` ceOut r)
   assertBool "done" ("migrate-done" `elem` lines (ceOut r))
   assertNoPins "migrate warning" (ceOut r ++ ceErr r)
-  assertBool "no SO PIN bytes" (not ("5678" `isInfixOf` (ceOut r ++ ceErr r)))
-  assertBool "no user PIN bytes" (not ("1234" `isInfixOf` (ceOut r ++ ceErr r)))
+  assertNoDemoPinBytes dir (ceOut r ++ ceErr r)
+
+-- | The example-PIN byte check holds when the scratch path and the
+-- clock both carry the PINs' digits: the scratch prefix holds 1234
+-- and the clock reads an epoch holding 5678, so both appear in the
+-- receipt's paths and epoch lines, yet no PIN counts as printed.
+caseMigratePinDigitsInRunTokens :: IO ()
+caseMigratePinDigitsInRunTokens = withScratch "ctl-migrate-1234" $ \dir -> do
+  let store = dir </> "legacy.sqlite"; backups = dir </> "backups"
+      clock = noMigrateHooks { mhClock = pure 1797567873 }
+  createDirectory backups
+  makeSchemaStore 2 store [fixtureToken 1 0 "haskoki-demo"] []
+  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
+    "real-crypto" ["haskoki-demo"] ["5678"] ["1234"]
+  (code, out, err) <- storeMigrateCommandWith clock
+    ["--path", store, "--config", cfgPath, "--backup-dir", backups]
+  assertEqual ("migrate exits 0; stderr: " ++ err) 0 code
+  assertBool "freeze warns" ("demo-pins:" `isInfixOf` out)
+  assertBool "the path carries 1234" ((dir </> "legacy.sqlite") `isInfixOf` out && "1234" `isInfixOf` dir)
+  assertBool "the epoch carries 5678" ("backup-epoch-seconds: 1797567873" `elem` lines out)
+  assertNoDemoPinBytes dir (out ++ err)
+
+-- | The byte check stays strict: digits inside cut tokens pass, a
+-- PIN printed anywhere else fails, a cut never joins two digit runs
+-- into a PIN, and a token no longer than the PIN is never cut. The
+-- scratch stem pads the pid, so a pid equal to a 4-digit PIN never
+-- stands as a whole number in a path.
+casePinBytesCheckStrict :: IO ()
+casePinBytesCheckStrict = do
+  let dir = "/tmp/ctl-migrate-warn-5678-0"
+      epoch = "1797567873"
+      out = "store: " ++ dir ++ "/legacy.sqlite\nbackup-epoch-seconds: " ++ epoch ++ "\n"
+  assertBool "a raw scan trips on the run tokens" ("5678" `isInfixOf` out)
+  assertBool "digits inside cut tokens pass" (not (carriesPinBytes [dir, epoch] "5678" out))
+  assertBool "a printed PIN fails" (carriesPinBytes [dir, epoch] "5678" (out ++ "pin 5678\n"))
+  assertBool "a PIN glued to a cut token fails" (carriesPinBytes [dir] "5678" (dir ++ "5678"))
+  assertBool "a cut never joins digits" (not (carriesPinBytes ["abcde"] "1234" "12abcde34"))
+  assertBool "a PIN-length token is never cut" (carriesPinBytes ["5678"] "5678" "pin 5678")
+  assertEqual "receipt run tokens" ["ab12", "1797567873", "1797567874"]
+    (receiptRunTokens "store: /x\nbackup-sha256: ab12\nbackup-epoch-seconds: 1797567873\ncompleted-epoch-seconds: 1797567874\n")
+  assertNoPins "padded scratch stem" (scratchStem "ctl" 5678 ++ "0/store.sqlite")
+  assertNoPins "padded scratch stem" (scratchStem "ctl" 1234 ++ "0/store.sqlite")
+
+-- | The run-dependent values of a migrate receipt in an output: the
+-- backup digest and the two epochs (the backup epoch also names the
+-- backup and receipt files).
+receiptRunTokens :: String -> [String]
+receiptRunTokens out =
+  [ v | l <- lines out, (k, ':' : ' ' : v) <- [break (== ':') l], k `elem` keys ]
+  where keys = ["backup-sha256", "backup-epoch-seconds", "completed-epoch-seconds"]
+
+-- | No example PIN's bytes appear in a store command's output once
+-- the scratch path and the receipt's run tokens are cut out.
+assertNoDemoPinBytes :: FilePath -> String -> IO ()
+assertNoDemoPinBytes dir text = do
+  let cut = dir : receiptRunTokens text
+  assertBool "no SO PIN bytes" (not (carriesPinBytes cut "5678" text))
+  assertBool "no user PIN bytes" (not (carriesPinBytes cut "1234" text))
 
 -- | Under the restricted profile, seeding a persistent store
 -- with the example PINs refuses instead of warning: the open

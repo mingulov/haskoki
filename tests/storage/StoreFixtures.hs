@@ -8,7 +8,8 @@ module StoreFixtures
   , EnvScope, newEnvScope
   , openReconciled, closeAcquired
   , copyReleasedFixture, readManifest, loadConfigOrFail
-  , fixtureLabels, fixtureSo, fixtureUser, fixturePins, assertNoPins
+  , fixtureLabels, fixtureSo, fixtureUser, fixturePins, assertNoPins, carriesPinBytes
+  , scratchStem
   , withFileMode, reapedPid
   , walChildMain, plantForeignWal, withSymlinkedFixture
   , withFifoWriter, fifoWriterMain
@@ -24,7 +25,8 @@ import Control.Monad (when)
 import qualified Data.ByteString as BS
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Char (digitToInt, intToDigit, isDigit, isHexDigit)
-import Data.List (isPrefixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, sort, sortOn)
+import Data.Ord (Down (..))
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
@@ -113,6 +115,25 @@ pinOccurs pin = go False
     startsWithDigit (c : _) = isDigit c
     startsWithDigit [] = False
 
+-- | Whether an output text carries a PIN's bytes anywhere, digits
+-- on either side included, once every run-dependent token in it is
+-- cut out. Such tokens (a scratch path holding the pid, an epoch
+-- from the clock, a digest) carry digits the code under test did
+-- not choose, so a raw scan over them fails at random. Each cut
+-- leaves a non-digit marker, so two digit runs never join into a
+-- false PIN; a token no longer than the PIN is never cut, so a
+-- token list can never hide a PIN printed on its own.
+carriesPinBytes :: [String] -> String -> String -> Bool
+carriesPinBytes tokens pin text = pin `isInfixOf` foldl cutAll text longestFirst
+  where
+    longestFirst = sortOn (Down . length) (filter ((> length pin) . length) tokens)
+    cutAll s tok = go s
+      where
+        go [] = []
+        go r@(c : cs)
+          | tok `isPrefixOf` r = '_' : go (drop (length tok) r)
+          | otherwise = c : go cs
+
 -- | Copy a committed released-binary store into a scratch directory
 -- (mode 0600) and write its config from the template, pointing at
 -- the copy. Returns (store path, config path). The committed file is
@@ -144,7 +165,7 @@ makeTempDir :: String -> IO FilePath
 makeTempDir prefix = do
   base <- getTemporaryDirectory
   pid <- getProcessID
-  tryNames base (prefix ++ "-" ++ show pid ++ "-") (0 :: Int)
+  tryNames base (scratchStem prefix pid) (0 :: Int)
   where
     tryNames :: FilePath -> String -> Int -> IO FilePath
     tryNames base stem n
@@ -157,6 +178,15 @@ makeTempDir prefix = do
             if isAlreadyExistsError e
               then tryNames base stem (n + 1)
               else ioError (userError ("makeTempDir: cannot create " ++ dir ++ ": " ++ show e))
+
+-- | A scratch directory name stem: the prefix and this process's
+-- pid, zero-padded to eight digits. A 4-digit PIN can then never
+-- stand as a whole number in a scratch path (a pid of 1234 reads
+-- 00001234), so 'assertNoPins' over output naming the path does
+-- not depend on the pid the run happens to get.
+scratchStem :: String -> ProcessID -> String
+scratchStem prefix pid = prefix ++ "-" ++ replicate (8 - length digits) '0' ++ digits ++ "-"
+  where digits = show pid
 
 -- | The package root, resolved CWD-independently (same
 -- funnel-cwd hardening as the model suite: walk up from the test
