@@ -1,84 +1,75 @@
 # Changelog
 
-## [0.7.0.0] - 2026-12-18
+## [0.7.0.0] - unreleased
 
 Breadth and hardening release: PQC pre-hash mechanisms, the RSA
-`CKM_RSA_PKCS` single-part cipher, stricter refusal ordering, and
-CI/release process changes. Detail in
+`CKM_RSA_PKCS` single-part cipher, three more C entry points
+served, SO PIN lockout, new `haskoki-ctl` commands, and stricter
+refusal ordering. Detail in
 [docs/release-notes-0.7.0.0.md](docs/release-notes-0.7.0.0.md).
 Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
 
+### Added
+
+- PQC pre-hash signatures: generic `CKM_HASH_ML_DSA` and
+  `CKM_HASH_SLH_DSA` (single-part only, caller digests) plus the
+  10 hash-specific variants of each (single- and multiple-part).
+  22 mechanism rows; behavior-tested mechanisms 316 -> 338 of 464.
+  ACVP preHash vectors cover both families.
+- `CKM_RSA_PKCS` single-part encrypt and decrypt, with
+  `CKF_ENCRYPT|DECRYPT` (and the message pair) advertised.
+  Multipart, message begins and dual-operation admission refuse
+  `CKR_MECHANISM_INVALID`; init enforces the key role
+  (`CKR_KEY_TYPE_INCONSISTENT` on a swapped role).
+- `C_GetObjectSize` is routed (a refused stub in 0.6.5.0).
+- `C_WrapKeyAuthenticated` and `C_UnwrapKeyAuthenticated` (3.2) are
+  served for AES-CBC authenticated wrap (stubs in 0.6.5.0).
+- `haskoki-ctl`: `doctor SYMPTOM`, `config init --output FILE
+  [--force]`, `capabilities --json`, and `store unlock` (clears an
+  offline store's PIN retry counters and locks).
+- Gated simulated CKR overrides for fault-injection scenarios
+  (`sim.ckr_overrides`, `ckr.override`; `docs/sim-ckr-overrides.md`).
+- Generated CKR-by-operation and proxy-forwarding matrices,
+  classical-route gap tables, and an ADR on baseline semantics.
+
+### Changed
+
+- A `C_InitToken` wrong SO PIN now uses up one SO strike; the third
+  consecutive strike locks the SO role (`CKR_PIN_LOCKED`).
+- The restricted profile refuses the catalog example PINs on a
+  persistent store (`store-demo-pins-refused`); other profiles warn
+  with a `demo-pins:` line.
+- Per-message parameters on pre-hash and single-part RSA rows,
+  nonempty AAD on single-part RSA cipher rows, and ragged cipher
+  one-shot lengths are refused before the authentication gate.
+- RSA sign/verify message rows (hash-bound PKCS#1 v1.5, X.509,
+  X9.31) with a nonempty per-message parameter answer
+  `CKR_ARGUMENTS_BAD` instead of `CKR_GENERAL_ERROR`.
+- The default (synthetic) engine's RSA PKCS#1 v1.5 and OAEP bound
+  input lengths like the OpenSSL engine; wrapped blobs are
+  modulus-wide.
+- The control channel parses requests as UTF-8 and escapes
+  non-ASCII output as JSON `\u` sequences.
+- Every `haskoki-ctl --flag VALUE` option treats an option-shaped
+  value as missing and reports usage.
+- The demo image checker is re-pinned to `pkcs11-check` 0.3.2.
+
 ### Fixed
 
-- The control channel parses requests as UTF-8 and combines
-  surrogate-pair escapes; `config init` parses its command line
-  correctly; CTR multipart exhaustion is detected.
-- Pre-hash per-message parameters, per-message parameters or AAD
-  on single-part RSA rows, and ragged cipher one-shot lengths are
-  refused before the authentication gate. Generic pre-hash rows
-  are single-part only in the message API.
-- A staged single-part final that refuses now terminates the
-  operation.
-- The default (synthetic) engine bounds RSA PKCS#1 v1.5 and OAEP
-  inputs like the OpenSSL engine, and its wrap blobs are
-  modulus-wide.
+- CTR data past the counter maximum (one-shot and multipart) is
+  refused with `CKR_DATA_LEN_RANGE` / `CKR_ENCRYPTED_DATA_LEN_RANGE`
+  instead of wrapping the keystream.
+- The source distribution ships `scripts/ci-backend.toml`.
 
 ### CI
 
 - Advisory `Push fast` workflow for non-main branches; a final,
   route-named `full` check that publishing requires; manual
-  release dispatch now requires the `sha` input.
+  release dispatch requires the `sha` input.
+- Conformance lane pinned by commit SHA with a separate fuzz lane;
+  HPC per-library totals ratchet.
 - Hermetic fast lane with a pinned uv; local `run-gates.sh`
   prerequisites documented in `docs/toolchain.md`.
-
-### Added
-
-- Phase 3 pre-hash slice, ML lane: HashML-DSA mechanisms served
-  — the generic `CKM_HASH_ML_DSA` (single-part only, caller
-  digests) plus the 10 Table 284 hash-specific variants
-  (single- and multiple-part, token hashes). 327
-  behavior-tested rows, up from 316. The token forms the
-  external `M'` encoding and signs/verifies it with provider
-  encoding disabled (message-encoding 0, R-11 probe receipt
-  `spec/pqc-prehash-probe-receipt.json`); ACVP preHash KAT legs
-  in `tests/engine/OpenSSL/Pqc.hs` (`caseMldsa`), recipe and
-  driver pins in `tests/recipes/RecipeMlDsaSpec.hs`. The 11
-  `mech:CKM_HASH_ML_DSA*` ledger rows retire by set equality;
-  the Q1 breadth freeze re-freezes with 56 fast-lane
-  conversions banked (`spec/q1-breadth-freeze.md`).
-- Phase 3 pre-hash slice, SLH lane: HashSLH-DSA mechanisms
-  served — the generic `CKM_HASH_SLH_DSA` (single-part only)
-  plus the 10 Table 294 hash-specific variants. 338
-  behavior-tested rows, up from 327; the pre-hash slice is
-  complete (22 rows, no live pre-hash ledger rows remain; the
-  R-11 receipt stands as the immutable proof). ACVP preHash
-  KAT legs in `tests/engine/OpenSSL/Pqc.hs` (`caseSlhdsa`),
-  recipe and driver pins in
-  `tests/recipes/RecipeSlhDsaSpec.hs`; the Q1 breadth freeze
-  re-freezes with 53 fast-lane conversions banked against the
-  ML freeze (`spec/q1-breadth-freeze.md`).
-- Phase 3 P-04 slice: `CKM_RSA_PKCS` single-part encrypt/decrypt
-  served — the raw v1.5 row gains the unpadded vestigial cipher
-  shape with `CKF_ENCRYPT|DECRYPT` (plus the message pair)
-  advertised. One-shots round-trip through the native
-  block-type-2 padding (k-11 bound, `ENCRYPTED_DATA_INVALID` on
-  padding failure) while multipart updates, finals, message
-  begins and dual admission refuse `CKR_MECHANISM_INVALID`
-  (finals refuse even against staged one-shot output, which the
-  original one-shot retry still drains). Init enforces the
-  public/private key roles (`CKR_KEY_TYPE_INCONSISTENT` on a
-  role-swapped init). Independent CLI interop vectors plus
-  malformed-padding vectors reaching the padding-length and
-  separator checks at op level
-  (`tests/engine/OperationSmokeSpec.hs`
-  `casePkcsCipherOpenssl`/`casePkcsCipherSynthetic`); planner,
-  recipe, driver and C-surface pins (`OperationSpec`,
-  `MessageSpec`, `RecipeRsaSpec`, `RoutingE2ESpec`,
-  `consumer_rsa_pkcs_cipher`). The Q1 breadth freeze re-freezes
-  with 21 fast-lane conversions banked (7 skips + 14 xfails;
-  `spec/q1-breadth-freeze.md`), including the briefly exposed
-  `test_encrypt_with_sign_key`, converted by the fix-round
-  key-role validation.
 
 ## [0.6.5.0] - 2026-11-28
 
