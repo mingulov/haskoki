@@ -46,8 +46,6 @@ Shipped 2026-12-18.
 - The fast lane is hermetic and uses a pinned uv.
 - Prerequisites for the local `scripts/run-gates.sh` full gate are
   documented in [docs/toolchain.md](toolchain.md).
-- The receipt and bank gate machinery is removed; the repository
-  no longer depends on any external workspace.
 
 ## Identity
 

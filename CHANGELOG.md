@@ -30,8 +30,6 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
   release dispatch now requires the `sha` input.
 - Hermetic fast lane with a pinned uv; local `run-gates.sh`
   prerequisites documented in `docs/toolchain.md`.
-- The receipt and bank gate machinery is removed; the repository
-  no longer depends on any external workspace.
 
 ### Added
 
