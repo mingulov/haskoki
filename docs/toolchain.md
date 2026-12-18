@@ -158,7 +158,10 @@ checker-backed fast lane runs only against a pkcs11-check checkout that
 
 - sits INSIDE the work checkout (the lane container mounts only the work
   tree) and is named by `PKCS11_CHECK_DIR`; unset, or a checkout outside the
-  tree, fails the lane `checker-unverifiable` or refuses it;
+  tree, fails the lane `checker-unverifiable` or refuses it. Give the
+  directory a dotted name such as `.pkcs11-check`: the static source scans
+  skip dot-directories, and an undotted name makes them read the checker's
+  files and fail;
 - is clean and at exactly the pin recorded in
   `spec/pkcs11-check/baseline-fast-*-openssl-memory.json` (a different HEAD
   fails the gate `checker-unverifiable`: checker HEAD does not match baseline pin);
