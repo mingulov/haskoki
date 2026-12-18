@@ -224,9 +224,10 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_MECHANISM_INVALID, "DecryptFinal refuses (rv=0x%lx)",
         (unsigned long)rv);
 
-  /* A final after a one-shot size query refuses WITHOUT consuming
-   * the staged output: the original one-shot retry still drains
-   * it (single-part-only row; the generic pre-hash precedent). */
+  /* A final after a one-shot size query refuses and terminates the
+   * operation (single-part-only row; like every erroring final):
+   * the one-shot recall then finds nothing active, and a fresh
+   * init and one-shot encrypt works. */
   rv = f->C_EncryptInit(sess, &m, pub);
   CHECK(rv == CKR_OK, "EncryptInit ok (rv=0x%lx)", (unsigned long)rv);
   ctLen = 0;
@@ -239,11 +240,18 @@ int main(int argc, char **argv) {
         (unsigned long)rv);
   ctLen = sizeof(ct);
   rv = f->C_Encrypt(sess, msg, sizeof(msg) - 1, ct, &ctLen);
-  CHECK(rv == CKR_OK && ctLen == 256, "one-shot retry after refused Final drains (rv=0x%lx len=%lu)",
+  CHECK(rv == CKR_OPERATION_NOT_INITIALIZED,
+        "refused Final terminated the encrypt operation (rv=0x%lx)",
+        (unsigned long)rv);
+  rv = f->C_EncryptInit(sess, &m, pub);
+  CHECK(rv == CKR_OK, "EncryptInit after termination ok (rv=0x%lx)", (unsigned long)rv);
+  ctLen = sizeof(ct);
+  rv = f->C_Encrypt(sess, msg, sizeof(msg) - 1, ct, &ctLen);
+  CHECK(rv == CKR_OK && ctLen == 256, "fresh one-shot encrypt (rv=0x%lx len=%lu)",
         (unsigned long)rv, (unsigned long)ctLen);
 
   /* Same on the decrypt side after a short buffer: the final
-   * refuses, the staged plaintext survives for the one-shot. */
+   * refuses and terminates, a fresh one-shot recovers. */
   rv = f->C_DecryptInit(sess, &m, priv);
   CHECK(rv == CKR_OK, "DecryptInit ok (rv=0x%lx)", (unsigned long)rv);
   ptLen = 2;
@@ -257,9 +265,16 @@ int main(int argc, char **argv) {
         (unsigned long)rv);
   ptLen = sizeof(pt);
   rv = f->C_Decrypt(sess, ct, ctLen, pt, &ptLen);
+  CHECK(rv == CKR_OPERATION_NOT_INITIALIZED,
+        "refused Final terminated the decrypt operation (rv=0x%lx)",
+        (unsigned long)rv);
+  rv = f->C_DecryptInit(sess, &m, priv);
+  CHECK(rv == CKR_OK, "DecryptInit after termination ok (rv=0x%lx)", (unsigned long)rv);
+  ptLen = sizeof(pt);
+  rv = f->C_Decrypt(sess, ct, ctLen, pt, &ptLen);
   CHECK(rv == CKR_OK && ptLen == sizeof(msg) - 1 &&
             memcmp(pt, msg, ptLen) == 0,
-        "decrypt one-shot retry after refused Final recovers (rv=0x%lx len=%lu)",
+        "fresh one-shot decrypt recovers (rv=0x%lx len=%lu)",
         (unsigned long)rv, (unsigned long)ptLen);
 
   /* The k-11 input bound (245 on a 2048-bit key): the 246th byte

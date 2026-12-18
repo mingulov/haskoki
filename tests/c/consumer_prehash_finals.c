@@ -111,7 +111,8 @@ static void generic_finals(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE genMech,
   mech.ulParameterLen = sizeof(hp);
 
   /* A short-buffer C_Sign stages the signature, then C_SignFinal
-   * refuses the mechanism shape without consuming it. */
+   * refuses the mechanism shape and, like every erroring final,
+   * terminates the operation (the staged signature goes with it). */
   rv = f->C_SignInit(s, &mech, priv);
   CHECK(rv == CKR_OK, "%s: SignInit ok (rv=0x%lx)", tag, (unsigned long)rv);
   if (rv != CKR_OK) {
@@ -129,16 +130,24 @@ static void generic_finals(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE genMech,
   rv = f->C_SignFinal(s, out, &sigLen);
   CHECK(rv == CKR_MECHANISM_INVALID, "%s: staged Final refuses (rv=0x%lx)",
         tag, (unsigned long)rv);
-  /* The proper recall still drains the staged signature. */
+  /* The operation is terminated: the recall finds nothing active. */
   sigLen = sizeof(sig);
   rv = f->C_Sign(s, (CK_BYTE_PTR)digest, digestLen, sig, &sigLen);
-  CHECK(rv == CKR_OK && sigLen == width, "%s: recall drains (rv=0x%lx)", tag,
+  CHECK(rv == CKR_OPERATION_NOT_INITIALIZED,
+        "%s: refused Final terminated the operation (rv=0x%lx)", tag,
         (unsigned long)rv);
-  /* And the recalled bytes are a genuine signature. */
+  /* A fresh init and one-shot sign succeeds. */
+  rv = f->C_SignInit(s, &mech, priv);
+  CHECK(rv == CKR_OK, "%s: re-init ok (rv=0x%lx)", tag, (unsigned long)rv);
+  sigLen = sizeof(sig);
+  rv = f->C_Sign(s, (CK_BYTE_PTR)digest, digestLen, sig, &sigLen);
+  CHECK(rv == CKR_OK && sigLen == width, "%s: fresh one-shot signs (rv=0x%lx)",
+        tag, (unsigned long)rv);
+  /* And the fresh bytes are a genuine signature. */
   rv = f->C_VerifyInit(s, &mech, pub);
   CHECK(rv == CKR_OK, "%s: VerifyInit ok (rv=0x%lx)", tag, (unsigned long)rv);
   rv = f->C_Verify(s, (CK_BYTE_PTR)digest, digestLen, sig, sigLen);
-  CHECK(rv == CKR_OK, "%s: recalled signature verifies (rv=0x%lx)", tag,
+  CHECK(rv == CKR_OK, "%s: fresh signature verifies (rv=0x%lx)", tag,
         (unsigned long)rv);
 
   /* A final directly after init refuses and terminates. */
