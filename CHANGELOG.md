@@ -24,6 +24,8 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
 - `C_GetObjectSize` is routed (a refused stub in 0.6.5.0).
 - `C_WrapKeyAuthenticated` and `C_UnwrapKeyAuthenticated` (3.2) are
   served for AES-CBC authenticated wrap (stubs in 0.6.5.0).
+- `profile = "restricted"` config value: refuses the catalog
+  example PINs on a persistent store (`store-demo-pins-refused`).
 - `haskoki-ctl`: `doctor SYMPTOM`, `config init --output FILE
   [--force]`, `capabilities --json`, and `store unlock` (clears an
   offline store's PIN retry counters and locks).
@@ -36,18 +38,22 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
 
 - A `C_InitToken` wrong SO PIN now uses up one SO strike; the third
   consecutive strike locks the SO role (`CKR_PIN_LOCKED`).
-- The restricted profile refuses the catalog example PINs on a
-  persistent store (`store-demo-pins-refused`); other profiles warn
+- Persisting the catalog example PINs onto a durable store warns
   with a `demo-pins:` line.
-- Per-message parameters on pre-hash and single-part RSA rows,
-  nonempty AAD on single-part RSA cipher rows, and ragged cipher
-  one-shot lengths are refused before the authentication gate.
-- RSA sign/verify message rows (hash-bound PKCS#1 v1.5, X.509,
-  X9.31) with a nonempty per-message parameter answer
-  `CKR_ARGUMENTS_BAD` instead of `CKR_GENERAL_ERROR`.
-- The default (synthetic) engine's RSA PKCS#1 v1.5 and OAEP bound
-  input lengths like the OpenSSL engine; wrapped blobs are
-  modulus-wide.
+- Ragged cipher one-shot lengths in the message API are refused
+  before the authentication gate.
+- RSA message rows answer `CKR_ARGUMENTS_BAD` before the
+  authentication gate for inputs they do not take: a nonempty
+  per-message parameter on sign/verify and on `CKM_RSA_X_509`
+  encrypt/decrypt (was `CKR_GENERAL_ERROR`), and a nonempty AAD on
+  `CKM_RSA_X_509` and `CKM_RSA_PKCS_OAEP` encrypt/decrypt (was
+  `CKR_MECHANISM_INVALID`).
+- The synthetic engine (in-process; the C library always runs
+  OpenSSL) bounds RSA PKCS#1 v1.5 and OAEP input lengths like
+  OpenSSL; its wrapped blobs are modulus-wide.
+- The demo image's `compare` runs its direct and proxied sub-runs
+  concurrently; `HASKOKI_DEMO_SERIAL_SUBRUNS=1` restores the serial
+  order. Any nonzero sub-run status is an infrastructure failure.
 - The control channel parses requests as UTF-8 and escapes
   non-ASCII output as JSON `\u` sequences.
 - Every `haskoki-ctl --flag VALUE` option treats an option-shaped
@@ -59,7 +65,6 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
 - CTR data past the counter maximum (one-shot and multipart) is
   refused with `CKR_DATA_LEN_RANGE` / `CKR_ENCRYPTED_DATA_LEN_RANGE`
   instead of wrapping the keystream.
-- The source distribution ships `scripts/ci-backend.toml`.
 
 ### CI
 
@@ -68,6 +73,7 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
   release dispatch requires the `sha` input.
 - Conformance lane pinned by commit SHA with a separate fuzz lane;
   HPC per-library totals ratchet.
+- The source distribution ships `scripts/ci-backend.toml`.
 - Hermetic fast lane with a pinned uv; local `run-gates.sh`
   prerequisites documented in `docs/toolchain.md`.
 

@@ -18,7 +18,8 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.0.0
   catalog entries). The token builds the external `M'` encoding
   and signs or verifies it with provider message encoding
   disabled. ACVP preHash vectors cover both families. The generic
-  rows are single-part only in the message API too.
+  rows are single-part only in the message API too. Per-message
+  parameters refuse `CKR_ARGUMENTS_BAD`.
 - `CKM_RSA_PKCS` single-part encrypt and decrypt. The raw v1.5 row
   now advertises `CKF_ENCRYPT` and `CKF_DECRYPT` (and the message
   pair). One-shots round-trip through block-type-2 padding
@@ -39,10 +40,13 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.0.0
 
 ## New `haskoki-ctl` features
 
-- `haskoki-ctl doctor SYMPTOM` maps a failure symptom (null input,
-  oversize input, null output, driver failure, invalid state,
-  native failure) to its cause and fix; an unknown symptom stays
-  unknown.
+- `haskoki-ctl doctor SYMPTOM` maps a failure symptom (`null-input`,
+  `input-too-large`, `null-output`, `driver-failure`,
+  `invalid-state`, `native-failure`) to its cause and fix; an
+  unknown symptom exits 1 and lists the known ones.
+- New `profile = "restricted"` config value: refuses the catalog
+  example PINs on a persistent store (`store-demo-pins-refused`)
+  at serving open, `store migrate` and `store check`.
 - `haskoki-ctl config init --output FILE [--force]` writes a
   starter TOML config that loads back unchanged.
 - `haskoki-ctl capabilities --config FILE --json` prints the
@@ -60,23 +64,31 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.0.0
   strike (it used none before), and the third consecutive strike
   locks the SO role (`CKR_PIN_LOCKED`). Repair a locked store with
   `haskoki-ctl store unlock`.
-- The restricted profile refuses the catalog example PINs on a
-  persistent store (`store-demo-pins-refused`). Other profiles warn
-  with a `demo-pins:` line when example PINs are persisted.
+- Persisting the catalog example PINs onto a durable store now
+  warns with a `demo-pins:` line (stderr at open, stdout in
+  `store migrate`).
 - CTR data that would run past the counter maximum is refused with
   `CKR_DATA_LEN_RANGE` (encrypt) or `CKR_ENCRYPTED_DATA_LEN_RANGE`
   (decrypt) instead of wrapping the keystream. This covers
   one-shots and multipart updates.
-- Refusal order: per-message parameters on pre-hash and single-part
-  RSA rows, nonempty AAD on single-part RSA cipher rows, and ragged
-  cipher one-shot lengths are refused before the authentication
-  gate.
-- RSA sign and verify message rows (hash-bound PKCS#1 v1.5, X.509,
-  X9.31) given a nonempty per-message parameter now answer
-  `CKR_ARGUMENTS_BAD` instead of `CKR_GENERAL_ERROR`.
-- The default (synthetic) engine's RSA PKCS#1 v1.5 and OAEP now
-  bound input lengths the way the OpenSSL engine does, and wrapped
+- Ragged cipher one-shot lengths in the message API are refused
+  before the authentication gate (same `CKR_DATA_LEN_RANGE`).
+- RSA message rows now answer `CKR_ARGUMENTS_BAD`, before the
+  authentication gate, for inputs these rows do not take: a
+  nonempty per-message parameter on sign/verify (PKCS#1 v1.5 raw
+  and hash-bound, X.509, X9.31; was `CKR_GENERAL_ERROR`) and on
+  `CKM_RSA_X_509` encrypt/decrypt (was `CKR_GENERAL_ERROR`), and a
+  nonempty AAD on `CKM_RSA_X_509` and `CKM_RSA_PKCS_OAEP`
+  encrypt/decrypt (was `CKR_MECHANISM_INVALID`).
+- The synthetic engine (used in-process, e.g. by `haskoki-ctl
+  scenario run`; the C library always runs OpenSSL) now bounds RSA
+  PKCS#1 v1.5 and OAEP input lengths like OpenSSL, and its wrapped
   blobs are modulus-wide.
+- The demo image's `compare` runs its direct and proxied sub-runs
+  concurrently; `HASKOKI_DEMO_SERIAL_SUBRUNS=1` restores the serial
+  order (same verdicts). Sub-run output is printed per lane after
+  both finish, and any nonzero sub-run status is reported as a
+  sub-run infrastructure failure.
 - The control channel parses requests as UTF-8 and combines
   surrogate-pair escapes. It escapes non-ASCII output as JSON
   `\u` sequences (surrogate pairs above U+FFFF) where it used to
