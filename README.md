@@ -41,11 +41,12 @@ That's the complete first run. No clone, compiler, account, PIN setup, or
 physical token is needed. Reports and disposable keys remain in `out/demo-*/`.
 
 The latest published release is
-[**v0.5.0.0**](https://github.com/mingulov/haskoki/releases/tag/v0.5.0.0)
-(October 19, 2026). It adds the attribute-sensitivity model, sealed PQC
-private seeds, schema-3 stores with a migrate-once upgrade path, and an
-installed client portfolio on top of the v0.4.0.0 demo experience.
-v0.5.0.0 is a bounded release: its
+[**v0.7.0.0**](https://github.com/mingulov/haskoki/releases/tag/v0.7.0.0)
+(December 18, 2026). It adds the PQC pre-hash signature mechanisms,
+`CKM_RSA_PKCS` encrypt and decrypt, three more served C functions, SO PIN
+lockout, new `haskoki-ctl` commands and stricter, earlier refusals; see the
+[release notes](docs/release-notes-0.7.0.0.md). The earlier v0.5.0.0
+release is a bounded one: its
 [limitations](docs/release-notes-0.5.0.0.md#known-limitations)
 are stated up front. The
 [hands-on guide](docs/try-it.md) shows how to pin the published image,
