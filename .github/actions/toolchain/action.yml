@@ -12,8 +12,8 @@ runs:
         context: .
         tags: haskoki-dev:ghc-9.10.3
         load: true
-        cache-from: type=gha,scope=toolchain
-        cache-to: type=gha,scope=toolchain,mode=max,ignore-error=true
+        cache-from: type=gha,scope=toolchain-${{ runner.arch }}
+        cache-to: type=gha,scope=toolchain-${{ runner.arch }},mode=max,ignore-error=true
     - shell: bash
       run: |
         # The image runs as uid 1000, the runner as another user.
