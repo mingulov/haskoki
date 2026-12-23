@@ -498,6 +498,26 @@ static void set_token(void) {
   CHECK_RV(f->C_SetAttributeValue(s, h, &t, 1), CKR_OK, "same CKA_TOKEN");
 }
 
+/* Raw RSA input that is as long as the modulus but not below it is bad
+ * data (6.1.12). */
+static void x509_range(void) {
+  CK_MECHANISM m = {CKM_RSA_X_509, NULL, 0};
+  CK_BYTE in[256], out[256];
+  CK_ULONG n = sizeof(out);
+  memset(in, 0xff, sizeof(in));
+  CHECK_RV(f->C_EncryptInit(s, &m, g_rsa_pub), CKR_OK, "x509: encrypt init");
+  CHECK_RV(f->C_Encrypt(s, in, sizeof(in), out, &n), CKR_DATA_INVALID,
+           "x509: encrypt");
+  n = sizeof(out);
+  CHECK_RV(f->C_SignInit(s, &m, g_rsa_prv), CKR_OK, "x509: sign init");
+  CHECK_RV(f->C_Sign(s, in, sizeof(in), out, &n), CKR_DATA_INVALID,
+           "x509: sign");
+  in[0] = 0;
+  n = sizeof(out);
+  CHECK_RV(f->C_SignInit(s, &m, g_rsa_prv), CKR_OK, "x509: sign init");
+  CHECK_RV(f->C_Sign(s, in, sizeof(in), out, &n), CKR_OK, "x509: below n");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -535,6 +555,7 @@ int main(int argc, char **argv) {
   unique_id();
   empty_date();
   set_token();
+  x509_range();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

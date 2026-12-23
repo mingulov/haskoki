@@ -6092,6 +6092,8 @@ long hsk_ossl4_rsa_x509_encrypt(OSSL_LIB_CTX *ctx, const char *propq,
     memset(padded, 0, k - inlen);
     memcpy(padded + (k - inlen), in, inlen);
     rc = x509_pub_op(ctx, propq, pkey, padded, k, out);
+    if (rc == HSK_OSSL4_ERR_NATIVE && inlen == k)
+        rc = HSK_OSSL4_ERR_AUTHFAIL; /* the number is not below n */
 
 end:
     if (padded != NULL)
@@ -6206,6 +6208,8 @@ long hsk_ossl4_rsa_x509_sign(OSSL_LIB_CTX *ctx, const char *propq,
     memset(padded, 0, k - inlen);
     memcpy(padded + (k - inlen), in, inlen);
     rc = x509_priv_op(ctx, propq, pkey, padded, k, out);
+    if (rc == HSK_OSSL4_ERR_NATIVE && inlen == k)
+        rc = HSK_OSSL4_ERR_AUTHFAIL; /* the number is not below n */
 
 end:
     if (padded != NULL)
