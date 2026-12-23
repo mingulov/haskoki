@@ -230,7 +230,8 @@ The proxy imposes its own separate request limit.
 
 - IKE derives: no rekey (`bRekey`), no previous key (`hPrevKey`), no seed key
   for PRF+, and no AES-XCBC or AES-CMAC as the PRF.
-- SP800-108 KDFs: the DKM length field is required.
+- SP800-108 KDFs: the counter comes first and the DKM length last, both big-endian;
+  the length is the one of the derived keys, not the sum of the segments.
 - `CKM_EXTRACT_KEY_FROM_KEY`: a sensitive or unextractable base key is refused;
   the derived key does not take over the protection.
 - `CKM_CHACHA20` and `CKM_CHACHA20_POLY1305`: a 32-bit counter and a 96-bit

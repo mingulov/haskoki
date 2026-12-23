@@ -15,7 +15,6 @@ Bug-fix release. Detail in
 ### Changed
 
 - `C_SetAttributeValue` refuses to change `CKA_TOKEN`.
-- CAST3 keys are 1 to 8 bytes, also the one of `CKM_PBE_MD5_CAST3_CBC`.
 - A MAC of a wrong length answers `CKR_SIGNATURE_LEN_RANGE`, a full store
   or disk `CKR_DEVICE_MEMORY`.
 - `CKK_DH` parameter objects have no `CKA_SUBPRIME`.
