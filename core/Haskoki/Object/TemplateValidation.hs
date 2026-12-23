@@ -56,9 +56,9 @@ wrongShape ((t, v) : rest)
 -- sets arrive with the generated inventory). Malformedness
 -- outranks incompleteness: contradictions and wrong shapes refuse
 -- before the class check runs. A true @CKA_ALWAYS_AUTHENTICATE@
--- contradicts a public key, and any template that does not also
--- set @CKA_PRIVATE@: the context login presupposes a private
--- object.
+-- contradicts a public key and @CKA_PRIVATE@ FALSE: the context
+-- login presupposes a private object. Without @CKA_PRIVATE@ (its
+-- default is up to the token) such a key becomes private.
 validateTemplate
   :: [(AttributeType, AttributeValue)]
   -> Either TemplateError (Map AttributeType AttributeValue)
@@ -70,8 +70,9 @@ validateTemplate entries = case checkDuplicates entries of
       | not (Map.member AttrClass m) -> Left TemplateIncomplete
       | marked m
       , Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_PUBLIC_KEY"))
-          || Map.lookup AttrPrivate m /= Just (ValBool True) ->
+          || Map.lookup AttrPrivate m == Just (ValBool False) ->
           Left (TemplateContradiction AttrAlwaysAuthenticate)
+      | marked m -> Right (Map.insert AttrPrivate (ValBool True) m)
       | otherwise -> Right m
   where
     marked m = Map.lookup AttrAlwaysAuthenticate m == Just (ValBool True)

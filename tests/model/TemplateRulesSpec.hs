@@ -476,7 +476,8 @@ caseAlwaysAuthNeedsPrivate = do
         (AttrClass, ValULong c) : (AttrAlwaysAuthenticate, ValBool True) : extra
       refused = Left (TemplateContradiction AttrAlwaysAuthenticate)
       private = (AttrPrivate, ValBool True)
-  assertEqual "without CKA_PRIVATE" refused
+  assertEqual "without CKA_PRIVATE the key becomes private"
+    (validateTemplate (tmpl ckoPrivateKey [private]))
     (validateTemplate (tmpl ckoPrivateKey []))
   assertEqual "with CKA_PRIVATE false" refused
     (validateTemplate (tmpl ckoPrivateKey [(AttrPrivate, ValBool False)]))
