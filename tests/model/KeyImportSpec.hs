@@ -1696,6 +1696,15 @@ caseForeignCurve = do
       tmpl = (AttrEcParams, ValBytes foreignOid)
         : filter ((/= AttrEcParams) . fst) ecPubTmpl
   expectReject CKR_CURVE_NOT_SUPPORTED (planCreateObject m0 st tmpl)
+  -- Bytes that name no curve at all, as C_GenerateKeyPair answers them.
+  mapM_ (\bad -> expectReject CKR_DOMAIN_PARAMS_INVALID (planCreateObject m0 st
+      ((AttrEcParams, ValBytes (hex bad))
+        : filter ((/= AttrEcParams) . fst) ecPubTmpl)))
+    [ "0600"              -- empty OID
+    , "06092b24030302"    -- truncated OID
+    , "3003020101"        -- explicit parameters
+    , "13096e6f20737563686372" -- a curve name string
+    ]
 
 caseBadPoint :: IO ()
 caseBadPoint = do

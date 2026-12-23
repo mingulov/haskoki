@@ -42,7 +42,7 @@ import Haskoki.Der
    mlkemPrivateDer, mlkemPublicDer, mlkemWidthsOfOid,
    pkcs8KeyOctets, pqcExpandedKey, pqcSeedDer,
    rsaPrivateDer, rsaPublicDer,
-   unwrapEcPoint, unwrapEdwardsPoint)
+   namesCurve, unwrapEcPoint, unwrapEdwardsPoint)
 import Haskoki.Model
   ( Model (..)
   , SessionState (..)
@@ -307,6 +307,15 @@ mldsaSeedLen, mlkemSeedLen :: Int
 mldsaSeedLen = 32
 mlkemSeedLen = 64
 
+-- | Parameters outside the key type's curve table: a curve this type
+-- does not serve, or bytes that name none.
+curveRejection :: ByteString -> String -> (ReturnCode, String)
+curveRejection params family
+  | namesCurve params =
+      (CKR_CURVE_NOT_SUPPORTED, "unsupported " ++ family ++ " curve parameters")
+  | otherwise =
+      (CKR_DOMAIN_PARAMS_INVALID, "malformed " ++ family ++ " curve parameters")
+
 -- | Key-import material: RSA/EC public/private templates carry
 -- components, but the engine consumes PKCS#8/SPKI DER in 'AttrValue'
 -- (the same shape key generation stores). For those shapes,
@@ -408,7 +417,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       params <- need AttrEcParams
       scalar <- need AttrValue
       (oid, _, orderBytes) <- orReject
-        (CKR_CURVE_NOT_SUPPORTED, "unsupported EC curve parameters")
+        (curveRejection params "EC")
         (resolveCurve params)
       scalar' <- orReject (CKR_TEMPLATE_INCONSISTENT,
           "EC scalar length does not match the curve")
@@ -419,7 +428,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       params <- need AttrEcParams
       point <- need AttrEcPoint
       (oid, coordLen, _) <- orReject
-        (CKR_CURVE_NOT_SUPPORTED, "unsupported EC curve parameters")
+        (curveRejection params "EC")
         (resolveCurve params)
       raw <- orReject (CKR_TEMPLATE_INCONSISTENT,
           "EC_POINT is not a wrapped uncompressed point")
@@ -466,7 +475,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       params <- need AttrEcParams
       seed <- need AttrValue
       (oid, seedW, _) <- orReject
-        (CKR_CURVE_NOT_SUPPORTED, "unsupported Edwards curve parameters")
+        (curveRejection params "Edwards")
         (resolveEdwards params)
       seed' <- orReject (CKR_TEMPLATE_INCONSISTENT,
           "EdDSA seed length does not match the curve")
@@ -477,7 +486,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       params <- need AttrEcParams
       point <- need AttrEcPoint
       (oid, seedW, _) <- orReject
-        (CKR_CURVE_NOT_SUPPORTED, "unsupported Edwards curve parameters")
+        (curveRejection params "Edwards")
         (resolveEdwards params)
       raw <- orReject (CKR_TEMPLATE_INCONSISTENT,
           "EC_POINT is not a raw or wrapped Edwards point")
@@ -497,7 +506,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       params <- need AttrEcParams
       scalar <- need AttrValue
       (oid, w) <- orReject
-        (CKR_CURVE_NOT_SUPPORTED, "unsupported Montgomery curve parameters")
+        (curveRejection params "Montgomery")
         (resolveMontgomery params)
       scalar' <- orReject (CKR_TEMPLATE_INCONSISTENT,
           "XDH scalar length does not match the curve")
@@ -508,7 +517,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       params <- need AttrEcParams
       point <- need AttrEcPoint
       (oid, w) <- orReject
-        (CKR_CURVE_NOT_SUPPORTED, "unsupported Montgomery curve parameters")
+        (curveRejection params "Montgomery")
         (resolveMontgomery params)
       raw <- orReject (CKR_TEMPLATE_INCONSISTENT,
           "EC_POINT is not a raw or wrapped Montgomery point")

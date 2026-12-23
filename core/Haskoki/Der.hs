@@ -81,6 +81,7 @@ module Haskoki.Der
   , curveOrderOfOid
   , curveNameOfOid
   , curveTable
+  , namesCurve
   , edwardsTable
   , edwardsOidOfParams
   , edwardsNameOfOid

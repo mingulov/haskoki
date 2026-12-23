@@ -19,7 +19,8 @@ import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   )
-import Haskoki.Der (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsTable, montgomeryTable)
+import Haskoki.Der
+  (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsTable, montgomeryTable, namesCurve)
 import Haskoki.Model (Model (..), SessionState (..))
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement.Codec
@@ -195,31 +196,13 @@ slhdsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
       "private SLH-DSA parameter set is malformed")
 
 -- | The refusal for parameters outside a mechanism's curve table: a
--- curve this mechanism does not serve (a served name of another
--- family, or a well-formed DER OID) against malformed bytes and the
--- representations that are not served (curve names, explicit
--- domains).
+-- curve this mechanism does not serve against bytes that name none.
 curveRefusal :: ByteString -> KeyDeny
 curveRefusal params
-  | known || wellFormed = KeyDeny CKR_CURVE_NOT_SUPPORTED
+  | namesCurve params = KeyDeny CKR_CURVE_NOT_SUPPORTED
       ("unsupported curve: " ++ show params)
   | otherwise = KeyDeny CKR_DOMAIN_PARAMS_INVALID
       ("malformed or unserved form of EC parameters: " ++ show params)
-  where
-    known = params `elem`
-      ([n | (n, _, _, _) <- curveTable] ++ [n | (n, _, _, _) <- edwardsTable]
-        ++ [n | (n, _, _) <- montgomeryTable])
-    wellFormed = case BS.unpack (BS.take 2 params) of
-      [tag, len]
-        | tag == 0x06 -> derLength len (BS.drop 2 params)
-      _ -> False
-    derLength len body
-      | len > 0, len < 0x80 = BS.length body == fromIntegral len
-      | len == 0x81, Just (n, rest) <- BS.uncons body =
-          n >= 0x80 && BS.length rest == fromIntegral n
-      | len == 0x82, [hi, lo] <- BS.unpack (BS.take 2 body) =
-          BS.length body - 2 == fromIntegral hi * 256 + fromIntegral lo
-      | otherwise = False
 
 -- | The EC curve for a pair: @AttrEcParams@ is required in the
 -- public template (PKCS#11 names the curve there), the private
