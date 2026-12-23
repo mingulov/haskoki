@@ -7877,7 +7877,28 @@ int main(int argc, char **argv) {
           CHECKC(rv == CKR_OK, "x931 28-byte init ok");
           osiglen = sizeof(osig);
           rv = f->C_Sign(sess, odig28, sizeof(odig28), osig, &osiglen);
-          CHECKC(rv == CKR_MECHANISM_INVALID, "x931 28-byte digest refused");
+          CHECKC(rv == CKR_DATA_LEN_RANGE, "x931 28-byte digest refused");
+          {
+            CK_BYTE obad[34];
+            memset(obad, 0x42, sizeof(obad));
+            rv = f->C_SignInit(sess, &omm, opriv);
+            CHECKC(rv == CKR_OK, "x931 long input init ok");
+            osiglen = sizeof(osig);
+            rv = f->C_Sign(sess, obad, 34, osig, &osiglen);
+            CHECKC(rv == CKR_DATA_LEN_RANGE, "x931 34-byte input refused");
+            /* 32 digest bytes followed by another hash's identifier. */
+            obad[32] = 0x33;
+            rv = f->C_SignInit(sess, &omm, opriv);
+            CHECKC(rv == CKR_OK, "x931 wrong identifier init ok");
+            osiglen = sizeof(osig);
+            rv = f->C_Sign(sess, obad, 33, osig, &osiglen);
+            CHECKC(rv == CKR_DATA_INVALID, "x931 wrong identifier refused");
+            rv = f->C_VerifyInit(sess, &omm, opub);
+            CHECKC(rv == CKR_OK, "x931 wrong identifier verify-init ok");
+            rv = f->C_Verify(sess, obad, 33, osig, 256);
+            CHECKC(rv == CKR_DATA_INVALID,
+                   "x931 wrong identifier refused on verify");
+          }
           omm.mechanism = CKM_SHA1_RSA_X9_31;
           rv = f->C_SignInit(sess, &omm, opriv);
           CHECKC(rv == CKR_OK, "x931 sha1 init ok");

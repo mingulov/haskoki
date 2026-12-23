@@ -86,7 +86,7 @@ import Haskoki.Operation
   , validateOperationIn
   )
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
-import Haskoki.Operation.Signature (isGenericPrehashMech)
+import Haskoki.Operation.Signature (isGenericPrehashMech, x931InputDeny)
 import Haskoki.Output (OutputPlan (..), planOneShot, verdictPlan)
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
 import Haskoki.Recipe.MlDsa
@@ -595,6 +595,8 @@ runSignNext ops st fam params part end = case withMessageSlot ops fam of
               Left d -> ( storeMessage o (abortMessage ms')
                         , s
                         , denyOutcome d)
+              Right buf' | end, Just d <- x931InputDeny sc buf' ->
+                ( storeMessage o (abortMessage ms'), s, denyOutcome d)
               Right buf' ->
                 ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
                 , s
@@ -651,6 +653,8 @@ runVerifyNext ops st fam params part witness = case withMessageSlot ops fam of
                         ["buffered " ++ show (BS.length part)
                           ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
                     )
+                  Just _ | Just d <- x931InputDeny sc buf' ->
+                    ( storeMessage o (abortMessage ms'), s, denyOutcome d)
                   Just wit ->
                     ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
                     , s
@@ -790,7 +794,8 @@ runSignOneShot ops st fam params input = case withMessageSlot ops fam of
         -- fields, so it runs BEFORE the gate: a doomed call spends
         -- no context-specific grant.
         | otherwise -> case msgEffectParams (commonMech (msCommon ms))
-            (commonParams (msCommon ms)) BS.empty params of
+            (commonParams (msCommon ms)) BS.empty params
+            >>= \pa -> maybe (Right pa) Left (x931InputDeny (msCommon ms) input) of
           Left d -> (ops, st, denyOutcome d)
           Right pa -> case gateMessage ops st ms of
             Left denied -> denied
@@ -832,7 +837,8 @@ runVerifyOneShot ops st fam params input witness = case withMessageSlot ops fam 
         -- fields, so it runs BEFORE the gate: a doomed call spends
         -- no context-specific grant.
         | otherwise -> case msgEffectParams (commonMech (msCommon ms))
-            (commonParams (msCommon ms)) BS.empty params of
+            (commonParams (msCommon ms)) BS.empty params
+            >>= \pa -> maybe (Right pa) Left (x931InputDeny (msCommon ms) input) of
           Left d -> (ops, st, denyOutcome d)
           Right pa -> case gateMessage ops st ms of
             Left denied -> denied
