@@ -112,6 +112,7 @@ data AttributeType
   | AttrNeverExtractable
   | AttrLocal
   | AttrKeyGenMechanism
+  | AttrUniqueId
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -331,6 +332,7 @@ shapeOf t = case t of
   AttrNeverExtractable -> ShapeBool
   AttrLocal -> ShapeBool
   AttrKeyGenMechanism -> ShapeULong
+  AttrUniqueId -> ShapeBytes
 
 -- | Whether a value carries its type's shape. The template
 -- wrong-type gate ('Haskoki.Object.validateTemplate' refuses
@@ -465,6 +467,7 @@ attributeTypeByName name = case name of
   "CKA_NEVER_EXTRACTABLE" -> Just AttrNeverExtractable
   "CKA_LOCAL" -> Just AttrLocal
   "CKA_KEY_GEN_MECHANISM" -> Just AttrKeyGenMechanism
+  "CKA_UNIQUE_ID" -> Just AttrUniqueId
   _ -> Nothing
 
 -- | 8-byte big-endian decoding; total over 8-byte inputs (only

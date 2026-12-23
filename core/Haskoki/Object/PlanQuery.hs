@@ -10,11 +10,13 @@ module Haskoki.Object.PlanQuery
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BS8
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
+import Text.Printf (printf)
 import Haskoki.Attribute
   ( AttributeResult (..)
   , AttributeType (..)
@@ -93,7 +95,7 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
     matchAll :: Map AttributeType AttributeValue -> ObjectState -> Bool
     matchAll q ost = all hit (Map.toList q)
       where
-        view = viewForFind (Map.keysSet q) (osAttrs ost)
+        view = withUniqueId ost (viewForFind (Map.keysSet q) (osAttrs ost))
         hit (t, _)
           | t `elem` sealedAttrs, payloadSealed view = False
         hit (t, v) = Map.lookup t view == Just v
@@ -197,6 +199,15 @@ viewForFind names attrs = effectiveAttrs (norm (proj attrs))
 readView :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 readView = viewForFind (Set.fromList [AttrValue, AttrEcParams])
 
+-- | Add @CKA_UNIQUE_ID@ to the view of a storage object: its id,
+-- which no other object has and which a token object keeps.
+withUniqueId :: ObjectState -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+withUniqueId ost view
+  | isStorageObject (osAttrs ost) = Map.insert AttrUniqueId (ValBytes uid) view
+  | otherwise = view
+  where
+    uid = BS8.pack (printf "%016x" (unObjectId (osId ost)))
+
 -- | Plan an attribute read: the handle must resolve and be
 -- visible to the calling session, then one mixed outcome. Every
 -- readable value is delivered; withheld entries are recorded per
@@ -213,7 +224,7 @@ planGetAttributes model st h wanted = case resolveHandle model h of
         invalidHandle "object not visible to session"
     | otherwise ->
     let PartialReads code results =
-          getAttributes (readView (osAttrs ost)) wanted
+          getAttributes (withUniqueId ost (readView (osAttrs ost))) wanted
         outs =
           [ NativeOutput (RegionBytes (show t) IntentNull) (encodeValue v)
           | (t, ResOk v) <- results

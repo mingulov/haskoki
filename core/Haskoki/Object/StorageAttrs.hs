@@ -191,7 +191,7 @@ publicKeyDefaults =
 -- without a stored @CKA_LOCAL@ came from outside the token. Stored
 -- values always win. The view is computed per call
 -- and never stored, so stored records and their durable bytes are
--- unchanged. @CKA_UNIQUE_ID@ is not modeled and stays unreported.
+-- unchanged. @CKA_UNIQUE_ID@ comes from the object id, not from here.
 -- Non-storage objects pass through unchanged.
 effectiveAttrs :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 effectiveAttrs attrs
