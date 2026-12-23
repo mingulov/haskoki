@@ -31,6 +31,7 @@ import Haskoki.Runtime.Storage
   )
 import Haskoki.Runtime.Storage.SQLite.Conn
 import Haskoki.Runtime.Storage.SQLite.Records
+import Haskoki.Runtime.Storage.SQLite.Shared (beginTxn)
 import Haskoki.Runtime.Storage.SQLite.Statements
 import Haskoki.Runtime.Storage.Stats
 import Haskoki.Runtime.Storage.SQLite.Types
@@ -139,9 +140,8 @@ settleTxnFailure conn db scope failure = case failure of
 -- refusal, then the commit-protocol shape (a pre-commit fault,
 -- one masked @BEGIN IMMEDIATE@ mark-advance transaction,
 -- ambiguous verification) under the connection guard. The
--- guard plus single-writer ownership serializes every
--- reservation store-wide, so two contexts on one handle never
--- share an id. Reservation never consults quarantine: every
+-- transaction serializes every reservation store-wide, so two
+-- contexts or processes never share an id. Reservation never consults quarantine: every
 -- call re-reads the durable mark under the guard, so a
 -- quarantined handle still cannot mint a duplicate. A
 -- successful reservation counts as a durable commit; the
@@ -192,7 +192,7 @@ reserveLocked conn db = do
     runReserveTxn :: S.Database -> IO (Either TxnFailure (Word64, String, Maybe String))
     runReserveTxn d = do
       sthBeforeBegin (sqHooks conn) d
-      eBegin <- trySQLite (S.exec d "BEGIN IMMEDIATE")
+      eBegin <- beginTxn conn d
       case eBegin of
         Left err -> pure (Left (TxnRolledBack err))
         Right () -> do

@@ -60,6 +60,7 @@ import Haskoki.Runtime.Storage
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
+  , StoreMark (..)
   , emptyDelta
   , reconcileJobsReload
   )
@@ -346,9 +347,12 @@ markState dc pid rec st = do
           pure Nothing
         _ -> pure (Just err)
 
--- | Record a terminal attachment.
+-- | Record a terminal attachment. The mark that kept other processes
+-- off the job goes too: from here its record answers them.
 setTerminal :: DetachCtx -> Word64 -> JobExecState -> IO ()
-setTerminal dc pid st = putAttachment dc pid (AttTerminal st)
+setTerminal dc pid st = do
+  putAttachment dc pid (AttTerminal st)
+  storeUnmark (dcStore dc) (WorkingOn pid)
 
 -- | Project a terminal state onto its durable execution state.
 execStateOf :: TerminalState -> JobExecState

@@ -514,7 +514,7 @@ withStressSQLite :: (Store -> IO ()) -> IO ()
 withStressSQLite use =
   bracket (makeStressTempDir "haskoki-sim-stress") removeDirectoryRecursive $ \dir ->
     bracket
-      (openSQLiteStoreWith False (dir </> "store.db") defaultLimits noFaults
+      (openSQLiteStoreWith (dir </> "store.db") defaultLimits noFaults
         >>= either (assertFailure . show) pure)
       storeClose
       use

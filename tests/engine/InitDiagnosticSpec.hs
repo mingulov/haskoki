@@ -126,7 +126,6 @@ spec :: TestTree
 spec = testGroup "C_Initialize diagnostics"
   [ testCase "seating refusal emits one cause row" caseSeatingRow
   , testCase "SQLite refusal emits one cause row" caseSQLiteRow
-  , testCase "lock-branch refusal tags store-lock-unwritable" caseLockRow
   , testCase "identity refusal emits one cause row" caseIdentityRow
   , testCase "migration refusal emits one cause row" caseMigrationRow
   , testCase "tracer-less refusal is NULL without throwing" caseNoTracerNull
@@ -232,15 +231,7 @@ caseSQLiteRow :: IO ()
 caseSQLiteRow = do
   ls <- refusedRows (StdStoreSQLite (StoreSecondWriter "store is in use (pid 1): /tmp/x"))
   assertCauseRow "store-live"
-    ("the store lock could not be acquired (run haskoki-ctl store check to see the lock state):"
-      ++ " if a store owner holds it, stop the owner and retry;"
-      ++ " otherwise inspect the lock file and retry") ls
-
-caseLockRow :: IO ()
-caseLockRow = do
-  ls <- refusedRows (StdStoreSQLite (StoreIO "store lock cannot be created: /tmp/x.lock: denied"))
-  assertCauseRow "store-lock-unwritable"
-    "the store lock cannot be created: fix the directory permissions or free space and retry" ls
+    "an offline command (or a haskoki before 0.8) holds the store: retry when it is done" ls
 
 caseIdentityRow :: IO ()
 caseIdentityRow = do
@@ -316,7 +307,6 @@ caseRollbackCloseDrainsRow =
       createDirectory dir
       pure (dir, dir ++ "/trace.jsonl")
     release (dir, _) = do
-      _ <- try (removeFile (dir ++ ".lock")) :: IO (Either IOException ())
       _ <- try (removeDirectoryRecursive dir) :: IO (Either IOException ())
       pure ()
 
@@ -1934,11 +1924,10 @@ allDenials =
   , AdmitLoginRequired
   ]
 
--- | Every 'StoreError' constructor, both 'StoreIO' branches included.
+-- | Every 'StoreError' constructor.
 storeBattery :: [StoreError]
 storeBattery =
   [ StoreIO "boom"
-  , StoreIO "store lock cannot be created: /tmp/x.lock: denied"
   , StoreSecondWriter "store is in use (pid 1): /tmp/x"
   , StoreSchemaVersion 3 "9"
   , StoreQuarantined (TokenId 1) "prior failure"
@@ -1988,9 +1977,7 @@ caseRendererPins = do
         (renderInitRefusal (StdStoreReload deny))
     pinSQLite err = case err of
       StoreSecondWriter _ -> pin ("store-live"
-        , "the store lock could not be acquired (run haskoki-ctl store check to see the lock state):"
-          ++ " if a store owner holds it, stop the owner and retry;"
-          ++ " otherwise inspect the lock file and retry")
+        , "an offline command (or a haskoki before 0.8) holds the store: retry when it is done")
       StoreJournalPresent _ -> pin ("store-journal-present"
         , "a hot or unrecognized rollback journal is present: do not delete it;"
           ++ " see docs/operations-notes.md, Interrupted migration")
@@ -2018,8 +2005,6 @@ caseRendererPins = do
           ++ " see docs/operations-notes.md, Upgrade, backup and recovery")
       StoreFull _ -> pin ("store-full"
         , "the store cannot grow: free disk space and retry")
-      StoreIO m | "store lock cannot be created: " `isPrefixOf` m -> pin ("store-lock-unwritable"
-        , "the store lock cannot be created: fix the directory permissions or free space and retry")
       StoreIO _ -> pin ("store-unreadable"
         , "the store cannot be opened (I/O, SQLite, or format failure):"
           ++ " run haskoki-ctl store check for detail and retry;"
@@ -2180,8 +2165,6 @@ docCells =
     , snd (renderInitRefusal (StdStoreSQLite (StoreCorrupt "x"))))
   , ("store-full", "trace, cli", "serving init + CLI"
     , snd (renderInitRefusal (StdStoreSQLite (StoreFull "x"))))
-  , ("store-lock-unwritable", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreIO "store lock cannot be created: x"))))
   , ("store-unreadable", "trace, cli", "serving init + CLI (other wordings mapped for totality)"
     , "Unopenable store: " ++ snd (renderInitRefusal (StdStoreSQLite (StoreIO "x")))
       ++ ". Quarantined connection: " ++ snd (renderInitRefusal (StdStoreSQLite (StoreQuarantined (TokenId 1) "x")))

@@ -108,7 +108,6 @@ data StorageCfg = StorageCfg
   , scPath :: !(Maybe FilePath)
   , scBusyTimeoutMs :: !Int
   , scExclusiveOwnership :: !Bool
-  , scAllowEnvSeams :: !Bool
   } deriving (Eq, Show)
 
 -- | @[engine]@ section.
@@ -338,7 +337,7 @@ defaultConfig = Config
   , cfgProfile = ProfileDemoMaximal
   , cfgInterfaces = supportedInterfaces
   , cfgSeed = 1234
-  , cfgStorage = StorageCfg StorageMemory Nothing 5000 True False
+  , cfgStorage = StorageCfg StorageMemory Nothing 5000 True
   , cfgEngine = EngineCfg EngineSynthetic False True
   , cfgAsync = AsyncCfg "logical" True 2 False
   , cfgTrace = TraceCfg False "./haskoki-{pid}.jsonl" True 4096
@@ -392,7 +391,7 @@ configKeyCatalog =
   , (("storage", "path"), EnforcedRefused)
   , (("storage", "busy_timeout_ms"), Refused)
   , (("storage", "exclusive_provider_ownership"), Refused)
-  , (("storage", "allow_env_seams"), Enforced)
+  , (("storage", "allow_env_seams"), Reserved)
   , (("engine", "kind"), Reserved)
   , (("engine", "allow_synthetic_fallback"), Refused)
   , (("engine", "private_library_context"), Refused)
@@ -685,12 +684,13 @@ build kvs = do
     then Left (CfgInvalid "storage.busy_timeout_ms is not honored (SQLite opens with the pinned 5000ms busy timeout): the only accepted value is 5000")
     else pure ()
   excl <- getBool kvs ("storage", "exclusive_provider_ownership") True
-  -- Config honesty: the store is always single-writer with O_EXCL
-  -- create, so @false@ (promised sharing) refuses.
+  -- Haskoki processes share a store with each other, never with
+  -- another program that writes to the file, so @false@ refuses.
   if not excl
-    then Left (CfgInvalid "storage.exclusive_provider_ownership=false is not supported (the store is always single-writer with O_EXCL create): must be true")
+    then Left (CfgInvalid "storage.exclusive_provider_ownership=false is not supported (haskoki processes share a store, other programs must not write to it): must be true")
     else pure ()
-  allowEnv <- getBool kvs ("storage", "allow_env_seams") False
+  -- Configs of earlier versions set it; there is nothing left to allow.
+  _ <- getBool kvs ("storage", "allow_env_seams") False
   -- Unlike the knobs above, @true@ is honored, not refused: it opts
   -- the store open into consulting HASKOKI_PROC_ROOT (owner-liveness
   -- root) and HASKOKI_OPEN_PAUSE* (fresh-init pause handshake).
@@ -794,7 +794,7 @@ build kvs = do
     , cfgProfile = profile
     , cfgInterfaces = ifaces
     , cfgSeed = seed
-    , cfgStorage = StorageCfg storageKind storagePath busyMs excl allowEnv
+    , cfgStorage = StorageCfg storageKind storagePath busyMs excl
     , cfgEngine = EngineCfg engineKind allowFallback privCtx
     , cfgAsync = AsyncCfg executor asyncOn pendingPolls persistDet
     , cfgTrace = TraceCfg traceOn tracePath redact traceQ

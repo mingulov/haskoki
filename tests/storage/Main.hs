@@ -64,12 +64,8 @@ main = do
       -- into -N2.
       caps <- getNumCapabilities
       warmupCommitPath
-      -- One shared env-mutation scope action for the whole binary,
-      -- acquired before tasty forks any worker: the gate serializes
-      -- StoreSpec's process-wide env mutators, and every test child
-      -- in every spec is spawned from the frozen snapshot (never a
-      -- live 'getEnvironment' that could race a concurrent
-      -- restore). Do-bound (not let-bound): the test-wiring gate
+      -- Every test child is spawned from this snapshot of the
+      -- environment. Do-bound (not let-bound): the test-wiring gate
       -- only attributes tree-position values with do, lambda,
       -- top-level, or import-pinned bindings; let/where/case
       -- locals fail closed.

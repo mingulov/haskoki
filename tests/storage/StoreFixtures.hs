@@ -19,7 +19,7 @@ module StoreFixtures
   , pragmaInt, waitForFile
   ) where
 
-import Control.Concurrent (MVar, ThreadId, newMVar, threadDelay)
+import Control.Concurrent (threadDelay)
 import Control.Exception (bracket, bracket_)
 import Control.Monad (when)
 import qualified Data.ByteString as BS
@@ -55,22 +55,12 @@ import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Session (tokenAuthNew)
 import Haskoki.Types (Generation (..), SlotId (..), TokenId (..))
 
--- | The suite-wide env-mutation scope: an atomic gate, the
--- registry of forked opener workers, and the process environment
--- snapshot taken once at suite start. Test children are spawned
--- from the snapshot, never from a live 'getEnvironment' that could
--- race a concurrent restore. Acquired once in the suite 'Main' and
--- passed down as @IO EnvScope@.
-type EnvScope = (MVar (), IORef [(ThreadId, ThreadId, MVar (), IO ())], [(String, String)])
+-- | The process environment taken once at suite start, for the
+-- children the tests spawn.
+type EnvScope = [(String, String)]
 
--- | Create a fresh scope: free gate, no tracked workers, and a
--- frozen copy of this process's environment for child spawns.
 newEnvScope :: IO EnvScope
-newEnvScope = do
-  gate <- newMVar ()
-  reg <- newIORef []
-  frozenEnv <- getEnvironment
-  pure (gate, reg, frozenEnv)
+newEnvScope = getEnvironment
 
 -- | Run with a fresh scratch directory, removed afterwards.
 withScratch :: String -> (FilePath -> IO a) -> IO a
@@ -234,7 +224,7 @@ rawTexts db sql =
 openReconciled :: FilePath -> Config -> IO (Either StdStoreError (Maybe StdStore))
 openReconciled path cfg = do
   env <- newEnv (rulesFromConfig cfg)
-  openStdStore env cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True (scAllowEnvSeams (cfgStorage cfg)) }
+  openStdStore env cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
 
 -- | Close an acquired store handle, if any.
 closeAcquired :: Maybe StdStore -> IO ()
@@ -329,7 +319,7 @@ walChildMain store mode = do
 -- foreign tooling.
 plantForeignWal :: IO EnvScope -> FilePath -> String -> IO ()
 plantForeignWal mkScope target mode = do
-  (_, _, frozenEnv) <- mkScope
+  frozenEnv <- mkScope
   let dir = takeDirectory target
       scratch = dir </> "wal-scratch.sqlite"
   BS.readFile target >>= BS.writeFile scratch
@@ -363,7 +353,7 @@ plantForeignWal mkScope target mode = do
 -- fails instead.
 withFifoWriter :: IO EnvScope -> FilePath -> BS.ByteString -> IO a -> IO a
 withFifoWriter mkScope fifo bytes act = do
-  (_, _, frozenEnv) <- mkScope
+  frozenEnv <- mkScope
   exe <- getExecutablePath
   reaped <- newIORef False
   bracket (spawnWriter frozenEnv exe) (releaseHolder reaped) (const act)
@@ -426,7 +416,7 @@ reapedPid mkScope = go (0 :: Int)
     go n
       | n > 50 = assertFailure "could not reap a dead pid"
       | otherwise = do
-          (_, _, frozenEnv) <- mkScope
+          frozenEnv <- mkScope
           reaped <- newIORef False
           bracket (spawnReaper frozenEnv) (releaseHolder reaped) $ \ph -> do
             pid <- spawnedPid ph "dead-pid"

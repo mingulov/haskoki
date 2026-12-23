@@ -393,13 +393,51 @@ report); Haskell callers receive the typed
 refusal above through `openStdStore` (see the
 standard-open cases in `tests/storage/StoreSpec.hs`).
 
+## Several processes on one token
+
+Any number of processes can load the module on one SQLite store and work
+at the same time. Memory tokens belong to one process, as before.
+
+- A token object that one process creates, changes or destroys is there,
+  changed or gone for the others at their next call. The handle of an
+  object that is gone answers `CKR_OBJECT_HANDLE_INVALID`, for a key
+  `CKR_KEY_HANDLE_INVALID`. A search that has started returns what it
+  found at its start.
+- PINs, counters of wrong PINs and locked PINs are common to all.
+- Sessions, logins, session objects and running operations belong to one
+  process. A process that is logged in stays logged in when another one
+  changes the PIN.
+- `C_InitToken` answers `CKR_SESSION_EXISTS` while any process has a
+  session on the token.
+- Calls that change the token wait for each other, for a minute at most;
+  then they answer `CKR_FUNCTION_FAILED`. Generating a key does not
+  keep others waiting, only storing it does.
+- A killed process leaves nothing behind that disturbs the others. What
+  it had not finished did not happen.
+- A detached job can be joined by any process, by one at a time. When the
+  process that joined it dies, another one can join it.
+- Write protection (`write_protected`, the control file) holds for the
+  processes that have it in their configuration. Give all processes the
+  same configuration.
+
+Limits:
+
+- The store must be on a local file system. NFS and other network file
+  systems are not supported: their locks are not reliable enough.
+- All processes need haskoki 0.8 or later. A process with an older
+  version cannot use the store together with others.
+- One process can open a store once. Do not open the store file with
+  other SQLite programs while haskoki uses it.
+- A child forked while the store is open, and living on without `exec`,
+  keeps the store marked as in use. Offline commands refuse until it ends.
+
 ## Upgrade, backup and recovery
 
 v0.5 stores use SQLite schema 3. A store written by v0.3 (schema 1) or
 v0.4 (schema 2) must be migrated once with `haskoki-ctl store migrate`.
 Until then every haskoki v0.5 open refuses it and, absent a hot journal
 or a `-wal`/`-shm` sibling, writes nothing to a rollback-journal store
-(a file tracer whose destination aliases the store, its journal/sidecars, or its lock is skipped for this row — compared by canonical path, symlink target (the destination's and each sidecar's), file identity, and parent identity + casefolded leaf, failing closed; spellings with undecodable bytes drop, as do non-ASCII spellings under a non-UTF-8 filesystem encoding (POSIX and SQLite resolve them differently); NFC-vs-NFD twins and Default_Ignorable twins (e.g. U+200D) on folding filesystems and post-check replacement are out of scope):
+(a file tracer whose destination aliases the store or its journal/sidecars is skipped for this row — compared by canonical path, symlink target (the destination's and each sidecar's), file identity, and parent identity + casefolded leaf, failing closed; spellings with undecodable bytes drop, as do non-ASCII spellings under a non-UTF-8 filesystem encoding (POSIX and SQLite resolve them differently); NFC-vs-NFD twins and Default_Ignorable twins (e.g. U+200D) on folding filesystems and post-check replacement are out of scope):
 `C_Initialize` returns `CKR_GENERAL_ERROR` (the C caller still sees
 only the code; the cause is best-effort emitted as a trace row, see
 the init-refusal table below), and `haskoki-ctl store check` reports
@@ -410,14 +448,14 @@ that perform no recovery writes leave the database bytes, schema
 marker, tables and credential rows unchanged (assuming the trace
 file is configured away from the store itself); the only files
 a pre-seed open of a rollback-journal store manages besides the
-database itself are the `<store>.lock` ownership sidecar, the
+database itself are the
 configured trace file, and — by deletion without replay — an
 unrecognized
 `-journal` (see `caseOldStoreRefuses` in
 `tests/storage/PreflightSpec.hs`). The exceptions: a hot journal is
 rolled back when the open reaches SQLite and SQLite completes
 recovery, before it refuses (Interrupted migration, first route,
-depends on exactly that; ownership and foreign-sidecar refusals
+depends on exactly that; in-use and foreign-sidecar refusals
 precede SQLite and roll back nothing); a non-empty `-wal` or `-shm`
 is refused before any SQLite
 connection opens, so nothing is checkpointed
@@ -574,13 +612,13 @@ and `store reset` report the same refusal as `store-invalid`.
 
 | Exit | Meaning |
 |---|---|
-| 0 | check: preflight passes with this config for the resolved --path and the effective catalog it was checked with (past the native entry checks — including caller arguments, thread support, and provider state — serving that same path and catalog additionally requires construction bounds, writable ownership, pragma verification, reload, counter validation, the seed write when seeds are pending, backend open, assembly, and mutex creation when the caller supplies callbacks). migrate: migrated, or `migrate-not-needed` (no migration transaction ran). |
+| 0 | check: preflight passes with this config for the resolved --path and the effective catalog it was checked with (past the native entry checks — including caller arguments, thread support, and provider state — serving that same path and catalog additionally requires construction bounds, a writable store, pragma verification, reload, counter validation, the seed write when seeds are pending, backend open, assembly, and mutex creation when the caller supplies callbacks). migrate: migrated, or `migrate-not-needed` (no migration transaction ran). |
 | 1 | a diagnosed refusal; one stderr diagnostic `<tag>: <detail>` (the detail can span lines when it echoes a path) |
 | 2 | usage error |
 | 130 | interrupted by SIGINT; one stderr line (`migrate-interrupted` or `check-interrupted`), store state unknown |
 
 Tags: `store-migration-required`, `store-identity-refused`,
-`store-demo-pins-refused`, `store-live`, `store-lock-unwritable`,
+`store-demo-pins-refused`, `store-live`,
 `store-journal-present`, `store-journal-cold`, `store-foreign-sidecar`,
 `store-unsupported-version`,
 `store-corrupt`, `store-full`, `store-missing`, `store-unreadable`,
@@ -618,7 +656,7 @@ tag's expected content (`caseDocCells` in
 |---|---|---|---|
 | `store-seating-refused` | trace | token seating refused (<deny>): the catalog exceeds serving limits; shrink the configured token catalog and retry | Haskell/fixture opens only |
 | `store-no-path` | trace | SQLite storage is configured without a store path: set storage.path to the store file | Haskell/fixture opens only |
-| `store-live` | trace, cli | the store lock could not be acquired (run haskoki-ctl store check to see the lock state): if a store owner holds it, stop the owner and retry; otherwise inspect the lock file and retry | serving init + CLI |
+| `store-live` | trace, cli | an offline command (or a haskoki before 0.8) holds the store: retry when it is done | serving init + CLI |
 | `store-journal-present` | cli | a hot or unrecognized rollback journal is present: do not delete it; see docs/operations-notes.md, Interrupted migration | CLI only (mapped for totality) |
 | `store-journal-cold` | cli | a cold rollback journal is present, or migration found the store busy: stop any process that holds the store, run haskoki-ctl store check, and retry store migrate with a valid backup directory unless check names another blocker; if migrate keeps reporting cold, stop and investigate: wait for a persistent SQLite lock holder to release once identified, or retry migrate once for a cold journal that appeared with no holder left | CLI only (mapped for totality) |
 | `store-foreign-sidecar` | trace, cli | a foreign WAL sidecar is present: do not start the service; when the sidecars are confirmed stray, move the -wal/-shm pair aside (keep both files) and run store check again; otherwise keep them with the database; see docs/operations-notes.md, Upgrade, backup and recovery | serving init + CLI |
@@ -626,7 +664,6 @@ tag's expected content (`caseDocCells` in
 | `store-unsupported-version` | trace, cli | the store's schema marker is not one this build opens or migrates: inspect the schema marker with SQLite tooling; reopen with the writing build if a newer haskoki wrote it, or restore a backup if the marker itself is damaged | serving init + CLI |
 | `store-corrupt` | trace, cli | the store content is damaged or inconsistent: restore a backup; see docs/operations-notes.md, Upgrade, backup and recovery | serving init + CLI |
 | `store-full` | trace, cli | the store cannot grow: free disk space and retry | serving init + CLI |
-| `store-lock-unwritable` | trace, cli | the store lock cannot be created: fix the directory permissions or free space and retry | serving init + CLI |
 | `store-unreadable` | trace, cli | Unopenable store: the store cannot be opened (I/O, SQLite, or format failure): run haskoki-ctl store check for detail and retry; if check reports ok, inspect the store with SQLite tooling. Quarantined connection: a prior failure quarantined the store connection: restart the service. Over quota: a store quota refused the write: shrink the payload and retry. Write conflict: a commit conflict was detected between the request and current store state (examples: stale revision, dangling reference, duplicate slot use): re-read state and retry; if it persists, correct the request | serving init + CLI (other wordings mapped for totality) |
 | `store-reload-refused` | trace | stored token state refused (<deny>): the store exceeds serving limits; shrink the store and retry | serving init |
 | `store-commit-failed` | trace | the open's seed commit failed (rejected or outcome unknown): retry the open; if it persists, check disk space and run haskoki-ctl store check for store state | serving init |
@@ -652,9 +689,7 @@ to it (failures of the schema statements and `COMMIT` wrap as
 longer produced (drift reports as `store-identity-refused`).
 `store-missing` is CLI-preflight-only: an ordinarily missing path
 initializes a fresh store on open, while `store check` reports a
-dangling final symlink as `store-missing` too once its owner probe
-passes — a non-regular `.lock` at the resolved target reports
-`store-live` first. The serving open refuses a dangling link as
+dangling final symlink as `store-missing` too. The serving open refuses a dangling link as
 `store-unreadable`, creating nothing there provided the trace file
 is configured away from both the link and its target (the rollback
 drain follows links when appending and creates a missing target
@@ -688,82 +723,25 @@ It is the one selectable profile value; full profile
 enforcement is a later milestone.
 
 `store check` of a rollback-journal store never writes: it opens
-the database read-only, never creates or removes `<store>.lock`,
-and refuses with `store-live`
-when an exclusive database kernel lock is held (the shared probe
-coexists with shared holders, and the sidecar is read without
-flocking, so a shared database flock or a sidecar-only flock can
-pass the owner probe yet block ownership), when the database
-cannot be probed, or when the sidecar is truly unreadable, not a
-regular file, or cannot be examined; a stale sidecar with no holder — the
-opener's own pid, a live pid such as container pid 1 after a kill,
-an empty file, or garbage — reports offline and is taken over on
-open or on a migrate that proceeds to ownership when the server
-user can open the sidecar read-write (`caseCheckLive`,
-`caseSnapshotReadOnlyDir`, `caseProbeStaleTakeover`,
-`caseCheckStaleTakeover`, `caseMigrateStaleTakeover`). The sidecar
-PID in `store-live` lines is only a hint: `pid-1, held refuses
-live` in `tests/storage/PreflightSpec.hs` pins `pid 1 holds the
-lock` while the test process itself holds the flock.
-
-`store inspect` is the other read-only reader: it reports lock state plus
-table counts over a `SELECT`-only connection and never creates the sidecar
-(`inspectStore` in `src/Haskoki/Ctl.hs`, `caseInspect` in
+the database read-only and refuses with `store-live` while any process
+has the store open, or when the database cannot be probed
+(`caseCheckLive`, `caseSnapshotReadOnlyDir`). `store inspect` works
+beside running programs: it reports whether the store is in use, plus
+table counts over a `SELECT`-only connection (`caseInspect` in
 `tests/storage/StoreCtlSpec.hs`) — read-only at the SQL layer, though
 opening can still replay a hot journal, and closing the last
-connection can still checkpoint a WAL. The two disagree on liveness by design:
-`store inspect` judges the sidecar pid through `/proc` only
-(`readLockState`), while `store check` uses the kernel flock as the
-authority (`probeOwner` in `src/Haskoki/Runtime/Storage/SQLite/Snapshot.hs`), so a store
-whose kernel lock is held but whose sidecar is absent reports `offline`
-under `inspect` and `store-live` under `check` (see `casePlanLiveOwner`
-in `tests/storage/PreflightSpec.hs`), and a stale sidecar naming a live
-pid with no holder reports `live` under `inspect` but `offline` under
-`check`.
+connection can still checkpoint a WAL.
 
-A stale lock with no holder needs no manual step when the server
-user can open the sidecar read-write: the next open, or migrate
-when it proceeds to ownership, takes it over and best-effort
-rewrites the pid. Only a truly unreadable sidecar
-(permission denied, or a file far beyond a pid line without
-one) or a non-regular one (symlink, directory, or FIFO, refused
-before any flock is attempted) still refuses without consulting the
-kernel, as does a readable
-sidecar the server user cannot open read-write, regardless of the
-recorded pid: it can pass a read-only sidecar probe yet fail
-takeover (`store check` also tests the database flock, while the
-serving open goes directly to ownership); then, as root, stop the
-store and keep it down — these probes are point-in-time
-diagnostics on the resolved paths — and confirm no flock-held
-owner with `flock -n <store> true && flock -n <store>.lock true`
-(regular files only, since `-n` applies to lock acquisition and
-opening a FIFO can block; path-form `flock` creates a missing
-file; exit 0 means no flock holder — SQLite POSIX locks such as
-`RESERVED` are invisible to `flock` on local Linux filesystems,
-so check those separately with `lslocks`), or identify accessing
-processes with
-`fuser <store> <store>.lock` (exit 0 means some process accesses
-the files; a nonzero exit means none matched, or an error
-occurred; in either case a holder outside the caller's visibility
-stays hidden), and either fix the sidecar's
-ownership or remove `<store>.lock` before retrying.
+`store check`, `migrate`, `unlock` and `reset` need the store for
+themselves. While one of them runs, `C_Initialize` fails with
+`CKR_GENERAL_ERROR`. There is nothing to clean up after a killed
+process. A `<store>.lock` file is a leftover of haskoki 0.7 or earlier;
+0.8 ignores it.
 
-When `store migrate` cannot create the `<store>.lock` sidecar at all
-(a read-only directory or mount, no space), it reports
-`store-lock-unwritable` and names the lock path with the system
-error — never `store-live`, since no owner holds the store
-(`caseCheckNeverOwns` in `tests/storage/PreflightSpec.hs`).
-
-`store reset --confirm-demo-reset` removes an offline store and its
-`<store>.lock` sidecar, refusing a live store. Both removals run
-while the sidecar and database kernel locks are held, so a racing
-opener is refused until both files are gone, after which it starts
-a fresh store; a stale pid-1, empty or garbage
-lock with no holder is taken over and reset instead of refused, and
-a database that cannot be probed refuses without claiming the store
-is live (`caseResetStalePid1`, `caseResetStaleEmpty`,
-`caseResetStaleGarbage`, `caseResetRefusesKernelHeld` in
-`tests/storage/StoreCtlSpec.hs`). The next open through
+`store reset --confirm-demo-reset` removes an offline store. The
+removal runs under the exclusive lock, so a racing opener is refused
+until the file is gone, after which it starts a fresh store.
+The next open through
 the reset path recreates a fresh store. Through a store symlink it
 removes the link's target instead and leaves the link itself in
 place, so the link dangles and the next start refuses rather than
@@ -785,7 +763,7 @@ lock flags without wiping anything: every token row's auth half
 goes settled while objects, jobs, and credentials stay
 byte-identical, so locked-out roles serve again on their
 existing PINs. Like reset it refuses a live store and runs
-under the exclusive ownership guard; the write itself is one
+under the exclusive lock; the write itself is one
 idempotent transaction, so a failed run simply reruns. The
 report names the path and the outcome only
 (`unlock: <path> locks cleared (offline)`), carrying no PIN on
@@ -832,12 +810,11 @@ InitPIN-recovery twin `caseUnlockRecoveryTwin` in
    `tests/storage/Store/UriTwins.hs`). A cold
    journal is cleared only after this plan says the migration
    proceeds.
-2. Takes the store's ownership lock for the rest of the run. A store
+2. Takes the store for itself for the rest of the run. A store
    whose snapshot no longer matches the plan (schema, token records,
    object and job counts, credential coverage, metadata, or file
-   identity) refuses here, under ownership — before journal
-   clearing, backup creation, and the migration transaction, after
-   the `<store>.lock` sidecar is created or taken over. A content
+   identity) refuses here — before journal
+   clearing, backup creation, and the migration transaction. A content
    edit that preserves all of those (an object payload edit at
    unchanged size within the same mtime second, for example) is not
    detected.
@@ -953,10 +930,8 @@ migrate` report `store-journal-present` and touch neither file
 (ownership, backup-directory validation for migrate, and the
 foreign-sidecar check all take precedence).
 Either start the serving haskoki once as a recovery attempt: it
-needs to take exclusive flocks on both the store and the sidecar
-— a writable store with no live owner or foreign sidecar, and a
-sidecar the server user can create or open read-write — followed
-by successful SQLite recovery of an intact hot journal from the
+needs a writable store that no offline command holds and that has no
+foreign sidecar, followed by successful SQLite recovery of an intact hot journal from the
 interrupted migration, which needs the database, the journal,
 and its directory writable; when
 recovery succeeds, the store returns to its pre-migration
@@ -997,7 +972,6 @@ SQLite opens, preserve the store, the journal, and the
 `-wal`/`-shm` pair as found, because opening could checkpoint
 foreign frames into the store (a lone `-shm` carries none), while
 the serving open
-still acquires and releases the `<store>.lock` ownership sidecar and
 may append the trace row (assuming the trace file aliases none of
 the preserved files). At a missing path the serving open still
 creates the empty database file before refusing. On a WAL-format
@@ -1136,9 +1110,8 @@ v0.3.1.0, schema 1 or 2 for v0.4.0.0 (a credential-only run's schema-3
 backup cannot go back); changes made since are lost. Once schema
 classification reaches a newer marker, open, check and migrate all
 refuse with `store-unsupported-version`. Reaching classification
-requires an owner stage with no live owner — a passing probe for
-check and migration planning, taken ownership for serving and the
-migration run — plus backup-directory validation for migrate and
+requires a store that nobody uses (check and migrate) or that no
+offline command holds (serving), plus backup-directory validation for migrate and
 no foreign sidecar: a non-empty `-wal`/`-shm`
 reports `store-foreign-sidecar` in both commands; a cold journal
 makes `store check` report first (run `store migrate` to surface
@@ -1319,9 +1292,9 @@ path as plain JSON/blobs — token rows plus object rows with
 backend schema) — with no encryption-at-rest. Session objects are never
 stored, and external handles are never stored: the live model mints
 handles on reload (`src/Haskoki/Runtime/Storage/Records.hs` record notes).
-The store path is explicit in config and single-writer; a pathless
-SQLite open or a second concurrent open refuses loudly instead of
-sharing state.
+The store path is explicit in config; a pathless SQLite open refuses.
+Several processes can use one store, see
+[Several processes on one token](#several-processes-on-one-token).
 
 PINs and auth state. PINs start at their configured values (home `1234` /
 `5678`, catalog PINs from the TOML file in plaintext) and move in-band
@@ -1347,12 +1320,7 @@ path only and does not enable tracing; `{pid}` expansion,
 append-only without rotation,
 best-effort; `ffi/Haskoki/FFI/Instance.hs`) and, in SQLite mode,
 the store file
-plus its sidecars: a `<db>.lock` ownership file carrying the owner
-pid (created `O_EXCL` at open, removed on close, taken over when no
-process holds it — the kernel flock is the authority, so a stale
-sidecar naming a live pid, the opener's own pid, an empty file, or
-garbage is taken over and the pid rewritten, while a held lock
-refuses) and, under the configured rollback-journal mode
+plus, under the configured rollback-journal mode
 (`PRAGMA journal_mode = DELETE`), a transient `<db>-journal` file
 that SQLite holds for the duration of a write transaction and
 removes on commit
@@ -1403,7 +1371,7 @@ handle.
 | Runtime | Owner | Close obligation | Serialization |
 |---|---|---|---|
 | Lifecycle interval (`Haskoki.Runtime.Lifecycle`) | The instance owns the interval | Finalize closes every open session, cancels the PKCS#11 surface's attached jobs, retires still-live joined attachments as canceled (best effort; already-terminal ones keep their fate), keeps detached idle records, and never stops the RTS; caller-owned native async contexts are unaffected | State lock; the module stays pinned (`-z nodelete`) |
-| Storage handle (`Haskoki.Runtime.Storage` + backends) | The open handle owns token/object rows; SQLite adds a lock file, memory an in-memory ownership token | Close releases the SQLite lock file or the memory ownership token and drops the handle; SQLite sidecars follow the write transaction | Single-writer; commits serialize; quarantine refuses until an authoritative reload clears it |
+| Storage handle (`Haskoki.Runtime.Storage` + backends) | The open handle owns token/object rows; SQLite shares them with other processes, memory has an in-memory ownership token | Close releases the shared lock on the database file or the memory ownership token and drops the handle; the SQLite journal follows the write transaction | One write transaction at a time, over all processes; quarantine refuses until an authoritative reload clears it |
 | Attached async tables (`Haskoki.Runtime.Async`) | The instance owns tables and retained bytes | Attached terminal tombstones are bounded (4096 records, 64 MiB); the just-committed job is always retained and may transiently exceed the byte bound; owners may reap attached tombstones eagerly with `reapJob`; detached terminal records (`Haskoki.Runtime.Detached`) stay stored; submit admits only checked, outer-coherent work, and fixtures use the named test-only admission | STM; no background reaper |
 | Slot service (`Haskoki.Runtime.SlotEvents`) | The interval owns flags and the hub | Close discards pending flags and wakes undecided waiters with `CKR_CRYPTOKI_NOT_INITIALIZED` | One flag has one consumer; no broadcast |
 | Serving backend (`Haskoki.Engine.OpenSSL4`) | The instance binds one backend for serving | Close releases digest contexts and drops the key maps | Backend operations hold the exclusive environment gate (environment-then-registry order), atomic with close; digest contexts are borrowed under the registry lock while used |

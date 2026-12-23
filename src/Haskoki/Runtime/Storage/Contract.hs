@@ -2,6 +2,8 @@
 -}
 module Haskoki.Runtime.Storage.Contract
   ( Store (..)
+  , StoreNews (..)
+  , StoreMark (..)
   , StoredDoc (..)
   , HandleState (..)
   , storeClosed
@@ -100,7 +102,39 @@ data Store = Store
   , storeLoadMeta :: IO (Either StoreError [(String, String)])
   -- | The handle-owned detached-job claim authority (see above).
   , storeClaims :: !ClaimAuthority
+  -- | Take the store's write lock for a whole call: read what
+  -- others wrote ('storeNews'), plan, commit. The next commit uses
+  -- and ends the transaction.
+  -- Waits for the write of another process, for a minute at most.
+  -- Whatever it answers, 'storeEndWrite' has to follow.
+  , storeBeginWrite :: IO (Either StoreError ())
+  , storeEndWrite :: IO ()
+  -- | What the token part of a model must be rebuilt from, when
+  -- another process committed since the last answer. Cheap when
+  -- nothing changed. An error does not lose the news: the next call
+  -- asks again.
+  , storeNews :: IO (Either StoreError (Maybe StoreNews))
+  -- | Show other processes that something of ours goes on, until
+  -- 'storeUnmark' or the end of this process. Take a mark, and ask
+  -- for the mark of another process, under the write lock.
+  , storeMark :: StoreMark -> IO ()
+  , storeUnmark :: StoreMark -> IO ()
+  , storeMarkedElsewhere :: StoreMark -> IO Bool
   }
+
+-- | One consistent look at what processes share.
+data StoreNews = StoreNews
+  { snTokens :: ![(TokenRecord, [ObjectRecord])]
+  , snCredentials :: ![CredentialRecord]
+  , snMeta :: ![(String, String)]
+  }
+
+-- | What a process shows to the others: it has sessions on a token, or
+-- it is at work on a joined job.
+data StoreMark
+  = SessionsOn !TokenId
+  | WorkingOn !Word64
+  deriving (Eq, Show)
 
 -- | One raw stored document: the table, the stable key, and the
 -- canonical JSON bytes. The storage suite scans these for encoding

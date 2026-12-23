@@ -22,6 +22,9 @@
 #                       full-byte agreement, size-query liveness, an
 #                       independent sha256("abc") oracle, cross-worker
 #                       distinctness, and session conservation
+#   consumer_processes  several processes on one SQLite store: objects,
+#                       PINs, C_InitToken, detached jobs, first creation,
+#                       and a load in which one process is killed
 #   consumer_rts_caps   capability-count legs against the built module:
 #                       GHCRTS=-N4 and unsafe GHCRTS=-A8m must both
 #                       yield one capability with the host surviving

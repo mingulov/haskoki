@@ -182,6 +182,13 @@ mkStore world limits inj qVar sVar cVar tok closedVar claims = Store
   , storeStats = readIORef sVar
   , storeLoadMeta = withUse cVar closedVar (loadMeta world)
   , storeClaims = claims
+  -- One process, one owner: nobody to wait for or to hear from.
+  , storeBeginWrite = pure (Right ())
+  , storeEndWrite = pure ()
+  , storeNews = pure (Right Nothing)
+  , storeMark = \_ -> pure ()
+  , storeUnmark = \_ -> pure ()
+  , storeMarkedElsewhere = \_ -> pure False
   }
 
 -- | Run one world read under the handle's commit lock, failing

@@ -64,14 +64,8 @@ caseUriTwinLock =
         twin = "file:" ++ dir ++ "/x/%2e%2e/a.db"
     bracket (either (assertFailure . show) pure =<< openSQLiteStore db) storeClose $ \_ -> do
       eTwin <- openSQLiteStore twin
-      -- Either lock-file verdict proves the twin resolved to the
-      -- same lock identity; the kernel guard or a decode break
-      -- must not fire. In-test both opens share a pid, so the
-      -- exercised arm is the same-pid read-back; the held-lock
-      -- arm documents the dead-owner-with-held-lock verdict.
       case eTwin of
         Left (StoreSecondWriter m)
-          | "store lock is held" `isInfixOf` m -> pure ()
           | "already open in this process" `isInfixOf` m -> pure ()
           | otherwise -> assertFailure ("twin refused by the wrong guard: " ++ m)
         Left other -> assertFailure ("twin must refuse by lock, got: " ++ show other)
@@ -96,7 +90,6 @@ caseUriTwinAlias =
       eTwin <- openSQLiteStore twin
       case eTwin of
         Left (StoreSecondWriter m)
-          | "store lock is held" `isInfixOf` m -> pure ()
           | "already open in this process" `isInfixOf` m -> pure ()
           | otherwise -> assertFailure ("alias twin refused by the wrong guard: " ++ m)
         Left other -> assertFailure ("alias twin must refuse by lock, got: " ++ show other)

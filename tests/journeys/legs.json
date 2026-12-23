@@ -226,7 +226,7 @@
       "argv": ["python3", "@SRC@/tests/journeys/journeys.py", "store-owned-refusal", "--module", "@MODULE@", "--native", "@NATIVE@", "--run", "@RUN@", "--", "pkcs11-tool", "--module", "@MODULE@", "--init-token", "--label", "haskoki-demo", "--so-pin", "5678"],
       "timeout_seconds": 120,
       "expect": {"exit": 0, "markers": ["FIXTURE hold released", "JOURNEY-STORE-OWNED-REFUSED"]},
-      "expect_refusal": {"rv": "CKR_GENERAL_ERROR", "markers": ["C_Initialize failed"]},
+      "expect_refusal": {"rv": "CKR_SESSION_EXISTS", "markers": ["C_InitToken failed"]},
       "unchanged": "stores/opensc/shared-tokens.db",
       "depends_on": ["opensc-enumerate-after-refusal"]
     },

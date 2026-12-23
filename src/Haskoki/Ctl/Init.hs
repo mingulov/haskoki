@@ -55,7 +55,6 @@ starterConfigFor cfg = unlines $
   ] ++ pathLines ++
   [ "busy_timeout_ms = " ++ show (scBusyTimeoutMs storage)
   , "exclusive_provider_ownership = " ++ tomlBool (scExclusiveOwnership storage)
-  , "allow_env_seams = " ++ tomlBool (scAllowEnvSeams storage)
   , ""
   , "[engine]"
   , "kind = " ++ tomlStr (engineName (ecKind engine))

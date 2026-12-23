@@ -1107,7 +1107,7 @@ stdAsyncConfig envLock tag sqlite = withEnvLock envLock $ do
   createDirectoryIfMissing True dir
   -- A store left by an earlier run may carry an older schema, which
   -- the open now refuses: each configuration starts from a fresh file.
-  when sqlite $ mapM_ (\suffix -> removePathForcibly (dir ++ "/" ++ tag ++ ".db" ++ suffix)) ["", ".lock", "-journal"]
+  when sqlite $ mapM_ (\suffix -> removePathForcibly (dir ++ "/" ++ tag ++ ".db" ++ suffix)) ["", "-journal"]
   writeFile path $ unlines $
     [ "schema_version = 1"
     , "profile = \"demo-maximal\""

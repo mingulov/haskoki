@@ -17,6 +17,7 @@ import Control.Concurrent.STM
   , readTVar
   , writeTVar
   )
+import Control.Monad (when)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Unique (Unique)
@@ -30,6 +31,8 @@ import Haskoki.Runtime.Attach
   )
 import Haskoki.Runtime.Storage
   ( JobExecState (..)
+  , Store (..)
+  , StoreMark (..)
   )
 import Haskoki.Types
   ( JobId (..)
@@ -134,21 +137,25 @@ tryClaim dc pid tid sid uniq = atomically $ do
 -- what it replaced (idle or absent). Anything else in the slot -
 -- committed, rolled back already (including by a racing
 -- retirement), or a retry's later claim - is left untouched, so
--- rollback is safe on every exit path including nested cleanup.
+-- rollback is safe on every exit path including nested cleanup. Other
+-- processes may join the job again then.
 rollbackClaim
   :: DetachCtx -> Word64 -> AsyncTableId -> SessionId -> Unique
   -> ClaimPrior -> IO ()
-rollbackClaim dc pid tid sid uniq prior = atomically $ do
-  tc <- readClaims dc
-  let attach = tcAttach tc
-  case Map.lookup pid attach of
-    Just (AttClaim tid' sid' uniq' _)
-      | tid' == tid && sid' == sid && uniq' == uniq ->
-          let attach' = case prior of
-                ClaimHadIdle -> Map.insert pid AttIdle attach
-                ClaimHadNone -> Map.delete pid attach
-          in writeClaims dc tc { tcAttach = attach' }
-    _ -> pure ()
+rollbackClaim dc pid tid sid uniq prior = do
+  ours <- atomically $ do
+    tc <- readClaims dc
+    let attach = tcAttach tc
+    case Map.lookup pid attach of
+      Just (AttClaim tid' sid' uniq' _)
+        | tid' == tid && sid' == sid && uniq' == uniq -> do
+            let attach' = case prior of
+                  ClaimHadIdle -> Map.insert pid AttIdle attach
+                  ClaimHadNone -> Map.delete pid attach
+            writeClaims dc tc { tcAttach = attach' }
+            pure True
+      _ -> pure False
+  when ours (storeUnmark (dcStore dc) (WorkingOn pid))
 
 -- | Commit only our own claim attempt to the live attachment,
 -- recording the forward entry (owned by our table) and the
