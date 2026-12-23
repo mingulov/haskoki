@@ -210,8 +210,6 @@ nextObjectId m owner = ObjectId $ case (mNextSessionObject m, owner) of
   (Just session, Just _) -> session
   _ -> mNextObject m
 
--- | Ids from here on are taken by session objects. One that became a
--- token object keeps its id, so a store can hold such ids too; they say
--- nothing about the next free id.
+-- | Ids from here on are taken by session objects.
 firstSessionObjectId :: Int
 firstSessionObjectId = 2 ^ (62 :: Int)

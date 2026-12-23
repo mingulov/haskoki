@@ -234,7 +234,7 @@ static int worker(const char *so) {
     } else if (strcmp(op, "totoken") == 0) {
       CK_BBOOL yes = CK_TRUE;
       CK_ATTRIBUTE t = {CKA_TOKEN, &yes, sizeof(yes)};
-      rv = api->C_SetAttributeValue(s, h, &t, 1);
+      rv = api->C_CopyObject(s, h, &t, 1, &out);
     } else if (strcmp(op, "destroy") == 0) {
       rv = api->C_DestroyObject(s, h);
     } else if (strcmp(op, "hmac") == 0) {
@@ -425,8 +425,8 @@ static void leg_objects(void) {
   CHECK(CALL(&b, "create %lu four fourth-value-0123", b.s) == CKR_OK, "B creates a new object");
   CHECK(CALL(&a, "label %lu %lu", a.s, ha) == CKR_OBJECT_HANDLE_INVALID, "A's old handle stays invalid");
 
-  /* A session object that becomes a token object is shared then. */
-  CHECK(CALL(&a, "totoken %lu %lu", a.s, sess) == CKR_OK, "A turns its session object into a token object");
+  /* A session object copied to the token is shared then. */
+  CHECK(CALL(&a, "totoken %lu %lu", a.s, sess) == CKR_OK, "A copies its session object to the token");
   CALL(&b, "find %lu mine", b.s);
   CHECK(b.rv == CKR_OK && strcmp(b.text, "1") == 0, "B finds it now");
   CALL(&b, "value %lu %lu", b.s, b.n);
