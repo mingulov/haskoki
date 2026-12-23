@@ -246,11 +246,14 @@ interpretError fid terr = case terr of
     CryptoResourceGone _ _ -> resourceGoneCode fid
 
 -- | Failed-authentication cell: unwrap legs name the wrapped key,
--- everything else the ciphertext.
+-- encrypt and sign legs the data (raw RSA input that is not below the
+-- modulus), everything else the ciphertext.
 authFailedCode :: FunctionId -> ReturnCode
 authFailedCode fid = case fid of
   F_UnwrapKey -> CKR_WRAPPED_KEY_INVALID
   F_UnwrapKeyAuthenticated -> CKR_WRAPPED_KEY_INVALID
+  _ | fid `elem` [ F_Encrypt, F_EncryptFinal, F_Sign, F_SignFinal, F_SignRecover
+                 , F_EncryptMessage, F_SignMessage ] -> CKR_DATA_INVALID
   _ -> CKR_ENCRYPTED_DATA_INVALID
 
 -- | Bad-key cell: the backend rejected bound key material. Sign,
