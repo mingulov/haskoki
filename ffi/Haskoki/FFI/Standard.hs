@@ -4958,10 +4958,21 @@ terminateSlot inst sid kind = do
     Just st -> case lookupSingle (ssOps st) kind of
       Nothing -> pure ()
       Just _ -> do
-        _ <- publishStd inst (terminateSlotDelta st kind)
+        publishTermination inst st kind
         mPost <- snapshotModel (siEnv inst)
         usdtFlushAbandoned inst m mPost sid
         pure ()
+
+-- | Publish 'terminateSlotDelta' and free the backend context a
+-- dying digest still holds.
+publishTermination :: StdInstance -> SessionState -> SlotKind -> IO ()
+publishTermination inst st kind = do
+  _ <- publishStd inst (terminateSlotDelta st kind)
+  drainReleases (siBackend inst)
+    [ ReleaseEngineResource (dsResource ds)
+    | kind == SlotDigest
+    , Just ds <- [lookupSingle (ssOps st) kind >>= activeDigest >>= streamOf]
+    ]
 
 -- | Refuse a crypto data call with ARGS_BAD after terminating the
 -- session's active operation of this slot kind. With no active op
@@ -5197,8 +5208,7 @@ haskokiStdDigestKey ctx h (CULong keyH) =
           mFresh <- snapshotModel (siEnv inst)
           forM_ (lookupSession mFresh sid) $ \st ->
             forM_ (lookupSingle (ssOps st) SlotDigest) $ \_ ->
-              publishStd inst (terminateSlotDelta st SlotDigest)
-                >> pure ()
+              publishTermination inst st SlotDigest
           usdtNonTerminalRV inst mFresh sid SlotDigest F_DigestUpdate
             Nothing code
     case resolveHandle m (ExternalHandle (fromIntegral keyH)) of

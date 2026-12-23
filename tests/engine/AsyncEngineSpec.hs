@@ -20,7 +20,7 @@ import Data.Char (digitToInt, isHexDigit)
 import Data.IORef (IORef, newIORef, readIORef, modifyIORef', writeIORef)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Word (Word64, Word8)
 import EnvLock (withEnvLock)
 import Foreign.C.Types (CULong (..))
@@ -50,7 +50,7 @@ import Haskoki.Engine.Backend
   , openBackend
   )
 import Haskoki.Engine.Driver (runEffect)
-import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
+import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..), digestExport)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , AsyncData
@@ -94,6 +94,7 @@ import Haskoki.FFI.Standard
   , haskokiStdDigest
   , haskokiStdDigestFinal
   , haskokiStdDigestInit
+  , haskokiStdDigestKey
   , haskokiStdDigestUpdate
   , haskokiStdFindInit
   , haskokiStdGetSessionInfoWithAsync
@@ -112,6 +113,7 @@ import Haskoki.Operation
   , DigestStream (..)
   , SlotKind (..)
   , OpAuth (..)
+  , activeDigest
   , commonOf
   , insertOp
   , lookupSingle
@@ -230,6 +232,7 @@ spec envLock = testGroup "Async engine"
   , testCase "FFI close-one keeps other context live" (counted "m3-async-engine" "ffi-close-one-keeps-other-context-live" (caseFfiCloseOneKeepsOther envLock))
   , testCase "FFI simultaneous join: exactly one wins" (counted "m3-async-engine" "ffi-simultaneous-join-exactly-one-wins" (caseFfiJoinRace envLock))
   , testCase "close retires the session find cursor" (counted "m3-async-engine" "close-retires-the-session-find-cursor" (caseCloseRetiresFindCursor envLock))
+  , testCase "a refused digest call releases its live context" (caseRefusalReleasesDigest envLock)
   ]
 
 hex :: String -> ByteString
@@ -1964,3 +1967,29 @@ caseCloseRetiresFindCursor envLock = do
     haskokiStdCloseSession ctx h >>= assertEqual "close ok" rvOK
     after <- readIORef (siFind inst)
     assertEqual "close retires the cursor" Nothing (Map.lookup sid after)
+
+-- | Every refusal that ends a digest, wherever it is decided, frees the
+-- backend context with it.
+caseRefusalReleasesDigest :: MVar () -> IO ()
+caseRefusalReleasesDigest envLock = do
+  cfg <- stdAsyncConfig envLock "refused-digest-release" False
+  withStdAsync cfg $ \ctx inst -> do
+    h <- openStdAsyncSession ctx 0 False
+    let live = do
+          m <- snapshotModel (siEnv inst)
+          st <- maybe (assertFailure "missing session") pure
+            (lookupSession m (stdSessionId h))
+          maybe (assertFailure "no live stream") (pure . dsResource)
+            (lookupSingle (ssOps st) SlotDigest >>= activeDigest >>= streamOf)
+        refusal label call = do
+          initStdDigest ctx h
+          rid <- live
+          before <- digestExport (siBackend inst) rid
+          assertBool (label ++ ": context live") (isJust before)
+          rv <- call
+          assertBool (label ++ ": refused") (rv /= rvOK)
+          after <- digestExport (siBackend inst) rid
+          assertEqual (label ++ ": context released") Nothing after
+    refusal "C guard" (haskokiStdTerminateSlot ctx h 0 >> pure (CULong 7))
+    refusal "null data" (haskokiStdDigestUpdate ctx h nullPtr 5)
+    refusal "bad key" (haskokiStdDigestKey ctx h 0x7777)
