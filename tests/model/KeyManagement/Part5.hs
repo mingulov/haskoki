@@ -2716,7 +2716,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
       hh <- handleOf (pcOutputs c !! 1)
       m' <- expectRight (publishDelta m1 (pcDelta c))
       Just ost <- pure (resolveHandle m' hh)
-      assertKemHistory "encaps generic" (osAttrs ost) False False
+      assertKemHistory "encaps generic" (osAttrs ost) False True
       case pcOutputs c !! 0 of
         NativeOutput (RegionBytes "ciphertext" _) bytes -> pure (m', bytes)
         o -> assertFailure ("no ciphertext: " ++ show o) >> undefined
@@ -2728,7 +2728,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
       hh <- handleOf (pcOutputs c !! 0)
       m' <- expectRight (publishDelta m2 (pcDelta c))
       Just ost <- pure (resolveHandle m' hh)
-      assertKemHistory "decaps generic" (osAttrs ost) False False
+      assertKemHistory "decaps generic" (osAttrs ost) False True
       pure m'
     other -> assertFailure ("decaps must plan, got: " ++ show other) >> undefined
   (m4, ctAes) <- case planKemEncaps m3 st mlKemMech pubH KemMl768 minimalAes intent of
@@ -2740,7 +2740,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
       Just ost <- pure (resolveHandle m' hh)
       assertEqual "encaps aes keytype" (Just (ValULong ckkAes))
         (Map.lookup AttrKeyType (osAttrs ost))
-      assertKemHistory "encaps aes" (osAttrs ost) False False
+      assertKemHistory "encaps aes" (osAttrs ost) False True
       case pcOutputs c !! 0 of
         NativeOutput (RegionBytes "ciphertext" _) bytes -> pure (m', bytes)
         o -> assertFailure ("no ciphertext: " ++ show o) >> undefined
@@ -2752,7 +2752,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
       hh <- handleOf (pcOutputs c !! 0)
       m' <- expectRight (publishDelta m4 (pcDelta c))
       Just ost <- pure (resolveHandle m' hh)
-      assertKemHistory "decaps aes" (osAttrs ost) False False
+      assertKemHistory "decaps aes" (osAttrs ost) False True
       pure m'
     other -> assertFailure ("decaps aes must plan, got: " ++ show other) >> undefined
   case planKemEncaps m5 st mlKemMech pubH KemMl768 explicit intent of
