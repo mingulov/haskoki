@@ -10145,8 +10145,8 @@ CKM_SHA512_224_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid
 CKM_SHA512_224_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_224_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA512_224_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA512_224_HMAC|verify|empty|present|GotValid False
-CKM_SHA512_224_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA512_224_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA512_224_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA512_224_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_224_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_224_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -10193,8 +10193,8 @@ CKM_SHA512_224_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInv
 CKM_SHA512_224_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_224_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA512_224_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA512_224_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA512_224_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA512_224_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA512_224_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA512_224_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_224_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_224_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -10730,8 +10730,8 @@ CKM_SHA512_256_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid
 CKM_SHA512_256_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_256_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA512_256_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA512_256_HMAC|verify|empty|present|GotValid False
-CKM_SHA512_256_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA512_256_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA512_256_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA512_256_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_256_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_256_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -10778,8 +10778,8 @@ CKM_SHA512_256_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInv
 CKM_SHA512_256_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_256_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA512_256_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA512_256_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA512_256_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA512_256_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA512_256_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA512_256_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_256_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA512_256_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -18620,8 +18620,8 @@ CKM_MD5_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac"
 CKM_MD5_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_MD5_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_MD5_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_MD5_HMAC|verify|empty|present|GotValid False
-CKM_MD5_HMAC|verify|empty|present-der|GotValid False
+CKM_MD5_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_MD5_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_MD5_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_MD5_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_MD5_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -18668,8 +18668,8 @@ CKM_MD5_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInvalid "h
 CKM_MD5_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_MD5_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_MD5_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_MD5_HMAC|msg-verify|empty|present|GotValid False
-CKM_MD5_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_MD5_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_MD5_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_MD5_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_MD5_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_MD5_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -19059,8 +19059,8 @@ CKM_SHA_1_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "hma
 CKM_SHA_1_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA_1_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA_1_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA_1_HMAC|verify|empty|present|GotValid False
-CKM_SHA_1_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA_1_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA_1_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA_1_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA_1_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA_1_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -19107,8 +19107,8 @@ CKM_SHA_1_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInvalid 
 CKM_SHA_1_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA_1_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA_1_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA_1_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA_1_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA_1_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA_1_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA_1_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA_1_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA_1_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -19936,8 +19936,8 @@ CKM_RIPEMD160_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid 
 CKM_RIPEMD160_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_RIPEMD160_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RIPEMD160_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_RIPEMD160_HMAC|verify|empty|present|GotValid False
-CKM_RIPEMD160_HMAC|verify|empty|present-der|GotValid False
+CKM_RIPEMD160_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_RIPEMD160_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_RIPEMD160_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_RIPEMD160_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_RIPEMD160_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -19984,8 +19984,8 @@ CKM_RIPEMD160_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInva
 CKM_RIPEMD160_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_RIPEMD160_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_RIPEMD160_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_RIPEMD160_HMAC|msg-verify|empty|present|GotValid False
-CKM_RIPEMD160_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_RIPEMD160_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_RIPEMD160_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_RIPEMD160_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_RIPEMD160_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_RIPEMD160_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -20375,8 +20375,8 @@ CKM_SHA256_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "hm
 CKM_SHA256_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA256_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA256_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA256_HMAC|verify|empty|present|GotValid False
-CKM_SHA256_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA256_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA256_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA256_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA256_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA256_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -20423,8 +20423,8 @@ CKM_SHA256_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInvalid
 CKM_SHA256_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA256_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA256_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA256_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA256_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA256_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA256_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA256_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA256_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA256_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -20814,8 +20814,8 @@ CKM_SHA224_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "hm
 CKM_SHA224_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA224_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA224_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA224_HMAC|verify|empty|present|GotValid False
-CKM_SHA224_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA224_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA224_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA224_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA224_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA224_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -20862,8 +20862,8 @@ CKM_SHA224_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInvalid
 CKM_SHA224_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA224_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA224_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA224_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA224_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA224_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA224_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA224_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA224_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA224_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -21253,8 +21253,8 @@ CKM_SHA384_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "hm
 CKM_SHA384_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA384_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA384_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA384_HMAC|verify|empty|present|GotValid False
-CKM_SHA384_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA384_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA384_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA384_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA384_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA384_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -21301,8 +21301,8 @@ CKM_SHA384_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInvalid
 CKM_SHA384_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA384_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA384_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA384_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA384_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA384_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA384_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA384_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA384_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA384_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -23007,8 +23007,8 @@ CKM_SHA3_256_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "
 CKM_SHA3_256_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_256_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA3_256_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA3_256_HMAC|verify|empty|present|GotValid False
-CKM_SHA3_256_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA3_256_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA3_256_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA3_256_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_256_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_256_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -23055,8 +23055,8 @@ CKM_SHA3_256_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInval
 CKM_SHA3_256_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_256_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA3_256_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA3_256_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA3_256_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA3_256_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA3_256_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA3_256_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_256_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_256_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -23592,8 +23592,8 @@ CKM_SHA3_224_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "
 CKM_SHA3_224_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_224_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA3_224_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA3_224_HMAC|verify|empty|present|GotValid False
-CKM_SHA3_224_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA3_224_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA3_224_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA3_224_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_224_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_224_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -23640,8 +23640,8 @@ CKM_SHA3_224_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInval
 CKM_SHA3_224_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_224_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA3_224_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA3_224_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA3_224_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA3_224_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA3_224_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA3_224_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_224_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_224_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -24177,8 +24177,8 @@ CKM_SHA3_384_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvalid "
 CKM_SHA3_384_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_384_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA3_384_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA3_384_HMAC|verify|empty|present|GotValid False
-CKM_SHA3_384_HMAC|verify|empty|present-der|GotValid False
+CKM_SHA3_384_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA3_384_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA3_384_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_384_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_384_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -24225,8 +24225,8 @@ CKM_SHA3_384_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamInval
 CKM_SHA3_384_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_384_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_SHA3_384_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_SHA3_384_HMAC|msg-verify|empty|present|GotValid False
-CKM_SHA3_384_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_SHA3_384_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_SHA3_384_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_SHA3_384_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_384_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_SHA3_384_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -40094,7 +40094,7 @@ CKM_CAMELLIA_MAC|sign|malformed|present|GotCryptoError CryptoFailed "driver: CBC
 CKM_CAMELLIA_MAC|sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_CAMELLIA_MAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_CAMELLIA_MAC|verify|empty|present|GotValid False
+CKM_CAMELLIA_MAC|verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_CAMELLIA_MAC|verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_CAMELLIA_MAC|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -40142,7 +40142,7 @@ CKM_CAMELLIA_MAC|msg-sign|malformed|present|GotCryptoError CryptoFailed "driver:
 CKM_CAMELLIA_MAC|msg-sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_CAMELLIA_MAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_CAMELLIA_MAC|msg-verify|empty|present|GotValid False
+CKM_CAMELLIA_MAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_CAMELLIA_MAC|msg-verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_CAMELLIA_MAC|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -41410,7 +41410,7 @@ CKM_ARIA_MAC|sign|malformed|present|GotCryptoError CryptoFailed "driver: CBC-MAC
 CKM_ARIA_MAC|sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_ARIA_MAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_ARIA_MAC|verify|empty|present|GotValid False
+CKM_ARIA_MAC|verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_ARIA_MAC|verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_ARIA_MAC|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -41458,7 +41458,7 @@ CKM_ARIA_MAC|msg-sign|malformed|present|GotCryptoError CryptoFailed "driver: CBC
 CKM_ARIA_MAC|msg-sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_ARIA_MAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_ARIA_MAC|msg-verify|empty|present|GotValid False
+CKM_ARIA_MAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_ARIA_MAC|msg-verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_ARIA_MAC|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -51059,7 +51059,7 @@ CKM_AES_MAC|sign|malformed|present|GotCryptoError CryptoFailed "driver: CBC-MAC 
 CKM_AES_MAC|sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_AES_MAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_MAC|verify|empty|present|GotValid False
+CKM_AES_MAC|verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_AES_MAC|verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_AES_MAC|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -51107,7 +51107,7 @@ CKM_AES_MAC|msg-sign|malformed|present|GotCryptoError CryptoFailed "driver: CBC-
 CKM_AES_MAC|msg-sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_AES_MAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_MAC|msg-verify|empty|present|GotValid False
+CKM_AES_MAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_AES_MAC|msg-verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_AES_MAC|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -52082,7 +52082,7 @@ CKM_AES_CMAC|sign|malformed|present|GotCryptoError CryptoFailed "driver: CMAC (m
 CKM_AES_CMAC|sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CMAC needs raw symmetric key bytes"
 CKM_AES_CMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_CMAC|verify|empty|present|GotValid False
+CKM_AES_CMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_AES_CMAC|verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CMAC needs raw symmetric key bytes"
 CKM_AES_CMAC|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -52130,7 +52130,7 @@ CKM_AES_CMAC|msg-sign|malformed|present|GotCryptoError CryptoFailed "driver: CMA
 CKM_AES_CMAC|msg-sign|malformed|present-der|GotCryptoError CryptoBadKey "driver" "CMAC needs raw symmetric key bytes"
 CKM_AES_CMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_CMAC|msg-verify|empty|present|GotValid False
+CKM_AES_CMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "mac"
 CKM_AES_CMAC|msg-verify|empty|present-der|GotCryptoError CryptoBadKey "driver" "CMAC needs raw symmetric key bytes"
 CKM_AES_CMAC|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -56755,8 +56755,8 @@ CKM_POLY1305|sign|malformed|present|GotCryptoError CryptoFailed "Poly1305 takes 
 CKM_POLY1305|sign|malformed|present-der|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
 CKM_POLY1305|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_POLY1305|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_POLY1305|verify|empty|present|GotValid False
-CKM_POLY1305|verify|empty|present-der|GotValid False
+CKM_POLY1305|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_POLY1305|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_POLY1305|verify|malformed|nokey|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
 CKM_POLY1305|verify|malformed|missing|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
 CKM_POLY1305|verify|malformed|present|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
@@ -56803,8 +56803,8 @@ CKM_POLY1305|msg-sign|malformed|present|GotCryptoError CryptoFailed "Poly1305 ta
 CKM_POLY1305|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
 CKM_POLY1305|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_POLY1305|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_POLY1305|msg-verify|empty|present|GotValid False
-CKM_POLY1305|msg-verify|empty|present-der|GotValid False
+CKM_POLY1305|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_POLY1305|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_POLY1305|msg-verify|malformed|nokey|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
 CKM_POLY1305|msg-verify|malformed|missing|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
 CKM_POLY1305|msg-verify|malformed|present|GotCryptoError CryptoFailed "Poly1305 takes empty mechanism parameters"
@@ -60992,8 +60992,8 @@ CKM_BLAKE2B_160_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvali
 CKM_BLAKE2B_160_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_160_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_BLAKE2B_160_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_BLAKE2B_160_HMAC|verify|empty|present|GotValid False
-CKM_BLAKE2B_160_HMAC|verify|empty|present-der|GotValid False
+CKM_BLAKE2B_160_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_BLAKE2B_160_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_BLAKE2B_160_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_160_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_160_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -61040,8 +61040,8 @@ CKM_BLAKE2B_160_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamIn
 CKM_BLAKE2B_160_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_160_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_BLAKE2B_160_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_BLAKE2B_160_HMAC|msg-verify|empty|present|GotValid False
-CKM_BLAKE2B_160_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_BLAKE2B_160_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_BLAKE2B_160_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_BLAKE2B_160_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_160_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_160_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -61723,8 +61723,8 @@ CKM_BLAKE2B_256_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvali
 CKM_BLAKE2B_256_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_256_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_BLAKE2B_256_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_BLAKE2B_256_HMAC|verify|empty|present|GotValid False
-CKM_BLAKE2B_256_HMAC|verify|empty|present-der|GotValid False
+CKM_BLAKE2B_256_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_BLAKE2B_256_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_BLAKE2B_256_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_256_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_256_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -61771,8 +61771,8 @@ CKM_BLAKE2B_256_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamIn
 CKM_BLAKE2B_256_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_256_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_BLAKE2B_256_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_BLAKE2B_256_HMAC|msg-verify|empty|present|GotValid False
-CKM_BLAKE2B_256_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_BLAKE2B_256_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_BLAKE2B_256_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_BLAKE2B_256_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_256_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_256_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -62454,8 +62454,8 @@ CKM_BLAKE2B_384_HMAC|sign|malformed|present|GotCryptoError CryptoMechParamInvali
 CKM_BLAKE2B_384_HMAC|sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_384_HMAC|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_BLAKE2B_384_HMAC|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_BLAKE2B_384_HMAC|verify|empty|present|GotValid False
-CKM_BLAKE2B_384_HMAC|verify|empty|present-der|GotValid False
+CKM_BLAKE2B_384_HMAC|verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_BLAKE2B_384_HMAC|verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_BLAKE2B_384_HMAC|verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_384_HMAC|verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_384_HMAC|verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
@@ -62502,8 +62502,8 @@ CKM_BLAKE2B_384_HMAC|msg-sign|malformed|present|GotCryptoError CryptoMechParamIn
 CKM_BLAKE2B_384_HMAC|msg-sign|malformed|present-der|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_384_HMAC|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_BLAKE2B_384_HMAC|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_BLAKE2B_384_HMAC|msg-verify|empty|present|GotValid False
-CKM_BLAKE2B_384_HMAC|msg-verify|empty|present-der|GotValid False
+CKM_BLAKE2B_384_HMAC|msg-verify|empty|present|GotCryptoError CryptoSigLenRange "macVerify"
+CKM_BLAKE2B_384_HMAC|msg-verify|empty|present-der|GotCryptoError CryptoSigLenRange "macVerify"
 CKM_BLAKE2B_384_HMAC|msg-verify|malformed|nokey|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_384_HMAC|msg-verify|malformed|missing|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"
 CKM_BLAKE2B_384_HMAC|msg-verify|malformed|present|GotCryptoError CryptoMechParamInvalid "hmac" "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"

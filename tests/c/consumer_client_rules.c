@@ -518,6 +518,40 @@ static void x509_range(void) {
   CHECK_RV(f->C_Sign(s, in, sizeof(in), out, &n), CKR_OK, "x509: below n");
 }
 
+/* A MAC of a wrong length is a length error, a wrong MAC of the right
+ * length is not (5.1.6). */
+static void mac_length(void) {
+  static const CK_BYTE value[32] = {3};
+  CK_BYTE msg[16] = {0};
+  struct {
+    CK_MECHANISM m;
+    CK_KEY_TYPE type;
+    CK_ULONG key, tag;
+  } rows[] = {{{CKM_SHA256_HMAC, NULL, 0}, CKK_GENERIC_SECRET, 32, 32},
+              {{CKM_AES_CMAC, NULL, 0}, CKK_AES, 16, 16},
+              {{CKM_AES_MAC, NULL, 0}, CKK_AES, 16, 8},
+              {{CKM_AES_XCBC_MAC, NULL, 0}, CKK_AES, 16, 16},
+              {{CKM_DES3_MAC, NULL, 0}, CKK_DES2, 16, 4},
+              {{CKM_POLY1305, NULL, 0}, CKK_POLY1305, 32, 16}};
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    CK_OBJECT_HANDLE h = import_key(rows[i].type, value, rows[i].key);
+    CK_BYTE tag[33];
+    CK_ULONG n = sizeof(tag);
+    CHECK_RV(f->C_SignInit(s, &rows[i].m, h), CKR_OK, "mac: sign init");
+    CHECK_RV(f->C_Sign(s, msg, 16, tag, &n), CKR_OK, "mac: sign");
+    CHECK(n == rows[i].tag, "mac %zu: %lu bytes", i, n);
+    for (CK_ULONG k = n - 1; k <= n + 1; k++) {
+      CK_RV want = k == n ? CKR_OK : CKR_SIGNATURE_LEN_RANGE;
+      CHECK_RV(f->C_VerifyInit(s, &rows[i].m, h), CKR_OK, "mac: init");
+      CHECK_RV(f->C_Verify(s, msg, 16, tag, k), want, "mac: length");
+    }
+    tag[0] ^= 1;
+    CHECK_RV(f->C_VerifyInit(s, &rows[i].m, h), CKR_OK, "mac: init");
+    CHECK_RV(f->C_Verify(s, msg, 16, tag, n), CKR_SIGNATURE_INVALID,
+             "mac: wrong tag");
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -556,6 +590,7 @@ int main(int argc, char **argv) {
   empty_date();
   set_token();
   x509_range();
+  mac_length();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

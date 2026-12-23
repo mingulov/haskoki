@@ -19,7 +19,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (driverCtEq)
+import Haskoki.Engine.Driver.Common (macVerdict)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Gcm (decodeGcmParams)
@@ -70,7 +70,7 @@ runGmacSign env mech params key input = case key of
     "GMAC needs raw symmetric key bytes"))
 
 -- | GMAC verify effects: recompute over the GCM route,
--- constant-time compare. A mismatch is the 'False' verdict,
+-- constant-time compare ('macVerdict'). A mismatch is the 'False' verdict,
 -- never a malfunction.
 runGmacVerify :: CryptoBackend b => BackendEnv b -> MechanismId -> ByteString -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
 runGmacVerify env mech params key input tag = case key of
@@ -79,9 +79,7 @@ runGmacVerify env mech params key input tag = case key of
       r <- aeadEncrypt env spec key iv input BS.empty
       pure $ case r of
         EngineFail err -> GotCryptoError (toCryptoError err)
-        EngineOk (_, want)
-          | driverCtEq want tag -> GotValid True
-          | otherwise -> GotValid False
+        EngineOk (_, want) -> macVerdict want tag
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: GMAC (mechanism, key length, params) rejected by the recipe"))
   _ -> pure (GotCryptoError (CryptoBadKey "driver"

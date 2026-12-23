@@ -207,7 +207,7 @@ caseHmacVerify = withBackend $ \env -> do
   assertBool "good tag verifies" ok
   let bad = BS.init hmacOut1 <> BS.singleton (BS.last hmacOut1 + 1)
   expectAuthFailed "verify tampered" =<< macVerify env spec' key hmacMsg1 bad
-  expectAuthFailed "verify truncated" =<< macVerify env spec' key hmacMsg1 (BS.take 16 hmacOut1)
+  expectSigLenRange "verify truncated" =<< macVerify env spec' key hmacMsg1 (BS.take 16 hmacOut1)
 
 casePoly1305Vector :: IO ()
 casePoly1305Vector = withBackend $ \env -> do
