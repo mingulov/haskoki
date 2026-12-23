@@ -62,6 +62,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 # gmp-devel for GHC, sdt.h for the probes, the rest for scripts/test-*.sh.
 RUN dnf -y -q install gcc make gmp-devel systemtap-sdt-devel git python3 gdb \
       libasan libubsan libtsan diffutils findutils which \
+      openssl openssh-clients opensc p11-kit pkcs11-provider \
  && dnf clean all
 RUN groupadd -o -g "$GID" "$USERNAME" && useradd -m -o -u "$UID" -g "$GID" "$USERNAME"
 COPY --from=openssl-build /opt/openssl-4.1.0 /opt/openssl-4.1.0
