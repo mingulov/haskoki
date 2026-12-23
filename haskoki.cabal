@@ -279,6 +279,7 @@ library haskoki-internal
     Haskoki.Ctl
     Haskoki.Ctl.Doctor
     Haskoki.Ctl.Init
+    Haskoki.Ctl.Live
     Haskoki.Ctl.Store
     Haskoki.FFI.Async
     Haskoki.FFI.Decode

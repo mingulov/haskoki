@@ -29,11 +29,12 @@ Every command owns its instance or works offline:
   verified backup (@--async-home@ migrates a store the async open
   created);
 * @store reset@ REFUSES a live (lock-held) store and resets an
-  offline one only with @--confirm-demo-reset@.
+  offline one only with @--confirm-demo-reset@;
+* @live@ edits the control file of a configuration.
 
-No command is described as remote live control: the CLI cannot touch
-another process's loaded module without an IPC transport (section 5), and
-the help text says so.
+No command reaches into another process. @live@ only writes the file; a
+module that has it configured looks at it by itself, and the help text
+says so.
 -}
 module Haskoki.Ctl
   ( CtlExit (..)
@@ -61,6 +62,7 @@ import Text.Read (readMaybe)
 
 import Haskoki.Ctl.Doctor (doctorCommand)
 import Haskoki.Ctl.Init (initCommand, isOption)
+import Haskoki.Ctl.Live (liveCommand)
 import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
@@ -115,7 +117,7 @@ data CtlExit = CtlExit
   } deriving (Eq, Show)
 
 -- | Help text. It names the owned-instance\/offline model and never
--- claims live control of another process.
+-- claims to reach into another process.
 ctlHelp :: String
 ctlHelp = unlines
   [ "haskoki-ctl - offline and owned-instance operator tool"
@@ -131,6 +133,7 @@ ctlHelp = unlines
   , "  haskoki-ctl store unlock --path FILE"
   , "  haskoki-ctl store check --path FILE --config FILE [--async-home]"
   , "  haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]"
+  , "  haskoki-ctl live --config FILE show | set KEY VALUE | clear"
   , ""
   , "Model: capabilities and scenario run own their module instance;"
   , "store commands are offline: check writes no database bytes (WAL sidecars"
@@ -138,8 +141,11 @@ ctlHelp = unlines
   , "unlock and migrate need the store owner stopped, and migrate writes a verified"
   , "backup first and a receipt last. --async-home makes check and"
   , "migrate use the async home catalog (a store created through"
-  , "the async open). There is no remote administration:"
-  , "this tool cannot mutate another process's loaded module."
+  , "the async open). live edits the file named by control.file, which a"
+  , "module loaded with that configuration checks on every call (keys:"
+  , "write_protected, token_present, fail, delay_ms, drop_sessions)."
+  , "There is no remote administration: this tool cannot reach into"
+  , "another process."
   ]
 
 -- ---------------------------------------------------------------------------
@@ -191,6 +197,7 @@ runCtl ("store" : "unlock" : rest) = do
     Just path -> unlockStore path
 runCtl ("store" : "check" : rest) = toCtlExit <$> storeCheckCommand rest
 runCtl ("store" : "migrate" : rest) = toCtlExit <$> storeMigrateCommand rest
+runCtl ("live" : rest) = toCtlExit <$> liveCommand rest
 runCtl [] = pure (CtlExit 2 "" ctlHelp)
 runCtl unknown = pure (CtlExit 2 "" ("unknown command: " ++ unwords unknown ++ "\n" ++ ctlHelp))
 
