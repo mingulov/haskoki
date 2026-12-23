@@ -1,7 +1,8 @@
 {- | CLI contract suite (hermetic).
 
 @config check@, @capabilities@, @scenario run@ against an owned
-instance, and help text that never claims live control. Store
+instance, the control file editor, and help text that never claims to
+reach into another process. Store
 subcommands live in the storage suite (needs file/SQLite deps).
 -}
 module CtlSpec (spec) where
@@ -15,6 +16,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Unique (hashUnique, newUnique)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
+import GHC.Clock (getMonotonicTimeNSec)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -38,7 +40,8 @@ spec = testGroup "Haskoki-ctl"
   , testCase "scenario run executes deterministically" caseScenario
   , testCase "scenario fixture carries no ignored rules" caseScenarioRulesEmpty
   , testCase "scenario file keeps a non-ASCII name" caseScenarioUtf8Name
-  , testCase "help never claims live control" caseHelpHonest
+  , testCase "help never claims to reach into another process" caseHelpHonest
+  , testCase "live edits the control file and refuses bad values" caseLive
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "interfaces line names configured and effective values" caseInterfacesEffective
   , testCase "scenario result names the simulator scope" caseScenarioScope
@@ -433,7 +436,54 @@ caseHelpHonest = do
   let h = ctlHelp ++ ceOut r
   assertBool "mentions owned instance" ("owned" `isInfixOf` h)
   assertBool "no remote-control claim" (not ("remote live control" `isInfixOf` h))
-  assertBool "no live-control claim" (not ("live control" `isInfixOf` h))
+  assertBool "says so" ("cannot reach into" `isInfixOf` h)
+
+-- | The editor round trip on the file a configuration names, and what
+-- it refuses: bad values leave the file alone, a file the module would
+-- ignore is an error until it is cleared.
+caseLive :: IO ()
+caseLive = bracket create removeDirectoryRecursive $ \dir -> do
+  let cfg = dir </> "haskoki.toml"
+      file = dir </> "live.toml"
+      live args = runCtl (["live", "--config", cfg] ++ args)
+      ok label args want = do
+        r <- live args
+        assertEqual (label ++ ": " ++ ceErr r) 0 (ceCode r)
+        assertBool (label ++ ": " ++ ceOut r) (want `isInfixOf` ceOut r)
+      refused label args want = do
+        r <- live args
+        assertEqual label 1 (ceCode r)
+        assertBool (label ++ ": " ++ ceErr r) (want `isInfixOf` ceErr r)
+  writeFile cfg "schema_version = 1\n"
+  refused "no control.file" ["show"] "no control file"
+  writeFile cfg ("[control]\nfile = \"" ++ file ++ "\"\n")
+  ok "no file yet" ["show"] "# no effects"
+  ok "set" ["set", "write_protected", "true"] "write_protected = true"
+  ok "set a list" ["set", "fail", "C_Sign:3:CKR_DEVICE_ERROR,C_Login:*:CKR_HOST_MEMORY"]
+    "fail = [\"C_Sign:3:CKR_DEVICE_ERROR\", \"C_Login:*:CKR_HOST_MEMORY\"]"
+  text <- BC8.unpack <$> BS.readFile file
+  assertBool "both settings are in the file"
+    ("write_protected = true" `isInfixOf` text && "C_Login" `isInfixOf` text)
+  refused "a misspelled function" ["set", "delay_ms", "C_Sing:5"] "C_Sing"
+  refused "an unknown key" ["set", "delays", "C_Sign:5"] "delays"
+  after <- BC8.unpack <$> BS.readFile file
+  assertEqual "a refused value leaves the file alone" text after
+  writeFile file "write_protected = perhaps\n"
+  refused "a bad file" ["show"] "bad value"
+  ok "clear" ["clear"] "# no effects"
+  gone <- doesFileExist file
+  assertBool "clear removes the file" (not gone)
+  ok "clear twice" ["clear"] "# no effects"
+  mapM_ (\args -> runCtl args >>= assertEqual (unwords args) 2 . ceCode)
+    [["live"], ["live", "show"], ["live", "--config", cfg], ["live", "--config", "--x", "show"]]
+  where
+    create = do
+      base <- getTemporaryDirectory
+      unique <- hashUnique <$> newUnique
+      now <- getMonotonicTimeNSec
+      let dir = base </> ("haskoki-ctl-live-" ++ show now ++ "-" ++ show unique)
+      createDirectory dir
+      pure dir
 
 -- | The scenario-file loader shares the control parser: a raw UTF-8
 -- scenario name parses to the same code points (control).
