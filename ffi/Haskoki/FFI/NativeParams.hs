@@ -92,9 +92,8 @@ Covered structs (caller-native layout, offsets derived from
   inline @CK_SSL3_RANDOM_DATA@ plus @pVersion@): both randoms
   chase under 'maxInputBytes' (exact 32 bytes each - the
   canonical profile) and re-encode at the legacy PRF with the
-  fixed @"master secret"@ label; @pVersion@ is NULL-or-live
-  (never written back - the oracle never asserts it), so the
-  pointer is not even read.
+  fixed @"master secret"@ label; @pVersion@ is an output, see
+  'masterVersionSlot'.
 * TLS 1.2 master (@CK_TLS12_MASTER_KEY_DERIVE_PARAMS@: the
   randoms, @pVersion@, the PRF hash id): as above, with the
   PRF id mapping through 'tlsKdfPrfCodeFor' onto a hash code
@@ -145,6 +144,7 @@ module Haskoki.FFI.NativeParams
   , sp800NativeSize
   , tlsPrfStructToCanonical
   , tlsPrfNativeSize
+  , masterVersionSlot
   , normalizeTlsKdfMasterParams
   , normalizeTlsKdfTls12MasterParams
   , normalizeTlsKdfExtParams
@@ -1219,12 +1219,30 @@ chaseSsl3Random pRand = do
   mSrv <- chaseBytes pSrv srvLen
   pure ((,) <$> mCli <*> mSrv)
 
+-- | The @pVersion@ output pointer of a master-key derive struct
+-- whose base key is a pre-master key with a protocol version in
+-- its first two bytes ('nullPtr' when the client passes none).
+-- The Diffie-Hellman rows have no version in the base key, and a
+-- wrong-sized image has no slot.
+masterVersionSlot :: MechanismId -> Ptr Word8 -> Word64 -> IO (Maybe (Ptr Word8))
+masterVersionSlot (MechanismId mech) pParams paramsLen =
+  case lookup mech rows of
+    Just (size, off) | paramsLen == fromIntegral size -> Just <$> peekByteOff pParams off
+    _ -> pure Nothing
+  where
+    rows =
+      [ (mustGeneratedId "CKM_SSL3_MASTER_KEY_DERIVE", (ssl3MasterNativeSize, ssl3RandomSize))
+      , (mustGeneratedId "CKM_TLS_MASTER_KEY_DERIVE", (tlsKdfMasterNativeSize, ssl3RandomSize))
+      , (mustGeneratedId "CKM_TLS12_MASTER_KEY_DERIVE", (tlsKdfTls12MasterNativeSize, ssl3RandomSize))
+      , ( mustGeneratedId "CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE"
+        , (tlsKdfExtNativeSize, 2 * wordSize + ptrSize))
+      ]
+
 -- | Normalize one TLS 1.0 master struct: the native
 -- @CK_SSL3_MASTER_KEY_DERIVE_PARAMS@ image at
 -- @pParams@/@paramsLen@ onto the canonical @tls-kdf-params\/1@
 -- image. Wrong-sized images and refused random chases refuse
--- ('Nothing'); @pVersion@ (NULL-or-live, never written back)
--- is not even read.
+-- ('Nothing').
 normalizeTlsKdfMasterParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
 normalizeTlsKdfMasterParams pParams paramsLen
   | paramsLen /= fromIntegral tlsKdfMasterNativeSize = pure Nothing
@@ -1568,8 +1586,7 @@ normalizeSsl3KeyMatParams pParams paramsLen
 -- @CK_SSL3_MASTER_KEY_DERIVE_PARAMS@ image at
 -- @pParams@/@paramsLen@ onto the canonical
 -- @ssl3-master-params\/1@ image. Wrong-sized images and
--- refused random chases refuse ('Nothing'); @pVersion@
--- (NULL-or-live, never written back) is not even read.
+-- refused random chases refuse ('Nothing').
 normalizeSsl3MasterParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
 normalizeSsl3MasterParams pParams paramsLen
   | paramsLen /= fromIntegral ssl3MasterNativeSize = pure Nothing

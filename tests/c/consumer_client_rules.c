@@ -1,0 +1,163 @@
+/* tests/c/consumer_client_rules.c - calls that a normal client makes
+ * and the answer that PKCS#11 v3.2 promises for them.
+ *
+ * Standalone C consumer (non-Haskell executable): dlopen()s the built
+ * libhaskoki shared module and drives it through the pinned 3.2 headers.
+ * This TU deliberately includes ONLY the pinned vendor headers; it never
+ * consumes provider-generated artifacts (enforced by the driver script's
+ * independence guard).
+ *
+ * Compile with -Ispec/vendor. Part of scripts/test-consumers.sh.
+ * Usage: consumer_client_rules <path-to-libhaskoki.so>
+ */
+#define _POSIX_C_SOURCE 200809L
+
+#define CK_PTR *
+#define CK_DECLARE_FUNCTION(returnType, name) returnType name
+#define CK_DECLARE_FUNCTION_POINTER(returnType, name) returnType(*name)
+#define CK_CALLBACK_FUNCTION(returnType, name) returnType(*name)
+#include "pkcs11.h"
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_failures = 0;
+
+#define CHECK(cond, ...)                                                   \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+      g_failures++;                                                        \
+    }                                                                      \
+  } while (0)
+
+#define CHECK_RV(got, want, tag)                                           \
+  do {                                                                     \
+    CK_RV rv_ = (got);                                                     \
+    CHECK(rv_ == (want), "%s: 0x%lx, want 0x%lx", (tag),                   \
+          (unsigned long)rv_, (unsigned long)(want));                      \
+  } while (0)
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+static CK_FUNCTION_LIST_PTR f = NULL;
+static CK_SESSION_HANDLE s;
+static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+static CK_OBJECT_CLASS secret = CKO_SECRET_KEY;
+static CK_KEY_TYPE generic = CKK_GENERIC_SECRET;
+
+/* Import a readable session secret key with every usage. */
+static CK_OBJECT_HANDLE import_key(CK_KEY_TYPE type, const CK_BYTE *value,
+                                   CK_ULONG len) {
+  CK_OBJECT_HANDLE h = 0;
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                      {CKA_KEY_TYPE, &type, sizeof(type)},
+                      {CKA_VALUE, (void *)value, len},
+                      {CKA_SENSITIVE, &bFalse, sizeof(bFalse)},
+                      {CKA_EXTRACTABLE, &bTrue, sizeof(bTrue)},
+                      {CKA_ENCRYPT, &bTrue, sizeof(bTrue)},
+                      {CKA_DECRYPT, &bTrue, sizeof(bTrue)},
+                      {CKA_SIGN, &bTrue, sizeof(bTrue)},
+                      {CKA_VERIFY, &bTrue, sizeof(bTrue)},
+                      {CKA_WRAP, &bTrue, sizeof(bTrue)},
+                      {CKA_UNWRAP, &bTrue, sizeof(bTrue)},
+                      {CKA_DERIVE, &bTrue, sizeof(bTrue)}};
+  CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_OK, "import key");
+  return h;
+}
+
+/* The pre-master key carries the version the client asked for; the
+ * derive call returns it, and the key length is implicit. */
+static void tls_master(void) {
+  CK_BYTE pre[48], cr[32], sr[32], hash[32];
+  CK_SSL3_RANDOM_DATA rnd = {cr, sizeof(cr), sr, sizeof(sr)};
+  CK_VERSION v;
+  CK_SSL3_MASTER_KEY_DERIVE_PARAMS p10 = {rnd, &v};
+  CK_TLS12_MASTER_KEY_DERIVE_PARAMS p12 = {rnd, &v, CKM_SHA256};
+  CK_TLS12_EXTENDED_MASTER_KEY_DERIVE_PARAMS pext = {CKM_SHA256, hash,
+                                                     sizeof(hash), &v};
+  struct {
+    const char *name;
+    CK_MECHANISM m;
+    int returnsVersion;
+  } rows[] = {
+      {"ssl3 master", {CKM_SSL3_MASTER_KEY_DERIVE, &p10, sizeof(p10)}, 1},
+      {"tls master", {CKM_TLS_MASTER_KEY_DERIVE, &p10, sizeof(p10)}, 1},
+      {"tls12 master", {CKM_TLS12_MASTER_KEY_DERIVE, &p12, sizeof(p12)}, 1},
+      {"extended master",
+       {CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE, &pext, sizeof(pext)},
+       1},
+      {"tls master dh", {CKM_TLS_MASTER_KEY_DERIVE_DH, &p10, sizeof(p10)}, 0},
+  };
+  CK_ULONG len = 48;
+  CK_ATTRIBUTE t[] = {{CKA_SENSITIVE, &bFalse, sizeof(bFalse)},
+                      {CKA_EXTRACTABLE, &bTrue, sizeof(bTrue)},
+                      {CKA_CLASS, &secret, sizeof(secret)},
+                      {CKA_KEY_TYPE, &generic, sizeof(generic)},
+                      {CKA_VALUE_LEN, &len, sizeof(len)}};
+  CK_OBJECT_HANDLE base, h;
+  size_t i;
+
+  memset(pre, 0x5a, sizeof(pre));
+  pre[0] = 3;
+  pre[1] = 2;
+  memset(cr, 1, sizeof(cr));
+  memset(sr, 2, sizeof(sr));
+  memset(hash, 3, sizeof(hash));
+  base = import_key(CKK_GENERIC_SECRET, pre, sizeof(pre));
+  for (i = 0; i < COUNT(rows); i++) {
+    v.major = v.minor = 9;
+    CHECK_RV(f->C_DeriveKey(s, &rows[i].m, base, t, COUNT(t), &h), CKR_OK,
+             rows[i].name);
+    if (rows[i].returnsVersion) {
+      CHECK(v.major == 3 && v.minor == 2, "%s: version %d.%d, want 3.2",
+            rows[i].name, v.major, v.minor);
+    } else {
+      CHECK(v.major == 9 && v.minor == 9, "%s: version was written",
+            rows[i].name);
+    }
+  }
+  /* No version pointer: nothing to write, the key is still derived. */
+  p10.pVersion = NULL;
+  CHECK_RV(f->C_DeriveKey(s, &rows[1].m, base, t, COUNT(t), &h), CKR_OK,
+           "tls master without version pointer");
+}
+
+int main(int argc, char **argv) {
+  void *so;
+  CK_C_GetFunctionList getList;
+  CK_SLOT_ID slots[16];
+  CK_ULONG n = COUNT(slots);
+
+  if (argc != 2) {
+    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
+    return 2;
+  }
+  so = dlopen(argv[1], RTLD_NOW);
+  if (so == NULL) {
+    fprintf(stderr, "dlopen: %s\n", dlerror());
+    return 2;
+  }
+  *(void **)(&getList) = dlsym(so, "C_GetFunctionList");
+  if (getList == NULL || getList(&f) != CKR_OK ||
+      f->C_Initialize(NULL) != CKR_OK ||
+      f->C_GetSlotList(CK_TRUE, slots, &n) != CKR_OK || n == 0 ||
+      f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL,
+                       NULL, &s) != CKR_OK ||
+      f->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4) != CKR_OK) {
+    printf("FAIL: setup\n");
+    return 1;
+  }
+  tls_master();
+  CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
+  if (g_failures != 0) {
+    printf("consumer_client_rules: %d FAILURES\n", g_failures);
+    return 1;
+  }
+  printf("consumer_client_rules: all checks passed\n");
+  return 0;
+}

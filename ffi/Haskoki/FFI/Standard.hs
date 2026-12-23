@@ -362,7 +362,7 @@ import Haskoki.FFI.MessageParams
   , decodeMessageSignNextFrame
   , decodeMessageVerifyNextFrame
   )
-import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
+import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
 import Haskoki.Model
   ( Model (..)
   , HandleBinding (..)
@@ -7142,9 +7142,21 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
                             (Just (ExternalHandle (fromIntegral baseH))) rv
                           Right hs -> do
                             rv <- publishHandles wb hs
+                            when (rv == ckrOk) (publishVersion m mid)
                             usdtTerminalKey inst F_DeriveKey mid BS.empty
                               (Just (ExternalHandle (fromIntegral baseH))) rv
   where
+    -- A master-key derive tells the caller which protocol version
+    -- the client put into the pre-master key: a server compares it
+    -- to detect a version rollback.
+    publishVersion m mid = do
+      mSlot <- masterVersionSlot mid pParams paramsLen
+      case (mSlot, resolveHandle m (ExternalHandle (fromIntegral baseH)) >>= keyBytesOf) of
+        (Just slot, Just mat)
+          | slot /= nullPtr, BS.length mat >= 2 -> do
+              pokeByteOff slot 0 (BS.index mat 0)
+              pokeByteOff slot 1 (BS.index mat 1)
+        _ -> pure ()
     publishHandles phun hs = case (phun, hs) of
       (WbNone, [oh]) -> poke phKey (CULong oh) >> pure ckrOk
       (WbSp800 slots, oh : rest)
