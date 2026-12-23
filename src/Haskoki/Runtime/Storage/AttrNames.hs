@@ -67,6 +67,7 @@ attrName t = case t of
   AttrPublicKeyInfo -> "public_key_info"
   AttrHashOfSubjectPublicKey -> "hash_of_subject_public_key"
   AttrHashOfIssuerPublicKey -> "hash_of_issuer_public_key"
+  AttrNameHashAlgorithm -> "name_hash_algorithm"
   AttrPrime -> "prime"
   AttrSubprime -> "subprime"
   AttrBase -> "base"
@@ -133,6 +134,7 @@ nameAttr s = case s of
   "public_key_info" -> Just AttrPublicKeyInfo
   "hash_of_subject_public_key" -> Just AttrHashOfSubjectPublicKey
   "hash_of_issuer_public_key" -> Just AttrHashOfIssuerPublicKey
+  "name_hash_algorithm" -> Just AttrNameHashAlgorithm
   "prime" -> Just AttrPrime
   "subprime" -> Just AttrSubprime
   "base" -> Just AttrBase
@@ -210,6 +212,7 @@ decodeAttrValue t j = case t of
   AttrPublicKeyInfo -> bytesOf j
   AttrHashOfSubjectPublicKey -> bytesOf j
   AttrHashOfIssuerPublicKey -> bytesOf j
+  AttrNameHashAlgorithm -> ulongOf j
   AttrPrime -> bytesOf j
   AttrSubprime -> bytesOf j
   AttrBase -> bytesOf j

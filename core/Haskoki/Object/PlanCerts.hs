@@ -130,5 +130,6 @@ certImmutable :: [AttributeType]
 certImmutable =
   [ AttrClass, AttrCertificateType, AttrValue, AttrSubject, AttrIssuer, AttrSerialNumber
   , AttrPublicKeyInfo, AttrHashOfSubjectPublicKey, AttrHashOfIssuerPublicKey
+  , AttrNameHashAlgorithm
   , AttrTrusted, AttrCertificateCategory, AttrStartDate, AttrEndDate
   ]

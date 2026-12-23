@@ -24,6 +24,7 @@ import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
+  , attributeTypeByName
   , encodeValue
   , maxAttributeBytes
   )
@@ -85,6 +86,7 @@ spec = testGroup "Certificates"
     , testCase "caseTrustedAtomicity" caseTrustedAtomicity
     , testCase "caseSetterPrecedence" caseSetterPrecedence
     , testCase "caseNewAttrShapes" caseNewAttrShapes
+    , testCase "caseNameHashAlgorithm" caseNameHashAlgorithm
     ]
   , testGroup "T-C04"
     [ testCase "caseSuppliedOpaque" caseSuppliedOpaque
@@ -95,6 +97,16 @@ spec = testGroup "Certificates"
     , testCase "caseValidationGenericPinned" caseValidationGenericPinned
     ]
   ]
+
+-- | CKA_NAME_HASH_ALGORITHM names the hash of the public-key hash
+-- attributes; a certificate stores it.
+caseNameHashAlgorithm :: IO ()
+caseNameHashAlgorithm = case attributeTypeByName "CKA_NAME_HASH_ALGORITHM" of
+  Nothing -> assertFailure "CKA_NAME_HASH_ALGORITHM is not modeled"
+  Just nameHash -> do
+    (sid, m0) <- openSession seeded
+    (pc, _) <- runCommit m0 (createReq sid (certAttrs ++ [(nameHash, ValULong 0x250)]))
+    assertEqual "create" CKR_OK (pcCode pc)
 
 certClass :: Word64
 certClass = mustClassId "CKO_CERTIFICATE"
@@ -535,6 +547,7 @@ caseCertImmutableMatrix = do
         , (AttrPublicKeyInfo, ValBytes "other-pki")
         , (AttrHashOfSubjectPublicKey, ValBytes "other-h1")
         , (AttrHashOfIssuerPublicKey, ValBytes "other-h2")
+        , (AttrNameHashAlgorithm, ValULong 0x260)
         , trustedFalse
         , (AttrCertificateCategory, ValULong 9)
         , (AttrStartDate, ValBytes "20250101")
