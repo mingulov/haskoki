@@ -106,6 +106,8 @@ detailFor code why = case code of
   CKR_ACTION_PROHIBITED -> DenyKeyBinding why
   CKR_OBJECT_HANDLE_INVALID -> DenyBadParams why
   CKR_KEY_HANDLE_INVALID -> DenyBadParams why
+  CKR_WRAPPING_KEY_HANDLE_INVALID -> DenyBadParams why
+  CKR_UNWRAPPING_KEY_HANDLE_INVALID -> DenyBadParams why
   CKR_KEY_FUNCTION_NOT_PERMITTED -> DenyKeyBinding why
   CKR_KEY_UNEXTRACTABLE -> DenyKeyBinding why
   CKR_KEY_NOT_WRAPPABLE -> DenyKeyBinding why
@@ -237,11 +239,19 @@ interpretError fid terr = case terr of
     CryptoBadParam _ _ -> badParamCode fid
     CryptoBadKey _ _ -> badKeyCode fid
     CryptoMechParamInvalid _ _ -> CKR_MECHANISM_PARAM_INVALID
-    CryptoAuthFailed _ -> CKR_ENCRYPTED_DATA_INVALID
+    CryptoAuthFailed _ -> authFailedCode fid
     CryptoSigLenRange _ -> CKR_SIGNATURE_LEN_RANGE
     CryptoInvalidState _ _ -> CKR_GENERAL_ERROR
     CryptoNative {} -> CKR_GENERAL_ERROR
     CryptoResourceGone _ _ -> resourceGoneCode fid
+
+-- | Failed-authentication cell: unwrap legs name the wrapped key,
+-- everything else the ciphertext.
+authFailedCode :: FunctionId -> ReturnCode
+authFailedCode fid = case fid of
+  F_UnwrapKey -> CKR_WRAPPED_KEY_INVALID
+  F_UnwrapKeyAuthenticated -> CKR_WRAPPED_KEY_INVALID
+  _ -> CKR_ENCRYPTED_DATA_INVALID
 
 -- | Bad-key cell: the backend rejected bound key material. Sign,
 -- verify, cipher and message execution legs take the 5.1.1

@@ -17,12 +17,12 @@
  *   - sufficient buffer lands 64 bytes
  *   - unwrap with the same AAD recovers the target value byte for byte
  *   - wrong AAD, a tampered blob, a different valid-length IV, or
- *     the wrong wrapping key unwraps to CKR_ENCRYPTED_DATA_INVALID
+ *     the wrong wrapping key unwraps to CKR_WRAPPED_KEY_INVALID
  *     with no object minted
  *   - NULL mechanism is CKR_ARGUMENTS_BAD on both entries
  *   - a non-CBC mechanism is CKR_MECHANISM_INVALID
  *   - a short IV is CKR_ARGUMENTS_BAD
- *   - a misframed blob is CKR_ARGUMENTS_BAD
+ *   - a misframed blob is CKR_WRAPPED_KEY_LEN_RANGE
  *   - a template without the key type is CKR_TEMPLATE_INCOMPLETE
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
@@ -353,19 +353,19 @@ static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
     probe = 0;
     rv = pUnwrap(sess, &wm, wrapKey, blob, 64, utmpl, 3,
                  (CK_BYTE_PTR)wrongAad, sizeof(wrongAad), &probe);
-    CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID && probe == 0,
+    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
            "%s: wrong AAD refused, no object", tag);
     memcpy(tampered, blob, 64);
     tampered[7] ^= 0xFF;
     probe = 0;
     rv = pUnwrap(sess, &wm, wrapKey, tampered, 64, utmpl, 3,
                  (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID && probe == 0,
+    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
            "%s: tampered blob refused, no object", tag);
     probe = 0;
     rv = pUnwrap(sess, &wm, wrapKey2, blob, 64, utmpl, 3,
                  (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID && probe == 0,
+    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
            "%s: wrong wrapping key refused, no object", tag);
     memcpy(iv2, iv, sizeof(iv));
     iv2[0] ^= 0xFF;
@@ -375,7 +375,7 @@ static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
     probe = 0;
     rv = pUnwrap(sess, &wm2, wrapKey, blob, 64, utmpl, 3,
                  (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID && probe == 0,
+    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
            "%s: wrong IV refused, no object", tag);
   }
 
@@ -399,7 +399,7 @@ static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
     probe = 0;
     rv = pUnwrap(sess, &wm, wrapKey, blob, 33, utmpl, 3,
                  (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_ARGUMENTS_BAD && probe == 0,
+    CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE && probe == 0,
            "%s: misframed blob refused", tag);
     probe = 0;
     rv = pUnwrap(sess, &wm, wrapKey, blob, 64, noType, 2,

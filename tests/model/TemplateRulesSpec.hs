@@ -104,7 +104,7 @@ spec = testGroup "Template rules"
   , testCase "checkRules refuses forbidden-present" caseForbiddenPresent
   , testCase "AES keygen without VALUE_LEN is incomplete" caseAesMissingLen
   , testCase "EC pair without curve is incomplete" caseEcMissingCurve
-  , testCase "EC pair off-set curve is mechanism-invalid" caseEcOffSetCurve
+  , testCase "EC pair off-set curve is unsupported" caseEcOffSetCurve
   , testCase "RSA pair without modulus bits is incomplete" caseRsaMissingBits
   , testCase "wrong class value is inconsistent" caseWrongClass
   , testCase "wrong key type value is inconsistent" caseWrongKeyType
@@ -374,16 +374,16 @@ caseEcMissingCurve = do
 caseEcOffSetCurve :: IO ()
 caseEcOffSetCurve = do
   -- Only covered curves plan; brainpoolP160r1 (a real curve
-  -- outside the engine set) is mechanism-invalid, never
-  -- substituted.
+  -- outside the engine set, so it arrives as its DER OID) is
+  -- unsupported, never substituted.
   let pubT = [ (AttrClass, ValULong ckoPublicKey)
              , (AttrKeyType, ValULong ckkEc)
-             , (AttrEcParams, ValBytes "brainpoolP160r1")
+             , (AttrEcParams, ValBytes "\x06\x09\x2b\x24\x03\x03\x02\x08\x01\x01\x01")
              ]
       privT = [(AttrClass, ValULong ckoPrivateKey)]
   case planGenerateKeyPair defaultRules emptyModel testSession ecKeyPairGenMech pubT privT of
     KeyDenied (KeyDeny code _) -> assertEqual "mechanism code"
-      CKR_MECHANISM_INVALID code
+      CKR_CURVE_NOT_SUPPORTED code
     other -> assertFailure ("must deny, got: " ++ show other)
 
 caseRsaMissingBits :: IO ()

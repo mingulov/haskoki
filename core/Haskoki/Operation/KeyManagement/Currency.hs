@@ -295,7 +295,7 @@ finishWork model st pw res
   (PwUnwrap po _, GotBytes bs) -> case unpadPkcs7 16 bs of
     Just mat -> publishUnwrap mat po
     Nothing -> Reject Rejection
-      { rejCode = CKR_ENCRYPTED_DATA_INVALID
+      { rejCode = CKR_WRAPPED_KEY_INVALID
       , rejOutputs = []
       , rejDelta = StateDelta []
       , rejReleases = []
@@ -307,12 +307,12 @@ finishWork model st pw res
   (PwUnwrapRaw po, GotBytes bs) ->
     publishUnwrap bs po
   -- KW-PKCS7 answers the padded image: strip the 8-quantum
-  -- framing (a corrupt pad is ENCRYPTED_DATA_INVALID, like the
+  -- framing (a corrupt pad is WRAPPED_KEY_INVALID, like the
   -- CBC path, and publishes nothing).
   (PwUnwrapPad8 po, GotBytes bs) -> case unpadPkcs7 8 bs of
     Just mat -> publishUnwrap mat po
     Nothing -> Reject Rejection
-      { rejCode = CKR_ENCRYPTED_DATA_INVALID
+      { rejCode = CKR_WRAPPED_KEY_INVALID
       , rejOutputs = []
       , rejDelta = StateDelta []
       , rejReleases = []
