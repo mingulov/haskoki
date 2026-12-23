@@ -226,6 +226,18 @@ DES equivalents) emit the releasable prefix per update and retain the suffix.
 AEAD, asymmetric, CTS, OFB, key-wrap, XTS, and RC4 accumulate input instead.
 The proxy imposes its own separate request limit.
 
+## Optional parts that are not served
+
+- IKE derives: no rekey (`bRekey`), no previous key (`hPrevKey`), no seed key
+  for PRF+, and no AES-XCBC or AES-CMAC as the PRF.
+- SP800-108 KDFs: the DKM length field is required.
+- `CKM_EXTRACT_KEY_FROM_KEY`: a sensitive or unextractable base key is refused;
+  the derived key does not take over the protection.
+- `CKM_CHACHA20` and `CKM_CHACHA20_POLY1305`: a 32-bit counter and a 96-bit
+  nonce only, no 64-bit ones.
+- `CKA_CHECK_VALUE`: ignored in a template that creates a key, never checked
+  or served.
+
 ## Random and seed semantics
 
 `C_GenerateRandom` and `C_SeedRandom` are served through all four tables.
