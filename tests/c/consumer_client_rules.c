@@ -252,6 +252,38 @@ static void unwrap_private(void) {
   }
 }
 
+static CK_OBJECT_HANDLE g_rsa_pub, g_rsa_prv; /* 2048 bits */
+
+static void rsa_pair(void) {
+  CK_ULONG bits = 2048;
+  CK_MECHANISM gen = {CKM_RSA_PKCS_KEY_PAIR_GEN, NULL, 0};
+  CK_ATTRIBUTE pt[] = {{CKA_MODULUS_BITS, &bits, sizeof(bits)},
+                       {CKA_VERIFY, &bTrue, sizeof(bTrue)},
+                       {CKA_ENCRYPT, &bTrue, sizeof(bTrue)}};
+  CK_ATTRIBUTE st[] = {{CKA_SIGN, &bTrue, sizeof(bTrue)},
+                       {CKA_DECRYPT, &bTrue, sizeof(bTrue)}};
+  CHECK_RV(f->C_GenerateKeyPair(s, &gen, pt, COUNT(pt), st, COUNT(st),
+                                &g_rsa_pub, &g_rsa_prv),
+           CKR_OK, "rsa pair");
+}
+
+/* CKM_RSA_PKCS takes data of any length up to k - 11, also none. */
+static void rsa_empty_data(void) {
+  CK_MECHANISM m = {CKM_RSA_PKCS, NULL, 0};
+  CK_BYTE sig[256], none = 0;
+  CK_ULONG n = sizeof(sig);
+  CHECK_RV(f->C_SignInit(s, &m, g_rsa_prv), CKR_OK, "rsa empty: sign init");
+  CHECK_RV(f->C_Sign(s, &none, 0, sig, &n), CKR_OK, "rsa empty: sign");
+  CHECK_RV(f->C_VerifyInit(s, &m, g_rsa_pub), CKR_OK, "rsa empty: init");
+  CHECK_RV(f->C_Verify(s, &none, 0, sig, n), CKR_OK, "rsa empty: verify");
+  /* A signature over other data stays wrong for no data. */
+  CHECK_RV(f->C_SignInit(s, &m, g_rsa_prv), CKR_OK, "rsa one byte: sign init");
+  CHECK_RV(f->C_Sign(s, &none, 1, sig, &n), CKR_OK, "rsa one byte: sign");
+  CHECK_RV(f->C_VerifyInit(s, &m, g_rsa_pub), CKR_OK, "rsa one byte: init");
+  CHECK_RV(f->C_Verify(s, &none, 0, sig, n), CKR_SIGNATURE_INVALID,
+           "rsa one byte: verify as no data");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -280,6 +312,8 @@ int main(int argc, char **argv) {
   tls_master();
   ike();
   unwrap_private();
+  rsa_pair();
+  rsa_empty_data();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

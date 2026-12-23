@@ -5043,6 +5043,35 @@ end:
     return rc;
 }
 
+static long x509_pub_op(OSSL_LIB_CTX *ctx, const char *propq, EVP_PKEY *pkey,
+                        const unsigned char *in, size_t k,
+                        unsigned char **out);
+
+/* Verify a PKCS#1 v1.5 signature over empty data. libcrypto takes the
+ * empty recovered data for a failure, so compare the whole block:
+ * 00 01 FF..FF 00. Returns 1, 0 or a negative HSK_OSSL4_ERR_* code. */
+static int rsa_verify_empty(OSSL_LIB_CTX *ctx, const char *propq,
+                            EVP_PKEY *pkey, const unsigned char *sig,
+                            size_t k)
+{
+    unsigned char *em = NULL;
+    size_t i;
+    int ok = 1;
+    long n = x509_pub_op(ctx, propq, pkey, sig, k, &em);
+
+    if (n == HSK_OSSL4_ERR_NOMEM)
+        return HSK_OSSL4_ERR_NOMEM;
+    if (n < 0) /* not below the modulus: no signature of this key */
+        return 0;
+    for (i = 0; i < k; i++) {
+        unsigned char want = i == 0 || i == k - 1 ? 0x00 : i == 1 ? 0x01 : 0xFF;
+        if (em[i] != want)
+            ok = 0;
+    }
+    OPENSSL_free(em);
+    return ok;
+}
+
 int hsk_ossl4_rsa_verify(OSSL_LIB_CTX *ctx, const char *mdname,
                          const char *propq, const unsigned char *pub_der,
                          size_t pub_len, const unsigned char *msg,
@@ -5094,6 +5123,8 @@ int hsk_ossl4_rsa_verify(OSSL_LIB_CTX *ctx, const char *mdname,
         if (!EVP_DigestVerifyInit_ex(mctx, NULL, mdname, ctx, propq, pkey, NULL))
             goto end;
         rc = EVP_DigestVerify(mctx, sig, siglen, msg, msglen);
+    } else if (msglen == 0) {
+        rc = rsa_verify_empty(ctx, propq, pkey, sig, siglen);
     } else {
         pctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
         if (pctx == NULL)
