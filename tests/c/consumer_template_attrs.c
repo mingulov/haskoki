@@ -20,6 +20,9 @@
  *   - CKO_DATA up to 1 MiB round-trips
  *   - CKA_ENCAPSULATE on AES keygen refused (non-PQC key)
  *   - CKA_DERIVE omitted on import reads CK_FALSE
+ *   - CKA_VALUE of generated keys is the raw key value, and absent
+ *     where the attribute table has none; a raw value re-imports as
+ *     the same key
  *
  * This TU deliberately includes ONLY the pinned vendor headers; it
  * never consumes provider-generated artifacts (enforced by the
@@ -99,6 +102,98 @@ static void write_config(void) {
     perror("setenv");
     exit(2);
   }
+}
+
+/* Length of an attribute, or CK_UNAVAILABLE_INFORMATION; the call's
+ * return value lands in *rv. */
+static CK_ULONG attr_len(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                         CK_OBJECT_HANDLE obj, CK_ATTRIBUTE_TYPE type,
+                         CK_RV *rv) {
+  CK_ATTRIBUTE q = {type, NULL_PTR, 0};
+  *rv = f->C_GetAttributeValue(sess, obj, &q, 1);
+  return q.ulValueLen;
+}
+
+/* One generated pair: the private value has priv_len bytes, the public
+ * value pub_len bytes, or is absent when pub_len is 0. */
+static void check_pair_values(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                              const char *name, CK_MECHANISM_TYPE gen,
+                              CK_ATTRIBUTE extra, CK_ULONG priv_len,
+                              CK_ULONG pub_len) {
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_MECHANISM m = {gen, NULL_PTR, 0};
+  CK_ATTRIBUTE pubT[2];
+  CK_ATTRIBUTE privT[] = {
+      {CKA_TOKEN, &no, sizeof(no)},
+      {CKA_SENSITIVE, &no, sizeof(no)},
+      {CKA_EXTRACTABLE, &yes, sizeof(yes)},
+  };
+  CK_OBJECT_HANDLE pub = 0, priv = 0;
+  CK_ULONG n;
+  CK_RV rv;
+  pubT[0].type = CKA_TOKEN;
+  pubT[0].pValue = &no;
+  pubT[0].ulValueLen = sizeof(no);
+  pubT[1] = extra;
+  rv = f->C_GenerateKeyPair(sess, &m, pubT, 2, privT, 3, &pub, &priv);
+  CHECK(rv == CKR_OK, "%s pair generates (rv=0x%lx)", name, (unsigned long)rv);
+  if (rv != CKR_OK) return;
+  n = attr_len(f, sess, priv, CKA_VALUE, &rv);
+  CHECK(rv == CKR_OK && n == priv_len, "%s private value is raw (%lu bytes)",
+        name, (unsigned long)n);
+  n = attr_len(f, sess, pub, CKA_VALUE, &rv);
+  if (pub_len == 0)
+    CHECK(rv == CKR_ATTRIBUTE_TYPE_INVALID, "%s public has no value (rv=0x%lx)",
+          name, (unsigned long)rv);
+  else
+    CHECK(rv == CKR_OK && n == pub_len, "%s public value is raw (%lu bytes)",
+          name, (unsigned long)n);
+  f->C_DestroyObject(sess, pub);
+  f->C_DestroyObject(sess, priv);
+}
+
+/* Export a generated EC key as (params, value), import it again, and
+ * verify a signature of the new object with the original public key. */
+static void check_ec_value_moves(CK_FUNCTION_LIST_PTR f,
+                                 CK_SESSION_HANDLE sess, CK_BYTE *params,
+                                 CK_ULONG params_len) {
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_OBJECT_CLASS cls = CKO_PRIVATE_KEY;
+  CK_KEY_TYPE kt = CKK_EC;
+  CK_MECHANISM gen = {CKM_EC_KEY_PAIR_GEN, NULL_PTR, 0};
+  CK_MECHANISM ecdsa = {CKM_ECDSA, NULL_PTR, 0};
+  CK_BYTE d[32], digest[32], sig[64];
+  CK_ULONG sig_len = sizeof(sig);
+  CK_OBJECT_HANDLE pub = 0, priv = 0, moved = 0;
+  CK_ATTRIBUTE pubT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_EC_PARAMS, params, params_len}};
+  CK_ATTRIBUTE privT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                          {CKA_SENSITIVE, &no, sizeof(no)},
+                          {CKA_EXTRACTABLE, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE rd = {CKA_VALUE, d, sizeof(d)};
+  CK_ATTRIBUTE imp[] = {{CKA_CLASS, &cls, sizeof(cls)},
+                        {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                        {CKA_TOKEN, &no, sizeof(no)},
+                        {CKA_SIGN, &yes, sizeof(yes)},
+                        {CKA_EC_PARAMS, params, params_len},
+                        {CKA_VALUE, d, sizeof(d)}};
+  CK_RV rv = f->C_GenerateKeyPair(sess, &gen, pubT, 2, privT, 3, &pub, &priv);
+  CHECK(rv == CKR_OK, "EC pair to move generates");
+  if (rv != CKR_OK) return;
+  rv = f->C_GetAttributeValue(sess, priv, &rd, 1);
+  CHECK(rv == CKR_OK && rd.ulValueLen == sizeof(d), "EC value exports");
+  rv = f->C_CreateObject(sess, imp, 6, &moved);
+  CHECK(rv == CKR_OK, "exported EC value imports");
+  memset(digest, 0x3c, sizeof(digest));
+  rv = f->C_SignInit(sess, &ecdsa, moved);
+  if (rv == CKR_OK) rv = f->C_Sign(sess, digest, sizeof(digest), sig, &sig_len);
+  CHECK(rv == CKR_OK, "moved EC key signs");
+  rv = f->C_VerifyInit(sess, &ecdsa, pub);
+  if (rv == CKR_OK) rv = f->C_Verify(sess, digest, sizeof(digest), sig, sig_len);
+  CHECK(rv == CKR_OK, "original public key verifies the moved key");
+  f->C_DestroyObject(sess, pub);
+  f->C_DestroyObject(sess, priv);
+  f->C_DestroyObject(sess, moved);
 }
 
 int main(int argc, char **argv) {
@@ -787,6 +882,40 @@ int main(int argc, char **argv) {
       f->C_DestroyObject(sess, tmp);
       tmp = 0;
     }
+  }
+
+  /* ---- 9. CKA_VALUE of generated keys ---- */
+  {
+    CK_BYTE p256[] = {0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
+                      0x3d, 0x03, 0x01, 0x07};
+    CK_BYTE ed25519[] = {0x06, 0x03, 0x2b, 0x65, 0x70};
+    CK_BYTE x25519[] = {0x06, 0x03, 0x2b, 0x65, 0x6e};
+    CK_ULONG mldsa44 = CKP_ML_DSA_44, mlkem512 = CKP_ML_KEM_512;
+    CK_ULONG slh128f = CKP_SLH_DSA_SHA2_128F;
+    CK_ATTRIBUTE a;
+    a.type = CKA_EC_PARAMS;
+    a.pValue = p256;
+    a.ulValueLen = sizeof(p256);
+    check_pair_values(f, sess, "EC P-256", CKM_EC_KEY_PAIR_GEN, a, 32, 0);
+    a.pValue = ed25519;
+    a.ulValueLen = sizeof(ed25519);
+    check_pair_values(f, sess, "Ed25519", CKM_EC_EDWARDS_KEY_PAIR_GEN, a, 32, 0);
+    a.pValue = x25519;
+    a.ulValueLen = sizeof(x25519);
+    check_pair_values(f, sess, "X25519", CKM_EC_MONTGOMERY_KEY_PAIR_GEN, a, 32,
+                      0);
+    a.type = CKA_PARAMETER_SET;
+    a.ulValueLen = sizeof(CK_ULONG);
+    a.pValue = &mldsa44;
+    check_pair_values(f, sess, "ML-DSA-44", CKM_ML_DSA_KEY_PAIR_GEN, a, 2560,
+                      1312);
+    a.pValue = &mlkem512;
+    check_pair_values(f, sess, "ML-KEM-512", CKM_ML_KEM_KEY_PAIR_GEN, a, 1632,
+                      800);
+    a.pValue = &slh128f;
+    check_pair_values(f, sess, "SLH-DSA-128f", CKM_SLH_DSA_KEY_PAIR_GEN, a, 64,
+                      32);
+    check_ec_value_moves(f, sess, p256, sizeof(p256));
   }
 
   rv = f->C_CloseSession(sess);

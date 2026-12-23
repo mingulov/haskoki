@@ -147,14 +147,17 @@ copyExempt :: AttributeType -> Bool
 copyExempt t = t `elem`
   [AttrToken, AttrPrivate, AttrModifiable, AttrDestroyable, AttrCopyable]
 
--- | Same-value no-op test for copy overrides: the stored bytes,
--- or the read-back view for @CKA_VALUE@ and @CKA_EC_PARAMS@ (the
--- 'readView' representation a read returns). One definition shared
+-- | Same-value no-op test for copy overrides: the stored bytes, the
+-- read-back view for @CKA_VALUE@ (the stored bytes are the engine's
+-- form, not a value the caller can know), or either for
+-- @CKA_EC_PARAMS@. One definition shared
 -- by the refusal check and the no-op drop, so both paths agree on
 -- what a no-op is.
 copyIsNoop :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue -> AttributeType -> AttributeValue -> Bool
-copyIsNoop stored view t v = Map.lookup t stored == Just v
-  || (t `elem` [AttrValue, AttrEcParams] && Map.lookup t view == Just v)
+copyIsNoop stored view t v
+  | t == AttrValue = Map.lookup t view == Just v
+  | otherwise = Map.lookup t stored == Just v
+      || (t == AttrEcParams && Map.lookup t view == Just v)
 
 -- | Plan object copy: the source handle must resolve and be
 -- visible to the calling session, the override template must be
@@ -257,8 +260,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
               -- the value, before the same-value no-op, so copy
               -- cannot confirm a guessed value or seed; same-value
               -- overrides are otherwise no-ops, comparing
-              -- CKA_VALUE and CKA_EC_PARAMS against the read view
-              -- as well as the stored bytes; data VALUE merges on
+              -- CKA_VALUE and CKA_EC_PARAMS against the read view; data VALUE merges on
               -- modifiable sources only; exemptions bypass the
               -- modifiable gate; everything else goes through the
               -- shared policy with copy wording.

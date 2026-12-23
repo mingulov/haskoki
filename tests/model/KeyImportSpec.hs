@@ -70,6 +70,9 @@ spec = testGroup "key import"
   , testCase "public DH/DSA reads project the value" casePublicValueReads
   , testCase "public DH/DSA find matches the read-back value" casePublicValueFind
   , testCase "public DH/DSA copy accepts the read-back value" casePublicValueCopy
+  , testCase "imported keys read back the raw key value" caseRawValueReads
+  , testCase "stored provider DER reads back the raw key value" caseRawValueOfStoredDer
+  , testCase "keys without a CKA_VALUE report none" caseNoValueAttribute
   , testCase "read and find agree over the fixture objects" caseReadFindAgreement
   , testCase "read view names every served curve OID" caseViewNamesAllCurves
   , testCase "find view agrees with read view on named attributes" caseViewForFindAgreement
@@ -851,7 +854,7 @@ casePublicValueReads = do
   (m3, hPriv, _) <- doCreate m2 st
     (dhPrivTmpl ++ [(AttrExtractable, ValBool True)])
   vPriv <- readValue m3 hPriv
-  assertEqual "DH priv reads DER" (Just (ValBytes dhP8Gold)) vPriv
+  assertEqual "DH priv reads x" (Just (ValBytes dhX)) vPriv
 
 casePublicValueFind :: IO ()
 casePublicValueFind = do
@@ -929,6 +932,144 @@ casePublicValueCopy = do
   where
     wrongDhY = BS.map complement dhY
     wrongDsaY = BS.map complement dsaY
+
+-- | Read one attribute of an object through the planner; 'Nothing'
+-- when the object does not have it.
+readAttr :: Model -> SessionState -> ExternalHandle -> AttributeType -> IO (Maybe AttributeValue)
+readAttr m st h t = case planGetAttributes m st h [t] of
+  Immediate c -> case pcOutputs c of
+    [o] -> pure (decodeValue t (outBytes o))
+    _ -> assertFailure "read outputs arity" >> undefined
+  Reject rej -> do
+    assertEqual ("absent read code " ++ show t) CKR_ATTRIBUTE_TYPE_INVALID (rejCode rej)
+    pure Nothing
+  Execute _ _ -> assertFailure "read must not execute" >> undefined
+
+-- | Import templates paired with the value each key type's attribute
+-- table defines, for every key type that has a @CKA_VALUE@.
+rawValueImports :: IO [(String, [(AttributeType, AttributeValue)], ByteString)]
+rawValueImports = do
+  mldsa <- mapM (\(tag, _, _) -> do
+    (oid, pub, seed, sk, _) <- loadMldsaHalves tag
+    pure [ ("mldsa-priv-" ++ tag, mldsaPrivTmpl oid sk, sk)
+         , ("mldsa-seed-priv-" ++ tag, mldsaPrivTmpl oid sk ++ [(AttrSeed, ValBytes seed)], sk)
+         , ("mldsa-pub-" ++ tag, mldsaPubTmpl oid pub, pub)
+         ]) mldsaOids
+  mlkem <- mapM (\(tag, _, _) -> do
+    (oid, ek, seed, dk, _) <- loadMlkemHalves tag
+    pure [ ("mlkem-priv-" ++ tag, mlkemPrivTmpl oid dk, dk)
+         , ("mlkem-seed-priv-" ++ tag, mlkemPrivTmpl oid dk ++ [(AttrSeed, ValBytes seed)], dk)
+         , ("mlkem-pub-" ++ tag, mlkemPubTmpl oid ek, ek)
+         ]) mlkemOids
+  (ckp, _, slhRaw) <- loadSlhdsaHalves "sha2-128s"
+  let slhPub = BS.drop 32 slhRaw
+      set t v = map (\(t', v') -> (t', if t' == t then ValBytes v else v'))
+  pure $ concat mldsa ++ concat mlkem ++
+    [ ("ec-priv", ecPrivTmpl, ecScalar)
+    , ("ed25519-priv", eddsaPrivTmpl, ed19Seed)
+    , ("ed448-priv", set AttrEcParams ed48Oid (set AttrValue ed48Seed eddsaPrivTmpl), ed48Seed)
+    , ("x25519-priv", xdhPrivTmpl, x19Scalar)
+    , ("x448-priv", set AttrEcParams x48Oid (set AttrValue x48Scalar xdhPrivTmpl), x48Scalar)
+    -- Integers read back without leading zero octets.
+    , ("dsa-priv", dsaPrivTmpl, BS.dropWhile (== 0) dsaX)
+    , ("dh-priv", dhPrivTmpl, dhX)
+    , ("x942-priv", dhX942PrivTmpl, dhQX)
+    , ("slhdsa-priv", slhdsaPrivTmpl (fromIntegral ckp) slhRaw, slhRaw)
+    , ("slhdsa-pub",
+        [ (AttrClass, ValULong ckoPublicKey)
+        , (AttrKeyType, ValULong ckkSlhDsa)
+        , (AttrToken, ValBool False)
+        , (AttrParameterSet, ValULong (fromIntegral ckp))
+        , (AttrValue, ValBytes slhPub)
+        ], slhPub)
+    ]
+
+-- | An import reads back the value it was given, a find by that value
+-- hits, and a copy may restate it without changing the stored key.
+-- Sealing still wins over the conversion.
+caseRawValueReads :: IO ()
+caseRawValueReads = do
+  m0 <- seedModel
+  st <- getSession m0
+  imports <- rawValueImports
+  mapM_ (\(label, tmpl, raw) -> do
+    (m1, h, attrs) <- doCreate m0 st (tmpl ++ [(AttrExtractable, ValBool True)])
+    got <- readAttr m1 st h AttrValue
+    assertBool ("reads the raw value: " ++ label) (got == Just (ValBytes raw))
+    hits <- doFind m1 st [(AttrValue, ValBytes raw)]
+    assertEqual ("find by the raw value: " ++ label) [h] hits
+    (m2, h2) <- doCopy m1 st h [(AttrValue, ValBytes raw)]
+    assertBool ("copy keeps the stored key: " ++ label)
+      (fmap (Map.lookup AttrValue . osAttrs) (resolveHandle m2 h2)
+        == Just (Map.lookup AttrValue attrs))
+    if lookup AttrClass tmpl == Just (ValULong ckoPrivateKey)
+      then do
+        (m3, hS, _) <- doCreate m0 st
+          (tmpl ++ [(AttrSensitive, ValBool True), (AttrExtractable, ValBool True)])
+        expectReject CKR_ATTRIBUTE_SENSITIVE (planGetAttributes m3 st hS [AttrValue])
+      else pure ()) imports
+
+-- | Generated and unwrapped keys, and objects in existing stores,
+-- hold the DER the provider emits; those forms convert too.
+caseRawValueOfStoredDer :: IO ()
+caseRawValueOfStoredDer = do
+  mldsa <- mapM (\(tag, _, _) -> do
+    (_, pub, _, sk, pubDer) <- loadMldsaHalves tag
+    privDer <- BS.readFile ("tests/fixtures/mldsa" ++ tag ++ "-priv.der")
+    pure [ (ckoPrivateKey, ckkMlDsa, privDer, sk), (ckoPublicKey, ckkMlDsa, pubDer, pub) ])
+    mldsaOids
+  mlkem <- mapM (\(tag, _, _) -> do
+    (_, ek, _, dk, pubDer) <- loadMlkemHalves tag
+    privDer <- BS.readFile ("tests/fixtures/mlkem" ++ tag ++ "-priv.der")
+    pure [ (ckoPrivateKey, ckkMlKem, privDer, dk), (ckoPublicKey, ckkMlKem, pubDer, ek) ])
+    mlkemOids
+  (_, _, slhRaw) <- loadSlhdsaHalves "shake-256f"
+  slhPriv <- BS.readFile "tests/fixtures/slhdsa-shake-256f-priv.der"
+  slhPub <- BS.readFile "tests/fixtures/slhdsa-shake-256f-pub.der"
+  let view cls kty der = Map.lookup AttrValue (readView (Map.fromList
+        [ (AttrClass, ValULong cls), (AttrKeyType, ValULong kty)
+        , (AttrValue, ValBytes der) ]))
+      ecScalarOf = BS.replicate 32 0x51
+      ecPkcs8 = hex "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420"
+        <> ecScalarOf <> hex "a14403420004" <> BS.replicate 64 0x52
+  mapM_ (\(cls, kty, der, raw) ->
+    assertBool ("raw value of class " ++ show cls ++ " type " ++ show kty)
+      (view cls kty der == Just (ValBytes raw)))
+    (concat mldsa ++ concat mlkem ++
+    [ (ckoPrivateKey, ckkEc, pubPrivSec1P256, ecScalarOf)
+    , (ckoPrivateKey, ckkEc, ecPkcs8, ecScalarOf)
+    , (ckoPrivateKey, ckkSlhDsa, slhPriv, slhRaw)
+    , (ckoPublicKey, ckkSlhDsa, slhPub, BS.drop 64 slhRaw)
+    ])
+  -- Secret keys and other classes keep their bytes, DER-looking or not.
+  assertEqual "secret value untouched" (Just (ValBytes ed19P8Gold))
+    (view ckoSecretKey ckkAes ed19P8Gold)
+  -- A PKCS#8 that carries only the seed has no key value to report.
+  assertEqual "seed-only PKCS#8 has no value" Nothing
+    (view ckoPrivateKey ckkMlDsa
+      (hex "3034020100300b06096086480165030403110422" <> hex "8020" <> BS.replicate 32 7))
+
+-- | Key types whose attribute tables define no @CKA_VALUE@ report it
+-- as absent and never match on the DER the engine keeps.
+caseNoValueAttribute :: IO ()
+caseNoValueAttribute = do
+  m0 <- seedModel
+  st <- getSession m0
+  mapM_ (\(label, tmpl) -> do
+    (m1, h, attrs) <- doCreate m0 st (tmpl ++ [(AttrExtractable, ValBool True)])
+    got <- readAttr m1 st h AttrValue
+    assertEqual ("no value: " ++ label) Nothing got
+    der <- storedValue attrs
+    hits <- doFind m1 st [(AttrValue, ValBytes der)]
+    assertEqual ("stored DER never matches: " ++ label) [] hits
+    expectReject CKR_ATTRIBUTE_READ_ONLY
+      (planCopyObject m1 st h [(AttrValue, ValBytes der)]))
+    [ ("rsa-pub", rsaPubTmpl)
+    , ("rsa-priv", rsaPrivTmpl)
+    , ("ec-pub", ecPubTmpl)
+    , ("edwards-pub", eddsaPubTmpl)
+    , ("montgomery-pub", xdhPubTmpl)
+    ]
 
 caseReadFindAgreement :: IO ()
 caseReadFindAgreement = do

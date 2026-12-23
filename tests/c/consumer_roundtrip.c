@@ -1275,8 +1275,8 @@ int main(int argc, char **argv) {
       get[0].ulValueLen = 0;
       rv = f->C_GetAttributeValue(ksess, priv, get, 1);
       vlen2 = get[0].ulValueLen;
-      CHECKC(rv == CKR_OK && vlen2 > 100 && vlen2 < 200,
-             "EC pair priv carries DER material");
+      CHECKC(rv == CKR_OK && vlen2 == 32,
+             "EC pair priv value is the raw scalar");
     }
     rv = f->C_CloseSession(ksess);
     CHECKC(rv == CKR_OK, "keygen session closes");

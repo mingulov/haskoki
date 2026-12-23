@@ -90,7 +90,8 @@ caseKemKeygen = withSynth $ \answer -> do
 -- | Generated public halves read back under minimal templates: no
 -- protection flags are minted or needed. Each leg pins its public
 -- template carries none, then reads the public value straight off
--- the finished pair. The RSA leg also reads the stamped modulus
+-- the finished pair (EC and RSA public keys have no @CKA_VALUE@,
+-- so theirs is absent). The RSA leg also reads the stamped modulus
 -- (the synthetic EC halves are opaque, so no point is stamped
 -- there).
 caseGeneratedPublicReads :: IO ()
@@ -105,8 +106,13 @@ caseGeneratedPublicReads = withSynth $ \answer -> do
   (m6, rsaH) <- mint answer m5 st "RSA" rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl
   mapM_ (readValue m6 st)
     [ ("ML-KEM", kemH), ("ML-DSA", mldsaH), ("DH", dhH)
-    , ("DSA", dsaH), ("EC", ecH), ("RSA", rsaH)
+    , ("DSA", dsaH)
     ]
+  mapM_ (\(tag, h) -> case planGetAttributes m6 st h [AttrValue] of
+    Reject rej -> assertEqual (tag ++ " public value absent")
+      CKR_ATTRIBUTE_TYPE_INVALID (rejCode rej)
+    other -> assertFailure (tag ++ ": public value must be absent: " ++ show other))
+    [("EC", ecH), ("RSA", rsaH)]
   Just rsaPub <- pure (resolveHandle m6 rsaH)
   case Map.lookup AttrModulus (osAttrs rsaPub) of
     Just (ValBytes n) -> do

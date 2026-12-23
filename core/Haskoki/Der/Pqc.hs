@@ -25,6 +25,7 @@ module Haskoki.Der.Pqc
   , slhdsaWidthsOfOid
   , slhdsaCkpOfOid
   , slhdsaOidOfCkp
+  , pqcExpandedKey
   ) where
 
 
@@ -393,3 +394,15 @@ mlkemPkcs8Fields der = do
             _ -> Nothing
         _ -> Nothing
     _ -> Nothing
+
+-- | The expanded key inside ML-DSA or ML-KEM PKCS#8 key octets: SEQ
+-- { seed, expanded }, a lone expanded OCTET STRING, or the bare key.
+-- 'Nothing' for the seed-only form (@[0]@), which carries no
+-- expanded key.
+pqcExpandedKey :: ByteString -> Maybe ByteString
+pqcExpandedKey oct = case whole 0x30 oct >>= seqTop of
+  Just [_, expOct] | Just expanded <- whole 0x04 expOct -> Just expanded
+  _ -> case (whole 0x04 oct, whole 0x80 oct) of
+    (Just expanded, _) -> Just expanded
+    (_, Just _) -> Nothing
+    _ -> Just oct
