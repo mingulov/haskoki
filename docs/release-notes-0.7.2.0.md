@@ -31,8 +31,7 @@ Keys and objects:
 - `CKK_DES2` keys work with the Triple-DES mechanisms.
 - RSA keys of every even size from 1024 to 4096 bits can be generated.
 - Generic secrets of 1 to 1024 bytes can be generated; the limit was 255.
-- `CKA_EC_PARAMS` takes the names `edwards25519`, `edwards448`, `curve25519` and
-  `curve448`.
+- `CKA_EC_PARAMS` takes the names `curve25519` and `curve448`.
 - Every storage object has a `CKA_UNIQUE_ID`, and certificates keep
   `CKA_NAME_HASH_ALGORITHM`.
 - `CKA_CHECK_VALUE` in a template is ignored, not refused; an empty
