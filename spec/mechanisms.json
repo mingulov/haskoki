@@ -14620,9 +14620,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002b3",
       "routes": [
         {
@@ -14982,9 +14982,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002b8",
       "routes": [
         {
@@ -15344,9 +15344,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002c3",
       "routes": [
         {
@@ -15706,9 +15706,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002d3",
       "routes": [
         {
@@ -33185,9 +33185,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004003",
       "routes": [
         {
@@ -33258,9 +33258,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004004",
       "routes": [
         {
@@ -33331,9 +33331,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004005",
       "routes": [
         {
@@ -33404,9 +33404,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004006",
       "routes": [
         {
@@ -33477,9 +33477,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004007",
       "routes": [
         {
@@ -33550,9 +33550,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004008",
       "routes": [
         {
@@ -33623,9 +33623,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004009",
       "routes": [
         {
@@ -33696,9 +33696,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000400a",
       "routes": [
         {
@@ -34161,9 +34161,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004010",
       "routes": [
         {
@@ -34598,9 +34598,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004015",
       "routes": [
         {
@@ -35035,9 +35035,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 255
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000401a",
       "routes": [
         {
@@ -35466,10 +35466,10 @@
           "CKF_GENERATE"
         ],
         "key_size_unit": "bytes",
-        "max_key_size": 255,
+        "max_key_size": 1024,
         "min_key_size": 1
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width (fixed-64 widened in slice 11a). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width (fixed-64 widened in slice 11a). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000401f",
       "routes": [
         {
