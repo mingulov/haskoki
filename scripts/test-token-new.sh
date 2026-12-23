@@ -130,7 +130,9 @@ for d in r9 r10 r11; do
   [ ! -e "$d" ] || fail "refusal left $d behind"
 done
 # Refused by the module, after the store exists: nothing is left either.
-q ecparam -name secp112r1 -genkey -noout -out small.key
+# (The system openssl may not have this curve.)
+/opt/openssl-4.1.0/bin/openssl ecparam -name secp112r1 -genkey -noout \
+  -out small.key || fail "openssl ecparam"
 refused "C_CreateObject" --dir r12 --import small.key
 [ ! -e r12 ] || fail "refusal left r12 behind"
 mkdir empty
