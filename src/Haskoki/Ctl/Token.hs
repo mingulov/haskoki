@@ -22,7 +22,8 @@ import Foreign (Ptr, allocaBytes, nullPtr)
 import Foreign.C (CChar, CInt (..), CSize (..), CString, peekCString, withCString)
 import GHC.IO.Encoding (getFileSystemEncoding)
 import System.Directory
-  ( createDirectoryIfMissing
+  ( copyFile
+  , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
   , doesPathExist
@@ -44,6 +45,7 @@ import System.Posix.Files (setFileMode)
 import Text.Read (readMaybe)
 
 import Haskoki.Ctl.Init (isOption)
+import Haskoki.Ctl.Look (pristinePath)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Catalog (homeCatalogEntry)
 import Haskoki.Session (checkPinLength, effectivePolicy)
@@ -265,6 +267,10 @@ make tk p modulePath existed = do
   case report of
     Left err -> pure (Left err)
     Right objects -> do
+      -- The module is finalized: this is the token as `token reset`
+      -- puts it back.
+      let store = pDir p </> "token.sqlite"
+      copyFile store (pristinePath store)
       writePrivate (pDir p </> "env.sh") (envText p config modulePath)
       writePrivate (pDir p </> "haskoki.module") (p11KitText config modulePath)
       writePrivate (pDir p </> "openssl.cnf") (opensslText p modulePath)
