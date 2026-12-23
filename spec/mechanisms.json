@@ -10,9 +10,9 @@
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
-        "min_key_size": 2048
+        "min_key_size": 1024
       },
-      "notes": "pairgen (templates via the template rules; 2048/3072/4096 bits via rsaBitsOf, odd exponent >= 3 defaulting to 65537 via rsaExponentOf; GenRsa). Real execution pinned by KeyManagementSpec caseRealRsaKeygen (fresh keys sign/verify; components stamped by stampPairComponents; no KAT possible for randomized generation). Synthetic execution is deterministic DER around PRF components. Bounds 0/0 unspecified (discrete sizes).",
+      "notes": "pairgen (templates via the template rules; even sizes 1024 to 4096 bits via rsaBitsOf, odd exponent >= 3 defaulting to 65537 via rsaExponentOf; GenRsa). Real execution pinned by KeyManagementSpec caseRealRsaKeygen (fresh keys sign/verify; components stamped by stampPairComponents; no KAT possible for randomized generation). Synthetic execution is deterministic DER around PRF components. Other sizes answer CKR_KEY_SIZE_RANGE.",
       "numeric_id": "0x00000000",
       "routes": [
         {

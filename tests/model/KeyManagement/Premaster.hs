@@ -1457,15 +1457,36 @@ caseRsaKeygenBounds = do
           assertBool "pub DER nonempty" (not (BS.null pub))
           assertBool "halves differ" (priv /= pub)
         other -> assertFailure ("2048/65537 must mint: " ++ show other)
-      badBits <- generateKey env (GenRSA 1024 65537)
-      case badBits of
-        EngineFail (BackendBadParam _ _) -> pure ()
-        other -> assertFailure ("1024 bits must refuse: " ++ show other)
+      short <- generateKey env (GenRSA 1024 65537)
+      case short of
+        EngineOk (KeyDer _, Just (KeyDer _)) -> pure ()
+        other -> assertFailure ("1024 bits must mint: " ++ show other)
+      mapM_ (\bits -> do
+        bad <- generateKey env (GenRSA bits 65537)
+        case bad of
+          EngineFail (BackendBadParam _ _) -> pure ()
+          other -> assertFailure (show bits ++ " bits must refuse: " ++ show other))
+        [1023, 4097]
       evenE <- generateKey env (GenRSA 2048 4)
       case evenE of
         EngineFail (BackendBadParam _ _) -> pure ()
         other -> assertFailure ("even exponent must refuse: " ++ show other)
       closeBackend env
+  -- The planner serves the sizes C_GetMechanismInfo reports.
+  m0 <- seedModel
+  st <- getSession m0
+  let planBits bits =
+        let tmpl = (AttrModulusBits, ValULong bits)
+              : filter ((/= AttrModulusBits) . fst) rsaPubTmpl
+            priv = filter ((/= AttrModulusBits) . fst) rsaPrivTmpl
+        in case planGenerateKeyPair defaultRules m0 st rsaKeyPairGenMech tmpl priv of
+          KeyEffect _ _ -> Right ()
+          KeyDenied (KeyDeny code _) -> Left code
+          other -> error ("unexpected plan shape: " ++ show other)
+  mapM_ (\bits -> assertEqual (show bits) (Right ()) (planBits bits))
+    [1024, 1536, 2048, 2050, 3092, 4096]
+  mapM_ (\bits -> assertEqual (show bits) (Left CKR_KEY_SIZE_RANGE) (planBits bits))
+    [0, 512, 1023, 1025, 2049, 4097, 8192]
 
 caseRsaExponentPlanner :: IO ()
 caseRsaExponentPlanner = do

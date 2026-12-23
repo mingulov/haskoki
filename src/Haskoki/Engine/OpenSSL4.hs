@@ -903,7 +903,7 @@ instance CryptoBackend OpenSSL4 where
         case r of
           Left code -> nativeFail "generateKey" code
           Right (priv, pub) -> pure (EngineOk (KeyDer priv, Just (KeyDer pub)))
-  -- RSA keygen bounds mirror the key planner (2048/3072/4096
+  -- RSA keygen bounds mirror the key planner (1024 to 4096
   -- bits, odd exponent >= 3); the native call enforces the same
   -- window again.
   generateKey be spec@(GenRSA bits e) = runGuarded be "generateKey" (genSupported be spec) $ \env ->
@@ -1909,12 +1909,12 @@ genSupported (OSSL4Backend env) spec
   , Set.member "RSA-PSS" (scSpecs (bcSigs (osslCaps env))) = Nothing
   | otherwise = Just ("keygen not in set: " ++ show spec)
 
--- | RSA keygen bounds: the key planner's window (2048/3072/4096
+-- | RSA keygen bounds: the key planner's window (1024 to 4096
 -- bits, odd exponent >= 3). 'Nothing' when the pair may execute.
 rsaLenOk :: Int -> Integer -> Maybe String
 rsaLenOk bits e
-  | bits `notElem` [2048, 3072, 4096] =
-      Just ("RSA keygen bits must be 2048, 3072 or 4096: " ++ show bits)
+  | bits < 1024 || bits > 4096 || odd bits =
+      Just ("RSA keygen bits must be even, 1024 to 4096: " ++ show bits)
   | e < 3 || even e =
       Just ("RSA keygen exponent must be odd and >= 3: " ++ show e)
   | otherwise = Nothing

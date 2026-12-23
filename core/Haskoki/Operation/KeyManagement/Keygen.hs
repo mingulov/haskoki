@@ -350,7 +350,7 @@ rsaBitsOf
   -> Either KeyDeny Int
 rsaBitsOf pubA privA = case Map.lookup AttrModulusBits pubA of
   Just (ValULong bits)
-    | bits `elem` [2048, 3072, 4096] -> case Map.lookup AttrModulusBits privA of
+    | bits >= 1024 && bits <= 4096 && even bits -> case Map.lookup AttrModulusBits privA of
         Nothing -> Right (fromIntegral bits)
         Just (ValULong bits')
           | bits' == bits -> Right (fromIntegral bits)
@@ -358,7 +358,7 @@ rsaBitsOf pubA privA = case Map.lookup AttrModulusBits pubA of
               "keypair templates disagree on the modulus size")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private modulus bits are malformed")
-    | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+    | otherwise -> Left (KeyDeny CKR_KEY_SIZE_RANGE
         ("modulus size out of range: " ++ show bits))
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public modulus bits are malformed")

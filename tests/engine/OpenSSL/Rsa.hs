@@ -572,7 +572,17 @@ caseRsaKeygen = withBackend $ \env -> do
   assertEqual "priv framing" (BS.singleton 0x30) (BS.take 1 priv)
   assertEqual "pub framing" (BS.singleton 0x30) (BS.take 1 pub)
   -- Bounds mirror the key planner (bad params, never silent).
-  expectBadParam "rsa-1024 refused" =<< generateKey env (GenRSA 1024 65537)
+  expectBadParam "rsa-1023 refused" =<< generateKey env (GenRSA 1023 65537)
+  expectBadParam "rsa odd size refused" =<< generateKey env (GenRSA 2049 65537)
+  expectBadParam "rsa-4097 refused" =<< generateKey env (GenRSA 4097 65537)
+  mapM_ (\bits -> do
+    (KeyDer _, Just (KeyDer pubN)) <- expectOk ("rsa mints " ++ show bits) =<<
+      generateKey env (GenRSA bits 65537)
+    case rsaSpkiFields pubN of
+      Just (n, _) -> assertEqual ("modulus bytes " ++ show bits)
+        ((bits + 7) `div` 8) (BS.length (BS.dropWhile (== 0) n))
+      Nothing -> assertFailure "rsa SPKI failed to parse")
+    [1024, 1026, 2050, 3092]
   expectBadParam "rsa even exponent refused" =<< generateKey env (GenRSA 2048 4)
   -- A non-palindromic exponent round-trips exactly: OSSL_PARAM
   -- BN import reads native-endian, and the stock 65537 masked a
