@@ -2704,7 +2704,7 @@ caseAesKwWrapRoundtrip = withSynth $ \answer -> do
     other -> assertFailure ("kw short buffer is not a Reject: " ++ show other)
   -- Non-empty parameters refuse (KW takes empty params like ECB).
   case planWrapKey m2 st aesKwMech iv16 wrapH targetH IntentNull of
-    KeyDenied d -> assertEqual "params code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "params code" CKR_MECHANISM_PARAM_INVALID (kdCode d)
     other -> assertFailure ("kw params accepted, got: " ++ show other)
   -- Wrap for real.
   blob <- case planWrapKey m2 st aesKwMech BS.empty wrapH targetH (IntentBuffer 24) of
@@ -2822,7 +2822,7 @@ caseAesKwPkcs7WrapRoundtrip = withSynth $ \answer -> do
     =<< queryLen iv8
   -- A 4-byte IV is neither empty nor 8: refused.
   case planWrapKey m2 st aesKwp7Mech (BS.replicate 4 0) wrapH targetH IntentNull of
-    KeyDenied d -> assertEqual "iv code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "iv code" CKR_MECHANISM_PARAM_INVALID (kdCode d)
     other -> assertFailure ("ragged iv accepted, got: " ++ show other)
   -- Wrap under the caller IV, unwrap under the same IV.
   blob <- case planWrapKey m2 st aesKwp7Mech iv8 wrapH targetH (IntentBuffer 32) of
@@ -2951,7 +2951,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
     KeyDenied d -> assertEqual "kdf code" CKR_MECHANISM_PARAM_INVALID (kdCode d)
     other -> assertFailure ("non-null kdf accepted, got: " ++ show other)
   case planWrapKey m2 st ecdhAesKwMech (encodeWrapCompEcdhParams 0 BS.empty 512) pubH targetH IntentNull of
-    KeyDenied d -> assertEqual "strength code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "strength code" CKR_MECHANISM_PARAM_INVALID (kdCode d)
     other -> assertFailure ("off-set strength accepted, got: " ++ show other)
   -- Foreign wrapping keys refuse type-inconsistent: an AES
   -- secret, an RSA public half, and the EC PRIVATE half (wrap
@@ -3114,10 +3114,10 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
     other -> assertFailure ("tampered-tail unwrap plan is not an effect: " ++ show other)
   -- Bad parameters refuse argument-bad.
   case planWrapKey m2 st rsaAesKwMech (encodeWrapCompRsaParams "SHA256" "SHA256" BS.empty 512) pubH targetH IntentNull of
-    KeyDenied d -> assertEqual "strength code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "strength code" CKR_MECHANISM_PARAM_INVALID (kdCode d)
     other -> assertFailure ("off-set strength accepted, got: " ++ show other)
   case planWrapKey m2 st rsaAesKwMech "truncated" pubH targetH IntentNull of
-    KeyDenied d -> assertEqual "truncated code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "truncated code" CKR_MECHANISM_PARAM_INVALID (kdCode d)
     other -> assertFailure ("truncated params accepted, got: " ++ show other)
   -- Foreign wrapping halves refuse type-inconsistent: an AES
   -- secret, an EC public half, and the RSA PRIVATE half (wrap
@@ -3368,9 +3368,9 @@ caseRsaWrapMismatch = withSynth $ \answer -> do
       tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
   -- Parameter shapes refuse.
   code1 <- denyWrap m3 rsaPkcsMech "nonempty" pubH targetH (IntentBuffer 256)
-  assertEqual "v1.5 params code" CKR_ARGUMENTS_BAD code1
+  assertEqual "v1.5 params code" CKR_MECHANISM_PARAM_INVALID code1
   code2 <- denyWrap m3 rsaOaepMech "garbage" pubH targetH (IntentBuffer 256)
-  assertEqual "oaep params code" CKR_ARGUMENTS_BAD code2
+  assertEqual "oaep params code" CKR_MECHANISM_PARAM_INVALID code2
   -- Wrong halves and foreign key types refuse.
   code3 <- denyWrap m3 rsaPkcsMech BS.empty privH targetH (IntentBuffer 256)
   assertEqual "private-half wrap code" CKR_WRAPPING_KEY_TYPE_INCONSISTENT code3
@@ -3495,7 +3495,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
           other -> assertFailure ("unwrap must deny, got: " ++ show other) >> undefined
       notmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
   xcode1 <- denyWrap m2 rsaX509Mech "nonempty" pubH targetH (IntentBuffer 256)
-  assertEqual "params code" CKR_ARGUMENTS_BAD xcode1
+  assertEqual "params code" CKR_MECHANISM_PARAM_INVALID xcode1
   xcode2 <- denyUnwrap m2 rsaX509Mech BS.empty privH (BS.replicate 256 0) notmpl
   assertEqual "missing length code" CKR_TEMPLATE_INCOMPLETE xcode2
   xcode3 <- denyUnwrap m2 rsaX509Mech BS.empty privH (BS.replicate 256 0)

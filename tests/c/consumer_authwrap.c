@@ -21,7 +21,7 @@
  *     with no object minted
  *   - NULL mechanism is CKR_ARGUMENTS_BAD on both entries
  *   - a non-CBC mechanism is CKR_MECHANISM_INVALID
- *   - a short IV is CKR_ARGUMENTS_BAD
+ *   - a short IV is CKR_MECHANISM_PARAM_INVALID
  *   - a misframed blob is CKR_WRAPPED_KEY_LEN_RANGE
  *   - a template without the key type is CKR_TEMPLATE_INCOMPLETE
  *
@@ -312,7 +312,7 @@ static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
   blobLen = sizeof(blob);
   rv = pWrap(sess, &shortIv, wrapKey, targetKey, (CK_BYTE_PTR)aad,
              sizeof(aad), blob, &blobLen);
-  CHECKC(rv == CKR_ARGUMENTS_BAD, "%s: short IV refused", tag);
+  CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "%s: short IV refused", tag);
 
   /* The round-trip: unwrap with the same AAD recovers the target
    * value byte for byte. */
