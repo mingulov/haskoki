@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Regenerate docs/coverage.md from the spec data.
 
-Reads spec/mechanisms.json + spec/source-issues.json + the served-count
-macro HASKOKI_MECH_COUNT in cbits/mech_catalog.inc (consistency only, no
+Reads spec/mechanisms.json + spec/source-issues.json +
+spec/abi-inventory.json (function counts) + the served-count macro HASKOKI_MECH_COUNT in cbits/mech_catalog.inc (consistency only, no
 new claims beyond evidence), asserts internal consistency, and writes the
 coverage / limitations / source-issues publication. Usage:
 
@@ -24,8 +24,7 @@ MECH = ROOT / "spec" / "mechanisms.json"
 ISSUES = ROOT / "spec" / "source-issues.json"
 OUT = ROOT / "docs" / "coverage.md"
 INC = ROOT / "cbits" / "mech_catalog.inc"
-FUNCS = ROOT / "spec" / "function-contracts.json"
-LEDGER = ROOT / "spec" / "findings-ledger.json"
+ABI = ROOT / "spec" / "abi-inventory.json"
 PLACEHOLDER = "Catalog-only (generator note)"
 
 # Templates, not fixed text: the served-row count is derived from
@@ -46,8 +45,8 @@ LIMITATIONS_TEMPLATE = """\
 - C surface: the default config serves 1 slot with its token (a
   `[tokens]` catalog serves N slots; see [host requirements](../SUPPORTED-HOSTS.md)
   and [token provisioning](demo-walkthrough.md#token-provisioning-and-state)). Real C-surface crypto routes
-  over the {n}-row tested catalog; genuinely unsupported calls
-  keep their documented refusals.
+  over the {n}-row tested catalog; an unsupported mechanism is
+  refused with `CKR_MECHANISM_INVALID`.
 - `haskoki-ctl scenario run` simulates against an owned in-memory
   model; it never controls another live process.
 - No certification, FIPS, Common Criteria, or production-security
@@ -65,24 +64,9 @@ def load():
     return mechs, issues
 
 
-def load_functions():
-    funcs = json.loads(FUNCS.read_text())["functions"]
-    ledger = json.loads(LEDGER.read_text())["rows"]
-    refusals = sorted(r["input"] for r in ledger
-                      if r["kind"] == "function"
-                      and r["dimension"] == "c-routing")
-    return funcs, refusals
-
-
-def check_functions(funcs, refusals):
-    assert len(funcs) == 104, f"function contract drift: {len(funcs)} want 104"
-    names = {f["name"] for f in funcs}
-    assert len(names) == len(funcs), "duplicate function contract"
-    # The C hard refusals are served by the C tables, and each one has
-    # its own function contract row (the four C_VerifySignature*
-    # functions included), so every refusal must name a contract row.
-    for n in refusals:
-        assert n in names, f"hard refusal {n} has no function contract row"
+def function_counts():
+    layouts = json.loads(ABI.read_text())["interfaces"]
+    return {v: len(layouts[v]["functions"]) for v in layouts}
 
 
 def real_tested_count(mechs):
@@ -152,7 +136,7 @@ def fmt_counts(counter, total):
                      if counter.get(k, 0)) + f" ({total} total)"
 
 
-def render(mechs, issues, funcs, refusals):
+def render(mechs, issues):
     total = len(mechs)
     n_alias = sum(len(r["aliases"]) for r in mechs)
     by_beh = collections.Counter(r["support"]["behavior"] for r in mechs)
@@ -260,39 +244,14 @@ def render(mechs, issues, funcs, refusals):
         L.append(f"| {r['canonical_name']} | {r['numeric_id']} | "
                  f"{r['family']} | {reason} |")
     L.append("")
-    refset = set(refusals)
-    n_contract = collections.Counter(f["contract"] for f in funcs)
-    L.append("## Function contracts")
+    counts = function_counts()
+    L.append("## Functions")
     L.append("")
-    L.append(f"{len(funcs)} function contracts from "
-             "spec/function-contracts.json "
-             + ", ".join(f"{n_contract[k]} {k}" for k in sorted(n_contract))
-             + ". The contract scope is planner/in-process reachability, "
-             "NOT C-table routing, so the planner and C columns can differ.")
-    L.append("")
-    L.append("### C hard refusals")
-    L.append("")
-    L.append(f"{len(refusals)} C functions are refused by the C function "
-             "tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is "
-             "initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): "
-             + ", ".join(f"`{n}`" for n in refusals) + ". "
-             "Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) "
-             "give the mandated legacy responses and are not counted. These "
-             "are the \"C routing\" refusals; they are a different set from "
-             "the planner-unsupported contracts below. Decisions are in the "
-             "[findings ledger](../spec/findings-ledger.json).")
-    L.append("")
-    L.append("| function | ordinal (3.2) | C routing | planner contract | "
-             "planner reason |")
-    L.append("|---|---|---|---|---|")
-    for f in sorted(funcs, key=lambda f: f["ordinal_3_2"]):
-        c = ("hard refusal (C routing)" if f["name"] in refset
-             else "served")
-        if f["contract"] == "not-applicable":
-            c = "legacy response"
-        reason = (f["reason"] or "").replace("|", "/")
-        L.append(f"| {f['name']} | {f['ordinal_3_2']} | {c} | "
-                 f"{f['contract']} | {reason} |")
+    L.append("Every function of every table is served: "
+             + ", ".join(f"{counts[v]} in {v}" for v in counts)
+             + ". Two of them only give the legacy answer that the "
+             "specification asks for: `C_GetFunctionStatus` and "
+             "`C_CancelFunction` return `CKR_FUNCTION_NOT_PARALLEL`.")
     L.append("")
     L.append("Release-wide limitations (reviewed, non-generated):")
     L.append("")
@@ -319,14 +278,12 @@ def main():
         print("usage: scripts/publish-coverage.py [--check]", file=sys.stderr)
         return 2
     mechs, issues = load()
-    funcs, refusals = load_functions()
     try:
         check_consistency(mechs)
-        check_functions(funcs, refusals)
     except AssertionError as e:
         print(f"FAIL: coverage data inconsistent: {e}", file=sys.stderr)
         return 1
-    text = render(mechs, issues, funcs, refusals)
+    text = render(mechs, issues)
     if check:
         if not OUT.exists():
             print(f"FAIL: {OUT.relative_to(ROOT)} missing "

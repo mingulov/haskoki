@@ -1,7 +1,7 @@
 {- | Denominator tests.
 
 The complete source-defined baseline: every header-defined mechanism,
-attribute, object class, key type, and function must be present in the
+attribute, object class and key type must be present in the
 generated catalogs. Counts are pinned to unique @#define@s in the
 byte-locked @spec/vendor/@ headers, measured with @LC_ALL=C@ (byte
 collation):
@@ -25,11 +25,10 @@ collation):
 * 69 @CKK_*@ names: 67 canonical + 2 aliases (ECDSA\/EC, CAST5\/CAST128)
   in @spec/attributes.json@, plus 4 rule key-type refs (quoted
   total 73).
-* 104 @C_*@ functions in @spec/function-contracts.json@
 
 The generator keeps quoted @CKX_*@ sequences out of every field
-except @canonical_name@\/@aliases@\/@applies_to@ (and @\"name\"@ for
-functions), so counting those occurrences pins the
+except @canonical_name@\/@aliases@\/@applies_to@, so counting those
+occurrences pins the
 catalogued-name population.
 Byte-exactness of numeric IDs against the headers, generator
 idempotency, and the soundness of this counting method are enforced
@@ -49,7 +48,6 @@ spec :: TestTree
 spec = testGroup "Denominators"
   [ testCase "mechanisms.json holds 464+16 CKM names" caseMechanisms
   , testCase "attributes.json holds 158+2+10/13+4+10/67+2+4 refs" caseAttributes
-  , testCase "function-contracts.json holds 104 functions" caseFunctions
   ]
 
 countTag :: T.Text -> T.Text -> Int
@@ -82,9 +80,3 @@ caseAttributes = do
     (countTag "\"canonical_name\": \"CKK_" content)
   assertEqual "CKK total quoted names" 73
     (countTag "\"CKK_" content)
-
-caseFunctions :: IO ()
-caseFunctions = do
-  content <- TIO.readFile "spec/function-contracts.json"
-  assertEqual "C_* function entries" 104
-    (countTag "\"name\": \"C_" content)

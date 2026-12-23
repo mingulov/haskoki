@@ -1,6 +1,6 @@
 # ADR-18 — Planner/C join register
 
-Status: Accepted
+Status: Accepted; reversed by [ADR-24](ADR-24.md)
 
 **Decision:** `spec/function-contracts.json` carries a `c_route`
 per function joining the planner site to the C site, with
