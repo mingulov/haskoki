@@ -225,9 +225,9 @@ static void write_config(void) {
     /* bad mechanism */                                                    \
     prv = (T)->C_DigestInit(sess, &bogus);                                 \
     CHECKC(prv == CKR_MECHANISM_INVALID, "%s: bogus init refused", tag);     \
-    /* NULL mechanism */                                                   \
+    /* NULL mechanism: ends the digest operation, if any */                \
     prv = (T)->C_DigestInit(sess, NULL_PTR);                               \
-    CHECKC(prv == CKR_ARGUMENTS_BAD, "%s: NULL init refused", tag);          \
+    CHECKC(prv == CKR_OK, "%s: NULL init is OK", tag);                       \
     /* template-count overflow: huge ulCount over a 1-entry */             \
     /* template refuses loudly, never reads OOB (oracle probes */          \
     /* segfaulted pre-bound). */                                           \
@@ -588,17 +588,18 @@ static void refusal_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   CHECKC(prv == CKR_MECHANISM_PARAM_INVALID,
          "refusal: message ChaCha20 NULL params is PARAM_INVALID (0x%lx)", prv);
 
-  /* Function-argument faults stay CKR_ARGUMENTS_BAD. */
+  /* A NULL mechanism ends that function's operation (none is active). */
   prv = T->C_EncryptInit(s, NULL_PTR, aes);
-  CHECKC(prv == CKR_ARGUMENTS_BAD,
-         "refusal: encrypt NULL pMechanism is ARGUMENTS_BAD (0x%lx)", prv);
+  CHECKC(prv == CKR_OK,
+         "refusal: encrypt NULL pMechanism is OK (0x%lx)", prv);
   prv = T->C_SignInit(s, NULL_PTR, aes);
-  CHECKC(prv == CKR_ARGUMENTS_BAD,
-         "refusal: sign NULL pMechanism is ARGUMENTS_BAD (0x%lx)", prv);
+  CHECKC(prv == CKR_OK,
+         "refusal: sign NULL pMechanism is OK (0x%lx)", prv);
   prv = T->C_MessageEncryptInit(s, NULL_PTR, aes);
-  CHECKC(prv == CKR_ARGUMENTS_BAD,
-         "refusal: message encrypt NULL pMechanism is ARGUMENTS_BAD (0x%lx)",
-         prv);
+  CHECKC(prv == CKR_OK,
+         "refusal: message encrypt NULL pMechanism is OK (0x%lx)", prv);
+
+  /* Function-argument faults stay CKR_ARGUMENTS_BAD. */
   prv = T->C_EncryptInit(s, &cbcNullLen, aes);
   CHECKC(prv == CKR_ARGUMENTS_BAD,
          "refusal: NULL pParameter with length is ARGUMENTS_BAD (0x%lx)", prv);

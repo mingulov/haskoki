@@ -130,6 +130,7 @@ module Haskoki.FFI.Standard
   , haskokiStdCloseSession
   , haskokiStdCloseAllSessions
   , haskokiStdSessionCancel
+  , haskokiStdTerminateOperation
   , haskokiStdGetSessionInfo
   , haskokiStdGetSessionInfoWithAsync
   , haskokiStdTokenLive
@@ -538,7 +539,7 @@ import Haskoki.Session
   , clearTransientAuth
   , effectivePolicy
   )
-import Haskoki.Transition (finishEffect, planCall, planDecoded, publishDelta)
+import Haskoki.Transition (finishEffect, planCall, planDecoded, planTerminate, publishDelta)
 import Haskoki.Types
   ( ExternalHandle (..)
   , Generation (..)
@@ -2587,6 +2588,8 @@ foreign export ccall "haskoki_std_close_all_sessions" haskokiStdCloseAllSessions
   :: StablePtr StdInstance -> CULong -> IO CULong
 foreign export ccall "haskoki_std_session_cancel" haskokiStdSessionCancel
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
+foreign export ccall "haskoki_std_terminate_operation" haskokiStdTerminateOperation
+  :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 foreign export ccall "haskoki_std_get_session_info" haskokiStdGetSessionInfoWithAsync
   :: StablePtr StdInstance -> CULong
   -> Ptr CULong -> Ptr CULong -> Ptr CULong -> Ptr CULong
@@ -2891,6 +2894,38 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
         publishRejection inst rej
         pure (stdRvOf (rejCode rej))
       Execute _ _ -> pure ckrGeneralError
+
+-- | An Init call with a NULL mechanism: end that function's active
+-- operation, leaving every other one. With none active this is OK.
+haskokiStdTerminateOperation
+  :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
+haskokiStdTerminateOperation ctx (CULong h) (CULong code) =
+  withStdCtx ctx $ \inst -> case decodeOperationCode (fromIntegral code) of
+    Nothing -> pure ckrGeneralError
+    Just op -> do
+      m0 <- snapshotModel (siEnv inst)
+      let sid = SessionId (fromIntegral h)
+      case planTerminate m0 sid op of
+        Immediate pc -> do
+          when (op == OpDigest) $ cancelStdAsyncBinding inst sid JobDigest
+          pr <- publishCommit inst pc
+          case pr of
+            Left _ -> pure ckrGeneralError
+            Right () -> do
+              mPost <- snapshotModel (siEnv inst)
+              usdtFlushAbandoned inst m0 mPost sid
+              pure ckrOk
+        Reject rej -> do
+          publishRejection inst rej
+          pure (stdRvOf (rejCode rej))
+        Execute _ _ -> pure ckrGeneralError
+
+-- | Operation codes shared with cbits/standard_surface.c (HSK_OP_*).
+decodeOperationCode :: Word64 -> Maybe Operation
+decodeOperationCode code = lookup code (zip [0 ..]
+  [ OpDigest, OpSign, OpVerify, OpEncrypt, OpDecrypt, OpSignRecover
+  , OpVerifyRecover, OpMessageEncrypt, OpMessageDecrypt, OpMessageSign
+  , OpMessageVerify ])
 
 -- | Project one session onto the C scalars (see 'sessionScalars').
 haskokiStdGetSessionInfo

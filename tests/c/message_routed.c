@@ -584,6 +584,9 @@ static void boundary_legs(MessageApi *a, int lifecycle, const char *phase) {
         char leg[160];
         snprintf(leg,sizeof(leg),"%s-%s-%s",phase,entries[i].labels[shape],f.session==~0UL ? "invalid-session" : "valid-session");
         CK_RV want=lifecycle ? CKR_CRYPTOKI_NOT_INITIALIZED : shape ? CKR_ARGUMENTS_BAD : CKR_SESSION_HANDLE_INVALID;
+        /* A NULL mechanism on an Init is a request to end the operation. */
+        if (!lifecycle && strcmp(entries[i].labels[shape],"null-mechanism")==0)
+          want=f.session==~0UL ? CKR_SESSION_HANDLE_INVALID : CKR_OK;
         CK_RV got=entries[i].call(a,&f,shape,&o), shimWant;
         if (boundary_shim_refusal(entries[i].call,shape,lifecycle,phase,&shimWant)) {
           CK_RV exact=proxy ? shimWant : want;

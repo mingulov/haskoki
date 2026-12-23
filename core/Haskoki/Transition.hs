@@ -15,6 +15,7 @@ publishDelta
 module Haskoki.Transition
   ( planCall
   , planDecoded
+  , planTerminate
   , finishEffect
   , publishDelta
   , reservationStale
@@ -87,6 +88,7 @@ import Haskoki.Operation
   , StepOutcome (..)
   , activeDigest
   , cancelDropsPendingAuth
+  , cancelOperation
   , cancelOps
   , commonKey
   , commonOf
@@ -96,7 +98,6 @@ import Haskoki.Operation
   , initMessageOperation
   , initOperation
   , keptCause
-  , kindOccupied
   , lookupSingle
   , msgFamilyKind
   , msgFamilyOp
@@ -660,25 +661,38 @@ planCloseSession model st =
 planSessionCancel :: Request -> SessionState -> PlanResult
 planSessionCancel req st = case decodeCancelInput (reqInput req) of
   Nothing -> badArgs "malformed session-cancel flags"
-  Just flags ->
-    let before = ssOps st
-        after = cancelOps flags before
-        digestCancelled = kindOccupied before SlotDigest
-          && not (kindOccupied after SlotDigest)
-        delta = [DeltaSetSessionOps (ssId st) after | after /= before]
-        loginDelta = [DeltaSetSessionLogin (ssId st) LoginUser
-          | ssLogin st == LoginContextUser
-          , cancelDropsPendingAuth flags before
-          ]
-    in Immediate PreparedCommit
-      { pcCode = CKR_OK
-      , pcDelta = StateDelta (delta ++ loginDelta)
-      , pcPersist = []
-      , pcOutputs = []
-      , pcReleases =
-          [ r | digestCancelled, r <- streamReleases before ]
-      , pcReasons = ["cancelled session operations: " ++ show flags]
-      }
+  Just flags -> Immediate (cancelCommit st
+    (cancelOps flags (ssOps st))
+    (cancelDropsPendingAuth flags (ssOps st))
+    ("cancelled session operations: " ++ show flags))
+
+-- | Plan the termination of one function's operation (an Init call
+-- with a NULL mechanism). With none active nothing changes.
+planTerminate :: Model -> SessionId -> Operation -> PlanResult
+planTerminate model sid op = withSessionSid model sid $ \st ->
+  let before = ssOps st
+      after = cancelOperation op before
+  in Immediate (cancelCommit st after
+       (hasAuthPendingOp before && not (hasAuthPendingOp after))
+       ("terminated " ++ show op))
+
+-- | Commit a session's surviving operations after a cancellation.
+cancelCommit :: SessionState -> SessionOps -> Bool -> String -> PreparedCommit
+cancelCommit st after dropsGrant why =
+  let before = ssOps st
+      delta = [DeltaSetSessionOps (ssId st) after | after /= before]
+      loginDelta = [DeltaSetSessionLogin (ssId st) LoginUser
+        | ssLogin st == LoginContextUser
+        , dropsGrant
+        ]
+  in PreparedCommit
+    { pcCode = CKR_OK
+    , pcDelta = StateDelta (delta ++ loginDelta)
+    , pcPersist = []
+    , pcOutputs = []
+    , pcReleases = [r | digestRetired before after, r <- streamReleases before]
+    , pcReasons = [why]
+    }
 
 -- | Plan Login: decode @(kind, principal, PIN verdict)@, run the
 -- attempt, and commit. A denied attempt still persists its counter

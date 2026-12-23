@@ -396,6 +396,88 @@ int main(int argc, char **argv) {
   }
   }
 
+  /* ---- a NULL mechanism ends that function's operation only ---- */
+  {
+    CK_BYTE iv[16] = { 0 };
+    CK_MECHANISM dm = { CKM_SHA256, NULL_PTR, 0 };
+    CK_MECHANISM hm = { CKM_SHA256_HMAC, NULL_PTR, 0 };
+    CK_MECHANISM cm = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
+
+    CHECK(f->C_DigestInit(sess, NULL_PTR) == CKR_OK &&
+          f->C_SignInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f->C_VerifyInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f->C_EncryptInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f->C_DecryptInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f->C_SignRecoverInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f->C_VerifyRecoverInit(sess, NULL_PTR, 0) == CKR_OK,
+          "NULL mechanism with nothing active is OK");
+    CHECK(f->C_DigestInit(0xFFFFFFFFUL, NULL_PTR) == CKR_SESSION_HANDLE_INVALID,
+          "NULL mechanism on an unknown session");
+
+#define NULL_ENDS(name, init_call, null_call)                              \
+    do {                                                                   \
+      CHECK((init_call) == CKR_OK, name " init");                          \
+      CHECK((null_call) == CKR_OK, name " NULL mechanism");                \
+      CHECK((init_call) == CKR_OK, name " re-init after NULL mechanism");   \
+      CHECK((null_call) == CKR_OK, name " NULL mechanism again");          \
+    } while (0)
+    NULL_ENDS("digest", f->C_DigestInit(sess, &dm),
+              f->C_DigestInit(sess, NULL_PTR));
+    NULL_ENDS("sign", f->C_SignInit(sess, &hm, hmacKey),
+              f->C_SignInit(sess, NULL_PTR, 0));
+    NULL_ENDS("verify", f->C_VerifyInit(sess, &hm, hmacKey),
+              f->C_VerifyInit(sess, NULL_PTR, 0));
+    NULL_ENDS("encrypt", f->C_EncryptInit(sess, &cm, aesKey),
+              f->C_EncryptInit(sess, NULL_PTR, 0));
+    NULL_ENDS("decrypt", f->C_DecryptInit(sess, &cm, aesKey),
+              f->C_DecryptInit(sess, NULL_PTR, 0));
+#undef NULL_ENDS
+
+    CHECK(f->C_DigestInit(sess, &dm) == CKR_OK, "digest init beside others");
+    CHECK(f->C_SignInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f->C_EncryptInit(sess, NULL_PTR, 0) == CKR_OK,
+          "other functions' NULL mechanism");
+    CHECK(f->C_DigestInit(sess, &dm) == CKR_OPERATION_ACTIVE,
+          "digest untouched by them");
+    CHECK(f->C_DigestInit(sess, NULL_PTR) == CKR_OK, "digest ended");
+    len = sizeof(buf);
+    CHECK(f->C_DigestFinal(sess, buf, &len) == CKR_OPERATION_NOT_INITIALIZED,
+          "nothing left to finalize");
+  }
+
+  /* ---- the message contexts follow the same rule ---- */
+  {
+    CK_C_GetInterface getInterface =
+        (CK_C_GetInterface)dlsym(handle, "C_GetInterface");
+    CK_VERSION v30 = { 3, 0 };
+    CK_INTERFACE_PTR itf = NULL_PTR;
+    CK_FUNCTION_LIST_3_0_PTR f3;
+    CK_BYTE nonce[12] = { 0 };
+    CK_GCM_PARAMS gp = { nonce, sizeof(nonce), 96, NULL_PTR, 0, 128 };
+    CK_MECHANISM gm = { CKM_AES_GCM, &gp, sizeof(gp) };
+    CHECK(getInterface != NULL &&
+          getInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v30, &itf, 0) == CKR_OK,
+          "3.0 interface");
+    f3 = (CK_FUNCTION_LIST_3_0_PTR)itf->pFunctionList;
+    CHECK(f3->C_MessageEncryptInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f3->C_MessageDecryptInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f3->C_MessageSignInit(sess, NULL_PTR, 0) == CKR_OK &&
+          f3->C_MessageVerifyInit(sess, NULL_PTR, 0) == CKR_OK,
+          "message NULL mechanism with nothing active is OK");
+    CHECK(f3->C_MessageEncryptInit(sess, &gm, aesKey) == CKR_OK,
+          "message encrypt init");
+    CHECK(f3->C_EncryptInit(sess, NULL_PTR, 0) == CKR_OK,
+          "classic NULL mechanism");
+    CHECK(f3->C_MessageEncryptInit(sess, &gm, aesKey) == CKR_OPERATION_ACTIVE,
+          "message context untouched by the classic form");
+    CHECK(f3->C_MessageEncryptInit(sess, NULL_PTR, 0) == CKR_OK,
+          "message context ended");
+    CHECK(f3->C_MessageEncryptInit(sess, &gm, aesKey) == CKR_OK,
+          "message encrypt re-init");
+    CHECK(f3->C_MessageEncryptInit(sess, NULL_PTR, 0) == CKR_OK,
+          "message context ended again");
+  }
+
   /* ---- empty-output query keeps the slot for the recall ---- */
   {
     CK_BYTE out[64];

@@ -543,7 +543,7 @@ int main(int argc, char **argv) {
     CHECKC(rv == CKR_OK && outLen == 32 && memcmp(out, kWant, 32) == 0,
            "one-shot after double query completes");
     rv = f->C_DigestInit(dsess, NULL_PTR);
-    CHECKC(rv == CKR_ARGUMENTS_BAD, "NULL mechanism is ARGUMENTS_BAD");
+    CHECKC(rv == CKR_OK, "NULL mechanism with nothing active is OK");
     mech.mechanism = 0xDEADUL;
     rv = f->C_DigestInit(dsess, &mech);
     CHECKC(rv == CKR_MECHANISM_INVALID, "bogus init is MECHANISM_INVALID");
@@ -1361,7 +1361,7 @@ int main(int argc, char **argv) {
     CHECKC(rv == CKR_OPERATION_NOT_INITIALIZED,
            "sign without init is NOT_INITIALIZED");
     rv = f->C_SignInit(ssess, NULL_PTR, priv);
-    CHECKC(rv == CKR_ARGUMENTS_BAD, "SignInit NULL mech refused");
+    CHECKC(rv == CKR_OK, "SignInit NULL mech with nothing active");
     rv = f->C_SignInit(ssess, &sm, 9999);
     /* PKCS#11 v3.1 section 5.1.6: an unknown key handle at init is
      * CKR_KEY_HANDLE_INVALID (the init return lists carry it). */
@@ -3192,7 +3192,7 @@ int main(int argc, char **argv) {
     CHECKC(rv == CKR_OPERATION_NOT_INITIALIZED,
            "encrypt without init is NOT_INITIALIZED");
     rv = f->C_EncryptInit(esess, NULL_PTR, ekey);
-    CHECKC(rv == CKR_ARGUMENTS_BAD, "EncryptInit NULL mech refused");
+    CHECKC(rv == CKR_OK, "EncryptInit NULL mech with nothing active");
     {
       CK_MECHANISM noiv;
       noiv.mechanism = CKM_AES_CBC_PAD;
