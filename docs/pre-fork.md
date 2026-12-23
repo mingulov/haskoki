@@ -1,23 +1,19 @@
 # Pre-fork servers
 
-A server that forks its workers (nginx and most application servers) has to
-decide where Haskoki runs. Two rules:
+A server that forks its workers (nginx and most application servers) can use
+Haskoki when it follows one rule:
 
-1. **A child of a process that called `C_Initialize` cannot use the module.**
-   Its own `C_Initialize` answers `CKR_GENERAL_ERROR`, also after the parent
-   called `C_Finalize`. Loading the library in the parent is fine.
-2. **One process at a time has a persistent (SQLite) token open.** A second
-   worker gets `CKR_GENERAL_ERROR` from `C_Initialize` while the first runs.
-
-So:
+**A child of a process that called `C_Initialize` cannot use the module**, unless
+it calls `exec` first. Its own `C_Initialize` answers `CKR_GENERAL_ERROR`, also
+after the parent called `C_Finalize`. Loading the library in the parent is fine.
 
 | Your server | What to do |
 | --- | --- |
-| One worker uses the token | Load `libhaskoki.so` directly and call `C_Initialize` in that worker. |
-| Workers need no common keys | The same, with `[storage] kind = "memory"`: every worker has a token of its own. |
-| Workers share one token | Run Haskoki behind `pkcs11-proxy-ng`, below. |
+| Workers call `C_Initialize` themselves | Load `libhaskoki.so` directly. The workers share one SQLite token, see [several processes on one token](operations-notes.md#several-processes-on-one-token). |
+| Each worker needs a token of its own | The same, with `[storage] kind = "memory"`. |
+| The parent calls `C_Initialize` before it forks | Run Haskoki behind `pkcs11-proxy-ng`, below. |
 
-## One token for all workers
+## When the parent uses the token too
 
 The proxy daemon is the one process that loads Haskoki; the workers load its
 client shim. Both are in the demo image under `/opt/haskoki/proxy/`, or come
@@ -48,9 +44,8 @@ export PKCS11_PROXY_ENDPOINT=http://127.0.0.1:7512
 Two workers alive at once both worked, whether the parent had only loaded the
 shim, was still initialized, or had called `C_Finalize` before the fork.
 
-## Not a way round it: p11-kit
+## With p11-kit
 
 `p11-kit server` and a `remote:` module entry start one Haskoki process for
-each client, so rule 2 still applies: with a SQLite store the second worker
-fails (`CKR_DEVICE_ERROR` from `p11-kit-client.so`, no token through
-`p11-kit-proxy.so`).
+each client. Workers that call `C_Initialize` themselves share a SQLite token
+this way too.
