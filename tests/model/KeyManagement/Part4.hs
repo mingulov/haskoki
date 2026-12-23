@@ -472,7 +472,7 @@ caseInitFromObject = withSynth $ \answer -> do
   assertEqual "legacy honors caller denial" CKR_KEY_FUNCTION_NOT_PERMITTED (ioCode legNo)
   Just lost <- pure (resolveHandle m2 legacyH)
   assertEqual "no policy without attrs" Nothing (policyFromObject lost)
-  -- An always-authenticate key needs a user login however the
+  -- An always-authenticate key is a private object however the
   -- caller marks it; the public session cannot use it.
   (m3, authH) <- genAesKey answer m2 st
     [ (AttrClass, ValULong ckoSecretKey)
@@ -481,6 +481,7 @@ caseInitFromObject = withSynth $ \answer -> do
     , (AttrToken, ValBool False)
     , (AttrEncrypt, ValBool True)
     , (AttrAlwaysAuthenticate, ValBool True)
+    , (AttrPrivate, ValBool True)
     ]
   let env3 = env { oeModel = m3 }
       mkAuth loginH permits auth = InitArgs
@@ -492,7 +493,7 @@ caseInitFromObject = withSynth $ \answer -> do
         , iaRecover = Nothing
         }
   let (_, authPub) = initOperation env3 emptySessionOps stPublic (mkAuth authH [OpEncrypt] False)
-  assertEqual "object demands login" CKR_USER_NOT_LOGGED_IN (ioCode authPub)
+  assertEqual "hidden without login" CKR_KEY_HANDLE_INVALID (ioCode authPub)
   let (_, authUser) = initOperation env3 emptySessionOps st (mkAuth authH [] False)
   assertEqual "login satisfies object" CKR_OK (ioCode authUser)
 

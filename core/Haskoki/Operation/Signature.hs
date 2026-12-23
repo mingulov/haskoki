@@ -289,8 +289,8 @@ runBuffer ops st kind wrap sc part
       Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
         "operation is finalized; retry the staged output instead"))
       Nothing -> case gateDataCall st sc of
-        GateDeny d term ->
-          (if term then removeSingle kind ops else ops, st, denyOutcome d)
+        GateDeny d ->
+          (removeSingle kind ops, st, denyOutcome d)
         GateOk st' sc' -> case validateSignatureIn sc' part of
           Left d -> (removeSingle kind ops, st', denyOutcome d)
           Right joined ->
@@ -317,8 +317,8 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
           (removeSingle SlotSign ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
             "multipart input already buffered; re-init to continue"))
       | otherwise -> case gateDataCall st sc of
-          GateDeny d term ->
-            (if term then removeSingle SlotSign ops else ops, st, denyOutcome d)
+          GateDeny d ->
+            (removeSingle SlotSign ops, st, denyOutcome d)
           GateOk st' sc' -> case validateSignatureIn sc' input of
             Left d -> (removeSingle SlotSign ops, st', denyOutcome d)
             Right joined ->
@@ -356,8 +356,8 @@ planSignFinal ops st _name = case withPlainSlot ops SlotSign of
         Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
           "operation is finalized; retry the staged output instead"))
         Nothing -> case gateDataCall st sc of
-          GateDeny d term ->
-            (if term then removeSingle SlotSign ops else ops, st, denyOutcome d)
+          GateDeny d ->
+            (removeSingle SlotSign ops, st, denyOutcome d)
           GateOk st' sc' -> case signLenDeny sc' (bufferedOf sc') of
             Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
             Nothing ->
@@ -456,8 +456,8 @@ planVerifyOneShot ops st _name input sig = case withPlainSlot ops SlotVerify of
           , st
           , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
       | otherwise -> case gateDataCall st sc of
-          GateDeny d term ->
-            (if term then removeSingle SlotVerify ops else ops, st, denyOutcome d)
+          GateDeny d ->
+            (removeSingle SlotVerify ops, st, denyOutcome d)
           GateOk st' sc' -> case validateSignatureIn sc' input of
             Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
             Right joined ->
@@ -501,8 +501,8 @@ planVerifyFinal ops st _name sig = case withPlainSlot ops SlotVerify of
               , st
               , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
           | otherwise -> case gateDataCall st sc of
-              GateDeny d term ->
-                (if term then removeSingle SlotVerify ops else ops, st, denyOutcome d)
+              GateDeny d ->
+                (removeSingle SlotVerify ops, st, denyOutcome d)
               GateOk st' sc' -> case rawFloorDeny sc' (bufferedOf sc') of
                 Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
                 Nothing ->
@@ -588,8 +588,8 @@ planSignRecoverOneShot ops st _name input =
             , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
                 "recovery data exceeds the signature capacity"))
         | otherwise -> case gateDataCall st sc of
-            GateDeny d term ->
-              (if term then removeSingle SlotSign ops else ops, st, denyOutcome d)
+            GateDeny d ->
+              (removeSingle SlotSign ops, st, denyOutcome d)
             GateOk st' sc' -> case validateSignatureIn sc' input of
               Left d -> (removeSingle SlotSign ops, st', denyOutcome d)
               Right joined ->
@@ -705,8 +705,8 @@ planVerifyRecoverOneShot ops st _name sig =
             , denyOutcome (mkDeny CKR_SIGNATURE_LEN_RANGE
                 "recovery block exceeds the signature capacity"))
         | otherwise -> case gateDataCall st sc of
-            GateDeny d term ->
-              (if term then removeSingle SlotVerify ops else ops, st, denyOutcome d)
+            GateDeny d ->
+              (removeSingle SlotVerify ops, st, denyOutcome d)
             GateOk st' sc' -> case validateSignatureIn sc' sig of
               Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
               Right joined ->

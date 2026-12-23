@@ -936,7 +936,8 @@ copyPolicyRefused
   :: String -> [(AttributeType, AttributeValue)]
   -> [(AttributeType, AttributeValue)] -> IO ()
 copyPolicyRefused name src over = do
-  (sid, m0) <- openSession seeded
+  (sid, opened) <- openSession seeded
+  m0 <- loginAs opened sid
   (pc, m1) <- runCommit m0 (createReq sid src)
   h <- commitHandle pc
   let nObjs = Map.size (mObjects m1)
@@ -1091,7 +1092,8 @@ caseCopyAlwaysAuthenticateDropRefused :: IO ()
 caseCopyAlwaysAuthenticateDropRefused =
   copyPolicyRefused "rsa-private/always-auth"
     (privateRsaLegacy
-      ++ [(AttrAlwaysAuthenticate, ValBool True), (AttrSign, ValBool True)])
+      ++ [ (AttrAlwaysAuthenticate, ValBool True), (AttrPrivate, ValBool True)
+         , (AttrSign, ValBool True) ])
     [(AttrAlwaysAuthenticate, ValBool False)]
 
 -- | A key whose ALLOWED_MECHANISMS lists one mechanism, copied with a
@@ -1661,7 +1663,8 @@ caseDeriveDefaultReadFalse = do
 -- only its own attributes. Supplied values win.
 caseStandardAttributeDefaults :: IO ()
 caseStandardAttributeDefaults = do
-  (sid, m0) <- openSession seeded
+  (sid, opened) <- openSession seeded
+  m0 <- loginAs opened sid
   (pcS, m1) <- runCommit m0 (createReq sid (secretAes (BS.replicate 16 7)))
   hSec <- commitHandle pcS
   (pcP, m2) <- runCommit m1 (createReq sid privateRsaLegacy)
@@ -1704,7 +1707,8 @@ caseStandardAttributeDefaults = do
     mapM_ (\t -> if Map.member t stored || t `elem` (AttrLocal : map fst owned) then pure () else do
       (code, _) <- runReject m5 (getReq sid h [t])
       assertEqual (tag ++ " lacks " ++ show t) CKR_ATTRIBUTE_TYPE_INVALID code) everything) rows
-  let given = [ (AttrAlwaysAuthenticate, ValBool True), (AttrStartDate, ValBytes "20260102")
+  let given = [ (AttrAlwaysAuthenticate, ValBool True), (AttrPrivate, ValBool True)
+              , (AttrStartDate, ValBytes "20260102")
               , (AttrId, ValBytes "k1"), (AttrSignRecover, ValBool True) ]
   (pcG, m6) <- runCommit m5 (createReq sid (privateRsaLegacy ++ given))
   hG <- commitHandle pcG

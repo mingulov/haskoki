@@ -29,9 +29,8 @@
  *   C6  two-session isolation: an idle session takes no grant while a
  *       sibling holds the pending op; a grant on session 1 never
  *       authorizes session 2's pending op on the same key.
- *   C7  premature use: a held grant does not spend on a plain digest
- *       (denied, not consumed, digest slot survives); the marked op
- *       then succeeds and the digest completes.
+ *   C7  a plain digest runs beside a held grant without spending it;
+ *       the marked op then succeeds.
  *   C8  while a grant is outstanding a second marked init refuses
  *       CKR_OPERATION_ACTIVE (verify and sign re-init) without
  *       disturbing the bound op (bytes prove key A, not B).
@@ -43,6 +42,10 @@
  *       mask (and the zero mask) retire it.
  *   C12 a context-PIN miss bumps the user counter without granting;
  *       the correct context PIN then grants and clears the counter.
+ *   C14 the mark needs CKA_PRIVATE=true and never fits a public key.
+ *   C15-C17 generated, imported and unwrapped marked keys: the mark
+ *       reads back and every use needs its own context login.
+ *   C18 combined sign-encrypt and decrypt-verify with one marked side.
  *   C13 context-PIN lockout (LAST: the token is this process's fresh
  *       in-memory token directly, a fresh per-scenario daemon behind the
  *       proxy): the locking miss performs the full logout transition -
@@ -281,6 +284,208 @@ static CK_STATE session_state(CK_SESSION_HANDLE s) {
   return si.state;
 }
 
+static const CK_BYTE kP256[] = {0x06, 0x08, 0x2a, 0x86, 0x48,
+                                0xce, 0x3d, 0x03, 0x01, 0x07};
+
+/* A session key pair; `marked` goes on the private half. */
+static CK_RV make_pair(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE type,
+                       CK_BBOOL priv, CK_BBOOL marked, CK_BBOOL pubMarked,
+                       CK_OBJECT_HANDLE *hPub, CK_OBJECT_HANDLE *hPriv) {
+  CK_MECHANISM m = {type, NULL_PTR, 0};
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_ULONG bits = 2048;
+  CK_ATTRIBUTE pubT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_EC_PARAMS, (CK_VOID_PTR)kP256, sizeof(kP256)},
+                         {CKA_ALWAYS_AUTHENTICATE, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE prvT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_ALWAYS_AUTHENTICATE, &marked, sizeof(marked)},
+                         {CKA_PRIVATE, &priv, sizeof(priv)},
+                         {CKA_SIGN_RECOVER, &yes, sizeof(yes)}};
+  CK_ULONG nPrv = 3;
+  if (type == CKM_RSA_PKCS_KEY_PAIR_GEN) {
+    pubT[1].type = CKA_MODULUS_BITS;
+    pubT[1].pValue = &bits;
+    pubT[1].ulValueLen = sizeof(bits);
+    nPrv = 4;
+  }
+  return F->C_GenerateKeyPair(s, &m, pubT, pubMarked ? 3 : 2, prvT,
+                              priv == (CK_BBOOL)2 ? 2 : nPrv, hPub, hPriv);
+}
+
+static int marked_attr(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h) {
+  CK_BBOOL b = 2;
+  CK_ATTRIBUTE a = {CKA_ALWAYS_AUTHENTICATE, &b, sizeof(b)};
+  return F->C_GetAttributeValue(s, h, &a, 1) == CKR_OK && b == CK_TRUE;
+}
+
+/* The key-policy legs around private keys and the other init families. */
+static void other_uses(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE kA) {
+  CK_OBJECT_HANDLE pub = 0, prv = 0;
+  CK_BYTE out[256], data[32];
+  CK_ULONG len;
+  memset(data, 0x31, sizeof(data));
+
+  /* ---- C14: the mark needs a private object ---- */
+  EXPECT_RV(make_pair(s, CKM_EC_KEY_PAIR_GEN, CK_FALSE, CK_TRUE, CK_FALSE,
+                      &pub, &prv),
+            CKR_TEMPLATE_INCONSISTENT, "C14: mark on a CKA_PRIVATE=false key");
+  EXPECT_RV(make_pair(s, CKM_EC_KEY_PAIR_GEN, (CK_BBOOL)2, CK_TRUE, CK_FALSE,
+                      &pub, &prv),
+            CKR_TEMPLATE_INCONSISTENT, "C14: mark without CKA_PRIVATE");
+  EXPECT_RV(make_pair(s, CKM_EC_KEY_PAIR_GEN, CK_TRUE, CK_TRUE, CK_TRUE, &pub,
+                      &prv),
+            CKR_TEMPLATE_INCONSISTENT, "C14: mark on a public key");
+
+  /* ---- C15: generated EC private key ---- */
+  EXPECT_RV(make_pair(s, CKM_EC_KEY_PAIR_GEN, CK_TRUE, CK_TRUE, CK_FALSE, &pub,
+                      &prv),
+            CKR_OK, "C15: marked EC pair");
+  CHECK(marked_attr(s, prv), "C15: private half reports the mark");
+  {
+    CK_MECHANISM ec = {CKM_ECDSA, NULL_PTR, 0};
+    CK_BBOOL no = CK_FALSE;
+    CK_ATTRIBUTE drop = {CKA_ALWAYS_AUTHENTICATE, &no, sizeof(no)};
+    CHECK(F->C_SetAttributeValue(s, prv, &drop, 1) != CKR_OK,
+          "C15: the mark cannot be removed");
+    EXPECT_RV(F->C_SignInit(s, &ec, prv), CKR_OK, "C15: sign init");
+    len = sizeof(out);
+    EXPECT_RV(F->C_Sign(s, data, sizeof(data), out, &len),
+              CKR_USER_NOT_LOGGED_IN, "C15: sign without the context login");
+    EXPECT_RV(F->C_SignInit(s, &ec, prv), CKR_OK, "C15: sign re-init");
+    EXPECT_RV(ctx_login(s, kUserPin), CKR_OK, "C15: grant");
+    len = sizeof(out);
+    EXPECT_RV(F->C_Sign(s, data, sizeof(data), out, &len), CKR_OK,
+              "C15: sign under the grant");
+  }
+
+  /* ---- C16: imported private key ---- */
+  {
+    CK_OBJECT_CLASS cls = CKO_PRIVATE_KEY;
+    CK_KEY_TYPE kt = CKK_EC;
+    CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+    CK_MECHANISM ec = {CKM_ECDSA, NULL_PTR, 0};
+    CK_ATTRIBUTE t[] = {
+        {CKA_CLASS, &cls, sizeof(cls)},
+        {CKA_KEY_TYPE, &kt, sizeof(kt)},
+        {CKA_EC_PARAMS, (CK_VOID_PTR)kP256, sizeof(kP256)},
+        {CKA_VALUE, data, sizeof(data)},
+        {CKA_TOKEN, &no, sizeof(no)},
+        {CKA_PRIVATE, &yes, sizeof(yes)},
+        {CKA_SIGN, &yes, sizeof(yes)},
+        {CKA_ALWAYS_AUTHENTICATE, &yes, sizeof(yes)},
+    };
+    CK_OBJECT_HANDLE imp = 0;
+    EXPECT_RV(F->C_CreateObject(s, t, 8, &imp), CKR_OK, "C16: marked import");
+    CHECK(marked_attr(s, imp), "C16: import reports the mark");
+    EXPECT_RV(F->C_SignInit(s, &ec, imp), CKR_OK, "C16: sign init");
+    EXPECT_RV(ctx_login(s, kUserPin), CKR_OK, "C16: grant");
+    len = sizeof(out);
+    EXPECT_RV(F->C_Sign(s, data, sizeof(data), out, &len), CKR_OK,
+              "C16: imported key signs under the grant");
+    t[5].pValue = &no;
+    EXPECT_RV(F->C_CreateObject(s, t, 8, &imp), CKR_TEMPLATE_INCONSISTENT,
+              "C16: marked import with CKA_PRIVATE=false");
+  }
+
+  /* ---- C17: RSA decrypt, sign-recover and unwrap ---- */
+  EXPECT_RV(make_pair(s, CKM_RSA_PKCS_KEY_PAIR_GEN, CK_TRUE, CK_TRUE, CK_FALSE,
+                      &pub, &prv),
+            CKR_OK, "C17: marked RSA pair");
+  {
+    CK_MECHANISM rsa = {CKM_RSA_PKCS, NULL_PTR, 0};
+    CK_BYTE ct[256], pt[256];
+    CK_ULONG ctLen = sizeof(ct), ptLen = sizeof(pt);
+    EXPECT_RV(F->C_EncryptInit(s, &rsa, pub), CKR_OK, "C17: encrypt init");
+    EXPECT_RV(F->C_Encrypt(s, data, sizeof(data), ct, &ctLen), CKR_OK,
+              "C17: public encrypt needs no context login");
+    EXPECT_RV(F->C_DecryptInit(s, &rsa, prv), CKR_OK, "C17: decrypt init");
+    EXPECT_RV(F->C_Decrypt(s, ct, ctLen, pt, &ptLen), CKR_USER_NOT_LOGGED_IN,
+              "C17: decrypt without the context login");
+    EXPECT_RV(F->C_DecryptInit(s, &rsa, prv), CKR_OK, "C17: decrypt re-init");
+    EXPECT_RV(ctx_login(s, kUserPin), CKR_OK, "C17: decrypt grant");
+    ptLen = sizeof(pt);
+    EXPECT_RV(F->C_Decrypt(s, ct, ctLen, pt, &ptLen), CKR_OK,
+              "C17: decrypt under the grant");
+    CHECK(ptLen == 32 && memcmp(pt, data, 32) == 0, "C17: plaintext");
+    EXPECT_RV(F->C_SignRecoverInit(s, &rsa, prv), CKR_OK,
+              "C17: sign-recover init");
+    EXPECT_RV(ctx_login(s, kUserPin), CKR_OK, "C17: sign-recover grant");
+    len = sizeof(out);
+    EXPECT_RV(F->C_SignRecover(s, data, sizeof(data), out, &len), CKR_OK,
+              "C17: sign-recover under the grant");
+    EXPECT_RV(F->C_SignRecoverInit(s, &rsa, prv), CKR_OK,
+              "C17: sign-recover re-init");
+    len = sizeof(out);
+    EXPECT_RV(F->C_SignRecover(s, data, sizeof(data), out, &len),
+              CKR_USER_NOT_LOGGED_IN, "C17: sign-recover without a grant");
+  }
+  {
+    CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+    CK_KEY_TYPE aes = CKK_AES;
+    CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+    CK_BYTE val[32], wrapped[64];
+    CK_ULONG wLen = sizeof(wrapped);
+    CK_MECHANISM kw = {CKM_AES_KEY_WRAP, NULL_PTR, 0};
+    CK_ATTRIBUTE wt[] = {
+        {CKA_CLASS, &cls, sizeof(cls)},   {CKA_KEY_TYPE, &aes, sizeof(aes)},
+        {CKA_VALUE, val, sizeof(val)},    {CKA_TOKEN, &no, sizeof(no)},
+        {CKA_PRIVATE, &yes, sizeof(yes)}, {CKA_WRAP, &yes, sizeof(yes)},
+        {CKA_UNWRAP, &yes, sizeof(yes)},  {CKA_EXTRACTABLE, &yes, sizeof(yes)},
+        {CKA_ENCRYPT, &yes, sizeof(yes)}, {CKA_DECRYPT, &yes, sizeof(yes)},
+    };
+    CK_ATTRIBUTE ut[] = {
+        {CKA_CLASS, &cls, sizeof(cls)},   {CKA_KEY_TYPE, &aes, sizeof(aes)},
+        {CKA_TOKEN, &no, sizeof(no)},     {CKA_PRIVATE, &yes, sizeof(yes)},
+        {CKA_ALWAYS_AUTHENTICATE, &yes, sizeof(yes)},
+        {CKA_ENCRYPT, &yes, sizeof(yes)},
+    };
+    CK_OBJECT_HANDLE w = 0, u = 0;
+    CK_MECHANISM ecb = {CKM_AES_ECB, NULL_PTR, 0};
+    memset(val, 0x42, sizeof(val));
+    EXPECT_RV(F->C_CreateObject(s, wt, 10, &w), CKR_OK, "C17: wrapping key");
+    EXPECT_RV(F->C_WrapKey(s, &kw, w, w, wrapped, &wLen), CKR_OK, "C17: wrap");
+    EXPECT_RV(F->C_UnwrapKey(s, &kw, w, wrapped, wLen, ut, 6, &u), CKR_OK,
+              "C17: marked unwrap");
+    CHECK(marked_attr(s, u), "C17: unwrapped key reports the mark");
+    EXPECT_RV(F->C_EncryptInit(s, &ecb, u), CKR_OK, "C17: use init");
+    len = sizeof(out);
+    EXPECT_RV(F->C_Encrypt(s, data, sizeof(data), out, &len),
+              CKR_USER_NOT_LOGGED_IN, "C17: unwrapped key needs the grant");
+    ut[3].pValue = &no;
+    EXPECT_RV(F->C_UnwrapKey(s, &kw, w, wrapped, wLen, ut, 6, &u),
+              CKR_TEMPLATE_INCONSISTENT, "C17: marked unwrap, not private");
+
+    /* ---- C18: combined calls, one marked side each ---- */
+    {
+      CK_BYTE iv[16] = {0};
+      CK_MECHANISM cbc = {CKM_AES_CBC, iv, sizeof(iv)};
+      CK_MECHANISM hmac = {CKM_SHA256_HMAC, NULL_PTR, 0};
+      CK_BYTE ct[64];
+      CK_ULONG ctLen = sizeof(ct);
+      EXPECT_RV(F->C_SignInit(s, &hmac, kA), CKR_OK, "C18: marked sign init");
+      EXPECT_RV(ctx_login(s, kUserPin), CKR_OK, "C18: grant");
+      EXPECT_RV(F->C_EncryptInit(s, &cbc, w), CKR_OK, "C18: encrypt init");
+      EXPECT_RV(F->C_SignEncryptUpdate(s, data, sizeof(data), ct, &ctLen),
+                CKR_OK, "C18: sign-encrypt under the grant");
+      len = sizeof(out);
+      EXPECT_RV(F->C_SignFinal(s, out, &len), CKR_OK, "C18: sign final");
+      ctLen = sizeof(ct);
+      EXPECT_RV(F->C_EncryptFinal(s, ct, &ctLen), CKR_OK, "C18: encrypt final");
+    }
+    {
+      CK_MECHANISM hmac = {CKM_SHA256_HMAC, NULL_PTR, 0};
+      CK_BYTE pt[64];
+      CK_ULONG ptLen = sizeof(pt);
+      EXPECT_RV(F->C_VerifyInit(s, &hmac, kA), CKR_OK, "C18: marked verify");
+      EXPECT_RV(ctx_login(s, kUserPin), CKR_OK, "C18: verify grant");
+      EXPECT_RV(F->C_DecryptInit(s, &ecb, w), CKR_OK, "C18: decrypt init");
+      EXPECT_RV(F->C_DecryptVerifyUpdate(s, data, sizeof(data), pt, &ptLen),
+                CKR_OK, "C18: decrypt-verify under the grant");
+      EXPECT_RV(F->C_SessionCancel(s, 0), CKR_OK, "C18: cancel");
+    }
+  }
+}
+
 #define PIN_FLAGS                                                          \
   (CKF_USER_PIN_COUNT_LOW | CKF_USER_PIN_FINAL_TRY | CKF_USER_PIN_LOCKED)
 
@@ -488,7 +693,7 @@ int main(int argc, char **argv) {
   EXPECT_RV(ctx_login(s2, kUserPin), CKR_OK, "C6: grant on session 2");
   sign_exact(s2, kMacA, "C6 session 2 under its own grant");
 
-  /* ---- C7: premature use on a plain digest does not spend ---- */
+  /* ---- C7: a plain digest runs beside a held grant ---- */
   {
     CK_MECHANISM dm = {CKM_SHA256, NULL_PTR, 0};
     CK_BYTE dg[SIG_CAP];
@@ -499,16 +704,10 @@ int main(int argc, char **argv) {
               "C7: plain digest init admits under the grant");
     fill(dg, sizeof(dg));
     rv = F->C_Digest(s1, (CK_BYTE_PTR) "abc", 3, dg, &dlen);
-    CHECK(rv == CKR_USER_NOT_LOGGED_IN,
-          "C7: grant does not spend on the plain digest (got 0x%lx)",
-          (unsigned long)rv);
-    CHECK(untouched(dg, sizeof(dg)), "C7: no digest bytes written");
-    sign_exact(s1, kMacA, "C7 grant survived premature use");
-    fill(dg, sizeof(dg));
-    dlen = sizeof(dg);
-    rv = F->C_Digest(s1, (CK_BYTE_PTR) "abc", 3, dg, &dlen);
     CHECK(rv == CKR_OK && dlen == 32 && memcmp(dg, kSha256Abc, 32) == 0,
-          "C7: digest slot survived and completes exactly");
+          "C7: plain digest runs under the held grant (got 0x%lx)",
+          (unsigned long)rv);
+    sign_exact(s1, kMacA, "C7 grant was not spent by the digest");
   }
 
   /* ---- C8: second marked init refuses while a grant is held ---- */
@@ -623,6 +822,8 @@ int main(int argc, char **argv) {
             "C12: correct context PIN grants for the still-pending op");
   CHECK((token_flags() & PIN_FLAGS) == 0, "C12: grant clears the counter");
   sign_exact(s1, kMacA, "C12 after miss then grant");
+
+  other_uses(s1, kA);
 
   /* ---- C13: context-PIN lockout retires everything (runs LAST) ---- */
   {

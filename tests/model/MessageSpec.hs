@@ -652,11 +652,11 @@ caseMessageAuth = do
   let (_, _, n1) = planMessageNext ops3 st3 MsgEncrypt
         (MsgNextCipher BS.empty "part" False)
   assertEqual "next under plain login" CKR_OK (soCode n1)
-  -- Premature grant on a plain slot: denied, nothing consumed or freed.
+  -- A held grant passes a plain slot by, unconsumed.
   let (ops4, _) =
         initMessageOperation MsgEncrypt testEnv emptySessionOps testSession encryptArgs
       (ops5, st5, early) = planMessageBegin ops4 granted MsgEncrypt beginA
-  assertEqual "premature grant" CKR_USER_NOT_LOGGED_IN (soCode early)
+  assertEqual "plain begin proceeds" CKR_OK (soCode early)
   assertEqual "plain slot survives" [SlotEncrypt] (activeSlots ops5)
   assertEqual "grant unconsumed" LoginContextUser (ssLogin st5)
 

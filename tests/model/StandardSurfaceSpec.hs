@@ -665,9 +665,8 @@ caseTerminateDropsGrant = do
   -- first data call demands a fresh context login.
   let cleared = base LoginUser opsGone
   case gateDataCall cleared (pending OpSign) of
-    GateDeny d term -> do
+    GateDeny d ->
       assertEqual "stale grant spends nothing" CKR_USER_NOT_LOGGED_IN (sdCode d)
-      assertBool "grantless slot terminates" term
     GateOk _ _ -> assertFailure "stale grant must not spend"
   -- A grant with other pending work left survives the removal.
   let opsPair = insertOp (mkActiveVerify (pending OpVerify)) ops0

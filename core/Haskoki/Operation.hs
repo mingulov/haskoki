@@ -30,8 +30,8 @@ always-authenticate slot still awaiting its first data call
 snapshot restore - refuses while a grant is outstanding, and the
 grant is consumed only at its
 defined point - the first data call of the bound slot
-('gateDataCall'). A grant presented to a non-pending slot fails
-without being consumed (premature); a pending slot whose first
+('gateDataCall'). Calls on slots that are not pending run beside a
+held grant without consuming it; a pending slot whose first
 data call arrives grantless terminates, so a later grant finds
 nothing to spend on (late). Cancelling the granted operation, or
 terminating it before first use, invalidates the grant
@@ -807,18 +807,19 @@ denyOutcomeR :: StepDeny -> [ResourceRelease] -> StepOutcome
 denyOutcomeR d rel = (denyOutcome d) { soReleases = rel }
 
 -- | The context-auth gate verdict: proceed (possibly with the grant
--- consumed), or deny with whether the slot must terminate. Only a
--- grantless first data call on a pending slot terminates; a premature
--- grant use denies without consuming or terminating.
+-- consumed), or deny. A denial is a grantless first data call on a
+-- pending slot, and the slot must terminate.
 data DataGate
   = GateOk !SessionState !SlotCommon
-  | GateDeny !StepDeny !Bool
+  | GateDeny !StepDeny
   deriving (Eq, Show)
 
 -- | Gate one data call on a slot's auth state against the session
 -- login. Consumption happens here and nowhere else: the first data
 -- call of a pending slot spends a held context grant and returns the
--- session to a plain user login.
+-- session to a plain user login. Slots that are not pending never
+-- touch the grant: they run beside it (the combined calls run their
+-- unmarked side under a grant held for the other one).
 gateDataCall :: SessionState -> SlotCommon -> DataGate
 gateDataCall st sc = case commonAuth sc of
   AuthPending
@@ -826,11 +827,8 @@ gateDataCall st sc = case commonAuth sc of
         GateOk (st { ssLogin = LoginUser }) (setCommonAuth AuthSatisfied sc)
     | otherwise ->
         GateDeny (mkDeny CKR_USER_NOT_LOGGED_IN
-          "context-specific login required before first use") True
-  _ | ssLogin st == LoginContextUser ->
-        GateDeny (mkDeny CKR_USER_NOT_LOGGED_IN
-          "context grant is not spendable on this operation") False
-    | otherwise -> GateOk st sc
+          "context-specific login required before first use")
+  _ -> GateOk st sc
 
 -- | Stage final bytes through the output planner: success frees the
 -- slot (no staged output is retained), a short buffer retains the

@@ -350,8 +350,8 @@ gateMessage
 gateMessage ops st ms =
   let kind = msgFamilyKind (msFamily ms)
   in case gateDataCall st (msCommon ms) of
-    GateDeny d term ->
-      Left (if term then removeSingle kind ops else ops, st, denyOutcome d)
+    GateDeny d ->
+      Left (removeSingle kind ops, st, denyOutcome d)
     GateOk st' sc' -> Right (ops, st', ms { msCommon = sc' })
 
 -- ---------------------------------------------------------------------------
