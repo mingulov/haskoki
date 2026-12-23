@@ -138,6 +138,8 @@ import Haskoki.Recipe.ByteOps
   )
 import Haskoki.Recipe.TlsKdf
   ( maxTlsKdfOutput
+  , TlsKdfKind (..)
+  , TlsKdfRecipe (..)
   , tlsKdfParamsValid
   , tlsKdfRecipeFor
   )
@@ -430,7 +432,9 @@ planDerive rules model st mech baseH blob
           | otherwise -> finish (osAttrs ost) Nothing tmpls maxTlsKdfOutput
               "derived total exceeds the TLS-KDF ceiling"
               (FxDerive mech (Just (osId ost)) Nothing kdfBlob BS.empty)
-              Nothing
+              -- A master secret always has 48 bytes; the free
+              -- derivation has no length of its own.
+              (if tkKind r == TlsKdfFree then Nothing else Just 48)
               CKR_ARGUMENTS_BAD
   | Just r <- tlsKeyMatRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
@@ -473,7 +477,7 @@ planDerive rules model st mech baseH blob
             | otherwise -> finish (osAttrs ost) Nothing tmpls 48
                 "derived total exceeds the 48-byte SSL3 master width"
                 (FxDerive mech (Just (osId ost)) Nothing mBlob BS.empty)
-                Nothing
+                (Just 48)
                 CKR_ARGUMENTS_BAD
   | Just r <- ssl3RecipeFor mech
   , ssl3Kind r == Ssl3KeyMat = case decodeDeriveParams blob of

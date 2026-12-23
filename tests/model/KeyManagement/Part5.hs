@@ -1035,7 +1035,7 @@ caseTlsKdfPlans = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
-  -- A missing length stays INCOMPLETE (no natural width).
+  -- A missing length is the length of a master secret.
   let noLen =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)
@@ -1043,9 +1043,8 @@ caseTlsKdfPlans = do
         ]
   case planDerive defaultRules m1 st tlsKdfMasterMech baseH
       (encodeDeriveParams master [noLen]) of
-    KeyDenied (KeyDeny code _) ->
-      assertEqual "no-length code" CKR_TEMPLATE_INCOMPLETE code
-    other -> assertFailure ("missing length must deny, got: " ++ show other)
+    KeyEffect (PwDerive _ lens) _ -> assertEqual "no-length width" [48] lens
+    other -> assertFailure ("missing length must plan, got: " ++ show other)
   -- Output past the ceiling refuses typed.
   case planDerive defaultRules m1 st tlsKdfFreeMech baseH
       (encodeDeriveParams kdf [kid (fromIntegral (maxTlsKdfOutput + 1))]) of
