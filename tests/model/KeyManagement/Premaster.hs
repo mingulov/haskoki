@@ -2032,9 +2032,9 @@ caseEdwardsPairPlanner = do
   -- Foreign curves refuse mechanism-invalid (the EC precedent),
   -- never incomplete: the template names a curve the mechanism
   -- cannot serve.
-  assertEqual "weierstrass refused" (Left CKR_MECHANISM_INVALID)
+  assertEqual "weierstrass refused" (Left CKR_CURVE_NOT_SUPPORTED)
     (argsOf (setParams edPubTmpl "P-256") edPrivTmpl)
-  assertEqual "garbage refused" (Left CKR_MECHANISM_INVALID)
+  assertEqual "garbage refused" (Left CKR_DOMAIN_PARAMS_INVALID)
     (argsOf (setParams edPubTmpl "nope") edPrivTmpl)
   -- Disagreement and malformed parts refuse inconsistent.
   assertEqual "curve disagreement" (Left CKR_TEMPLATE_INCONSISTENT)
@@ -2132,11 +2132,11 @@ caseMontgomeryPairPlanner = do
   -- Foreign curves refuse mechanism-invalid (the Edwards
   -- precedent), never incomplete: the template names a curve
   -- the mechanism cannot serve.
-  assertEqual "weierstrass refused" (Left CKR_MECHANISM_INVALID)
+  assertEqual "weierstrass refused" (Left CKR_CURVE_NOT_SUPPORTED)
     (argsOf (setParams xdPubTmpl "P-256") xdPrivTmpl)
-  assertEqual "edwards refused" (Left CKR_MECHANISM_INVALID)
+  assertEqual "edwards refused" (Left CKR_CURVE_NOT_SUPPORTED)
     (argsOf (setParams xdPubTmpl "Ed25519") xdPrivTmpl)
-  assertEqual "garbage refused" (Left CKR_MECHANISM_INVALID)
+  assertEqual "garbage refused" (Left CKR_DOMAIN_PARAMS_INVALID)
     (argsOf (setParams xdPubTmpl "nope") xdPrivTmpl)
   -- Disagreement and malformed parts refuse inconsistent.
   assertEqual "curve disagreement" (Left CKR_TEMPLATE_INCONSISTENT)
@@ -2712,7 +2712,7 @@ caseAesKwWrapRoundtrip = withSynth $ \answer -> do
     other -> assertFailure ("short target accepted, got: " ++ show other)
   -- A 16-byte blob cannot be a KW wrap (minimum 24).
   case planUnwrapKey defaultRules m2 st aesKwMech BS.empty wrapH (BS.replicate 16 0) tmpl of
-    KeyDenied d -> assertEqual "blob code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
 
 caseAesKwpWrapRoundtrip :: IO ()
@@ -2759,7 +2759,7 @@ caseAesKwpWrapRoundtrip = withSynth $ \answer -> do
     other -> assertFailure ("kwp unwrap plan is not an effect: " ++ show other)
   -- A 10-byte blob is not KWP framing (multiple of 8, >= 16).
   case planUnwrapKey defaultRules m2 st aesKwpMech BS.empty wrapH (BS.replicate 10 0) tmpl of
-    KeyDenied d -> assertEqual "blob code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("ragged blob accepted, got: " ++ show other)
 
 -- | KW-PKCS7 pads the target to the 8-byte quantum (always
@@ -2834,7 +2834,7 @@ caseAesKwPkcs7WrapRoundtrip = withSynth $ \answer -> do
     other -> assertFailure ("short target accepted, got: " ++ show other)
   -- A 16-byte blob is not PKCS7 framing (multiple of 8, >= 24).
   case planUnwrapKey defaultRules m2 st aesKwp7Mech BS.empty wrapH (BS.replicate 16 0) tmpl of
-    KeyDenied d -> assertEqual "blob code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
 
 caseEcdhCompWrapRoundtrip :: IO ()
@@ -2967,10 +2967,10 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
     =<< queryLen m5 montPubH ecdhAesKwMech params128
   -- Blob framing: short and ragged tails refuse argument-bad.
   case planUnwrapKey defaultRules m2 st ecdhAesKwMech params128 privH (BS.replicate 80 0) tmpl of
-    KeyDenied d -> assertEqual "short blob code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "short blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
   case planUnwrapKey defaultRules m2 st ecdhAesKwMech params128 privH (BS.replicate 69 0 <> BS.replicate 20 0) tmpl of
-    KeyDenied d -> assertEqual "ragged code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "ragged code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("ragged tail accepted, got: " ++ show other)
   -- The secret-width rule: a P-192 key (24-byte secret) refuses
   -- AES-256 but serves AES-128 (49 + 24 = 73).
@@ -3112,10 +3112,10 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
     other -> assertFailure ("public-half unwrap accepted, got: " ++ show other)
   -- Blob framing: short and ragged tails refuse argument-bad.
   case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (BS.replicate 270 0) tmpl of
-    KeyDenied d -> assertEqual "short blob code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "short blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
   case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (BS.replicate 256 0 <> BS.replicate 20 0) tmpl of
-    KeyDenied d -> assertEqual "ragged code" CKR_ARGUMENTS_BAD (kdCode d)
+    KeyDenied d -> assertEqual "ragged code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("ragged tail accepted, got: " ++ show other)
   -- The KEK-fit rule: a 512-bit modulus (64-byte head) refuses
   -- AES-256 under SHA-256 (64 - 64 - 2 < 32) but serves
@@ -3375,7 +3375,7 @@ caseRsaWrapMismatch = withSynth $ \answer -> do
   assertEqual "oversized oaep code" CKR_DATA_LEN_RANGE code9
   -- Off-modulus blobs and key-typeless templates refuse.
   code10 <- denyUnwrap m7 rsaPkcsMech BS.empty privH "short" tmpl
-  assertEqual "short blob code" CKR_ARGUMENTS_BAD code10
+  assertEqual "short blob code" CKR_WRAPPED_KEY_LEN_RANGE code10
   code11 <- denyUnwrap m7 rsaPkcsMech BS.empty privH (BS.replicate 256 0)
     [(AttrClass, ValULong ckoSecretKey)]
   assertEqual "typeless template code" CKR_TEMPLATE_INCOMPLETE code11
@@ -3473,7 +3473,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
     (notmpl ++ [(AttrValueLen, ValBool True)])
   assertEqual "malformed length code" CKR_TEMPLATE_INCONSISTENT xcode4
   xcode5 <- denyUnwrap m2 rsaX509Mech BS.empty privH "short" tmpl16
-  assertEqual "short blob code" CKR_ARGUMENTS_BAD xcode5
+  assertEqual "short blob code" CKR_WRAPPED_KEY_LEN_RANGE xcode5
   -- Zero overhead: the widest generatable secret (255) fits, while
   -- an extractable RSA private half (DER wider than k) refuses.
   (m3, wideH) <- genKeyWith answer m2 st genericSecretKeyGenMech

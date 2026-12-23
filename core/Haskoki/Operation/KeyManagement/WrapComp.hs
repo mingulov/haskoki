@@ -120,7 +120,7 @@ planAesKwPkcs7UnwrapKey rules model st mech params wrapH blob tmpl =
           Left (KeyDeny CKR_ARGUMENTS_BAD
             "AES-KW-PKCS7 unwrap takes empty or 8-byte-IV mechanism parameters")
       | not (kwBlobFramed mech (BS.length blob)) =
-          Left (KeyDeny CKR_ARGUMENTS_BAD
+          Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
             "wrapped blob violates key-wrap framing")
       | not (any ((== AttrKeyType) . fst) tmpl) =
           Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
@@ -222,7 +222,7 @@ planEcdhCompUnwrapKey rules model st mech params wrapH blob tmpl =
                     Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
                       "agreement secret is shorter than the requested AES strength")
                 | otherwise -> case wrapCompSplitBlob r dom blob of
-                    Nothing -> Left (KeyDeny CKR_ARGUMENTS_BAD
+                    Nothing -> Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
                       "wrapped blob violates composition framing")
                     Just _ -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
                       Left deny -> Left deny
@@ -315,7 +315,7 @@ planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl =
                     Left (KeyDeny CKR_DATA_LEN_RANGE
                       "temp KEK escapes the OAEP input bound")
                 | otherwise -> case wrapCompRsaSplitBlob k blob of
-                    Nothing -> Left (KeyDeny CKR_ARGUMENTS_BAD
+                    Nothing -> Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
                       "wrapped blob violates composition framing")
                     Just _ -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
                       Left deny -> Left deny
@@ -398,7 +398,7 @@ planAuthUnwrapKey rules model st mech iv wrapH blob aad tmpl =
       | BS.length iv /= 16 =
           Left (KeyDeny CKR_ARGUMENTS_BAD "AES-CBC unwrap needs a 16-byte IV")
       | BS.length blob < 32 || (BS.length blob - 32) `mod` 16 /= 0 =
-          Left (KeyDeny CKR_ARGUMENTS_BAD "authenticated blob has a bad length")
+          Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "authenticated blob has a bad length")
       | not (any ((== AttrKeyType) . fst) tmpl) =
           Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
             "unwrap template must name the key type")

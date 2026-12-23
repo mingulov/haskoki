@@ -194,13 +194,39 @@ slhdsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
     Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
       "private SLH-DSA parameter set is malformed")
 
+-- | The refusal for parameters outside a mechanism's curve table: a
+-- curve this mechanism does not serve (a served name of another
+-- family, or a well-formed DER OID, name string or explicit domain)
+-- against bytes that are no EC parameters at all.
+curveRefusal :: ByteString -> KeyDeny
+curveRefusal params
+  | known || wellFormed = KeyDeny CKR_CURVE_NOT_SUPPORTED
+      ("unsupported curve: " ++ show params)
+  | otherwise = KeyDeny CKR_DOMAIN_PARAMS_INVALID
+      ("malformed EC parameters: " ++ show params)
+  where
+    known = params `elem`
+      ([n | (n, _, _, _) <- curveTable] ++ [n | (n, _, _, _) <- edwardsTable]
+        ++ [n | (n, _, _) <- montgomeryTable])
+    wellFormed = case BS.unpack (BS.take 2 params) of
+      [tag, len]
+        | tag `elem` [0x06, 0x13, 0x30] -> derLength len (BS.drop 2 params)
+      _ -> False
+    derLength len body
+      | len > 0, len < 0x80 = BS.length body == fromIntegral len
+      | len == 0x81, Just (n, rest) <- BS.uncons body =
+          n >= 0x80 && BS.length rest == fromIntegral n
+      | len == 0x82, [hi, lo] <- BS.unpack (BS.take 2 body) =
+          BS.length body - 2 == fromIntegral hi * 256 + fromIntegral lo
+      | otherwise = False
+
 -- | The EC curve for a pair: @AttrEcParams@ is required in the
 -- public template (PKCS#11 names the curve there), the private
 -- template inherits it when absent and must agree when present.
 -- Every 'Haskoki.Der.curveTable' row executes in the engine set -
 -- deliberately maximal (weak sub-224-bit and binary curves ride
 -- for oracle coverage, never as a deployment recommendation);
--- anything else is mechanism-invalid, never silently
+-- anything else refuses ('curveRefusal'), never silently
 -- substituted.
 ecCurveOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
@@ -215,8 +241,7 @@ ecCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
               "keypair templates disagree on the curve")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private EC params are malformed")
-    | otherwise -> Left (KeyDeny CKR_MECHANISM_INVALID
-        ("unsupported curve: " ++ show curve))
+    | otherwise -> Left (curveRefusal curve)
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public EC params are malformed")
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
@@ -228,7 +253,7 @@ ecCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
 -- when absent and must agree with when present. Unknown curves
 -- (including Weierstrass names - a caller mixing
 -- @CKM_EC_KEY_PAIR_GEN@ parameters into the Edwards mechanism)
--- refuse mechanism-invalid (the 'ecCurveOf' precedent).
+-- refuse ('curveRefusal').
 edwardsCurveOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
@@ -242,8 +267,7 @@ edwardsCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
               "keypair templates disagree on the curve")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private EC params are malformed")
-    | otherwise -> Left (KeyDeny CKR_MECHANISM_INVALID
-        ("unsupported curve: " ++ show curve))
+    | otherwise -> Left (curveRefusal curve)
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public EC params are malformed")
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
@@ -255,7 +279,7 @@ edwardsCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
 -- when absent and must agree with when present. Unknown curves
 -- (including Weierstrass and Edwards names - a caller mixing
 -- another mechanism's parameters into the Montgomery mechanism)
--- refuse mechanism-invalid (the 'ecCurveOf' precedent).
+-- refuse ('curveRefusal').
 montgomeryCurveOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
@@ -269,8 +293,7 @@ montgomeryCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
               "keypair templates disagree on the curve")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private EC params are malformed")
-    | otherwise -> Left (KeyDeny CKR_MECHANISM_INVALID
-        ("unsupported curve: " ++ show curve))
+    | otherwise -> Left (curveRefusal curve)
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public EC params are malformed")
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE

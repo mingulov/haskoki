@@ -5003,7 +5003,13 @@ long hsk_ossl4_rsa_sign(OSSL_LIB_CTX *ctx, const char *mdname,
         }
     } else {
         /* Raw block-type-1 operation over the input (CKM_RSA_PKCS):
-         * no hashing; the provider pads. */
+         * no hashing; the provider pads. Block type 1 takes at most
+         * the modulus width less 11 bytes. */
+        int ksize = EVP_PKEY_get_size(pkey);
+        if (ksize < 11 || msglen > (size_t)ksize - 11) {
+            rc = HSK_OSSL4_ERR_BADPARAM;
+            goto end;
+        }
         pctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
         if (pctx == NULL)
             goto end;

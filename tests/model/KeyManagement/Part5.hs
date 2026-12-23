@@ -2618,7 +2618,7 @@ caseKemWrongKeyType = withSynth $ \answer -> do
   -- An unknown handle refuses handle-invalid.
   case planKemEncaps m2 st mlKemMech (ExternalHandle 9999) KemMl768 secretTmpl intent of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "encaps bad-handle code" CKR_OBJECT_HANDLE_INVALID code
+      assertEqual "encaps bad-handle code" CKR_KEY_HANDLE_INVALID code
     other -> assertFailure ("must deny, got: " ++ show other)
 
 caseKemAesTemplate :: IO ()

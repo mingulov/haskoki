@@ -76,6 +76,11 @@ import Haskoki.Types
   , ReturnCode (..)
   )
 
+-- | The bad-handle code for the wrapping key of the running call.
+wrappingHandleCode :: AttributeType -> ReturnCode
+wrappingHandleCode usage
+  | usage == AttrWrap = CKR_WRAPPING_KEY_HANDLE_INVALID
+  | otherwise = CKR_UNWRAPPING_KEY_HANDLE_INVALID
 
 -- | Resolve a wrapping key: the handle resolves to a visible object
 -- carrying the required usage mark, listing the wrap mechanism in
@@ -92,10 +97,10 @@ withWrappingKey
   :: Model -> SessionState -> AttributeType -> String -> MechanismId -> ExternalHandle
   -> Either KeyDeny (ObjectId, ByteString)
 withWrappingKey model st usage label dMech h = case resolveHandle model h of
-  Nothing -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+  Nothing -> Left (KeyDeny (wrappingHandleCode usage)
     "unknown or destroyed wrapping-key handle")
   Just ost
-    | not (objectVisible st ost) -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+    | not (objectVisible st ost) -> Left (KeyDeny (wrappingHandleCode usage)
         "wrapping key not visible in this session")
     | Map.lookup usage (osAttrs ost) /= Just (ValBool True) ->
         Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
@@ -146,10 +151,10 @@ withRsaWrappingKey
   -> Either KeyDeny (ObjectId, Int)
 withRsaWrappingKey model st usage label dMech wantClass h =
   case resolveHandle model h of
-    Nothing -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+    Nothing -> Left (KeyDeny (wrappingHandleCode usage)
       "unknown or destroyed wrapping-key handle")
     Just ost
-      | not (objectVisible st ost) -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+      | not (objectVisible st ost) -> Left (KeyDeny (wrappingHandleCode usage)
           "wrapping key not visible in this session")
       | Map.lookup usage (osAttrs ost) /= Just (ValBool True) ->
           Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
@@ -181,10 +186,10 @@ withEcCompWrappingKey
   -> ExternalHandle -> Either KeyDeny (ObjectId, ByteString, WrapCompDomain)
 withEcCompWrappingKey model st usage label dMech r h =
   case resolveHandle model h of
-    Nothing -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+    Nothing -> Left (KeyDeny (wrappingHandleCode usage)
       "unknown or destroyed wrapping-key handle")
     Just ost
-      | not (objectVisible st ost) -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+      | not (objectVisible st ost) -> Left (KeyDeny (wrappingHandleCode usage)
           "wrapping key not visible in this session")
       | Map.lookup usage (osAttrs ost) /= Just (ValBool True) ->
           Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
@@ -213,10 +218,10 @@ withWrapTarget
   :: Model -> SessionState -> ExternalHandle
   -> Either KeyDeny ByteString
 withWrapTarget model st h = case resolveHandle model h of
-  Nothing -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+  Nothing -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
     "unknown or destroyed target handle")
   Just ost
-    | not (objectVisible st ost) -> Left (KeyDeny CKR_OBJECT_HANDLE_INVALID
+    | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
         "target not visible in this session")
     | Map.lookup AttrExtractable (effectiveAttrs (osAttrs ost))
         /= Just (ValBool True) ->
@@ -328,7 +333,7 @@ planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
           Left deny -> Left deny
           Right (wrapOid, k)
             | BS.length blob /= k ->
-                Left (KeyDeny CKR_ARGUMENTS_BAD
+                Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
                   "wrapped blob length mismatches the RSA modulus")
             | not (any ((== AttrKeyType) . fst) tmpl) ->
                 Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
@@ -441,7 +446,7 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
       | BS.length iv /= 16 =
           Left (KeyDeny CKR_ARGUMENTS_BAD "AES-CBC unwrap needs a 16-byte IV")
       | BS.null blob || BS.length blob `mod` 16 /= 0 =
-          Left (KeyDeny CKR_ARGUMENTS_BAD "wrapped blob is not block-aligned")
+          Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "wrapped blob is not block-aligned")
       | not (any ((== AttrKeyType) . fst) tmpl) =
           Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
             "unwrap template must name the key type")
@@ -479,7 +484,7 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
           Left (KeyDeny CKR_ARGUMENTS_BAD
             "AES key unwrap takes empty mechanism parameters")
       | not (kwBlobFramed mech (BS.length blob)) =
-          Left (KeyDeny CKR_ARGUMENTS_BAD
+          Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
             "wrapped blob violates key-wrap framing")
       | not (any ((== AttrKeyType) . fst) tmpl) =
           Left (KeyDeny CKR_TEMPLATE_INCOMPLETE

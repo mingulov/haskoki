@@ -150,11 +150,11 @@ import Haskoki.Types
 spec :: TestTree
 spec = testGroup "Decoded requests"
   [ testGroup "decoded requests"
-    [ testCase "Create double-fault is ARGUMENTS_BAD" caseCreateDoubleFault
+    [ testCase "Create double-fault refuses the bad input" caseCreateDoubleFault
   , testCase "Create decides identically on all three paths" caseCreateEquivalence
   , testCase "Malformed create refused at every boundary" caseCreateBoundary
   , testCase "Decoders refuse cross-shaped bytes" caseDecoderBattery
-  , testCase "Copy double-fault is ARGUMENTS_BAD" caseCopyDoubleFault
+  , testCase "Copy double-fault refuses the bad input" caseCopyDoubleFault
   , testCase "Find has no admission gate (guard)" caseFindNoGate
   , testCase "Get-attr has no admission gate (guard)" caseGetAttrNoGate
   , testCase "Copy decides identically on all three paths" caseCopyParity
@@ -192,8 +192,8 @@ spec = testGroup "Decoded requests"
   , testGroup "parse-first"
     [ testCase "Keygen double-fault is the template code" caseKeygenDoubleFault
     , testCase "Keypair double-fault is the validation code" caseKeypairDoubleFault
-    , testCase "Unwrap double-fault is ARGUMENTS_BAD" caseUnwrapDoubleFault
-    , testCase "Auth-unwrap double-fault is ARGUMENTS_BAD" caseAuthUnwrapDoubleFault
+    , testCase "Unwrap double-fault refuses the bad input" caseUnwrapDoubleFault
+    , testCase "Auth-unwrap double-fault refuses the bad input" caseAuthUnwrapDoubleFault
     ]
   ]
 
@@ -1380,11 +1380,11 @@ caseUnwrapDoubleFault = do
   codeBlob <- codeOf
     (planUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0) hW
       (BS.replicate 20 0x62) (aesTmpl 16))
-  assertEqual "unwrap double-fault (blob) code" CKR_ARGUMENTS_BAD codeBlob
+  assertEqual "unwrap double-fault (blob) code" CKR_WRAPPED_KEY_LEN_RANGE codeBlob
   codeH <- codeOf
     (planUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0)
       (ExternalHandle 9999) blob16 (aesTmpl 16))
-  assertEqual "unwrap double-fault (handle) code" CKR_OBJECT_HANDLE_INVALID codeH
+  assertEqual "unwrap double-fault (handle) code" CKR_UNWRAPPING_KEY_HANDLE_INVALID codeH
 
 -- | Authenticated unwrap at a full store refuses the validation
 -- code first: a short IV and a wrong-length blob both refuse
@@ -1399,7 +1399,7 @@ caseAuthUnwrapDoubleFault = do
   codeBlob <- denyCodeOf
     (planAuthUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0) hW
       (BS.replicate 16 0x61) BS.empty (aesTmpl 16))
-  assertEqual "auth-unwrap double-fault (blob) code" CKR_ARGUMENTS_BAD codeBlob
+  assertEqual "auth-unwrap double-fault (blob) code" CKR_WRAPPED_KEY_LEN_RANGE codeBlob
 
 -- ---------------------------------------------------------------------------
 -- C-adapter harness (MultiTokenSpec-shaped manual instance)

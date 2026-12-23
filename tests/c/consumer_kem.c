@@ -16,7 +16,7 @@
  *   - decaps recovers the same 32-byte secret (AES-256 object)
  *   - tampered ct decapsulates OK to a DIFFERENT secret (FIPS 203
  *     implicit rejection, never an error)
- *   - off-width ct is CKR_ARGUMENTS_BAD
+ *   - off-width ct is CKR_WRAPPED_KEY_LEN_RANGE
  *   - non-empty mechanism params are CKR_MECHANISM_PARAM_INVALID
  *   - a non-KEM mechanism is CKR_MECHANISM_INVALID
  *   - a non-KEM key is CKR_KEY_TYPE_INCONSISTENT
@@ -473,7 +473,14 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
 
   /* Off-width ciphertext refuses. */
   rv = pDecaps(sess, &kem, privs[1], secT, 6, ct, 100, &recovered);
-  CHECKC(rv == CKR_ENCRYPTED_DATA_LEN_RANGE, "%s: short ct is LEN_RANGE", tag);
+  CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE, "%s: short ct is LEN_RANGE", tag);
+
+  /* A handle that names no object answers the key handle code. */
+  ctLen = sizeof(ct);
+  rv = pEncaps(sess, &kem, 0x7fffff, secT, 6, ct, &ctLen, &tmp);
+  CHECKC(rv == CKR_KEY_HANDLE_INVALID, "%s: encaps bad handle", tag);
+  rv = pDecaps(sess, &kem, 0x7fffff, secT, 6, ct, 1088, &tmp);
+  CHECKC(rv == CKR_KEY_HANDLE_INVALID, "%s: decaps bad handle", tag);
 
   /* Non-empty mechanism params refuse on both entries. */
   {

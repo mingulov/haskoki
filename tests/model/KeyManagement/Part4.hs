@@ -166,7 +166,7 @@ caseKemMismatch = withSynth $ \answer -> do
   -- crypto inputs, and the oracle's expected code).
   case planKemDecaps m3 st mlKemMech privH KemMl768 "short" secretTmpl of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "short ct code" CKR_ENCRYPTED_DATA_LEN_RANGE code
+      assertEqual "short ct code" CKR_WRAPPED_KEY_LEN_RANGE code
     other -> assertFailure ("short ct must deny, got: " ++ show other)
   assertEqual "zero objects published" before (Map.size (mObjects m3))
 
@@ -190,7 +190,7 @@ caseWrapMismatch = withSynth $ \answer -> do
   -- A ragged blob is a parameter refusal.
   case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH "15-bytes-blob!!" tmpl of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "ragged blob code" CKR_ARGUMENTS_BAD code
+      assertEqual "ragged blob code" CKR_WRAPPED_KEY_LEN_RANGE code
     other -> assertFailure ("ragged blob must deny, got: " ++ show other)
   -- A key marked non-wrapping cannot wrap (absent flags default
   -- true at keygen, so the refusal needs an explicit false).
@@ -328,7 +328,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
       res <- answer m3 fx
       case finishWork m3 st pw res of
         Reject r -> do
-          assertEqual "wrong-AAD code" CKR_ENCRYPTED_DATA_INVALID (rejCode r)
+          assertEqual "wrong-AAD code" CKR_WRAPPED_KEY_INVALID (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)
         other -> assertFailure ("wrong-AAD unwrap must reject, got: " ++ show other)
     other -> assertFailure ("unwrap must plan: " ++ show other)
@@ -338,7 +338,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
     KeyEffect pw fx -> do
       res <- answer m3 fx
       case finishWork m3 st pw res of
-        Reject r -> assertEqual "tampered code" CKR_ENCRYPTED_DATA_INVALID (rejCode r)
+        Reject r -> assertEqual "tampered code" CKR_WRAPPED_KEY_INVALID (rejCode r)
         other -> assertFailure ("tampered unwrap must reject, got: " ++ show other)
     other -> assertFailure ("unwrap must plan: " ++ show other)
   -- The WRONG wrapping key fails closed (the tag binds the key).
@@ -347,7 +347,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
       res <- answer m3 fx
       case finishWork m3 st pw res of
         Reject r -> do
-          assertEqual "wrong-key code" CKR_ENCRYPTED_DATA_INVALID (rejCode r)
+          assertEqual "wrong-key code" CKR_WRAPPED_KEY_INVALID (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)
         other -> assertFailure ("wrong-key unwrap must reject, got: " ++ show other)
     other -> assertFailure ("unwrap must plan: " ++ show other)
@@ -397,7 +397,7 @@ caseAuthWrapIvMismatch = withRealEnv $ \env -> do
       res <- answer m2 fx
       case finishWork m2 st pw res of
         Reject r -> do
-          assertEqual "wrong-IV code" CKR_ENCRYPTED_DATA_INVALID (rejCode r)
+          assertEqual "wrong-IV code" CKR_WRAPPED_KEY_INVALID (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)
         other -> assertFailure ("wrong-IV unwrap must reject, got: " ++ show other)
     other -> assertFailure ("unwrap must plan: " ++ show other)

@@ -674,6 +674,112 @@ static void ctrLimitChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess) {
   }
 }
 
+/* Each refusal answers a code its function lists and that names
+ * the bad input. */
+static void refusalCodeChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                              CK_OBJECT_HANDLE rsaPriv) {
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_OBJECT_CLASS secret = CKO_SECRET_KEY;
+  CK_KEY_TYPE aes = CKK_AES, xts = CKK_AES_XTS;
+  CK_MECHANISM gen = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+  CK_ULONG klen = 16;
+  CK_ATTRIBUTE kekT[] = {
+    { CKA_TOKEN, &no, sizeof(no) },
+    { CKA_VALUE_LEN, &klen, sizeof(klen) },
+    { CKA_WRAP, &yes, sizeof(yes) },
+    { CKA_UNWRAP, &yes, sizeof(yes) },
+    { CKA_EXTRACTABLE, &yes, sizeof(yes) },
+  };
+  CK_ATTRIBUTE outT[] = {
+    { CKA_CLASS, &secret, sizeof(secret) },
+    { CKA_KEY_TYPE, &aes, sizeof(aes) },
+    { CKA_TOKEN, &no, sizeof(no) },
+  };
+  CK_OBJECT_HANDLE kek = 0, out = 0;
+  const CK_OBJECT_HANDLE gone = 0x7fffff;
+  CK_BYTE blob[64] = { 0 }, iv[16] = { 0 };
+  CK_ULONG blobLen;
+  CK_MECHANISM kw[] = {
+    { CKM_AES_KEY_WRAP, NULL_PTR, 0 },
+    { CKM_AES_KEY_WRAP_KWP, NULL_PTR, 0 },
+    { CKM_AES_CBC, iv, sizeof(iv) },
+  };
+  size_t i;
+  CK_RV rv = f->C_GenerateKey(sess, &gen, kekT, 5, &kek);
+  CHECKC(rv == CKR_OK, "refusal codes: wrapping key");
+
+  for (i = 0; i < sizeof(kw) / sizeof(kw[0]); i++) {
+    blobLen = sizeof(blob);
+    rv = f->C_WrapKey(sess, &kw[i], kek, kek, blob, &blobLen);
+    CHECKC(rv == CKR_OK, "wrap for the integrity legs");
+    /* in CBC this flips the last pad byte itself */
+    blob[blobLen - 17] ^= 0x55;
+    rv = f->C_UnwrapKey(sess, &kw[i], kek, blob, blobLen, outT, 3, &out);
+    CHECKC(rv == CKR_WRAPPED_KEY_INVALID,
+           "damaged wrapped key is WRAPPED_KEY_INVALID");
+    rv = f->C_UnwrapKey(sess, &kw[i], kek, blob, blobLen - 1, outT, 3, &out);
+    CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE,
+           "misframed wrapped key is WRAPPED_KEY_LEN_RANGE");
+  }
+
+  blobLen = sizeof(blob);
+  rv = f->C_WrapKey(sess, &kw[0], gone, kek, blob, &blobLen);
+  CHECKC(rv == CKR_WRAPPING_KEY_HANDLE_INVALID, "wrap: bad wrapping handle");
+  blobLen = sizeof(blob);
+  rv = f->C_WrapKey(sess, &kw[0], kek, gone, blob, &blobLen);
+  CHECKC(rv == CKR_KEY_HANDLE_INVALID, "wrap: bad target handle");
+  rv = f->C_UnwrapKey(sess, &kw[0], gone, blob, 24, outT, 3, &out);
+  CHECKC(rv == CKR_UNWRAPPING_KEY_HANDLE_INVALID,
+         "unwrap: bad unwrapping handle");
+
+  {
+    CK_MECHANISM pk = { CKM_RSA_PKCS, NULL_PTR, 0 };
+    CK_BYTE data[250] = { 0 }, sig[256];
+    CK_ULONG slen = sizeof(sig);
+    rv = f->C_SignInit(sess, &pk, rsaPriv);
+    if (rv == CKR_OK)
+      rv = f->C_Sign(sess, data, sizeof(data), sig, &slen);
+    CHECKC(rv == CKR_DATA_LEN_RANGE, "RSA_PKCS oversize is DATA_LEN_RANGE");
+  }
+
+  {
+    static CK_BYTE badOid[] = { 0x06, 0x03, 0x2a, 0x03, 0x04 };
+    static CK_BYTE junk[] = { 0xff, 0x01, 0x02 };
+    static const CK_MECHANISM_TYPE pairs[] = {
+      CKM_EC_KEY_PAIR_GEN, CKM_EC_EDWARDS_KEY_PAIR_GEN,
+      CKM_EC_MONTGOMERY_KEY_PAIR_GEN,
+    };
+    for (i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
+      CK_MECHANISM kp = { pairs[i], NULL_PTR, 0 };
+      CK_ATTRIBUTE pubT[] = { { CKA_EC_PARAMS, badOid, sizeof(badOid) } };
+      CK_OBJECT_HANDLE a = 0, b = 0;
+      rv = f->C_GenerateKeyPair(sess, &kp, pubT, 1, NULL_PTR, 0, &a, &b);
+      CHECKC(rv == CKR_CURVE_NOT_SUPPORTED, "unknown curve OID");
+      pubT[0].pValue = junk;
+      pubT[0].ulValueLen = sizeof(junk);
+      rv = f->C_GenerateKeyPair(sess, &kp, pubT, 1, NULL_PTR, 0, &a, &b);
+      CHECKC(rv == CKR_DOMAIN_PARAMS_INVALID, "malformed EC parameters");
+    }
+  }
+
+  {
+    CK_BYTE value[48] = { 1, 2, 3 };
+    CK_ATTRIBUTE t[] = {
+      { CKA_CLASS, &secret, sizeof(secret) },
+      { CKA_KEY_TYPE, &xts, sizeof(xts) },
+      { CKA_TOKEN, &no, sizeof(no) },
+      { CKA_ENCRYPT, &yes, sizeof(yes) },
+      { CKA_VALUE, value, sizeof(value) },
+    };
+    CK_MECHANISM m = { CKM_AES_XTS, iv, sizeof(iv) };
+    CK_OBJECT_HANDLE key = 0;
+    rv = f->C_CreateObject(sess, t, 5, &key);
+    CHECKC(rv == CKR_OK, "48-byte XTS key imports");
+    rv = f->C_EncryptInit(sess, &m, key);
+    CHECKC(rv == CKR_KEY_SIZE_RANGE, "48-byte XTS key is KEY_SIZE_RANGE");
+  }
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -4552,7 +4658,7 @@ int main(int argc, char **argv) {
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_UnwrapKey(wsess, &um, wrapKey, blob, blobLen,
                             dtmpl, 6, &bad);
-        CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID, "tampered blob refused");
+        CHECKC(rv == CKR_WRAPPED_KEY_INVALID, "tampered blob refused");
         CHECKC(bad == 0, "refused unwrap writes no handle");
         if (rv != CKR_ENCRYPTED_DATA_INVALID) {
           printf("crypto: diag: unwrap tamper rv=0x%lx blobLen=%lu\n",
@@ -4600,7 +4706,7 @@ int main(int argc, char **argv) {
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_UnwrapKey(wsess, &kwum, wrapKey, kwblob, kwblobLen,
                             kwdtmpl, 6, &bad);
-        CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID, "tampered kw blob refused");
+        CHECKC(rv == CKR_WRAPPED_KEY_INVALID, "tampered kw blob refused");
         CHECKC(bad == 0, "refused kw unwrap writes no handle");
       }
       kwblob[kwblobLen - 1] ^= 0xFF;
@@ -4676,7 +4782,7 @@ int main(int argc, char **argv) {
       kw7noiv.ulParameterLen = 0;
       rv = f->C_UnwrapKey(wsess, &kw7noiv, wrapKey, kw7blob, kw7blobLen,
                           kw7dtmpl, 6, &kw7bad);
-      CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID, "kw-pkcs7 wrong iv fails closed");
+      CHECKC(rv == CKR_WRAPPED_KEY_INVALID, "kw-pkcs7 wrong iv fails closed");
       CHECKC(kw7bad == 0, "wrong-iv unwrap writes no handle");
       {
         CK_MECHANISM cem;
@@ -4774,7 +4880,7 @@ int main(int argc, char **argv) {
       cum.pParameter = &cwp256;
       rv = f->C_UnwrapKey(wsess, &cum, cecPriv, cblob, cblobLen,
                           cdtmpl, 3, &cBad);
-      CHECKC(rv == CKR_ENCRYPTED_DATA_INVALID, "comp cross-strength fails closed");
+      CHECKC(rv == CKR_WRAPPED_KEY_INVALID, "comp cross-strength fails closed");
       CHECKC(cBad == 0, "cross-strength unwrap writes no handle");
       ccm.mechanism = CKM_ECDH_COF_AES_KEY_WRAP;
       ccm.pParameter = &cwp128;
@@ -6107,6 +6213,7 @@ int main(int argc, char **argv) {
         CHECKC(rv == CKR_OK, "PSS verify of its own signature ok");
         pssRawChecks(f, sess, pssPriv, pssPub);
         ctrLimitChecks(f, sess);
+        refusalCodeChecks(f, sess, pssPriv);
         oaep.hashAlg = CKM_SHA256;
         oaep.mgf = CKG_MGF1_SHA256;
         oaep.source = CKZ_DATA_SPECIFIED;

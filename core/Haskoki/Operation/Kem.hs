@@ -161,10 +161,10 @@ planKemEncaps model st mech h alg tmpl intent
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a KEM mechanism: " ++ show mech))
   | otherwise = case resolveHandle model h of
-      Nothing -> KeyDenied (KeyDeny CKR_OBJECT_HANDLE_INVALID
+      Nothing -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
         "unknown or destroyed key handle")
       Just ost
-        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_OBJECT_HANDLE_INVALID
+        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
             "object not visible in this session")
         | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkMlKem) ->
             KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
@@ -277,14 +277,14 @@ planKemDecaps model st mech h alg ct tmpl
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a KEM mechanism: " ++ show mech))
   | BS.length ct /= kemCtLen alg =
-      KeyDenied (KeyDeny CKR_ENCRYPTED_DATA_LEN_RANGE
+      KeyDenied (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
         ("ciphertext length " ++ show (BS.length ct)
           ++ " mismatches " ++ show (kemCtLen alg)))
   | otherwise = case resolveHandle model h of
-      Nothing -> KeyDenied (KeyDeny CKR_OBJECT_HANDLE_INVALID
+      Nothing -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
         "unknown or destroyed key handle")
       Just ost
-        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_OBJECT_HANDLE_INVALID
+        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
             "object not visible in this session")
         | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkMlKem) ->
             KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
