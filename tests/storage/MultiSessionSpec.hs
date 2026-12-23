@@ -211,6 +211,7 @@ spec mkScope = testGroup "Multi-session store"
   , testCase "a rowless token admitted past the open serves no login" caseUnbackedSlotFailsClosed
   , testCase "a credential row deleted while serving fails closed on re-sync" caseRowDeletedLaterFailsClosed
   , testCase "failed durable auth write fails the login closed" caseLoginFailClosed
+  , testCase "a full disk answers CKR_DEVICE_MEMORY" caseLoginDiskFull
   , testCase "unknown-but-landed login reconciles and serves on" caseLoginUnknownLanded
   , testCase "landed login publishes despite reload failure" caseLoginReloadFailsLanded
   , testCase "per-token lockout is independent and durable" caseLoginTokenIndependent
@@ -1119,6 +1120,19 @@ failingAcquisition = stdAcquisition
   where
     wrapStd ss = ss { stdStore = (stdStore ss)
       { storeCommit = \_ -> pure (NotCommitted (StoreIO "injected auth failure")) } }
+
+-- | A write that finds the disk full answers for that, not with a
+-- general error, and the next write serves normally.
+caseLoginDiskFull :: IO ()
+caseLoginDiskFull =
+  bracket (makeTempDir "haskoki-disk-full") removeDirectoryRecursive $ \dir -> do
+    let path = dir </> "auth.db"
+    withAuthInstance path $ \_ -> pure ()
+    inj <- scriptedFaults [FaultFullDisk]
+    withAuthInstanceOn (realUnknownAcquisition inj) path $ \ctx -> do
+      h <- openAuthSession ctx
+      loginAs ctx h 1 "0000" >>= assertEqual "full disk" (stdRvOf CKR_DEVICE_MEMORY)
+      loginAs ctx h 1 "0000" >>= assertEqual "space again" (stdRvOf CKR_PIN_INCORRECT)
 
 -- | An auth write that lands but reports unknown reconciles
 -- through the serving instance, against REAL backend faults
