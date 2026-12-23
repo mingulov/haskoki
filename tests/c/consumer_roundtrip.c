@@ -5014,6 +5014,7 @@ int main(int argc, char **argv) {
         { CKA_CLASS, &rprvcls, sizeof(rprvcls) },
         { CKA_KEY_TYPE, &rkt, sizeof(rkt) },
         { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+        { CKA_WRAP, &bTrue, sizeof(bTrue) },
         { CKA_UNWRAP, &bTrue, sizeof(bTrue) }
       };
       CK_ATTRIBUTE rdtmpl[] = {
@@ -5030,7 +5031,7 @@ int main(int argc, char **argv) {
       rkgm.mechanism = CKM_RSA_PKCS_KEY_PAIR_GEN;
       rkgm.pParameter = NULL_PTR;
       rkgm.ulParameterLen = 0;
-      rv = f->C_GenerateKeyPair(wsess, &rkgm, rpubT, 5, rprivT, 4,
+      rv = f->C_GenerateKeyPair(wsess, &rkgm, rpubT, 5, rprivT, 5,
                                 &rPub, &rPriv);
       CHECKC(rv == CKR_OK && rPub != 0 && rPriv != 0,
              "comp RSA pair mints");

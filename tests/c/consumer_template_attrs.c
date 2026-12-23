@@ -19,7 +19,9 @@
  *   - CKO_CERTIFICATE creation with CERTIFICATE_TYPE/VALUE/SUBJECT/ID
  *   - CKO_DATA up to 1 MiB round-trips
  *   - CKA_ENCAPSULATE on AES keygen refused (non-PQC key)
- *   - CKA_DERIVE omitted on import reads CK_FALSE
+ *   - CKA_DERIVE omitted on import reads CK_FALSE; the other usage
+ *     attributes read CK_TRUE when the key type has a mechanism for
+ *     them, and an explicit CK_FALSE wins
  *   - CKA_VALUE of generated keys is the raw key value, and absent
  *     where the attribute table has none; a raw value re-imports as
  *     the same key
@@ -211,6 +213,11 @@ static void check_ec_value_moves(CK_FUNCTION_LIST_PTR f,
                         {CKA_SIGN, &yes, sizeof(yes)},
                         {CKA_EC_PARAMS, params, params_len},
                         {CKA_VALUE, d, sizeof(d)}};
+  CK_ATTRIBUTE bare[] = {{CKA_CLASS, &cls, sizeof(cls)},
+                         {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                         {CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_EC_PARAMS, params, params_len},
+                         {CKA_VALUE, d, sizeof(d)}};
   CK_RV rv = f->C_GenerateKeyPair(sess, &gen, pubT, 2, privT, 3, &pub, &priv);
   CHECK(rv == CKR_OK, "EC pair to move generates");
   if (rv != CKR_OK) return;
@@ -225,6 +232,27 @@ static void check_ec_value_moves(CK_FUNCTION_LIST_PTR f,
   rv = f->C_VerifyInit(sess, &ecdsa, pub);
   if (rv == CKR_OK) rv = f->C_Verify(sess, digest, sizeof(digest), sig, sig_len);
   CHECK(rv == CKR_OK, "original public key verifies the moved key");
+  f->C_DestroyObject(sess, moved);
+  moved = 0;
+  /* The template of pkcs11-tool --write-object names no usage. */
+  rv = f->C_CreateObject(sess, bare, 5, &moved);
+  CHECK(rv == CKR_OK, "EC import without usage attributes ok");
+  CHECK(attr_bool(f, sess, moved, CKA_SIGN, &rv) && rv == CKR_OK,
+        "omitted CKA_SIGN reads CK_TRUE on an EC key");
+  CHECK(!attr_bool(f, sess, moved, CKA_DECRYPT, &rv) && rv == CKR_OK,
+        "omitted CKA_DECRYPT reads CK_FALSE on an EC key");
+  sig_len = sizeof(sig);
+  rv = f->C_SignInit(sess, &ecdsa, moved);
+  if (rv == CKR_OK) rv = f->C_Sign(sess, digest, sizeof(digest), sig, &sig_len);
+  CHECK(rv == CKR_OK, "EC key imported without usage attributes signs");
+  f->C_DestroyObject(sess, moved);
+  moved = 0;
+  imp[3].pValue = &no;
+  rv = f->C_CreateObject(sess, imp, 6, &moved);
+  CHECK(rv == CKR_OK, "EC import with CKA_SIGN false ok");
+  rv = f->C_SignInit(sess, &ecdsa, moved);
+  CHECK(rv == CKR_KEY_FUNCTION_NOT_PERMITTED,
+        "explicit CKA_SIGN false refuses (rv=0x%lx)", (unsigned long)rv);
   f->C_DestroyObject(sess, pub);
   f->C_DestroyObject(sess, priv);
   f->C_DestroyObject(sess, moved);

@@ -156,6 +156,31 @@ Attributes with a standard default, such as `SIGN_RECOVER`,
 `VERIFY_RECOVER` and `ALWAYS_AUTHENTICATE`, read on every key that
 owns them, including keys made by earlier releases.
 
+### What a key may do when the template does not say
+
+| Attribute left out of the template | Default |
+| --- | --- |
+| `CKA_SIGN`, `CKA_VERIFY`, `CKA_SIGN_RECOVER`, `CKA_VERIFY_RECOVER`, `CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_WRAP`, `CKA_UNWRAP`, `CKA_ENCAPSULATE`, `CKA_DECAPSULATE` | true when Haskoki has a mechanism for that use with this class and key type, false otherwise |
+| `CKA_DERIVE` | false, as the standard says; ask for it to derive from a key |
+| `CKA_PRIVATE` | false, for every class: the object is visible before login |
+
+So a key imported with `pkcs11-tool --write-object` can be used at once: an
+RSA private key signs, decrypts and unwraps, an EC private key signs and
+unwraps, an AES key encrypts, computes a MAC and wraps, a generic secret only
+signs and verifies (HMAC). The rule is the same for imported, generated,
+unwrapped, derived and encapsulated keys. A value in the template always wins.
+A public key derived with `CKM_PUB_KEY_FROM_PRIV_KEY` mirrors its private key
+instead.
+
+Before 0.8.0 an imported, unwrapped or derived key got false for each of
+these, and a generated key got true for some uses its type does not have. Keys
+stored by an earlier release keep the values they have; use
+`C_SetAttributeValue` to change them.
+
+The standard leaves the default of `CKA_PRIVATE` to the token. SoftHSM answers
+true, so a client that must hide an object from sessions without login has to
+set the attribute.
+
 ## Provisioning journey
 
 Token provisioning through the installed OpenSC client on a fresh

@@ -11,7 +11,6 @@ module Haskoki.Operation.KeyManagement.Template
   , checkKeyTemplate
   , checkKeyTemplateAny
   , checkUnwrapTemplate
-  , defaultUsage
   , applyRules
   , DerivedDomain (..)
   , secretKeyDomain
@@ -69,6 +68,7 @@ import Haskoki.Object
   , findRule
   , isAsymmetricKeyType
   , mergedIsToken
+  , stampUsageDefaults
   , validateTemplate
   )
 import Haskoki.Operation.Effect
@@ -134,10 +134,9 @@ checkKeyTemplate wantClass wantKey tmpl
       | otherwise -> case applyRules wantClass wantKey attrs of
           Left deny -> Left deny
           Right () -> case Map.lookup AttrKeyType attrs of
-            Nothing -> Right (defaultUsage wantClass wantKey
-              (Map.insert AttrKeyType (ValULong wantKey) attrs))
+            Nothing -> Right (Map.insert AttrKeyType (ValULong wantKey) attrs)
             Just (ValULong k)
-              | k == wantKey -> Right (defaultUsage wantClass wantKey attrs)
+              | k == wantKey -> Right attrs
               | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
                   ("template key type " ++ show k ++ " is not " ++ show wantKey))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
@@ -196,54 +195,6 @@ checkUnwrapTemplate tmpl
         Just (ValULong k) | isAsymmetricKeyType k -> Right attrs
         _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "symmetric key type on a private-key template")
-
--- | Generation-time usage defaults: absent operation flags
--- default TRUE on the strict key-template path (single/pair
--- generation and KEM outputs), so minimal templates mint usable
--- keys - except @CKA_DERIVE@, which defaults FALSE per the
--- PKCS#11 common key attributes table (derivation is opt-in);
--- explicit values - including FALSE - always win
--- (left-biased union). Defaults follow the object class: public
--- keys default the public operations (encrypt\/verify\/wrap\/
--- encapsulate), private and secret keys the full set (a private
--- key serves the public operations too); non-key classes get no
--- defaults. Flags the context's generated rule forbids stay
--- absent (a defaulted forbidden flag would poison re-validation:
--- detached rejoin replays stored templates through this same
--- check). This matches the oracle's minimal-template legs (which
--- generate with no usage flags and then operate) and the
--- SoftHSM/NSS generation behavior; explicit-false refusal tests
--- are unaffected. @CKA_ALWAYS_AUTHENTICATE@ is not a usage
--- permit and stays absent (false). Creation (@C_CreateObject@)
--- does not use this path and keeps absent-means-false.
-defaultUsage :: Word64 -> Word64 -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-defaultUsage wantClass wantKey attrs = Map.union attrs defaults
-  where
-    defaults = Map.fromList (trueDefaults ++ deriveDefault)
-    trueDefaults = [(t, ValBool True) | t <- usageFlags, t `notElem` forbidden]
-    -- CKA_DERIVE defaults FALSE on every key class (the PKCS#11
-    -- default): derivation is opt-in. Forbidden stays absent (a
-    -- stored value, even false, would poison presence-based
-    -- re-validation); non-key classes take no default.
-    deriveDefault
-      | keyClassWanted && AttrDerive `notElem` forbidden = [(AttrDerive, ValBool False)]
-      | otherwise = []
-    keyClassWanted =
-      wantClass == ckoPublicKey || wantClass == ckoPrivateKey || wantClass == ckoSecretKey
-    usageFlags
-      | wantClass == ckoPublicKey =
-          [AttrEncrypt, AttrVerify, AttrWrap, AttrEncapsulate]
-      | wantClass == ckoPrivateKey || wantClass == ckoSecretKey =
-          [ AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
-          , AttrWrap, AttrUnwrap
-          , AttrEncapsulate, AttrDecapsulate
-          ]
-      | otherwise = []
-    forbidden = case (classNameById wantClass, keyTypeNameById wantKey) of
-      (Just cn, Just kn) -> case findRule cn kn of
-        Just rule -> [t | name <- trForbidden rule, Just t <- [attributeTypeByName name]]
-        Nothing -> []
-      _ -> []
 
 -- | Enforce the generated template rule for a @(class, key-type)@
 -- context selected by the planner (not by the template: the rule
@@ -420,7 +371,7 @@ checkDataTemplate wantData tmpl
     _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
 
 -- | Stamp one freshly generated key: the caller-wins protection
--- defaults plus birth history. Secret and private keys take
+-- and usage defaults plus birth history. Secret and private keys take
 -- ALWAYS_SENSITIVE at the birth sensitive mark,
 -- NEVER_EXTRACTABLE at the negated birth extractable mark,
 -- LOCAL true and the generating mechanism; public halves take the
@@ -440,12 +391,12 @@ stampGenerated cls mech attrs
             (Map.insert AttrAlwaysSensitive (ValBool sens) filled)))
   | otherwise = filled
   where
-    filled = stampKeyDefaults cls attrs
+    filled = stampUsageDefaults (stampKeyDefaults cls attrs)
     sens = Map.lookup AttrSensitive filled == Just (ValBool True)
     ext = Map.lookup AttrExtractable filled == Just (ValBool True)
 
 -- | Stamp one unwrapped key: the caller-wins unwrap defaults
--- (non-sensitive, extractable) plus import history. Unwrapped
+-- (non-sensitive, extractable) and usage defaults plus import history. Unwrapped
 -- material was exposed outside the token, so history and origin
 -- read false. Runs after validation, before 'pendingFromAttrs'.
 stampUnwrapped :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
@@ -455,7 +406,7 @@ stampUnwrapped attrs =
       (Map.insert AttrNeverExtractable (ValBool False)
         (Map.insert AttrAlwaysSensitive (ValBool False) filled)))
   where
-    filled = foldr insertMissing attrs [(AttrSensitive, False), (AttrExtractable, True)]
+    filled = foldr insertMissing (stampUsageDefaults attrs) [(AttrSensitive, False), (AttrExtractable, True)]
     insertMissing (t, v) acc
       | Map.member t acc = acc
       | otherwise = Map.insert t (ValBool v) acc

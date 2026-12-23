@@ -28,6 +28,7 @@ module Haskoki.Object
   , isStorageObject
   , isKeyClass
   , keyDefaults
+  , stampUsageDefaults
   , effectiveAttrs
   , effectiveSensitive
   , effectiveExtractable

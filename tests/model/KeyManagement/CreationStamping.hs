@@ -11,6 +11,7 @@ module KeyManagement.CreationStamping
   , caseGenerateExplicitBirthFlags
   , caseUnwrapStampsEveryMech
   , caseDeriveStampsEveryFamily
+  , caseUsageDefaultsFollowKeyType
   , caseCopyGeneratedKeyDerivesHistory
   , caseDeriveEcdhRefusesSecretEc
   , caseDeriveEcdhRefusesSecretMont
@@ -45,7 +46,8 @@ import Haskoki.Model
   , ObjectState (..)
   , SessionState
   )
-import Haskoki.Object (planCopyObject, resolveHandle)
+import Haskoki.Object
+  (effectiveAttrs, planCopyObject, resolveHandle, stampUsageDefaults)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , encodeHkdfInfo
@@ -206,6 +208,7 @@ assertBirthHistory tag attrs mech = do
 -- protection defaults plus false origin rows.
 assertImportHistory :: String -> Map.Map AttributeType AttributeValue -> IO ()
 assertImportHistory tag attrs = do
+  assertStoredBool (tag ++ " usage default") attrs AttrSign True
   assertStoredBool (tag ++ " sensitive") attrs AttrSensitive False
   assertStoredBool (tag ++ " extractable") attrs AttrExtractable True
   assertStoredBool (tag ++ " always-sensitive") attrs AttrAlwaysSensitive False
@@ -219,6 +222,7 @@ assertImportHistory tag attrs = do
 assertDerivedHistory :: String -> Map.Map AttributeType AttributeValue
   -> Bool -> Bool -> Bool -> Bool -> IO ()
 assertDerivedHistory tag attrs sens ext alw nev = do
+  assertStoredBool (tag ++ " usage default") attrs AttrSign True
   assertStoredBool (tag ++ " sensitive") attrs AttrSensitive sens
   assertStoredBool (tag ++ " extractable") attrs AttrExtractable ext
   assertStoredBool (tag ++ " always-sensitive") attrs AttrAlwaysSensitive alw
@@ -895,6 +899,50 @@ caseDeriveStampsEveryFamily = withSynth $ \answer -> do
       ]]
   assertDerivedHistory "hkdf-explicit" poExp False True False False
 
+-- | A usage attribute the template leaves out is true exactly when
+-- the class and key type have a mechanism for it; an explicit value
+-- wins, and a stored key without the attribute keeps reading false.
+caseUsageDefaultsFollowKeyType :: IO ()
+caseUsageDefaultsFollowKeyType = do
+  mapM_ check
+    [ ("rsa private", ckoPrivateKey, ckkRsa, [AttrDecrypt, AttrSign, AttrSignRecover, AttrUnwrap])
+    , ("rsa public", ckoPublicKey, ckkRsa, [AttrEncrypt, AttrVerify, AttrVerifyRecover, AttrWrap])
+    , ("ec private", ckoPrivateKey, ckkEc, [AttrSign, AttrUnwrap])
+    , ("ec public", ckoPublicKey, ckkEc, [AttrVerify, AttrWrap])
+    , ("edwards private", ckoPrivateKey, ckkEcEdwards, [AttrSign])
+    , ("montgomery private", ckoPrivateKey, ckkEcMontgomery, [AttrUnwrap])
+    , ("montgomery public", ckoPublicKey, ckkEcMontgomery, [AttrWrap])
+    , ("dsa private", ckoPrivateKey, ckkDsa, [AttrSign])
+    , ("dh private", ckoPrivateKey, ckkDh, [])
+    , ("ml-dsa private", ckoPrivateKey, ckkMlDsa, [AttrSign])
+    , ("slh-dsa public", ckoPublicKey, ckkSlhDsa, [AttrVerify])
+    , ("ml-kem private", ckoPrivateKey, ckkMlKem, [AttrDecapsulate])
+    , ("ml-kem public", ckoPublicKey, ckkMlKem, [AttrEncapsulate])
+    , ("aes", ckoSecretKey, ckkAes
+      , [AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify, AttrWrap, AttrUnwrap])
+    , ("des3", ckoSecretKey, ckkDes3, [AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify])
+    , ("chacha20", ckoSecretKey, ckkChacha20, [AttrEncrypt, AttrDecrypt])
+    , ("generic", ckoSecretKey, ckkGenericSecret, [AttrSign, AttrVerify])
+    , ("hotp", ckoSecretKey, ckkHotp, [AttrSign, AttrVerify])
+    ]
+  let rsa = Map.fromList [(AttrClass, ValULong ckoPrivateKey), (AttrKeyType, ValULong ckkRsa)]
+  assertStoredBool "explicit false wins"
+    (stampUsageDefaults (Map.insert AttrSign (ValBool False) rsa)) AttrSign False
+  assertStoredBool "a stored key without the attribute reads false"
+    (effectiveAttrs rsa) AttrSign False
+  assertEqual "non-key objects take no usage"
+    (Map.singleton AttrClass (ValULong ckoData))
+    (stampUsageDefaults (Map.singleton AttrClass (ValULong ckoData)))
+  where
+    usage =
+      [ AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify, AttrSignRecover, AttrVerifyRecover
+      , AttrWrap, AttrUnwrap, AttrEncapsulate, AttrDecapsulate, AttrDerive ]
+    check (tag, cls, kt, expected) = assertEqual (tag ++ " usage") expected
+      [ t | t <- usage, Map.lookup t stamped == Just (ValBool True) ]
+      where
+        stamped = stampUsageDefaults
+          (Map.fromList [(AttrClass, ValULong cls), (AttrKeyType, ValULong kt)])
+
 -- | Copies of generated keys inherit birth history: an
 -- empty-template copy keeps the true history rows and the origin,
 -- forging history through the template is refused, and sensitizing
@@ -1181,7 +1229,7 @@ caseDeriveRefusalOrderPin = withSynth $ \answer -> do
   (m1, aesH) <- genAesKey answer m0 st (aesTmpl 32)
   Just ost <- pure (resolveHandle m1 aesH)
   assertEqual "generated DERIVE reads false"
-    (Just (ValBool False)) (Map.lookup AttrDerive (osAttrs ost))
+    (Just (ValBool False)) (Map.lookup AttrDerive (effectiveAttrs (osAttrs ost)))
   let tmpl =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)

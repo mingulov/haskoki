@@ -8,11 +8,12 @@ module Haskoki.Operation.Derive.Stamping
 import qualified Data.Map.Strict as Map
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Object (effectiveExtractable, effectiveSensitive)
+import Haskoki.Object (effectiveExtractable, effectiveSensitive, stampUsageDefaults)
 
 -- | Stamp one derived SECRET key: omitted protection flags
 -- inherit the source-effective values (the base key, plus the aux
--- key where the mechanism takes one), and history derives from
+-- key where the mechanism takes one), omitted usage flags take the
+-- defaults every new key takes, and history derives from
 -- the child flags and the source history: always-sensitive is the
 -- child sensitive mark AND the sources' always rows;
 -- never-extractable is the child unextractable mark AND the
@@ -38,7 +39,7 @@ stampDerived base mAux attrs =
       && maybe True (histTrue AttrAlwaysSensitive) mAux
     neverSrc = histTrue AttrNeverExtractable base
       && maybe True (histTrue AttrNeverExtractable) mAux
-    filled = foldr insertMissing attrs [(AttrSensitive, sensSrc), (AttrExtractable, extSrc)]
+    filled = foldr insertMissing (stampUsageDefaults attrs) [(AttrSensitive, sensSrc), (AttrExtractable, extSrc)]
     sens = Map.lookup AttrSensitive filled == Just (ValBool True)
     ext = Map.lookup AttrExtractable filled == Just (ValBool True)
     always = sens && alwaysSrc

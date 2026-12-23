@@ -512,8 +512,8 @@ caseAttrsLand = withSynth $ \answer -> do
           o -> assertFailure ("one blob: " ++ show o) >> undefined
         other -> assertFailure ("wrap must commit: " ++ show other) >> undefined
     other -> assertFailure ("wrap must plan: " ++ show other) >> undefined
-  -- Unwrap template flags land verbatim; unnamed flags stay absent
-  -- (absent reads as false in every usage check).
+  -- Unwrap template flags land verbatim; unnamed flags take the
+  -- default of the key type.
   let tmpl =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkAes)
@@ -530,7 +530,7 @@ caseAttrsLand = withSynth $ \answer -> do
       Just ost <- pure (resolveHandle m3 h)
       assertEqual "wrap landed" (Just (ValBool True)) (Map.lookup AttrWrap (osAttrs ost))
       assertEqual "unwrap landed" (Just (ValBool False)) (Map.lookup AttrUnwrap (osAttrs ost))
-      assertEqual "unnamed stays absent" Nothing (Map.lookup AttrEncrypt (osAttrs ost))
+      assertEqual "unnamed takes the default" (Just (ValBool True)) (Map.lookup AttrEncrypt (osAttrs ost))
       assertEqual "token object" Nothing (osOwner ost)
     other -> assertFailure ("unwrap must plan: " ++ show other)
   -- Derive children likewise carry their template flags.

@@ -118,7 +118,7 @@ import Haskoki.Model
   , ObjectState (..)
   , SessionState
   )
-import Haskoki.Object (planFindObjects, planGetAttributes, resolveHandle)
+import Haskoki.Object (effectiveAttrs, planFindObjects, planGetAttributes, resolveHandle)
 import Haskoki.Operation
   ( CipherSpec (..)
   , InitArgs (..)
@@ -2228,101 +2228,71 @@ caseMontgomeryStamp = do
 caseKeygenUsageDefaults :: IO ()
 caseKeygenUsageDefaults = do
   -- Minimal templates (the oracle's DSA leg shape: p/q/g only, empty
-  -- private side) mint keys whose absent usage flags read TRUE,
-  -- scoped by class: public keys default the public operations,
-  -- private keys the full set, domain parameters none - except
-  -- CKA_DERIVE, which defaults FALSE per the PKCS#11 common key
-  -- attributes table (derivation is opt-in).
+  -- private side) mint keys that can do what their class and type
+  -- have a mechanism for, and nothing else.
   let minimal =
         [ (AttrClass, ValULong ckoPublicKey)
         , (AttrPrime, ValBytes dsaP)
         , (AttrSubprime, ValBytes dsaQ)
         , (AttrBase, ValBytes dsaG)
         ]
-  case checkKeyTemplate ckoPublicKey ckkDsa minimal of
-    Right attrs -> do
-      mapM_
-        (\t -> assertEqual ("pub default " ++ show t) (Just (ValBool True))
-          (Map.lookup t attrs))
-        [AttrEncrypt, AttrVerify, AttrWrap, AttrEncapsulate]
-      mapM_
-        (\t -> assertEqual ("pub skips " ++ show t) Nothing
-          (Map.lookup t attrs))
-        [AttrDecrypt, AttrSign, AttrUnwrap, AttrDecapsulate]
-      assertEqual "pub derive defaults false" (Just (ValBool False))
-        (Map.lookup AttrDerive attrs)
-    Left deny -> assertFailure ("minimal template must check: " ++ show deny)
-  case checkKeyTemplate ckoPrivateKey ckkDsa [(AttrClass, ValULong ckoPrivateKey)] of
-    Right attrs -> do
-      mapM_
-        (\t -> assertEqual ("priv default " ++ show t) (Just (ValBool True))
-          (Map.lookup t attrs))
-        [ AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
-        , AttrWrap, AttrUnwrap
-        , AttrEncapsulate, AttrDecapsulate
-        ]
-      assertEqual "priv derive defaults false" (Just (ValBool False))
-        (Map.lookup AttrDerive attrs)
-    Left deny -> assertFailure ("empty priv template must check: " ++ show deny)
+      usage =
+        [ AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify, AttrSignRecover, AttrVerifyRecover
+        , AttrWrap, AttrUnwrap, AttrEncapsulate, AttrDecapsulate, AttrDerive ]
+      permitted po = [t | t <- usage, Map.lookup t (poAttrs po) == Just (ValBool True)]
+  m0 <- seedModel
+  st <- getSession m0
+  case planGenerateKeyPair defaultRules m0 st dsaKeyPairGenMech minimal [] of
+    KeyEffect (PwGeneratePair pub priv) _ -> do
+      assertEqual "pub usage" [AttrVerify] (permitted pub)
+      assertEqual "priv usage" [AttrSign] (permitted priv)
+    other -> assertFailure ("minimal pair must plan: " ++ show other)
+  -- Explicit values win, including FALSE.
+  case planGenerateKeyPair defaultRules m0 st dsaKeyPairGenMech minimal
+      [(AttrSign, ValBool False)] of
+    KeyEffect (PwGeneratePair _ priv) _ -> assertEqual "explicit false kept"
+      (Just (ValBool False)) (Map.lookup AttrSign (poAttrs priv))
+    other -> assertFailure ("explicit pair must plan: " ++ show other)
   case checkKeyTemplate ckoDomainParameters ckkDsa
       [(AttrClass, ValULong ckoDomainParameters), (AttrPrimeBits, ValULong 1024)] of
     Right attrs -> mapM_
       (\t -> assertEqual ("params skip " ++ show t) Nothing
         (Map.lookup t attrs))
-      [AttrEncrypt, AttrSign, AttrVerify, AttrDerive]
+      usage
     Left deny -> assertFailure ("params template must check: " ++ show deny)
-  -- Explicit values win, including FALSE (refusal tests unaffected).
-  case checkKeyTemplate ckoPrivateKey ckkDsa
-      [(AttrSign, ValBool False), (AttrToken, ValBool False)] of
-    Right attrs -> do
-      assertEqual "explicit false kept" (Just (ValBool False))
-        (Map.lookup AttrSign attrs)
-      assertEqual "sibling defaulted" (Just (ValBool True))
-        (Map.lookup AttrVerify attrs)
-    Left deny -> assertFailure ("explicit template must check: " ++ show deny)
-  -- A minimal pair plans and carries usable permits end to end.
-  m0 <- seedModel
-  st <- getSession m0
-  case planGenerateKeyPair defaultRules m0 st dsaKeyPairGenMech minimal [] of
-    KeyEffect (PwGeneratePair pub priv) _ -> do
-      assertEqual "pub verify default" (Just (ValBool True))
-        (Map.lookup AttrVerify (poAttrs pub))
-      assertEqual "priv sign default" (Just (ValBool True))
-        (Map.lookup AttrSign (poAttrs priv))
-    other -> assertFailure ("minimal pair must plan: " ++ show other)
-  -- Rule-forbidden flags stay absent (AES secrets forbid the
-  -- encapsulate pair; a defaulted forbidden flag would poison
-  -- detached rejoin, which replays stored templates).
-  case checkKeyTemplate ckoSecretKey ckkAes [(AttrValueLen, ValULong 16)] of
-    Right attrs -> do
-      assertEqual "aes encrypt default" (Just (ValBool True))
-        (Map.lookup AttrEncrypt attrs)
+  -- Flags the template rule forbids stay absent (AES secrets forbid
+  -- the encapsulate pair).
+  case planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty [(AttrValueLen, ValULong 16)] of
+    KeyEffect (PwGenerateKey po) _ -> do
+      assertEqual "aes usage"
+        [AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify, AttrWrap, AttrUnwrap]
+        (permitted po)
       assertEqual "encapsulate stays absent" Nothing
-        (Map.lookup AttrEncapsulate attrs)
+        (Map.lookup AttrEncapsulate (poAttrs po))
       assertEqual "decapsulate stays absent" Nothing
-        (Map.lookup AttrDecapsulate attrs)
-    Left deny -> assertFailure ("minimal AES template must check: " ++ show deny)
+        (Map.lookup AttrDecapsulate (poAttrs po))
+    other -> assertFailure ("minimal AES keygen must plan: " ++ show other)
 
 caseDeriveDefaultsFalse :: IO ()
 caseDeriveDefaultsFalse = withSynth $ \answer -> do
   m0 <- seedModel >>= loginUser
   st <- getSession m0
   -- A secret key generated without CKA_DERIVE reads CK_FALSE
-  -- (the PKCS#11 common key attributes default), stored and
+  -- (the PKCS#11 common key attributes default), in the view and
   -- through the attribute-read plan (visibility + C encoding).
   (m1, secH) <- genAesKey answer m0 st minimalSecret
-  assertStoredFalse "secret" m1 secH
+  assertViewFalse "secret" m1 secH
   assertReadFalse "secret" m1 st secH
   -- An EC pair generated without CKA_DERIVE: both halves false.
   (m2, ecPubH, ecPrivH) <- genEcPair answer m1 st ecPubTmpl ecPrivTmpl
-  assertStoredFalse "ec-pub" m2 ecPubH
-  assertStoredFalse "ec-priv" m2 ecPrivH
+  assertViewFalse "ec-pub" m2 ecPubH
+  assertViewFalse "ec-priv" m2 ecPrivH
   assertReadFalse "ec-pub" m2 st ecPubH
   assertReadFalse "ec-priv" m2 st ecPrivH
   -- An RSA pair likewise.
   (m3, rsaPubH, rsaPrivH) <- genRsaPair answer m2 st rsaPubTmpl rsaPrivTmpl
-  assertStoredFalse "rsa-pub" m3 rsaPubH
-  assertStoredFalse "rsa-priv" m3 rsaPrivH
+  assertViewFalse "rsa-pub" m3 rsaPubH
+  assertViewFalse "rsa-priv" m3 rsaPrivH
   assertReadFalse "rsa-pub" m3 st rsaPubH
   assertReadFalse "rsa-priv" m3 st rsaPrivH
   -- An explicit CKA_DERIVE=TRUE still wins, and the key derives.
@@ -2357,7 +2327,7 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
       m' <- expectRight (publishDelta m5 (pcDelta c))
       pure (m', h, ct)
     other -> assertFailure ("encaps plan is not an effect: " ++ show other) >> undefined
-  assertStoredFalse "kem-secret" m6 kemSecH
+  assertViewFalse "kem-secret" m6 kemSecH
   assertReadFalse "kem-secret" m6 st kemSecH
   (m7, kemDecH) <- case planKemDecaps m6 st mlKemMech kemPrivH KemMl768 kemCt secretTmpl of
     KeyEffect pw fx -> do
@@ -2367,7 +2337,7 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
       m' <- expectRight (publishDelta m6 (pcDelta c))
       pure (m', h)
     other -> assertFailure ("decaps plan is not an effect: " ++ show other) >> undefined
-  assertStoredFalse "kem-decaps-secret" m7 kemDecH
+  assertViewFalse "kem-decaps-secret" m7 kemDecH
   assertReadFalse "kem-decaps-secret" m7 st kemDecH
   where
     minimalSecret =
@@ -2376,10 +2346,10 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
       , (AttrValueLen, ValULong 32)
       , (AttrToken, ValBool False)
       ]
-    assertStoredFalse tag m h = case resolveHandle m h of
+    assertViewFalse tag m h = case resolveHandle m h of
       Nothing -> assertFailure (tag ++ ": handle unpublished") >> undefined
-      Just ost -> assertEqual (tag ++ " stored false") (Just (ValBool False))
-        (Map.lookup AttrDerive (osAttrs ost))
+      Just ost -> assertEqual (tag ++ " view false") (Just (ValBool False))
+        (Map.lookup AttrDerive (effectiveAttrs (osAttrs ost)))
     assertReadFalse tag m st0 h = case planGetAttributes m st0 h [AttrDerive] of
       Immediate c -> case pcOutputs c of
         [o] -> do
@@ -3540,9 +3510,17 @@ caseRecoverAttrs = withSynth $ \answer -> do
       assertBool "pub recover permit" (OpVerifyRecover `elem` pubPermits)
       assertBool "priv recover permit" (OpSignRecover `elem` privPermits)
     other -> assertFailure ("policies must resolve, got: " ++ show other)
-  -- Absent flags read as false (the PKCS#11 defaults): a plain pair
-  -- carries no recover permits.
-  (m2, pubH2, privH2) <- genRsaPair answer m1 st rsaPubTmpl rsaPrivTmpl
+  -- A plain RSA pair carries the recover permits too; an explicit
+  -- false takes them away.
+  (mPlain, pubH1, privH1) <- genRsaPair answer m1 st rsaPubTmpl rsaPrivTmpl
+  Just pub1 <- pure (resolveHandle mPlain pubH1)
+  Just priv1 <- pure (resolveHandle mPlain privH1)
+  assertEqual "default recover permits" (Just True, Just True)
+    ( elem OpVerifyRecover . fst <$> policyFromObject pub1
+    , elem OpSignRecover . fst <$> policyFromObject priv1 )
+  (m2, pubH2, privH2) <- genRsaPair answer mPlain st
+    (rsaPubTmpl ++ [(AttrVerifyRecover, ValBool False)])
+    (rsaPrivTmpl ++ [(AttrSignRecover, ValBool False)])
   Just pub2 <- pure (resolveHandle m2 pubH2)
   Just priv2 <- pure (resolveHandle m2 privH2)
   case (policyFromObject pub2, policyFromObject priv2) of
