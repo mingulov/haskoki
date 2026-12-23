@@ -36,7 +36,7 @@ import Haskoki.Attribute
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, edwardsNameOfOid, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryNameOfOid, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
 import Haskoki.Model (Model (..), SessionState (..))
-import Haskoki.Object (mergedIsPrivate)
+import Haskoki.Object (importPrivateKeyInfo, mergedIsPrivate)
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
   , CryptoResult (..)
@@ -469,6 +469,10 @@ finishWork model st pw res
       | otherwise = po
     publishUnwrap :: ByteString -> PendingObject -> PlanResult
     publishUnwrap mat po
+      | Map.lookup AttrClass (poAttrs po) == Just (ValULong ckoPrivateKey), valueLenOk =
+          case importPrivateKeyInfo (Map.delete AttrValueLen (poAttrs po)) mat of
+            Left (code, msg) -> rejectOf (KeyDeny code msg)
+            Right attrs -> publish1 po { poAttrs = attrs } [] ["unwrapped private key"]
       | typeLenOk && valueLenOk = publish1 (storeMaterial mat po) [] ["unwrapped key"]
       | otherwise = Reject Rejection
           { rejCode = CKR_WRAPPED_KEY_LEN_RANGE

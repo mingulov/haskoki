@@ -127,7 +127,7 @@ planAesKwPkcs7UnwrapKey rules model st mech params wrapH blob tmpl =
             "unwrap template must name the key type")
       | otherwise = case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
           Left deny -> Left deny
-          Right (wrapOid, _) -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
+          Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
               ( PwUnwrapPad8 (pendingFromAttrs st (stampUnwrapped attrs))
@@ -224,7 +224,7 @@ planEcdhCompUnwrapKey rules model st mech params wrapH blob tmpl =
                 | otherwise -> case wrapCompSplitBlob r dom blob of
                     Nothing -> Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
                       "wrapped blob violates composition framing")
-                    Just _ -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
+                    Just _ -> case checkUnwrapTemplate tmpl of
                       Left deny -> Left deny
                       Right attrs -> Right
                         ( PwUnwrapRaw (pendingFromAttrs st (stampUnwrapped attrs))
@@ -317,7 +317,7 @@ planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl =
                 | otherwise -> case wrapCompRsaSplitBlob k blob of
                     Nothing -> Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
                       "wrapped blob violates composition framing")
-                    Just _ -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
+                    Just _ -> case checkUnwrapTemplate tmpl of
                       Left deny -> Left deny
                       Right attrs -> Right
                         ( PwUnwrapRaw (pendingFromAttrs st (stampUnwrapped attrs))
@@ -404,7 +404,7 @@ planAuthUnwrapKey rules model st mech iv wrapH blob aad tmpl =
             "unwrap template must name the key type")
       | otherwise = case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
           Left deny -> Left deny
-          Right (wrapOid, _) -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
+          Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
               ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs)) WrapAuthenticated

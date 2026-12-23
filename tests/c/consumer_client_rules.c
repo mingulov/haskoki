@@ -196,6 +196,62 @@ static void ike(void) {
         "ike1 truncation: wrong key");
 }
 
+/* A private key that leaves the token wrapped comes back usable, and
+ * its type must be the one that the template names. */
+static void unwrap_private(void) {
+  static const CK_BYTE kek[32] = {7};
+  CK_BYTE p256[] = {0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07};
+  CK_ULONG bits = 2048, set = 2;
+  CK_OBJECT_CLASS priv = CKO_PRIVATE_KEY;
+  CK_MECHANISM kwp = {CKM_AES_KEY_WRAP_KWP, NULL, 0};
+  CK_OBJECT_HANDLE w = import_key(CKK_AES, kek, sizeof(kek));
+  struct {
+    CK_MECHANISM_TYPE gen, sign;
+    CK_KEY_TYPE type;
+    CK_ATTRIBUTE pub;
+  } rows[] = {
+      {CKM_RSA_PKCS_KEY_PAIR_GEN, CKM_SHA256_RSA_PKCS, CKK_RSA,
+       {CKA_MODULUS_BITS, &bits, sizeof(bits)}},
+      {CKM_EC_KEY_PAIR_GEN, CKM_ECDSA_SHA256, CKK_EC,
+       {CKA_EC_PARAMS, p256, sizeof(p256)}},
+      {CKM_ML_DSA_KEY_PAIR_GEN, CKM_ML_DSA, CKK_ML_DSA,
+       {CKA_PARAMETER_SET, &set, sizeof(set)}},
+  };
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    static CK_BYTE blob[8192], sig[8192];
+    CK_ULONG n = sizeof(blob), sn = sizeof(sig);
+    CK_OBJECT_HANDLE pub = 0, prv = 0, back = 0;
+    CK_KEY_TYPE wrong = rows[i].type == CKK_RSA ? CKK_EC : CKK_RSA;
+    CK_BBOOL local = CK_TRUE;
+    CK_MECHANISM gen = {rows[i].gen, NULL, 0}, sign = {rows[i].sign, NULL, 0};
+    CK_ATTRIBUTE pt[] = {rows[i].pub, {CKA_VERIFY, &bTrue, sizeof(bTrue)}};
+    CK_ATTRIBUTE st[] = {{CKA_SIGN, &bTrue, sizeof(bTrue)},
+                         {CKA_SENSITIVE, &bFalse, sizeof(bFalse)},
+                         {CKA_EXTRACTABLE, &bTrue, sizeof(bTrue)}};
+    CK_ATTRIBUTE ut[] = {{CKA_CLASS, &priv, sizeof(priv)},
+                         {CKA_KEY_TYPE, &rows[i].type, sizeof(CK_KEY_TYPE)},
+                         {CKA_SIGN, &bTrue, sizeof(bTrue)}};
+    CHECK_RV(f->C_GenerateKeyPair(s, &gen, pt, COUNT(pt), st, COUNT(st), &pub,
+                                  &prv),
+             CKR_OK, "private unwrap: generate");
+    CHECK_RV(f->C_WrapKey(s, &kwp, w, prv, blob, &n), CKR_OK,
+             "private unwrap: wrap");
+    CHECK_RV(f->C_UnwrapKey(s, &kwp, w, blob, n, ut, COUNT(ut), &back), CKR_OK,
+             "private unwrap: unwrap");
+    CHECK(read_attr(back, CKA_LOCAL, &local, sizeof(local)) == 1 && !local,
+          "private unwrap: CKA_LOCAL");
+    CHECK_RV(f->C_SignInit(s, &sign, back), CKR_OK, "private unwrap: init");
+    CHECK_RV(f->C_Sign(s, (CK_BYTE_PTR) "msg", 3, sig, &sn), CKR_OK,
+             "private unwrap: sign");
+    CHECK_RV(f->C_VerifyInit(s, &sign, pub), CKR_OK, "private unwrap: vinit");
+    CHECK_RV(f->C_Verify(s, (CK_BYTE_PTR) "msg", 3, sig, sn), CKR_OK,
+             "private unwrap: the original public key verifies");
+    ut[1].pValue = &wrong;
+    CHECK_RV(f->C_UnwrapKey(s, &kwp, w, blob, n, ut, COUNT(ut), &back),
+             CKR_WRAPPED_KEY_INVALID, "private unwrap: wrong key type");
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -223,6 +279,7 @@ int main(int argc, char **argv) {
   }
   tls_master();
   ike();
+  unwrap_private();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

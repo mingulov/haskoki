@@ -42,6 +42,8 @@ module Haskoki.Object
   , planCreateObject
   , ImportCheck (..)
   , importCheck
+  , exportPrivateKeyInfo
+  , importPrivateKeyInfo
   , planDestroyObject
   , planCopyObject
   , planSetAttributes

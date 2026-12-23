@@ -58,6 +58,7 @@ module Haskoki.Der.Classical
   , spkiPoint
   , ecSpkiFields
   , ecPkcs8HasPub
+  , ecPkcs8Fields
   , ecSec1HasPub
   , sec1Scalar
   ) where
@@ -637,6 +638,16 @@ ecPkcs8HasPub der = isJust $ do
   sec1Body <- whole 0x30 sec1
   parts <- seqTop sec1Body
   guard (any isA1 parts)
+
+-- | EC parameters plus the private scalar from a PKCS#8. 'Nothing'
+-- on any framing, tag, or OID mismatch.
+ecPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString)
+ecPkcs8Fields der = do
+  [_ver, algId, oct] <- whole 0x30 der >>= seqTop
+  [oid, params] <- whole 0x30 algId >>= seqTop
+  guard (oid == oidEcPublicKey)
+  scalar <- whole 0x04 oct >>= sec1Scalar
+  pure (params, scalar)
 
 -- | Whether raw-SEC1 EC private material embeds its public
 -- point: @ECPrivateKey@ version 1, an OCTET scalar, and @[1]@

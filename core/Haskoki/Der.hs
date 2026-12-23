@@ -107,6 +107,8 @@ module Haskoki.Der
   , ecSec1HasPub
   , sec1Scalar
   , pkcs8KeyOctets
+  , pkcs8Bare
+  , ecPkcs8Fields
   , pqcExpandedKey
   , pqcSeedDer
   , derInt

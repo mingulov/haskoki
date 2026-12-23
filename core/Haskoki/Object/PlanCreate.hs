@@ -5,16 +5,18 @@ module Haskoki.Object.PlanCreate
   ( planCreateObject
   , ImportCheck (..)
   , importCheck
+  , exportPrivateKeyInfo
+  , importPrivateKeyInfo
   ) where
 
-import Control.Monad (guard)
+import Control.Monad (foldM, guard)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (find)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -25,6 +27,8 @@ import Haskoki.Attribute
 import Haskoki.Attribute.Generated
   ( classNameById)
 import Haskoki.Bytes (bitsOf)
+import Haskoki.Der.Primitives (derSeq, derSmallInt, seqTop, whole)
+import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dsaPkcs8Fields, ecParamsNameOfOid, ecPkcs8Fields, eddsaPkcs8Fields, mldsaPkcs8Fields, mlkemPkcs8Fields, montgomeryPkcs8Fields, parseRsaPrivate, pkcs8Bare, sec1Scalar, slhdsaPkcs8Fields)
 import Haskoki.Der
   ( curveCoordLen, curveOidOfParams, curveOrderOfOid, dhPrivateDer, dhPrivateDerQ, dhPublicDer, dhPublicDerQ, dsaPrivateDer, dsaPublicDer,
    ecPrivateDer, ecPublicDer, eddsaPrivateDer, eddsaPublicDer,
@@ -204,6 +208,99 @@ importCheck tmpl = case validateTemplate tmpl of
                       "CKA_SEED does not expand to CKA_VALUE")
           }
       _ -> Nothing
+
+-- | The PKCS#8 @PrivateKeyInfo@ of a stored private key, the form in
+-- which a private key is wrapped. Most keys are stored in this form;
+-- generated EC keys are bare SEC1, and an ML-DSA or ML-KEM key
+-- imported without its seed has no standard framing. Other objects
+-- pass through.
+exportPrivateKeyInfo :: Map AttributeType AttributeValue -> ByteString -> ByteString
+exportPrivateKeyInfo attrs mat = fromMaybe mat $
+  case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
+    (Just (ValULong c), Just (ValULong k))
+      | c /= ckoPrivateKey -> Nothing
+      | k == ckkEc, Just (ValBytes params) <- Map.lookup AttrEcParams attrs ->
+          ecPrivateDer <$> curveOidOfParams params <*> sec1Scalar mat
+      | k == ckkMlDsa, Just (ValULong n) <- Map.lookup AttrParameterSet attrs -> do
+          oid <- mldsaOidOfCkp (fromIntegral n)
+          (_, privW, _) <- mldsaWidthsOfOid oid
+          expanded <- pkcs8KeyOctets mat
+          guard (BS.length expanded == privW)
+          pure (expandedOnly oid expanded)
+      | k == ckkMlKem, Just (ValULong n) <- Map.lookup AttrParameterSet attrs -> do
+          oid <- mlkemOidOfCkp (fromIntegral n)
+          (_, dkW, _) <- mlkemWidthsOfOid oid
+          guard (BS.length mat == dkW)
+          pure (expandedOnly oid mat)
+    _ -> Nothing
+  where
+    expandedOnly oid key = derSeq [derSmallInt 0, derSeq [oid], derOctet (derOctet key)]
+
+-- | Complete the attributes of an unwrapped private key from its
+-- PKCS#8 @PrivateKeyInfo@: the key parts join the template (a part
+-- that the template names with another value is a contradiction),
+-- then the key takes the path of an imported key.
+importPrivateKeyInfo
+  :: Map AttributeType AttributeValue -> ByteString
+  -> Either (ReturnCode, String) (Map AttributeType AttributeValue)
+importPrivateKeyInfo tmpl der = case Map.lookup AttrKeyType tmpl of
+  Just (ValULong k) | Just parts <- pkcs8Bare der >>= privateKeyParts k -> do
+    attrs <- foldM merge tmpl parts
+    case importMaterial attrs of
+      Left (CKR_CURVE_NOT_SUPPORTED, msg) -> Left (CKR_CURVE_NOT_SUPPORTED, msg)
+      Left (_, msg) -> Left (CKR_WRAPPED_KEY_INVALID, msg)
+      Right done -> Right done
+  _ -> Left (CKR_WRAPPED_KEY_INVALID,
+    "unwrapped bytes are not a private key of the template's type")
+  where
+    merge attrs (t, v) = case Map.lookup t attrs of
+      Just v' | minimal v' /= minimal v -> Left (CKR_TEMPLATE_INCONSISTENT,
+        "template differs from the wrapped key: " ++ show t)
+      _ -> Right (Map.insert t v attrs)
+    -- Big integers may carry leading zeros.
+    minimal (ValBytes bs) = ValBytes (BS.dropWhile (== 0) bs)
+    minimal v = v
+
+-- | The creation attributes of a private key in PKCS#8.
+privateKeyParts :: Word64 -> ByteString -> Maybe [(AttributeType, AttributeValue)]
+privateKeyParts k der
+  | k == ckkRsa = do
+      crt <- parseRsaPrivate der
+      pure [ (AttrModulus, ValBytes (crtN crt)), (AttrPublicExponent, ValBytes (crtE crt))
+           , (AttrPrivateExponent, ValBytes (crtD crt)), (AttrPrime1, ValBytes (crtP crt))
+           , (AttrPrime2, ValBytes (crtQ crt)), (AttrExponent1, ValBytes (crtDp crt))
+           , (AttrExponent2, ValBytes (crtDq crt)), (AttrCoefficient, ValBytes (crtQinv crt)) ]
+  | k == ckkEc = curve <$> ecPkcs8Fields der
+  | k == ckkEcEdwards = curve <$> eddsaPkcs8Fields der
+  | k == ckkEcMontgomery = curve <$> montgomeryPkcs8Fields der
+  | k == ckkDsa = do
+      (p, q, g, x) <- dsaPkcs8Fields der
+      pure [ (AttrPrime, ValBytes p), (AttrSubprime, ValBytes q)
+           , (AttrBase, ValBytes g), (AttrValue, ValBytes x) ]
+  | k == ckkDh || k == ckkX9_42Dh = do
+      (p, g, q, x) <- dhPkcs8Fields der
+      pure ([(AttrPrime, ValBytes p), (AttrBase, ValBytes g), (AttrValue, ValBytes x)]
+        ++ [(AttrSubprime, ValBytes b) | Just b <- [q]])
+  | k == ckkMlDsa = pqc mldsaOidOfCkp [1 .. 3] mldsaPkcs8Fields
+  | k == ckkMlKem = pqc mlkemOidOfCkp [1 .. 3] mlkemPkcs8Fields
+  | k == ckkSlhDsa = do
+      (oid, raw) <- slhdsaPkcs8Fields der
+      set <- find ((== Just oid) . slhdsaOidOfCkp) [1 .. 12]
+      pure [(AttrParameterSet, ValULong (fromIntegral set)), (AttrValue, ValBytes raw)]
+  | otherwise = Nothing
+  where
+    curve (params, d) =
+      [ (AttrEcParams, ValBytes (fromMaybe params (ecParamsNameOfOid params)))
+      , (AttrValue, ValBytes d) ]
+    -- With the seed when the wrapped key carries both forms, else
+    -- the expanded key alone.
+    pqc oidOf sets fields = do
+      [_ver, algId, _oct] <- whole 0x30 der >>= seqTop
+      [oid] <- whole 0x30 algId >>= seqTop
+      set <- find ((== Just oid) . oidOf) sets
+      expanded <- pkcs8KeyOctets der >>= pqcExpandedKey
+      pure ([ (AttrParameterSet, ValULong (fromIntegral set)), (AttrValue, ValBytes expanded) ]
+        ++ [ (AttrSeed, ValBytes seed) | Just (_, seed, _) <- [fields der] ])
 
 -- | Seed lengths: the ML-DSA @xi@ and the ML-KEM @d || z@.
 mldsaSeedLen, mlkemSeedLen :: Int
