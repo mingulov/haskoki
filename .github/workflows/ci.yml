@@ -47,7 +47,11 @@ jobs:
       - run: bash scripts/static-gates.sh
 
   haskell:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,7 +63,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: haskell-logs
+          name: haskell-logs-${{ matrix.arch }}
           path: |
             test-logs/
             driver-logs/
@@ -87,7 +91,11 @@ jobs:
           if-no-files-found: error
 
   bundle:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,15 +104,15 @@ jobs:
       - name: Pack
         run: |
           VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
-          tar -C dist-release -czf "haskoki-$VER-linux-x86_64.tar.gz" "haskoki-$VER"
+          tar -C dist-release -czf "haskoki-$VER-linux-$(uname -m).tar.gz" "haskoki-$VER"
       - name: Use it on every supported system
         run: |
           VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
-          bash scripts/test-release-install.sh "haskoki-$VER-linux-x86_64.tar.gz"
+          bash scripts/test-release-install.sh "haskoki-$VER-linux-$(uname -m).tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-bundle
-          path: haskoki-*-linux-x86_64.tar.gz
+          name: release-bundle-${{ matrix.arch }}
+          path: haskoki-*-linux-*.tar.gz
           if-no-files-found: error
 
   # pkcs11-check on the bundle. kat contains the fast lane.
@@ -145,7 +153,7 @@ jobs:
           key: pkcs11-data-${{ hashFiles('pkcs11-check/src/pkcs11_check/testcases/data/sources.toml') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-bundle
+          name: release-bundle-amd64
       - run: |
           tar xzf haskoki-*-linux-x86_64.tar.gz
           bash scripts/ci-pkcs11-lane.sh ${{ matrix.lane }} "$(ls -d haskoki-*/)" out/results.json ${{ matrix.shard }}
@@ -179,40 +187,47 @@ jobs:
 
   demo-image:
     needs: bundle
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-bundle
+          name: release-bundle-${{ matrix.arch }}
       - name: Build the image from the bundle
         env:
           HASKOKI_DEMO_REVISION: ${{ github.sha }}
           HASKOKI_DEMO_IMAGE: haskoki-demo:candidate
         run: |
-          mkdir dist-release && tar xzf haskoki-*-linux-x86_64.tar.gz -C dist-release
+          mkdir dist-release && tar xzf haskoki-*-linux-*.tar.gz -C dist-release
           bash scripts/test-demo-image.sh build
           docker save haskoki-demo:candidate | gzip > demo-image.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: demo-image
+          name: demo-image-${{ matrix.arch }}
           path: demo-image.tar.gz
           if-no-files-found: error
 
   demo-image-test:
     needs: demo-image
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         phase: [contracts, compare]
+        arch: [amd64, arm64]
+        exclude:
+          - { phase: compare, arch: arm64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: demo-image
+          name: demo-image-${{ matrix.arch }}
       - name: ${{ matrix.phase }}
         env:
           HASKOKI_DEMO_IMAGE: haskoki-demo:candidate
@@ -223,7 +238,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: demo-image-${{ matrix.phase }}-logs
+          name: demo-test-logs-${{ matrix.phase }}-${{ matrix.arch }}
           path: demo-out/*.log
 
   # The only job that can write. It ships the files the jobs above tested.
@@ -249,7 +264,7 @@ jobs:
         run: bash scripts/release-check.sh "$VERSION" "$SHA"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: demo-image
+          pattern: demo-image-*
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
@@ -260,15 +275,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Push the tested image
+      - name: Push the tested images under one tag
         id: image
         run: |
           set -euo pipefail
-          gunzip -c demo-image.tar.gz | docker load
-          docker tag haskoki-demo:candidate "$IMAGE:v$VERSION"
-          docker push "$IMAGE:v$VERSION"
-          ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:v$VERSION" | grep "^$IMAGE@" | head -1)
-          echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"
+          for arch in amd64 arm64; do
+            gunzip -c "demo-image-$arch/demo-image.tar.gz" | docker load
+            docker tag haskoki-demo:candidate "$IMAGE:v$VERSION-$arch"
+            docker push "$IMAGE:v$VERSION-$arch"
+          done
+          docker buildx imagetools create -t "$IMAGE:v$VERSION" "$IMAGE:v$VERSION-amd64" "$IMAGE:v$VERSION-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGE:v$VERSION" --format '{{.Manifest.Digest}}')
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Pull it like a user and run the demo
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
@@ -298,7 +316,6 @@ jobs:
             printf '\n---\nImage: `%s@%s`\n\n' "$IMAGE" "$DIGEST"
             printf 'Check where a download was built: `gh attestation verify FILE -R %s`\n' "$GITHUB_REPOSITORY"
           } > notes.md
-          docker tag "$IMAGE:v$VERSION" "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
           gh release create "v$VERSION" assets/* --target "$GITHUB_SHA" \
             --title "haskoki v$VERSION" --notes-file notes.md
