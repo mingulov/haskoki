@@ -1254,7 +1254,7 @@ getStagedOutput = do
   lst <- getLiveness
   case TE.decodeUtf8' nameBs of
     Left _ -> getFail "staged name is not UTF-8"
-    Right name -> pure (StagedOutput (T.unpack name) out lst)
+    Right name -> pure (StagedOutput (T.unpack name) out lst Nothing)
 
 -- | One-shot liveness.
 getLiveness :: Get OpState

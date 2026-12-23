@@ -2902,7 +2902,7 @@ caseContextGrantSurvivesShortBuffer = do
   (pcShort, m5) <- runSignFinish m4 a "signature" "g27-short" 8
   assertEqual "short buffer stages" CKR_BUFFER_TOO_SMALL (pcCode pcShort)
   assertEqual "still plain user" LoginUser =<< loginOf m5 a
-  (pcRetry, m6) <- runCommit m5 (dataReq F_Sign a "signature" BS.empty 64)
+  (pcRetry, m6) <- runCommit m5 (dataReq F_Sign a "signature" "g27-short" 64)
   assertEqual "retry delivers" CKR_OK (pcCode pcRetry)
   -- A size query stages; the recall delivers with no fresh grant.
   (_, m7) <- runCommit m6 (signInitReq a hK)
@@ -2918,8 +2918,11 @@ caseContextGrantSurvivesShortBuffer = do
       case publishDelta m8 (pcDelta pc) of
         Left fault -> assertFailure ("query fault: " ++ show fault)
         Right m' -> pure m'
-  (pcRecall, _) <- runCommit m9 (dataReq F_Sign a "signature" BS.empty 64)
+  (pcRecall, _) <- runCommit m9 (dataReq F_Sign a "signature" "g27-query" 64)
   assertEqual "recall delivers" CKR_OK (pcCode pcRecall)
+  -- Other data is signed anew, also with no fresh grant.
+  (pcOther, _) <- runSignFinish m9 a "signature" "g27-other" 64
+  assertEqual "other data delivers" CKR_OK (pcCode pcOther)
 
 -- | Cancelling an unrelated selection leaves the grant alone: only
 -- the granted operation's own end invalidates it.

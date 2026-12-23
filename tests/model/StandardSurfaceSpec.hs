@@ -558,7 +558,8 @@ caseMessageStagedQuery = withMessageFixture $ \ctx inst session _ mac ->
     poke len 1
     expectMessageRv "repeated query different input" CKR_OK (haskokiStdMessageSign ctx session nullPtr 0 input 1 nullPtr len)
     peek len >>= assertEqual "repeated required length" 32
-    messageState inst session SlotSign >>= assertEqual "repeated query unchanged" before
+    repeated <- messageState inst session SlotSign
+    assertEqual "repeated query delivers nothing" 0 (msMessages repeated)
     expectMessageRv "repeat keeps outer busy" CKR_OPERATION_ACTIVE (haskokiStdMessageSignFinal ctx session)
     poke len 31
     expectMessageRv "short recall" CKR_BUFFER_TOO_SMALL (haskokiStdMessageSign ctx session nullPtr 0 input n out len)

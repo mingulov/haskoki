@@ -263,6 +263,7 @@ reservationBytes res =
 stepBytes :: Maybe CryptoStep -> Int
 stepBytes Nothing = 0
 stepBytes (Just step) = retainedStringBytes (csName step)
+  + maybe 0 BS.length (csInput step)
   + sessionOpsBytes (csOps step)
   + sessionOpsBytes (ssOps (csSession step))
 

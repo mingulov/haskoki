@@ -832,9 +832,9 @@ stageBytes
 stageBytes name out intent =
   let (st', plan) = planOneShot (OpLive (Consumption 0)) name out intent
   in case (intent, opCode plan) of
-    (IntentNull, _) -> (Just (StagedOutput name out st'), plan, False)
+    (IntentNull, _) -> (Just (StagedOutput name out st' Nothing), plan, False)
     (_, CKR_OK) -> (Nothing, plan, True)
-    _ -> (Just (StagedOutput name out st'), plan, False)
+    _ -> (Just (StagedOutput name out st' Nothing), plan, False)
 
 -- | Retry a staged final output with a fresh intent. Success frees
 -- the slot; a still-short buffer keeps the full staged bytes again;

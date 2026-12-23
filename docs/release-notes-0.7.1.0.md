@@ -42,6 +42,12 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.1.0
 
 ## Fixed
 
+- **Wrong result after a length query.** `C_Digest`, `C_Sign`, `C_Encrypt`,
+  `C_Decrypt`, the recover calls and the message calls keep the output when a
+  call only asks for the length or its buffer is too small. The next call
+  returned that output with `CKR_OK` even when it passed other data, for example
+  when the length query had passed no data at all. The output is now computed
+  again when the data differs. 0.7.0.0 has this bug.
 - RC2 multi-part operations failed with `CKR_GENERAL_ERROR` (#75).
 - CAST and CAST3 accepted a single key length each (#74).
 - `CKM_RSA_X9_31` refused the digest followed by the hash identifier byte (#76).

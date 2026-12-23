@@ -11,6 +11,8 @@
  *     buffered planner refuses part 257 with CKR_ARGUMENTS_BAD)
  *   - abort: closing a session mid-stream succeeds and a fresh
  *     digest on a new session works (no session-poisoning)
+ *   - a length query or a short buffer never answers a later call with
+ *     other data (direct topology only)
  *   - C_GetOperationState/C_SetOperationState resume digests, a
  *     cipher and a MAC mid-stream, and refuse what they cannot
  *     (direct topology only)
@@ -336,6 +338,55 @@ static CK_OBJECT_HANDLE secret_key(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s,
   CK_OBJECT_HANDLE h = 0;
   CHECKC(f->C_CreateObject(s, tmpl, 5, &h) == CKR_OK, "state: key created");
   return h;
+}
+
+/* A length query or a short buffer answers its own input only: the next
+ * call with other data must compute over that data. */
+static void other_input_scenario(CK_FUNCTION_LIST_PTR f) {
+  static const char *names[] = { "digest", "sign", "encrypt" };
+  CK_BYTE iv[16] = { 0 }, key[16] = { 7 };
+  CK_MECHANISM mechs[] = { { CKM_SHA256, NULL_PTR, 0 },
+                           { CKM_SHA256_HMAC, NULL_PTR, 0 },
+                           { CKM_AES_CBC_PAD, iv, sizeof(iv) } };
+  CK_SESSION_HANDLE s = 0;
+  CK_OBJECT_HANDLE keys[3] = { 0, 0, 0 };
+  int op, round;
+
+  CHECKC(f->C_OpenSession(0, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &s) ==
+         CKR_OK, "other input: session");
+  keys[1] = secret_key(f, s, CKK_GENERIC_SECRET, key);
+  keys[2] = secret_key(f, s, CKK_AES, key);
+#define INIT() (op == 0 ? f->C_DigestInit(s, &mechs[0])                      \
+                : op == 1 ? f->C_SignInit(s, &mechs[1], keys[1])             \
+                          : f->C_EncryptInit(s, &mechs[2], keys[2]))
+#define CALL(in, n, out, len) (op == 0 ? f->C_Digest(s, in, n, out, len)     \
+                               : op == 1 ? f->C_Sign(s, in, n, out, len)     \
+                                         : f->C_Encrypt(s, in, n, out, len))
+  for (op = 0; op < 3; op++) {
+    CK_BYTE want[64], got[64];
+    CK_ULONG wantLen = sizeof(want), len;
+    CHECKC(INIT() == CKR_OK && CALL(g_buf8, 40, want, &wantLen) == CKR_OK,
+           "other input: %s direct", names[op]);
+    for (round = 0; round < 2; round++) {
+      CHECKC(INIT() == CKR_OK, "other input: %s init", names[op]);
+      if (round == 0) {
+        len = 0;
+        CHECKC(CALL(NULL_PTR, 0, NULL_PTR, &len) == CKR_OK && len > 0,
+               "other input: %s length query without data", names[op]);
+      } else {
+        len = 1;
+        CHECKC(CALL(g_buf8 + 1, 40, got, &len) == CKR_BUFFER_TOO_SMALL,
+               "other input: %s short buffer", names[op]);
+      }
+      len = sizeof(got);
+      CHECKC(CALL(g_buf8, 40, got, &len) == CKR_OK && len == wantLen &&
+             memcmp(got, want, len) == 0,
+             "other input: %s result is for the data of this call", names[op]);
+    }
+  }
+#undef INIT
+#undef CALL
+  CHECKC(f->C_CloseSession(s) == CKR_OK, "other input: session closes");
 }
 
 /* Digest of head||tail, saving after head and finishing in `into`. */
@@ -695,6 +746,7 @@ int main(int argc, char **argv) {
   }
   STREAM_SCENARIO("3.2", tbl32);
   if (!isProxy) {
+    other_input_scenario(legacy);
     operation_state_scenario(legacy);
     operation_state_instances(legacy);
   }
