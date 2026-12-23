@@ -29,11 +29,16 @@ import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Recipe.Sp800108
-  ( Sp800Mode (..)
+  ( Sp800Int (..)
+  , Sp800LengthOf (..)
+  , Sp800Mode (..)
   , Sp800Params (..)
   , Sp800Recipe (..)
+  , Sp800Segment (..)
   , decodeSp800Params
   , maxSp800Total
+  , sp800Blocks
+  , sp800LengthFits
   , sp800CmacPrf
   , sp800ParamsValid
   , sp800RecipeFor
@@ -46,16 +51,13 @@ data Sp800Prf = Sp800Hmac !DigestAlg | Sp800Cmac
   deriving (Eq, Show)
 
 -- | SP 800-108 execution tuple: the mode, the PRF plus
--- its width, the counter and length widths, the IV, and the
--- flattened fixed input.
+-- its width, the IV, and the PRF input in order.
 data Sp800Exec = Sp800Exec
   { seMode :: !Sp800Mode
   , sePrf :: !Sp800Prf
   , seHashLen :: !Int
-  , seCounterBits :: !Int
-  , seLengthBits :: !Int
   , seIv :: !ByteString
-  , seFixed :: !ByteString
+  , seInput :: ![Sp800Segment]
   } deriving (Eq, Show)
 
 -- | SP 800-108 dispatch: the covered (mechanism, params) pair to
@@ -73,8 +75,7 @@ sp800ParamsFor mech params = do
       stem <- kdfCodeDigest (fromIntegral (spPrf p))
       alg <- rsaDigest stem
       (,) (Sp800Hmac alg) <$> digestOutLen alg
-  pure (Sp800Exec (rsMode r) prf hashLen
-    (spCounterBits p) (spLengthBits p) (spIv p) (spFixed p))
+  pure (Sp800Exec (rsMode r) prf hashLen (spIv p) (spInput p))
 
 -- | An SP 800-108 mechanism (drives the parameter-refusal
 -- branches).
@@ -83,45 +84,40 @@ isSp800Mech mech = case sp800RecipeFor mech of
   Just _ -> True
   Nothing -> False
 
--- | SP 800-108 effects: the mode expansion over the HMAC
--- route, truncated to the planned length (capped by
--- 'maxSp800Total' with the L-fit check - the planner caps
--- honestly, so off-range fires only for hand-built
--- effects). A non-bytes key is 'CryptoBadKey'.
-runSp800 :: CryptoBackend b => BackendEnv b -> Sp800Exec -> KeyMaterial -> Int -> IO CryptoResult
-runSp800 env ex key outLen = case key of
+-- | SP 800-108 effects: the mode expansion over the PRF. Every key
+-- starts at a new PRF output (PKCS#11 section 6.42.6), so the result
+-- is each key's bytes without the unused rest of its last output. The
+-- planner checks the ceiling and the widths; off-range fires only for
+-- hand-built effects. A non-bytes key is 'CryptoBadKey'.
+runSp800 :: CryptoBackend b => BackendEnv b -> Sp800Exec -> KeyMaterial -> [Int] -> IO CryptoResult
+runSp800 env ex key lens = case key of
   KeyBytes kb
-    | outLen >= 1 && outLen <= maxSp800Total
-    , seLengthBits ex == 0 || toInteger outLen * 8 < 2 ^ seLengthBits ex
-    , seMode ex /= Sp800Counter
-      || toInteger ((outLen + seHashLen ex - 1) `div` seHashLen ex)
-         <= 2 ^ seCounterBits ex - 1 -> do
-        r <- sp800Expand env ex kb outLen
+    | all (>= 1) lens && sum lens <= maxSp800Total
+    , sp800LengthFits (Sp800Params 0 BS.empty (seInput ex)) h (map toInteger lens) -> do
+        r <- sp800Expand env ex kb lens
         pure $ case r of
           EngineFail err -> GotCryptoError (toCryptoError err)
-          EngineOk d -> GotBytes (BS.take outLen d)
+          EngineOk out -> GotBytes (perKey lens out)
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: SP800-108 length out of range or widths do not fit"))
   _ -> pure (GotCryptoError (CryptoBadKey "driver"
     "key derivation needs raw secret bytes"))
+  where
+    h = seHashLen ex
+    perKey [] _ = BS.empty
+    perKey (n : ns) out =
+      BS.take n out <> perKey ns (BS.drop (h * sp800Blocks h n) out)
 
--- | SP 800-108 expansion (NIST SP 800-108 section 5.1\/5.2\/5.3)
--- over the HMAC route: counter @K(i) = PRF(KI, [i]_r ||
--- fixed || [L]_l)@, feedback @K(i) = PRF(KI, K(i-1) ||
--- fixed || [L]_l)@ with @K(0) = IV@, double-pipeline @A(i)
--- = PRF(KI, A(i-1))@, @K(i) = PRF(KI, A(i) || fixed ||
--- [L]_l)@ with @A(0) = fixed || [L]_l@. L is the derived
--- bit-length by construction; counter mode refuses past
--- @2^r - 1@ iterations (never wraps).
-sp800Expand :: CryptoBackend b => BackendEnv b -> Sp800Exec -> ByteString -> Int -> IO (EngineResult ByteString)
-sp800Expand env ex kb outLen
-  | seMode ex == Sp800Counter
-  , toInteger n > 2 ^ seCounterBits ex - 1 = pure (EngineFail (BackendBadParam "sp800Expand"
-      "iteration count exceeds the counter width"))
-  | otherwise = case seMode ex of
-      Sp800Counter -> goCounter 1 []
-      Sp800Feedback -> goFeedback n (seIv ex) []
-      Sp800DoublePipeline -> goPipeline n suffix []
+-- | All PRF outputs for keys of these lengths (NIST SP 800-108
+-- section 5.1\/5.2\/5.3): @K(i) = PRF(KI, input)@, where the input is
+-- the caller's list with the iteration variable filled in: the counter
+-- @i@, or @K(i-1)@ with @K(0) = IV@ in feedback mode, or
+-- @A(i) = PRF(KI, A(i-1))@ in double-pipeline mode, where @A(0)@ is the
+-- list without its iteration variable and counter.
+sp800Expand :: CryptoBackend b => BackendEnv b -> Sp800Exec -> ByteString -> [Int] -> IO (EngineResult ByteString)
+sp800Expand env ex kb lens = case seMode ex of
+  Sp800DoublePipeline -> go 1 (foldMap (segment 0 BS.empty) (filter fixedPart (seInput ex))) []
+  _ -> go 1 (seIv ex) []
   where
     key = KeyBytes kb
     prf msg = case sePrf ex of
@@ -132,30 +128,31 @@ sp800Expand env ex kb outLen
         Nothing -> pure (EngineFail (BackendBadKey "sp800Expand"
           "AES-CMAC needs a 16, 24 or 32 byte key"))
     h = seHashLen ex
-    n = (outLen + h - 1) `div` h
-    suffix = seFixed ex <> encodeW (seLengthBits ex `div` 8) (outLen * 8)
-    rBytes = seCounterBits ex `div` 8
-    encodeW w v = BS.pack [fromIntegral ((v `div` 256 ^ i) `mod` 256) | i <- [w - 1, w - 2 .. 0]]
-    goCounter i acc
-      | i > n = pure (EngineOk (BS.take outLen (BS.concat (reverse acc))))
+    blocks = sum (map (sp800Blocks h) lens)
+    fixedPart seg = case seg of
+      Sp800Iteration _ -> False
+      Sp800Count _ -> False
+      _ -> True
+    segment i running seg = case seg of
+      Sp800Iteration (Just f) -> encodeInt f i
+      Sp800Iteration Nothing -> running
+      Sp800Count f -> encodeInt f i
+      Sp800Length Sp800Keys f -> encodeInt f (sum lens * 8)
+      Sp800Length Sp800Segments f -> encodeInt f (blocks * h * 8)
+      Sp800Bytes b -> b
+    encodeInt f v =
+      let le = [fromIntegral ((v `div` 256 ^ i) `mod` 256) | i <- [0 .. siBits f `div` 8 - 1]]
+      in BS.pack (if siLittleEndian f then le else reverse le)
+    go i running acc
+      | i > blocks = pure (EngineOk (BS.concat (reverse acc)))
       | otherwise = do
-          t <- prf (encodeW rBytes i <> suffix)
-          case t of
+          stepped <- if seMode ex == Sp800DoublePipeline
+            then prf running else pure (EngineOk running)
+          case stepped of
             EngineFail err -> pure (EngineFail err)
-            EngineOk blk -> goCounter (i + 1) (blk : acc)
-    goFeedback 0 _ acc = pure (EngineOk (BS.take outLen (BS.concat (reverse acc))))
-    goFeedback k prev acc = do
-      t <- prf (prev <> suffix)
-      case t of
-        EngineFail err -> pure (EngineFail err)
-        EngineOk blk -> goFeedback (k - 1) blk (blk : acc)
-    goPipeline 0 _ acc = pure (EngineOk (BS.take outLen (BS.concat (reverse acc))))
-    goPipeline k aPrev acc = do
-      aNext <- prf aPrev
-      case aNext of
-        EngineFail err -> pure (EngineFail err)
-        EngineOk a -> do
-          p <- prf (a <> suffix)
-          case p of
-            EngineFail err -> pure (EngineFail err)
-            EngineOk blk -> goPipeline (k - 1) a (blk : acc)
+            EngineOk v -> do
+              out <- prf (foldMap (segment i v) (seInput ex))
+              case out of
+                EngineFail err -> pure (EngineFail err)
+                EngineOk blk -> go (i + 1)
+                  (if seMode ex == Sp800DoublePipeline then v else blk) (blk : acc)

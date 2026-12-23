@@ -1599,8 +1599,7 @@ spec = testGroup "native mechanism params"
             pokeByteOff el pw (castPtr vp :: Ptr Word8)
             pokeByteOff el (2 * w) (CULong (fromIntegral w))
           -- The minimal counter profile: an 8-bit counter plus
-          -- the sum-of-keys DKM length (the chase needs at
-          -- least the iteration/DKM-length pair).
+          -- the sum-of-keys DKM length.
           withProfile action =
             allocaBytes 16 $ \cfmt ->
               allocaBytes 24 $ \lfmt ->

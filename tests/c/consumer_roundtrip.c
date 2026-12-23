@@ -6689,8 +6689,7 @@ int main(int argc, char **argv) {
                        memcmp(gotc, gotc2, 16) == 0,
                    "SP800 counter deterministic");
             /* Feedback callers send the iteration variable as
-             * NULL/0 (no counter in this mode); the frame
-             * records width 32. */
+             * NULL/0 (no counter in this mode). */
             dpsFb[0].type = CK_SP800_108_ITERATION_VARIABLE;
             dpsFb[0].pValue = NULL_PTR;
             dpsFb[0].ulValueLen = 0;
@@ -8455,7 +8454,7 @@ int main(int argc, char **argv) {
         {
           /* SP800-108 counter with one additional key: the
            * primary and the additional handle both land,
-           * splitting the DKM in order. */
+           * each from its own PRF output. */
           CK_BYTE klabel[8] = { 'l', 'a', 'b', 'e', 'l', 0, 0, 0 };
           CK_SP800_108_KDF_PARAMS sp;
           CK_PRF_DATA_PARAM sdp[5];

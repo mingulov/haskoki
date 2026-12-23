@@ -90,7 +90,7 @@ import Haskoki.Outcome
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
-import Haskoki.Recipe.Sp800108 (encodeSp800Params)
+import Sp800Frame (sp800Frame)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
@@ -254,7 +254,7 @@ caseDeriveRejectsInvalidTargetDomain = do
         , ("sha256", MechanismId ckm_SHA256_KEY_DERIVATION, BS.empty)
         , ("hkdf", hkdfDeriveMech, encodeHkdfInfo 4 0x02 BS.empty "ac16")
         , ("sp800-108", sp800CounterMech
-          , encodeSp800Params 4 32 32 BS.empty sp800Fixed)
+          , sp800Frame 4 32 32 BS.empty sp800Fixed)
         , ("pbkdf2", MechanismId ckm_PKCS5_PBKD2
           , encodePbkd2Params 4 1 "salt" BS.empty)
         ]

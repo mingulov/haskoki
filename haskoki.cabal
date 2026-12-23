@@ -681,6 +681,7 @@ test-suite haskoki-model-tests
   other-modules:
     OwnershipCounters
     StormBudget
+    Sp800Frame
     TestSession
     AcquisitionCounters
     AdmissionSpec
@@ -830,6 +831,7 @@ test-suite haskoki-engine-tests
     DetachedEngineSpec
     DriverGoldenSpec
     EnvLock
+    Sp800Frame
     FfiAcquireSpec
     InitDiagnosticSpec
     LeaseWedgeDenseSpec

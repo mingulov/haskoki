@@ -90,7 +90,8 @@ import Haskoki.Recipe.Hmac (encodeMacGeneral)
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
 import Haskoki.Recipe.Pbe (encodePbeParams)
 import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams, encodeSsl3MasterParams)
-import Haskoki.Recipe.Sp800108 (encodeSp800Params, maxSp800Total)
+import Haskoki.Recipe.Sp800108 (maxSp800Total)
+import Sp800Frame (sp800Frame)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
@@ -2794,7 +2795,8 @@ caseSp800 = withSynth "11" $ \env -> do
         | oid == oddOid = Just (KeyBytes (BS.pack [0 .. 46]))
         | otherwise = Nothing
       fixed = "SP800-108 test label" <> "\x00" <> "SP800-108 test context"
-      frame iv = encodeSp800Params 4 32 32 iv fixed
+      frame iv = sp800Frame 4 32 32 iv fixed
+      chained iv = sp800Frame 4 0 32 iv fixed
       deriveAs mech oid params outLen =
         runEffect env res (FxDerive mech (Just oid) Nothing params BS.empty outLen)
           >>= expectBytes
@@ -2807,14 +2809,14 @@ caseSp800 = withSynth "11" $ \env -> do
   assertEqual "output length" 48 (BS.length c1)
   c2 <- deriveAs ctr secOid (frame BS.empty) 48
   assertEqual "deterministic" c1 c2
-  f1 <- deriveAs fb secOid (frame BS.empty) 48
-  p1 <- deriveAs dp secOid (frame BS.empty) 48
+  f1 <- deriveAs fb secOid (chained BS.empty) 48
+  p1 <- deriveAs dp secOid (chained BS.empty) 48
   assertBool "modes separated" (c1 /= f1 && c1 /= p1 && f1 /= p1)
   cOdd <- deriveAs ctr oddOid (frame BS.empty) 48
   assertBool "secrets separated" (c1 /= cOdd)
-  cFix <- deriveAs ctr secOid (encodeSp800Params 4 32 32 BS.empty "other fixed") 48
+  cFix <- deriveAs ctr secOid (sp800Frame 4 32 32 BS.empty "other fixed") 48
   assertBool "fixed inputs separated" (c1 /= cFix)
-  fIv <- deriveAs fb secOid (frame (BS.pack [0 .. 15])) 48
+  fIv <- deriveAs fb secOid (chained (BS.pack [0 .. 15])) 48
   assertBool "feedback ivs separated" (f1 /= fIv)
   s16a <- deriveAs ctr secOid (frame BS.empty) 16
   s16b <- deriveAs ctr secOid (frame BS.empty) 16
@@ -2830,7 +2832,7 @@ caseSp800 = withSynth "11" $ \env -> do
   expectFailed "over ceiling"
     (FxDerive ctr (Just secOid) Nothing (frame BS.empty) BS.empty (maxSp800Total + 1))
   expectFailed "counter does not fit"
-    (FxDerive ctr (Just secOid) Nothing (encodeSp800Params 4 8 32 BS.empty fixed) BS.empty 8192)
+    (FxDerive ctr (Just secOid) Nothing (sp800Frame 4 8 32 BS.empty fixed) BS.empty 8192)
 
 -- | TLS-KDF through the driver over synthetic HMAC: deterministic
 -- output, separated across rows, secrets, labels, seeds, and the

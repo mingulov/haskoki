@@ -142,7 +142,8 @@ import Haskoki.Outcome
   , Rejection (..)
   , StateDelta (..)
   )
-import Haskoki.Recipe.Sp800108 (encodeSp800Params, maxSp800Total)
+import Haskoki.Recipe.Sp800108 (encodeSp800Lens, maxSp800Total)
+import Sp800Frame (sp800Frame)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams, encodeSsl3MasterParams)
@@ -893,9 +894,9 @@ caseSp800Plans = do
         , (AttrValueLen, ValULong n)
         , (AttrToken, ValBool False)
         ]
-      counter = encodeSp800Params 4 32 32 BS.empty sp800Fixed
-      feedback = encodeSp800Params 4 32 32 (BS.pack [0 .. 15]) sp800Fixed
-      dbl = encodeSp800Params 4 32 32 BS.empty sp800Fixed
+      counter = sp800Frame 4 32 32 BS.empty sp800Fixed
+      feedback = sp800Frame 4 0 32 (BS.pack [0 .. 15]) sp800Fixed
+      dbl = sp800Frame 4 0 32 BS.empty sp800Fixed
   -- All three modes plan with a VALUE_LEN template.
   case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams counter [kid 16]) of
@@ -944,7 +945,7 @@ caseSp800Plans = do
       assertEqual "ceiling code" CKR_ARGUMENTS_BAD code
     other -> assertFailure ("over-ceiling must deny, got: " ++ show other)
   -- L must fit its width (320 bits need more than 8).
-  let narrow = encodeSp800Params 4 32 8 BS.empty sp800Fixed
+  let narrow = sp800Frame 4 32 8 BS.empty sp800Fixed
   case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams narrow [kid 40]) of
     KeyDenied (KeyDeny code _) ->
@@ -952,7 +953,7 @@ caseSp800Plans = do
     other -> assertFailure ("L misfit must deny, got: " ++ show other)
   -- Counter mode past 2^r - 1 iterations refuses typed (256
   -- blocks need more than 8 counter bits).
-  let short = encodeSp800Params 4 8 32 BS.empty sp800Fixed
+  let short = sp800Frame 4 8 32 BS.empty sp800Fixed
   case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams short [kid 8192]) of
     KeyDenied (KeyDeny code _) ->
@@ -976,7 +977,7 @@ caseRealSp800Vector = withRealEnv $ \env -> do
         , (AttrValueLen, ValULong 16)
         , (AttrToken, ValBool False)
         ]
-      frame = encodeSp800Params 4 32 32 BS.empty sp800Fixed
+      frame = sp800Frame 4 32 32 BS.empty sp800Fixed
   (m2, [h]) <- case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams frame [kid]) of
     KeyEffect pw fx -> do
@@ -2447,15 +2448,16 @@ caseSp800MultiPlans = do
         , (AttrValueLen, ValULong n)
         , (AttrToken, ValBool False)
         ]
-      counter = encodeSp800Params 4 32 32 BS.empty sp800Fixed
+      counter = sp800Frame 4 32 32 BS.empty sp800Fixed
   -- Primary plus one additional template plans two keys
-  -- with the summed total (the frame-level multi path the
-  -- FFI additional-keys chase feeds).
+  -- with the summed total and both lengths (every key starts a
+  -- new PRF output).
   case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams counter [kid 16, kid 16]) of
-    KeyEffect (PwDerive _ lens) (FxDerive mech _ _ _ _ total) -> do
+    KeyEffect (PwDerive _ lens) (FxDerive mech _ _ _ info total) -> do
       assertEqual "mech" sp800CounterMech mech
       assertEqual "lens" [16, 16] lens
+      assertEqual "effect lens" (encodeSp800Lens [16, 16]) info
       assertEqual "total" 32 total
     other -> assertFailure ("multi must plan: " ++ show other)
   -- Over the fan-out the frame refuses typed.
