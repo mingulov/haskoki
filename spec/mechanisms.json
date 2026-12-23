@@ -25909,8 +25909,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): raw row: the input is signed directly with no hashing (overlong input is a typed refusal); An earlier revision hashed under this id; corrected to spec-true raw. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: raw P-256 CLI interop vector + per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001041",
@@ -26022,8 +26022,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA-1 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001042",
@@ -26135,8 +26135,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA-224 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001043",
@@ -26248,8 +26248,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA-256 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: P-256 fixed vector (original pin) + per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001044",
@@ -26361,8 +26361,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA-384 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: P-384 CLI interop vector + per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001045",
@@ -26474,8 +26474,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA-512 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: P-521 CLI interop vector + per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001046",
@@ -26587,8 +26587,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA3-224 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001047",
@@ -26700,8 +26700,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA3-256 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001048",
@@ -26813,8 +26813,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA3-384 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x00001049",
@@ -26926,8 +26926,8 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 521,
-        "min_key_size": 256
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDSA recipe (core/Haskoki/Recipe/Ecdsa.hs): hash-and-sign with SHA3-512 (one EVP_DigestSign step); sig-encoding/1 selects RAW/DER. Curves: all 22 Der.curveTable rows (driver sniffs the DER curve OID; the backends execute against the key's actual curve; weak/binary rows ride for maximal oracle coverage). Real execution pinned (OpenSSLSpec caseEcdsaCurvesVectors against the pinned libcrypto: per-curve roundtrips over all 22 curves (RAW and DER)); synthetic per-curve/per-digest constructions pinned (SyntheticSpec caseEcdsaCurves); init enforces the encoding selection (RecipeEcdsaSpec).",
       "numeric_id": "0x0000104a",
@@ -27035,9 +27035,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bits",
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDH recipe (core/Haskoki/Recipe/Ecdh.hs): plain agreement. Null-KDF (raw x-coordinate) only; every other KDF selector is a typed refusal (deferred dimension). Curves: all 22 rows (base scans exactly, bare peers resolve widths since lengths collide; the shim agrees via EVP_PKEY_derive under the pinned libctx). Real KATs pinned (OpenSSLSpec caseEcdhVectors against the pinned libcrypto: P-256 both directions + cofactor, P-384, sect283k1 plain/cofactor); synthetic 72-byte max-width constructions pinned (SyntheticSpec caseEcdh); planner width ceiling + driver truncation pinned (RecipeEcdhSpec, RoutingE2ESpec caseDriverEcdh). Montgomery bases (CKK_EC_MONTGOMERY, X25519/X448): the peer is the raw u-coordinate at exactly the curve width (plan-time length rule; wrong lengths refuse CKR_MECHANISM_PARAM_INVALID), low-order peers attribute as parameter faults (the pinned provider fails zero-output derives), pinned by OpenSSLSpec caseXdhVectors (CLI commute pairs + wycheproof tc1 per curve) and RecipeEcdhSpec casePlanMontgomery.",
       "numeric_id": "0x00001050",
@@ -27115,9 +27115,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bits",
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "ECDH recipe (core/Haskoki/Recipe/Ecdh.hs): cofactor-multiplied agreement (threaded to libcrypto; a no-op on h=1 curves, pinned equal to plain; sect283k1 KAT pins h=2 divergence). Null-KDF (raw x-coordinate) only; every other KDF selector is a typed refusal (deferred dimension). Curves: all 22 rows (base scans exactly, bare peers resolve widths since lengths collide; the shim agrees via EVP_PKEY_derive under the pinned libctx). Real KATs pinned (OpenSSLSpec caseEcdhVectors against the pinned libcrypto: P-256 both directions + cofactor, P-384, sect283k1 plain/cofactor); synthetic 72-byte max-width constructions pinned (SyntheticSpec caseEcdh); planner width ceiling + driver truncation pinned (RecipeEcdhSpec, RoutingE2ESpec caseDriverEcdh). Named gap: cofactor derive over Montgomery curves refuses CKR_MECHANISM_PARAM_INVALID (clamping already clears the cofactor; the composed operation has no PKCS#11 definition), pinned by RecipeEcdhSpec casePlanMontgomery and OpenSSLSpec caseXdhVectors.",
       "numeric_id": "0x00001051",
@@ -27225,7 +27225,7 @@
           "CKF_WRAP"
         ],
         "key_size_unit": "bits",
-        "min_key_size": 192,
+        "min_key_size": 160,
         "max_key_size": 571
       },
       "notes": "Wrap-composition recipe (core/Haskoki/Recipe/WrapComp.hs): null-KDF ECDH agreement of an ephemeral transport keypair against the recipient PUBLIC wrapping key (EC or Montgomery); the FIRST ulAESKeyBits bits (128/192/256) of the raw secret become the AES KEK (not the derive truncation, which drops leading bytes); KWP-wrap of the target; blob is transport-pub followed by the KWP blob (bare X9.62 point over Weierstrass, raw u-coordinate over Montgomery, the 69-byte opaque half over test doubles). Curves whose secret is shorter than the KEK refuse. Deprecated in PKCS#11 v3.2 but served. Real execution composes served provider primitives (EC/XDH keygen, ECDH/XDH agreement, AES-KWP) with no new C entry; object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeWrapCompSpec); engines pin both backends (SyntheticSpec/OpenSSLSpec A37/A39).",
@@ -36610,8 +36610,8 @@
           "CKF_WRAP"
         ],
         "key_size_unit": "bits",
-        "min_key_size": 192,
-        "max_key_size": 571
+        "min_key_size": 255,
+        "max_key_size": 448
       },
       "notes": "Wrap-composition recipe (core/Haskoki/Recipe/WrapComp.hs): null-KDF ECDH agreement of an ephemeral transport keypair against the recipient PUBLIC wrapping key (Montgomery keys only); the FIRST ulAESKeyBits bits (128/192/256) of the raw secret become the AES KEK; KWP-wrap of the target; blob is the raw RFC 7748 u-coordinate followed by the KWP blob. Plain agreement (no cofactor). Real execution composes served provider primitives (XDH keygen/agreement, AES-KWP) with no new C entry; object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeWrapCompSpec); engines pin both backends (SyntheticSpec/OpenSSLSpec A37/A39).",
       "numeric_id": "0x00004038",
@@ -36704,7 +36704,7 @@
           "CKF_WRAP"
         ],
         "key_size_unit": "bits",
-        "min_key_size": 192,
+        "min_key_size": 160,
         "max_key_size": 571
       },
       "notes": "Wrap-composition recipe (core/Haskoki/Recipe/WrapComp.hs): cofactor ECDH agreement of an ephemeral transport keypair against the recipient PUBLIC wrapping key (EC keys only); the FIRST ulAESKeyBits bits (128/192/256) of the raw secret become the AES KEK; KWP-wrap of the target; blob is the DER OCTET STRING of the X9.62 point (self-delimiting split) followed by the KWP blob. Real execution composes served provider primitives (EC keygen, cofactor ECDH, AES-KWP) with no new C entry; object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeWrapCompSpec); engines pin both backends (SyntheticSpec/OpenSSLSpec A37/A39).",

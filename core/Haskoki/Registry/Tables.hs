@@ -396,7 +396,7 @@ ecdsaBaselines name
 -- one descriptor per recipe row, codec from 'ecdsaCodecFor',
 -- sign and verify routes citing synthetic A37 and real-KAT A39 (no
 -- A16: the backends offer one-shot sign only). Key bounds are the
--- curve range 256..521 bits.
+-- curve range 160..571 bits.
 ecdsaDescs :: [Descriptor]
 ecdsaDescs =
   [ promotedDesc (reName r) (ecdsaBaselines (reName r)) FamilyEc
@@ -406,7 +406,7 @@ ecdsaDescs =
       , mechRoute OpMessageSign (reName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (reName r) ["A37", "A39"]
       ]
-      KeyBits 256 521
+      KeyBits 160 571
   | r <- ecdsaRecipes
   ]
 
@@ -855,15 +855,14 @@ otpDescs =
 -- one descriptor per recipe row, codec from 'ecdhCodecFor',
 -- the derive route citing the planner case (A20), the synthetic
 -- construction (A37), and the real KATs (A39). Both rows predate
--- 2.40; key bounds are mechanism-specific (the secret width follows
--- the base curve).
+-- 2.40; key bounds are the covered curve range 160..571 bits.
 ecdhDescs :: [Descriptor]
 ecdhDescs =
   [ promotedDesc (rhName r) allBaselines FamilyDerive
       (ecdhCodecFor r)
       [ mechRoute OpDerive (rhName r) ["A20", "A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      KeyBits 160 571
   | r <- ecdhRecipes
   ]
 
@@ -891,9 +890,9 @@ dhDescs =
 -- recipe table: one descriptor per composition row, codec from
 -- 'wrapCompEcdhCodecFor', wrap and unwrap routes citing the
 -- key-management (A20), synthetic (A37), and real-KAT (A39)
--- cases. Key bounds are the covered curve range 192..571 bits
--- (any covered curve can wrap; the KEK strength gates against
--- the agreement width at the planner, not here).
+-- cases. Key bounds are the covered curve range 160..571 bits,
+-- 255..448 for the Montgomery-only row (the KEK strength gates
+-- against the agreement width at the planner, not here).
 wrapCompDescs :: [Descriptor]
 wrapCompDescs =
   [ promotedDesc (wceName r) allBaselines FamilyWrap
@@ -901,8 +900,11 @@ wrapCompDescs =
       [ mechRoute OpWrap (wceName r) ["A20", "A37", "A39"]
       , mechRoute OpUnwrap (wceName r) ["A20", "A37", "A39"]
       ]
-      KeyBits 192 571
+      KeyBits lo hi
   | r <- wrapCompEcdhRecipes
+  , let (lo, hi)
+          | wceName r == "CKM_ECDH_X_AES_KEY_WRAP" = (255, 448)
+          | otherwise = (160, 571)
   ] ++
   [ promotedDesc (wcrName r) allBaselines FamilyWrap
       (wrapCompRsaCodecFor r)
