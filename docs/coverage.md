@@ -533,7 +533,7 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 
 ### C hard refusals
 
-8 C functions are refused by the C function tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): `C_GetOperationState`, `C_GetSessionValidationFlags`, `C_LoginUser`, `C_SetOperationState`, `C_VerifySignature`, `C_VerifySignatureFinal`, `C_VerifySignatureInit`, `C_VerifySignatureUpdate`. Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) give the mandated legacy responses and are not counted. These are the "C routing" refusals; they are a different set from the planner-unsupported contracts below. Decisions are in the [findings ledger](../spec/findings-ledger.json).
+6 C functions are refused by the C function tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): `C_GetSessionValidationFlags`, `C_LoginUser`, `C_VerifySignature`, `C_VerifySignatureFinal`, `C_VerifySignatureInit`, `C_VerifySignatureUpdate`. Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) give the mandated legacy responses and are not counted. These are the "C routing" refusals; they are a different set from the planner-unsupported contracts below. Decisions are in the [findings ledger](../spec/findings-ledger.json).
 
 | function | ordinal (3.2) | C routing | planner contract | planner reason |
 |---|---|---|---|---|
@@ -553,8 +553,8 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 | C_CloseSession | 14 | served | planned-with-behavior |  |
 | C_CloseAllSessions | 15 | served | unsupported-with-reason | no close-all planning (single-session close only; served above the planner by the routed entry) |
 | C_GetSessionInfo | 16 | served | planned-with-behavior |  |
-| C_GetOperationState | 17 | hard refusal (C routing) | planned-with-behavior |  |
-| C_SetOperationState | 18 | hard refusal (C routing) | planned-with-behavior |  |
+| C_GetOperationState | 17 | served | planned-with-behavior |  |
+| C_SetOperationState | 18 | served | planned-with-behavior |  |
 | C_Login | 19 | served | planned-with-behavior |  |
 | C_Logout | 20 | served | planned-with-behavior |  |
 | C_CreateObject | 21 | served | planned-with-behavior |  |
