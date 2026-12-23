@@ -45,7 +45,7 @@ import Haskoki.Der
    namesCurve, unwrapEcPoint, unwrapEdwardsPoint)
 import Haskoki.Model
   ( Model (..)
-  , nextObjectIds
+  , nextObjectId
   , SessionState (..)
   )
 import Haskoki.Outcome
@@ -60,7 +60,6 @@ import Haskoki.Request (OutputRegion (..))
 import Haskoki.Session (SessionLogin (LoginSO), admitCode, admitPrivate, admitWritable)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , ObjectId (..)
   , ReturnCode (..)
   )
 import Haskoki.Object.Handles
@@ -133,7 +132,7 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
                   templateReject CKR_ATTRIBUTE_READ_ONLY
                     "only the security officer may create TRUSTED=true objects"
               | otherwise ->
-                let oid = head (nextObjectIds model [owner])
+                let oid = nextObjectId model owner
                     h = ExternalHandle (mNextHandle model)
                     owner
                       | mergedIsToken stored = Nothing

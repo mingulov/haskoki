@@ -21,6 +21,7 @@ module Haskoki.Model
   , lookupTokenAuth
   , sessionsOnSlot
   , nextRevision
+  , nextObjectId
   , nextObjectIds
   , firstSessionObjectId
   ) where
@@ -202,6 +203,12 @@ nextObjectIds m = map ObjectId . snd . mapAccumL step (mNextObject m, mNextSessi
   where
     step (token, Just session) (Just _) = ((token, Just (session + 1)), session)
     step (token, session) _ = ((token + 1, session), token)
+
+-- | The id for one new object: the first of 'nextObjectIds'.
+nextObjectId :: Model -> Maybe SessionId -> ObjectId
+nextObjectId m owner = ObjectId $ case (mNextSessionObject m, owner) of
+  (Just session, Just _) -> session
+  _ -> mNextObject m
 
 -- | Ids from here on are taken by session objects. One that became a
 -- token object keeps its id, so a store can hold such ids too; they say
