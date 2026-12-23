@@ -1,0 +1,11 @@
+/* What libhaskoki.so exports. Everything else, above all the static OpenSSL
+ * and SQLite, stays invisible to the application that loads the module. */
+{
+  global:
+    C_*;
+    HASKOKI_*;
+    haskoki_*;
+    hsk_*;
+  local:
+    *;
+};
