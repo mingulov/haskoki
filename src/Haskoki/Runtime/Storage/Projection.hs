@@ -16,7 +16,7 @@ import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Data.Maybe (isJust)
 import Text.Read (readMaybe)
-import Haskoki.Model (Model (..), ObjectState (..), firstSessionObjectId)
+import Haskoki.Model (Model (..), ObjectState (..))
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Types
   ( ExternalHandle (..)
@@ -79,7 +79,7 @@ reserveRestoredIds :: [ObjectId] -> Model -> Model
 reserveRestoredIds oids m =
   m { mNextObject = max (mNextObject m) (restoredMax + 1) }
   where
-    restoredMax = maximum (0 : [n | ObjectId n <- oids, n < firstSessionObjectId])
+    restoredMax = maximum (0 : [n | ObjectId n <- oids])
 
 -- | The counters a store keeps for its next user, as meta rows. Every
 -- commit of objects writes them.

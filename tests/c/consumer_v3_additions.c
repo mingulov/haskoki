@@ -113,9 +113,7 @@ static void multi_part(CK_SESSION_HANDLE s, CK_MECHANISM *m,
 static void family(CK_SESSION_HANDLE s, CK_MECHANISM *m, CK_OBJECT_HANDLE sk,
                    CK_OBJECT_HANDLE vk, int multi, const char *tag) {
   CK_ULONG n = sizeof(g_sig);
-  /* As C_Verify: a MAC of a wrong length is just a wrong MAC. */
-  CK_RV badLen = m->mechanism == CKM_SHA256_HMAC ? CKR_SIGNATURE_INVALID
-                                                 : CKR_SIGNATURE_LEN_RANGE;
+  const CK_RV badLen = CKR_SIGNATURE_LEN_RANGE;
   CK_BYTE other[sizeof(g_msg)];
 
   EXPECT(F->C_SignInit(s, m, sk), CKR_OK, tag, "SignInit");
