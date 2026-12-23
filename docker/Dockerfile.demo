@@ -72,6 +72,8 @@ ARG PROXY_COMMIT=ed803d463eb886cc42dff47afe5c03b162b37286
 # SHA and FAILS CLOSED on ANY mismatch (FINAL-35): a moved tag, a
 # --build-arg override to another commit, or a drifted Cargo.lock all
 # fail the build — hashes are never "recorded, not asserted".
+# The two binary hashes are of the x86_64 build. Another architecture has the
+# commit and Cargo.lock as its pin.
 # R10: pin is pkcs11-proxy-ng v0.3.1 (commit ed803d46…; the v0.3.1 tag
 # is a human label only, never the checkout ref; parity 111 holds;
 # checker-lane re-qualification + known deltas recorded in the R10
@@ -115,9 +117,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
          echo -n "shim sha256 = "; sha256sum /out/proxy/libpkcs11_proxy_ng_shim.so | awk '{print $1}'; \
        } > /out/proxy/PROVENANCE \
     && cat /out/proxy/PROVENANCE \
-    && (cd /out/proxy && echo "$PROXY_CANON_DAEMON  pkcs11-proxy-ng" | sha256sum -c -) \
-    && (cd /out/proxy && echo "$PROXY_CANON_SHIM  libpkcs11_proxy_ng_shim.so" | sha256sum -c -) \
-    && echo "proxy provenance: qualified commit + lockfile + pair reproduced" \
+    && if [ "$(uname -m)" = x86_64 ]; then \
+         (cd /out/proxy && printf '%s  %s\n' "$PROXY_CANON_DAEMON" pkcs11-proxy-ng \
+            "$PROXY_CANON_SHIM" libpkcs11_proxy_ng_shim.so | sha256sum -c -) \
+         && echo "proxy provenance: qualified commit + lockfile + pair reproduced"; \
+       fi \
     && /out/proxy/pkcs11-proxy-ng --version \
     && nm -D --defined-only /out/proxy/libpkcs11_proxy_ng_shim.so | grep -q " T C_GetFunctionList$" \
     && nm -D --defined-only /out/proxy/libpkcs11_proxy_ng_shim.so | grep -q " T C_GetInterface$" \
@@ -226,7 +230,8 @@ RUN chmod +x /usr/local/bin/haskoki-demo /usr/local/bin/haskoki-shell \
     && command -v pkcs11-tool \
     && command -v p11-kit \
     && dpkg-query -W opensc p11-kit p11-kit-modules python3 > /opt/haskoki/image-tools.txt \
-    && test -f /usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so \
+    && ln -s "/usr/lib/$(uname -m)-linux-gnu/pkcs11/p11-kit-client.so" /opt/haskoki/ \
+    && test -f /opt/haskoki/p11-kit-client.so \
     && test -f /etc/ssl/certs/ca-certificates.crt \
     && test -f /opt/haskoki/proxy/LICENSE-APACHE \
     && test -f /opt/haskoki/proxy/LICENSE-MIT \
@@ -235,7 +240,7 @@ RUN chmod +x /usr/local/bin/haskoki-demo /usr/local/bin/haskoki-shell \
 
 ENV PATH="/opt/haskoki/current/bin:/opt/p11c/bin:/opt/haskoki/proxy:${PATH}" \
     HASKOKI_MODULE=/opt/haskoki/current/lib/libhaskoki.so \
-    HASKOKI_P11_KIT_MODULE=/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so
+    HASKOKI_P11_KIT_MODULE=/opt/haskoki/p11-kit-client.so
 
 ENTRYPOINT ["/usr/local/bin/haskoki-demo"]
 CMD ["demo"]
