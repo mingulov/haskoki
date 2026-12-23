@@ -116,7 +116,7 @@ in `spec/mechanisms.json` routes and `dumpRegistry`):
 |---|---|---|
 | `no-params/1` | empty (anything else rejects) | digest, plain HMAC, RSA v1.5 |
 | `mac-general/1` | 8-byte big-endian tag length, 1..width | `GENERAL` HMAC/CMAC rows |
-| `pss-params/1` | 3× 8-byte big-endian: digest code, MGF code, salt length (salt 0..64; digest must match the bound stem, generic rows take any table digest) | RSA-PSS rows |
+| `pss-params/1` | 3× 8-byte big-endian: digest code, MGF code, salt length (up to the limit of the key; digest must match the bound stem, generic rows take any table digest) | RSA-PSS rows |
 | `sig-encoding/1` | `RAW`, `DER`, or empty (empty means `DER`) | ECDSA rows |
 | `iv-bytes/1` | exactly `crIvBytes` raw bytes (CBC: one block; ECB: empty) | block-cipher rows |
 | `oaep-params/1` | 2× 8-byte big-endian table codes (digest, MGF) + label bytes (possibly empty) | `CKM_RSA_PKCS_OAEP` |

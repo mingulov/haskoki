@@ -517,7 +517,7 @@ runEffect env resolve fx = case fx of
     | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
         toBytes <$> sign env spec key input
     | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt 0..64)"))
+        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
     | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
         toBytes <$> sign env spec key input
     | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed
@@ -579,7 +579,7 @@ runEffect env resolve fx = case fx of
     | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
         toVerifyUnit <$> verify env spec key input sig
     | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt 0..64)"))
+        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
     | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
         toVerifyUnit <$> verify env spec key input sig
     | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed
@@ -667,7 +667,7 @@ runEffect env resolve fx = case fx of
     | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
         toBytes <$> sign env spec key input
     | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt 0..64)"))
+        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
     | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
         toBytes <$> sign env spec key input
     | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed
@@ -723,7 +723,7 @@ runEffect env resolve fx = case fx of
     | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
         toVerifyUnit <$> verify env spec key input sig
     | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt 0..64)"))
+        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
     | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
         toVerifyUnit <$> verify env spec key input sig
     | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed

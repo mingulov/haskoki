@@ -1612,9 +1612,7 @@ casePssRoundtrip = withSynth "11" $ \env -> do
   assertBool "mgfs separated" (s32 /= smgf)
   expectAuthFailed "salt20 sig under salt32 rejected" =<<
     verify env (pss D_SHA256 D_SHA256 32) key32 "msg" s20
-  -- Bounds: negative and 65+ salts are unsupported, never coerced.
-  expectUnsupported "salt 65" =<<
-    sign env (pss D_SHA256 D_SHA256 65) key32 "msg"
+  -- Bounds: a negative salt is unsupported, never coerced.
   expectUnsupported "salt negative" =<<
     sign env (pss D_SHA256 D_SHA256 (-1)) key32 "msg"
   expectUnsupported "xof hash" =<<

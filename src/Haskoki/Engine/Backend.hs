@@ -341,14 +341,14 @@ rsaSigCap _ = Nothing
 
 -- | Capability string required by one RSA-PSS spec: the single
 -- @RSA-PSS@ name when the hash and MGF are fixed-width digests and
--- the salt is in @0..64@ (the recipe bound, covering every
--- digest-length salt). 'Nothing' means the spec is never servable.
+-- the salt length is not negative (init bounds it by the key).
+-- 'Nothing' means the spec is never servable.
 rsaPssCap :: SigSpec -> Maybe String
 rsaPssCap (SigRSA_PSS_Raw p) = rsaPssCap (SigRSA_PSS p)
 rsaPssCap (SigRSA_PSS (PssParams h m s))
   | Just _ <- digestMacStem h
   , Just _ <- digestMacStem m
-  , s >= 0 && s <= 64 = Just "RSA-PSS"
+  , s >= 0 = Just "RSA-PSS"
 rsaPssCap _ = Nothing
 
 -- | Capability string required by one RSA-X9.31 spec: the single
