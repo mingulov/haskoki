@@ -107,6 +107,7 @@ module Haskoki.Der
   , sec1Scalar
   , pkcs8KeyOctets
   , pqcExpandedKey
+  , pqcSeedDer
   , derInt
   , whole
   , derOctet

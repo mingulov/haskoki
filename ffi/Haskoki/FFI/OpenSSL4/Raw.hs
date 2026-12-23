@@ -85,6 +85,7 @@ module Haskoki.FFI.OpenSSL4.Raw
   , ecdhDerive
   , xdhDerive
   , pubFromPriv
+  , checkKey
   , dhDerive
   , dhGenKeypair
   , rsaSign
@@ -339,6 +340,9 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_xdh_derive"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_pub_from_priv"
   c_pub_from_priv :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_check_key"
+  c_check_key :: Ptr OsslLibCtx -> CString -> CInt -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_dh_derive"
   c_dh_derive :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
@@ -1260,6 +1264,15 @@ pubFromPriv ctx propq privDer =
   withCString propq $ \cpq ->
     withBytes privDer $ \(ppriv, npriv) ->
       withOut (c_pub_from_priv ctx cpq ppriv npriv)
+
+-- | Load one key (PKCS#8 when the flag is set, else SPKI), check a
+-- public key, and answer the provider's own encoding of it. A key
+-- the provider refuses answers 'errBadKey'.
+checkKey :: Ptr OsslLibCtx -> String -> Bool -> ByteString -> IO (Either Int ByteString)
+checkKey ctx propq isPrivate der =
+  withCString propq $ \cpq ->
+    withBytes der $ \(pder, nder) ->
+      withOut (c_check_key ctx cpq (if isPrivate then 1 else 0) pder nder)
 
 -- | Finite-field DH agreement: the raw secret for (PKCS#8 base,
 -- bare peer public value). The shim range-checks the peer

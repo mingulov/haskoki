@@ -31,7 +31,7 @@ import Haskoki.Engine.Backend
   (CryptoBackend (..), DhSpec (..), DigestAlg (..), EcSpec (..),
    EngineResult (..), KemSpec (..), KeyMaterial (..), PqcKemAlg (..), PqcSigAlg (..), SigSpec (..))
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
-import Haskoki.FFI.Standard (decodeNativeValue, ecParamsFromWire, ecParamsToWire, nativeFromCanonical)
+import Haskoki.FFI.Standard (checkImportedKey, decodeNativeValue, ecParamsFromWire, ecParamsToWire, nativeFromCanonical)
 import Haskoki.Model
   (Model, ObjectState (..), SessionState, addToken, emptyModel,
    lookupSession)
@@ -73,6 +73,7 @@ spec = testGroup "key import"
   , testCase "imported keys read back the raw key value" caseRawValueReads
   , testCase "stored provider DER reads back the raw key value" caseRawValueOfStoredDer
   , testCase "keys without a CKA_VALUE report none" caseNoValueAttribute
+  , testCase "a private key seed must match its value" caseSeedMatchesValue
   , testCase "read and find agree over the fixture objects" caseReadFindAgreement
   , testCase "read view names every served curve OID" caseViewNamesAllCurves
   , testCase "find view agrees with read view on named attributes" caseViewForFindAgreement
@@ -1070,6 +1071,48 @@ caseNoValueAttribute = do
     , ("edwards-pub", eddsaPubTmpl)
     , ("montgomery-pub", xdhPubTmpl)
     ]
+
+-- | Run the engine check a template needs, then plan it: the two
+-- steps of C_CreateObject.
+checkedCreate :: BackendEnv OpenSSL4 -> Model -> SessionState
+  -> [(AttributeType, AttributeValue)] -> IO PlanResult
+checkedCreate env m st tmpl =
+  either Reject (planCreateObject m st) <$> checkImportedKey env tmpl
+
+-- | Private templates of every seeded parameter set: label, template
+-- without seed, the seed, and the expanded value.
+seededImports :: IO [(String, [(AttributeType, AttributeValue)], ByteString, ByteString)]
+seededImports = do
+  dsa <- mapM (\(tag, _, _) -> do
+    (oid, _, seed, sk, _) <- loadMldsaHalves tag
+    pure ("ML-DSA-" ++ tag, mldsaPrivTmpl oid sk, seed, sk)) mldsaOids
+  kem <- mapM (\(tag, _, _) -> do
+    (oid, _, seed, dk, _) <- loadMlkemHalves tag
+    pure ("ML-KEM-" ++ tag, mlkemPrivTmpl oid dk, seed, dk)) mlkemOids
+  pure (dsa ++ kem)
+
+-- | A seed next to a value must expand to that value; otherwise one
+-- object would hold two different keys. A wrong length is a bad
+-- attribute value. A value without a seed needs no check.
+caseSeedMatchesValue :: IO ()
+caseSeedMatchesValue = withRealEnv $ \env -> do
+  m0 <- seedModel
+  st <- getSession m0
+  imports <- seededImports
+  mapM_ (\(label, tmpl, seed, _) -> do
+    let withSeed s = tmpl ++ [(AttrSeed, ValBytes s)]
+        foreignSeed = BS.map complement seed
+    expectCreated (label ++ ": matching seed") =<< checkedCreate env m0 st (withSeed seed)
+    expectCreated (label ++ ": no seed") =<< checkedCreate env m0 st tmpl
+    expectReject CKR_TEMPLATE_INCONSISTENT =<< checkedCreate env m0 st (withSeed foreignSeed)
+    mapM_ (\s -> expectReject CKR_ATTRIBUTE_VALUE_INVALID
+        =<< checkedCreate env m0 st (withSeed s))
+      [BS.empty, BS.drop 1 seed, seed <> "\0"]) imports
+  where
+    expectCreated label res = case res of
+      Immediate c -> assertEqual label CKR_OK (pcCode c)
+      Reject rej -> assertFailure (label ++ ": refused " ++ show (rejCode rej))
+      Execute _ _ -> assertFailure (label ++ ": must not execute")
 
 caseReadFindAgreement :: IO ()
 caseReadFindAgreement = do
@@ -2161,8 +2204,8 @@ caseMlkemPrivate = do
   assertEqual "provider-form PKCS#8 golden" priv768 bothStored
   assertEqual "seed kept verbatim" (Just (ValBytes seed)) (Map.lookup AttrSeed bothAttrs)
   assertEqual "alg tagged" (Just (ValULong 768)) (Map.lookup AttrKemAlg bothAttrs)
-  -- A wrong-width seed with a good dk refuses inconsistent.
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m1 st
+  -- A wrong-width seed with a good dk is a bad seed value.
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m1 st
     (mlkemPrivTmpl oid dk ++ [(AttrSeed, ValBytes (BS.take 63 seed))]))
 
 caseMlkemPublic :: IO ()

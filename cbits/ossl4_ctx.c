@@ -4598,6 +4598,46 @@ long hsk_ossl4_pub_from_priv(OSSL_LIB_CTX *ctx, const char *propq,
     return rc;
 }
 
+/* --- Key check and re-encoding (object import) ------------------ */
+
+long hsk_ossl4_check_key(OSSL_LIB_CTX *ctx, const char *propq, int is_private,
+                         const unsigned char *der, size_t derlen,
+                         unsigned char **out)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_PKEY *pkey = NULL;
+    EVP_PKEY_CTX *pctx = NULL;
+    unsigned char *enc = NULL;
+    int enclen = 0;
+    long rc = HSK_OSSL4_ERR_NATIVE;
+
+    if (ctx == NULL || propq == NULL || out == NULL)
+        return HSK_OSSL4_ERR_BADPARAM;
+    pkey = is_private ? hsk_ossl4_load_priv(ctx, propq, der, derlen)
+                      : hsk_ossl4_load_pub(ctx, propq, der, derlen);
+    if (pkey == NULL)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (!is_private) {
+        pctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
+        if (pctx == NULL)
+            goto end;
+        if (EVP_PKEY_public_check(pctx) <= 0) {
+            rc = HSK_OSSL4_ERR_BADKEY;
+            goto end;
+        }
+    }
+    enclen = is_private ? i2d_PrivateKey(pkey, &enc) : i2d_PUBKEY(pkey, &enc);
+    if (enclen <= 0 || enc == NULL)
+        goto end;
+    *out = enc;
+    rc = (long)enclen;
+
+end:
+    EVP_PKEY_CTX_free(pctx);
+    EVP_PKEY_free(pkey);
+    return rc;
+}
+
 /* --- Finite-field DH agreement -------------------------------- */
 
 #define HSK_OSSL4_DH_PEER_MAX 4096

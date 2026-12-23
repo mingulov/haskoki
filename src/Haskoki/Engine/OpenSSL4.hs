@@ -1094,14 +1094,14 @@ instance CryptoBackend OpenSSL4 where
     mpriv <- resolveKeyBytes env priv
     case mpriv of
       EngineFail err -> pure (EngineFail err)
-      EngineOk privB -> do
-        r <- withForeignPtr (osslEnv env) $ \_ ->
-          Raw.pubFromPriv (osslCtx env) (osslPropQ env) privB
-        case r of
-          Left code
-            | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "pubFromPriv" "base half is not served key DER"))
-            | otherwise -> nativeFail "pubFromPriv" code
-          Right spki -> pure (EngineOk spki)
+      EngineOk privB -> nativeOut "pubFromPriv" =<< withForeignPtr (osslEnv env) (\_ ->
+        Raw.pubFromPriv (osslCtx env) (osslPropQ env) privB)
+
+  checkKey be half der = runGuarded be "checkKey" Nothing $ \env -> do
+    r <- withForeignPtr (osslEnv env) $ \_ ->
+      Raw.checkKey (osslCtx env) (osslPropQ env) (half == KeyHalfPrivate) der
+    -- A refused key comes back as 'BackendBadKey'.
+    nativeOut "checkKey" r
 
   snapshotResource (OSSL4Backend env) _ =
     withEnvGate env $ pure (Left "unsaveable: OpenSSL4 multipart contexts cannot be serialized")

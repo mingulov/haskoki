@@ -26,6 +26,7 @@ module Haskoki.Der.Pqc
   , slhdsaCkpOfOid
   , slhdsaOidOfCkp
   , pqcExpandedKey
+  , pqcSeedDer
   ) where
 
 
@@ -406,3 +407,10 @@ pqcExpandedKey oct = case whole 0x30 oct >>= seqTop of
     (Just expanded, _) -> Just expanded
     (_, Just _) -> Nothing
     _ -> Just oct
+
+-- | Seed-only PKCS#8 for an ML-DSA or ML-KEM private key (the
+-- @[0] seed@ choice of RFC 9881 and RFC 9935). Never stored: the
+-- engine expands it into the full key.
+pqcSeedDer :: ByteString -> ByteString -> ByteString
+pqcSeedDer oid seed =
+  derSeq [derSmallInt 0, derSeq [oid], derOctet (tagged 0x80 seed)]

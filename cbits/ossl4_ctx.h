@@ -631,6 +631,19 @@ long hsk_ossl4_pub_from_priv(OSSL_LIB_CTX *ctx, const char *propq,
                              const unsigned char *priv_der, size_t priv_len,
                              unsigned char **out);
 
+/* --- Key check and re-encoding (object import) ------------------ */
+
+/* Load one key (is_private: PKCS#8, else SubjectPublicKeyInfo) and
+ * emit the provider's own encoding of it. A public key must also
+ * pass the provider's public-key check, so a point off its curve
+ * refuses. A seed-only ML-DSA/ML-KEM PKCS#8 comes back with the
+ * expanded key next to the seed. Returns the length with *out set,
+ * or a negative HSK_OSSL4_ERR_* code (key refused ->
+ * HSK_OSSL4_ERR_BADKEY). */
+long hsk_ossl4_check_key(OSSL_LIB_CTX *ctx, const char *propq, int is_private,
+                         const unsigned char *der, size_t derlen,
+                         unsigned char **out);
+
 /* --- Finite-field DH agreement -------------------------------- */
 
 /* priv_der: PKCS#8 DH DER. peer_val: the bare big-endian peer

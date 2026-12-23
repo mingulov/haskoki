@@ -92,6 +92,7 @@ module Haskoki.Engine.Backend
   , DhSpec (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
+  , KeyHalf (..)
   , KeyRef (..)
   , SymLenBound (..)
   , symKeygenBounds
@@ -155,6 +156,10 @@ data BackendError
   | BackendInvalidState { beOp :: !String, beWhy :: !String }
   | BackendNative { beOp :: !String, beCode :: !Int, beWhy :: !String }
   | BackendResourceGone { beOp :: !String, beId :: !EngineResourceId }
+  deriving (Eq, Show)
+
+-- | Which half of a key pair some key DER holds.
+data KeyHalf = KeyHalfPublic | KeyHalfPrivate
   deriving (Eq, Show)
 
 -- | Owned-bytes-or-failure result.
@@ -1145,6 +1150,14 @@ class CryptoBackend b where
   -- passes unparseable halves through unstamped).
   pubFromPriv :: BackendEnv b -> KeyMaterial -> IO (EngineResult ByteString)
   -- ^ base private half -> DER SPKI.
+
+  -- | Load key DER the way later operations will and answer the
+  -- provider's own encoding of it. 'KeyHalfPublic' (SPKI) also runs
+  -- the provider's public-key check; 'KeyHalfPrivate' (PKCS#8)
+  -- expands a seed-only ML-DSA or ML-KEM key. A key the provider
+  -- refuses is 'BackendBadKey'. Synthetic keys have no DER, so that
+  -- backend answers 'BackendUnsupported'.
+  checkKey :: BackendEnv b -> KeyHalf -> ByteString -> IO (EngineResult ByteString)
 
   -- Resource lifecycle for multipart/streaming contexts.
   snapshotResource :: BackendEnv b -> EngineResourceId -> IO (Either String ByteString)

@@ -3,6 +3,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Object.PlanReject
   ( templateReject
+  , templateRejection
   , invalidHandle
   ) where
 
@@ -17,7 +18,11 @@ import Haskoki.Types
 
 -- | A template rejection: no outputs, no delta, no partial object.
 templateReject :: ReturnCode -> String -> PlanResult
-templateReject code why = Reject Rejection
+templateReject code why = Reject (templateRejection code why)
+
+-- | The rejection inside 'templateReject'.
+templateRejection :: ReturnCode -> String -> Rejection
+templateRejection code why = Rejection
   { rejCode = code
   , rejOutputs = []
   , rejDelta = StateDelta []
