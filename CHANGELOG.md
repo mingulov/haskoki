@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.7.1.0] - DATE
+## [0.7.1.0] - 2026-12-23
 
 Bug-fix release. Detail in
 [docs/release-notes-0.7.1.0.md](docs/release-notes-0.7.1.0.md).
