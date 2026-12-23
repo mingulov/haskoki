@@ -257,8 +257,8 @@ static DualApi read_newest(CK_FUNCTION_LIST_3_2 *table) {
   return a;
 }
 /* Route legs: each dual entrypoint executes through the table (one
- * 32-byte part; padded CBC streams 16, holds 16, final emits the
- * held block plus the pad block). */
+ * 32-byte part; padded CBC streams both blocks, final emits the pad
+ * block). */
 static void route_digest_encrypt(DualApi *a) {
   Fixture f=fixture(a);
   CK_MECHANISM sha={CKM_SHA256,NULL,0};
@@ -272,11 +272,11 @@ static void route_digest_encrypt(DualApi *a) {
   reset_output(&u,64);
   result=a->C_DigestEncryptUpdate(f.session,(CK_BYTE_PTR)ptText,32,u.bytes,&u.length);
   rv("C_DigestEncryptUpdate","route",result,CKR_OK); good &= result==CKR_OK;
-  good &= u.length==16;
+  good &= u.length==32;
   reset_output(&e,64);
   result=a->C_EncryptFinal(f.session,e.bytes,&e.length);
   rv("final","encrypt",result,CKR_OK); good &= result==CKR_OK;
-  good &= e.length==32 && u.length+e.length==48;
+  good &= e.length==16 && u.length+e.length==48;
   reset_output(&d,32);
   result=a->C_DigestFinal(f.session,d.bytes,&d.length);
   rv("final","digest",result,CKR_OK); good &= result==CKR_OK;
@@ -338,11 +338,11 @@ static void route_sign_encrypt(DualApi *a) {
   reset_output(&u,64);
   result=a->C_SignEncryptUpdate(f.session,(CK_BYTE_PTR)ptText,32,u.bytes,&u.length);
   rv("C_SignEncryptUpdate","route",result,CKR_OK); good &= result==CKR_OK;
-  good &= u.length==16;
+  good &= u.length==32;
   reset_output(&e,64);
   result=a->C_EncryptFinal(f.session,e.bytes,&e.length);
   rv("final","encrypt",result,CKR_OK); good &= result==CKR_OK;
-  good &= e.length==32 && u.length+e.length==48;
+  good &= e.length==16 && u.length+e.length==48;
   reset_output(&s,32);
   result=a->C_SignFinal(f.session,s.bytes,&s.length);
   rv("final","sign",result,CKR_OK); good &= result==CKR_OK;
