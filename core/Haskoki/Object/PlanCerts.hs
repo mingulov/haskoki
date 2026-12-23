@@ -103,8 +103,8 @@ checkCertificateTemplate attrs = case Map.lookup AttrClass attrs of
   _ -> Right ()
 
 -- | Certificate date format over an already shape-validated
--- template: present START_DATE/END_DATE values must be exactly 8
--- ASCII-digit bytes (the YYYYMMDD layout; month/day semantics are
+-- template: present START_DATE/END_DATE values must be empty (no
+-- date, the default) or exactly 8 ASCII-digit bytes (the YYYYMMDD layout; month/day semantics are
 -- NOT validated and no validity period is enforced). Violations are
 -- 'TemplateWrongType' (inconsistent); absence is fine. The create
 -- path runs this before 'checkCertificateTemplate' so malformedness
@@ -118,7 +118,7 @@ checkCertificateDates attrs = do
     checkOne t = case Map.lookup t attrs of
       Nothing -> Right ()
       Just (ValBytes bs)
-        | BS.length bs == 8 && BS.all isDigit bs -> Right ()
+        | BS.null bs || BS.length bs == 8 && BS.all isDigit bs -> Right ()
         | otherwise -> Left (TemplateWrongType t)
       Just _ -> Left (TemplateWrongType t)
     isDigit w = w >= 0x30 && w <= 0x39
