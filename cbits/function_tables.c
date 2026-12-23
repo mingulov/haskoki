@@ -784,9 +784,7 @@ static CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
  * yield the stub code (pinned by the STB stub-beats-args checks),
  * so argument bugs in stub CALLERS are invisible here by design;
  * routed entries keep liveness -> args -> behavior. Per-entry
- * setting (2 x stub_probe, 2 x stub_parallel):
- * stub_GetOperationState, stub_SetOperationState -> stub_probe
- * (NOT_INITIALIZED pre-init, NOT_SUPPORTED live);
+ * setting (2 x stub_parallel):
  * stub_GetFunctionStatus, stub_CancelFunction -> stub_parallel
  * (legacy parallel pair: NOT_PARALLEL live). Revisit: when an
  * entry gains an implementation it leaves this table for the
@@ -794,14 +792,6 @@ static CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
  * token-provisioning lifecycle; GetObjectSize routed by the
  * object-size planner). Structural uniformity is gated
  * (STUB-UNIFORM-LEGACY). */
-
-static CK_RV stub_probe(void) {
-  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
-  if (!live_interval()) {
-    return CKR_CRYPTOKI_NOT_INITIALIZED;
-  }
-  return CKR_FUNCTION_NOT_SUPPORTED;
-}
 
 static CK_RV stub_parallel(void) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
@@ -812,26 +802,10 @@ static CK_RV stub_parallel(void) {
 }
 
 /* Slot/token info routed (std_GetSlotInfo/std_GetTokenInfo). */
+/* Operation state routed (std_GetOperationState/std_SetOperationState). */
 /* Provisioning routed (std_InitToken/std_InitPIN/std_SetPIN). */
 /* Sessions routed (std_OpenSession/std_CloseSession/
  * std_CloseAllSessions/std_GetSessionInfo). */
-static CK_RV stub_GetOperationState(CK_SESSION_HANDLE h, CK_BYTE_PTR p,
-                                    CK_ULONG_PTR n) {
-  (void)h;
-  (void)p;
-  (void)n;
-  return stub_probe();
-}
-static CK_RV stub_SetOperationState(CK_SESSION_HANDLE h, CK_BYTE_PTR p,
-                                    CK_ULONG n, CK_OBJECT_HANDLE e,
-                                    CK_OBJECT_HANDLE a) {
-  (void)h;
-  (void)p;
-  (void)n;
-  (void)e;
-  (void)a;
-  return stub_probe();
-}
 /* Login/logout routed (std_Login/std_Logout). */
 /* Create/copy/destroy/object-size/get-attribute/set-attribute/find
  * routed (std_CreateObject/std_CopyObject/std_DestroyObject/
@@ -952,6 +926,14 @@ extern CK_RV std_GenerateKeyPair(CK_SESSION_HANDLE hSession,
                                  CK_ULONG ulPrivateKeyAttributeCount,
                                  CK_OBJECT_HANDLE_PTR phPublicKey,
                                  CK_OBJECT_HANDLE_PTR phPrivateKey);
+extern CK_RV std_GetOperationState(CK_SESSION_HANDLE hSession,
+                                   CK_BYTE_PTR pOperationState,
+                                   CK_ULONG_PTR pulOperationStateLen);
+extern CK_RV std_SetOperationState(CK_SESSION_HANDLE hSession,
+                                   CK_BYTE_PTR pOperationState,
+                                   CK_ULONG ulOperationStateLen,
+                                   CK_OBJECT_HANDLE hEncryptionKey,
+                                   CK_OBJECT_HANDLE hAuthenticationKey);
 extern CK_RV std_SignInit(CK_SESSION_HANDLE hSession,
                           CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey);
 extern CK_RV std_Sign(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
@@ -1054,8 +1036,8 @@ static struct CK_FUNCTION_LIST g_function_list = {
   .C_CloseSession = std_CloseSession,
   .C_CloseAllSessions = std_CloseAllSessions,
   .C_GetSessionInfo = std_GetSessionInfo,
-  .C_GetOperationState = stub_GetOperationState,
-  .C_SetOperationState = stub_SetOperationState,
+  .C_GetOperationState = std_GetOperationState,
+  .C_SetOperationState = std_SetOperationState,
   .C_Login = std_Login,
   .C_Logout = std_Logout,
   .C_CreateObject = std_CreateObject,

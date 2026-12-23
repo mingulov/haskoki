@@ -678,6 +678,37 @@ int hsk_ossl4_digest_update(hsk_ossl4_md_t *h, const unsigned char *msg,
     return HSK_OSSL4_OK;
 }
 
+long hsk_ossl4_digest_export(hsk_ossl4_md_t *h, unsigned char **out)
+{
+    size_t len = 0;
+    unsigned char *buf;
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    if (h == NULL || out == NULL)
+        return HSK_OSSL4_ERR_BADPARAM;
+    if (EVP_MD_CTX_serialize(h->mctx, NULL, &len) != 1 || len == 0)
+        return HSK_OSSL4_ERR_NATIVE;
+    buf = OPENSSL_malloc(len);
+    if (buf == NULL)
+        return HSK_OSSL4_ERR_NOMEM;
+    if (EVP_MD_CTX_serialize(h->mctx, buf, &len) != 1) {
+        OPENSSL_clear_free(buf, len);
+        return HSK_OSSL4_ERR_NATIVE;
+    }
+    *out = buf;
+    return (long)len;
+}
+
+int hsk_ossl4_digest_import(hsk_ossl4_md_t *h, const unsigned char *in,
+                            size_t inlen)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    if (h == NULL || in == NULL || inlen == 0)
+        return HSK_OSSL4_ERR_BADPARAM;
+    if (EVP_MD_CTX_deserialize(h->mctx, in, inlen) != 1)
+        return HSK_OSSL4_ERR_NATIVE;
+    return HSK_OSSL4_OK;
+}
+
 long hsk_ossl4_digest_final(hsk_ossl4_md_t *h, unsigned char **out)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */

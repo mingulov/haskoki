@@ -41,6 +41,8 @@ module Haskoki.FFI.OpenSSL4.Raw
   , digestUpdate
   , digestFinal
   , digestFree
+  , digestExport
+  , digestImport
   , hmac
   , hmacSized
   , poly1305
@@ -200,6 +202,12 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_update"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_final"
   c_digest_final :: Ptr DigestHandle -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_export"
+  c_digest_export :: Ptr DigestHandle -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_import"
+  c_digest_import :: Ptr DigestHandle -> Ptr CUChar -> CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_free"
   c_digest_free :: Ptr DigestHandle -> IO ()
@@ -772,6 +780,13 @@ digestUpdate :: Ptr DigestHandle -> ByteString -> IO Int
 digestUpdate h msg =
   withBytes msg $ \(pmsg, nmsg) ->
     fromIntegral <$> c_digest_update h pmsg nmsg
+
+digestExport :: Ptr DigestHandle -> IO (Either Int ByteString)
+digestExport h = withOut (c_digest_export h)
+
+digestImport :: Ptr DigestHandle -> ByteString -> IO Int
+digestImport h state =
+  withBytes state $ \(p, n) -> fromIntegral <$> c_digest_import h p n
 
 digestFinal :: Ptr DigestHandle -> IO (Either Int ByteString)
 digestFinal h = withConsumingOut h (c_digest_final h)

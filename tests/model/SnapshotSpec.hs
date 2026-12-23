@@ -564,7 +564,7 @@ caseKeyMismatch = do
   assertRejectedUntouched
     (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just otherHandle)) bytes)
-    RestoreKeyMismatch CKR_SAVED_STATE_INVALID
+    RestoreKeyMismatch CKR_KEY_CHANGED
   -- The same bytes restore fine under the recorded key.
   case restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) bytes of
@@ -580,12 +580,12 @@ caseKeyShape = do
   assertRejectedUntouched
     (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle Nothing) keyed)
-    RestoreKeyMissing CKR_SAVED_STATE_INVALID
+    RestoreKeyMissing CKR_KEY_NEEDED
   -- Unknown handle: gone, not mismatched.
   assertRejectedUntouched
     (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just (ExternalHandle 99))) keyed)
-    RestoreKeyGone CKR_OBJECT_HANDLE_INVALID
+    RestoreKeyGone CKR_KEY_CHANGED
   -- The target still accepts the valid restore afterwards.
   case restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) keyed of
@@ -597,7 +597,7 @@ caseKeyShape = do
   assertRejectedUntouched
     (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) unkeyed)
-    RestoreKeyUnexpected CKR_SAVED_STATE_INVALID
+    RestoreKeyUnexpected CKR_KEY_NOT_NEEDED
 
 caseSchemaAndBusy :: IO ()
 caseSchemaAndBusy = do

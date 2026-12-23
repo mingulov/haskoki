@@ -11,6 +11,9 @@
  *     buffered planner refuses part 257 with CKR_ARGUMENTS_BAD)
  *   - abort: closing a session mid-stream succeeds and a fresh
  *     digest on a new session works (no session-poisoning)
+ *   - C_GetOperationState/C_SetOperationState resume digests, a
+ *     cipher and a MAC mid-stream, and refuse what they cannot
+ *     (direct topology only)
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module (or, in proxy topology, the pkcs11-proxy-ng
@@ -306,6 +309,227 @@ static void fill_pattern(CK_BYTE *buf, size_t len) {
     sess = 0;                                                              \
   } while (0)
 
+/* ---- saving and restoring a running operation ---------------------- */
+
+static CK_BBOOL has_bytes(const CK_BYTE *hay, size_t n, const CK_BYTE *needle,
+                          size_t m) {
+  size_t i;
+  for (i = 0; i + m <= n; i++) {
+    if (memcmp(hay + i, needle, m) == 0) {
+      return CK_TRUE;
+    }
+  }
+  return CK_FALSE;
+}
+
+static CK_OBJECT_HANDLE secret_key(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s,
+                                   CK_KEY_TYPE kt, const CK_BYTE *value) {
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_BBOOL yes = CK_TRUE;
+  CK_ATTRIBUTE tmpl[] = {
+    { CKA_CLASS, &cls, sizeof(cls) },
+    { CKA_KEY_TYPE, &kt, sizeof(kt) },
+    { CKA_VALUE, (CK_VOID_PTR)value, 16 },
+    { CKA_ENCRYPT, &yes, sizeof(yes) },
+    { CKA_SIGN, &yes, sizeof(yes) }
+  };
+  CK_OBJECT_HANDLE h = 0;
+  CHECKC(f->C_CreateObject(s, tmpl, 5, &h) == CKR_OK, "state: key created");
+  return h;
+}
+
+/* Digest of head||tail, saving after head and finishing in `into`. */
+static void digest_saved(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE from,
+                         CK_SESSION_HANDLE into, CK_MECHANISM_TYPE type,
+                         const char *name) {
+  CK_MECHANISM m = { type, NULL_PTR, 0 };
+  CK_BYTE state[2048], whole[64], resumed[64];
+  CK_ULONG need = 0, len, wholeLen = sizeof(whole), outLen = sizeof(resumed);
+  CK_RV rv;
+
+  CHECKC(f->C_DigestInit(from, &m) == CKR_OK &&
+         f->C_DigestUpdate(from, g_buf8, 100) == CKR_OK &&
+         f->C_DigestUpdate(from, g_buf8 + 100, 900) == CKR_OK &&
+         f->C_DigestFinal(from, whole, &wholeLen) == CKR_OK,
+         "state: %s uninterrupted run", name);
+  CHECKC(f->C_DigestInit(from, &m) == CKR_OK &&
+         f->C_DigestUpdate(from, g_buf8, 100) == CKR_OK,
+         "state: %s first part", name);
+  CHECKC(f->C_GetOperationState(from, NULL_PTR, &need) == CKR_OK && need > 0 &&
+         need <= sizeof(state), "state: %s length query", name);
+  len = need - 1;
+  rv = f->C_GetOperationState(from, state, &len);
+  CHECKC(rv == CKR_BUFFER_TOO_SMALL && len == need,
+         "state: %s short buffer", name);
+  len = sizeof(state);
+  CHECKC(f->C_GetOperationState(from, state, &len) == CKR_OK && len == need,
+         "state: %s saved", name);
+  if (into == from) {
+    /* Disturb the running operation; the restore must replace it. */
+    CHECKC(f->C_DigestUpdate(from, g_buf8, 7) == CKR_OK, "state: %s disturbed",
+           name);
+  }
+  CHECKC(f->C_SetOperationState(into, state, len, 0, 0) == CKR_OK,
+         "state: %s restored", name);
+  CHECKC(f->C_Digest(into, g_buf8, 1, resumed, &outLen) ==
+         CKR_OPERATION_ACTIVE, "state: %s restored as multipart", name);
+  CHECKC(f->C_SetOperationState(into, state, len, 0, 0) == CKR_OK,
+         "state: %s restored again", name);
+  outLen = sizeof(resumed);
+  CHECKC(f->C_DigestUpdate(into, g_buf8 + 100, 900) == CKR_OK &&
+         f->C_DigestFinal(into, resumed, &outLen) == CKR_OK &&
+         outLen == wholeLen && memcmp(whole, resumed, wholeLen) == 0,
+         "state: %s resumed digest matches", name);
+  if (into != from) {
+    CK_BYTE scratch[64];
+    CK_ULONG scratchLen = sizeof(scratch);
+    CHECKC(f->C_DigestFinal(from, scratch, &scratchLen) == CKR_OK,
+           "state: %s source keeps its operation", name);
+  }
+}
+
+static void operation_state_scenario(CK_FUNCTION_LIST_PTR f) {
+  static const CK_BYTE aesValue[17] = "0123456789abcdef";
+  static const CK_BYTE otherValue[17] = "fedcba9876543210";
+  CK_SESSION_HANDLE a = 0, b = 0;
+  CK_SLOT_ID slots[8];
+  CK_ULONG nslots = 8;
+  CK_OBJECT_HANDLE aes, other, mac;
+  CK_BYTE iv[16] = { 0 };
+  CK_MECHANISM cbc = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
+  CK_MECHANISM sha = { CKM_SHA256, NULL_PTR, 0 };
+  CK_MECHANISM md5 = { CKM_MD5, NULL_PTR, 0 };
+  CK_MECHANISM hmac = { CKM_SHA256_HMAC, NULL_PTR, 0 };
+  CK_BYTE state[2048], bad[2048], whole[96], split[96];
+  CK_ULONG len, wholeLen, part, last, stateLen;
+  int i;
+
+  CHECKC(f->C_GetSlotList(0, slots, &nslots) == CKR_OK && nslots >= 1,
+         "state: slot");
+  CHECKC(f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                          NULL_PTR, NULL_PTR, &a) == CKR_OK &&
+         f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                          NULL_PTR, NULL_PTR, &b) == CKR_OK,
+         "state: sessions");
+  len = sizeof(state);
+  CHECKC(f->C_GetOperationState(a, state, &len) ==
+         CKR_OPERATION_NOT_INITIALIZED, "state: nothing to save");
+  CHECKC(f->C_GetOperationState(a, state, NULL_PTR) == CKR_ARGUMENTS_BAD &&
+         f->C_SetOperationState(a, NULL_PTR, 1, 0, 0) == CKR_ARGUMENTS_BAD,
+         "state: NULL arguments");
+  CHECKC(f->C_GetOperationState(0xFFFFFFFFUL, state, &len) ==
+         CKR_SESSION_HANDLE_INVALID, "state: unknown session");
+
+  digest_saved(f, a, a, CKM_SHA256, "SHA-256 same session");
+  digest_saved(f, a, b, CKM_SHA256, "SHA-256 other session");
+  digest_saved(f, a, b, CKM_SHA512, "SHA-512 other session");
+  digest_saved(f, a, b, CKM_SHA3_256, "SHA3-256 other session");
+
+  CHECKC(f->C_DigestInit(a, &md5) == CKR_OK, "state: MD5 init");
+  len = sizeof(state);
+  CHECKC(f->C_GetOperationState(a, state, &len) == CKR_STATE_UNSAVEABLE,
+         "state: MD5 context cannot be saved");
+  CHECKC(f->C_DigestInit(a, NULL_PTR) == CKR_OK, "state: MD5 ended");
+
+  aes = secret_key(f, a, CKK_AES, aesValue);
+  other = secret_key(f, a, CKK_AES, otherValue);
+  mac = secret_key(f, a, CKK_GENERIC_SECRET, aesValue);
+
+  /* A digest that absorbed a key value would carry it in its state. */
+  CHECKC(f->C_DigestInit(a, &sha) == CKR_OK && f->C_DigestKey(a, mac) == CKR_OK,
+         "state: digest a key");
+  len = sizeof(state);
+  CHECKC(f->C_GetOperationState(a, state, &len) == CKR_STATE_UNSAVEABLE,
+         "state: key-fed digest cannot be saved");
+  CHECKC(f->C_DigestInit(a, NULL_PTR) == CKR_OK, "state: key digest ended");
+
+  /* Keyed cipher, saved mid-stream. */
+  wholeLen = sizeof(whole);
+  CHECKC(f->C_EncryptInit(a, &cbc, aes) == CKR_OK &&
+         f->C_Encrypt(a, g_buf8, 40, whole, &wholeLen) == CKR_OK,
+         "state: cipher uninterrupted");
+  part = sizeof(split);
+  CHECKC(f->C_EncryptInit(a, &cbc, aes) == CKR_OK &&
+         f->C_EncryptUpdate(a, g_buf8, 20, split, &part) == CKR_OK,
+         "state: cipher first part");
+  stateLen = sizeof(state);
+  CHECKC(f->C_GetOperationState(a, state, &stateLen) == CKR_OK,
+         "state: cipher saved");
+  CHECKC(!has_bytes(state, stateLen, aesValue, 16),
+         "state: no key bytes in the saved state");
+  CHECKC(f->C_SetOperationState(b, state, stateLen, 0, 0) == CKR_KEY_NEEDED,
+         "state: key needed");
+  CHECKC(f->C_SetOperationState(b, state, stateLen, aes, mac) ==
+         CKR_KEY_NOT_NEEDED, "state: extra key");
+  CHECKC(f->C_SetOperationState(b, state, stateLen, other, 0) ==
+         CKR_KEY_CHANGED, "state: other key");
+  CHECKC(f->C_SetOperationState(b, state, stateLen, 0xFFFFFFFFUL, 0) ==
+         CKR_KEY_CHANGED, "state: unknown key handle");
+  /* Damaged blobs change nothing: b's own digest survives each. */
+  CHECKC(f->C_DigestInit(b, &sha) == CKR_OK, "state: target busy");
+  CHECKC(f->C_SetOperationState(b, state, stateLen - 1, aes, 0) ==
+         CKR_SAVED_STATE_INVALID &&
+         f->C_SetOperationState(b, state, 0, aes, 0) ==
+         CKR_SAVED_STATE_INVALID, "state: truncated");
+  for (i = 0; i < 3; i++) {
+    CK_ULONG at = i == 0 ? 0 : i == 1 ? stateLen / 2 : stateLen - 1;
+    memcpy(bad, state, stateLen);
+    bad[at] ^= 0x40;
+    CHECKC(f->C_SetOperationState(b, bad, stateLen, aes, 0) ==
+           CKR_SAVED_STATE_INVALID, "state: flipped byte %d", i);
+  }
+  CHECKC(f->C_DigestInit(b, &sha) == CKR_OPERATION_ACTIVE,
+         "state: failed restores left the target alone");
+  CHECKC(f->C_SetOperationState(b, state, stateLen, aes, 0) == CKR_OK,
+         "state: cipher restored elsewhere");
+  CHECKC(f->C_DigestInit(b, &sha) == CKR_OK,
+         "state: restore replaced the target's operation");
+  CHECKC(f->C_DigestInit(b, NULL_PTR) == CKR_OK, "state: digest ended");
+  len = sizeof(split) - part;
+  CHECKC(f->C_EncryptUpdate(b, g_buf8 + 20, 20, split + part, &len) == CKR_OK,
+         "state: cipher continues");
+  last = sizeof(split) - part - len;
+  CHECKC(f->C_EncryptFinal(b, split + part + len, &last) == CKR_OK &&
+         part + len + last == wholeLen &&
+         memcmp(whole, split, wholeLen) == 0,
+         "state: resumed ciphertext matches");
+
+  /* A multipart MAC restores with its authentication key. */
+  wholeLen = sizeof(whole);
+  CHECKC(f->C_SignInit(a, &hmac, mac) == CKR_OK &&
+         f->C_Sign(a, g_buf8, 40, whole, &wholeLen) == CKR_OK,
+         "state: MAC uninterrupted");
+  CHECKC(f->C_SignInit(a, &hmac, mac) == CKR_OK &&
+         f->C_SignUpdate(a, g_buf8, 20) == CKR_OK, "state: MAC first part");
+  CHECKC(f->C_EncryptInit(a, NULL_PTR, 0) == CKR_OK, "state: cipher ended");
+  stateLen = sizeof(state);
+  CHECKC(f->C_GetOperationState(a, state, &stateLen) == CKR_OK,
+         "state: MAC saved");
+  CHECKC(f->C_SetOperationState(b, state, stateLen, mac, 0) == CKR_KEY_NEEDED &&
+         f->C_SetOperationState(b, state, stateLen, 0, mac) == CKR_OK,
+         "state: MAC restored with the authentication key");
+  len = sizeof(split);
+  CHECKC(f->C_SignUpdate(b, g_buf8 + 20, 20) == CKR_OK &&
+         f->C_SignFinal(b, split, &len) == CKR_OK && len == wholeLen &&
+         memcmp(whole, split, wholeLen) == 0, "state: resumed MAC matches");
+
+  /* Digest state takes no keys, and one operation is all it holds. */
+  CHECKC(f->C_DigestInit(b, &sha) == CKR_OK, "state: digest for key checks");
+  stateLen = sizeof(state);
+  CHECKC(f->C_GetOperationState(b, state, &stateLen) == CKR_OK &&
+         f->C_SetOperationState(b, state, stateLen, aes, 0) ==
+         CKR_KEY_NOT_NEEDED &&
+         f->C_SetOperationState(b, state, stateLen, 0, mac) ==
+         CKR_KEY_NOT_NEEDED, "state: digest takes no key");
+  CHECKC(f->C_SignInit(b, &hmac, mac) == CKR_OK, "state: second operation");
+  stateLen = sizeof(state);
+  CHECKC(f->C_GetOperationState(b, state, &stateLen) == CKR_STATE_UNSAVEABLE,
+         "state: two operations are not saved");
+
+  CHECKC(f->C_CloseSession(a) == CKR_OK && f->C_CloseSession(b) == CKR_OK,
+         "state: sessions close");
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -395,6 +619,9 @@ int main(int argc, char **argv) {
     STREAM_SCENARIO("3.1", tbl31);
   }
   STREAM_SCENARIO("3.2", tbl32);
+  if (!isProxy) {
+    operation_state_scenario(legacy);
+  }
 
   rv = legacy->C_Finalize(NULL_PTR);
   CHECK(rv == CKR_OK, "C_Finalize ok");

@@ -160,8 +160,8 @@ per-function cases in `tests/model/ErrorInterpSpec.hs`).
 
 ## 63 tally
 
-spec names (63) == Generated ctors (63) == mapping arms (63)
-== served asserts (63); header numerics agree on 63 of 63.
+spec names (66) == Generated ctors (66) == mapping arms (66)
+== served asserts (66); header numerics agree on 66 of 66.
 Numerics flow from `spec/vendor/pkcs11.h`; the equation reuses the
 readers of `scripts/check-rv-generated.py`, and that gate stays
 the authority (re-run it). The generator refuses to render on a
@@ -429,26 +429,26 @@ upstream; literals decide here.
 | `core/Haskoki/Operation/KeyManagement/WrapComp.hs:366` | `CKR_BUFFER_TOO_SMALL` |
 | `core/Haskoki/Transition/InitPin.hs:49` | `CKR_TOKEN_NOT_PRESENT` |
 | `core/Haskoki/Transition/InitPin.hs:58` | `CKR_USER_NOT_LOGGED_IN` |
-| `core/Haskoki/Transition.hs:382` | `CKR_SESSION_HANDLE_INVALID` |
-| `core/Haskoki/Transition.hs:394` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:426` | `CKR_FUNCTION_FAILED` |
-| `core/Haskoki/Transition.hs:477` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:526` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:700` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:773` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:782` | `CKR_USER_NOT_LOGGED_IN` |
-| `core/Haskoki/Transition.hs:875` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:885` | `CKR_PIN_LOCKED` |
-| `core/Haskoki/Transition.hs:984` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:1001` | `CKR_SESSION_READ_ONLY` |
-| `core/Haskoki/Transition.hs:1012` | `CKR_PIN_LOCKED` |
-| `core/Haskoki/Transition.hs:1105` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:1207` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1242` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:1258` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1305` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:1383` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1418` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:383` | `CKR_SESSION_HANDLE_INVALID` |
+| `core/Haskoki/Transition.hs:395` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:427` | `CKR_FUNCTION_FAILED` |
+| `core/Haskoki/Transition.hs:478` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:527` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:714` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:787` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:796` | `CKR_USER_NOT_LOGGED_IN` |
+| `core/Haskoki/Transition.hs:889` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:899` | `CKR_PIN_LOCKED` |
+| `core/Haskoki/Transition.hs:998` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:1015` | `CKR_SESSION_READ_ONLY` |
+| `core/Haskoki/Transition.hs:1026` | `CKR_PIN_LOCKED` |
+| `core/Haskoki/Transition.hs:1119` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:1221` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1256` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:1272` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1319` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:1397` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1432` | `CKR_GENERAL_ERROR` |
 
 ### Remap tables
 
@@ -458,8 +458,8 @@ at generation time; a dead pointer fails the generator by name.
 
 | Remap | Definitions | Mentions |
 | --- | --- | --- |
-| `toCryptoError` | `core/Haskoki/Transition.hs:1498`, `core/Haskoki/Transition.hs:1499`, `src/Haskoki/Engine/Driver/Result.hs:88`, `src/Haskoki/Engine/Driver/Result.hs:89` | 86 |
-| `toCrypto` | `core/Haskoki/Transition.hs:1487`, `core/Haskoki/Transition.hs:1488` | 16 |
+| `toCryptoError` | `core/Haskoki/Transition.hs:1512`, `core/Haskoki/Transition.hs:1513`, `src/Haskoki/Engine/Driver/Result.hs:88`, `src/Haskoki/Engine/Driver/Result.hs:89` | 86 |
+| `toCrypto` | `core/Haskoki/Transition.hs:1501`, `core/Haskoki/Transition.hs:1502` | 16 |
 | `cryptoToCore` | `src/Haskoki/Engine/Driver/Result.hs:133`, `src/Haskoki/Engine/Driver/Result.hs:134` | 7 |
 | `encodeResult` | `src/Haskoki/Engine/Driver/Result.hs:153`, `src/Haskoki/Engine/Driver/Result.hs:154`, `src/Haskoki/Engine/Driver/Result.hs:155`, `src/Haskoki/Engine/Driver/Result.hs:156`, `src/Haskoki/Engine/Driver/Result.hs:157`, `src/Haskoki/Engine/Driver/Result.hs:158` | 24 |
 | `interpretError` | `core/Haskoki/Operation/Effect.hs:231`, `core/Haskoki/Operation/Effect.hs:232` | 31 |
@@ -470,8 +470,8 @@ at generation time; a dead pointer fails the generator by name.
 | `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 276 |
 | `rejectDeny` | `core/Haskoki/Operation.hs:663`, `core/Haskoki/Operation.hs:699`, `core/Haskoki/Operation.hs:737` | 11 |
 | `admitCode` | `core/Haskoki/Session.hs:331`, `core/Haskoki/Session.hs:332` | 37 |
-| `saveCode` | `core/Haskoki/Snapshot.hs:258`, `core/Haskoki/Snapshot.hs:259` | 3 |
-| `restoreCode` | `core/Haskoki/Snapshot.hs:357`, `core/Haskoki/Snapshot.hs:358` | 3 |
+| `saveCode` | `core/Haskoki/Snapshot.hs:277`, `core/Haskoki/Snapshot.hs:278` | 5 |
+| `restoreCode` | `core/Haskoki/Snapshot.hs:385`, `core/Haskoki/Snapshot.hs:386` | 5 |
 | `detachCode` | `src/Haskoki/Runtime/Detached/Detach.hs:76`, `src/Haskoki/Runtime/Detached/Detach.hs:77` | 6 |
 | `termCode` | `src/Haskoki/Runtime/Detached/Detach.hs:88`, `src/Haskoki/Runtime/Detached/Detach.hs:89`, `src/Haskoki/Runtime/Detached/Detach.hs:90`, `src/Haskoki/Runtime/Detached/Detach.hs:91`, `ffi/Haskoki/FFI/Async.hs:892`, `ffi/Haskoki/FFI/Async.hs:893`, `ffi/Haskoki/FFI/Async.hs:894`, `ffi/Haskoki/FFI/Async.hs:895` | 12 |
 | `joinCode` | `src/Haskoki/Runtime/Detached/Join.hs:135`, `src/Haskoki/Runtime/Detached/Join.hs:136` | 6 |
@@ -481,10 +481,10 @@ at generation time; a dead pointer fails the generator by name.
 | `waitCode` | `src/Haskoki/Runtime/Events.hs:145`, `src/Haskoki/Runtime/Events.hs:146`, `src/Haskoki/Runtime/Events.hs:147`, `src/Haskoki/Runtime/Events.hs:148` | 5 |
 | `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:414`, `src/Haskoki/Runtime/Control.hs:415` | 4 |
 | `outcomeRV` | `src/Haskoki/Runtime/Control.hs:443`, `src/Haskoki/Runtime/Control.hs:444`, `src/Haskoki/Runtime/Control.hs:445` | 4 |
-| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3135`, `ffi/Haskoki/FFI/Standard.hs:3136`, `ffi/Haskoki/FFI/Standard.hs:3137`, `ffi/Haskoki/FFI/Standard.hs:3138`, `ffi/Haskoki/FFI/Standard.hs:3139` | 21 |
-| `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:77`, `core/Haskoki/ReturnCode/Generated.hs:78` | 73 |
+| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3324`, `ffi/Haskoki/FFI/Standard.hs:3325`, `ffi/Haskoki/FFI/Standard.hs:3326`, `ffi/Haskoki/FFI/Standard.hs:3327`, `ffi/Haskoki/FFI/Standard.hs:3328` | 21 |
+| `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:80`, `core/Haskoki/ReturnCode/Generated.hs:81` | 73 |
 | `rvOf` | `ffi/Haskoki/FFI/Async.hs:389`, `ffi/Haskoki/FFI/Async.hs:390`, `ffi/Haskoki/FFI/Exports.hs:156`, `ffi/Haskoki/FFI/Exports.hs:157`, `ffi/Haskoki/FFI/Instance.hs:88`, `ffi/Haskoki/FFI/Instance.hs:89` | 88 |
-| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:778`, `ffi/Haskoki/FFI/Standard.hs:779` | 111 |
+| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:803`, `ffi/Haskoki/FFI/Standard.hs:804` | 118 |
 | `jobFunctionToFid` | `src/Haskoki/Runtime/Async/Jobs.hs:69`, `src/Haskoki/Runtime/Async/Jobs.hs:70` | 3 |
 | `workFunction` | `core/Haskoki/Operation/KeyManagement/Currency.hs:78`, `core/Haskoki/Operation/KeyManagement/Currency.hs:79` | 12 |
 
@@ -492,25 +492,25 @@ at generation time; a dead pointer fails the generator by name.
 
 `ReturnCode` reaches the wire only through `returnCodeToRV` (see
 the 63 tally); `rvOf`/`stdRvOf` wrap it as `CULong`.
-Literal-code uses mined live: `stdRvOf` 56, `rvOf` 59,
+Literal-code uses mined live: `stdRvOf` 60, `rvOf` 59,
 `returnCodeToRV` 48; every other use passes a decided code.
 
 Boundary aliases (`ckr* = stdRvOf <code>`):
 
 | Alias | Code | Occurrence |
 | --- | --- | --- |
-| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2527` |
-| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2531` |
-| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2535` |
-| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2539` |
-| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2543` |
-| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2547` |
-| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2551` |
-| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2555` |
-| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2559` |
-| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2563` |
-| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2567` |
-| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2571` |
+| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2552` |
+| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2556` |
+| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2560` |
+| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2564` |
+| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2568` |
+| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2572` |
+| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2576` |
+| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2580` |
+| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2584` |
+| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2588` |
+| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2592` |
+| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2596` |
 
 C-side `CKR_` mining (`cbits/`; numerics come from the generated
 `.inc` parity files, see the tally):
@@ -519,16 +519,16 @@ C-side `CKR_` mining (`cbits/`; numerics come from the generated
 | --- | --- | --- |
 | `cbits/control_entry.c` | 12 | `CKR_ARGUMENTS_BAD_INSTANCE` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE` `CKR_FUNCTION_FAILED_INSTANCE` `CKR_GENERAL_ERROR_INSTANCE` `CKR_OK_INSTANCE` |
 | `cbits/exports.c` | 22 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_OK` |
-| `cbits/function_tables.c` | 46 | `CKR_ARGUMENTS_BAD` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` |
+| `cbits/function_tables.c` | 43 | `CKR_ARGUMENTS_BAD` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` |
 | `cbits/notify_guard.c` | 1 | `CKR_OK` |
 | `cbits/ossl4_ctx.c` | 1 | `CKR_ENCRYPTED_DATA_INVALID` |
-| `cbits/standard_surface.c` | 519 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OK` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` |
+| `cbits/standard_surface.c` | 520 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OK` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` |
 | `cbits/async_trampoline.h` | 2 | `CKR_OK` `CKR_PENDING` |
 | `cbits/crypto_trampoline.h` | 1 | `CKR_SESSION_HANDLE_INVALID` |
 | `cbits/haskoki_control.h` | 4 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_OK` |
 | `cbits/ossl4_ctx.h` | 2 | `CKR_DATA_LEN_RANGE` `CKR_SIGNATURE_LEN_RANGE` |
-| `cbits/rv_served.inc` | 126 | `CKR_ACTION_PROHIBITED` `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_READ_ONLY` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_ATTRIBUTE_VALUE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CANT_LOCK` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_LEN_RANGE` `CKR_DEVICE_ERROR` `CKR_DOMAIN_PARAMS_INVALID` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_FUNCTION_CANCELED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_HOST_MEMORY` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_NEED_TO_CREATE_THREADS` `CKR_NO_EVENT` `CKR_OBJECT_HANDLE_INVALID` `CKR_OK` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_PENDING` `CKR_PIN_INCORRECT` `CKR_PIN_LEN_RANGE` `CKR_PIN_LOCKED` `CKR_SAVED_STATE_INVALID` `CKR_SESSION_ASYNC_NOT_SUPPORTED` `CKR_SESSION_COUNT` `CKR_SESSION_EXISTS` `CKR_SESSION_HANDLE_INVALID` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` `CKR_SESSION_READ_ONLY` `CKR_SESSION_READ_ONLY_EXISTS` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` `CKR_SLOT_ID_INVALID` `CKR_STATE_UNSAVEABLE` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_TOKEN_NOT_PRESENT` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_USER_ALREADY_LOGGED_IN` `CKR_USER_ANOTHER_ALREADY_LOGGED_IN` `CKR_USER_NOT_LOGGED_IN` `CKR_USER_PIN_NOT_INITIALIZED` `CKR_USER_TYPE_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
-| `cbits/rv_values.inc` | 14 | `CKR_ARGUMENTS_BAD` `CKR_ARGUMENTS_BAD_INSTANCE` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_FAILED_INSTANCE` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_GENERAL_ERROR_INSTANCE` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` `CKR_OK_INSTANCE` |
+| `cbits/rv_served.inc` | 132 | `CKR_ACTION_PROHIBITED` `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_READ_ONLY` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_ATTRIBUTE_VALUE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CANT_LOCK` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_LEN_RANGE` `CKR_DEVICE_ERROR` `CKR_DOMAIN_PARAMS_INVALID` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_FUNCTION_CANCELED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_HOST_MEMORY` `CKR_KEY_CHANGED` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_NEEDED` `CKR_KEY_NOT_NEEDED` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_NEED_TO_CREATE_THREADS` `CKR_NO_EVENT` `CKR_OBJECT_HANDLE_INVALID` `CKR_OK` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_PENDING` `CKR_PIN_INCORRECT` `CKR_PIN_LEN_RANGE` `CKR_PIN_LOCKED` `CKR_SAVED_STATE_INVALID` `CKR_SESSION_ASYNC_NOT_SUPPORTED` `CKR_SESSION_COUNT` `CKR_SESSION_EXISTS` `CKR_SESSION_HANDLE_INVALID` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` `CKR_SESSION_READ_ONLY` `CKR_SESSION_READ_ONLY_EXISTS` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` `CKR_SLOT_ID_INVALID` `CKR_STATE_UNSAVEABLE` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_TOKEN_NOT_PRESENT` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_USER_ALREADY_LOGGED_IN` `CKR_USER_ANOTHER_ALREADY_LOGGED_IN` `CKR_USER_NOT_LOGGED_IN` `CKR_USER_PIN_NOT_INITIALIZED` `CKR_USER_TYPE_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
+| `cbits/rv_values.inc` | 13 | `CKR_ARGUMENTS_BAD` `CKR_ARGUMENTS_BAD_INSTANCE` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_FAILED_INSTANCE` `CKR_FUNCTION_NOT_PARALLEL` `CKR_GENERAL_ERROR` `CKR_GENERAL_ERROR_INSTANCE` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` `CKR_OK_INSTANCE` |
 
 Regenerate with `python3 scripts/generate-ckr-matrix.py`;
 `--check` fails on any drift.

@@ -204,10 +204,15 @@ does not mean every parameter shape has been exercised through C.
 
 Classic multipart digest streams through backend contexts. Resource cleanup
 runs through the three `publishCommit` funnels and the `Runtime`/`Async`
-drains, including close-mid-stream and rejected allocations. Live native
-contexts are not portable. The internal model snapshot rejects a live stream
-with `CKR_STATE_UNSAVEABLE` ([SnapshotSpec](../tests/model/SnapshotSpec.hs)).
-Public `C_GetOperationState` and `C_SetOperationState` remain unsupported.
+drains, including close-mid-stream and rejected allocations.
+
+`C_GetOperationState` and `C_SetOperationState` save and resume one active
+operation per session
+([consumer_streaming](../tests/c/consumer_streaming.c)). The state holds no
+key bytes, so keyed operations need their key handle again. A live digest is
+saved through the backend's serialized hash state, which exists for SHA-2 and
+SHA-3 only. `CKR_STATE_UNSAVEABLE` answers other live digests, a digest that
+absorbed a key through `C_DigestKey`, and two independent operations at once.
 
 Sign/verify remain **STAY BUFFERED**: `sign`/`verify` take the full message,
 as do `macSign`/`macVerify` in [Backend.hs](../src/Haskoki/Engine/Backend.hs).

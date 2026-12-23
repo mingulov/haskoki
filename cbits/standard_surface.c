@@ -67,6 +67,16 @@ extern uint64_t haskoki_std_close_all_sessions(void *instance, uint64_t slot);
 extern uint64_t haskoki_std_terminate_operation(void *instance,
                                                 uint64_t h_session,
                                                 uint64_t op);
+extern uint64_t haskoki_std_get_operation_state(void *instance,
+                                                uint64_t h_session,
+                                                uint8_t *p_state,
+                                                uint64_t *pul_len);
+extern uint64_t haskoki_std_set_operation_state(void *instance,
+                                                uint64_t h_session,
+                                                uint8_t *p_state,
+                                                uint64_t len,
+                                                uint64_t h_enc_key,
+                                                uint64_t h_auth_key);
 extern uint64_t haskoki_std_session_cancel(void *instance, uint64_t h_session,
                                            uint64_t flags);
 unsigned long haskoki_std_async_complete(void *instance,
@@ -936,6 +946,67 @@ CK_RV std_SessionCancel(CK_SESSION_HANDLE hSession, CK_FLAGS flags) {
   }
   rv = (CK_RV)haskoki_std_session_cancel(inst, (uint64_t)hSession,
                                          (uint64_t)flags);
+  (void)haskoki_state_unlock();
+  return rv;
+}
+
+CK_RV std_GetOperationState(CK_SESSION_HANDLE hSession,
+                            CK_BYTE_PTR pOperationState,
+                            CK_ULONG_PTR pulOperationStateLen) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  if (pulOperationStateLen == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_get_operation_state(
+      inst, (uint64_t)hSession, (uint8_t *)pOperationState,
+      (uint64_t *)pulOperationStateLen);
+  (void)haskoki_state_unlock();
+  return rv;
+}
+
+CK_RV std_SetOperationState(CK_SESSION_HANDLE hSession,
+                            CK_BYTE_PTR pOperationState,
+                            CK_ULONG ulOperationStateLen,
+                            CK_OBJECT_HANDLE hEncryptionKey,
+                            CK_OBJECT_HANDLE hAuthenticationKey) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  if (pOperationState == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_set_operation_state(
+      inst, (uint64_t)hSession, (uint8_t *)pOperationState,
+      (uint64_t)ulOperationStateLen, (uint64_t)hEncryptionKey,
+      (uint64_t)hAuthenticationKey);
   (void)haskoki_state_unlock();
   return rv;
 }

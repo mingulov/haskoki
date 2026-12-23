@@ -131,6 +131,8 @@ module Haskoki.FFI.Standard
   , haskokiStdCloseAllSessions
   , haskokiStdSessionCancel
   , haskokiStdTerminateOperation
+  , haskokiStdGetOperationState
+  , haskokiStdSetOperationState
   , haskokiStdGetSessionInfo
   , haskokiStdGetSessionInfoWithAsync
   , haskokiStdTokenLive
@@ -311,8 +313,8 @@ import Haskoki.Engine.Backend
   , generateRandomMaxBytes
   , seedRandomMaxBytes
   )
-import Haskoki.Engine.Driver (KeyResolver, drainReleases, encodeResult, runEffect)
-import Haskoki.Engine.OpenSSL4 (OpenSSL4)
+import Haskoki.Engine.Driver (KeyResolver, digestAlgFor, drainReleases, encodeResult, runEffect)
+import Haskoki.Engine.OpenSSL4 (OpenSSL4, digestExport, digestImport)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , AsyncData
@@ -366,9 +368,24 @@ import Haskoki.Model
   , lookupTokenAuth
   , sessionsOnSlot
   )
+import Haskoki.Snapshot
+  ( PendingStream (..)
+  , SaveTarget (..)
+  , SnapshotQuotas (..)
+  , attachStream
+  , defaultQuotas
+  , restoreCode
+  , restoreKeysFor
+  , restoreStreaming
+  , saveCode
+  , saveStreaming
+  , sealSnapshot
+  , unsealSnapshot
+  )
 import Haskoki.Object (maxTemplateEntries, objectVisible, resolveHandle)
 import Haskoki.Operation
   ( CryptoEffect (..)
+  , DigestStream (..)
   , MsgFamily (..)
   , MsgState (..)
   , RecoverSpec (..)
@@ -376,19 +393,25 @@ import Haskoki.Operation
   , SlotKind (..)
   , StagedOutput (..)
   , activeCipher
+  , activeDigest
+  , activeSlots
   , bufferedOf
   , commonMech
   , commonOf
   , dualLinkOf
+  , emptySessionOps
   , hasAuthPendingOp
+  , hasDual
   , insertOp
   , lookupSingle
   , msgFamilyKind
   , removeSingle
   , setCommon
   , setDualLink
+  , setHoldsKey
   , slotLinkFresh
   , stagedOf
+  , streamOf
   )
 import Haskoki.Operation.Cipher (cipherUpdateSplit)
 import Haskoki.Operation.Codec (decodeInitInput, decodeMsgNext, encodeCancelInput, encodeVerifyInput)
@@ -443,7 +466,7 @@ import Haskoki.Outcome
   , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
-  , ResourceRelease
+  , ResourceRelease (..)
   , StateDelta (..)
   )
 import Haskoki.Output (TypedWrite (..), maxOutputBytes)
@@ -541,7 +564,8 @@ import Haskoki.Session
   )
 import Haskoki.Transition (finishEffect, planCall, planDecoded, planTerminate, publishDelta)
 import Haskoki.Types
-  ( ExternalHandle (..)
+  ( EngineResourceId
+  , ExternalHandle (..)
   , Generation (..)
   , Outcome (..)
   , Pkcs11Version (..)
@@ -2590,6 +2614,11 @@ foreign export ccall "haskoki_std_session_cancel" haskokiStdSessionCancel
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 foreign export ccall "haskoki_std_terminate_operation" haskokiStdTerminateOperation
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
+foreign export ccall "haskoki_std_get_operation_state" haskokiStdGetOperationState
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
+foreign export ccall "haskoki_std_set_operation_state" haskokiStdSetOperationState
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> CULong -> CULong
+  -> IO CULong
 foreign export ccall "haskoki_std_get_session_info" haskokiStdGetSessionInfoWithAsync
   :: StablePtr StdInstance -> CULong
   -> Ptr CULong -> Ptr CULong -> Ptr CULong -> Ptr CULong
@@ -2926,6 +2955,129 @@ decodeOperationCode code = lookup code (zip [0 ..]
   [ OpDigest, OpSign, OpVerify, OpEncrypt, OpDecrypt, OpSignRecover
   , OpVerifyRecover, OpMessageEncrypt, OpMessageDecrypt, OpMessageSign
   , OpMessageVerify ])
+
+-- | C_GetOperationState under the two-call length convention. The
+-- session's operations are not touched.
+haskokiStdGetOperationState
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
+haskokiStdGetOperationState ctx h pOut pLen =
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+    withStdDigestIdle inst sid $ do
+      m <- snapshotModel (siEnv inst)
+      case lookupSession m sid of
+        Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+        Just st -> saveSessionOps inst m st >>= \case
+          Left code -> pure (stdRvOf code)
+          Right blob -> do
+            let need = fromIntegral (BS.length blob)
+            if pOut == nullPtr
+              then poke pLen need >> pure ckrOk
+              else do
+                cap <- peek pLen
+                poke pLen need
+                if cap < need
+                  then pure ckrBufferTooSmall
+                  else BS.useAsCStringLen blob $ \(p, n) -> do
+                    copyBytes pOut (castPtr p) n
+                    pure ckrOk
+
+-- | Serialize the session's one operation (or its dual). Several
+-- independent operations do not fit one saved state.
+saveSessionOps
+  :: StdInstance -> Model -> SessionState -> IO (Either ReturnCode ByteString)
+saveSessionOps inst m st = case activeSlots ops of
+  [] -> pure (Left CKR_OPERATION_NOT_INITIALIZED)
+  [_, _] | hasDual ops -> pure (save Nothing SaveDual)
+  [kind] -> case liveStream kind of
+    Nothing -> pure (save Nothing (SaveSlot kind))
+    Just rid -> digestExport (siBackend inst) rid >>= \case
+      Nothing -> pure (Left CKR_STATE_UNSAVEABLE)
+      Just state -> pure (save (Just state) (SaveSlot kind))
+  _ -> pure (Left CKR_STATE_UNSAVEABLE)
+  where
+    ops = ssOps st
+    liveStream kind =
+      lookupSingle ops kind >>= activeDigest >>= fmap dsResource . streamOf
+    save state target = either (Left . saveCode) (Right . sealSnapshot)
+      (saveStreaming defaultQuotas m st Pkcs11_3_2 state target)
+
+-- | C_SetOperationState: a successful restore replaces whatever the
+-- session was doing; a refused one changes nothing.
+haskokiStdSetOperationState
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> CULong -> CULong
+  -> IO CULong
+haskokiStdSetOperationState ctx h pState (CULong len) (CULong enc) (CULong auth) =
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
+    m <- snapshotModel (siEnv inst)
+    case lookupSession m sid of
+      Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+      Just st
+        | len > fromIntegral (sqMaxTotal defaultQuotas + 8) ->
+            pure (stdRvOf CKR_SAVED_STATE_INVALID)
+        | otherwise -> do
+            sealed <- BS.packCStringLen (castPtr pState, fromIntegral len)
+            let -- The grant belonged to an operation being replaced.
+                cleared = st
+                  { ssOps = emptySessionOps
+                  , ssLogin = if ssLogin st == LoginContextUser
+                      then LoginUser else ssLogin st
+                  }
+                handleOf w
+                  | w == 0 = Nothing
+                  | otherwise = Just (ExternalHandle (fromIntegral w))
+                restored = do
+                  body <- unsealSnapshot sealed
+                  keys <- restoreKeysFor body (handleOf enc) (handleOf auth)
+                  restoreStreaming defaultQuotas m cleared Pkcs11_3_2 keys body
+            case restored of
+              Left e -> pure (stdRvOf (restoreCode e))
+              Right (st', Nothing) -> commitRestore inst sid m st st'
+              Right (st', Just pending) ->
+                allocateStream inst pending >>= \case
+                  Nothing -> pure (stdRvOf CKR_SAVED_STATE_INVALID)
+                  Just rid -> commitRestore inst sid m st
+                    (attachStream rid pending st')
+
+-- | A backend context holding a saved digest's state.
+allocateStream :: StdInstance -> PendingStream -> IO (Maybe EngineResourceId)
+allocateStream inst pending = case digestAlgFor (psMech pending) of
+  Nothing -> pure Nothing
+  Just alg -> digestInit (siBackend inst) alg >>= \case
+    EngineFail _ -> pure Nothing
+    EngineOk rid -> do
+      loaded <- digestImport (siBackend inst) rid (psState pending)
+      if loaded
+        then pure (Just rid)
+        else releaseResource (siBackend inst) rid >> pure Nothing
+
+-- | Publish a restored session over the old one, ending what it
+-- replaces.
+commitRestore
+  :: StdInstance -> SessionId -> Model -> SessionState -> SessionState
+  -> IO CULong
+commitRestore inst sid m0 old new = do
+  cancelStdAsyncBinding inst sid JobDigest
+  let replaced =
+        lookupSingle (ssOps old) SlotDigest >>= activeDigest >>= streamOf
+  published <- publishCommit inst PreparedCommit
+    { pcCode = CKR_OK
+    , pcDelta = StateDelta
+        (DeltaSetSessionOps sid (ssOps new)
+          : [ DeltaSetSessionLogin sid (ssLogin new)
+            | ssLogin new /= ssLogin old ])
+    , pcPersist = []
+    , pcOutputs = []
+    , pcReleases = [ ReleaseEngineResource (dsResource ds)
+                   | Just ds <- [replaced] ]
+    , pcReasons = ["restored saved operation state"]
+    }
+  case published of
+    Left _ -> pure ckrGeneralError
+    Right () -> do
+      clearCursor inst sid
+      mPost <- snapshotModel (siEnv inst)
+      usdtFlushAbandoned inst m0 mPost sid
+      pure ckrOk
 
 -- | Project one session onto the C scalars (see 'sessionScalars').
 haskokiStdGetSessionInfo
@@ -5061,8 +5213,23 @@ haskokiStdDigestKey ctx h (CULong keyH) =
               refuse (stdRvOf CKR_KEY_TYPE_INCONSISTENT)
           | otherwise -> case keyBytesOf ost of
               Nothing -> refuse ckrGeneralError
-              Just mat -> runCryptoSilent inst
-                (Request Pkcs11_3_2 F_DigestUpdate (Just sid) Nothing mat [])
+              Just mat -> do
+                rv <- runCryptoSilent inst
+                  (Request Pkcs11_3_2 F_DigestUpdate (Just sid) Nothing mat [])
+                when (rv == ckrOk) $ markKeyDigested inst sid
+                pure rv
+
+-- | Note that the digest now holds key bytes, which keeps it out of
+-- saved operation state.
+markKeyDigested :: StdInstance -> SessionId -> IO ()
+markKeyDigested inst sid = do
+  m <- snapshotModel (siEnv inst)
+  forM_ (lookupSession m sid) $ \st ->
+    forM_ (lookupSingle (ssOps st) SlotDigest) $ \active -> do
+      let marked = setCommon active (setHoldsKey (commonOf active))
+      _ <- publishStd inst (StateDelta
+        [DeltaSetSessionOps sid (insertOp marked (ssOps st))])
+      pure ()
 
 -- | Digest final (size-query and short-buffer recall per the
 -- shared dialogue; a query completes the final).

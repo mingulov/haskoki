@@ -337,15 +337,14 @@ static void write_config(void) {
     prv = (T)->C_Digest(sess, (CK_BYTE_PTR) "abc", 3, out, &outLen);        \
     CHECKC(prv == CKR_BUFFER_TOO_SMALL && outLen == 32,                     \
           "%s: short one-shot reports 32", tag);                           \
-    /* unsaveable stub stays honest */                                     \
+    /* the short one-shot left a staged digest, which saves */             \
     prv = (T)->C_GetOperationState(sess, NULL_PTR, &stateLen);             \
-    CHECKC(prv == CKR_FUNCTION_NOT_SUPPORTED,                               \
-          "%s: GetOperationState stub pinned", tag);                       \
+    CHECKC(prv == CKR_OK && stateLen > 0,                                   \
+          "%s: GetOperationState reports a length", tag);                  \
     /* routed provisioning precedence -- liveness -> args -> */ \
     /* behavior. Direct-only: the proxy shim interposes its own */ \
     /* forwarding behavior, so these pins assert our module's */ \
-    /* contract, not the shim's. The remaining stubs keep */ \
-    /* stub-beats-args (pinned on GetOperationState below). */ \
+    /* contract, not the shim's. */                             \
     if (!isProxy) {                                                          \
       CK_UTF8CHAR lbl[32];                                                   \
       memset(lbl, ' ', sizeof(lbl));                                         \
@@ -360,9 +359,9 @@ static void write_config(void) {
                           (CK_UTF8CHAR_PTR)"9999", 4);                        \
       CHECKC(prv == CKR_SESSION_HANDLE_INVALID,                               \
             "%s: routed set-pin bad session refuses", tag);                   \
-      prv = (T)->C_GetOperationState(sess, NULL_PTR, &stateLen);             \
-      CHECKC(prv == CKR_FUNCTION_NOT_SUPPORTED,                               \
-            "%s: stub-beats-args get-operation-state", tag);                  \
+      prv = (T)->C_GetOperationState(sess, NULL_PTR, NULL_PTR);              \
+      CHECKC(prv == CKR_ARGUMENTS_BAD,                                        \
+            "%s: routed get-operation-state NULL length refuses", tag);       \
     }                                                                        \
     prv = (T)->C_CloseSession(sess);                                       \
     CHECKC(prv == CKR_OK, "%s: session closes", tag);                       \
@@ -827,8 +826,8 @@ int main(int argc, char **argv) {
            "routed get-object-size refuses session (legacy)");
     rv = legacy->C_SetOperationState(0xFFFFFFFFUL, NULL_PTR, 0,
                                      0xFFFFFFFFUL, 0xFFFFFFFFUL);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub set-operation-state (legacy)");
+    CHECKM(rv == CKR_ARGUMENTS_BAD,
+           "routed set-operation-state refuses args (legacy)");
     /* GetFunctionStatus/CancelFunction NOT_PARALLEL pins live in
      * tests/c/loader.c under test-loader.sh (loader-owned live
      * checks); not duplicated here. */
