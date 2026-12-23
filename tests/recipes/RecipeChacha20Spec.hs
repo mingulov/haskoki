@@ -298,7 +298,14 @@ caseNative = do
     Just img -> assertBool "64-bit nonce refused downstream"
       (not (chachaParamsValid stream img))
     Nothing -> assertFailure "non-IETF width refused at translation"
-  -- Poly: (nonce, byte length, AAD, byte length) at the fixed tag.
+  -- Poly: (nonce, bit length, AAD, byte length) at the fixed tag.
+  assertEqual "96-bit nonce" (chachaPolyStructToCanonical nonce12 12 aad 2)
+    (chachaPolyStructToCanonical nonce12 96 aad 2)
+  assertEqual "64-bit nonce" (chachaPolyStructToCanonical "12345678" 8 aad 2)
+    (chachaPolyStructToCanonical "12345678" 64 aad 2)
+  mapM_ (\n -> assertBool ("other poly width refuses: " <> show n) (isNothing
+    (chachaPolyStructToCanonical (BS.replicate (fromIntegral n) 0) n aad 2)))
+    [0, 11, 13, 16]
   case chachaPolyStructToCanonical nonce12 12 aad 2 of
     Just img -> case decodeChachaPolyParams img of
       Just (n, a, t) -> do

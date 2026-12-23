@@ -3888,7 +3888,7 @@ int main(int argc, char **argv) {
              "CHACHA20 counter 0 differs");
       c20p.pBlockCounter = ctr1;
       c20pp.pNonce = pnonce;
-      c20pp.ulNonceLen = sizeof(pnonce);
+      c20pp.ulNonceLen = 8 * sizeof(pnonce); /* bits, per the standard */
       c20pp.pAAD = paad;
       c20pp.ulAADLen = sizeof(paad);
       c20pm.mechanism = CKM_CHACHA20_POLY1305;
@@ -3909,6 +3909,19 @@ int main(int argc, char **argv) {
       CHECKC(rv == CKR_OK && cptLen == 114 &&
              memcmp(cpt, csun, 114) == 0,
              "CHACHA20-POLY1305 decrypt recovers");
+      c20pp.ulNonceLen = sizeof(pnonce);
+      rv = f->C_EncryptInit(esess, &c20pm, c20pkey);
+      CHECKC(rv == CKR_OK, "CHACHA20-POLY1305 byte-count nonce accepted");
+      cptLen = sizeof(cpt);
+      rv = f->C_Encrypt(esess, (CK_BYTE_PTR) csun, 114, cpt, &cptLen);
+      CHECKC(rv == CKR_OK && cptLen == 130 &&
+             memcmp(cpt, c20pct, 114) == 0,
+             "CHACHA20-POLY1305 byte-count nonce same bytes");
+      c20pp.ulNonceLen = 16;
+      rv = f->C_EncryptInit(esess, &c20pm, c20pkey);
+      CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
+             "CHACHA20-POLY1305 other nonce length refused");
+      c20pp.ulNonceLen = 8 * sizeof(pnonce);
       cct[cctLen - 1] ^= 0x01;
       rv = f->C_DecryptInit(esess, &c20pm, c20pkey);
       CHECKC(rv == CKR_OK, "CHACHA20-POLY1305 DecryptInit for tamper ok");

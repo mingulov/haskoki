@@ -498,7 +498,7 @@ chachaStreamNativeSize = 2 * wordSize + 2 * ptrSize
 
 -- | Native @CK_SALSA20_CHACHA20_POLY1305_PARAMS@ image size:
 -- (pointer, length) for the nonce, (pointer, length) for the
--- AAD. Both lengths are BYTES (the CCM convention).
+-- AAD. The nonce length is BITS, the AAD length is BYTES.
 chachaPolyNativeSize :: Int
 chachaPolyNativeSize = 2 * wordSize + 2 * ptrSize
 
@@ -849,15 +849,26 @@ chachaStreamStructToCanonical ctr ctrBits nonce nonceBits = do
   pure (encodeChachaStreamParams counter nonce)
 
 -- | Pure ChaCha20-Poly1305 translation: the chased nonce and AAD
--- plus the native byte lengths onto the canonical
+-- plus the native lengths onto the canonical
 -- @chacha20poly1305-params/1@ image at the fixed 16-byte tag.
--- Both lengths must agree with the chased bytes; any width
--- translates (off-12 nonces refuse downstream at the recipe).
+-- The lengths must agree with the chased bytes; both standard
+-- nonce widths translate (the 64-bit one refuses downstream at
+-- the recipe).
 chachaPolyStructToCanonical :: ByteString -> Word64 -> ByteString -> Word64 -> Maybe ByteString
 chachaPolyStructToCanonical nonce nonceLen aad aadLen = do
-  guard (fromIntegral (BS.length nonce) == nonceLen)
+  guard (chachaPolyNonceBytes nonceLen == Just (fromIntegral (BS.length nonce)))
   guard (fromIntegral (BS.length aad) == aadLen)
   pure (encodeChachaPolyParams nonce aad chachaPolyTagLen)
+
+-- | The byte width behind a native ChaCha20-Poly1305
+-- @ulNonceLen@. The standard counts bits (64 or 96); the two
+-- matching byte counts (8, 12) are accepted too, since callers
+-- pass them. The four values cannot be confused.
+chachaPolyNonceBytes :: Word64 -> Maybe Word64
+chachaPolyNonceBytes n
+  | n == 64 || n == 96 = Just (n `div` 8)
+  | n == 8 || n == 12 = Just n
+  | otherwise = Nothing
 
 -- | Pure PBKD2 translation: the chased salt and password plus
 -- the native @CK_PKCS5_PBKD2_PARAMS2@ scalars onto the canonical
@@ -2111,7 +2122,8 @@ normalizeMechParams mid pParams paramsLen raw
           CULong nonceLen <- peekByteOff pParams ptrSize
           pAad <- peekByteOff pParams (ptrSize + wordSize)
           CULong aadLen <- peekByteOff pParams (2 * ptrSize + wordSize)
-          mNonce <- chaseBytes pNonce nonceLen
+          mNonce <- maybe (pure Nothing) (chaseBytes pNonce)
+            (chachaPolyNonceBytes nonceLen)
           mAad <- chaseBytes pAad aadLen
           pure (mNonce >>= \nonce -> mAad >>= \aad ->
             chachaPolyStructToCanonical nonce nonceLen aad aadLen)
