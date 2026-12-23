@@ -245,7 +245,10 @@ reassigned (see `reconcileIdentities` in
 Slot 0 is the home token `TokenId 1`, unconditionally: the
 configuration parser, the reconciler, and the move planner each
 refuse anything else there (see `parseTokenIds`,
-`RefuseHomeAnchor`, and `MoveHomeAnchored`).
+`RefuseHomeAnchor`, and `MoveHomeAnchored`). The anchor is the identity,
+not the label: slot 0 takes any label from the catalog (default
+`haskoki-demo`), and a store made under one label refuses to open under
+another, like any token. `C_InitToken` does not rename slot 0.
 
 The public serial number is the durable identity. `C_GetTokenInfo`
 renders `serialNumber` as the token's `TokenId` in 16 lowercase hex
@@ -1147,9 +1150,8 @@ surfaces only if the marker is still newer).
 ### Stores created through the async open
 
 A store created through the async open (the detached-job API) carries
-its home token under the label `haskoki-async`. No parser-valid config
-can name that label (slot 0 is anchored to `haskoki-demo`; see
-`parseTokenIds` and `RefuseHomeAnchor`), so the ordinary open refuses
+its home token under the label `haskoki-async`. A config that does not
+name that label on slot 0 (the default catalog does not) refuses
 such a store and the C surface reports only `CKR_GENERAL_ERROR`: a v0.4
 store refuses as migration-required (the schema), a schema-3 store with
 matching rows refuses on the label (`casePlanAsyncV04` and
