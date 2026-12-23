@@ -18,6 +18,7 @@ module Haskoki.Engine.Driver.Kdf
   , runPbkd2
   , hkdfParamsFor
   , hkdfExpand
+  , hkdfExtract
   , hkdfExtractExpand
   ) where
 import qualified Data.ByteString as BS
@@ -250,14 +251,13 @@ pbkdf2 env prf iters salt pwd outLen = case digestOutLen prf of
 -- | HKDF effect params (@prf:u8 mode:u8 salt@) onto the
 -- backend digest, its hash length, the stage mode, and the salt.
 -- The PRF code resolves through 'kdfCodeDigest' and the stem
--- through 'rsaDigest' (unservable HMACs refuse); the mode must
--- select expand (extract-only never reaches the driver - the
--- planner refuses it first).
+-- through 'rsaDigest' (unservable HMACs refuse); the mode names
+-- the stages (1 extract, 2 expand, 3 both).
 hkdfParamsFor :: ByteString -> Maybe (DigestAlg, Int, Word8, ByteString)
 hkdfParamsFor params = do
   (prf, r0) <- BS.uncons params
   (mode, salt) <- BS.uncons r0
-  guard (mode == 0x02 || mode == 0x03)
+  guard (mode >= 0x01 && mode <= 0x03)
   stem <- kdfCodeDigest (fromIntegral prf)
   alg <- rsaDigest stem
   hashLen <- digestOutLen alg
@@ -283,17 +283,24 @@ hkdfExpand env spec prk info outLen = go BS.empty 1 []
             EngineFail err -> pure (EngineFail err)
             EngineOk t -> go t (ctr + 1) (t : acc)
 
--- | HKDF extract-then-expand (RFC 5869) with the PRF HMAC: the
--- base key bytes are the input keying material, an empty salt
--- extracts against HashLen zeros (RFC 5869 section 2.2), and the
--- extract output feeds 'hkdfExpand' over the context string.
+-- | HKDF-Extract (RFC 5869): the base key bytes are the input keying
+-- material, an empty salt means HashLen zeros (section 2.2).
+hkdfExtract
+  :: CryptoBackend b
+  => BackendEnv b -> MacSpec -> Int -> ByteString -> ByteString
+  -> IO (EngineResult ByteString)
+hkdfExtract env spec hashLen ikm salt = macSign env spec saltKey ikm
+  where
+    saltKey = KeyBytes (if BS.null salt then BS.replicate hashLen 0 else salt)
+
+-- | HKDF extract-then-expand: the extract output feeds 'hkdfExpand'
+-- over the context string.
 hkdfExtractExpand
   :: CryptoBackend b
   => BackendEnv b -> MacSpec -> Int -> ByteString -> ByteString -> ByteString -> Int
   -> IO (EngineResult ByteString)
 hkdfExtractExpand env spec hashLen ikm salt info outLen = do
-  let saltKey = KeyBytes (if BS.null salt then BS.replicate hashLen 0 else salt)
-  r <- macSign env spec saltKey ikm
+  r <- hkdfExtract env spec hashLen ikm salt
   case r of
     EngineFail err -> pure (EngineFail err)
     EngineOk prk -> hkdfExpand env spec (KeyBytes prk) info outLen

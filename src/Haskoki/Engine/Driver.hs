@@ -122,7 +122,7 @@ v1.5 takes empty parameters, OAEP the labeled params);
 with an HMAC-SHA-256 tag over @ivLen:u32be iv aadLen:u32be aad ct@
 (the 'Haskoki.Engine.Driver.AuthWrap' tag input, binding the IV,
 the associated data, and the ciphertext) under a domain-separated
-tag key; 'FxDerive' runs HKDF expand-only ('hkdfExpand') or
+tag key; 'FxDerive' runs HKDF extract, expand ('hkdfExpand') or
 extract-then-expand ('hkdfExtractExpand') with the PRF HMAC
 for the HKDF mechanism, backend ECDH agreement ('ecdhDerive',
 truncated to the planned length) for the ECDH mechanisms, digest
@@ -293,6 +293,7 @@ import Haskoki.Engine.Driver.Kdf
   ( Pbkd2Params (..)
   , encryptDataPartsFor
   , hkdfExpand
+  , hkdfExtract
   , hkdfExtractExpand
   , hkdfParamsFor
   , isEncryptDataMech
@@ -1005,6 +1006,7 @@ runEffect env resolve fx = case fx of
               "driver: derive length out of range"))
           | otherwise -> withKey resolve mkey $ \key -> case key of
               KeyBytes ikm
+                | mode == 0x01 -> toBytes <$> hkdfExtract env spec hashLen ikm salt
                 | mode == 0x02 -> toBytes <$> hkdfExpand env spec key info outLen
                 | otherwise -> toBytes <$> hkdfExtractExpand env spec hashLen ikm salt info outLen
               _ -> pure (GotCryptoError (CryptoBadKey "driver"

@@ -5361,14 +5361,21 @@ int main(int argc, char **argv) {
         rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
         CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "SHA-3 PRF refused typed");
       }
-      /* Extract-only is a named unserved profile. */
+      /* Extract-only gives a key as long as the hash. */
       hkdf.prfHashMechanism = CKM_SHA256;
       hkdf.bExtract = CK_TRUE;
       hkdf.bExpand = CK_FALSE;
       {
-        CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
-        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "extract-only refused typed");
+        CK_OBJECT_HANDLE prk = 0;
+        CK_BYTE valP[64];
+        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &prk);
+        CHECKC(rv == CKR_OK && prk != 0, "extract-only ok");
+        get[0].type = CKA_VALUE;
+        get[0].pValue = valP;
+        get[0].ulValueLen = sizeof(valP);
+        rv = f->C_GetAttributeValue(wsess, prk, get, 1);
+        CHECKC(rv == CKR_OK && get[0].ulValueLen == 32,
+               "extract-only VALUE reads 32 bytes");
       }
       /* Salt supplied as a key object is unserved. */
       hkdf.bExpand = CK_TRUE;

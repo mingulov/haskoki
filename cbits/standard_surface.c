@@ -3254,11 +3254,11 @@ CK_RV std_DecapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
   return rv;
 }
 
-/* HKDF parameter classes: the engine serves expand-only and
- * extract-and-expand with the SHA-256 base-hash PRF and NULL/DATA
+/* HKDF parameter classes: the engine serves extract, expand and
+ * both with a SHA-2 hash and NULL/DATA
  * salt. Malformed calls (bad pointers, unknown salt type, no
  * stage selected) are ARGUMENTS_BAD; well-formed but unserved
- * profiles (other PRFs, salt-as-key, extract-only) are
+ * profiles (other PRFs, salt-as-key) are
  * MECHANISM_PARAM_INVALID. Nothing is silently reinterpreted. */
 typedef enum hkdf_class {
   HKDF_SERVE = 0,
@@ -3320,9 +3320,6 @@ static hkdf_class_t hkdf_params_class(const CK_HKDF_PARAMS *hp) {
     return HKDF_UNSERVED;
   }
   if (hp->ulSaltType == CKF_HKDF_SALT_KEY) {
-    return HKDF_UNSERVED;
-  }
-  if (hp->bExtract != CK_FALSE && hp->bExpand == CK_FALSE) {
     return HKDF_UNSERVED;
   }
   return HKDF_SERVE;
