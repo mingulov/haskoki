@@ -18,7 +18,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Model
   ( Model (..)
-  , nextObjectIds
+  , nextObjectId
   , ObjectState (..)
   , SessionState (..)
   )
@@ -33,7 +33,6 @@ import Haskoki.Request (OutputRegion (..))
 import Haskoki.Session (SessionLogin (LoginSO), admitCode, admitPrivate, admitWritable)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , ObjectId (..)
   , ReturnCode (..)
   )
 import Haskoki.Object.Handles
@@ -225,7 +224,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                 let merged = deriveCopyAttrs (osAttrs src) over
                 in if Map.member AttrClass merged
               then
-                let oid = head (nextObjectIds model [owner])
+                let oid = nextObjectId model owner
                     h2 = ExternalHandle (mNextHandle model)
                     owner
                       | mergedIsToken merged = Nothing
