@@ -25,9 +25,10 @@ edit of the old one's Decision.
 | [ADR-15](ADR-15.md) | Storage encryption stance: demo forever | Accepted |
 | [ADR-16](ADR-16.md) | DER read-back origin | Accepted |
 | [ADR-17](ADR-17.md) | Toolchain cadence | Accepted |
-| [ADR-18](ADR-18.md) | Planner/C join register | Accepted |
+| [ADR-18](ADR-18.md) | Planner/C join register | Accepted; reversed by ADR-24 |
 | [ADR-19](ADR-19.md) | Generated return values | Proposed |
 | [ADR-20](ADR-20.md) | Per-function error interpretation | Accepted |
 | [ADR-21](ADR-21.md) | Private Haskell libraries, no public API | Accepted |
 | [ADR-22](ADR-22.md) | Reserve profile, interfaces, engine.kind | Accepted |
 | [ADR-23](ADR-23.md) | Baseline semantics: documentary catalogs, enforced snapshots | Accepted |
+| [ADR-24](ADR-24.md) | No planner/C join register | Accepted |

@@ -2,8 +2,8 @@
 """Regenerate docs/proxy-forwarding-matrix.md from the pinned proxy inputs.
 
 Reads:
-  spec/function-contracts.json        the 104 functions plus per-entry
-                                      `layouts` (ABI presence per layout)
+  spec/abi-inventory.json             the 104 functions and the layouts
+                                      each one is in
   spec/proxy-verdicts.json            hand-authored per-function verdicts,
                                       each carrying a source pointer
   spec/proxy-todo-evidence.json       commit-bound mine of the pinned proxy
@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-CONTRACTS = REPO / "spec" / "function-contracts.json"
+INVENTORY = REPO / "spec" / "abi-inventory.json"
 VERDICTS = REPO / "spec" / "proxy-verdicts.json"
 EVIDENCE = REPO / "spec" / "proxy-todo-evidence.json"
 LEDGER = REPO / "spec" / "findings-ledger.json"
@@ -47,7 +47,7 @@ OUT = REPO / "docs" / "proxy-forwarding-matrix.md"
 
 LAYOUTS = ["2.40", "3.0", "3.1", "3.2"]
 # Pinned ABI presence per layout: the doc derives ABI-ABSENT cells from
-# each contract's `layouts`, and any drift fails here (never silently).
+# the tables a function is in, and any drift fails here (never silently).
 LAYOUT_PINS = {"2.40": 68, "3.0": 92, "3.1": 92, "3.2": 104}
 ABSENT_PIN = 60
 CELL_TOTAL = 416
@@ -89,36 +89,15 @@ class MatrixError(Exception):
 
 # ---------- input loaders ----------
 
-def load_contracts(text):
-    """[(name, layouts, ordinal)] in ordinal order; loud on drift."""
+def load_functions(text):
+    """[(name, layouts, ordinal)] in 3.2 table order; loud on drift."""
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise MatrixError("function-contracts.json is not JSON: %s" % exc)
-    funcs = data.get("functions")
-    if not isinstance(funcs, list) or not funcs:
-        raise MatrixError("function-contracts.json has no functions list")
-    rows = []
-    for entry in funcs:
-        name = entry.get("name")
-        layouts = entry.get("layouts")
-        ordinal = entry.get("ordinal_3_2")
-        if not isinstance(name, str) or not name.startswith("C_"):
-            raise MatrixError("bad contract name: %r" % (name,))
-        if not isinstance(layouts, list) or not layouts or any(
-                lay not in LAYOUTS for lay in layouts):
-            raise MatrixError("bad layouts for %s: %r" % (name, layouts))
-        if sorted(set(layouts), key=LAYOUTS.index) != layouts:
-            raise MatrixError("layouts out of order for %s" % name)
-        if not isinstance(ordinal, int):
-            raise MatrixError("bad ordinal for %s" % name)
-        rows.append((name, layouts, ordinal))
-    rows.sort(key=lambda row: row[2])
-    if [ordinal for _, _, ordinal in rows] != list(range(1, len(rows) + 1)):
-        raise MatrixError("contract ordinals are not 1..%d" % len(rows))
-    if len(rows) != 104:
-        raise MatrixError("contracts hold %d functions, want 104"
-                          % len(rows))
+        tables = {lay: [f["name"] for f in table["functions"]]
+                  for lay, table in json.loads(text)["interfaces"].items()}
+        rows = [(name, [lay for lay in LAYOUTS if name in tables[lay]], i)
+                for i, name in enumerate(tables["3.2"], 1)]
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+        raise MatrixError("bad abi-inventory.json: %r" % exc)
     counts = {lay: sum(1 for _, lays, _ in rows if lay in lays)
               for lay in LAYOUTS}
     if counts != LAYOUT_PINS:
@@ -219,9 +198,9 @@ def resolve_pointer(kind, ref, scen, root=REPO, commit=None):
     return lines[number - 1].strip()
 
 
-def validate_verdicts(contracts, verdicts, ledger_ids, scen, root=REPO,
+def validate_verdicts(functions, verdicts, ledger_ids, scen, root=REPO,
                       commit=None):
-    """Cross-check verdicts against contracts, pointers, and ledger rows.
+    """Cross-check verdicts against functions, pointers, and ledger rows.
 
     Fail-loud rules: exact function-set match; every non-unknown
     verdict carries a resolving pointer; every unknown carries a
@@ -231,8 +210,8 @@ def validate_verdicts(contracts, verdicts, ledger_ids, scen, root=REPO,
     layouts): no blind per-layout copy — a present layout with
     neither renders nothing and fails here.
     """
-    names = [name for name, _, _ in contracts]
-    present = {name: layouts for name, layouts, _ in contracts}
+    names = [name for name, _, _ in functions]
+    present = {name: layouts for name, layouts, _ in functions}
     missing = [name for name in names if name not in verdicts]
     extra = [name for name in verdicts if name not in set(names)]
     if missing:
@@ -373,8 +352,8 @@ def load_evidence(text):
 def collect():
     """Load every input; fail loudly on any inconsistency."""
     data = {}
-    contracts = load_contracts(CONTRACTS.read_text())
-    data["contracts"] = contracts
+    functions = load_functions(INVENTORY.read_text())
+    data["functions"] = functions
     verdicts = load_verdicts(VERDICTS.read_text())
     data["verdicts"] = verdicts
     try:
@@ -389,7 +368,7 @@ def collect():
     data["scen"] = scen
     commit = load_proxy_commit(DRIVER.read_text())
     data["commit"] = commit
-    validate_verdicts(contracts, verdicts, set(by_id), scen,
+    validate_verdicts(functions, verdicts, set(by_id), scen,
                       root=REPO, commit=commit)
     gaps = []
     for row_id, bucket in GAP_ROWS:
@@ -422,7 +401,7 @@ def collect():
     census = {value: {"functions": 0, "cells": 0}
               for value in VERDICT_VALUES}
     absent = 0
-    for name, layouts, _ in contracts:
+    for name, layouts, _ in functions:
         entry = verdicts[name]
         verdict = entry["verdict"]
         census[verdict]["functions"] += 1
@@ -458,7 +437,7 @@ def short(text, width=140):
 
 def render(data):
     """Full doc text from collected data (deterministic bytes)."""
-    contracts = data["contracts"]
+    functions = data["functions"]
     verdicts = data["verdicts"]
     census = data["census"]
     out = []
@@ -468,11 +447,11 @@ def render(data):
     add("")
     add("<!-- GENERATED by scripts/generate-proxy-matrix.py - DO NOT EDIT. -->")
     add("")
-    add("Scope: one row per function entry in `spec/function-contracts.json`"
+    add("Scope: one row per function entry in `spec/abi-inventory.json`"
         " (104), one column per layout (2.40, 3.0, 3.1, 3.2): 416 cells.")
     add("Each present cell carries the function's verdict; each cell"
-        " without an ABI entry reads `ABI-ABSENT` (60, derived from each"
-        " contract's `layouts`, exempt from the gap rule). An `unknown`"
+        " without an ABI entry reads `ABI-ABSENT` (60, exempt from the gap"
+        " rule). An `unknown`"
         " cell always names its ledger gap row; a bare unknown fails"
         " the generator. A `shim-local` row attaches its evidence per"
         " layout instead of copying one verdict blindly: covered"
@@ -498,7 +477,7 @@ def render(data):
         " layout, USDT, and demo consumers neither source nor weaken"
         " a verdict.")
     add("")
-    add("Inputs: `spec/function-contracts.json`, `spec/proxy-verdicts.json`,"
+    add("Inputs: `spec/abi-inventory.json`, `spec/proxy-verdicts.json`,"
         " `spec/proxy-todo-evidence.json`, `spec/findings-ledger.json`,"
         " `examples/release/compare-classify/frozen-subset.tsv`,"
         " `scripts/test-proxy-parity.sh`, `docs/proxy-exclusions.md`.")
@@ -526,13 +505,13 @@ def render(data):
     add("")
     add("## Forwarding table (104 x 4)")
     add("")
-    add("Rows follow `ordinal_3_2` order in `spec/function-contracts.json`."
+    add("Rows follow the order of the 3.2 table."
         " The pointer column carries each row's source pointer, or the"
         " ledger gap row for `unknown` rows.")
     add("")
     add("| Function | 2.40 | 3.0 | 3.1 | 3.2 | Pointer |")
     add("| --- | --- | --- | --- | --- | --- |")
-    for name, layouts, _ in contracts:
+    for name, layouts, _ in functions:
         entry = verdicts[name]
         verdict = entry["verdict"]
         unresolved = entry.get("unknown_cells", {})
@@ -778,7 +757,7 @@ def self_test():
         raises("ptr-upstream-traversal", resolve_pointer, "upstream",
                "crates/../x.rs:3@" + pin, scen, root, pin)
 
-        mini_contracts = [("C_A", ["2.40", "3.0", "3.1", "3.2"], 1),
+        mini_functions = [("C_A", ["2.40", "3.0", "3.1", "3.2"], 1),
                           ("C_B", ["3.2"], 2)]
         mini_ids = {"todo:gap-a"}
 
@@ -793,46 +772,46 @@ def self_test():
                 mutate(verdicts)
             return verdicts
 
-        accepts("verdicts-ok", validate_verdicts, mini_contracts,
+        accepts("verdicts-ok", validate_verdicts, mini_functions,
                 mini_verdicts(), mini_ids, scen, root)
-        raises("verdicts-missing", validate_verdicts, mini_contracts,
+        raises("verdicts-missing", validate_verdicts, mini_functions,
                {"C_A": mini_verdicts()["C_A"]}, mini_ids, scen, root)
         extra = mini_verdicts()
         extra["C_Z"] = {"verdict": "forward", "note": "n",
                         "pointer": {"kind": "driver",
                                     "ref": "scripts/test-proxy-parity.sh:2"}}
-        raises("verdicts-extra", validate_verdicts, mini_contracts, extra,
+        raises("verdicts-extra", validate_verdicts, mini_functions, extra,
                mini_ids, scen, root)
-        raises("verdict-bad-value", validate_verdicts, mini_contracts,
+        raises("verdict-bad-value", validate_verdicts, mini_functions,
                mini_verdicts(
                    lambda v: v["C_A"].update(verdict="maybe")),
                mini_ids, scen, root)
-        raises("verdict-no-note", validate_verdicts, mini_contracts,
+        raises("verdict-no-note", validate_verdicts, mini_functions,
                mini_verdicts(lambda v: v["C_A"].pop("note")),
                mini_ids, scen, root)
-        raises("verdict-unknown-key", validate_verdicts, mini_contracts,
+        raises("verdict-unknown-key", validate_verdicts, mini_functions,
                mini_verdicts(lambda v: v["C_A"].update(source="x")),
                mini_ids, scen, root)
-        raises("verdict-no-pointer", validate_verdicts, mini_contracts,
+        raises("verdict-no-pointer", validate_verdicts, mini_functions,
                mini_verdicts(lambda v: v["C_A"].pop("pointer")),
                mini_ids, scen, root)
-        raises("verdict-ledger-link", validate_verdicts, mini_contracts,
+        raises("verdict-ledger-link", validate_verdicts, mini_functions,
                mini_verdicts(
                    lambda v: v["C_A"].update(ledger="todo:gap-a")),
                mini_ids, scen, root)
-        raises("unknown-bare", validate_verdicts, mini_contracts,
+        raises("unknown-bare", validate_verdicts, mini_functions,
                mini_verdicts(lambda v: v["C_B"].pop("ledger")),
                mini_ids, scen, root)
-        raises("unknown-dangling", validate_verdicts, mini_contracts,
+        raises("unknown-dangling", validate_verdicts, mini_functions,
                mini_verdicts(
                    lambda v: v["C_B"].update(ledger="todo:nope")),
                mini_ids, scen, root)
-        raises("unknown-with-pointer", validate_verdicts, mini_contracts,
+        raises("unknown-with-pointer", validate_verdicts, mini_functions,
                mini_verdicts(lambda v: v["C_B"].update(
                    pointer={"kind": "driver",
                             "ref": "scripts/test-proxy-parity.sh:2"})),
                mini_ids, scen, root)
-        raises("verdict-dead-pointer", validate_verdicts, mini_contracts,
+        raises("verdict-dead-pointer", validate_verdicts, mini_functions,
                mini_verdicts(lambda v: v["C_A"]["pointer"].update(
                    ref="tests/c/loader.c:1")),
                mini_ids, scen, root)
@@ -852,29 +831,29 @@ def self_test():
                 verdicts["C_A"]["unknown_cells"] = unresolved
             return verdicts
 
-        accepts("shim-covers-all", validate_verdicts, mini_contracts,
+        accepts("shim-covers-all", validate_verdicts, mini_functions,
                 mini_shim(), mini_ids, scen, root, pin)
         accepts("shim-covers-plus-unknown", validate_verdicts,
-                mini_contracts,
+                mini_functions,
                 mini_shim(covers=["2.40", "3.0"],
                           unresolved={"3.1": "todo:gap-a",
                                       "3.2": "todo:gap-a"}),
                 mini_ids, scen, root, pin)
-        raises("shim-no-covers", validate_verdicts, mini_contracts,
+        raises("shim-no-covers", validate_verdicts, mini_functions,
                mini_shim(covers=None), mini_ids, scen, root, pin)
-        raises("shim-partial", validate_verdicts, mini_contracts,
+        raises("shim-partial", validate_verdicts, mini_functions,
                mini_shim(covers=["2.40"]), mini_ids, scen, root, pin)
-        raises("shim-overlap", validate_verdicts, mini_contracts,
+        raises("shim-overlap", validate_verdicts, mini_functions,
                mini_shim(covers=["2.40", "3.0", "3.1", "3.2"],
                          unresolved={"3.2": "todo:gap-a"}),
                mini_ids, scen, root, pin)
-        raises("shim-dangling", validate_verdicts, mini_contracts,
+        raises("shim-dangling", validate_verdicts, mini_functions,
                mini_shim(covers=["2.40", "3.0", "3.1"],
                          unresolved={"3.2": "todo:nope"}),
                mini_ids, scen, root, pin)
-        raises("shim-unbound", validate_verdicts, mini_contracts,
+        raises("shim-unbound", validate_verdicts, mini_functions,
                mini_shim(), mini_ids, scen, root, "d" * 40)
-        raises("covers-on-forward", validate_verdicts, mini_contracts,
+        raises("covers-on-forward", validate_verdicts, mini_functions,
                mini_shim(verdict="forward"), mini_ids, scen, root, pin)
 
     mini_census = {value: {"functions": 0, "cells": 0}

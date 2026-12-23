@@ -6,16 +6,13 @@ rejected set):
   * every header CKM/CKA/CKO/CKK name is catalogued in
     spec/mechanisms.json / spec/attributes.json with a byte-exact
     numeric ID (no missing names, no invented names, no ID drift);
-  * spec/function-contracts.json names exactly the 104 3.2-layout
-    functions from spec/abi-inventory.json;
   * the Haskell DenominatorSpec counting method is sound: quoted
-    CKX_/C_ sequences appear ONLY in the catalogued-name fields, and
-    their totals equal the denominators (464+16, 158+2, 13+0, 67+2,
-    104);
+    CKX_ sequences appear ONLY in the catalogued-name fields, and
+    their totals equal the denominators (464+16, 158+2, 13+0, 67+2);
   * core/Haskoki/Registry/Generated.hs carries exactly the JSON
     inventory (headers -> JSON -> Haskell closure);
-  * generator idempotency: re-running the three generators changes
-    zero bytes in the six generated artifacts.
+  * generator idempotency: re-running the two generators changes
+    zero bytes in the five generated artifacts.
 
 Usage: python3 scripts/check-denominators.py   (from haskoki/)
 """
@@ -36,8 +33,6 @@ REPO = Path(__file__).resolve().parent.parent
 SPEC = REPO / "spec"
 MECH_PATH = SPEC / "mechanisms.json"
 ATTR_PATH = SPEC / "attributes.json"
-FUNC_PATH = SPEC / "function-contracts.json"
-ABI_PATH = SPEC / "abi-inventory.json"
 HS_PATH = REPO / "core" / "Haskoki" / "Registry" / "Generated.hs"
 
 failures = []
@@ -163,48 +158,6 @@ def main():
     check_counting_discipline(ATTR_PATH, "CKO_", 13, 27, allow_rules=True)
     check_counting_discipline(ATTR_PATH, "CKK_", 67, 73, allow_rules=True)
 
-    # --- function-contracts.json vs 3.2 layout ---
-    try:
-        contracts = json.loads(FUNC_PATH.read_text())["functions"]
-    except Exception as e:  # noqa: BLE001
-        print(f"denominators: cannot parse {FUNC_PATH}: {e}", file=sys.stderr)
-        return 1
-    try:
-        abi = json.loads(ABI_PATH.read_text())
-        names32 = [f["name"] for f in abi["interfaces"]["3.2"]["functions"]]
-    except Exception as e:  # noqa: BLE001
-        print(f"denominators: cannot parse {ABI_PATH}: {e}", file=sys.stderr)
-        return 1
-    cnames = [c["name"] for c in contracts]
-    if cnames != names32:
-        fail("function-contracts.json names/order != 3.2 layout")
-    text = FUNC_PATH.read_text()
-    if text.count('"name": "C_') != 104:
-        fail("function-contracts.json: C_ name count != 104")
-    # Soundness of the Haskell count: no other quoted C_ sequences.
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        if '"C_' not in line:
-            continue
-        if '"name": "C_' in line:
-            continue
-        fail(f"function-contracts.json:{lineno}: quoted C_ outside "
-             f"name field: {line.strip()[:80]}")
-    # The three reclassified rows stay planned with
-    # executed evidence (the stale "no behavior test" reasons stay gone).
-    for _name in ("C_GetSessionInfo", "C_GetSlotInfo", "C_GetTokenInfo"):
-        _row = next((c for c in contracts if c["name"] == _name), None)
-        if _row is None:
-            fail(f"function-contracts.json: missing row {_name}")
-        elif _row.get("contract") != "planned-with-behavior":
-            fail(f"function-contracts.json: {_name} not reclassified "
-                 f"(saw {_row.get('contract')})")
-        elif not _row.get("test_evidence"):
-            fail(f"function-contracts.json: {_name} planned without evidence")
-    if "routed-with-behavior" in text:
-        fail("function-contracts.json: stale routed-with-behavior label")
-    if "planner/in-process reachability, NOT C-table routing" not in text:
-        fail("function-contracts.json: planner-scope note missing")
-
     # --- Generated.hs closure ---
     if not HS_PATH.exists():
         fail(f"missing {HS_PATH.relative_to(REPO)}")
@@ -274,15 +227,13 @@ def main():
             print(f"  {f}", file=sys.stderr)
         return 1
     inc_h = REPO / "cbits" / "mech_catalog.inc"
-    artifacts = [MECH_PATH, ATTR_PATH, FUNC_PATH, HS_PATH, attr_hs, inc_h]
+    artifacts = [MECH_PATH, ATTR_PATH, HS_PATH, attr_hs, inc_h]
     # In a copy: other checks read these files at the same time.
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp)
-        shutil.copy(REPO / "haskoki.cabal", copy)
-        for d in ("scripts", "spec", "cbits", "core", "tests"):
+        for d in ("scripts", "spec", "cbits", "core"):
             shutil.copytree(REPO / d, copy / d)
-        for script in ("generate-mechanisms.py", "generate-attributes.py",
-                       "generate-function-contracts.py"):
+        for script in ("generate-mechanisms.py", "generate-attributes.py"):
             r = subprocess.run([sys.executable, f"scripts/{script}"],
                                cwd=copy, capture_output=True, text=True)
             if r.returncode != 0:
@@ -298,8 +249,8 @@ def main():
         for f in failures:
             print(f"  {f}", file=sys.stderr)
         return 1
-    print("denominators: OK (480 CKM / 160 CKA / 13 CKO / 69 CKK / "
-          "104 functions; headers byte-exact; generators idempotent)")
+    print("denominators: OK (480 CKM / 160 CKA / 13 CKO / 69 CKK; "
+          "headers byte-exact; generators idempotent)")
     return 0
 
 

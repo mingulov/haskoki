@@ -21,8 +21,7 @@ Checks (all must pass):
   GENERATED-HEADER  cbits/abi_generated.h counts and X-macro tables match the inventory
   NO-31-SYMBOL  no CK_FUNCTION_LIST_3_1 symbol anywhere in spec/cbits/ffi/tests/scripts
 
-A40/A41 are acceptance-criteria IDs from the design inventory CSV, an
-external namespace shared with spec/function-contracts.json -- kept
+A40/A41 are acceptance-criteria IDs from the design inventory CSV, kept
 verbatim. The rest are local rule names.
 
 STDLIB ONLY. Run on HOST python3 from anywhere:
