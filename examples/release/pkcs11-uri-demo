@@ -83,8 +83,8 @@ pkcs11-tool --module "$SO" -O --token-label "$URI_TOKEN" -l --pin 1234 \
 grep -c 'label: *uri-ec' "$run/objects.out" | grep -q '^2$' \
   || fail "want public+private uri-ec objects"
 grep 'uri: *pkcs11:' "$run/objects.out" | sed 's/^ *uri: /object URI: /'
-PRIV_URI=$(grep -A6 'Private Key Object' "$run/objects.out" | grep -m1 'uri: *pkcs11:' | sed 's/^ *uri: *//')
-PUB_URI=$(grep -A6 'Public Key Object' "$run/objects.out" | grep -m1 'uri: *pkcs11:' | sed 's/^ *uri: *//')
+PRIV_URI=$(grep -m1 'uri: *pkcs11:.*;type=private' "$run/objects.out" | sed 's/^ *uri: *//')
+PUB_URI=$(grep -m1 'uri: *pkcs11:.*;type=public' "$run/objects.out" | sed 's/^ *uri: *//')
 [ -n "$PRIV_URI" ] && [ -n "$PUB_URI" ] || fail "object URIs missing"
 # Selection components come FROM the private object URI (second path:
 # nothing hardcoded below except the fixture message and PIN).
