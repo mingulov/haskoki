@@ -25834,7 +25834,11 @@
       "family": "keypair",
       "mechanism_info": {
         "flags": [
-          "CKF_GENERATE_KEY_PAIR"
+          "CKF_GENERATE_KEY_PAIR",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -25906,7 +25910,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26019,7 +26027,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26132,7 +26144,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26245,7 +26261,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26358,7 +26378,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26471,7 +26495,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26584,7 +26612,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26697,7 +26729,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26810,7 +26846,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -26923,7 +26963,11 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -27033,7 +27077,11 @@
       "family": "derive",
       "mechanism_info": {
         "flags": [
-          "CKF_DERIVE"
+          "CKF_DERIVE",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -27113,7 +27161,11 @@
       "family": "derive",
       "mechanism_info": {
         "flags": [
-          "CKF_DERIVE"
+          "CKF_DERIVE",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -27222,7 +27274,11 @@
       "mechanism_info": {
         "flags": [
           "CKF_UNWRAP",
-          "CKF_WRAP"
+          "CKF_WRAP",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "min_key_size": 160,
@@ -27409,7 +27465,9 @@
       "family": "keypair",
       "mechanism_info": {
         "flags": [
-          "CKF_GENERATE_KEY_PAIR"
+          "CKF_GENERATE_KEY_PAIR",
+          "CKF_EC_F_P",
+          "CKF_EC_OID"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,
@@ -27478,7 +27536,9 @@
       "family": "keypair",
       "mechanism_info": {
         "flags": [
-          "CKF_GENERATE_KEY_PAIR"
+          "CKF_GENERATE_KEY_PAIR",
+          "CKF_EC_F_P",
+          "CKF_EC_OID"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,
@@ -27550,7 +27610,9 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_EC_F_P",
+          "CKF_EC_OID"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,
@@ -31574,7 +31636,11 @@
       "family": "keypair",
       "mechanism_info": {
         "flags": [
-          "CKF_GENERATE_KEY_PAIR"
+          "CKF_GENERATE_KEY_PAIR",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "min_key_size": 160,
@@ -36607,7 +36673,9 @@
       "mechanism_info": {
         "flags": [
           "CKF_UNWRAP",
-          "CKF_WRAP"
+          "CKF_WRAP",
+          "CKF_EC_F_P",
+          "CKF_EC_OID"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,
@@ -36701,7 +36769,11 @@
       "mechanism_info": {
         "flags": [
           "CKF_UNWRAP",
-          "CKF_WRAP"
+          "CKF_WRAP",
+          "CKF_EC_F_P",
+          "CKF_EC_F_2M",
+          "CKF_EC_OID",
+          "CKF_EC_UNCOMPRESS"
         ],
         "key_size_unit": "bits",
         "min_key_size": 160,
