@@ -22,6 +22,8 @@
  *   - a non-KEM key is CKR_KEY_TYPE_INCONSISTENT
  *   - a key without the usage mark is CKR_KEY_FUNCTION_NOT_PERMITTED
  *   - importing a non-canonical ek is CKR_ATTRIBUTE_VALUE_INVALID
+ *   - KEM secret -> HKDF -> AES-GCM: both sides derive the same key
+ *     from sealed secrets, and a tampered KEM ciphertext does not
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives it through the pinned 3.2
@@ -602,6 +604,133 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
   CHECKC(rv == CKR_OK, "%s: session closes", tag);
 }
 
+/* Derive one sealed AES-256 key from a KEM secret with HKDF-SHA256. */
+static CK_OBJECT_HANDLE hkdf_aes_key(CK_FUNCTION_LIST_3_2_PTR f,
+                                     CK_SESSION_HANDLE sess,
+                                     CK_OBJECT_HANDLE secret,
+                                     const char *side) {
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_KEY_TYPE kt = CKK_AES;
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_ULONG len = 32;
+  CK_BYTE salt[] = "transcript", info[] = "channel key";
+  CK_HKDF_PARAMS p;
+  CK_MECHANISM m = {CKM_HKDF_DERIVE, &p, sizeof(p)};
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &cls, sizeof(cls)},
+                      {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                      {CKA_VALUE_LEN, &len, sizeof(len)},
+                      {CKA_TOKEN, &no, sizeof(no)},
+                      {CKA_SENSITIVE, &yes, sizeof(yes)},
+                      {CKA_EXTRACTABLE, &no, sizeof(no)},
+                      {CKA_ENCRYPT, &yes, sizeof(yes)},
+                      {CKA_DECRYPT, &yes, sizeof(yes)}};
+  CK_OBJECT_HANDLE key = 0;
+  CK_RV rv;
+  memset(&p, 0, sizeof(p));
+  p.bExtract = CK_TRUE;
+  p.bExpand = CK_TRUE;
+  p.prfHashMechanism = CKM_SHA256;
+  p.ulSaltType = CKF_HKDF_SALT_DATA;
+  p.pSalt = salt;
+  p.ulSaltLen = sizeof(salt) - 1;
+  p.pInfo = info;
+  p.ulInfoLen = sizeof(info) - 1;
+  rv = f->C_DeriveKey(sess, &m, secret, t, 8, &key);
+  CHECKC(rv == CKR_OK && key != 0, "channel: %s derives its key (rv=0x%lx)",
+         side, (unsigned long)rv);
+  return key;
+}
+
+/* AES-256-GCM one-shot under key; dir 1 encrypts, 0 decrypts. */
+static CK_RV gcm_run(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE sess,
+                     CK_OBJECT_HANDLE key, int dir, CK_BYTE *in,
+                     CK_ULONG in_len, CK_BYTE *out, CK_ULONG *out_len) {
+  CK_BYTE iv[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+  CK_BYTE aad[] = "header";
+  CK_GCM_PARAMS p;
+  CK_MECHANISM m = {CKM_AES_GCM, &p, sizeof(p)};
+  CK_RV rv;
+  memset(&p, 0, sizeof(p));
+  p.pIv = iv;
+  p.ulIvLen = sizeof(iv);
+  p.ulIvBits = sizeof(iv) * 8;
+  p.pAAD = aad;
+  p.ulAADLen = sizeof(aad) - 1;
+  p.ulTagBits = 128;
+  rv = dir ? f->C_EncryptInit(sess, &m, key) : f->C_DecryptInit(sess, &m, key);
+  if (rv != CKR_OK) return rv;
+  return dir ? f->C_Encrypt(sess, in, in_len, out, out_len)
+             : f->C_Decrypt(sess, in, in_len, out, out_len);
+}
+
+/* The way applications use a KEM: the shared secret never leaves the
+ * token, both sides run HKDF on it, and the derived keys talk AES-GCM. */
+static void run_channel_scenario(CK_FUNCTION_LIST_3_2_PTR f) {
+  CK_SLOT_ID slots[8];
+  CK_ULONG nslots = 8, set = CKP_ML_KEM_768, len = 32;
+  CK_SESSION_HANDLE sess = 0;
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_KEY_TYPE kt = CKK_GENERIC_SECRET;
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_MECHANISM gen = {CKM_ML_KEM_KEY_PAIR_GEN, NULL_PTR, 0};
+  CK_MECHANISM kem = {CKM_ML_KEM, NULL_PTR, 0};
+  CK_ATTRIBUTE pubT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_PARAMETER_SET, &set, sizeof(set)},
+                         {CKA_ENCAPSULATE, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE privT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                          {CKA_DECAPSULATE, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE secT[] = {{CKA_CLASS, &cls, sizeof(cls)},
+                         {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                         {CKA_VALUE_LEN, &len, sizeof(len)},
+                         {CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_SENSITIVE, &yes, sizeof(yes)},
+                         {CKA_EXTRACTABLE, &no, sizeof(no)},
+                         {CKA_DERIVE, &yes, sizeof(yes)}};
+  CK_OBJECT_HANDLE pub = 0, priv = 0, sent = 0, got = 0, forged = 0;
+  CK_OBJECT_HANDLE sendKey, recvKey, forgedKey;
+  CK_BYTE kemCt[1088], msg[] = "both sides hold the same key";
+  CK_BYTE box[sizeof(msg) + 16], back[sizeof(msg) + 16];
+  CK_ULONG kemLen = sizeof(kemCt), boxLen = sizeof(box), n = sizeof(back);
+  CK_RV rv;
+
+  if (f->C_EncapsulateKey == NULL || f->C_DecapsulateKey == NULL) return;
+  rv = f->C_GetSlotList(CK_TRUE, slots, &nslots);
+  if (rv == CKR_OK && nslots > 0)
+    rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                          NULL_PTR, NULL_PTR, &sess);
+  CHECKC(rv == CKR_OK && sess != 0, "channel: session opens");
+  if (sess == 0) return;
+  rv = f->C_GenerateKeyPair(sess, &gen, pubT, 3, privT, 2, &pub, &priv);
+  CHECKC(rv == CKR_OK, "channel: receiver pair mints");
+  rv = f->C_EncapsulateKey(sess, &kem, pub, secT, 7, kemCt, &kemLen, &sent);
+  CHECKC(rv == CKR_OK && sent != 0, "channel: sender encapsulates");
+  rv = f->C_DecapsulateKey(sess, &kem, priv, secT, 7, kemCt, kemLen, &got);
+  CHECKC(rv == CKR_OK && got != 0, "channel: receiver decapsulates");
+  kemCt[0] ^= 1;
+  rv = f->C_DecapsulateKey(sess, &kem, priv, secT, 7, kemCt, kemLen, &forged);
+  CHECKC(rv == CKR_OK && forged != 0, "channel: tampered ct decapsulates");
+  sendKey = hkdf_aes_key(f, sess, sent, "sender");
+  recvKey = hkdf_aes_key(f, sess, got, "receiver");
+  forgedKey = hkdf_aes_key(f, sess, forged, "tampered receiver");
+
+  rv = gcm_run(f, sess, sendKey, 1, msg, sizeof(msg), box, &boxLen);
+  CHECKC(rv == CKR_OK && boxLen == sizeof(box), "channel: sender encrypts");
+  rv = gcm_run(f, sess, recvKey, 0, box, boxLen, back, &n);
+  CHECKC(rv == CKR_OK && n == sizeof(msg) && memcmp(back, msg, n) == 0,
+         "channel: receiver decrypts the message");
+  n = sizeof(back);
+  rv = gcm_run(f, sess, forgedKey, 0, box, boxLen, back, &n);
+  CHECKC(rv != CKR_OK, "channel: tampered secret does not decrypt");
+  rv = gcm_run(f, sess, recvKey, 1, msg, sizeof(msg), box, &boxLen);
+  CHECKC(rv == CKR_OK, "channel: receiver answers");
+  n = sizeof(back);
+  rv = gcm_run(f, sess, sendKey, 0, box, boxLen, back, &n);
+  CHECKC(rv == CKR_OK && n == sizeof(msg) && memcmp(back, msg, n) == 0,
+         "channel: sender decrypts the answer");
+  rv = f->C_CloseSession(sess);
+  CHECKC(rv == CKR_OK, "channel: session closes");
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -661,6 +790,7 @@ int main(int argc, char **argv) {
                    tab32->C_CreateObject, tab32->C_GetAttributeValue,
                    tab32->C_EncapsulateKey, tab32->C_DecapsulateKey,
                    tab32->C_GetSlotList);
+  run_channel_scenario(tab32);
 
   rv = tab32->C_Finalize(NULL_PTR);
   CHECK(rv == CKR_OK, "C_Finalize ok");
