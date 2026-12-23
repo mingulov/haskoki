@@ -40,15 +40,7 @@ demo-ok: 8/8 verifications hold
 That's the complete first run. No clone, compiler, account, PIN setup, or
 physical token is needed. Reports and disposable keys remain in `out/demo-*/`.
 
-The latest published release is
-[**v0.7.0.0**](https://github.com/mingulov/haskoki/releases/tag/v0.7.0.0)
-(December 18, 2026). It adds the PQC pre-hash signature mechanisms,
-`CKM_RSA_PKCS` encrypt and decrypt, three more served C functions, SO PIN
-lockout, new `haskoki-ctl` commands and stricter, earlier refusals; see the
-[release notes](docs/release-notes-0.7.0.0.md). The earlier v0.5.0.0
-release is a bounded one: its
-[limitations](docs/release-notes-0.5.0.0.md#known-limitations)
-are stated up front. The
+What changed in each version is in the [changelog](CHANGELOG.md). The
 [hands-on guide](docs/try-it.md) shows how to pin the published image,
 generate a key with `pkcs11-tool`, and sign your own message.
 
@@ -95,10 +87,8 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | Investigate support or build the project | [Coverage](docs/coverage.md), [results](docs/release-results.md), [developer toolchain](docs/toolchain.md) |
 
 Haskoki exposes PKCS#11 2.40-3.2 interfaces, with 338 behavior-tested
-mechanisms out of 464 catalog entries. The published v0.5.0.0 image
-reports 21 documented findings on the full checker profile (v0.4.0.0
-reported 22); the short smoke profile expects zero. Neither
-number establishes conformance or certification. See the [results and
+mechanisms out of 464 catalog entries. README-FINDINGS
+That does not establish conformance or certification. See the [results and
 limits](docs/release-results.md) before choosing it for an integration.
 
 [Apache-2.0](LICENSE) | [Report a problem](https://github.com/mingulov/haskoki/issues/new?template=bug_report.md)
