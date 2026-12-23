@@ -33,6 +33,7 @@ import Haskoki.Operation
   , InitArgs (..)
   , InitOutcome (..)
   , KeyPolicy (..)
+  , MsgFamily (..)
   , OpEnv (..)
   , SessionOps
   , SlotKind (..)
@@ -41,6 +42,7 @@ import Haskoki.Operation
   , emptySessionOps
   , hasDual
   , initDualOperation
+  , initMessageOperation
   , initOperation
   , insertOp
   , lookupSingle
@@ -95,6 +97,7 @@ spec = testGroup "session cancel"
   , testCase "cancel on an unknown session refuses" caseCancelUnknown
   , testCase "cancel with malformed input refuses" caseCancelMalformed
   , testCase "termination drops only that operation" caseTerminate
+  , testCase "message bits cancel only message operations" caseMessageBits
   ]
 
 -- | CKF_* selector bits (pinned header, see module doc).
@@ -404,3 +407,34 @@ caseTerminate = do
   digested <- terminate OpDigest
   assertEqual "stream released" [ReleaseEngineResource streamRid]
     (pcReleases digested)
+
+-- | CKF_MESSAGE_* bits select the message operation of their family
+-- and nothing else: not a classic operation, not another family.
+caseMessageBits :: IO ()
+caseMessageBits = mapM_ check
+  [ (MsgEncrypt, encryptArgs, 0x02, SlotEncrypt)
+  , (MsgDecrypt, decryptArgs, 0x04, SlotDecrypt)
+  , (MsgSign, signArgs, 0x08, SlotSign)
+  , (MsgVerify, verifyArgs, 0x10, SlotVerify)
+  ]
+  where
+    check (family, args, bit, slot) = do
+      let env = cancelEnv (opsModel emptySessionOps)
+          (msgOps, outcome) =
+            initMessageOperation family env emptySessionOps testSession args
+      assertEqual (show family ++ " init") CKR_OK (ioCode outcome)
+      let model = opsModel (mustInit msgOps [digestArgs])
+      pc <- expectImmediate (show family)
+        (planCancel model (encodeCancelInput bit))
+      ops <- publishedOps model pc
+      assertEqual (show family ++ " cancelled, digest kept") [SlotDigest]
+        (activeSlots ops)
+      -- The same bit leaves the classic operation of that slot alone,
+      -- and the other message bits leave this message operation alone.
+      let classic = opsModel (mustInit emptySessionOps [args])
+      spared <- expectImmediate "classic" (planCancel classic (encodeCancelInput bit))
+      assertEqual (show slot ++ " classic spared") (StateDelta []) (pcDelta spared)
+      other <- expectImmediate "other bits"
+        (planCancel model (encodeCancelInput (0x1e - bit)))
+      assertEqual (show family ++ " spared by other bits") (StateDelta [])
+        (pcDelta other)
