@@ -917,7 +917,7 @@ instance CryptoBackend OpenSSL4 where
           Right (priv, pub) -> pure (EngineOk (KeyDer priv, Just (KeyDer pub)))
   -- Symmetric keygen is libctx DRBG bytes (bounds mirror
   -- the key planner: AES 16/24/32, DES3 16/24, HOTP 16..64,
-  -- GENERIC 1..255, BLAKE2B-512-HMAC 1..255, ChaCha20 32,
+  -- GENERIC 1..1024, BLAKE2B-512-HMAC 1..255, ChaCha20 32,
   -- sweep labels per symKeygenBounds).
   generateKey be spec@(GenSym alg n) = runGuarded be "generateKey" (genSupported be spec) $ \env ->
     case symLenOk alg n of
@@ -1937,8 +1937,8 @@ symLenOk "HOTP" n
   | n >= 16 && n <= 64 = Nothing
   | otherwise = Just ("HOTP keygen length must be 16 to 64 bytes: " ++ show n)
 symLenOk "GENERIC" n
-  | n >= 1 && n <= 255 = Nothing
-  | otherwise = Just ("generic-secret keygen length must be 1 to 255 bytes: " ++ show n)
+  | n >= 1 && n <= 1024 = Nothing
+  | otherwise = Just ("generic-secret keygen length must be 1 to 1024 bytes: " ++ show n)
 symLenOk "BLAKE2B-512-HMAC" n
   | n >= 1 && n <= 255 = Nothing
   | otherwise = Just ("BLAKE2B-512-HMAC keygen length must be 1 to 255 bytes: " ++ show n)

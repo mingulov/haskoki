@@ -901,7 +901,9 @@ caseGenericSecretKeygen = withSynth $ \answer -> do
   case keyBytesOf ost of
     Just mat -> assertEqual "generic-256 material" 32 (BS.length mat)
     Nothing -> assertFailure "generated key lacks material"
-  -- Bounds: the 1..255 window mints, edges refuse.
+  -- Bounds: the 1..1024 window mints, edges refuse.
+  (_, long) <- genKeyWith answer m1 st genericSecretKeyGenMech (genericTmpl 1024)
+  assertBool "1024-byte secret mints" (long /= h)
   let plan n = planGenerateKey defaultRules m1 st genericSecretKeyGenMech BS.empty (genericTmpl n)
   case plan genericSecretKeygenMinBytes of
     KeyEffect _ _ -> pure ()
@@ -910,11 +912,12 @@ caseGenericSecretKeygen = withSynth $ \answer -> do
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("max length must plan: " ++ show (voidFx other))
   case plan (genericSecretKeygenMinBytes - 1) of
-    KeyDenied deny -> assertEqual "zero length code" CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+    KeyDenied deny -> assertEqual "zero length code" CKR_KEY_SIZE_RANGE (kdCode deny)
     other -> assertFailure ("zero length must refuse: " ++ show (voidFx other))
   case plan (genericSecretKeygenMaxBytes + 1) of
-    KeyDenied deny -> assertEqual "over length code" CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+    KeyDenied deny -> assertEqual "over length code" CKR_KEY_SIZE_RANGE (kdCode deny)
     other -> assertFailure ("over length must refuse: " ++ show (voidFx other))
+  assertEqual "ceiling" 1024 genericSecretKeygenMaxBytes
   -- A contradictory key type refuses.
   case planGenerateKey defaultRules m1 st genericSecretKeyGenMech BS.empty
       [ (AttrClass, ValULong ckoSecretKey)

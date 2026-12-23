@@ -128,11 +128,9 @@ genericSecretKeyGenMech = MechanismId ckm_GENERIC_SECRET_KEY_GEN
 genericSecretKeygenMinBytes :: Int
 genericSecretKeygenMinBytes = 1
 
--- | Generic-secret keygen ceiling: the GenBytes planner-driver frame
--- carries the length in one byte, so 255 is the representable
--- maximum. Revisit (wider frame) if a caller needs longer secrets.
+-- | Generic-secret keygen ceiling.
 genericSecretKeygenMaxBytes :: Int
-genericSecretKeygenMaxBytes = 255
+genericSecretKeygenMaxBytes = 1024
 
 -- | @CKM_DES_KEY_GEN@ (generated id, resolved by name).
 desKeyGenMech :: MechanismId

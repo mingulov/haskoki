@@ -73,7 +73,9 @@ encodeGenArgs args = case args of
   GenEc curve -> BS.singleton 1 <> curve
   GenRsa bits e -> BS.singleton 2 <> u64be (fromIntegral bits) <> u64be (fromIntegral e)
   GenMlKem alg -> BS.singleton 3 <> u16be alg
-  GenBytes n -> BS.singleton 4 <> BS.singleton (fromIntegral n)
+  GenBytes n
+    | n <= 255 -> BS.singleton 4 <> BS.singleton (fromIntegral n)
+    | otherwise -> BS.singleton 4 <> u16be n
   GenDsaParams l n -> BS.singleton 5 <> u16be l <> u16be n
   GenDsaKeypair der -> BS.singleton 6 <> u32be (BS.length der) <> der
   GenEdwardsKeypair curve -> BS.singleton 7 <> curve
@@ -107,6 +109,8 @@ decodeGenArgs bs = case BS.uncons bs of
     _ -> Nothing
   Just (4, rest) -> case BS.unpack rest of
     [n] -> Just (GenBytes (fromIntegral n))
+    -- The long form, only for lengths one byte cannot carry.
+    [hi, lo] | hi /= 0 -> Just (GenBytes (fromIntegral hi * 256 + fromIntegral lo))
     _ -> Nothing
   Just (5, rest) -> case BS.unpack rest of
     [lhi, llo, nhi, nlo] -> Just (GenDsaParams

@@ -3381,7 +3381,9 @@ caseHotp = withSynth "13" $ \env -> do
     generateKey env (GenSym "GENERIC" 32)
   assertEqual "generic length" 32 (BS.length g32)
   expectBadParam "generic-0 rejected" =<< generateKey env (GenSym "GENERIC" 0)
-  expectBadParam "generic-256 rejected" =<< generateKey env (GenSym "GENERIC" 256)
+  (KeyBytes long, Nothing) <- expectOk "gen generic-1024" =<< generateKey env (GenSym "GENERIC" 1024)
+  assertEqual "generic-1024 length" 1024 (BS.length long)
+  expectBadParam "generic-1025 rejected" =<< generateKey env (GenSym "GENERIC" 1025)
   (KeyBytes d24, Nothing) <- expectOk "des3 backend" =<<
     generateKey env (GenSym "DES3" 24)
   assertEqual "des3 length" 24 (BS.length d24)
