@@ -505,19 +505,78 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 0 && mi.ulMaxKeySize == 0 &&
             mi.flags == CKF_DIGEST,
         "SHA256 info: digest-only, no key sizes");
-  rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_AES_KEY_GEN, &mi);
-  CHECK(rv == CKR_OK && mi.ulMinKeySize == 128 && mi.ulMaxKeySize == 256 &&
-            mi.flags == CKF_GENERATE,
-        "AES_KEY_GEN info: generate-only, 128-256 bits");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_AES_CBC_PAD, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 16 && mi.ulMaxKeySize == 32 &&
             mi.flags == (CKF_ENCRYPT | CKF_DECRYPT | CKF_MESSAGE_ENCRYPT |
                          CKF_MESSAGE_DECRYPT),
         "AES_CBC_PAD info: 16..32, encrypt/decrypt, message encrypt/decrypt");
-  rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_RSA_PKCS_KEY_PAIR_GEN, &mi);
-  CHECK(rv == CKR_OK && mi.ulMinKeySize == 0 && mi.ulMaxKeySize == 0 &&
-            mi.flags == CKF_GENERATE_KEY_PAIR,
-        "RSA_KEY_PAIR_GEN info: generate-pair-only, 0/0 bounds");
+  {
+    /* Key generators: each in the unit its own section of the
+     * standard names (bytes for most secret keys; bits for RSA
+     * moduli, EC fields, generic secrets, RC2 and RC4). */
+    static const struct { CK_MECHANISM_TYPE mech; CK_ULONG lo, hi; } gens[] = {
+      { CKM_RSA_PKCS_KEY_PAIR_GEN, 2048, 4096 },
+      { CKM_EC_KEY_PAIR_GEN, 160, 571 },
+      { CKM_EC_KEY_PAIR_GEN_W_EXTRA_BITS, 160, 571 },
+      { CKM_AES_KEY_GEN, 16, 32 },
+      { CKM_AES_XTS_KEY_GEN, 32, 64 },
+      { CKM_ARIA_KEY_GEN, 16, 32 },
+      { CKM_CAMELLIA_KEY_GEN, 16, 32 },
+      { CKM_TWOFISH_KEY_GEN, 16, 32 },
+      { CKM_BLOWFISH_KEY_GEN, 4, 56 },
+      { CKM_CAST_KEY_GEN, 1, 8 },
+      { CKM_CAST3_KEY_GEN, 1, 8 },
+      { CKM_CAST128_KEY_GEN, 1, 16 },
+      { CKM_RC5_KEY_GEN, 1, 255 },
+      { CKM_DES_KEY_GEN, 8, 8 },
+      { CKM_DES2_KEY_GEN, 16, 16 },
+      { CKM_DES3_KEY_GEN, 16, 24 },
+      { CKM_CDMF_KEY_GEN, 8, 8 },
+      { CKM_IDEA_KEY_GEN, 16, 16 },
+      { CKM_SEED_KEY_GEN, 16, 16 },
+      { CKM_SKIPJACK_KEY_GEN, 12, 12 },
+      { CKM_BATON_KEY_GEN, 40, 40 },
+      { CKM_JUNIPER_KEY_GEN, 40, 40 },
+      { CKM_GOST28147_KEY_GEN, 32, 32 },
+      { CKM_CHACHA20_KEY_GEN, 32, 32 },
+      { CKM_SALSA20_KEY_GEN, 32, 32 },
+      { CKM_POLY1305_KEY_GEN, 32, 32 },
+      { CKM_HOTP_KEY_GEN, 16, 64 },
+      { CKM_HKDF_KEY_GEN, 1, 255 },
+      { CKM_SSL3_PRE_MASTER_KEY_GEN, 48, 48 },
+      { CKM_TLS_PRE_MASTER_KEY_GEN, 48, 48 },
+      { CKM_WTLS_PRE_MASTER_KEY_GEN, 20, 255 },
+      { CKM_SHA_1_KEY_GEN, 1, 255 },
+      { CKM_SHA224_KEY_GEN, 1, 255 },
+      { CKM_SHA256_KEY_GEN, 1, 255 },
+      { CKM_SHA384_KEY_GEN, 1, 255 },
+      { CKM_SHA512_KEY_GEN, 1, 255 },
+      { CKM_SHA512_224_KEY_GEN, 1, 255 },
+      { CKM_SHA512_256_KEY_GEN, 1, 255 },
+      { CKM_SHA512_T_KEY_GEN, 1, 255 },
+      { CKM_SHA3_224_KEY_GEN, 1, 255 },
+      { CKM_SHA3_256_KEY_GEN, 1, 255 },
+      { CKM_SHA3_384_KEY_GEN, 1, 255 },
+      { CKM_SHA3_512_KEY_GEN, 1, 255 },
+      { CKM_BLAKE2B_160_KEY_GEN, 1, 255 },
+      { CKM_BLAKE2B_256_KEY_GEN, 1, 255 },
+      { CKM_BLAKE2B_384_KEY_GEN, 1, 255 },
+      { CKM_BLAKE2B_512_KEY_GEN, 1, 255 },
+      { CKM_GENERIC_SECRET_KEY_GEN, 8, 2040 },
+      { CKM_RC2_KEY_GEN, 8, 1024 },
+      { CKM_RC4_KEY_GEN, 8, 2040 },
+    };
+    size_t g;
+    for (g = 0; g < sizeof(gens) / sizeof(gens[0]); g++) {
+      rv = tbl32->C_GetMechanismInfo(slotsL[0], gens[g].mech, &mi);
+      if (rv != CKR_OK || mi.ulMinKeySize != gens[g].lo ||
+          mi.ulMaxKeySize != gens[g].hi) {
+        printf("keygen 0x%lx reports %lu..%lu\n", (unsigned long)gens[g].mech,
+               (unsigned long)mi.ulMinKeySize, (unsigned long)mi.ulMaxKeySize);
+        CHECK(0, "key generator size range");
+      }
+    }
+  }
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_RSA_PKCS, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 512 && mi.ulMaxKeySize == 4096 &&
             mi.flags == (CKF_SIGN | CKF_VERIFY | CKF_ENCRYPT | CKF_DECRYPT |

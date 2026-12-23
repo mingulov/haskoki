@@ -9,8 +9,8 @@
           "CKF_GENERATE_KEY_PAIR"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "max_key_size": 4096,
+        "min_key_size": 2048
       },
       "notes": "pairgen (templates via the template rules; 2048/3072/4096 bits via rsaBitsOf, odd exponent >= 3 defaulting to 65537 via rsaExponentOf; GenRsa). Real execution pinned by KeyManagementSpec caseRealRsaKeygen (fresh keys sign/verify; components stamped by stampPairComponents; no KAT possible for randomized generation). Synthetic execution is deterministic DER around PRF components. Bounds 0/0 unspecified (discrete sizes).",
       "numeric_id": "0x00000000",
@@ -9687,9 +9687,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 64,
-        "max_key_size": 64
+        "key_size_unit": "bytes",
+        "min_key_size": 8,
+        "max_key_size": 8
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 8-byte CKK_DES keys with parity bits set per FIPS 46-3 (driver-side, both backends). Weak keys may mint (token-dependent per the standard). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000120",
@@ -10182,9 +10182,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 128,
-        "max_key_size": 128
+        "key_size_unit": "bytes",
+        "min_key_size": 16,
+        "max_key_size": 16
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 16-byte double-length CKK_DES2 keys with parity bits set per FIPS 46-3 (driver-side, both backends). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000130",
@@ -10255,9 +10255,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "max_key_size": 192,
-        "min_key_size": 128
+        "key_size_unit": "bytes",
+        "max_key_size": 24,
+        "min_key_size": 16
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via the CKA_VALUE_LEN template attribute (absent: three-key, 24 bytes). DES3 lengths 128/192 bits (two-key/three-key). Deterministic per (seed, operation) stream on synthetic. Real execution pinned (OpenSSLSpec caseSymKeygen: fresh DES3-16/24 DRBG bytes via hsk_ossl4_rand_bytes; KeyManagementSpec caseDes3Keygen: plans mint 16/24-byte handles, off-geometry refuses).",
       "numeric_id": "0x00000131",
@@ -11146,9 +11146,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 64,
-        "max_key_size": 64
+        "key_size_unit": "bytes",
+        "min_key_size": 8,
+        "max_key_size": 8
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 8-byte CKK_CDMF keys with parity bits set per FIPS 46-3 (driver-side, both backends). Weak keys may mint (token-dependent per the standard). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000140",
@@ -14091,9 +14091,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "max_key_size": 512,
-        "min_key_size": 128
+        "key_size_unit": "bytes",
+        "max_key_size": 64,
+        "min_key_size": 16
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via the CKA_VALUE_LEN template attribute (16-64 bytes). Real execution here (was synthetic-only like CKM_AES_KEY_GEN). Deterministic per (seed, operation) stream, domain-separated from AES. Real execution pinned (OpenSSLSpec caseSymKeygen: fresh HOTP-20 DRBG bytes via hsk_ossl4_rand_bytes).",
       "numeric_id": "0x00000290",
@@ -14618,9 +14618,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002b3",
@@ -14980,9 +14980,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002b8",
@@ -15342,9 +15342,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002c3",
@@ -15704,9 +15704,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000002d3",
@@ -15777,9 +15777,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 64
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 8
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-8 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000300",
@@ -16272,9 +16272,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 64
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 8
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-8 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000310",
@@ -16769,9 +16769,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 128
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 16
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-16 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000320",
@@ -17274,9 +17274,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL (wordsize/rounds params live on the cipher ops, not keygen); the length arrives via CKA_VALUE_LEN (1-255 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000330",
@@ -17535,9 +17535,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 128,
-        "max_key_size": 128
+        "key_size_unit": "bytes",
+        "min_key_size": 16,
+        "max_key_size": 16
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 16-byte CKK_IDEA keys. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000340",
@@ -18498,9 +18498,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 384,
-        "max_key_size": 384
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "Reviewed: the 2-byte CK_VERSION parameter is required and its bytes lead the 48-byte CKK_GENERIC_SECRET key; a missing CKA_VALUE_LEN defaults to 48 (mirrors TLS). Planner pinned (KeyManagementSpec caseTlsPremasterKeygen/caseSsl3PremasterKeygen/caseWtlsPremasterKeygen + DecodedRequestSpec casePremasterViaC); backends mint the random tail under TLS-PRE-MASTER/WTLS-PRE-MASTER labels (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000370",
@@ -18811,9 +18811,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 384,
-        "max_key_size": 384
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "Reviewed: the 2-byte CK_VERSION parameter is required and its bytes lead the 48-byte CKK_GENERIC_SECRET key; a missing CKA_VALUE_LEN defaults to 48. Planner pinned (KeyManagementSpec caseTlsPremasterKeygen/caseSsl3PremasterKeygen/caseWtlsPremasterKeygen + DecodedRequestSpec casePremasterViaC); backends mint the random tail under TLS-PRE-MASTER/WTLS-PRE-MASTER labels (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000374",
@@ -21582,9 +21582,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 160,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 20,
+        "max_key_size": 255
       },
       "notes": "Reviewed: the 1-byte version parameter is required and leads a variable-length (20-255 byte) CKK_GENERIC_SECRET key; CKA_VALUE_LEN is required. Planner pinned (KeyManagementSpec caseTlsPremasterKeygen/caseSsl3PremasterKeygen/caseWtlsPremasterKeygen + DecodedRequestSpec casePremasterViaC); backends mint the random tail under TLS-PRE-MASTER/WTLS-PRE-MASTER labels (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x000003d0",
@@ -22555,9 +22555,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 128,
-        "max_key_size": 256
+        "key_size_unit": "bytes",
+        "min_key_size": 16,
+        "max_key_size": 32
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (16/24/32 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000550",
@@ -23497,9 +23497,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 128,
-        "max_key_size": 256
+        "key_size_unit": "bytes",
+        "min_key_size": 16,
+        "max_key_size": 32
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (16/24/32 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000560",
@@ -24312,9 +24312,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 128,
-        "max_key_size": 128
+        "key_size_unit": "bytes",
+        "min_key_size": 16,
+        "max_key_size": 16
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 16-byte CKK_SEED keys. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00000650",
@@ -24957,9 +24957,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 96,
-        "max_key_size": 96
+        "key_size_unit": "bytes",
+        "min_key_size": 12,
+        "max_key_size": 12
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 12-byte CKK_SKIPJACK MEK per the key-object table (content opaque: cipher unserved). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001000",
@@ -25545,9 +25545,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 320,
-        "max_key_size": 320
+        "key_size_unit": "bytes",
+        "min_key_size": 40,
+        "max_key_size": 40
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 40-byte CKK_BATON MEK. The 160 checksum bits mint random: the checksum algorithm is not in the standard. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001030",
@@ -25837,8 +25837,8 @@
           "CKF_GENERATE_KEY_PAIR"
         ],
         "key_size_unit": "bits",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "max_key_size": 571,
+        "min_key_size": 160
       },
       "notes": "pairgen (templates via the template rules; all 22 Der.curveTable rows via ecCurveOf; GenEc). Real execution pinned by KeyManagementSpec caseRealEcKeygen (fresh keys sign/verify; no KAT possible for randomized generation). Bounds 0/0 unspecified (curve-dependent).",
       "numeric_id": "0x00001040",
@@ -27662,9 +27662,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 320,
-        "max_key_size": 320
+        "key_size_unit": "bytes",
+        "min_key_size": 40,
+        "max_key_size": 40
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 40-byte CKK_JUNIPER MEK. The 160 checksum bits mint random: the checksum algorithm is not in the standard. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001060",
@@ -28068,9 +28068,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 256,
-        "max_key_size": 512
+        "key_size_unit": "bytes",
+        "min_key_size": 32,
+        "max_key_size": 64
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (32/64 bytes: double-length CKK_AES_XTS keys). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001072",
@@ -28141,9 +28141,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "max_key_size": 256,
-        "min_key_size": 128
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via the CKA_VALUE_LEN template attribute (template plumbing is implemented; the synthetic engine takes bits directly). AES lengths 128/192/256 bits. Deterministic per (seed, operation) stream. Real execution pinned (OpenSSLSpec caseSymKeygen: fresh AES-16/24/32 DRBG bytes via hsk_ossl4_rand_bytes; consumer_roundtrip AES-128 keygen with CKA_VALUE randomness proof).",
       "numeric_id": "0x00001080",
@@ -29869,9 +29869,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 32,
-        "max_key_size": 448
+        "key_size_unit": "bytes",
+        "min_key_size": 4,
+        "max_key_size": 56
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (4-56 bytes: 32-448 bits). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001090",
@@ -30064,9 +30064,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 128,
-        "max_key_size": 256
+        "key_size_unit": "bytes",
+        "min_key_size": 16,
+        "max_key_size": 32
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (16/24/32 bytes: the three Twofish key sizes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001092",
@@ -30993,9 +30993,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 256,
-        "max_key_size": 256
+        "key_size_unit": "bytes",
+        "min_key_size": 32,
+        "max_key_size": 32
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 32-byte CKK_GOST28147 keys (little-endian order per the key table). CKA_GOST28147_PARAMS is unserved. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001220",
@@ -31210,9 +31210,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "max_key_size": 256,
-        "min_key_size": 256
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 32
       },
       "notes": "ChaCha20 keygen mints exact-32-byte (256-bit) CKK_CHACHA20 keys; the length arrives via CKA_VALUE_LEN (any other length is inconsistent, a missing length incomplete \u2014 the HOTP explicit-length precedent).",
       "numeric_id": "0x00001225",
@@ -31390,9 +31390,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 256,
-        "max_key_size": 256
+        "key_size_unit": "bytes",
+        "min_key_size": 32,
+        "max_key_size": 32
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 32-byte CKK_POLY1305 keys (256 bits; no keygen prose in the standard beyond the key table). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00001227",
@@ -31577,8 +31577,8 @@
           "CKF_GENERATE_KEY_PAIR"
         ],
         "key_size_unit": "bits",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "min_key_size": 160,
+        "max_key_size": 571
       },
       "notes": "pairgen: plans exactly like CKM_EC_KEY_PAIR_GEN (same templates, GenEc) \u2014 the FIPS 186-5 B.4.2 extra-bits method is unobservable from the outside (keys are uniform in range either way), so the backend draws full-entropy keys identically. Planner equivalence pinned (KeyManagementSpec caseEcExtraBitsPlanner). Bounds 0/0 unspecified (curve-dependent).",
       "numeric_id": "0x0000140b",
@@ -33112,9 +33112,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004003",
@@ -33185,9 +33185,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004004",
@@ -33258,9 +33258,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004005",
@@ -33331,9 +33331,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004006",
@@ -33404,9 +33404,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004007",
@@ -33477,9 +33477,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004008",
@@ -33550,9 +33550,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004009",
@@ -33623,9 +33623,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000400a",
@@ -34088,9 +34088,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004010",
@@ -34525,9 +34525,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x00004015",
@@ -34962,9 +34962,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000401a",
@@ -35394,9 +35394,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "max_key_size": 2040,
-        "min_key_size": 8
+        "key_size_unit": "bytes",
+        "max_key_size": 255,
+        "min_key_size": 1
       },
       "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-255 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width (fixed-64 widened in slice 11a). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000401f",
@@ -35974,9 +35974,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 8,
-        "max_key_size": 2040
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 255
       },
       "notes": "Reviewed: mechanism parameters are NULL; CKA_VALUE_LEN is required (1-255 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000402c",
@@ -36047,9 +36047,9 @@
         "flags": [
           "CKF_GENERATE"
         ],
-        "key_size_unit": "bits",
-        "min_key_size": 256,
-        "max_key_size": 256
+        "key_size_unit": "bytes",
+        "min_key_size": 32,
+        "max_key_size": 32
       },
       "notes": "Reviewed: mechanism parameters are NULL; fixed 32-byte CKK_SALSA20 keys (256 bits). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
       "numeric_id": "0x0000402d",

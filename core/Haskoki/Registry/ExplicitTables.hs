@@ -120,9 +120,9 @@ dAESKeyGen = Descriptor
   -- CKA_VALUE_LEN template attribute, not via pParameter.
   , descCodec = Just noParams
   , descRoutes = [synthRoute OpGenerateKey "CKM_AES_KEY_GEN"]
-  , descKeyUnit = KeyBits
-  , descMinKey = 128
-  , descMaxKey = 256
+  , descKeyUnit = KeyBytes
+  , descMinKey = 16
+  , descMaxKey = 32
   }
 
 -- | @CKM_HOTP_KEY_GEN@: mechanism parameters are NULL;
@@ -132,7 +132,7 @@ dAESKeyGen = Descriptor
 dHotpKeyGen :: Descriptor
 dHotpKeyGen = promotedDesc "CKM_HOTP_KEY_GEN" allBaselines FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_HOTP_KEY_GEN"]
-  KeyBits 128 512
+  KeyBytes 16 64
 
 -- | @CKM_DES3_KEY_GEN@: mechanism parameters are NULL;
 -- the length arrives via the @CKA_VALUE_LEN@ template attribute
@@ -140,7 +140,7 @@ dHotpKeyGen = promotedDesc "CKM_HOTP_KEY_GEN" allBaselines FamilyKeyGen
 dDES3KeyGen :: Descriptor
 dDES3KeyGen = promotedDesc "CKM_DES3_KEY_GEN" allBaselines FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_DES3_KEY_GEN"]
-  KeyBits 128 192
+  KeyBytes 16 24
 
 -- | @CKM_BLAKE2B_512_KEY_GEN@: mechanism parameters are NULL;
 -- the length arrives via the @CKA_VALUE_LEN@ template attribute
@@ -150,16 +150,16 @@ dBlake2b512KeyGen :: Descriptor
 dBlake2b512KeyGen = promotedDesc "CKM_BLAKE2B_512_KEY_GEN"
   [Pkcs11_3_0, Pkcs11_3_1, Pkcs11_3_2] FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_BLAKE2B_512_KEY_GEN"]
-  KeyBits 8 2040
+  KeyBytes 1 255
 
 -- | @CKM_CHACHA20_KEY_GEN@: mechanism parameters are NULL; the
 -- length arrives via the @CKA_VALUE_LEN@ template attribute
--- (exactly 32 bytes / 256 bits). Arrived in 3.0.
+-- (exactly 32 bytes). Arrived in 3.0.
 dChacha20KeyGen :: Descriptor
 dChacha20KeyGen = promotedDesc "CKM_CHACHA20_KEY_GEN"
   [Pkcs11_3_0, Pkcs11_3_1, Pkcs11_3_2] FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_CHACHA20_KEY_GEN"]
-  KeyBits 256 256
+  KeyBytes 32 32
 
 -- | @CKM_GENERIC_SECRET_KEY_GEN@: mechanism parameters are NULL;
 -- the length arrives via the @CKA_VALUE_LEN@ template attribute
@@ -173,54 +173,55 @@ dGenericSecretKeyGen = promotedDesc "CKM_GENERIC_SECRET_KEY_GEN" allBaselines Fa
 -- | The keygen sweep (slice 11a): one descriptor per reviewed
 -- fixed, discrete and ranged symmetric keygen. Mechanism
 -- parameters are NULL throughout; the length arrives via
--- @CKA_VALUE_LEN@ (fixed sizes default when absent). Bounds are
--- bits, mirroring the planner table.
+-- @CKA_VALUE_LEN@ (fixed sizes default when absent). Bounds mirror
+-- the planner table, in the unit each mechanism's section of the
+-- standard names (bits for RC2 and RC4, bytes otherwise).
 keygenSweepDescs :: [Descriptor]
 keygenSweepDescs = map mkSweep keygenSweepRows
   where
-    mkSweep (name, baseline, lo, hi) = promotedDesc name baseline FamilyKeyGen
+    mkSweep (name, baseline, unit, lo, hi) = promotedDesc name baseline FamilyKeyGen
       noParams [synthRoute OpGenerateKey name]
-      KeyBits lo hi
+      unit lo hi
     v3 = [Pkcs11_3_0, Pkcs11_3_1, Pkcs11_3_2]
     keygenSweepRows =
-      [ ("CKM_DES_KEY_GEN", allBaselines, 64, 64)
-      , ("CKM_DES2_KEY_GEN", allBaselines, 128, 128)
-      , ("CKM_CDMF_KEY_GEN", allBaselines, 64, 64)
-      , ("CKM_IDEA_KEY_GEN", allBaselines, 128, 128)
-      , ("CKM_SEED_KEY_GEN", allBaselines, 128, 128)
-      , ("CKM_SKIPJACK_KEY_GEN", allBaselines, 96, 96)
-      , ("CKM_BATON_KEY_GEN", allBaselines, 320, 320)
-      , ("CKM_JUNIPER_KEY_GEN", allBaselines, 320, 320)
-      , ("CKM_GOST28147_KEY_GEN", allBaselines, 256, 256)
-      , ("CKM_SALSA20_KEY_GEN", v3, 256, 256)
-      , ("CKM_POLY1305_KEY_GEN", v3, 256, 256)
-      , ("CKM_ARIA_KEY_GEN", allBaselines, 128, 256)
-      , ("CKM_CAMELLIA_KEY_GEN", allBaselines, 128, 256)
-      , ("CKM_TWOFISH_KEY_GEN", allBaselines, 128, 256)
-      , ("CKM_AES_XTS_KEY_GEN", allBaselines, 256, 512)
-      , ("CKM_CAST_KEY_GEN", allBaselines, 8, 64)
-      , ("CKM_CAST3_KEY_GEN", allBaselines, 8, 64)
-      , ("CKM_CAST128_KEY_GEN", allBaselines, 8, 128)
-      , ("CKM_RC2_KEY_GEN", allBaselines, 8, 1024)
-      , ("CKM_RC4_KEY_GEN", allBaselines, 8, 2040)
-      , ("CKM_RC5_KEY_GEN", allBaselines, 8, 2040)
-      , ("CKM_BLOWFISH_KEY_GEN", allBaselines, 32, 448)
-      , ("CKM_HKDF_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA_1_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA224_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA256_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA384_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA512_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA512_224_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA512_256_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA512_T_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA3_224_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA3_256_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA3_384_KEY_GEN", v3, 8, 2040)
-      , ("CKM_SHA3_512_KEY_GEN", v3, 8, 2040)
-      , ("CKM_BLAKE2B_160_KEY_GEN", v3, 8, 2040)
-      , ("CKM_BLAKE2B_256_KEY_GEN", v3, 8, 2040)
-      , ("CKM_BLAKE2B_384_KEY_GEN", v3, 8, 2040)
+      [ ("CKM_DES_KEY_GEN", allBaselines, KeyBytes, 8, 8)
+      , ("CKM_DES2_KEY_GEN", allBaselines, KeyBytes, 16, 16)
+      , ("CKM_CDMF_KEY_GEN", allBaselines, KeyBytes, 8, 8)
+      , ("CKM_IDEA_KEY_GEN", allBaselines, KeyBytes, 16, 16)
+      , ("CKM_SEED_KEY_GEN", allBaselines, KeyBytes, 16, 16)
+      , ("CKM_SKIPJACK_KEY_GEN", allBaselines, KeyBytes, 12, 12)
+      , ("CKM_BATON_KEY_GEN", allBaselines, KeyBytes, 40, 40)
+      , ("CKM_JUNIPER_KEY_GEN", allBaselines, KeyBytes, 40, 40)
+      , ("CKM_GOST28147_KEY_GEN", allBaselines, KeyBytes, 32, 32)
+      , ("CKM_SALSA20_KEY_GEN", v3, KeyBytes, 32, 32)
+      , ("CKM_POLY1305_KEY_GEN", v3, KeyBytes, 32, 32)
+      , ("CKM_ARIA_KEY_GEN", allBaselines, KeyBytes, 16, 32)
+      , ("CKM_CAMELLIA_KEY_GEN", allBaselines, KeyBytes, 16, 32)
+      , ("CKM_TWOFISH_KEY_GEN", allBaselines, KeyBytes, 16, 32)
+      , ("CKM_AES_XTS_KEY_GEN", allBaselines, KeyBytes, 32, 64)
+      , ("CKM_CAST_KEY_GEN", allBaselines, KeyBytes, 1, 8)
+      , ("CKM_CAST3_KEY_GEN", allBaselines, KeyBytes, 1, 8)
+      , ("CKM_CAST128_KEY_GEN", allBaselines, KeyBytes, 1, 16)
+      , ("CKM_RC2_KEY_GEN", allBaselines, KeyBits, 8, 1024)
+      , ("CKM_RC4_KEY_GEN", allBaselines, KeyBits, 8, 2040)
+      , ("CKM_RC5_KEY_GEN", allBaselines, KeyBytes, 1, 255)
+      , ("CKM_BLOWFISH_KEY_GEN", allBaselines, KeyBytes, 4, 56)
+      , ("CKM_HKDF_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA_1_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA224_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA256_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA384_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA512_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA512_224_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA512_256_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA512_T_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA3_224_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA3_256_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA3_384_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA3_512_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_BLAKE2B_160_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_BLAKE2B_256_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_BLAKE2B_384_KEY_GEN", v3, KeyBytes, 1, 255)
       ]
 
 -- | The pre-master keygens (slice 11a, phase 2): unlike the
@@ -231,30 +232,30 @@ premasterDescs :: [Descriptor]
 premasterDescs =
   [ (promotedDesc "CKM_TLS_PRE_MASTER_KEY_GEN" allBaselines FamilyKeyGen
       (ParameterCodec "ck-version" 1) [synthRoute OpGenerateKey "CKM_TLS_PRE_MASTER_KEY_GEN"]
-      KeyBits 384 384)
+      KeyBytes 48 48)
   , (promotedDesc "CKM_SSL3_PRE_MASTER_KEY_GEN" allBaselines FamilyKeyGen
       (ParameterCodec "ck-version" 1) [synthRoute OpGenerateKey "CKM_SSL3_PRE_MASTER_KEY_GEN"]
-      KeyBits 384 384)
+      KeyBytes 48 48)
   , (promotedDesc "CKM_WTLS_PRE_MASTER_KEY_GEN" allBaselines FamilyKeyGen
       (ParameterCodec "ck-byte" 1) [synthRoute OpGenerateKey "CKM_WTLS_PRE_MASTER_KEY_GEN"]
-      KeyBits 160 2040)
+      KeyBytes 20 255)
   ]
 
 dECKeyPairGen :: Descriptor
 dECKeyPairGen = promotedDesc "CKM_EC_KEY_PAIR_GEN" allBaselines FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_EC_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBits 0 0
+  KeyBits 160 571
 
 dECExtraBitsKeyPairGen :: Descriptor
 dECExtraBitsKeyPairGen = promotedDesc "CKM_EC_KEY_PAIR_GEN_W_EXTRA_BITS"
   [Pkcs11_3_0, Pkcs11_3_1, Pkcs11_3_2] FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_EC_KEY_PAIR_GEN_W_EXTRA_BITS" ["A20", "A37"]]
-  KeyBits 0 0
+  KeyBits 160 571
 
 dRsaPkcsKeyPairGen :: Descriptor
 dRsaPkcsKeyPairGen = promotedDesc "CKM_RSA_PKCS_KEY_PAIR_GEN" allBaselines FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_RSA_PKCS_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBits 0 0
+  KeyBits 2048 4096
 
 dMlKemKeyPairGen :: Descriptor
 dMlKemKeyPairGen = promotedDesc "CKM_ML_KEM_KEY_PAIR_GEN" [Pkcs11_3_2] FamilyKeyPair

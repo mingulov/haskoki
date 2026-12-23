@@ -541,7 +541,7 @@ caseJsonProjection = do
         [ "schema 1"
         , "mech|0x00000250|CKM_SHA256||digest|no-params/1|not-applicable:0-0|digest:A16,A37,A39"
         , "mech|0x00000251|CKM_SHA256_HMAC||mac|no-params/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39"
-        , "mech|0x00001080|CKM_AES_KEY_GEN||keygen|no-params/1|bits:128-256|generate-key:A37"
+        , "mech|0x00001080|CKM_AES_KEY_GEN||keygen|no-params/1|bytes:16-32|generate-key:A37"
         , "mech|0x00000350|CKM_GENERIC_SECRET_KEY_GEN||keygen|no-params/1|bits:8-2040|generate-key:A37"
         , "mech|0x00001082|CKM_AES_CBC||cipher|iv-bytes/1|bytes:16-32|authenticated-unwrap:A23,A37;authenticated-wrap:A23,A37;decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39"
         , "mech|0x00001087|CKM_AES_GCM||aead|gcm-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39"
