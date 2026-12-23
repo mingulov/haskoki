@@ -62,7 +62,7 @@ foreign import ccall safe "ctl_token.h hsk_tk_link"
   tkLink :: Ptr Tk -> Ptr CChar -> CSize -> IO CInt
 foreign import ccall safe "ctl_token.h hsk_tk_create"
   tkCreate
-    :: Ptr Tk -> CString -> CInt -> CString -> CInt
+    :: Ptr Tk -> CString -> CString -> CInt
     -> Ptr CChar -> CSize -> Ptr CChar -> CSize -> IO CInt
 
 data Args = Args
@@ -106,7 +106,6 @@ parseArgs = go (Args Nothing Nothing Nothing Nothing Nothing Nothing False [])
 data Plan = Plan
   { pDir :: FilePath
   , pLabels :: [String] -- ^ every token, slot 0 first
-  , pNamed :: String -- ^ the token that gets the objects
   , pUserPin :: String
   , pSoPin :: String
   , pSeed :: Bool
@@ -121,19 +120,14 @@ plan a dir = do
       Just n | n >= 1, n <= 16 -> Right n
       _ -> Left ("--slots must be 1..16, not " ++ s)
   let label = maybe homeLabel id (aLabel a)
-      -- Slot 0 is always haskoki-demo (C_InitToken and the config both
-      -- hold it there), so a token with another name goes after it.
-      named = label : [label ++ "-" ++ show n | n <- [2 .. slots]]
-      labels = [homeLabel | label /= homeLabel] ++ named
-  when (length labels > 16) $
-    Left "--slots: 16 tokens at most, haskoki-demo in slot 0 included"
-  unless (not (null label) && all printable label && all ((<= 32) . length) named) $
+      labels = label : [label ++ "-" ++ show n | n <- [2 .. slots]]
+  unless (not (null label) && all printable label && all ((<= 32) . length) labels) $
     Left ("the token label must be 1..32 printable ASCII characters"
           ++ (if slots > 1 then ", with room for the -N suffix of --slots" else ""))
   userPin <- pin "--user-pin" (maybe "1234" id (aUserPin a))
   soPin <- pin "--so-pin" (maybe "5678" id (aSoPin a))
   when (any isControl dir) $ Left "the directory name has control characters"
-  pure (Plan dir labels label userPin soPin (aSeed a) (aImports a))
+  pure (Plan dir labels userPin soPin (aSeed a) (aImports a))
   where
     printable c = c >= ' ' && c <= '~'
     pin name p = case checkPinLength (effectivePolicy defaultRules) (length p) of
@@ -143,9 +137,9 @@ plan a dir = do
 homeLabel :: String
 homeLabel = let (l, _, _) = homeCatalogEntry in l
 
--- | The slot of the token that gets the objects.
-namedSlot :: Plan -> Int
-namedSlot p = if pNamed p == homeLabel then 0 else 1
+-- | The token in slot 0, which gets the objects.
+firstLabel :: Plan -> String
+firstLabel = concat . take 1 . pLabels
 
 usage :: String
 usage = "usage: haskoki-ctl token new --dir DIR [--label NAME] [--user-pin PIN] "
@@ -281,7 +275,7 @@ createToken tk p modulePath =
   withCString modulePath $ \cmod ->
   withCString (pUserPin p) $ \cuser ->
   allocaBytes reportLen $ \report -> do
-    r <- native (tkCreate tk cmod (fromIntegral (namedSlot p)) cuser
+    r <- native (tkCreate tk cmod cuser
                   (if pSeed p then 1 else 0) report (fromIntegral reportLen))
     either (pure . Left) (\() -> Right <$> peekCString report) r
   where reportLen = 65536
@@ -368,13 +362,13 @@ summary p modulePath report = unlines $
   [ ""
   , "A test token: do not put real keys in it. To use it:"
   , "  . " ++ shellQuote (pDir p </> "env.sh")
-  , "  pkcs11-tool --module \"$HASKOKI_MODULE\" --token-label " ++ shellQuote (pNamed p)
+  , "  pkcs11-tool --module \"$HASKOKI_MODULE\" --token-label " ++ shellQuote (firstLabel p)
     ++ " --login --pin \"$HASKOKI_USER_PIN\" --list-objects"
   ]
   where
     objectLines = case lines report of
       [] -> ["  objects:  none (see --seed-keys and --import)"]
-      ls -> ("  objects on \"" ++ pNamed p ++ "\" (type, label, CKA_ID):") : map (("    " ++) . object) ls
+      ls -> ("  objects on \"" ++ firstLabel p ++ "\" (type, label, CKA_ID):") : map (("    " ++) . object) ls
     object line = case splitBar line of
       [kind, ty, label, hex] ->
         pad 12 kind ++ pad 8 ty ++ pad 16 label ++ " " ++ hex

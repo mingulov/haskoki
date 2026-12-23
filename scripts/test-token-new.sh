@@ -78,6 +78,20 @@ for d in r1 r2 r3 r4 r5 r6 r7 r8; do
   [ ! -e "$d" ] || fail "refusal left $d behind"
 done
 
+# --- more tokens, and a config that no longer matches the store ------------
+"$CTL" token new --dir three --label ci --slots 3 > three.out || fail "token new --slots"
+grep -q 'slot 0 "ci" slot 1 "ci-2" slot 2 "ci-3"$' three.out \
+  || { cat three.out; fail "--slots does not name ci, ci-2, ci-3 from slot 0"; }
+sed 's/"ci"/"renamed"/' three/haskoki.toml > renamed.toml
+cp three/token.sqlite three.before
+"$CTL" store check --path three/token.sqlite --config renamed.toml > check.out 2>&1 \
+  && fail "store check accepts a renamed slot 0"
+grep -q 'ci' check.out && grep -q 'renamed' check.out \
+  || { cat check.out; fail "the refusal does not name both labels"; }
+cmp -s three.before three/token.sqlite || fail "a refused check changed the store"
+"$CTL" store check --path three/token.sqlite --config three/haskoki.toml > /dev/null \
+  || fail "the matching config no longer passes"
+
 # --- seeded and imported keys ----------------------------------------------
 # Keys as users have them: PKCS#8 and the traditional RSA and EC forms, a
 # certificate named after its key and one that is not.
@@ -94,7 +108,7 @@ q genpkey -algorithm ED25519 -out ed.pem
   --import app.pem app.crt legacy.key --import ec.key server-cert.pem ed.pem \
   > full.out || fail "token new with keys refused"
 cat full.out
-grep -q 'slot 1 "ci"' full.out || fail "the named token is not reported in slot 1"
+grep -q 'tokens: *slot 0 "ci"$' full.out || fail "want exactly one token, ci in slot 0"
 for want in "private key +RSA +seed-rsa +01" "certificate +X.509 +seed-rsa +01" \
     "private key +EC +seed-ec +02" "certificate +X.509 +seed-ec +02" \
     "private key +Ed25519 +seed-ed25519 +03" "secret key +AES +seed-aes +04" \

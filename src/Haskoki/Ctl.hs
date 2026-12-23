@@ -612,7 +612,7 @@ fixtureSoPin = "5678"
 
 -- | The slot-0 token label of the config: the first @[tokens]@
 -- catalog label, or the home-token default when the section is
--- absent (the slot-0 stability anchor keeps both spellings equal).
+-- absent.
 slotZeroLabel :: Config -> String
 slotZeroLabel cfg = case tcEntries (cfgTokens cfg) of
   ((label, _, _) : _) -> label

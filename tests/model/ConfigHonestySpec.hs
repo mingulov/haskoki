@@ -1332,9 +1332,8 @@ caseUtf8CommentLoads = withTimeout "utf-8 comment" $ do
       Right _ -> pure ()
       Left err -> assertFailure ("utf-8 comment must load, got: " ++ show err)
 
--- A UTF-8 label behaves the same in every locale: here the slot-0
--- anchor fails (the label is not haskoki-demo), so both locales
--- answer the same typed invalid, never an exception.
+-- A UTF-8 label behaves the same in every locale: the ASCII gate
+-- answers the same typed invalid, never an exception.
 caseUtf8LabelTyped :: IO ()
 caseUtf8LabelTyped = withTimeout "utf-8 label" $ do
   let body = BS.concat
@@ -1392,8 +1391,8 @@ aUmlaut = BS.pack [0xC3, 0xA4]
 oUmlaut :: BS.ByteString
 oUmlaut = BS.pack [0xC3, 0xB6]
 
--- A non-ASCII slot-1 label is refused at load: the slot-0 anchor
--- passes, so only the ASCII gate can answer, naming the token.
+-- A non-ASCII slot-1 label is refused at load by the ASCII gate,
+-- naming the token.
 caseNonAsciiLabelRefused :: IO ()
 caseNonAsciiLabelRefused = withTimeout "non-ascii label" $ do
   let body = BS.concat

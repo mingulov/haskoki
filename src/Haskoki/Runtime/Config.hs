@@ -232,8 +232,7 @@ isCkrCodeName _ = False
 -- @user_pins@, plus the optional @token_ids@ stable identities
 -- held on 'cfgTokenIds' - the parser supports flat sections +
 -- string arrays only, no @[[tables]]@); slot = catalog index,
--- slot 0 MUST be @haskoki-demo@ (the stability anchor for every
--- existing single-slot pin). Catalog PINs are EXAMPLE-GRADE fixture
+-- labels unique. Catalog PINs are EXAMPLE-GRADE fixture
 -- material ("Do not use production secrets", the same discipline
 -- as the existing fixtures), and every configured PIN MUST
 -- satisfy the effective PIN length policy (currently 4..32
@@ -864,7 +863,7 @@ parseCkrOverrideEntry entry = case break (== ':') entry of
 -- uniquely labeled, at most 16 entries (the seating bound:
 -- 'Haskoki.Rules.rulesMaxTokens' via 'Haskoki.Session.admitToken'
 -- - exceeding it refuses the open loudly, never truncates
--- silently), headed by @haskoki-demo@, with labels fitting the
+-- silently), with labels fitting the
 -- 32-byte @CK_TOKEN_INFO@ label field, and with EVERY configured
 -- PIN satisfying the effective PIN length policy
 -- ('Haskoki.Session.checkPinLength').
@@ -890,13 +889,11 @@ parseTokenCatalog kvs labels soPins userPins
       ("tokens.labels/so_pins/user_pins lengths must match (ragged catalog): "
         ++ show (nL, nS, nU)))
   | null labels = Left (CfgInvalid
-      "tokens catalog must declare at least one token (slot 0 = haskoki-demo)")
+      "tokens catalog must declare at least one token")
   | any null labels = Left (CfgInvalid "tokens.labels must all be non-empty")
   | nub labels /= labels = Left (CfgInvalid "tokens.labels must be unique")
   | nL > 16 = Left (CfgInvalid
       ("tokens catalog exceeds 16 entries (the seating bound): " ++ show nL))
-  | slot0 /= "haskoki-demo" = Left (CfgInvalid
-      "tokens.labels[0] must be haskoki-demo (slot 0 stability anchor)")
   | any (\l -> length l > 32) labels = Left (CfgInvalid
       "tokens.labels must fit the 32-byte CK_TOKEN_INFO label field")
   | Just bad <- find (not . all isAscii) labels = Left (CfgInvalid
@@ -914,11 +911,6 @@ parseTokenCatalog kvs labels soPins userPins
     nL = length labels
     nS = length soPins
     nU = length userPins
-    -- Total slot-0 projection (the empty case is rejected above,
-    -- so the fallback is unreachable, never silent).
-    slot0 = case labels of
-      (x : _) -> x
-      [] -> ""
     -- PIN bounds are rules-independent constants, so the default
     -- rules project the same policy any instance would report.
     policy = effectivePolicy defaultRules

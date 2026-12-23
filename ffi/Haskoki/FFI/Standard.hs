@@ -18,9 +18,8 @@ Engine policy (documented, no silent substitution):
   @spec\/mechanisms.json@ (see @cbits\/mech_catalog.inc@).
 * Tokens are provisioned at open from the @[tokens]@ catalog
   (slot = catalog index; 'effectiveCatalog'): every catalog slot
-  is seated through the 'seatToken' admission, slot 0 is always
-  the 'homeTokenLabel' token (an absent section serves exactly
-  it, with the 'provisionedUserPin'\/'provisionedSoPin' PINs),
+  is seated through the 'seatToken' admission (an absent section
+  serves exactly one, the 'homeTokenLabel' token, with the 'provisionedUserPin'\/'provisionedSoPin' PINs),
   and each catalog entry carries its own label plus user\/SO
   PINs (example-grade fixture material). Stable identities come
   from the optional @token_ids@ key ('identityCatalog') or the
@@ -4244,11 +4243,12 @@ setPinRole m sid = do
 -- universal discipline), then the SO-PIN length
 -- (@CKR_PIN_LEN_RANGE@ outside the effective policy), then
 -- the label shape, cross-token uniqueness, and the slot-0
--- stability anchor (a duplicate label would strand the next
--- open: the catalog cannot express two tokens under one
--- label; slot 0 keeps 'homeTokenLabel' because the catalog
--- cannot express any other slot-0 label - both relabels
--- refuse instead), then the sessions-empty precondition
+-- label (a duplicate label would strand the next open: the
+-- catalog cannot express two tokens under one label; slot 0
+-- keeps the label it has, because without a @[tokens]@
+-- section nothing could name the new one and the next open
+-- would refuse the store - both relabels refuse instead),
+-- then the sessions-empty precondition
 -- (@CKR_SESSION_EXISTS@, re-checked under the gate), and
 -- last the existing-PIN check (a state conflict refuses
 -- before PIN evaluation, the login check-order precedent).
@@ -4298,7 +4298,8 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                         serving <- readIORef (siServing inst)
                         if newLabel `elem` [scLabel e | (sl, e) <- Map.toList serving, sl /= slotId]
                           then pure ckrArgsBad
-                          else if slotId == SlotId 0 && newLabel /= homeTokenLabel
+                          else if slotId == SlotId 0
+                              && newLabel /= scLabel (servingFor serving slotId)
                             then pure ckrArgsBad
                             else if (not . null) (sessionsOnSlot m0 slotId)
                               then pure ckrSessionExists
