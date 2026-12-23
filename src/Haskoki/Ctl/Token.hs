@@ -332,7 +332,8 @@ envText p config modulePath = unlines
 
 p11KitText :: FilePath -> FilePath -> String
 p11KitText config modulePath = unlines
-  [ "# p11-kit module file: copy to ~/.config/pkcs11/modules/ and export"
+  [ "# p11-kit module file: copy to ~/.config/pkcs11/modules/ (p11-kit run as"
+  , "# root reads /etc/pkcs11/modules/ only) and export"
   , "# HASKOKI_CONFIG=" ++ config
   , "module: " ++ modulePath
   ]
