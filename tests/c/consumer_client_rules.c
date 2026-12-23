@@ -356,6 +356,61 @@ static void des2_key(void) {
            CKR_KEY_TYPE_INCONSISTENT, "des key with a des3 mechanism");
 }
 
+/* CKM_AES_CTR counts in the low ulCounterBits bits (6.11.2). Data that
+ * needs more counter values is refused, in one call or in parts: the
+ * nonce bits must not change and no key stream may come twice. */
+static void ctr_bits(void) {
+  static const CK_ULONG widths[] = {1, 8, 9, 32, 64, 127, 128};
+  static const CK_BYTE value[16] = {9};
+  CK_OBJECT_HANDLE key = import_key(CKK_AES, value, sizeof(value));
+  CK_BYTE in[33] = {1}, ecb[32], out[64], part[64];
+  CK_ULONG n;
+  for (size_t i = 0; i < COUNT(widths); i++) {
+    CK_ULONG bits = widths[i];
+    CK_AES_CTR_PARAMS p = {bits, {0}};
+    CK_MECHANISM m = {CKM_AES_CTR, &p, sizeof(p)};
+    CK_MECHANISM e = {CKM_AES_ECB, NULL, 0};
+    CK_BYTE blocks[32];
+    /* The last two counter values, below a nonce of 0xa5 bytes. */
+    memset(p.cb, 0xa5, 16);
+    for (CK_ULONG b = 0; b < bits; b++)
+      p.cb[15 - b / 8] |= (CK_BYTE)(1u << (b % 8));
+    memcpy(blocks + 16, p.cb, 16);
+    p.cb[15] &= 0xfe;
+    memcpy(blocks, p.cb, 16);
+    n = sizeof(ecb);
+    CHECK_RV(f->C_EncryptInit(s, &e, key), CKR_OK, "ctr: ecb init");
+    CHECK_RV(f->C_Encrypt(s, blocks, 32, ecb, &n), CKR_OK, "ctr: ecb");
+    for (int j = 0; j < 32; j++) ecb[j] ^= in[j];
+
+    CHECK_RV(f->C_EncryptInit(s, &m, key), CKR_OK, "ctr: init");
+    n = sizeof(out);
+    CHECK_RV(f->C_Encrypt(s, in, 32, out, &n), CKR_OK, "ctr: two blocks");
+    CHECK(n == 32 && memcmp(out, ecb, 32) == 0, "ctr %lu bits: wrong", bits);
+    CHECK_RV(f->C_EncryptInit(s, &m, key), CKR_OK, "ctr: init");
+    n = sizeof(out);
+    CHECK_RV(f->C_Encrypt(s, in, 33, out, &n), CKR_DATA_LEN_RANGE,
+             "ctr: one byte too many");
+
+    CHECK_RV(f->C_EncryptInit(s, &m, key), CKR_OK, "ctr: init");
+    n = sizeof(part);
+    CHECK_RV(f->C_EncryptUpdate(s, in, 16, part, &n), CKR_OK, "ctr: part 1");
+    n = sizeof(part);
+    CHECK_RV(f->C_EncryptUpdate(s, in + 16, 16, part, &n), CKR_OK,
+             "ctr: part 2");
+    CHECK(n == 16 && memcmp(part, ecb + 16, 16) == 0, "ctr part 2 differs");
+    n = sizeof(part);
+    CHECK_RV(f->C_EncryptUpdate(s, in, 1, part, &n), CKR_DATA_LEN_RANGE,
+             "ctr: part 3");
+  }
+  for (int i = 0; i < 2; i++) {
+    CK_AES_CTR_PARAMS p = {i == 0 ? 0 : 129, {0}};
+    CK_MECHANISM m = {CKM_AES_CTR, &p, sizeof(p)};
+    CHECK_RV(f->C_EncryptInit(s, &m, key), CKR_MECHANISM_PARAM_INVALID,
+             "ctr: width out of range");
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -388,6 +443,7 @@ int main(int argc, char **argv) {
   rsa_empty_data();
   pss_salt();
   des2_key();
+  ctr_bits();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

@@ -9,7 +9,7 @@ framing (decided in the pure planner from the recipe's 'crPad'
 flag, never in the backend).
 @CKM_AES_CTR@ and @CKM_CAMELLIA_CTR@ take the canonical
 @ctr-params/1@ image (counter width u64be plus the 16-byte
-counter block); only the 128-bit counter width is served. The
+counter block); counters of 1 to 128 bits are served. The
 RC2 rows take the canonical @rc2-params/1@ image
 (effective-bits u64be, plus the 8-byte IV for CBC rows); only
 effective-bits 1..1024 are served. Key
@@ -86,7 +86,7 @@ module Haskoki.Recipe.Cipher
   , rc4Name
   ) where
 
-import Data.Bits (shiftR, (.&.))
+import Data.Bits (shiftR)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
@@ -143,13 +143,13 @@ cipherCodecFor r
 
 -- | Cipher parameter validation: exactly the recipe's IV length
 -- (empty-only for ECB rows). The CTR rows decode the canonical
--- image and serve only the 128-bit counter width. The RC2 rows
+-- image and serve counters of 1 to 128 bits. The RC2 rows
 -- decode the canonical RC2 image and serve effective-bits 1..1024
 -- with the row's shape (word-only for ECB, word+IV otherwise).
 cipherParamsValid :: BlockCipherRecipe -> ByteString -> Bool
 cipherParamsValid r params
   | crName r `elem` ctrNames = case decodeCtrParams params of
-      Just (bits, cb) -> bits == 128 && BS.length cb == 16
+      Just (bits, cb) -> bits >= 1 && bits <= 128 && BS.length cb == 16
       Nothing -> False
   | crName r `elem` rc2Names = case decodeRc2Params params of
       Just (bits, iv)
@@ -163,8 +163,8 @@ cipherParamsValid r params
   | otherwise = BS.length params == crIvBytes r
 
 -- | This group's CTR row names (the streaming rows): AES and
--- Camellia share the canonical counter image and the 128-bit-only
--- rule (the native structs are layout-identical).
+-- Camellia share the canonical counter image (the native structs are
+-- layout-identical).
 ctrNames :: [MechanismName]
 ctrNames = ["CKM_AES_CTR", "CKM_CAMELLIA_CTR"]
 
@@ -286,32 +286,30 @@ decodeRc2Params bs = case BS.length bs of
   _ -> Nothing
 
 -- | Advance a CTR parameter image by a whole number of counter
--- blocks: the 128-bit counter block increments big-endian (PKCS#11
--- counts the low @ulCounterBits@ bits; only the full width is
--- served, so the whole block advances). 'Nothing' on a
--- non-128-bit image or a negative step; the all-ones block wraps
--- to zero.
+-- blocks: the low @ulCounterBits@ bits count big-endian and wrap at
+-- their maximum, the nonce bits above them never change. 'Nothing'
+-- on a width outside 1..128 or a negative step.
 ctrNextImage :: ByteString -> Int -> Maybe ByteString
 ctrNextImage bs n = case decodeCtrParams bs of
-  Just (128, cb)
-    | n >= 0 -> Just (encodeCtrParams 128 (addBlocks cb n))
+  Just (bits, cb)
+    | n >= 0, bits >= 1, bits <= 128 ->
+        let space = (2 :: Integer) ^ bits
+            block = counterValue cb
+            next = block - block `mod` space + (block + toInteger n) `mod` space
+        in Just (encodeCtrParams bits (blockBytes next))
   _ -> Nothing
   where
-    addBlocks :: ByteString -> Int -> ByteString
-    addBlocks start k = BS.pack (reverse (go (reverse (BS.unpack start)) k))
-      where
-        go [] _ = []
-        go (b : rest) carry =
-          let total = fromIntegral b + carry :: Int
-          in fromIntegral (total .&. 0xff)
-               : go rest (total `shiftR` 8)
+    blockBytes v = BS.pack [fromInteger (v `shiftR` (8 * i)) | i <- [15, 14 .. 0]]
+
+-- | The counter block as one big-endian number.
+counterValue :: ByteString -> Integer
+counterValue = BS.foldl' (\acc w -> acc * 256 + fromIntegral w) 0
 
 -- | Whether CTR data of the given byte length would run past the
 -- counter maximum: the counter values the data needs (one per
 -- 16-byte block, the partial tail included) exceed the values left
 -- from the counter block. PKCS#11 counts the low @ulCounterBits@
--- bits; the arithmetic is general over 1..128 (only the full width
--- is served). Empty input never overflows; malformed images and
+-- bits. Empty input never overflows; malformed images and
 -- out-of-range widths answer 'False' (the recipe's parameter
 -- refusal owns those, never this check).
 ctrDataOverflows :: ByteString -> Int -> Bool
@@ -324,8 +322,6 @@ ctrDataOverflows img len = case decodeCtrParams img of
   Nothing -> False
   where
     blocks = (len + 15) `div` 16
-    counterValue :: ByteString -> Integer
-    counterValue = BS.foldl' (\acc w -> acc * 256 + fromIntegral w) 0
 
 -- | Whether advancing a CTR image by the given whole number of
 -- counter blocks consumes the last counter value exactly (the run
@@ -344,9 +340,6 @@ ctrDataConsumesLast img n = case decodeCtrParams img of
         in toInteger n == space - (counterValue cb `mod` space)
     | otherwise -> False
   Nothing -> False
-  where
-    counterValue :: ByteString -> Integer
-    counterValue = BS.foldl' (\acc w -> acc * 256 + fromIntegral w) 0
 
 -- | Cipher key-length validation: membership in the recipe's key
 -- set (Triple-DES takes 16 two-key or 24 three-key bytes).

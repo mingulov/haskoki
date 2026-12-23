@@ -406,8 +406,10 @@ caseParams = do
   assertBool "ctr 128-bit image valid" (cipherParamsValid ctr ctrGood)
   assertEqual "ctr image roundtrips" (Just (128, BS.replicate 16 0xcb))
     (decodeCtrParams ctrGood)
-  assertBool "ctr 64-bit refused"
-    (not (cipherParamsValid ctr (encodeCtrParams 64 (BS.replicate 16 0))))
+  assertBool "ctr 129-bit refused"
+    (not (cipherParamsValid ctr (encodeCtrParams 129 (BS.replicate 16 0))))
+  assertBool "ctr 1-bit and 64-bit images valid"
+    (all (\bits -> cipherParamsValid ctr (encodeCtrParams bits (BS.replicate 16 0))) [1, 64])
   assertBool "ctr zero-width refused"
     (not (cipherParamsValid ctr (encodeCtrParams 0 (BS.replicate 16 0))))
   assertBool "ctr short block refused"
@@ -433,8 +435,8 @@ caseParams = do
       camCtrGood = encodeCtrParams 128 (BS.replicate 16 0xcb)
   assertBool "camellia-ctr 128-bit image valid"
     (cipherParamsValid camCtr camCtrGood)
-  assertBool "camellia-ctr 64-bit refused"
-    (not (cipherParamsValid camCtr (encodeCtrParams 64 (BS.replicate 16 0))))
+  assertBool "camellia-ctr 129-bit refused"
+    (not (cipherParamsValid camCtr (encodeCtrParams 129 (BS.replicate 16 0))))
   assertBool "camellia-ctr raw iv refused"
     (not (cipherParamsValid camCtr (BS.replicate 16 0)))
   -- Counter advance: big-endian block steps with carry and wrap.
@@ -449,7 +451,7 @@ caseParams = do
     (Just img0)
     (ctrNextImage (encodeCtrParams 128 (BS.replicate 16 0xff)) 1)
   assertEqual "advance refuses non-image" Nothing
-    (ctrNextImage (encodeCtrParams 64 cb0) 1)
+    (ctrNextImage (encodeCtrParams 129 cb0) 1)
   assertEqual "advance refuses negative" Nothing (ctrNextImage img0 (-1))
   -- Every row enforces its own IV geometry across the table.
   mapM_ (\(suffix, _, _, iv, _) -> do
@@ -653,8 +655,8 @@ caseInitParams = do
     (runInit (mkArgs d3Mech (BS.replicate 8 0)))
   assertEqual "ctr 128-bit image passes params" CKR_KEY_HANDLE_INVALID
     (runInit (mkArgs ctrMech (encodeCtrParams 128 (BS.replicate 16 0))))
-  assertEqual "ctr 64-bit refused" CKR_MECHANISM_PARAM_INVALID
-    (runInit (mkArgs ctrMech (encodeCtrParams 64 (BS.replicate 16 0))))
+  assertEqual "ctr 129-bit refused" CKR_MECHANISM_PARAM_INVALID
+    (runInit (mkArgs ctrMech (encodeCtrParams 129 (BS.replicate 16 0))))
   assertEqual "ctr raw iv refused" CKR_MECHANISM_PARAM_INVALID
     (runInit (mkArgs ctrMech (BS.replicate 16 0)))
   assertEqual "cts ragged iv refused" CKR_MECHANISM_PARAM_INVALID
@@ -715,8 +717,8 @@ caseInitParams = do
     (runInit (mkArgs d3PadMech (BS.replicate 8 0)))
   assertEqual "camellia-ctr 128-bit image passes params" CKR_KEY_HANDLE_INVALID
     (runInit (mkArgs camCtrMech (encodeCtrParams 128 (BS.replicate 16 0))))
-  assertEqual "camellia-ctr 64-bit refused" CKR_MECHANISM_PARAM_INVALID
-    (runInit (mkArgs camCtrMech (encodeCtrParams 64 (BS.replicate 16 0))))
+  assertEqual "camellia-ctr 129-bit refused" CKR_MECHANISM_PARAM_INVALID
+    (runInit (mkArgs camCtrMech (encodeCtrParams 129 (BS.replicate 16 0))))
   assertEqual "camellia-ctr raw iv refused" CKR_MECHANISM_PARAM_INVALID
     (runInit (mkArgs camCtrMech (BS.replicate 16 0)))
 
@@ -762,8 +764,8 @@ caseDriverMap = do
     (cipherSpecFor ctrMech 32 ctrGood)
   assertEqual "aes-ctr rejects bad keylen" Nothing
     (cipherSpecFor ctrMech 15 ctrGood)
-  assertEqual "aes-ctr rejects 64-bit" Nothing
-    (cipherSpecFor ctrMech 16 (encodeCtrParams 64 iv16))
+  assertEqual "aes-ctr rejects 129-bit" Nothing
+    (cipherSpecFor ctrMech 16 (encodeCtrParams 129 iv16))
   assertEqual "aes-ctr rejects raw iv" Nothing
     (cipherSpecFor ctrMech 16 iv16)
   -- AES-CTS: raw IV, three widths, same refusals as CBC.
@@ -876,8 +878,8 @@ caseDriverMap = do
     (cipherSpecFor camCtrMech 32 camCtrGood)
   assertEqual "camellia-ctr rejects bad keylen" Nothing
     (cipherSpecFor camCtrMech 15 camCtrGood)
-  assertEqual "camellia-ctr rejects 64-bit" Nothing
-    (cipherSpecFor camCtrMech 16 (encodeCtrParams 64 iv16))
+  assertEqual "camellia-ctr rejects 129-bit" Nothing
+    (cipherSpecFor camCtrMech 16 (encodeCtrParams 129 iv16))
   assertEqual "camellia-ctr rejects raw iv" Nothing
     (cipherSpecFor camCtrMech 16 iv16)
   assertEqual "non-cipher uncovered" Nothing
