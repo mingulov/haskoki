@@ -64,14 +64,13 @@ import Haskoki.Types
   )
 import Store.Fixtures
 
--- | Every fd the open store holds on its database and sidecar lock
+-- | Every fd the open store holds on its database
 -- carries FD_CLOEXEC. Without it a concurrent fork+exec (any thread,
 -- or the host application spawning a child) inherits the fd and keeps
 -- the flock alive past 'storeClose'. Reads the live fd table (Linux
 -- @\/proc@, like the backend itself; skipped with a note elsewhere),
 -- so it checks the store's real fds, not a copy of the flags.
--- Expected set: one sidecar lock fd, plus on the database path the
--- guard fd and SQLite's own main-database fd.
+-- Expected set: the guard fd and SQLite's own main-database fd.
 testHeldFdsCloexec :: IO ()
 testHeldFdsCloexec = do
   haveProc <- doesDirectoryExist "/proc/self/fd"
@@ -87,7 +86,7 @@ testHeldFdsCloexec = do
           fds <- listDirectory "/proc/self/fd"
           held <- fmap concat $ mapM (\n -> do
             tgt <- readSymbolicLink ("/proc/self/fd" </> n) `catchIOError` \_ -> pure ""
-            pure [(n, tgt) | tgt == path || tgt == path ++ ".lock"]) fds
+            pure [(n, tgt) | tgt == path]) fds
           flagsOf <- mapM (\(n, tgt) -> do
             -- Strict read (see SlotInsertSpec): never hold the slurp open.
             info0 <- readFile ("/proc/self/fdinfo" </> n)
@@ -96,9 +95,7 @@ testHeldFdsCloexec = do
             case fl of
               [w] -> pure (n, tgt, read ("0o" ++ w) :: Int)
               _ -> assertFailure ("no flags in fdinfo of fd " ++ n)) held
-          let count t = length [() | (_, g) <- held, g == t]
-          assertEqual "sidecar lock fds held" 1 (count (path ++ ".lock"))
-          assertEqual "database fds held (guard + SQLite main)" 2 (count path)
+          assertEqual "database fds held (guard + SQLite main)" 2 (length held)
           let o_cloexec = 0o2000000 :: Int
           assertEqual "fds lacking close-on-exec" []
             [(n, tgt) | (n, tgt, fl) <- flagsOf, fl `div` o_cloexec `mod` 2 == (0 :: Int)]
@@ -151,7 +148,7 @@ testOpenFdSourceGate = do
       handleReads txt = [(n, l) | (n, c, l) <- codeLines txt, not ("import " `isPrefixOf` c)
                         , any (`elem` ["readFile", "BS.readFile", "BC8.readFile"]) (identifiers c)]
       identifiers = words . map (\ch -> if isAlphaNum ch || ch `elem` ("_'." :: String) then ch else ' ')
-  assertBool "rule 1: found the backend's openFd calls (gate may need updating)" (sum (map (length . callsIn) bodies) >= 10)
+  assertBool "rule 1: found the backend's openFd calls (gate may need updating)" (sum (map (length . callsIn) bodies) >= 5)
   mapM_ (\(f, txt) -> assertEqual ("rule 1: openFd call not using guardFlags in " ++ f) [] (unguarded txt)) (zip fdFiles bodies)
   assertBool "rule 3: found the preflight's openFd calls (gate may need updating)" (length (callsIn pbody) >= 2)
   assertEqual "rule 3: preflight openFd call not using guardFlags (line, text)" [] (unguarded pbody)

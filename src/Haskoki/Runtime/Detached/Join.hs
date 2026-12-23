@@ -73,6 +73,7 @@ import Haskoki.Runtime.Storage
   , JobRecord (..)
   , Store (..)
   , StoreError (..)
+  , StoreMark (..)
   , TokenRecord (..)
   )
 import Haskoki.Transition (planCall)
@@ -231,8 +232,8 @@ attachmentGate dc table pid rec = do
                     Nothing -> JobCanceled
               _ <- markState dc pid rec st
               pure (Just (JoinTerminal st))
-    Just AttIdle -> pure Nothing
-    Nothing -> case jrState rec of
+    -- Idle here says nothing about other processes: the record does.
+    _ -> case jrState rec of
       JobDelivered -> healTerminal JobDelivered
       JobCanceled -> healTerminal JobCanceled
       JobFailed -> healTerminal JobFailed
@@ -409,11 +410,18 @@ joinClaimed dc env table req st recFunc recipe mSeed =
   in mask $ \restore -> do
     uniq <- newUnique
     mPrior <- tryClaim dc pid tid sid uniq
+    -- The caller holds the store's write lock, so no other process can
+    -- mark the job between the question and our mark.
+    elsewhere <- storeMarkedElsewhere (dcStore dc) (WorkingOn pid)
     case mPrior of
       Nothing -> claimLost dc pid
+      Just prior | elsewhere -> do
+        rollbackClaim dc pid tid sid uniq prior
+        pure (JoinAlreadyAttached joinPolicyName)
       Just prior ->
         let rollback = rollbackClaim dc pid tid sid uniq prior
         in flip onException rollback $ restore $ do
+          storeMark (dcStore dc) (WorkingOn pid)
           m <- snapshotModel env
           case replanRecipe (envRules env) m st recFunc recipe of
             Left reason -> rollback >> pure (JoinIncompatible reason)

@@ -18,13 +18,6 @@ module StoreSpec
   , Opener (..)
   , EnvScope
   , newEnvScope
-  , withEnvGate
-  , withOpenPause
-  , withProcRoot
-  , forkOpener
-  , closeStoreResult
-  , closeStdResult
-  , closeReconciledResult
   , holderMain
   , spawnHolderEnv
   , releaseHolder
@@ -40,7 +33,7 @@ module StoreSpec
   , freshObject
   ) where
 
-import Test.Tasty (DependencyType (AllFinish), TestTree, after, testGroup)
+import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase)
 
 import StoreFixtures
@@ -52,23 +45,12 @@ import Store.Contract
 import Store.Files
 import Store.UriTwins
 import Store.Ownership
-import Store.Seams
 import Store.TokenParsing
 import Store.OpenRecon
 import Store.AttrCodec
 import Store.Fixtures
 
 -- | Both backends run the shared contract, plus sqlite-only cases.
---
--- The process-wide env mutators (every @withProcRoot@/@withOpenPause@
--- user below) share one atomic gate held through arming and
--- restoration: the AllFinish chain already serializes full runs, and
--- the gate additionally serializes name-filtered runs whose filter
--- drops chain links. Readers that need the real @\/proc@ use the
--- inert opener, so they are immune either way. Child processes are
--- spawned from the scope's frozen environment snapshot, never from a
--- live 'getEnvironment' that could race a concurrent restore. The
--- scope is acquired once in 'Main' and passed in.
 spec :: IO EnvScope -> TestTree
 spec mkScope = testGroup "store contract"
   [ contractSpec "memory" memoryOpener
@@ -97,87 +79,14 @@ spec mkScope = testGroup "store contract"
       , testCase "raw columns contain no pointers or handles" testRawColumnsClean
       , testCase "a destroyed object leaves no bytes in the file" testDestroyedBytesGone
       , testCase "live schema matches spec/storage-schema.sql" testSchemaShape
-      , testCase "stale lock takeable; masked proc and held flock refuse" (withEnvGate mkScope (testOwnershipGuards mkScope))
-      , testCase "ppid-0 liveness mapping" testLivenessMapping
-      , testCase "lock deletion cannot fork a live owner" (testUnlinkRefuses mkScope)
-      , testCase "owner close keeps a replacement lock" (testCloseKeepsReplacement mkScope)
-      -- The proc-root tests mutate HASKOKI_PROC_ROOT process-wide,
-      -- the pause tests mutate HASKOKI_OPEN_PAUSE process-wide, and
-      -- the ownership-guards / kill-retry tests consult the real
-      -- /proc (their stale-takeover phases); chain them so full
-      -- (unfiltered) runs never run them concurrently. Name-filtered
-      -- runs (@-p@) drop chain links, so every mutator below also
-      -- registers through the atomic 'withEnvGate', which serializes
-      -- them even when the chain is filtered away. (The
-      -- unlink/replacement tests neither mutate the env nor consult
-      -- liveness, so they stay parallel.)
-      , after AllFinish "/stale lock takeable; masked proc and held flock refuse/" $
-          testCase "unreadable proc root refuses cleanly" (withEnvGate mkScope (testProcUnreadableRefuses mkScope))
-      , after AllFinish "/unreadable proc root refuses cleanly/" $
-          testCase "partially masked proc refuses as unknowable" (withEnvGate mkScope (testProcPartialMaskRefuses mkScope))
-      , after AllFinish "/partially masked proc refuses as unknowable/" $
-          testCase "fresh open guards the database before init" (withEnvGate mkScope (testFreshGuardBeforeInit mkScope))
-      , after AllFinish "/fresh open guards the database before init/" $
-          testCase "database swapped during open aborts" (withEnvGate mkScope (testSwappedDbAborts mkScope))
-      , after AllFinish "/database swapped during open aborts/" $
-          testCase "cancellation during db-guard retry releases the sidecar" (testKillDuringDbRetry mkScope)
-      , after AllFinish "/cancellation during db-guard retry releases the sidecar/" $
-          testCase "selective owner hiding refuses safely" (withEnvGate mkScope (testSelectiveHideRefuses mkScope))
-      , after AllFinish "/selective owner hiding refuses safely/" $
-          testCase "pause binds to the intended opener" (withEnvGate mkScope (testPauseBindsToIntendedOpener mkScope))
-      , after AllFinish "/pause binds to the intended opener/" $
-          testCase "pre-existing go file releases the pause promptly" (withEnvGate mkScope (testPauseGoPresentProceeds mkScope))
-      , after AllFinish "/pre-existing go file releases the pause promptly/" $
-          testCase "pause waits on the loop directly" (withEnvGate mkScope (testPauseDirectWaitsOnLoop mkScope))
-      -- No chain link: the poll-loop unit test touches no
-      -- process-wide env, only its own scratch directory.
-      , testCase "go handshake polls until the file appears" testGoHandshakePolls
-      -- Ungated (no env to arm): mkScope is only for tracking the
-      -- delayed writer so a failure cannot strand it.
-      , testCase "go file handshake polls the filesystem" (testGoHandshakeFilePolls mkScope)
-      , after AllFinish "/pre-existing go file releases the pause promptly/" $
-          testCase "lock naming pid 0 refuses dead-by-rule without naming pid 0" (withEnvGate mkScope (testPidZeroTakeable mkScope))
-      -- The reserve-death case takes over a SIGKILLed child's
-      -- lock via the real /proc, so it joins the same chain.
-      -- The new seam tests mutate HASKOKI_PROC_ROOT/HASKOKI_OPEN_PAUSE
-      -- process-wide too, so they join the same chain here and
-      -- register through 'withEnvGate' like every other mutator.
-      , after AllFinish "/lock naming pid 0 refuses dead-by-rule without naming pid 0/" $
-          testCase "env seams inert without opt-in (proc root)" (withEnvGate mkScope (testProcRootInertWithoutOptIn mkScope))
-      , after AllFinish "/env seams inert without opt-in (proc root)/" $
-          testCase "env seams honored with opt-in (proc root)" (withEnvGate mkScope (testProcRootHonoredWithOptIn mkScope))
-      , after AllFinish "/env seams honored with opt-in (proc root)/" $
-          testCase "pause seam inert without opt-in" (withEnvGate mkScope (testPauseInertWithoutOptIn mkScope))
-      , after AllFinish "/pause seam inert without opt-in/" $
-          testCase "serving open honors the pause seam under opt-in" (withEnvGate mkScope (testServingOpenHonorsPauseSeam mkScope))
-      , after AllFinish "/serving open honors the pause seam under opt-in/" $
-          testCase "serving open inert without opt-in" (withEnvGate mkScope (testServingOpenInertByDefault mkScope))
-      , after AllFinish "/serving open inert without opt-in/" $
-          testCase "serving open waits for the go file" (withEnvGate mkScope (testServingOpenWaitsForGo mkScope))
-      , after AllFinish "/serving open waits for the go file/" $
-          testCase "serving open resumes promptly on an early go" (withEnvGate mkScope (testServingOpenResumesPromptly mkScope))
-      , after AllFinish "/serving open resumes promptly on an early go/" $
-          testCase "cancelled open retries a faulted close" (withEnvGate mkScope (testCancelledOpenRetriesClose mkScope))
-      , after AllFinish "/cancelled open retries a faulted close/" $
-          testCase "kill during release still restores the env" (withEnvGate mkScope (testKillDuringReleaseRestoresEnv mkScope))
-      , after AllFinish "/kill during release still restores the env/" $
-          testCase "kill during release reaps the remaining workers" (withEnvGate mkScope (testKillDuringReleaseKeepsWorkers mkScope))
-      , after AllFinish "/kill during release reaps the remaining workers/" $
-          testCase "kill during join is not swallowed" (withEnvGate mkScope (testKillDuringJoinPropagates mkScope))
-      , after AllFinish "/kill during join is not swallowed/" $
-          testCase "wedged closer is abandoned within the drain bound and reported" (withEnvGate mkScope (testWedgedCloserAbandoned mkScope))
-      , after AllFinish "/wedged closer is abandoned within the drain bound and reported/" $
-          testCase "serving open proceeds when go never arrives" (withEnvGate mkScope (testServingOpenNoGoCompletesAtCap mkScope))
-      , after AllFinish "/serving open proceeds when go never arrives/" $
-          testCase "reconciliation fixture preserves the opt-in" (withEnvGate mkScope (testReconciledHonorsOptIn mkScope))
-      , after AllFinish "/reconciliation fixture preserves the opt-in/" $
-          testCase "death after reservation leaves a gap, never reuse" (withEnvGate mkScope (testReserveDeathGap mkScope))
-      -- Stale-lock takeover consults the real /proc for pid 1
-      -- (own-pid entries take the same-process shortcut straight to
-      -- the flock, with no liveness probe at all), so it joins the
-      -- same chain after every proc-root mutator.
-      , after AllFinish "/death after reservation leaves a gap, never reuse/" $
-          testStaleLockTakeoverServing
+      , testCase "processes share a store; offline commands wait for the last" (testSharedUse mkScope)
+      , testCase "second open in the same process refuses" testSecondOpenRefuses
+      , testCase "a lock file left by an old version is ignored" testLeftoverLockIgnored
+      , testCase "commits of others are news once, own commits never" testNews
+      , testCase "the write lock spans a call and ends with it" testWriteLock
+      , testCase "own marks are not marks of another process" testMarks
+      , testCase "cancelled open retries a faulted close" testCancelledOpenRetriesClose
+      , testCase "death after reservation leaves a gap, never reuse" (testReserveDeathGap mkScope)
       ]
   , testGroup "token identity parsing"
       [ testCase "pinned token_ids parse and project" casePinnedIdsParse

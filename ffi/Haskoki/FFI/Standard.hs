@@ -246,6 +246,7 @@ import Control.Exception
   ( AsyncException
   , Exception (fromException)
   , SomeException
+  , bracket
   , bracketOnError
   , catch
   , evaluate
@@ -262,13 +263,15 @@ import Control.Concurrent.STM (atomically, catchSTM, readTVarIO, throwSTM)
 import System.Timeout (timeout)
 import System.IO (hFlush, hPutStrLn, stderr)
 import Control.Monad (foldM, forM, forM_, unless, when, zipWithM_)
+import Data.Bifunctor (bimap)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
 import Data.Char (ord)
 import qualified Data.ByteString.Unsafe as BSU
-import Data.List (find, isPrefixOf)
+import Data.Either (fromRight, isRight)
+import Data.List (find)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
@@ -375,6 +378,7 @@ import Haskoki.Model
   , SessionState (..)
   , lookupSession
   , lookupTokenAuth
+  , firstSessionObjectId
   , sessionsOnSlot
   )
 import Haskoki.Snapshot
@@ -455,11 +459,13 @@ import Haskoki.Recipe.PubPriv (pubPrivRecipeFor)
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , KeyPlan (..)
+  , PendingWork
   , admitPending
   , ckoSecretKey
   , finishWork
   , keyBytesOf
   , keyPairCompatible
+  , pendingWantsToken
   , planAuthUnwrapKey
   , planAuthWrapKey
   , planGenerateKey
@@ -563,6 +569,11 @@ import Haskoki.Runtime.Storage
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
+  , StoreMark (..)
+  , StoreNews (..)
+  , applyNews
+  , counterRows
+  , raiseCounters
   , TokenRecord (..)
   , defaultLimits
   , emptyDelta
@@ -597,7 +608,6 @@ import Haskoki.Types
   , Outcome (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
-  , Revision (..)
   , SessionId (..)
   , SlotId (..)
   , TokenId (..)
@@ -838,12 +848,65 @@ stdRvOf :: ReturnCode -> CULong
 stdRvOf = CULong . fromIntegral . returnCodeToRV
 
 -- | Run against a live instance or report @CKR_GENERAL_ERROR@ on a
--- null or dead one. No Haskell exception crosses into C.
+-- null or dead one. No Haskell exception crosses into C. The call works
+-- on the token as other processes left it ('hearNews').
 withStdCtx :: StablePtr StdInstance -> (StdInstance -> IO CULong) -> IO CULong
 withStdCtx ctx k = guardedRV $ do
   if castStablePtrToPtr ctx == nullPtr
     then pure (stdRvOf CKR_GENERAL_ERROR)
-    else deRefStablePtr ctx >>= k
+    else do
+      inst <- deRefStablePtr ctx
+      heard <- hearNews inst
+      if heard then k inst else pure (stdRvOf CKR_FUNCTION_FAILED)
+
+-- | 'withStdCtx' for a call that may change the token.
+withStdWrite :: StablePtr StdInstance -> (StdInstance -> IO CULong) -> IO CULong
+withStdWrite ctx k = withStdCtx ctx $ \inst -> withWriteLock inst id (k inst)
+
+-- | Hold the store's write lock from the look at the token to the
+-- commit, so that no other process changes it in between. Failing that,
+-- the call answers @CKR_FUNCTION_FAILED@. Without a store there is
+-- nothing to lock.
+withWriteLock :: StdInstance -> (CULong -> a) -> IO a -> IO a
+withWriteLock inst refuse act = case stdStore <$> siStore inst of
+  Nothing -> act
+  Just store -> bracket (storeBeginWrite store) (const (storeEndWrite store)) $ \locked -> do
+    heard <- either (const (pure False)) (const (hearNews inst)) locked
+    if heard then act else pure (refuse (stdRvOf CKR_FUNCTION_FAILED))
+
+-- | Take over what other processes changed on the token since our last
+-- look: its objects, PINs, PIN counters and labels. 'False' when the
+-- store cannot be read.
+hearNews :: StdInstance -> IO Bool
+hearNews inst = case stdStore <$> siStore inst of
+  Nothing -> pure True
+  Just store -> do
+    eNews <- storeNews store
+    case eNews of
+      Left _ -> pure False
+      Right Nothing -> pure True
+      Right (Just news) -> do
+        applied <- withHeldModel (siEnv inst)
+          (pure . bimap (FaultInternal . show) Just . applyNews (siTokenIds inst) news) (pure ())
+        let entries = Map.fromList
+              [ (slot, ServingCredential (trLabel t) (crSoPin c) (crUserPin c))
+              | (slot, tid) <- Map.toList (siTokenIds inst)
+              , (t, _) <- snTokens news, trId t == tid
+              , c <- snCredentials news, crToken c == tid
+              ]
+        atomicModifyIORef' (siServing inst) (\m -> (Map.union entries m, ()))
+        atomicModifyIORef' (siDirty inst) (\s -> (filter (`Map.notMember` entries) s, ()))
+        pure (isRight applied)
+
+-- | Show other processes on which tokens this one has sessions:
+-- C_InitToken must refuse for the sessions of any application. The first
+-- session on a token opens under the write lock, so it cannot meet a
+-- C_InitToken half way.
+syncSessionMarks :: StdInstance -> IO ()
+syncSessionMarks inst = forM_ (stdStore <$> siStore inst) $ \store -> do
+  m <- snapshotModel (siEnv inst)
+  forM_ (Map.toList (siTokenIds inst)) $ \(slot, tid) ->
+    (if null (sessionsOnSlot m slot) then storeUnmark else storeMark) store (SessionsOn tid)
 
 -- | Production acquisition borrows the already resolved config and hub from
 -- the unpublished cell. The hooks capture the Haskell owner, never a StablePtr.
@@ -1045,11 +1108,27 @@ assembleStdInstance env be opened cfg slots unbind release invoker = do
     EngineOk bytes -> pure bytes
     EngineFail err -> ioError (userError ("saved state secret: " ++ show err))
   setWriteProtected env (cfgWriteProtected cfg)
+  when (isJust mStore) (separateSessionObjects env be)
   live <- forM (ccFile (cfgControl cfg)) $ \path ->
     (`LiveControl` cfgWriteProtected cfg) <$> newWatch path
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
     serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret live)
+
+-- | With a store, session objects take their ids from a range that
+-- starts at a random place, so that one that becomes a token object
+-- does not meet an object of another process ('nextObjectIds').
+separateSessionObjects :: Env -> BackendEnv OpenSSL4 -> IO ()
+separateSessionObjects env be = do
+  r <- randomBytes be 4
+  case r of
+    EngineOk bs | BS.length bs == 4 -> do
+      let place = BS.foldl' (\n b -> n * 256 + fromIntegral b) 0 bs `mod` 2 ^ (30 :: Int)
+          start = firstSessionObjectId + place * 2 ^ (32 :: Int)
+      _ <- withHeldModel env
+        (\m -> pure (Right (Just m { mNextSessionObject = Just start }))) (pure ())
+      pure ()
+    _ -> ioError (userError "no random bytes for the session object ids")
 
 -- | The serving view of the store: no write goes through while the
 -- token is write-protected, whichever path asks. The planners refuse
@@ -1260,9 +1339,7 @@ renderInitRefusal e = case e of
 storeTraceRemedy :: StoreError -> String
 storeTraceRemedy e = case e of
   StoreSecondWriter _ ->
-    "the store lock could not be acquired (run haskoki-ctl store check to see the lock state):"
-    ++ " if a store owner holds it, stop the owner and retry;"
-    ++ " otherwise inspect the lock file and retry"
+    "an offline command (or a haskoki before 0.8) holds the store: retry when it is done"
   StoreJournalPresent _ ->
     "a hot or unrecognized rollback journal is present: do not delete it;"
     ++ " see docs/operations-notes.md, Interrupted migration"
@@ -1290,8 +1367,6 @@ storeTraceRemedy e = case e of
     ++ " see docs/operations-notes.md, Upgrade, backup and recovery"
   StoreFull _ ->
     "the store cannot grow: free disk space and retry"
-  StoreIO m | "store lock cannot be created: " `isPrefixOf` m ->
-    "the store lock cannot be created: fix the directory permissions or free space and retry"
   StoreIO _ ->
     "the store cannot be opened (I/O, SQLite, or format failure):"
     ++ " run haskoki-ctl store check for detail and retry;"
@@ -1308,14 +1383,15 @@ storeTraceRemedy e = case e of
 openStdStore :: Env -> Config -> IO (Either StdStoreError (Maybe StdStore))
 openStdStore env cfg =
   openStdStoreWith
-    (\p -> openSQLiteStoreWith (scAllowEnvSeams (cfgStorage cfg)) p defaultLimits noFaults)
+    (\p -> openSQLiteStoreWith p defaultLimits noFaults)
     env
     cfg
 
 -- | 'openStdStore' over an injected store opener: production
--- passes 'openSQLiteStoreWith' with default limits, no faults,
--- and the configured 'storage.allow_env_seams' opt-in; fault-injection
--- fixtures pass a scripted opener (custom limits and faults).
+-- passes 'openSQLiteStoreWith' with default limits and no faults;
+-- fault-injection fixtures pass a scripted opener (custom limits and
+-- faults). Load, seat and seed hold the write lock together, so two
+-- processes that start on a new store do not both seed it.
 -- The reconcile\/seat\/seed flow is identical either way, so injected
 -- faults exercise the production open path.
 -- The seed commit is the open's only write of store rows to an
@@ -1334,9 +1410,8 @@ openStdStore env cfg =
 -- ('CommitUnknown') can leave durable seed rows. And creating a
 -- fresh store writes its schema
 -- rows - while a refusal before the schema statements, or a failed
--- @BEGIN IMMEDIATE@, leaves the created empty file behind (only
--- failed schema statements and @COMMIT@ attempt partial-file
--- removal, best effort). Configuring the connection additionally
+-- creation, leaves the created empty file behind, which the next open
+-- fills. Configuring the connection additionally
 -- switches a WAL-format database to rollback-journal mode, rewriting
 -- its header version bytes on success (SQLITE_FULL there surfaces as
 -- @StoreFull@).
@@ -1371,7 +1446,8 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
             -- handler.
             Right store ->
               (do
-                eLoaded <- storeLoadTokens store
+                eLocked <- storeBeginWrite store
+                eLoaded <- either (pure . Left) (const (storeLoadTokens store)) eLocked
                 case eLoaded of
                   Left err -> do
                     storeClose store
@@ -1433,7 +1509,7 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
               -- (On the sync paths above, closes are direct and
               -- their errors return normally; this handler fires
               -- only on exception.)
-              ) `onException` closeQuietly store
+              <* storeEndWrite store) `onException` closeQuietly store
   where
     catalog = effectiveCatalog cfg
     -- Best-effort close for cancellation cleanup with a SINGLE
@@ -1518,49 +1594,18 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
                   pure (Left StdStoreCommit)
     desired = desiredTokens cfg
 
--- | Reserve the durable handle/revision high-waters after a
--- store reload: @mNextHandle@ advances past the maximum of the
--- persisted @handle_counter@ and the highest live handle plus one,
--- and @mNextRevision@ past the maximum of the persisted
--- @revision_counter@ and the highest restored revision plus one
--- (all under the gate). The object-revision high-water restarts
--- from the persisted @revision_counter@ (absent keys fall back to
--- the highest restored revision plus one). Persisted high-waters -- not
--- restored-rows-only -- because deleting the highest-revision
--- object would lose the mark while restored ids can be reused:
--- recreated ids thus mint revisions no pre-restart CAS can
--- satisfy. ABSENT meta keys (old stores) fall back to
--- restored-rows-only reservation, never a refusal. A meta LOAD
--- failure or a PRESENT-but-unparsable/nonpositive counter refuses
--- the open (@Left@): silently shrinking the high-waters could
--- reuse an earlier handle or mint a revision a pre-restart CAS
--- satisfies.
+-- | Raise the counters of a freshly loaded model past the stored ones
+-- ('raiseCounters'). A meta load failure or an unreadable counter
+-- refuses the open.
 reserveDurableCounters :: Env -> Store -> IO (Either StoreError ())
 reserveDurableCounters env store = do
   eMeta <- storeLoadMeta store
-  case eMeta of
+  m <- snapshotModel env
+  case eMeta >>= (`raiseCounters` m) of
     Left err -> pure (Left err)
-    Right meta ->
-      case (loadCounter "handle_counter" meta, loadCounter "revision_counter" meta) of
-        (Left bad, _) -> pure (Left bad)
-        (_, Left bad) -> pure (Left bad)
-        (Right persistedHandle, Right persistedRev) -> do
-          let reserve m =
-                let liveMaxH = maximum (0 : [unExternalHandle h | h <- Map.keys (mHandles m)])
-                    restMaxR = maximum (0 : [unRevision (osRevision o) | o <- Map.elems (mObjects m)])
-                    nextH = max (mNextHandle m) (max (liveMaxH + 1) (fromMaybe 0 persistedHandle))
-                    nextR = max (mNextRevision m) (max (restMaxR + 1) (fromMaybe 0 persistedRev))
-                    objHW = max (mObjectRevHW m) (max (restMaxR + 1) (fromMaybe 0 persistedRev))
-                in m { mNextHandle = nextH, mNextRevision = nextR, mObjectRevHW = objHW }
-          _ <- withHeldModel env (\m -> pure (Right (Just (reserve m)))) (pure ())
-          pure (Right ())
-  where
-    loadCounter :: String -> [(String, String)] -> Either StoreError (Maybe Int)
-    loadCounter key meta = case lookup key meta of
-      Nothing -> Right Nothing
-      Just s -> case readMaybe s of
-        Just n | n >= 1 -> Right (Just n)
-        _ -> Left (StoreCorrupt ("corrupt durable counter: " ++ key))
+    Right raised -> do
+      _ <- withHeldModel env (\_ -> pure (Right (Just raised))) (pure ())
+      pure (Right ())
 
 -- | Close the process store, if any. Always succeeds (the close
 -- path has no error channel).
@@ -1582,27 +1627,25 @@ flushDurableCounters :: StdInstance -> IO ()
 flushDurableCounters inst = case siStore inst of
   Nothing -> pure ()
   Just (StdStore store _ _) -> do
-    r <- try $ do
+    r <- try $ (`finally` storeEndWrite store) $ do
+      _ <- storeBeginWrite store
       m <- snapshotModel (siEnv inst)
       eMeta <- storeLoadMeta store
-      let dirty = case eMeta of
-            Left _ -> True
-            Right meta ->
-              exceeds "handle_counter" (mNextHandle m) meta
-                || exceeds "revision_counter" (mObjectRevHW m) meta
-      when dirty $ do
-        _ <- storeCommit store (emptyDelta
-          { sdPutMeta = [ ("handle_counter", show (mNextHandle m))
-                        , ("revision_counter", show (mObjectRevHW m))
-                        ] })
+      -- Never below the counter of another process.
+      let ahead = filter (exceeds (fromRight [] eMeta))
+            [ ("handle_counter", mNextHandle m)
+            , ("revision_counter", mObjectRevHW m)
+            ]
+      unless (null ahead) $ do
+        _ <- storeCommit store emptyDelta
+          { sdPutMeta = [(key, show cur) | (key, cur) <- ahead] }
         pure ()
-      pure ()
     case r of
       Left (_ :: SomeException) -> pure ()
       Right () -> pure ()
   where
-    exceeds :: String -> Int -> [(String, String)] -> Bool
-    exceeds key cur meta = case lookup key meta >>= readMaybe of
+    exceeds :: [(String, String)] -> (String, Int) -> Bool
+    exceeds meta (key, cur) = case lookup key meta >>= readMaybe of
       Just n -> cur > n
       Nothing -> True
 
@@ -2015,7 +2058,8 @@ haskokiStdAsyncJoin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong
   -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdAsyncJoin ctx h name pid output capacity =
-  withStdAsyncFunction ctx h name $ \inst sid function -> jobRecordWritable inst $ mask_ $ do
+  withStdAsyncFunction ctx h name $ \inst sid function ->
+   jobRecordWritable inst $ withWriteLock inst id $ mask_ $ do
     bindings <- readIORef (siAsyncBindings inst)
     case lookupStdAsyncBinding sid function bindings of
       Just _ -> pure (stdRvOf CKR_OPERATION_ACTIVE)
@@ -2204,7 +2248,7 @@ setStdTokenPresenceWith release inst slot present = mask_ $ do
                       (map (retireSessionNotify inst) sessions ++ map (clearCursor inst) sessions
                         ++ map (freeStdAsyncView inst) sessions
                         ++ map (disableAsyncSession (siAsyncTable inst)) sessions
-                        ++ map release releases)
+                        ++ map release releases ++ [syncSessionMarks inst])
               (do
                 canceled <- sum <$> mapM (cancelPresenceSession inst) sessions
                 _ <- evaluate canceled
@@ -2278,8 +2322,7 @@ data ObjectProjection = ObjectProjection
 --   and login ops project to nothing.
 --
 -- Every puts/drops-carrying commit also upserts the projected
--- @mNextHandle@\/@mNextRevision@ as @handle_counter@ and
--- @revision_counter@ meta rows.
+-- counters ('counterRows').
 --
 -- Serving slots resolve to token identities through the
 -- instance's reconciled layout (see 'StdStore'): a token that
@@ -2302,10 +2345,7 @@ buildObjectProjection ids m m' (StateDelta ops) = ObjectProjection
     drops = concatMap dropOf ops
     meta
       | null puts && null drops = []
-      | otherwise =
-          [ ("handle_counter", show (mNextHandle m'))
-          , ("revision_counter", show (mNextRevision m'))
-          ]
+      | otherwise = counterRows m'
     tokenOf slot = Map.findWithDefault (tokenIdForSlot slot) slot ids
     putOf (DeltaCreateObjectFull oid _ _ _) =
       case Map.lookup oid (mObjects m') of
@@ -2692,16 +2732,12 @@ buildInitTokenDelta slot tid newLabel newSoPin loaded jobs m' = do
       objDrops = [orId o | (t, os) <- loaded, trId t == tid, o <- os]
       jobDrops = [jrPersistentId j | j <- jobs, jrToken j == tid]
       cred = CredentialRecord tid newSoPin Nothing
-      meta =
-        [ ("handle_counter", show (mNextHandle m'))
-        , ("revision_counter", show (mNextRevision m'))
-        ]
   pure emptyDelta
     { sdPutTokens = [replacement]
     , sdDropObjects = objDrops
     , sdDropJobs = jobDrops
     , sdPutCredentials = [cred]
-    , sdPutMeta = meta
+    , sdPutMeta = counterRows m'
     }
 
 -- | Drop one session's find cursor (close/logout paths).
@@ -2962,7 +2998,7 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
   withLiveStdCtx ctx $ \inst ->
     if phSession == nullPtr
       then pure ckrArgsBad
-      else do
+      else firstUnderLock inst $ do
         (m0, slots) <- snapshotPresence (siEnv inst) (siSlots inst)
         case tokenSlot slots slot of
           Left rv -> pure rv
@@ -3029,6 +3065,12 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
                 publishRejection inst rej
                 pure (stdRvOf (rejCode rej))
               Execute _ _ -> pure ckrGeneralError
+  where
+    firstUnderLock inst act = do
+      m <- snapshotModel (siEnv inst)
+      if null (sessionsOnSlot m (SlotId (fromIntegral slot)))
+        then withWriteLock inst id (act `finally` syncSessionMarks inst)
+        else act
 
 -- | Release failures after model close cannot retain a callable association or
 -- borrowed view. A failed publication with a still-live session retains both.
@@ -3049,7 +3091,7 @@ retireClosedSession inst sid = do
 -- destroys the session's objects and applies last-close logout).
 haskokiStdCloseSession :: StablePtr StdInstance -> CULong -> IO CULong
 haskokiStdCloseSession ctx (CULong h) =
-  withStdCtx ctx $ \inst -> mask_ $ do
+  withStdCtx ctx $ \inst -> mask_ $ (`finally` syncSessionMarks inst) $ do
     m0 <- snapshotModel (siEnv inst)
     let req = Request Pkcs11_3_2 F_CloseSession (Just (SessionId (fromIntegral h)))
           Nothing BS.empty []
@@ -3636,7 +3678,7 @@ haskokiStdCreateObject
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr CULong
   -> IO CULong
 haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
-  withStdCtx ctx $ \inst -> do
+  withStdWrite ctx $ \inst -> do
     usdtRv <- do
       if phObj == nullPtr
         then pure ckrArgsBad
@@ -3681,7 +3723,7 @@ haskokiStdCopyObject
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
   -> Ptr CULong -> IO CULong
 haskokiStdCopyObject ctx (CULong h) (CULong o) pFrame (CULong frameLen) phNew =
-  withStdCtx ctx $ \inst -> do
+  withStdWrite ctx $ \inst -> do
     usdtRv <- do
       if phNew == nullPtr
         then pure ckrArgsBad
@@ -3722,7 +3764,7 @@ haskokiStdSetAttributeValue
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
   -> IO CULong
 haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
-  withStdCtx ctx $ \inst -> do
+  withStdWrite ctx $ \inst -> do
     usdtRv <- do
       eW <- requireSession inst (SessionId (fromIntegral h))
       case eW of
@@ -3755,7 +3797,7 @@ haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
 -- | Destroy an object.
 haskokiStdDestroyObject :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 haskokiStdDestroyObject ctx (CULong h) (CULong o) =
-  withStdCtx ctx $ \inst -> do
+  withStdWrite ctx $ \inst -> do
     eW <- requireSession inst (SessionId (fromIntegral h))
     case eW of
       Left rv -> pure rv
@@ -4015,7 +4057,7 @@ haskokiStdLoginUser
   -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdLoginUser ctx (CULong h) (CULong userType) pPin (CULong pinLen)
     pName (CULong nameLen) =
-  withStdCtx ctx $ \inst -> do
+  withStdWrite ctx $ \inst -> do
     usdtRv <- case userType of
       0 -> loginAs inst "so" "so" (Just . scSoPin)
       1 -> loginAs inst "user" "user" scUserPin
@@ -4277,7 +4319,8 @@ setPinRole m sid = do
 -- section nothing could name the new one and the next open
 -- would refuse the store - both relabels refuse instead),
 -- then the sessions-empty precondition
--- (@CKR_SESSION_EXISTS@, re-checked under the gate), and
+-- (@CKR_SESSION_EXISTS@, re-checked under the gate; sessions of other
+-- processes count: "any application has an open session"), and
 -- last the existing-PIN check (a state conflict refuses
 -- before PIN evaluation, the login check-order precedent).
 -- Only this token's rows commit; a refused call persists
@@ -4294,7 +4337,7 @@ haskokiStdInitToken
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> IO CULong
 haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
-  withLiveStdCtx ctx initTokenAs
+  withLiveStdCtx ctx (\inst -> withWriteLock inst id (initTokenAs inst))
   where
     initTokenAs inst
       | pPin == nullPtr = pure ckrArgsBad
@@ -4324,12 +4367,15 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                       then pure ckrGeneralError
                       else do
                         serving <- readIORef (siServing inst)
+                        elsewhere <- maybe (pure False)
+                          (\ss -> storeMarkedElsewhere (stdStore ss) (SessionsOn (slotTokenId inst slotId)))
+                          (siStore inst)
                         if newLabel `elem` [scLabel e | (sl, e) <- Map.toList serving, sl /= slotId]
                           then pure ckrArgsBad
                           else if slotId == SlotId 0
                               && newLabel /= scLabel (servingFor serving slotId)
                             then pure ckrArgsBad
-                            else if (not . null) (sessionsOnSlot m0 slotId)
+                            else if elsewhere || (not . null) (sessionsOnSlot m0 slotId)
                               then pure ckrSessionExists
                               else do
                                 -- The reinit authorization: the
@@ -4394,7 +4440,7 @@ haskokiStdInitPin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong
   -> IO CULong
 haskokiStdInitPin ctx (CULong h) pPin (CULong pinLen) =
-  withStdCtx ctx $ \inst -> initPinAs inst >>= usdtPolicyOnly F_InitPIN
+  withStdWrite ctx $ \inst -> initPinAs inst >>= usdtPolicyOnly F_InitPIN
   where
     initPinAs inst
       | pPin == nullPtr = pure ckrArgsBad
@@ -4465,7 +4511,7 @@ haskokiStdSetPin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> CULong -> IO CULong
 haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
-  withStdCtx ctx $ \inst -> setPinAs inst >>= usdtPolicyOnly F_SetPIN
+  withStdWrite ctx $ \inst -> setPinAs inst >>= usdtPolicyOnly F_SetPIN
   where
     setPinAs inst
       | pOld == nullPtr || pNew == nullPtr = pure ckrArgsBad
@@ -5611,6 +5657,14 @@ publishKeyResultFull inst pr = case pr of
         | otherwise -> pure (Left (stdRvOf (pcCode pc)))
   Execute _ _ -> pure (Left ckrGeneralError)
 
+-- | Finish key work under the write lock when it makes token objects.
+-- The engine work is done by then: a slow key generation does not keep
+-- other processes waiting.
+withWriteFor :: PendingWork -> StdInstance -> (CULong -> a) -> IO a -> IO a
+withWriteFor pw inst refuse
+  | pendingWantsToken pw = withWriteLock inst refuse
+  | otherwise = id
+
 -- | Execute one key-management plan: denials report their code;
 -- effects run through the instance backend with snapshot keys and
 -- finish against a fresh snapshot; immediate commits publish.
@@ -5629,8 +5683,9 @@ runKeyPlan inst m st kp = case kp of
     | Left deny <- admitPending m st pw -> pure (Left (stdRvOf (kdCode deny)))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
-    m2 <- snapshotModel (siEnv inst)
-    case finishWork m2 st pw res of
+    withWriteFor pw inst Left $ do
+     m2 <- snapshotModel (siEnv inst)
+     case finishWork m2 st pw res of
       Immediate pc -> publishKeyResult inst (Immediate pc)
       Reject rej -> publishKeyResult inst (Reject rej)
       Execute res' (EffectCrypto fx') -> do
@@ -5653,8 +5708,9 @@ runKeyPlanFull inst m st kp = case kp of
     | Left deny <- admitPending m st pw -> pure (Left (stdRvOf (kdCode deny)))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
-    m2 <- snapshotModel (siEnv inst)
-    case finishWork m2 st pw res of
+    withWriteFor pw inst Left $ do
+     m2 <- snapshotModel (siEnv inst)
+     case finishWork m2 st pw res of
       Immediate pc -> publishKeyResultFull inst (Immediate pc)
       Reject rej -> publishKeyResultFull inst (Reject rej)
       Execute res' (EffectCrypto fx') -> do
@@ -7045,8 +7101,9 @@ runEncapsPlan inst m st kp pOut pLen phKey = case kp of
     | Left deny <- admitPending m st pw -> pure (stdRvOf (kdCode deny))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
-    m2 <- snapshotModel (siEnv inst)
-    publishEncapsResult inst (finishWork m2 st pw res) pOut pLen phKey
+    withWriteFor pw inst id $ do
+     m2 <- snapshotModel (siEnv inst)
+     publishEncapsResult inst (finishWork m2 st pw res) pOut pLen phKey
 
 -- | Encapsulate to a KEM public key: @CKM_ML_KEM@ takes no
 -- mechanism parameters (anything non-empty is

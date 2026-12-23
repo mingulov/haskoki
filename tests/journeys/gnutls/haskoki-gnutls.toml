@@ -4,8 +4,7 @@
 # GnuTLS journey discovers and uses the identity the OpenSC journey
 # created (cross-client persistence). Run order is part of the
 # contract: OpenSC creation legs, then these GnuTLS legs, each in its
-# own process, never concurrently (single-writer store; a second
-# concurrent open refuses C_Initialize).
+# own process.
 #
 # Runner substitution: replace @JOURNEY_DIR@ with the absolute path of
 # the directory the OpenSC legs used. The runner records the

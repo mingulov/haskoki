@@ -36,7 +36,7 @@ comparison. The `probes` block of the leg table pins the Java probe
 bytes the engine requires before any leg that compiles them. Two
 leg helpers keep multi-step legs to one argv: `decrypt-staged`
 stages a plaintext file into the run and then runs its tool argv,
-and `store-owned-refusal` holds the store in a fixture child while
+and `store-owned-refusal` keeps a session open in a fixture child while
 its tool argv attempts init-token.
 
 Failure lines look like `JR-<RULE>: <leg>: <detail>`, sorted by leg
@@ -2289,11 +2289,11 @@ def _stop_holder(proc):
 
 
 def cmd_store_owned_refusal(args):
-    """Hold the store in a fixture child while a tool argv runs.
+    """Keep a session in a fixture child while a tool argv runs.
 
     Starts token_fixture hold, waits up to 30 s for its ready file,
     runs the tool argv (whose init-token attempt must exit 1 while
-    the store is held), closes the holder's stdin, and requires the
+    the session is open), closes the holder's stdin, and requires the
     holder to exit 0. Holder and tool output pass through to the leg
     log untouched, so the aggregate judges the refusal markers
     itself. Prints JOURNEY-STORE-OWNED-REFUSED on success; every
@@ -3797,8 +3797,8 @@ def structural_checks():
 def committed_busy_rows_problems(table):
     """Problems when the committed rows miss the split busy shapes.
 
-    The store-owned leg must expect CKR_GENERAL_ERROR, the
-    same-instance leg CKR_SESSION_EXISTS, and the decrypt leg an
+    Both must expect CKR_SESSION_EXISTS: for the session of another
+    process and for one of the same instance. The decrypt leg needs an
     equal file assertion. Subset assertions: later rows never disturb
     them.
     """
@@ -3808,7 +3808,7 @@ def committed_busy_rows_problems(table):
     by_name = {row.get("name"): row for row in rows
                if isinstance(row, dict)}
     want = (("opensc-refuse-init-token-store-owned",
-             "CKR_GENERAL_ERROR"),
+             "CKR_SESSION_EXISTS"),
             ("native-init-token-session-exists",
              "CKR_SESSION_EXISTS"))
     for name, rv in want:
@@ -4989,8 +4989,8 @@ def check_store_owned_refusal(tmp):
     problem = _write_stub(
         tool,
         "#!/bin/sh\n"
-        "printf 'error: PKCS11 function C_Initialize failed: "
-        "rv = CKR_GENERAL_ERROR (0x5)\\n'\n"
+        "printf 'error: PKCS11 function C_InitToken failed: "
+        "rv = CKR_SESSION_EXISTS (0xb6)\\n'\n"
         "exit 1\n")
     if problem is not None:
         return problem
@@ -5013,7 +5013,7 @@ def check_store_owned_refusal(tmp):
     if rc != 0:
         return (f"store-owned-refusal exited {rc}: "
                 f"{combined[:200]}")
-    for marker in ("FIXTURE hold released", "C_Initialize failed",
+    for marker in ("FIXTURE hold released", "C_InitToken failed",
                    "JOURNEY-STORE-OWNED-REFUSED"):
         if marker not in combined:
             return f"store-owned-refusal lacks {marker}"

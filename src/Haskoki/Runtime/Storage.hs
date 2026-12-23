@@ -90,6 +90,8 @@ module Haskoki.Runtime.Storage
   , renderSlotMoveRefusal
     -- * Store contract
   , Store (..)
+  , StoreNews (..)
+  , StoreMark (..)
   , ClaimAuthority
   , claimCensus
   , markCensus
@@ -99,6 +101,10 @@ module Haskoki.Runtime.Storage
     -- * Model projection
   , objectToRecord
   , reserveRestoredIds
+  , restoredObject
+  , counterRows
+  , raiseCounters
+  , applyNews
     -- * Canonical encoding
   , recordFormatVersion
   , encodeTokenRecord

@@ -58,7 +58,6 @@ import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 import System.IO.Error (tryIOError)
 import System.Posix.Files (fileExist, removeLink)
-import Text.Read (readMaybe)
 
 import Haskoki.Ctl.Doctor (doctorCommand)
 import Haskoki.Ctl.Init (initCommand, isOption)
@@ -69,7 +68,7 @@ import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
 import Haskoki.Runtime.SimCkr
 import Haskoki.Runtime.Storage (StoreError (..))
-import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, resolveStoreSpellingTracked, unlockOwned, withOwnedStoreFileKeep)
+import Haskoki.Runtime.Storage.SQLite (OwnerState (..), ownedDbMatches, probeOwner, resolveStoreSpelling, resolveStoreSpellingTracked, unlockOwned, withOwnedStoreFile)
 import Haskoki.Runtime.Control
   ( Json (..)
   , Scenario (..)
@@ -169,8 +168,7 @@ runCtl ("config" : "check" : rest) = do
         Left err -> pure (CtlExit 1 "" ("config-invalid: " ++ show err ++ "\n"))
         Right cfg -> pure (CtlExit 0
           ("config-ok: profile=" ++ show (cfgProfile cfg)
-           ++ " interfaces=" ++ show (cfgInterfaces cfg)
-           ++ " storage.allow_env_seams=" ++ show (scAllowEnvSeams (cfgStorage cfg)) ++ "\n") "")
+           ++ " interfaces=" ++ show (cfgInterfaces cfg) ++ "\n") "")
 runCtl ("config" : "init" : rest) = toCtlExit <$> initCommand rest
 runCtl ("token" : "new" : rest) = toCtlExit <$> tokenNewCommand rest
 runCtl ("capabilities" : rest) = do
@@ -268,10 +266,10 @@ capabilitiesReport cfg = unlines $
   , reservedProfileLine
   , reservedInterfacesLine
   , reservedEngineLine
+  , reservedStorageLine
   , "interfaces: " ++ interfacesText cfg
   , "active-catalog: " ++ unwords active
   , "gap-set: " ++ unwords gaps
-  , "storage.allow_env_seams: " ++ show (scAllowEnvSeams (cfgStorage cfg))
   ] ++ map (\(k, v) -> "limit." ++ k ++ ": " ++ show v) (reportLimits cfg)
     ++ map (\(k, v) -> "sim." ++ k ++ ": " ++ v) (reportSim cfg)
     ++ map (\(k, v) -> "tokens." ++ k ++ ": " ++ v) (reportTokens cfg)
@@ -314,10 +312,10 @@ capabilitiesJson cfg = BC8.unpack (renderJson (JObj fields)) ++ "\n"
       , ("reserved-profile", JStr reservedProfileText)
       , ("reserved-interfaces", JStr reservedInterfacesText)
       , ("reserved-engine", JStr reservedEngineText)
+      , ("reserved-storage", JStr reservedStorageText)
       , ("interfaces", JStr (interfacesText cfg))
       , ("active-catalog", JArr (map JStr active))
       , ("gap-set", JArr (map JStr gaps))
-      , ("storage.allow_env_seams", JBool (scAllowEnvSeams (cfgStorage cfg)))
       ] ++ map (bimap ("limit." ++) (JNum . fromIntegral)) (reportLimits cfg)
         ++ map (bimap ("sim." ++) JStr) (reportSim cfg)
         ++ map (bimap ("tokens." ++) JStr) (reportTokens cfg)
@@ -386,6 +384,13 @@ reservedEngineLine = "reserved-engine: " ++ reservedEngineText
 
 reservedEngineText :: String
 reservedEngineText = "engine.kind reserved (validated selector, reported catalog only; native always binds OpenSSL4)"
+
+-- | Accepted because the configs of earlier versions carry the key.
+reservedStorageLine :: String
+reservedStorageLine = "reserved-storage: " ++ reservedStorageText
+
+reservedStorageText :: String
+reservedStorageText = "storage.allow_env_seams reserved (accepted from earlier configs, no effect)"
 
 -- ---------------------------------------------------------------------------
 -- Scenario runner (owned instance, declarative, deterministic)
@@ -975,33 +980,8 @@ emit tr fn ckr reason = do
 -- Offline store commands
 -- ---------------------------------------------------------------------------
 
--- | Ownership-lock state of a store path (mirrors the sidecar format:
--- @<db>.lock@ carrying the owner's pid; liveness via @\/proc@).
-data LockState
-  = LockAbsent
-  | LockLive !Int
-  | LockStale !Int
-  deriving (Eq, Show)
-
--- | Read the lock state without taking anything.
-readLockState :: FilePath -> IO LockState
-readLockState dbPath = do
-  let lockPath = dbPath ++ ".lock"
-  exists <- fileExist lockPath
-  if not exists
-    then pure LockAbsent
-    else do
-      eContent <- tryIOError (readFile lockPath)
-      case eContent of
-        Left _ -> pure (LockLive (-1))
-        Right content -> case readMaybe (takeWhile (/= '\n') content) of
-          Just pid -> do
-            alive <- fileExist ("/proc/" ++ show (pid :: Int))
-            pure (if alive then LockLive pid else LockStale pid)
-          Nothing -> pure (LockLive (-1))
-
--- | Offline inspect: report lock state + table counts over a
--- SELECT-only connection. Never creates the sidecar; read-only at
+-- | Inspect: report whether the store is in use + table counts over a
+-- SELECT-only connection. Read-only at
 -- the SQL layer, though opening can still replay a hot journal,
 -- and closing the last connection can still checkpoint a WAL.
 -- The spelling normalizes once up front (bare @file:@ URIs
@@ -1036,22 +1016,21 @@ inspectStore path0 = withStoreSpellingCtl path0 $ \path -> do
   if not exists
     then pure (CtlExit 1 "" ("store-missing: " ++ path ++ "\n"))
     else do
-      lock <- readLockState path
+      owner <- probeOwner path
       eCounts <- try (readCounts path) :: IO (Either SomeException (Either String (Int, Int, Int)))
       case eCounts of
         Left ex -> pure (CtlExit 1 "" ("store-unreadable: " ++ show ex ++ "\n"))
         Right (Left err) -> pure (CtlExit 1 "" ("store-unreadable: " ++ err ++ "\n"))
         Right (Right (nt, no, nj)) -> pure (CtlExit 0 (unlines
           [ "store: " ++ path
-          , "lock: " ++ lockWord lock
+          , "lock: " ++ lockWord owner
           , "tokens: " ++ show nt
           , "objects: " ++ show no
           , "detached_jobs: " ++ show nj
           ]) "")
   where
-    lockWord LockAbsent = "offline (no lock)"
-    lockWord (LockLive pid) = "live (pid " ++ show pid ++ " holds the lock)"
-    lockWord (LockStale pid) = "offline (stale lock, pid " ++ show pid ++ " dead)"
+    lockWord OwnerAbsent = "offline"
+    lockWord (OwnerLive why) = "in use (" ++ why ++ ")"
 
 -- | SELECT-only counts (the connection is @query_only@; the schema
 -- check doubles as the not-a-store detector).
@@ -1089,7 +1068,7 @@ readCounts path = do
         Right other -> pure (Left ("unexpected count row in " ++ table ++ ": " ++ show other))
 
 -- | Offline reset: refuse live stores; reset offline ones only with
--- the confirm flag (removes the db + sidecar). The path is resolved
+-- the confirm flag (removes the db). The path is resolved
 -- once up front, so the liveness check and the removal both name
 -- the real file; the operator's symlink itself is left in place.
 -- Through the operator's own path the next open recreates a fresh
@@ -1118,21 +1097,11 @@ resetStoreWith hooks path0 confirmed =
       else if not confirmed
         then pure (CtlExit 1 "" "reset-refused: pass --confirm-demo-reset to reset an offline demo store\n")
         else do
-          -- Both removals run while the sidecar and database kernel
-          -- locks are held, so a racing opener is refused until both
-          -- files are gone, after which it starts a fresh store; a
-          -- stale lock with no holder is taken over, like the open
-          -- and migrate paths.
-          -- Env seams stay off here (no config on the reset path):
-          -- a masked @/proc@ must not make a live store look dead.
-          eReset <- withOwnedStoreFileKeep False path $ \o -> do
+          -- The removal runs under the exclusive lock, so a racing
+          -- opener is refused until the file is gone, after which it
+          -- starts a fresh store.
+          eReset <- withOwnedStoreFile path $ \o -> do
             rhBeforeRemove hooks
-            -- No opener can create the database while the guard is
-            -- held, so absence here is conclusive. The sidecar is
-            -- unlinked only after the database is confirmed gone, and
-            -- never when the path no longer names the guarded inode;
-            -- the release keeps the sidecar, so a failure below leaves
-            -- it in place.
             same <- ownedDbMatches o
             if not same
               then pure (CtlExit 1 "" ("reset-failed: store database replaced during reset: " ++ path ++ "\n"))
@@ -1149,6 +1118,7 @@ resetStoreWith hooks path0 confirmed =
                     if stillThere
                       then pure (CtlExit 1 "" ("reset-failed: cannot remove " ++ path ++ "\n"))
                       else do
+                        -- Haskoki before 0.8 left one beside the store.
                         _ <- tryIOError (removeLink (path ++ ".lock"))
                         let danglingNote
                               | sawFinalLink = "reset-dangling-link: " ++ path0 ++ " now dangles;"
@@ -1180,7 +1150,7 @@ unlockStore path0 = withStoreSpellingCtl path0 $ \path -> do
   if not exists
     then pure (CtlExit 1 "" ("store-missing: " ++ path ++ "\n"))
     else do
-      eUnlock <- withOwnedStoreFileKeep False path $ \o -> do
+      eUnlock <- withOwnedStoreFile path $ \o -> do
         same <- ownedDbMatches o
         if not same
           then pure (CtlExit 1 "" ("unlock-failed: store database replaced during unlock: " ++ path ++ "\n"))

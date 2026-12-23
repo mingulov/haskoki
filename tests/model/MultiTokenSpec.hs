@@ -526,7 +526,7 @@ caseSqliteRoundTrip = withPrivateDir $ \dir -> do
   let dbPath = dir </> "multitoken.sqlite"
   cfg <- loadFixtureConfig
   let sqliteCfg = cfg
-        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True False }
+        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True }
   withConfigInstance sqliteCfg $ \inst ->
     alloca $ \(pCount :: Ptr CULong) -> do
       poke pCount (CULong 0)
@@ -555,7 +555,7 @@ caseSqliteWriteProtected :: IO ()
 caseSqliteWriteProtected = withPrivateDir $ \dir -> do
   let dbPath = dir </> "protected.sqlite"
       open = defaultConfig
-        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True False }
+        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True }
       protected = open { cfgWriteProtected = True }
       frame onToken = buildFrame
         [(0, le64 0), (1, BS.singleton onToken), (2, BS.singleton 0), (3, BC8.pack "kept")]
@@ -608,7 +608,7 @@ caseCatalogShrinkRefused = withPrivateDir $ \dir -> do
   let dbPath = dir </> "catalog-shrink.sqlite"
   cfg <- loadFixtureConfig
   let sqliteCfg = cfg
-        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True False }
+        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True }
   withConfigInstance sqliteCfg $ \inst ->
     alloca $ \(pCount :: Ptr CULong) -> do
       poke pCount (CULong 0)
@@ -660,7 +660,7 @@ caseSlotZeroDriftRefused = withPrivateDir $ \dir -> do
   cfg <- loadFixtureConfig
   let oneToken label = cfg
         { cfgStorage =
-            StorageCfg StorageSQLite (Just (dir </> "drift.sqlite")) 5000 True False
+            StorageCfg StorageSQLite (Just (dir </> "drift.sqlite")) 5000 True
         , cfgTokens = (cfgTokens cfg) { tcEntries = [(label, "5678", "1234")] }
         , cfgTokenIds = Nothing
         }
@@ -957,7 +957,7 @@ caseReinitLockedSoRecovery = withPrivateDir $ \dir -> do
   let dbPath = dir </> "reinit-locked.sqlite"
   cfg <- loadFixtureConfig
   let sqliteCfg = cfg
-        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True False }
+        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True }
   withConfigInstance sqliteCfg $ \inst -> do
     s0 <- openSession inst (CULong 0)
     rvStrike1 <- loginAs inst s0 0 "bad-so-0001"

@@ -4,7 +4,6 @@
 {-# LANGUAGE ForeignFunctionInterface #-}
 module Store.Fixtures
   ( awaitDone
-  , awaitLockOwner
   , catalogDoc
   , cleanBytes
   , commitFile
@@ -19,51 +18,41 @@ module Store.Fixtures
   , parseCatalog
   , positionalDoc
   , rawSchemaState
-  , reapSelected
-  , reapThenRestore
   , resolves
-  , restoreEnv
   , seedSchema1
   , seedStore
   , spawnHolder
+  , spawnHolderEnv
   , swappedDoc
-  , testTryFlock
   , threeLabels
   , threeSo
   , threeUser
   , v1SchemaDdl
-  , withEnvGate
-  , withProcRoot
   ) where
 
-import Control.Concurrent (ThreadId, forkIO, killThread, myThreadId, threadDelay, withMVar)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar)
-import Control.Exception (AsyncException (ThreadKilled, UserInterrupt), SomeException, bracket, fromException, mask_, onException, throwIO, try)
-import Control.Monad (forM, forM_, unless)
+import Control.Concurrent (threadDelay)
+import Control.Exception (bracket)
+import Control.Monad (unless)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, isPrefixOf, partition)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.List (isInfixOf, isPrefixOf)
 import Data.Maybe (mapMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 import Data.Word (Word64)
-import Foreign.C.Types (CInt (..), CULong (..))
+import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.StablePtr (StablePtr, castStablePtrToPtr)
 import Foreign.Storable (peek, poke)
 import System.Directory (removeFile)
-import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
+import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..))
-import System.IO.Error (catchIOError)
 import System.Posix.Files (fileExist)
 import System.Posix.Process (exitImmediately)
-import System.Posix.Types (Fd, ProcessID)
 import System.Process (CreateProcess (..), ProcessHandle, createProcess, proc)
-import System.Timeout (timeout)
-import qualified System.Posix.Env as PosixEnv
 import Test.Tasty.HUnit (assertEqual, assertFailure)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
@@ -204,10 +193,6 @@ holderMain path doneFile readyFile = do
 -- close and exit.
 holderStoreMain :: FilePath -> FilePath -> FilePath -> Maybe String -> IO ()
 holderStoreMain path doneFile readyFile mode = do
-  -- Inert opener: the holder is infrastructure, never the seam under
-  -- test, and it inherits the test process's environment - an armed
-  -- fake root or pause handshake for another test's path must not be
-  -- able to refuse or stall the holder open.
   e <- openSQLiteStore path
   case e of
     Left _ -> exitImmediately (ExitFailure 1)
@@ -266,7 +251,7 @@ authProbeMain path = do
     _ -> exitImmediately (ExitFailure 5)
   where
     sqliteCfg = defaultConfig
-      { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False }
+      { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
 
 -- | Open one read/write session on slot 0 for the probe.
 openProbeSession :: StablePtr StdInstance -> IO (Maybe CULong)
@@ -324,7 +309,7 @@ splitScript = go
 -- from the journey suite).
 provisionCfg :: FilePath -> Config
 provisionCfg path = defaultConfig
-  { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False
+  { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True
   , cfgTokens = TokensCfg [("haskoki-demo", "5678", "1234"), ("haskoki-ops", "6789", "2345")]
   }
 
@@ -458,19 +443,6 @@ awaitDone doneFile n = do
   done <- fileExist doneFile
   if done then pure () else threadDelay 10000 >> awaitDone doneFile (n - 1)
 
--- | Poll until the lock names the holder child (10s cap); the
--- holder is live from then on.
-awaitLockOwner :: FilePath -> ProcessID -> IO ()
-awaitLockOwner path holderPid = do
-  let want = BC8.pack (show holderPid ++ "\n")
-      go = do
-        content <- catchIOError (BS.readFile (path ++ ".lock")) (\_ -> pure BS.empty)
-        if content == want then pure () else threadDelay 10000 >> go
-  mOk <- timeout 10000000 go
-  case mOk of
-    Just () -> pure ()
-    Nothing -> assertFailure "masked: holder child did not take the lock"
-
 -- | Spawn a holder child as a FRESH OS process (the test binary
 -- re-invoked with @--holder@), never 'forkProcess': a forked child
 -- would inherit the parent's open guard fds (the same open file
@@ -481,65 +453,23 @@ awaitLockOwner path holderPid = do
 -- child starts with only stdio fds (@close_fds@) and a clean
 -- address space.
 spawnHolder :: IO EnvScope -> FilePath -> FilePath -> FilePath -> IO ProcessHandle
-spawnHolder mkScope path doneFile readyFile = do
-  (_, _, frozenEnv) <- mkScope
+spawnHolder mkScope = spawnHolderEnv mkScope []
+
+-- | Spawn a holder child with extra environment entries (merged
+-- over the suite's frozen environment snapshot for the child only):
+-- mode switches travel here so concurrent holders never observe a
+-- process-wide mutation, and the snapshot (taken once before any
+-- test runs) never races a concurrent restore the way a live
+-- 'getEnvironment' would.
+spawnHolderEnv :: IO EnvScope -> [(String, String)] -> FilePath -> FilePath -> FilePath -> IO ProcessHandle
+spawnHolderEnv mkScope extra path doneFile readyFile = do
+  frozenEnv <- mkScope
   exe <- getExecutablePath
-  (_, _, _, ph) <- createProcess ((proc exe ["--holder", path, doneFile, readyFile]) { close_fds = True, env = Just frozenEnv })
+  let merged = extra ++ [(k, v) | (k, v) <- frozenEnv, k `notElem` map fst extra]
+  (_, _, _, ph) <- createProcess
+    ((proc exe ["--holder", path, doneFile, readyFile])
+      { close_fds = True, env = Just merged })
   pure ph
-
--- | Serialize one process-wide env mutation through the scope's
--- atomic gate (held through arming, the body, worker cleanup, and
--- restoration, so a concurrent mutator can neither arm over us nor
--- restore our values away). Every mutator test registers through
--- this: a future mutator that forgets the gate is a review-time
--- defect, caught by inspection (every helper user must register
--- gated).
-withEnvGate :: IO EnvScope -> IO a -> IO a
-withEnvGate mkScope action = do
-  (gate, _, _) <- mkScope
-  withMVar gate (const action)
-
--- | Restore a saved process-env value exactly: 'setEnv' removes
--- empty-valued variables, so restoration goes through the POSIX
--- binding, which sets them byte-for-byte.
-restoreEnv :: String -> Maybe String -> IO ()
-restoreEnv var Nothing = unsetEnv var
-restoreEnv var (Just val) = PosixEnv.setEnv var val True
-
--- | Reap the calling test's workers, then run a restore action -
--- kill-safe: a kill landing in the reap's interruptible join must
--- not skip the restore and leave armed state behind for the next
--- test. The reap outcome (including async death) is captured, the
--- restore runs shielded, then the kill is rethrown or the problems
--- reported unshielded - the invariant is "restore ran", not
--- "report delivered".
-reapThenRestore :: IO EnvScope -> IO () -> IO ()
-reapThenRestore mkScope restore = do
-  (_, reg, _) <- mkScope
-  me <- myThreadId
-  eProblems <- try (reapSelected (Just me) reg)
-  mask_ restore
-  case eProblems of
-    Left (e :: SomeException) -> throwIO e
-    Right problems ->
-      unless (null problems) (assertFailure (unlines problems))
-
--- | Run with @HASKOKI_PROC_ROOT@ overridden, restoring it afterwards.
--- Any inherited value is saved and restored, so a developer-exported
--- variable never breaks the suite. Mutual exclusion between mutators
--- comes from 'withEnvGate' at registration; tracked workers are
--- reaped before the restore, so none outlives the armed region.
-withProcRoot :: IO EnvScope -> FilePath -> IO a -> IO a
-withProcRoot mkScope root action = do
-  bracket (lookupEnv "HASKOKI_PROC_ROOT")
-          (\prev -> reapThenRestore mkScope (restoreEnv "HASKOKI_PROC_ROOT" prev))
-          (\_ -> setEnv "HASKOKI_PROC_ROOT" root >> action)
-
--- | The test's own kernel-lock hold: an independent @flock@ import
--- (not the library's), so the held-lock phase proves the guard
--- interacts at the kernel level. @6 = LOCK_EX|LOCK_NB@ (Linux ABI).
-testTryFlock :: Fd -> IO Bool
-testTryFlock fd = (== 0) <$> test_c_flock (fromIntegral fd) 6
 
 -- | Reject any bytes mentioning pointers, handles, callbacks, or
 -- native crypto contexts.
@@ -743,126 +673,3 @@ rawSchemaState path = bracket (S.open (T.pack path)) S.close $ \db -> do
   ver <- rawTexts db (T.pack "SELECT value FROM store_meta WHERE key = 'schema_version'")
   tables <- rawTexts db (T.pack "SELECT name FROM sqlite_master WHERE type = 'table'")
   pure (concat ver, "credentials" `elem` tables)
-
--- | Workers tracked for one test: the forking test thread, the
--- opener thread, its completion flag, and the drain that closes an
--- unconsumed successful open. Entries carry their owner's thread
--- id, so a release reaps exactly the current test's workers even
--- when name-filtered runs overlap tests on different pool threads.
-type WorkerReg = IORef [(ThreadId, ThreadId, MVar (), IO ())]
-
--- | Reap a registry's entries, or - with @Just me@ - only the
--- entries forked by one test thread, leaving concurrent tests'
--- entries for their own release. Worker problems never throw:
--- they accumulate as strings so the caller still restores the
--- env and reaps everything. The one exception that escapes is an
--- async kill of the releasing thread itself: the abort sweep
--- reaps (boundedly) or kills the unreaped remainder first, so no
--- worker is orphaned as an untracked live handle, and then the
--- kill propagates. Both the kill and the join share one 10s
--- bound (a pending kill delivery counts against it too): no
--- worker state, including a wedged uninterruptible section, can
--- stall the release past the bound. The suite never masks
--- uninterruptibly in worker-reachable code (the one
--- 'uninterruptibleMask_' guards microsecond close bookkeeping),
--- so in practice the kill is prompt and the bound covers only
--- the join.
-reapSelected :: Maybe ThreadId -> WorkerReg -> IO [String]
-reapSelected who reg = mask_ $ do
-  -- The whole traversal runs masked (interruptible): async
-  -- exceptions can only land at interruptible waits (the joins
-  -- and drain takes below), where the abort sweep below covers
-  -- them - never between popping the batch and installing that
-  -- sweep, which would lose the batch with no release to reap
-  -- it. The waits themselves stay killable, so prompt
-  -- cancellation is preserved.
-  workers <- atomicModifyIORef' reg (splitBy who)
-  -- Entries popped below as they finish, so an abort sweep can
-  -- tell finished workers (MVars consumed: re-reaping would stall
-  -- on the joined doneVar) from unreaped ones.
-  remainingVar <- newIORef workers
-  fmap concat $
-    (forM workers $ \w -> do
-        r <- reapOne w
-        atomicModifyIORef' remainingVar (\ws -> (drop 1 ws, ()))
-        pure r)
-    `onException` do
-      -- Abort sweep: a kill during the traversal must not orphan
-      -- the unreaped remainder as untracked live workers (their
-      -- registry entries are already gone). Reap them boundedly
-      -- now - drains stay idempotent (a consumed resVar is a fast
-      -- no-op, never a double close). Every attempt is caught: we
-      -- are already unwinding with the original kill, which must
-      -- keep propagating (a second kill degrades to a skipped
-      -- worker, never to a replaced exception).
-      -- Residual: a closer that FAILS after the sweep passed its
-      -- entry puts the handle back with no consumer left (the
-      -- inline retry lives in the unwound parent loop). Lock held
-      -- means the next open fails loudly (never silent); only a
-      -- choreographed failing closer under an external kill can
-      -- stage it - no in-suite trigger exists.
-      rest <- readIORef remainingVar
-      forM_ rest $ \w -> do
-        _ <- (try (reapOne w) :: IO (Either SomeException [String]))
-        pure ()
-  where
-    -- Never throws on worker problems and never parks entries for
-    -- other releases: every path either reaps the worker or
-    -- reports it, all within bounded time. Retries stay inside the
-    -- current release, so no failed worker (or its error report)
-    -- can leak into an unrelated test running later on the same
-    -- pool thread. The one exception that escapes is an async kill
-    -- of the releasing thread itself, which the abort sweep above
-    -- turns into reaped-or-killed remainder plus propagation.
-    reapOne (_, tid, doneVar, drain) = join (3 :: Int)
-      where
-        -- Bounded join: a slow worker gets up to ~30s total across
-        -- retries, then a loud report. Kill delivery itself is
-        -- prompt (no uninterruptible code on worker paths), so
-        -- retries only ever fire on genuine stalls.
-        join 0 = pure ["opener worker survived kill-and-join (wedged)"]
-        join n = do
-          -- A genuine async kill of the releasing thread must
-          -- propagate, not degrade into a retried round: a retry
-          -- that later succeeds would swallow the kill and return
-          -- normally. Timeout-internals races and sync failures
-          -- keep the old retry behavior (the timer's private
-          -- exception is not AsyncException-typed, and takeMVar
-          -- has no AsyncException-typed sync failure).
-          -- readMVar (not takeMVar): completion stays observable,
-          -- so an abort sweep re-joining a finished worker returns
-          -- instantly instead of stalling the full bound on the
-          -- consumed MVar. Single put, many peeks - same wakeup
-          -- semantics, re-entrant.
-          eJoin <- (try (timeout (10 * 1000000) (killThread tid >> readMVar doneVar)) :: IO (Either SomeException (Maybe ())))
-          case eJoin of
-            Left e -> case fromException e of
-              Just ThreadKilled -> throwIO e
-              Just UserInterrupt -> throwIO e
-              _ -> join (n - 1)
-            Right Nothing -> join (n - 1)
-            Right (Just _) -> closeIt (3 :: Int) "no error recorded"
-        -- Bounded close: each attempt runs forked with a 10s join,
-        -- so even an uninterruptible hang cannot stall the release
-        -- (the waiter is abandoned, never the release). A failed
-        -- attempt is retried (one-shot injected faults and SQLite's
-        -- own retryable failures clear on a second attempt); the
-        -- drain puts the result back on failure so retries see it.
-        -- A timeout is reported immediately (retrying a wedged
-        -- closer is futile, and a second attempt would just find
-        -- the resVar already consumed); a persistently failing close
-        -- is reported with its last error.
-        closeIt 0 why = pure ["opener drain failed persistently: " ++ why]
-        closeIt n _ = do
-          dd <- newEmptyMVar :: IO (MVar (Either SomeException ()))
-          _ <- forkIO (try drain >>= putMVar dd)
-          mDone <- timeout (10 * 1000000) (takeMVar dd)
-          case mDone of
-            Just (Right _) -> pure []
-            Just (Left ex) -> closeIt (n - 1) (show ex)
-            Nothing -> pure ["opener drain timed out (abandoned wedged closer)"]
-    splitBy Nothing w = ([], w)
-    splitBy (Just me) w = (others, mine)
-      where (mine, others) = partition (\(owner, _, _, _) -> owner == me) w
-
-foreign import ccall unsafe "sys/file.h flock" test_c_flock :: CInt -> CInt -> IO CInt

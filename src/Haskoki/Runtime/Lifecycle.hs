@@ -90,7 +90,6 @@ import qualified Data.Map.Strict as Map
 
 import Haskoki.Model
   ( Model (..)
-  , ObjectState (..)
   , SessionState (..)
   , addToken
   , emptyModel
@@ -117,6 +116,7 @@ import Haskoki.Runtime.Storage
   ( ObjectRecord (..)
   , TokenRecord (..)
   , reserveRestoredIds
+  , restoredObject
   )
 import Haskoki.Runtime.Trace (Tracer, drainTracer, emitRejectionCause)
 import Haskoki.Session (AdmitDeny (..), admitToken)
@@ -411,15 +411,7 @@ restoreStoreState env loaded = withGate (envGate env) $
       Nothing -> acc
       Just slot -> acc
         { mObjects = Map.insert (orId orec)
-            ObjectState
-              { osId = orId orec
-              , osRevision = orRevision orec
-              , osGeneration = Generation 1
-              , osAttrs = orAttrs orec
-              , osOwner = Nothing
-              , osSlot = slot
-              }
-            (mObjects acc)
+            (restoredObject slot orec) (mObjects acc)
         }
 
 -- ---------------------------------------------------------------------------

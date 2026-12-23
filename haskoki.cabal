@@ -351,6 +351,7 @@ library haskoki-internal
     Haskoki.Runtime.Storage.SQLite.Ownership
     Haskoki.Runtime.Storage.SQLite.Snapshot
     Haskoki.Runtime.Storage.SQLite.Records
+    Haskoki.Runtime.Storage.SQLite.Shared
     Haskoki.Runtime.Storage.SQLite.Migrate
     Haskoki.Runtime.Storage.SQLite.Open
     Haskoki.Runtime.Storage.SQLite.Types
@@ -532,6 +533,7 @@ foreign-library haskoki
     Haskoki.Runtime.Storage.SQLite.Ownership
     Haskoki.Runtime.Storage.SQLite.Snapshot
     Haskoki.Runtime.Storage.SQLite.Records
+    Haskoki.Runtime.Storage.SQLite.Shared
     Haskoki.Runtime.Storage.SQLite.Migrate
     Haskoki.Runtime.Storage.SQLite.Open
     Haskoki.Runtime.Storage.SQLite.Types
@@ -885,7 +887,6 @@ test-suite haskoki-storage-tests
     Store.Files
     Store.UriTwins
     Store.Ownership
-    Store.Seams
     Store.TokenParsing
     Store.OpenRecon
     Store.AttrCodec

@@ -15,6 +15,8 @@ module Haskoki.Runtime.Storage.SQLite.Types
   ) where
 
 import Control.Concurrent.MVar (MVar)
+import Data.ByteString (ByteString)
+import Data.Int (Int64)
 import Data.IORef (IORef)
 import qualified Database.SQLite3 as S
 import System.Posix.Types (Fd)
@@ -32,10 +34,11 @@ sqliteSchemaVersion :: Int
 sqliteSchemaVersion = 3
 
 -- | One open SQLite store: the connection, its guard lock, the
--- per-handle lifecycle state, the owned paths, the held-open
--- flocked lock fd (the kernel ownership guard), the held-open
--- flocked database fd (the stable-identity guard: deleting the
--- lock path cannot fork a live owner), and the live-handle
+-- per-handle lifecycle state, the path, the database fd that holds
+-- our shared use of the file and our marks on it, whose turn it is to
+-- write among our threads, whether the write lock of a whole call is
+-- held ('sqWriting'), the file change counter
+-- and data version of the state we last loaded, and the live-handle
 -- protocol state (injector, quarantine, the connection-wide
 -- quarantine left by a write transaction that could not be
 -- rolled back, stats, and the handle-owned detached-job claim
@@ -45,9 +48,10 @@ data SQLiteConn = SQLiteConn
   , sqLock :: !(MVar ())
   , sqClosed :: !(MVar HandleState)
   , sqPath :: !FilePath
-  , sqLockPath :: !FilePath
-  , sqLockFd :: !Fd
   , sqDbFd :: !Fd
+  , sqTurn :: !(MVar ())
+  , sqWriting :: !(IORef Bool)
+  , sqSeen :: !(IORef (Maybe ByteString, Int64))
   , sqInjector :: !FaultInjector
   , sqQuarantine :: !(MVar [(TokenId, String)])
   , sqOpenTxn :: !(IORef (Maybe String))
@@ -69,7 +73,8 @@ data SQLiteConn = SQLiteConn
 -- inside the real transaction, never a simulated result.
 data SQLiteTestHooks = SQLiteTestHooks
   { sthBeforeBegin :: S.Database -> IO ()
-    -- ^ Immediately before @BEGIN IMMEDIATE@, after validation.
+    -- ^ After validation, immediately before the write transaction
+    -- begins (or, in a call that holds the write lock, goes on).
   , sthAfterBodyFailure :: S.Database -> IO ()
     -- ^ Immediately after the transaction body reports its
     -- first failure, before any cleanup statement runs (the

@@ -152,10 +152,6 @@ import StoreSpec
   , seedStore
   , spawnHolderEnv
   , EnvScope
-  , withEnvGate
-  , withOpenPause
-  , forkOpener
-  , closeStdResult
   )
 
 -- | Open a store on the case identity with the given limits and faults.
@@ -205,7 +201,6 @@ spec mkScope = testGroup "Multi-session store"
       ]
   , testCase "commit tests observe death deterministically (no busy-spin)" caseNoBusySpin
   , testCase "login lockout persists across close, reopen, and a second process" (caseLoginLockoutDurable mkScope)
-  , testCase "scripted-fault acquisition preserves the opt-in" (withEnvGate mkScope (testRealUnknownAcquisitionHonorsOptIn mkScope))
   , testCase "edited config PINs never replace seeded durable credentials" caseConfigPinEditIgnored
   , testCase "a stored token without a credential row refuses the open" caseRowlessTokenFailsClosed
   , testCase "a rowless token admitted past the open serves no login" caseUnbackedSlotFailsClosed
@@ -313,7 +308,7 @@ withMemoryIdentity use = do
 withSQLiteIdentity :: (OpenWith -> IO ()) -> IO ()
 withSQLiteIdentity use =
   bracket (makeTempDir "haskoki-multisession-test") removeDirectoryRecursive $ \dir ->
-    use (\lim inj -> openSQLiteStoreWith False (dir </> "store.db") lim inj)
+    use (\lim inj -> openSQLiteStoreWith (dir </> "store.db") lim inj)
 
 -- | Two sessions plan through one store handle with interleaved
 -- commits: plan A via session 1, plan B via session 2, commit A,
@@ -1027,7 +1022,7 @@ withAuthInstanceOn
 withAuthInstanceOn sa path = withAuthInstanceOnCfg sa sqliteCfg
   where
     sqliteCfg = defaultConfig
-      { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False }
+      { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
 
 -- | 'withAuthInstanceOn' over an explicit config (multi-token
 -- catalogs).
@@ -1163,43 +1158,8 @@ caseLoginUnknownLanded =
 realUnknownAcquisition :: FaultInjector -> StdAcquisition
 realUnknownAcquisition inj = stdAcquisition
   { saOpenStore = \env cfg ->
-      openStdStoreWith (\p -> openSQLiteStoreWith (scAllowEnvSeams (cfgStorage cfg)) p defaultLimits inj) env cfg
+      openStdStoreWith (\p -> openSQLiteStoreWith p defaultLimits inj) env cfg
   }
-
--- | The scripted-fault acquisition preserves the caller's opt-in:
--- an opted-in config pauses a fresh creation until the @go@ file
--- appears, exactly like the direct serving open. (The fixture used
--- to force the flag off; that version never writes the marker here
--- and fails this test.)
-testRealUnknownAcquisitionHonorsOptIn :: IO EnvScope -> IO ()
-testRealUnknownAcquisitionHonorsOptIn mkScope =
-  bracket (makeTempDir "haskoki-multisession-unknownoptin") removeDirectoryRecursive $ \dir ->
-    bracket (makeTempDir "haskoki-multisession-unknownoptindir") removeDirectoryRecursive $ \pauseDir -> do
-      let path = dir </> "store.db"
-          pausedFile = pauseDir </> "paused"
-          goFile = pauseDir </> "go"
-          cfg = defaultConfig
-            { cfgStorage = (cfgStorage defaultConfig)
-              { scKind = StorageSQLite, scPath = Just path, scAllowEnvSeams = True }
-            }
-      env <- newEnv (rulesFromConfig cfg)
-      withOpenPause mkScope pauseDir path $ do
-        resVar <- forkOpener mkScope closeStdResult (saOpenStore (realUnknownAcquisition noFaults) env cfg)
-        let awaitPaused 0 = assertFailure "unknownoptin: acquisition did not pause under opt-in"
-            awaitPaused n = do
-              here <- doesFileExist pausedFile
-              if here then pure () else threadDelay 100000 >> awaitPaused (n - 1 :: Int)
-        awaitPaused (100 :: Int)
-        writeFile goFile "go\n"
-        -- Peek, don't take: the reap drain owns the single close.
-        mDone <- timeout (5 * 1000000) (readMVar resVar)
-        eAcq <- case mDone of
-          Nothing -> assertFailure "unknownoptin: acquisition did not resume on go file"
-          Just e -> pure e
-        case eAcq of
-          Left err -> assertFailure ("unknownoptin: acquisition failed: " ++ show err)
-          Right Nothing -> assertFailure "unknownoptin: acquisition returned no store"
-          Right (Just _) -> pure ()
 
 -- | Read the serving instance's live quarantine list (fails
 -- unless the instance holds a store).
@@ -1468,7 +1428,7 @@ threeTokenConfig path labels soPins userPins ids = case parseConfig (unlines (
   , "user_pins = " ++ show userPins
   ] ++ ["token_ids = " ++ show ids | not (null ids)])) of
     Left err -> assertFailure ("three-token config must parse: " ++ show err)
-    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False })
+    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True })
 
 -- | Read one slot's 16-byte serial through the export into a
 -- buffer pre-filled with @Z@, returning the code and the bytes.
@@ -1491,7 +1451,7 @@ pinnedTwoTokenConfig path ids = case parseConfig (unlines
   , "token_ids = " ++ show ids
   ]) of
     Left err -> assertFailure ("pinned two-token config must parse: " ++ show err)
-    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False })
+    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True })
 
 -- | Call InitPIN on a session with a Haskell-string PIN.
 callInitPin :: StablePtr StdInstance -> CULong -> String -> IO CULong
@@ -1755,7 +1715,7 @@ twoTokenConfigPins path soPins userPins = case parseConfig (unlines
   , "user_pins = " ++ show userPins
   ]) of
     Left err -> assertFailure ("two-token config must parse: " ++ show err)
-    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False })
+    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True })
 
 -- | A stored token whose credential row is gone never falls back
 -- to the configured PINs: the next open refuses the whole store
@@ -1894,7 +1854,7 @@ newInitTokenSeams = InitTokenSeams <$> newIORef Nothing <*> newTxnSeam <*> newCo
 seamAcquisition :: InitTokenSeams -> StdAcquisition
 seamAcquisition seams = stdAcquisition
   { saOpenStore = \env cfg ->
-      openStdStoreWith (\p -> openSQLiteStoreWithHooks (scAllowEnvSeams (cfgStorage cfg)) p defaultLimits noFaults hooks) env cfg
+      openStdStoreWith (\p -> openSQLiteStoreWithHooks p defaultLimits noFaults hooks) env cfg
   }
   where
     hooks = noSQLiteTestHooks
@@ -1980,7 +1940,7 @@ caseInitTokenBodyFailure =
       (rv, ops, commits) <- armedCall seams (failTokenUpsert "ROLLBACK")
         (callInitToken ctx 1 "6789" "ops-relabelled")
       assertEqual "forced body failure fails the call" (CULong 0x05) rv
-      assertEqual "rolled back natively: no cleanup statement" ["BEGIN"] ops
+      assertEqual "rolled back natively: no cleanup statement" [] ops
       assertEqual "nothing reached the commit point" 0 commits
       liveQuarantine ctx >>= assertEqual "a proven rollback quarantines nothing" []
       h <- openAuthSessionOn ctx 1
@@ -2009,7 +1969,7 @@ caseInitTokenCleanupFailure =
     withAuthInstanceOnCfg (seamAcquisition seams) cfg $ \ctx -> do
       (rv, ops, commits) <- armedCall seams stimulus (callInitToken ctx 1 "6789" "ops-relabelled")
       assertEqual "cleanup failure fails the call" (CULong 0x05) rv
-      assertEqual "the ROLLBACK was denied" ["BEGIN", "ROLLBACK:denied"] ops
+      assertEqual "the ROLLBACK was denied" ["ROLLBACK:denied"] ops
       assertEqual "nothing reached the commit point" 0 commits
       quarantined <- sort <$> liveQuarantine ctx
       assertEqual "the whole connection is quarantined (both tokens)" 2 (length quarantined)
@@ -2042,7 +2002,7 @@ caseInitTokenCommitUnknown =
     withAuthInstanceOnCfg (seamAcquisition seams) cfg $ \ctx -> do
       (rv, ops, commits) <- armedCall seams failCommit (callInitToken ctx 1 "6789" "ops-relabelled")
       assertEqual "unknown COMMIT fails the call" (CULong 0x05) rv
-      assertEqual "one BEGIN, one COMMIT, no ROLLBACK" ["BEGIN", "COMMIT"] ops
+      assertEqual "one COMMIT, no ROLLBACK" ["COMMIT"] ops
       assertEqual "the COMMIT reached the commit point once (never replayed)" 1 commits
       liveQuarantine ctx >>= assertEqual "the slot-1 token stays quarantined" [trId tokBefore]
       h <- openAuthSessionOn ctx 1
@@ -2051,13 +2011,13 @@ caseInitTokenCommitUnknown =
       (rvSet, opsSet, commitsSet) <- armedCall seams (\_ -> pure ())
         (callSetPin ctx h "4242" "9999")
       assertEqual "a write on the quarantined token fails closed" (CULong 0x05) rvSet
-      assertEqual "the refused write ran no transaction" [] opsSet
+      assertEqual "the refused write wrote nothing" ["BEGIN", "ROLLBACK"] opsSet
       assertEqual "the refused write reached no commit" 0 commitsSet
       haskokiStdCloseSession ctx h >>= assertEqual "close session" (CULong 0)
       (rvAgain, opsAgain, commitsAgain) <- armedCall seams (\_ -> pure ())
         (callInitToken ctx 1 "6789" "ops-relabelled")
       assertEqual "a repeated InitToken fails closed" (CULong 0x05) rvAgain
-      assertEqual "the repeat ran no transaction" [] opsAgain
+      assertEqual "the repeat wrote nothing" ["BEGIN", "ROLLBACK"] opsAgain
       assertEqual "the repeat reached no commit" 0 commitsAgain
       liveQuarantine ctx >>= assertEqual "quarantine retained" [trId tokBefore]
     assertNonHomeOld cfg path before durableBefore
@@ -2091,7 +2051,7 @@ rvUserPinNotInitialized = CULong 0x102
 -- file (slot 0 demo, slot 1 ops).
 journeyConfig :: FilePath -> Config
 journeyConfig path = defaultConfig
-  { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False
+  { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True
   , cfgTokens = (cfgTokens defaultConfig)
       { tcEntries = [("haskoki-demo", "5678", "1234"), ("haskoki-ops", "6789", "2345")] }
   }

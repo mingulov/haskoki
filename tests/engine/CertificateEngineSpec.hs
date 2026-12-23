@@ -362,7 +362,7 @@ caseCertDurableMutations envLock = do
     wantOid <- readIORef doomedOid
     say rep ("phase=live kind=recreate rev=" ++ show (unRevision (osRevision ostX))
       ++ " oid=" ++ show (unObjectId (osId ostX)))
-    assertEqual "recreated ID reuses the deleted ID" wantOid (osId ostX)
+    assertBool "the deleted ID is not used again" (osId ostX > wantOid)
     store <- liveStore inst
     let staleRec = objectToRecord (tokenIdForSlot (SlotId 0)) ostX
     resCas <- storeCommit store (emptyDelta { sdPutObjects = [ObjectPut (Just (Revision hw)) staleRec] })
@@ -646,8 +646,8 @@ caseDurabilityConflict envLock = do
     backingBefore <- readIORef (cpBacking probe)
     r1 <- newEmptyMVar
     r2 <- newEmptyMVar
-    -- Both racers plan from the one frozen snapshot, then block
-    -- acquiring the gate; releasing it races exactly one win.
+    -- Both racers stand at the gate or before it; released, the second
+    -- plans on what the first has written.
     withGate (envGate (siEnv inst)) $ do
       let frame = certTemplate True labelW der subj
       t1 <- forkIO (rawCreate ctx h frame >>= putMVar r1)
@@ -656,25 +656,16 @@ caseDurabilityConflict envLock = do
       pure ()
     (rv1, out1) <- takeMVar r1
     (rv2, out2) <- takeMVar r2
-    let oks = length (filter (== rvOK) [rv1, rv2])
-        gens = length (filter (== rvGeneral) [rv1, rv2])
-    assertEqual "exactly one winner" 1 oks
-    assertEqual "exactly one loser" 1 gens
-    let (winRv, winOut, loseRv, loseOut) =
-          if rv1 == rvOK then (rv1, out1, rv2, out2) else (rv2, out2, rv1, out1)
-    say rep ("phase=live kind=race role=winner rv=" ++ showH winRv ++ " handle=" ++ showH winOut)
-    say rep ("phase=live kind=race role=loser rv=" ++ showH loseRv
-      ++ " canary=" ++ if loseOut == CULong 0xA5A5A5A5 then "ok" else "touched")
-    assertEqual "loser canary untouched" (CULong 0xA5A5A5A5) loseOut
-    assertEqual "winner handle predicted" (CULong (fromIntegral (unExternalHandle h0))) winOut
+    assertEqual "both creations succeed" [rvOK, rvOK] [rv1, rv2]
+    assertBool "two handles" (out1 /= out2)
     found <- findByLabel ctx h labelW
     say rep ("phase=live kind=find label=" ++ BC8.unpack labelW ++ " hits=" ++ show (length found))
-    assertEqual "winner object present" 1 (length found)
+    assertEqual "both objects present" 2 (length found)
     (_, objsAfter) <- modelRevisions inst
-    assertEqual "zero lost update" (objsBefore + 1) objsAfter
+    assertEqual "zero lost update" (objsBefore + 2) objsAfter
     backingAfter <- readIORef (cpBacking probe)
     say rep ("phase=live kind=race backing_delta=" ++ show (backingAfter - backingBefore))
-    assertEqual "winner committed once" 1 (backingAfter - backingBefore)
+    assertEqual "each committed once" 2 (backingAfter - backingBefore)
     -- Pin the duplicate fault value (pure, ledger-silent).
     m1 <- snapshotModel (siEnv inst)
     let pinDelta = StateDelta
@@ -821,10 +812,10 @@ caseKeylessHighWater envLock = do
       rCtr1 = lookup "revision_counter" meta1
   say rep ("phase=live kind=gen1-meta handle=" ++ show hCtr1 ++ " revision=" ++ show rCtr1)
   assertBool "handle-dirty close persisted a handle counter" (hCtr1 /= Nothing)
-  assertEqual "close persisted the restored high-water" (Just "5") rCtr1
+  assertEqual "close kept the stored high-water" (Just "6") rCtr1
   -- Gen 2: the reservation must already exceed the deleted
   -- revision BEFORE the session burn; the recreated id mints
-  -- fresh (rev 6, not the deleted 4); a stale CAS at rev 4
+  -- fresh (rev 7, not the deleted 4); a stale CAS at rev 4
   -- refuses.
   withCertInstance envLock dbPath probe $ \ctx inst -> do
     noteOpen rep inst 2
@@ -833,7 +824,7 @@ caseKeylessHighWater envLock = do
     say rep ("phase=startup kind=reserved-rev rev=" ++ show reserved
       ++ " obj-hw=" ++ show (mObjectRevHW mRes))
     assertBool "reserved revision past the deleted revision" (reserved > deletedRev)
-    assertEqual "reserved object high-water" 5 (mObjectRevHW mRes)
+    assertEqual "reserved object high-water" 6 (mObjectRevHW mRes)
     h <- openRwSession ctx
     foundA <- findByLabel ctx h labelA
     say rep ("phase=live kind=find label=" ++ BC8.unpack labelA ++ " hits=" ++ show (length foundA))
@@ -847,8 +838,8 @@ caseKeylessHighWater envLock = do
     wantOid <- readIORef doomedOid
     say rep ("phase=live kind=recreate rev=" ++ show (unRevision (osRevision ostX))
       ++ " oid=" ++ show (unObjectId (osId ostX)))
-    assertEqual "recreated ID reuses the deleted ID" wantOid (osId ostX)
-    assertEqual "recreated revision is fresh" 6 (unRevision (osRevision ostX))
+    assertBool "the deleted ID is not used again" (osId ostX > wantOid)
+    assertEqual "recreated revision is fresh" 7 (unRevision (osRevision ostX))
     store <- liveStore inst
     let staleRec = objectToRecord (tokenIdForSlot (SlotId 0)) ostX
     resCas <- storeCommit store (emptyDelta { sdPutObjects = [ObjectPut (Just (Revision deletedRev)) staleRec] })

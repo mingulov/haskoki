@@ -1,4 +1,4 @@
-{- | SQLite store owned single-writer migration.
+{- | Offline work on a SQLite store: migration and unlock.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Runtime.Storage.SQLite.Migrate
@@ -7,8 +7,6 @@ module Haskoki.Runtime.Storage.SQLite.Migrate
   , MigrationHooks (..)
   , noMigrationHooks
   , withOwnedStoreFile
-  , withOwnedStoreFileKeep
-  , withOwnedRelease
   , ownedDbMatches
   , clearColdJournalOwned
   , syncParentDir
@@ -48,9 +46,8 @@ import Haskoki.Runtime.Storage.SQLite.Types
 -- ---------------------------------------------------------------------------
 -- Owned migration
 -- ---------------------------------------------------------------------------
--- | An existing store held with full single-writer ownership: the
--- sidecar lock plus the database kernel guard, exactly as the
--- serving open takes them, without opening the serving store.
+-- | An existing store held by one offline command: the exclusive lock
+-- on the database file, which no user of the store can hold with it.
 data OwnedStoreFile = OwnedStoreFile { osfPath :: !FilePath, osfDbFd :: !Fd }
 
 -- | What a migration does. 'smFrom' is the schema version the plan
@@ -70,30 +67,11 @@ data MigrationHooks = MigrationHooks
 noMigrationHooks :: MigrationHooks
 noMigrationHooks = MigrationHooks (\_ -> pure ()) (\_ -> pure ())
 
--- | Hold full single-writer ownership of an EXISTING store, run the
--- action, and release on every path. Never creates the database; a
--- live owner is refused ('StoreSecondWriter'). The sidecar is the
--- only file created, and it is removed on release.
-withOwnedStoreFile :: Bool -> FilePath -> (OwnedStoreFile -> IO a) -> IO (Either StoreError a)
-withOwnedStoreFile allowEnv = withOwnedRelease allowEnv True
-
--- | Like 'withOwnedStoreFile', but the post-body release only closes
--- the sidecar descriptor and never unlinks the sidecar: the body
--- owns sidecar removal instead. Releases before the body runs still
--- remove a sidecar this call created or took over. Used by reset,
--- where a failed database removal must leave the sidecar in place.
-withOwnedStoreFileKeep :: Bool -> FilePath -> (OwnedStoreFile -> IO a) -> IO (Either StoreError a)
-withOwnedStoreFileKeep allowEnv = withOwnedRelease allowEnv False
-
--- | 'True' unlinks our sidecar on the post-body release (the body
--- may already have done so); 'False' only closes it. 'allowEnv' gates
--- the liveness seam (default-off): without it the takeOwnership
--- probe below reads the real @\/proc@ however the environment is set.
--- This path never pauses: the fresh-init pause lives on the create
--- path only, so check\/migrate ownership checks consult liveness and
--- nothing else.
-withOwnedRelease :: Bool -> Bool -> FilePath -> (OwnedStoreFile -> IO a) -> IO (Either StoreError a)
-withOwnedRelease allowEnv unlinkOnRelease path act = mask $ \restore -> do
+-- | Hold an EXISTING store for this command alone, run the action, and
+-- release on every path. Never creates the database; a store in use is
+-- refused ('StoreSecondWriter').
+withOwnedStoreFile :: FilePath -> (OwnedStoreFile -> IO a) -> IO (Either StoreError a)
+withOwnedStoreFile path act = mask $ \restore -> do
   eSt <- lstatOpt path
   case eSt of
     Right Nothing -> pure (Left (StoreIO ("no store file at " ++ path)))
@@ -101,31 +79,17 @@ withOwnedRelease allowEnv unlinkOnRelease path act = mask $ \restore -> do
       pure (Left (StoreIO ("not a regular file: " ++ path)))
     Left e -> pure (Left (StoreIO ("store database cannot be examined: " ++ path ++ ": " ++ e)))
     Right _ -> do
-      procRoot <- procRootFromEnv allowEnv
-      let lockPath = path ++ ".lock"
-      eOwn <- takeOwnership path lockPath procRoot 3
-      case eOwn of
-        Left err -> pure (Left err)
-        Right lockFd -> do
-          eFd <- tryIOError (openFd path ReadOnly guardFlags)
-            `onException` releaseQuiet lockFd lockPath
-          case eFd of
-            Left e
-              | isDoesNotExistError e -> releaseQuiet lockFd lockPath
-                  >> pure (Left (StoreIO ("store vanished while taking ownership: " ++ path)))
-              | otherwise -> releaseQuiet lockFd lockPath
-                  >> pure (Left (StoreIO ("store database cannot be opened: " ++ path)))
-            Right fd0 -> do
-              eGuard <- takeDbGuard path fd0 `onException` releaseQuiet lockFd lockPath
-              case eGuard of
-                Left err -> releaseQuiet lockFd lockPath >> pure (Left err)
-                Right dbFd -> do
-                  let releaseBody
-                        | unlinkOnRelease = closeQuietFd dbFd >> releaseQuiet lockFd lockPath
-                        | otherwise = closeQuietFd dbFd >> closeQuietFd lockFd
-                  r <- restore (act (OwnedStoreFile path dbFd)) `onException` releaseBody
-                  releaseBody
-                  pure (Right r)
+      eFd <- tryIOError (openFd path ReadOnly guardFlags)
+      case eFd of
+        Left _ -> pure (Left (StoreIO ("store database cannot be opened: " ++ path)))
+        Right fd -> do
+          eGuard <- takeExclusive path fd
+          case eGuard of
+            Left err -> pure (Left err)
+            Right dbFd -> do
+              r <- restore (act (OwnedStoreFile path dbFd)) `onException` closeQuietFd dbFd
+              closeQuietFd dbFd
+              pure (Right r)
 
 -- | True when the store path still names the guarded database
 -- inode: a removal must only unlink what the guard holds.
@@ -133,8 +97,7 @@ ownedDbMatches :: OwnedStoreFile -> IO Bool
 ownedDbMatches o = sameFile (osfDbFd o) (osfPath o)
 
 -- | Remove a cold rollback journal inside the caller's ownership
--- window (the sidecar plus the database kernel guard are already
--- held), only when every guard holds: no @-wal@ or @-shm@ sibling
+-- window (the exclusive lock is already held), only when every guard holds: no @-wal@ or @-shm@ sibling
 -- exists (even zero-byte: the read-write connection below would act
 -- on it), a plain connection takes a SQLite RESERVED lock
 -- (@BEGIN IMMEDIATE@ fails while any other connection writes), and

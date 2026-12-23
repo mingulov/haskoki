@@ -409,7 +409,7 @@ tracerAliasesStoreWith isUtf8 tr db0 = case trPath tr of
                 or <$> mapM (shadowAliases lt fullT idT dirT) shadows
               _ -> pure True
   where
-    shadowsOf r = [r, r ++ "-journal", r ++ "-wal", r ++ "-shm", r ++ ".lock"]
+    shadowsOf r = [r, r ++ "-journal", r ++ "-wal", r ++ "-shm"]
     -- Each shadow spelling plus what its final-component links
     -- resolve to: a sidecar spelled through a link (a dangling
     -- -wal naming its missing target through another mount)

@@ -456,7 +456,7 @@ upstream; literals decide here.
 | `core/Haskoki/Transition.hs:1343` | `CKR_MECHANISM_INVALID` |
 | `core/Haskoki/Transition.hs:1421` | `CKR_GENERAL_ERROR` |
 | `core/Haskoki/Transition.hs:1456` | `CKR_GENERAL_ERROR` |
-| `ffi/Haskoki/FFI/Standard.hs:3626` | `CKR_GENERAL_ERROR` |
+| `ffi/Haskoki/FFI/Standard.hs:3668` | `CKR_GENERAL_ERROR` |
 
 ### Remap tables
 
@@ -472,7 +472,7 @@ at generation time; a dead pointer fails the generator by name.
 | `encodeResult` | `src/Haskoki/Engine/Driver/Result.hs:153`, `src/Haskoki/Engine/Driver/Result.hs:154`, `src/Haskoki/Engine/Driver/Result.hs:155`, `src/Haskoki/Engine/Driver/Result.hs:156`, `src/Haskoki/Engine/Driver/Result.hs:157`, `src/Haskoki/Engine/Driver/Result.hs:158` | 24 |
 | `interpretError` | `core/Haskoki/Operation/Effect.hs:234`, `core/Haskoki/Operation/Effect.hs:235` | 31 |
 | `cryptoCode` | `core/Haskoki/Operation/Effect.hs:69`, `core/Haskoki/Operation/Effect.hs:70` | 4 |
-| `denyCode` | `core/Haskoki/Operation.hs:794`, `core/Haskoki/Operation.hs:795`, `core/Haskoki/Session.hs:187`, `core/Haskoki/Session.hs:188`, `src/Haskoki/Runtime/Detached/Join.hs:162`, `src/Haskoki/Runtime/Detached/Join.hs:163`, `src/Haskoki/Runtime/Detached/Join.hs:164`, `src/Haskoki/Runtime/Detached/Join.hs:165`, `src/Haskoki/Runtime/Detached/Join.hs:166`, `ffi/Haskoki/FFI/Async.hs:1805`, `ffi/Haskoki/FFI/Async.hs:1806`, `ffi/Haskoki/FFI/Async.hs:1807`, `ffi/Haskoki/FFI/Async.hs:1808`, `ffi/Haskoki/FFI/Async.hs:1809` | 21 |
+| `denyCode` | `core/Haskoki/Operation.hs:794`, `core/Haskoki/Operation.hs:795`, `core/Haskoki/Session.hs:187`, `core/Haskoki/Session.hs:188`, `src/Haskoki/Runtime/Detached/Join.hs:163`, `src/Haskoki/Runtime/Detached/Join.hs:164`, `src/Haskoki/Runtime/Detached/Join.hs:165`, `src/Haskoki/Runtime/Detached/Join.hs:166`, `src/Haskoki/Runtime/Detached/Join.hs:167`, `ffi/Haskoki/FFI/Async.hs:1805`, `ffi/Haskoki/FFI/Async.hs:1806`, `ffi/Haskoki/FFI/Async.hs:1807`, `ffi/Haskoki/FFI/Async.hs:1808`, `ffi/Haskoki/FFI/Async.hs:1809` | 21 |
 | `denyOutcome` | `core/Haskoki/Operation.hs:799`, `core/Haskoki/Operation.hs:800` | 249 |
 | `denyOutcomeR` | `core/Haskoki/Operation.hs:806`, `core/Haskoki/Operation.hs:807` | 13 |
 | `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 283 |
@@ -482,17 +482,17 @@ at generation time; a dead pointer fails the generator by name.
 | `restoreCode` | `core/Haskoki/Snapshot.hs:401`, `core/Haskoki/Snapshot.hs:402` | 5 |
 | `detachCode` | `src/Haskoki/Runtime/Detached/Detach.hs:76`, `src/Haskoki/Runtime/Detached/Detach.hs:77` | 6 |
 | `termCode` | `src/Haskoki/Runtime/Detached/Detach.hs:88`, `src/Haskoki/Runtime/Detached/Detach.hs:89`, `src/Haskoki/Runtime/Detached/Detach.hs:90`, `src/Haskoki/Runtime/Detached/Detach.hs:91`, `ffi/Haskoki/FFI/Async.hs:892`, `ffi/Haskoki/FFI/Async.hs:893`, `ffi/Haskoki/FFI/Async.hs:894`, `ffi/Haskoki/FFI/Async.hs:895` | 12 |
-| `joinCode` | `src/Haskoki/Runtime/Detached/Join.hs:135`, `src/Haskoki/Runtime/Detached/Join.hs:136` | 6 |
-| `terminalJoinCode` | `src/Haskoki/Runtime/Detached/Join.hs:154`, `src/Haskoki/Runtime/Detached/Join.hs:155`, `src/Haskoki/Runtime/Detached/Join.hs:156`, `src/Haskoki/Runtime/Detached/Join.hs:157`, `src/Haskoki/Runtime/Detached/Join.hs:158`, `src/Haskoki/Runtime/Detached/Join.hs:159` | 7 |
+| `joinCode` | `src/Haskoki/Runtime/Detached/Join.hs:136`, `src/Haskoki/Runtime/Detached/Join.hs:137` | 6 |
+| `terminalJoinCode` | `src/Haskoki/Runtime/Detached/Join.hs:155`, `src/Haskoki/Runtime/Detached/Join.hs:156`, `src/Haskoki/Runtime/Detached/Join.hs:157`, `src/Haskoki/Runtime/Detached/Join.hs:158`, `src/Haskoki/Runtime/Detached/Join.hs:159`, `src/Haskoki/Runtime/Detached/Join.hs:160` | 7 |
 | `initDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:176`, `src/Haskoki/Runtime/Lifecycle.hs:177` | 4 |
 | `finalizeDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:206`, `src/Haskoki/Runtime/Lifecycle.hs:207` | 4 |
 | `waitCode` | `src/Haskoki/Runtime/Events.hs:145`, `src/Haskoki/Runtime/Events.hs:146`, `src/Haskoki/Runtime/Events.hs:147`, `src/Haskoki/Runtime/Events.hs:148` | 5 |
 | `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:414`, `src/Haskoki/Runtime/Control.hs:415` | 4 |
 | `outcomeRV` | `src/Haskoki/Runtime/Control.hs:443`, `src/Haskoki/Runtime/Control.hs:444`, `src/Haskoki/Runtime/Control.hs:445` | 4 |
-| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3565`, `ffi/Haskoki/FFI/Standard.hs:3566`, `ffi/Haskoki/FFI/Standard.hs:3567`, `ffi/Haskoki/FFI/Standard.hs:3568`, `ffi/Haskoki/FFI/Standard.hs:3569`, `ffi/Haskoki/FFI/Standard.hs:3570` | 22 |
+| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3607`, `ffi/Haskoki/FFI/Standard.hs:3608`, `ffi/Haskoki/FFI/Standard.hs:3609`, `ffi/Haskoki/FFI/Standard.hs:3610`, `ffi/Haskoki/FFI/Standard.hs:3611`, `ffi/Haskoki/FFI/Standard.hs:3612` | 22 |
 | `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:87`, `core/Haskoki/ReturnCode/Generated.hs:88` | 75 |
 | `rvOf` | `ffi/Haskoki/FFI/Async.hs:389`, `ffi/Haskoki/FFI/Async.hs:390`, `ffi/Haskoki/FFI/Exports.hs:156`, `ffi/Haskoki/FFI/Exports.hs:157`, `ffi/Haskoki/FFI/Instance.hs:89`, `ffi/Haskoki/FFI/Instance.hs:90` | 88 |
-| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:837`, `ffi/Haskoki/FFI/Standard.hs:838` | 122 |
+| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:847`, `ffi/Haskoki/FFI/Standard.hs:848` | 124 |
 | `jobFunctionToFid` | `src/Haskoki/Runtime/Async/Jobs.hs:69`, `src/Haskoki/Runtime/Async/Jobs.hs:70` | 3 |
 | `workFunction` | `core/Haskoki/Operation/KeyManagement/Currency.hs:79`, `core/Haskoki/Operation/KeyManagement/Currency.hs:80` | 12 |
 
@@ -500,25 +500,25 @@ at generation time; a dead pointer fails the generator by name.
 
 `ReturnCode` reaches the wire only through `returnCodeToRV` (see
 the 63 tally); `rvOf`/`stdRvOf` wrap it as `CULong`.
-Literal-code uses mined live: `stdRvOf` 63, `rvOf` 59,
+Literal-code uses mined live: `stdRvOf` 65, `rvOf` 59,
 `returnCodeToRV` 50; every other use passes a decided code.
 
 Boundary aliases (`ckr* = stdRvOf <code>`):
 
 | Alias | Code | Occurrence |
 | --- | --- | --- |
-| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2755` |
-| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2759` |
-| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2763` |
-| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2767` |
-| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2771` |
-| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2775` |
-| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2779` |
-| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2783` |
-| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2787` |
-| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2791` |
-| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2795` |
-| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2799` |
+| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2791` |
+| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2795` |
+| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2799` |
+| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2803` |
+| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2807` |
+| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2811` |
+| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2815` |
+| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2819` |
+| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2823` |
+| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2827` |
+| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2831` |
+| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2835` |
 
 C-side `CKR_` mining (`cbits/`; numerics come from the generated
 `.inc` parity files, see the tally):

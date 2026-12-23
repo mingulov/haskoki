@@ -1,25 +1,15 @@
-{- | SQLite store backend: one local file, single writer.
+{- | SQLite store backend: one local file, any number of processes.
 
-On 'openSQLiteStore' the backend takes single-writer ownership via
-an O_EXCL sidecar lock file (@\<db\>.lock@) carrying the owner's
-pid: the kernel flock is the authority - a stale lock with no
-holder (the same pid, a live pid, an unknowable pid, an
-unparsable pid, an empty file, or a dead pid from a crashed run)
-is taken over without touching any data, and a held lock refuses
-explicitly with 'StoreSecondWriter'. SQLite-level locking alone
-would not keep two provider caches coherent, so the file lock -
-not the database - is the ownership arbiter.
+Every user holds a shared @flock(2)@ on the database file from
+'openSQLiteStore' to the close; offline commands take the exclusive one
+and refuse with 'StoreSecondWriter' while anybody uses the store. The
+kernel frees the locks of a process that dies. A second open in one
+process is refused.
 
-Ownership is fail-closed and kernel-backed: a truly unreadable
-lock, and an unknowable @\/proc@ verdict with the kernel lock
-held, refuse with 'StoreSecondWriter' rather than risk a state
-fork, and every owner holds an exclusive non-blocking @flock(2)@
-on a held-open lock fd for the lock's lifetime, so a live owner
-still refuses takeovers. Exclusion is
-anchored to the database identity as well as the sidecar (a second
-held-open @flock(2)@, on the database file itself), so deleting
-the lock path cannot fork a live owner via a replacement lock;
-release unlinks only the owned lock inode.
+Processes stay coherent through 'storeBeginWrite' and 'storeNews': a
+call that writes holds SQLite's write lock from its first look at the
+store to its commit, and every call hears of the commits of others
+first. See "Haskoki.Runtime.Storage.SQLite.Shared" and ADR-25.
 
 An empty database initializes transactionally from the schema in
 @spec\/storage-schema.sql@ (five tables, indexes, meta rows); an
@@ -46,7 +36,7 @@ connection guard as every operation, so it waits for in-flight
 uses instead of closing the handle beneath them; later uses of
 the closed handle fail closed. A close that cannot complete (an
 injected close fault, or a SQLite close error) retains the
-handle, the lock, and both kernel guards, refuses new
+handle and the lock, refuses new
 operations, reports the failure by throwing, and a later close
 retries for real.
 -}
@@ -57,13 +47,6 @@ module Haskoki.Runtime.Storage.SQLite
   , SQLiteTestHooks (..)
   , noSQLiteTestHooks
   , sqliteSchemaVersion
-  , livenessFromProbes
-  , PidLiveness (..)
-  , ProcProbe (..)
-  , pidIsDead
-  , waitForGoFile
-  , waitForPoll
-  , pauseForFreshCreate
   , FileIdentity (..)
   , StoreSnapshot (..)
   , resolveStorePath
@@ -81,7 +64,6 @@ module Haskoki.Runtime.Storage.SQLite
   , OwnedStoreFile
   , ownedDbMatches
   , withOwnedStoreFile
-  , withOwnedStoreFileKeep
   , clearColdJournalOwned
   , SQLiteMigration (..)
   , MigrationHooks (..)
@@ -91,7 +73,6 @@ module Haskoki.Runtime.Storage.SQLite
   , unlockOwned
   ) where
 
-import Haskoki.Runtime.Storage.SQLite.Init
 import Haskoki.Runtime.Storage.SQLite.Migrate
 import Haskoki.Runtime.Storage.SQLite.Open
 import Haskoki.Runtime.Storage.SQLite.Ownership

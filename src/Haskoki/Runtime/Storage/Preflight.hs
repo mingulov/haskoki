@@ -52,7 +52,7 @@ import GHC.IO.Exception (ioe_errno)
 import System.IO.Error (isAlreadyExistsError, tryIOError)
 import System.Posix.Directory (closeDirStream, openDirStream, readDirStream)
 import System.Posix.Files
-  ( createLink, deviceID, fileAccess, fileID, getFileStatus, getSymbolicLinkStatus, isDirectory
+  ( createLink, deviceID, fileAccess, fileExist, fileID, getFileStatus, getSymbolicLinkStatus, isDirectory
   , isSymbolicLink, removeLink )
 import System.Posix.IO (OpenFileFlags (..), OpenMode (..), closeFd, fdWriteBuf, openFd)
 import System.Posix.Process (getProcessID)
@@ -67,7 +67,7 @@ import Haskoki.Runtime.Storage
   , reconcileIdentities, renderIdentityRefusal, tokensWithoutCredentials )
 import Haskoki.Runtime.Storage.SQLite
   ( MigrateTxnError (..), MigrationHooks, OwnedStoreFile, OwnerState (..), SQLiteMigration (..), StoreSnapshot (..)
-  , clearColdJournalOwned, guardFlags, migrateOwned, noMigrationHooks, pidIsDead, probeOwner, readFileCloexec
+  , clearColdJournalOwned, guardFlags, migrateOwned, noMigrationHooks, probeOwner, readFileCloexec
   , readStoreSnapshot, readStoreSnapshotAllowCold, requireRegularStore, resolveStoreSpelling, sqliteSchemaVersion
   , withOwnedStoreFile, withStoreSpelling )
 import Haskoki.Runtime.Trace (effectiveStorePath, renderSpellingRefusal)
@@ -241,7 +241,7 @@ checkStoreOpen path0 cfg = withStoreSpelling path0 $ \path -> do
   case eReg of
     Left err -> pure (Left err)
     Right () -> do
-      owner <- probeOwner (scAllowEnvSeams (cfgStorage cfg)) path
+      owner <- probeOwner path
       case owner of
         OwnerLive why -> pure (Left (StoreSecondWriter ("store is in use (" ++ why ++ "): " ++ path)))
         _ -> fmap (planStoreOpen path owner cfg) <$> readStoreSnapshot path
@@ -256,7 +256,7 @@ checkStoreOpenAllowCold path0 cfg = withStoreSpelling path0 $ \path -> do
   case eReg of
     Left err -> pure (Left err)
     Right () -> do
-      owner <- probeOwner (scAllowEnvSeams (cfgStorage cfg)) path
+      owner <- probeOwner path
       case owner of
         OwnerLive why -> pure (Left (StoreSecondWriter ("store is in use (" ++ why ++ "): " ++ path)))
         _ -> fmap (planStoreOpen path owner cfg) <$> readStoreSnapshotAllowCold path
@@ -283,7 +283,6 @@ renderPlan p = unlines
     op (OpFreezeCredentials ts) = "freeze-credentials " ++ ids ts
     op (OpSetSchemaVersion a b) = "set-schema-version " ++ show a ++ "->" ++ show b
     ownerWord OwnerAbsent = "offline"
-    ownerWord (OwnerStale n) = "offline (stale lock, pid " ++ show n ++ " dead; left in place)"
     ownerWord (OwnerLive why) = "live (" ++ why ++ ")"
     verdictWord VerdictOpenable = "ok"
     verdictWord VerdictMigrationRequired = "migration-required"
@@ -303,7 +302,7 @@ renderDemoPinRefusal tids = ("store-demo-pins-refused",
 renderStoreRefusal :: StoreError -> (String, String)
 renderStoreRefusal e = case e of
   StoreSecondWriter m -> ("store-live", m
-    ++ "; stop any store owner and retry; if none holds it, inspect the lock file and retry")
+    ++ "; stop the programs that use the store and retry")
   StoreJournalPresent j -> ("store-journal-present", "a hot or unrecognized rollback journal is present (" ++ j
     ++ "); do not delete it. See docs/operations-notes.md, Interrupted migration:"
     ++ " only a hot journal with a complete header on a writable store rolls back under the serving open;"
@@ -332,11 +331,6 @@ renderStoreRefusal e = case e of
     ++ " if a newer haskoki wrote it, or restore a backup if the marker itself is damaged")
   StoreCorrupt m -> ("store-corrupt", m)
   StoreFull m -> ("store-full", m)
-  -- A sidecar the owner probe cannot create (see 'takeOwnership':
-  -- read-only directory or mount, no space) names the lock, never
-  -- a live owner. Same prefix-match shape as the store-missing tag.
-  StoreIO m | "store lock cannot be created: " `isPrefixOf` m ->
-    ("store-lock-unwritable", m)
   StoreIO m -> ("store-unreadable", m)
   other -> ("store-unreadable", show other)
 
@@ -545,7 +539,7 @@ migrateResolved hooks path cfg backupDir = do
             then pure (Left (MigrateDemoPinsRefused demoFreeze))
             else do
               mhAfterPlan hooks
-              owned <- withOwnedStoreFile (scAllowEnvSeams (cfgStorage cfg)) path (\o -> underOwnership needsClear o plan freeze)
+              owned <- withOwnedStoreFile path (\o -> underOwnership needsClear o plan freeze)
               pure (either (Left . MigrateStore) id owned)
     -- The owned re-read tolerates the cold journal exactly when
     -- the unowned plan did, so the comparison is like-for-like.
@@ -763,7 +757,7 @@ writeReceipt afterCreate link final bytes dir = mask $ \restore -> do
 
 -- | Remove stale receipt temporaries from provably-dead owners:
 -- files named @<receipt>.tmp.\<pid\>.\<nonce\>@ in the backup
--- directory whose pid is dead ('pidIsDead') and is not ours. Files
+-- directory whose pid is dead (@/proc@ does not list it) and is not ours. Files
 -- that do not parse, live owners, unknowable liveness and our own
 -- pid are all left alone. Best-effort: every failure is ignored, so
 -- a sweep that cannot complete only leaves files for the next run.
@@ -778,12 +772,6 @@ listDirEntries dir =
       e <- readDirStream s
       if null e then pure (reverse acc) else collect s (e : acc)
 
--- The sweep always reads the real @\/proc@, even under the env-seam
--- opt-in: deleting another live owner's receipt temporary on the
--- strength of a masked root would turn a correct migration into a
--- spurious receipt failure. Liveness masking stays scoped to
--- ownership decisions (probeOwner/takeOwnership), never janitorial
--- deletion.
 sweepStaleReceiptTemps :: FilePath -> Int -> IO ()
 sweepStaleReceiptTemps dir self = do
   eNames <- tryIOError (listDirEntries dir)
@@ -792,7 +780,9 @@ sweepStaleReceiptTemps dir self = do
     Right names -> forM_ (filter (\n -> n /= "." && n /= "..") names) $ \name ->
       case stalePid name of
         Just pid | pid /= self -> do
-          dead <- pidIsDead False pid
+          procIsThere <- fileExist "/proc/self"
+          alive <- fileExist ("/proc/" ++ show pid)
+          let dead = procIsThere && not alive
           whenDead dead (dir ++ "/" ++ name)
         _ -> pure ()
   where

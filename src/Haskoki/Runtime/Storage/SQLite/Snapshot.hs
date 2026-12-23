@@ -22,26 +22,18 @@ module Haskoki.Runtime.Storage.SQLite.Snapshot
   , readStoreSnapshot
   , readStoreSnapshotAllowCold
   , probeOwner
-  , kernelLockHeld
-  , lockSh
   ) where
 
-import Control.Concurrent (threadDelay)
-import Control.Exception (bracket, bracketOnError, finally, mask_)
-import Data.Bits ((.|.))
+import Control.Exception (bracket, bracketOnError, finally, mask_, onException)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import qualified Data.ByteString.Char8 as BC8
 import Data.List (intercalate, sort)
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
-import Foreign.C.Types (CInt (..))
 import System.IO.Error (isDoesNotExistError, tryIOError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileSize, getFileStatus, getSymbolicLinkStatus, isRegularFile, modificationTime, readSymbolicLink)
 import System.IO (hClose)
 import System.Posix.IO (OpenMode (..), closeFd, fdToHandle, openFd)
-import System.Posix.Process (getProcessID)
-import System.Posix.Types (Fd)
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..)
   , StoreError (..)
@@ -74,11 +66,10 @@ data StoreSnapshot = StoreSnapshot
   , snapFile :: !FileIdentity
   } deriving (Eq, Show)
 
--- | Whether some owner holds the store.
+-- | Whether somebody uses the store or works on it offline.
 data OwnerState
-  = OwnerAbsent        -- ^ no live holder; kernel lock free (sidecar absent or stale but unclaimed)
-  | OwnerStale !Int    -- ^ sidecar names a dead pid; kernel lock free (left in place)
-  | OwnerLive !String  -- ^ kernel-held, truly unreadable, or unknowable-with-held-lock owner: the reason
+  = OwnerAbsent
+  | OwnerLive !String  -- ^ in use, or cannot be told: the reason
   deriving (Eq, Show)
 
 fileIdentity :: FileStatus -> FileIdentity
@@ -345,93 +336,28 @@ readStoreSnapshot = readStoreSnapshotWith journalBlocked
 readStoreSnapshotAllowCold :: FilePath -> IO (Either StoreError StoreSnapshot)
 readStoreSnapshotAllowCold = readStoreSnapshotWith journalBlockedAllowCold
 
--- | Whether some owner holds the store, without taking anything: the
--- kernel flock is the authority for the same pid, a live pid, an
--- unknowable pid, an unparsable pid, and an empty file - a free
--- database kernel lock reports offline, a held one reports live
--- with the @\/proc@ verdict kept only for the message text. A dead
--- pid reports stale as before. Never creates, removes or rewrites
--- a lock.
-probeOwner :: Bool -> FilePath -> IO OwnerState
-probeOwner allowEnv path = do
-  procRoot <- procRootFromEnv allowEnv
-  me <- getProcessID
-  let lockPath = path ++ ".lock"
-  eLock <- tryIOError (getSymbolicLinkStatus lockPath)
-  case eLock of
-    Left e | isDoesNotExistError e -> checkKernel Nothing
-           | otherwise -> pure (OwnerLive "the lock file cannot be examined")
-    Right st | not (isRegularFile st) -> pure (OwnerLive "the lock file is not a regular file")
-    Right _ -> do
-      eContent <- tryIOError (readLockBytes lockPath)
-      case eContent of
-        Left _ -> do
-          failure <- classifyLockReadFailure lockPath
-          case failure of
-            LockEmpty -> checkKernelWithReason "the lock file is empty"
-            LockSmallUnparsable -> checkKernelWithReason "the lock file names no pid"
-            LockUnreadable -> pure (OwnerLive "the lock file is unreadable")
-        Right content -> case reads (BC8.unpack content) of
-          [(n, _) :: (Int, String)]
-            | n == fromIntegral me -> checkKernelWithReason
-                ("this process, or one with the same pid in another container, holds the store")
-            | otherwise -> do
-                live <- pidLiveness procRoot n
-                case live of
-                  PidAlive -> checkKernelWithReason ("pid " ++ show n ++ " holds the lock")
-                  PidUnknown -> checkKernelWithReason
-                    ("pid " ++ show n ++ " holds the lock; its liveness is unknowable")
-                  PidDead -> checkKernel (Just n)
-          _ -> checkKernelWithReason "the lock file names no pid"
-  where
-    checkKernel stale = do
-      held <- kernelLockHeld path
-      pure $ case (held, stale) of
-        (Left why, _) -> OwnerLive why
-        (Right True, _) -> OwnerLive "the database kernel lock is held"
-        (Right False, Nothing) -> OwnerAbsent
-        (Right False, Just n) -> OwnerStale n
-    checkKernelWithReason reason = do
-      held <- kernelLockHeld path
-      pure $ case held of
-        Left why -> OwnerLive why
-        Right True -> OwnerLive reason
-        Right False -> OwnerAbsent
-
--- | Try a SHARED non-blocking flock on a read-only fd and drop it at
--- once. A missing file has no holder; any other failure to probe is a
--- 'Left' reason the caller treats as live (fail closed), never as a
--- held lock. A lock that reads held is retried briefly (five attempts
--- over 20 ms): a forked child that has not exec'd yet keeps an
--- inherited copy past the owner's close, and that transient holder
--- must not refuse the probe. A truly live owner stays held through
--- every attempt. The fd is closed on every path, including an
--- asynchronous exception during the waits (the waits stay
--- interruptible under the mask).
-kernelLockHeld :: FilePath -> IO (Either String Bool)
-kernelLockHeld path = mask_ $ do
+-- | Whether anybody holds the store: try the exclusive lock on a
+-- read-only fd and drop it at once. A missing file has no holder; a
+-- failure to probe reads as in use (fail closed).
+probeOwner :: FilePath -> IO OwnerState
+probeOwner path = mask_ $ do
   eSt <- lstatOpt path
   case eSt of
-    Right Nothing -> pure (Right False)
-    Right (Just st) | not (isRegularFile st) -> pure (Left "the database is not a regular file")
-    Left _ -> pure (Left "the database cannot be opened to probe its lock")
+    Right Nothing -> pure OwnerAbsent
+    Right (Just st) | not (isRegularFile st) -> pure (OwnerLive "the database is not a regular file")
+    Left _ -> pure unknown
     Right _ -> do
       eFd <- tryIOError (openFd path ReadOnly guardFlags)
       case eFd of
         Left e
-          | isDoesNotExistError e -> pure (Right False)
-          | otherwise -> pure (Left "the database cannot be opened to probe its lock")
+          | isDoesNotExistError e -> pure OwnerAbsent
+          | otherwise -> pure unknown
         Right fd -> do
-          held <- attempt fd 0 `finally` closeQuietFd fd
-          pure (Right held)
+          free <- tryFlock ExclusiveUse fd `onException` closeQuietFd fd
+          closeQuietFd fd
+          pure (if free then OwnerAbsent else OwnerLive "a process has it open")
   where
-    attempt :: Fd -> Int -> IO Bool
-    attempt fd n = do
-      ok <- (== 0) <$> c_flock (fromIntegral fd) (lockSh .|. lockNb)
-      if ok || n >= 4 then pure (not ok) else threadDelay 5000 >> attempt fd (n + 1)
-
-lockSh :: CInt
-lockSh = 1 -- LOCK_SH: shared
+    unknown = OwnerLive "the database cannot be opened to probe its lock"
 
 readStoreSnapshotWith
   :: (FilePath -> IO (Maybe StoreError)) -> FilePath -> IO (Either StoreError StoreSnapshot)
@@ -459,7 +385,7 @@ readStoreSnapshotWith blockedBy path = do
                     (Right _, Right _, Just err) -> Left err
                     (Right mk, Right st1, Nothing)
                       | fileIdentity st0 /= fileIdentity st1 ->
-                          Left (StoreIO (path ++ ": changed while read; retry with the owner stopped"))
+                          Left (StoreIO (path ++ ": changed while read; retry when no process uses the store"))
                       | otherwise -> Right (mk (fileIdentity st1))
   where
     snapshotDb db = do

@@ -27,8 +27,8 @@ regardless of the process locale; undecodable bytes answer
 | `storage.kind` | E | routes the store (`openStdStore`) | `FfiAsyncSpec` success/bad-sqlite | memory or sqlite, routes the store (native open) |
 | `storage.path` | E/R | sqlite opens it; memory+path refused (ignored otherwise) | `FfiAsyncSpec` + `ConfigHonestySpec` memory-path refusal | sqlite opens it; memory plus path refuses (native open) |
 | `storage.busy_timeout_ms` | R | pinned 5000 at open; only 5000 accepted | `ConfigHonestySpec` busy refusal | 5000 only (native sqlite open; pinned busy timeout) |
-| `storage.exclusive_provider_ownership` | R | always single-writer O_EXCL; `false` refused | `ConfigHonestySpec` exclusive refusal | true only (native store create; always single-writer O_EXCL) |
-| `storage.allow_env_seams` | E | false (default): env seams inert everywhere; true lets the config-driven serving open consult HASKOKI_PROC_ROOT (owner liveness) and HASKOKI_OPEN_PAUSE* (fresh-init pause on create); store check/migrate ownership checks consult liveness only and never pause | `ConfigHonestySpec` allow-env default + accept | default false (configured serving opens; path-only async open, direct openSQLiteStore, and config-less reset stay inert) |
+| `storage.exclusive_provider_ownership` | R | haskoki processes share a store, other programs must not write to it; `false` refused | `ConfigHonestySpec` exclusive refusal | true only, read by nothing else (config loader; both) |
+| `storage.allow_env_seams` | D | reserved: accepted from configs of earlier versions, no effect | `ConfigHonestySpec` accepted without effect + `reserved-storage` line | parsed, read by nothing (config loader; both) |
 | `engine.kind` | D | reserved: validated selector + reported active catalog; native paths always bind OpenSSL4 (disclosed by the `native-engine` line) | `ConfigHonestySpec` class + `reserved-engine` line; `CtlSpec` native-scope | synthetic or openssl, reported catalog only (config-not-policy; native always binds OpenSSL4) |
 | `engine.allow_synthetic_fallback` | R | no fallback exists; `true` refused | `ConfigHonestySpec` fallback refusal | false only, read by nothing (config loader; both) |
 | `engine.private_library_context` | R | native OpenSSL4 always opens a private libctx; `false` refused, default `true` | `ConfigHonestySpec` privctx refusal + default | true only (native OpenSSL4 open; always private libctx) |
@@ -137,7 +137,7 @@ Capabilities disclosure lines (pinned verbatim by tests):
 | `seed` | anything but 1234 | `seed is reserved (no determinism seeding reads it yet): the only accepted value is 1234` |
 | `storage.path` | set with `kind=memory` | `storage.path is only meaningful with storage.kind=sqlite (memory ignores it; refusing rather than silently ignoring)` |
 | `storage.busy_timeout_ms` | anything but 5000 | `storage.busy_timeout_ms is not honored (SQLite opens with the pinned 5000ms busy timeout): the only accepted value is 5000` |
-| `storage.exclusive_provider_ownership` | `false` | `storage.exclusive_provider_ownership=false is not supported (the store is always single-writer with O_EXCL create): must be true` |
+| `storage.exclusive_provider_ownership` | `false` | `storage.exclusive_provider_ownership=false is not supported (haskoki processes share a store, other programs must not write to it): must be true` |
 | `engine.allow_synthetic_fallback` | `true` | `engine.allow_synthetic_fallback=true is not supported (no synthetic fallback exists on any path): must be false` |
 | `engine.private_library_context` | `false` | `engine.private_library_context=false is not supported (native OpenSSL4 paths always open a private OSSL_LIB_CTX): must be true` |
 | `trace.redact_secrets` | `false` | `trace.redact_secrets=false is not supported (secrets are always redacted): must be true` |
@@ -325,7 +325,7 @@ callbacks follow the [runtime contract](operations-notes.md).
 |---|---|---|
 | `defaultConfig` | yes | every refusal-prone setting on its honest value (pinned) |
 | `maximal-demo.toml` | yes | `persist_detached=true` (reserved, disclosed) |
-| `persistent-demo.toml` | yes | sqlite + explicit path, busy 5000, exclusive |
+| `persistent-demo.toml` | yes | sqlite + explicit path |
 | `real-crypto.toml` | yes | `private_library_context=true`, `persist_detached=false` (reserved, disclosed) |
 | `small-limits.toml` | yes | 8/1024 template keys (reserved; effective bounds unchanged) |
 | `sim-demo.toml` | yes | full `[sim]` surface |

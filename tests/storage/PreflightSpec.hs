@@ -12,7 +12,7 @@ import qualified Data.Map.Strict as Map
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (AsyncException (ThreadKilled), IOException, bracket, onException, throwIO, try)
-import Control.Monad (forever, when)
+import Control.Monad (forever)
 import Data.Bits ((.&.))
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, stripPrefix)
@@ -26,7 +26,6 @@ import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.FilePath ((</>))
 import System.Posix.Files (createNamedPipe, createSymbolicLink, fileMode, fileSize, getFileStatus, modificationTime)
 import System.Posix.IO (OpenMode (ReadOnly), closeFd, defaultFileFlags, openFd)
-import System.Posix.Process (getProcessID)
 import System.Posix.Signals (sigKILL, signalProcess)
 import System.IO (IOMode (AppendMode), hClose, openFile)
 import System.IO.Error (fullErrorType, mkIOError)
@@ -88,11 +87,6 @@ spec mkScope = testGroup "Store preflight"
       , testCase "snapshot refuses a symlinked, FIFO or device journal without hanging" (caseSnapshotRefusesNonRegularJournal mkScope)
       , testCase "snapshot diagnoses garbage and corrupt records" caseSnapshotDiagnoses
       , testCase "owner probe: absent and in-process live" caseProbeAbsentAndLive
-      , after AllFinish "/death after reservation leaves a gap, never reuse/" $
-          testCase "owner probe: stale lock reported and left in place" (caseProbeStaleLeftInPlace mkScope)
-      , testCase "owner probe: unreadable lock is live" (caseProbeUnreadableLive mkScope)
-      , after AllFinish "/death after reservation leaves a gap, never reuse/" $
-          caseProbeStaleTakeover
       ]
   , testGroup "plan"
       [ testCase "v0.4.0.0 plan: freeze the rowless token, move to 3" casePlanV04
@@ -113,8 +107,6 @@ spec mkScope = testGroup "Store preflight"
       , testCase "store-full has its own refusal tag" caseStoreFullTag
       , testCase "the redaction check matches PINs at digit boundaries" caseNoPinsDigitBoundary
       , testCase "refusal prose names no relabel command and no phase" caseRefusalProse
-      , after AllFinish "/death after reservation leaves a gap, never reuse/" $
-          caseCheckStaleTakeover
       ]
   , testGroup "owned migration"
       [ testCase "schema 1 migrates: table, rows, marker; nothing else moves" caseOwnedMigratesV1
@@ -172,8 +164,6 @@ spec mkScope = testGroup "Store preflight"
       , testCase "naming: candidate backup names" caseBackupCandidates
       , testCase "migrate errors render tags and paths, never PINs" caseMigrateErrorRender
       , testCase "a foreign sidecar refusal names moving both files aside" caseForeignSidecarRemedy
-      , after AllFinish "/death after reservation leaves a gap, never reuse/" $
-          caseMigrateStaleTakeover
       , testCase "a COMMIT failure never claims the store was unchanged" caseMigrateCommitFailureHonest
       ]
   , testGroup "recovery"
@@ -482,208 +472,17 @@ caseProbeAbsentAndLive :: IO ()
 caseProbeAbsentAndLive = withScratch "probe" $ \dir -> do
   let store = dir </> "store.db"
   makeSchemaStore 3 store [] []
-  probeOwner False store >>= assertEqual "offline" OwnerAbsent
+  probeOwner store >>= assertEqual "offline" OwnerAbsent
   e <- openSQLiteStore store
   s <- either (assertFailure . show) pure e
-  lockBefore <- BS.readFile (store ++ ".lock")
-  p <- probeOwner False store
+  p <- probeOwner store
   case p of
     OwnerLive _ -> pure ()
     other -> assertFailure ("held store not live: " ++ show other)
-  BS.readFile (store ++ ".lock") >>= assertEqual "owner lock untouched" lockBefore
   r <- storeCommit s emptyDelta
   assertEqual "owner keeps serving" Committed r
   storeClose s
-
-caseProbeStaleLeftInPlace :: IO EnvScope -> IO ()
-caseProbeStaleLeftInPlace mkScope = withScratch "probe" $ \dir -> do
-  let store = dir </> "store.db"
-  makeSchemaStore 3 store [] []
-  pid <- reapedPid mkScope
-  writeFile (store ++ ".lock") (show pid ++ "\n")
-  before <- BS.readFile (store ++ ".lock")
-  probeOwner False store >>= assertEqual "stale" (OwnerStale pid)
-  BS.readFile (store ++ ".lock") >>= assertEqual "stale lock left in place" before
-
-caseProbeUnreadableLive :: IO EnvScope -> IO ()
-caseProbeUnreadableLive mkScope = withScratch "probe" $ \dir -> do
-  let store = dir </> "store.db"
-  makeSchemaStore 3 store [] []
-  euid <- getEffectiveUserID
-  if euid == 0
-    then putStrLn "skipped: chmod 000 does not deny root"
-    else do
-      dead <- reapedPid mkScope
-      writeFile (store ++ ".lock") (show dead ++ "\n")
-      p <- withFileMode (store ++ ".lock") 0o000 (probeOwner False store)
-      case p of
-        OwnerLive _ -> pure ()
-        other -> assertFailure ("unreadable lock not live: " ++ show other)
-
--- | The kernel flock is the authority for stale sidecars, one
--- case per lock content: a lock naming the probing process
--- itself, a live pid (1), an empty file, garbage with or without
--- a trailing newline, or NUL bytes reports exactly offline when
--- the database kernel lock is free, and live while another fd
--- holds it. An empty held lock reports empty, never unreadable.
-caseProbeStaleTakeover :: TestTree
-caseProbeStaleTakeover = testGroup "owner probe: stale locks are offline when no holder keeps them"
-  [ testCase "own pid, free reports offline" $
-      withOwnPid (\content -> testFree "own-pid" content)
-  , testCase "own pid, held reports live" $
-      withOwnPid (\content -> testHeld "own-pid" content "this process, or one with the same pid in another container, holds the store")
-  , testCase "pid-1, free reports offline" $ testFree "pid-1" "1\n"
-  , testCase "pid-1, held reports live" $ testHeld "pid-1" "1\n" "pid 1 holds the lock"
-  , testCase "empty, free reports offline" $ testFree "empty" ""
-  , testCase "empty, held reports live" $ testHeld "empty" "" "empty"
-  , testCase "garbage with newline, free reports offline" $ testFree "garbage-nl" "garbage\n"
-  , testCase "garbage with newline, held reports live" $ testHeld "garbage-nl" "garbage\n" "names no pid"
-  , testCase "garbage without newline, free reports offline" $ testFree "garbage" "garbage"
-  , testCase "garbage without newline, held reports live" $ testHeld "garbage" "garbage" "names no pid"
-  , testCase "NUL bytes, free reports offline" $ testFree "nuls" "\0\0\0\0\0"
-  , testCase "NUL bytes, held reports live" $ testHeld "nuls" "\0\0\0\0\0" "names no pid"
-  ]
-  where
-    withOwnPid act = do
-      me <- getProcessID
-      act (show me ++ "\n")
-    testFree tag content = withScratch ("probe-" ++ tag) $ \dir -> do
-      let store = dir </> "store.db"
-      makeSchemaStore 3 store [] []
-      writeFile (store ++ ".lock") content
-      before <- BS.readFile (store ++ ".lock")
-      p <- probeOwner False store
-      assertEqual (tag ++ ": stale lock offline with no holder") OwnerAbsent p
-      BS.readFile (store ++ ".lock") >>= assertEqual (tag ++ ": probe left the lock in place") before
-    testHeld tag content expectHeld = withScratch ("probe-held-" ++ tag) $ \dir -> do
-      let store = dir </> "store.db"
-      makeSchemaStore 3 store [] []
-      writeFile (store ++ ".lock") content
-      bracket (openFd store ReadOnly defaultFileFlags) closeFd $ \fd -> do
-        rc <- c_flockT (fromIntegral fd) 2
-        assertEqual (tag ++ ": test holds the db lock") 0 rc
-        p <- probeOwner False store
-        case p of
-          OwnerLive why -> do
-            assertBool (tag ++ ": held refusal names " ++ expectHeld ++ ", got: " ++ why)
-              (expectHeld `isInfixOf` why)
-            when (tag == "empty") $
-              assertBool ("empty held must not say unreadable, got: " ++ why)
-                (not ("unreadable" `isInfixOf` why))
-          other -> assertFailure (tag ++ ": held lock not live: " ++ show other)
-      p2 <- probeOwner False store
-      assertEqual (tag ++ ": offline after the holder released") OwnerAbsent p2
-
--- | Store check takes over the same stale sidecars, one case
--- per lock content: with no holder the v0.4 plan is
--- migration-required, while a held database kernel lock refuses
--- as live. Empty held reports empty, never unreadable.
-caseCheckStaleTakeover :: TestTree
-caseCheckStaleTakeover = testGroup "check takes over stale locks when no holder keeps them"
-  [ testCase "own pid, free plans migration" $
-      withOwnPid (\content -> testFree "own-pid" content)
-  , testCase "own pid, held refuses live" $
-      withOwnPid (\content -> testHeld "own-pid" content "this process, or one with the same pid in another container, holds the store")
-  , testCase "pid-1, free plans migration" $ testFree "pid-1" "1\n"
-  , testCase "pid-1, held refuses live" $ testHeld "pid-1" "1\n" "pid 1 holds the lock"
-  , testCase "empty, free plans migration" $ testFree "empty" ""
-  , testCase "empty, held refuses live" $ testHeld "empty" "" "empty"
-  , testCase "garbage, free plans migration" $ testFree "garbage" "garbage\n"
-  , testCase "garbage, held refuses live" $ testHeld "garbage" "garbage\n" "names no pid"
-  ]
-  where
-    withOwnPid act = do
-      me <- getProcessID
-      act (show me ++ "\n")
-    testFree tag content = withScratch ("check-" ++ tag) $ \dir -> do
-      (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
-      cfg <- loadConfigOrFail cfgPath
-      writeFile (store ++ ".lock") content
-      r <- checkStoreOpen store cfg
-      plan <- either (\e -> assertFailure (tag ++ ": stale lock refused the check: " ++ show e)) pure r
-      assertEqual (tag ++ ": migration still planned") VerdictMigrationRequired (planVerdict plan)
-    testHeld tag content expectHeld = withScratch ("check-held-" ++ tag) $ \dir -> do
-      (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
-      cfg <- loadConfigOrFail cfgPath
-      writeFile (store ++ ".lock") content
-      bracket (openFd store ReadOnly defaultFileFlags) closeFd $ \fd -> do
-        rc <- c_flockT (fromIntegral fd) 2
-        assertEqual (tag ++ ": test holds the db lock") 0 rc
-        r <- checkStoreOpen store cfg
-        case r of
-          Left (StoreSecondWriter m) -> do
-            assertBool (tag ++ ": says in use") ("in use" `isInfixOf` m)
-            assertBool (tag ++ ": names " ++ expectHeld ++ ", got: " ++ m) (expectHeld `isInfixOf` m)
-            when (tag == "empty") $
-              assertBool ("empty held must not say unreadable, got: " ++ m)
-                (not ("unreadable" `isInfixOf` m))
-          other -> assertFailure (tag ++ ": held lock not refused: " ++ show (fmap sopPath other))
-      r2 <- checkStoreOpen store cfg
-      plan <- either (\e -> assertFailure (tag ++ ": still refused after release: " ++ show e)) pure r2
-      assertEqual (tag ++ ": migration planned after release") VerdictMigrationRequired (planVerdict plan)
-
--- | Store migrate takes over the same stale sidecars, one case
--- per lock content: with no holder the v0.4 store migrates, while
--- a held database kernel lock refuses as live before any write.
--- Empty held reports empty, never unreadable.
-caseMigrateStaleTakeover :: TestTree
-caseMigrateStaleTakeover = testGroup "migrate takes over stale locks when no holder keeps them"
-  [ testCase "own pid, free migrates" $
-      withOwnPid (\content -> testFree "own-pid" content)
-  , testCase "own pid, held refuses without writing" $
-      withOwnPid (\content -> testHeld "own-pid" content "this process, or one with the same pid in another container, holds the store")
-  , testCase "pid-1, free migrates" $ testFree "pid-1" "1\n"
-  , testCase "pid-1, held refuses without writing" $ testHeld "pid-1" "1\n" "pid 1 holds the lock"
-  , testCase "empty, free migrates" $ testFree "empty" ""
-  , testCase "empty, held refuses without writing" $ testHeld "empty" "" "empty"
-  , testCase "garbage, free migrates" $ testFree "garbage" "garbage\n"
-  , testCase "garbage, held refuses without writing" $ testHeld "garbage" "garbage\n" "names no pid"
-  ]
-  where
-    withOwnPid act = do
-      me <- getProcessID
-      act (show me ++ "\n")
-    testFree tag content = withScratch ("migrate-" ++ tag) $ \dir -> do
-      (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
-      let backups = dir </> "backups"
-      createDirectory backups
-      cfg <- loadConfigOrFail cfgPath
-      writeFile (store ++ ".lock") content
-      r <- migrateStoreWith fixedClock store cfg backups
-      case r of
-        Right (Migrated rc) -> assertEqual (tag ++ ": migrated from 2") 2 (mrFrom rc)
-        other -> assertFailure (tag ++ ": stale lock refused the migration: " ++ show other)
-      lockLeft <- doesFileExist (store ++ ".lock")
-      assertBool (tag ++ ": ownership released") (not lockLeft)
-    testHeld tag content expectHeld = withScratch ("migrate-held-" ++ tag) $ \dir -> do
-      (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
-      let backups = dir </> "backups"
-      createDirectory backups
-      cfg <- loadConfigOrFail cfgPath
-      dbBefore <- BS.readFile store
-      writeFile (store ++ ".lock") content
-      lockBefore <- BS.readFile (store ++ ".lock")
-      bracket (openFd store ReadOnly defaultFileFlags) closeFd $ \fd -> do
-        rc <- c_flockT (fromIntegral fd) 2
-        assertEqual (tag ++ ": test holds the db lock") 0 rc
-        r <- migrateStoreWith fixedClock store cfg backups
-        case r of
-          Left (MigrateStore (StoreSecondWriter m)) -> do
-            assertBool (tag ++ ": says in use") ("in use" `isInfixOf` m)
-            assertBool (tag ++ ": names " ++ expectHeld ++ ", got: " ++ m) (expectHeld `isInfixOf` m)
-            when (tag == "empty") $
-              assertBool ("empty held must not say unreadable, got: " ++ m)
-                (not ("unreadable" `isInfixOf` m))
-          other -> assertFailure (tag ++ ": held lock not refused: " ++ show other)
-      BS.readFile store >>= assertEqual (tag ++ ": db untouched by held refusal") dbBefore
-      BS.readFile (store ++ ".lock") >>= assertEqual (tag ++ ": stale lock left in place") lockBefore
-      listBackups backups >>= assertEqual (tag ++ ": no backup") []
-      r2 <- migrateStoreWith fixedClock store cfg backups
-      case r2 of
-        Right (Migrated rc) -> assertEqual (tag ++ ": migrated after release") 2 (mrFrom rc)
-        other -> assertFailure (tag ++ ": still refused after release: " ++ show other)
-      lockLeft <- doesFileExist (store ++ ".lock")
-      assertBool (tag ++ ": ownership released") (not lockLeft)
+  probeOwner store >>= assertEqual "offline again" OwnerAbsent
 
 fixturePlan :: String -> FilePath -> IO (FilePath, FilePath, StoreOpenPlan)
 fixturePlan tag dir = do
@@ -955,7 +754,7 @@ frozen =
 
 runOwned :: FilePath -> SQLiteMigration -> MigrationHooks -> IO (Either StoreError ())
 runOwned store mig hooks = do
-  r <- withOwnedStoreFile False store (\o -> migrateOwned o mig hooks)
+  r <- withOwnedStoreFile store (\o -> migrateOwned o mig hooks)
   pure $ case r of
     Left e -> Left e
     Right (Left te) -> Left (txnStoreError te)
@@ -1091,7 +890,7 @@ caseOwnedRefusesLive = withScratch "owned" $ \dir -> do
   makeSchemaStore 3 store v1Tokens []
   e <- openSQLiteStore store
   s <- either (assertFailure . show) pure e
-  r <- withOwnedStoreFile False store (\_ -> pure ())
+  r <- withOwnedStoreFile store (\_ -> pure ())
   storeClose s
   case r of
     Left (StoreSecondWriter _) -> pure ()
@@ -1100,7 +899,7 @@ caseOwnedRefusesLive = withScratch "owned" $ \dir -> do
 caseOwnedNeverCreates :: IO ()
 caseOwnedNeverCreates = withScratch "owned" $ \dir -> do
   let store = dir </> "absent.db"
-  r <- withOwnedStoreFile False store (\_ -> pure ())
+  r <- withOwnedStoreFile store (\_ -> pure ())
   case r of
     Left (StoreIO _) -> pure ()
     other -> assertFailure ("wrong result: " ++ show other)
@@ -1445,25 +1244,23 @@ caseMigrateColdJournalWithWalRefuses = withScratch "migrate" $ \dir -> do
   BS.readFile wal >>= \b -> assertBool "wal untouched" (b == wBefore)
   listBackups backups >>= assertEqual "no backup" []
 
--- Ownership taken through a symlink guards the real file: while the
--- migration holds ownership, the lock sidecar sits beside the
--- target, never beside the link.
+-- A migration through a symlink holds the real file.
 caseMigrateSymlinkLocksTarget :: IO ()
 caseMigrateSymlinkLocksTarget = withScratch "migrate" $ \dir -> do
   (link, cfgPath, real) <- withSymlinkedFixture "v0.4.0.0" dir
   let backups = dir </> "backups"
   createDirectory backups
   cfg <- loadConfigOrFail cfgPath
-  seen <- newIORef (True, False)
+  seen <- newIORef OwnerAbsent
   let watch = fixedClock { mhAfterBackup = do
-        l <- doesFileExist (link ++ ".lock")
-        t <- doesFileExist (real ++ ".lock")
-        atomicModifyIORef' seen (const ((l, t), ())) }
+        o <- probeOwner real
+        atomicModifyIORef' seen (const (o, ())) }
   r <- migrateStoreWith watch link cfg backups
   case r of
     Right (Migrated _) -> pure ()
     other -> assertFailure ("migration through a symlink failed: " ++ show other)
-  readIORef seen >>= assertEqual "lock beside the target only" (False, True)
+  held <- readIORef seen
+  assertBool "the target is held" (held /= OwnerAbsent)
 
 -- The clear runs after the snapshot comparison inside the single
 -- ownership window: a store that changed after the plan refuses
@@ -1616,7 +1413,7 @@ reservedHolderMain store readyFile goFile = do
 -- SQLite state, stdio inherited).
 spawnReservedHolder :: IO EnvScope -> FilePath -> FilePath -> FilePath -> IO ProcessHandle
 spawnReservedHolder mkScope store ready go = do
-  (_, _, frozenEnv) <- mkScope
+  frozenEnv <- mkScope
   exe <- getExecutablePath
   (_, _, _, ph) <- createProcess (proc exe ["--reserved-holder", store, ready, go]) { close_fds = True, env = Just frozenEnv }
   pure ph
@@ -2247,7 +2044,7 @@ killPausedMigration mkScope childFlag dir = do
 -- child that dies early must not noise the runner's output).
 spawnMigrateChild :: IO EnvScope -> FilePath -> String -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> IO ProcessHandle
 spawnMigrateChild mkScope exe childFlag store cfgPath backups ready logPath = do
-  (_, _, frozenEnv) <- mkScope
+  frozenEnv <- mkScope
   h <- openFile logPath AppendMode
   (_, _, _, ph) <- createProcess ((proc exe [childFlag, store, cfgPath, backups, ready])
     { close_fds = True, std_in = NoStream, std_out = UseHandle h, std_err = UseHandle h, env = Just frozenEnv })
@@ -2428,15 +2225,6 @@ caseCheckNeverOwns = withScratch "ro" $ \dir -> do
       c <- runCtl ["store", "check", "--path", store, "--config", cfgPath]
       assertBool "check read the store" ("verdict: migration-required" `isInfixOf` ceOut c)
       m <- runCtl ["store", "migrate", "--path", store, "--config", cfgPath, "--backup-dir", backups]
-      assertEqual "migrate cannot take ownership here" 1 (ceCode m)
-      -- A sidecar the owner probe cannot create names the
-      -- unwritable lock, never a live owner.
-      assertBool "migrate names the unwritable lock"
-        ("store-lock-unwritable:" `isPrefixOf` ceErr m)
-      assertBool "migrate names the lock path"
-        ((store ++ ".lock") `isInfixOf` ceErr m)
-      assertBool "no live owner claimed"
-        (not ("live owner" `isInfixOf` ceErr m || "in use" `isInfixOf` ceErr m))
-  noLock <- not <$> doesFileExist (store ++ ".lock")
-  assertBool "no lock created" noLock
-  listDirectory backups >>= assertEqual "no backup" []
+      assertEqual "migrate cannot write here" 1 (ceCode m)
+      assertBool "nobody is said to use it" (not ("in use" `isInfixOf` ceErr m))
+  roTexts store "SELECT value FROM store_meta WHERE key = 'schema_version'" >>= assertEqual "unmigrated" ["2"]

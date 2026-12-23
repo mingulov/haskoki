@@ -196,8 +196,8 @@ caseOpenSeedFailsAtomically = withOpenFile $ \path -> do
   cfg <- parseCatalog positionalDoc
   inj <- scriptedFaults [FaultBeforeCommit]
   env <- newEnv (rulesFromConfig cfg)
-  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False }
-  eAcq <- openStdStoreWith (\p -> openSQLiteStoreWith (scAllowEnvSeams (cfgStorage cfgServe)) p defaultLimits inj) env cfgServe
+  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
+  eAcq <- openStdStoreWith (\p -> openSQLiteStoreWith p defaultLimits inj) env cfgServe
   case eAcq of
     Left StdStoreCommit -> pure ()
     Left err -> assertFailure ("faulted seed failed for the wrong reason: " ++ show err)
@@ -233,8 +233,8 @@ caseOpenSeedCredentialFailureLeavesNoToken = withOpenFile $ \path -> do
         , " BEFORE INSERT ON main.credentials"
         , " BEGIN SELECT RAISE(ABORT, 'haskoki-test: injected credential insert failure'); END" ]))
       hooks = noSQLiteTestHooks { sthBeforeBegin = failCredentialInsert }
-  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True False }
-  eAcq <- openStdStoreWith (\p -> openSQLiteStoreWithHooks (scAllowEnvSeams (cfgStorage cfgServe)) p defaultLimits noFaults hooks) env cfgServe
+  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
+  eAcq <- openStdStoreWith (\p -> openSQLiteStoreWithHooks p defaultLimits noFaults hooks) env cfgServe
   case eAcq of
     Left StdStoreCommit -> pure ()
     Left err -> assertFailure ("faulted seed failed for the wrong reason: " ++ show err)

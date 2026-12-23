@@ -83,7 +83,7 @@ spec = testGroup "Config honesty"
     , testCase "storage.busy_timeout_ms: default accepted" caseBusyDefault
     , testCase "storage.exclusive_provider_ownership: false refused" caseExclRefused
     , testCase "storage.exclusive_provider_ownership: true accepted" caseExclTrue
-    , testCase "storage.allow_env_seams: default false, true accepted" caseAllowEnvSeams
+    , testCase "storage.allow_env_seams: accepted without effect" caseAllowEnvSeams
     ]
   , testGroup "engine"
     [ testCase "engine.kind: unknown refused" caseEngineKindBad
@@ -341,17 +341,15 @@ caseBusyDefault =
     Right cfg -> assertEqual "busy default" 5000 (scBusyTimeoutMs (cfgStorage cfg))
     other -> assertFailure ("default busy_timeout_ms must parse, got: " ++ show other)
 
--- | The store is always single-writer with O_EXCL create
--- ('Storage.SQLite' exclusive flags + the Standard "second open
--- fails loudly" rule), so @false@ promises sharing that never
--- happens. Previously parsed fine.
+-- | Haskoki processes share a store with each other only, so @false@
+-- promises something that never happens.
 caseExclRefused :: IO ()
 caseExclRefused =
   case parseConfig (unlines ["schema_version = 1", "[storage]", "exclusive_provider_ownership = false"]) of
     Left (CfgInvalid msg) -> assertEqual "exact refusal" exclMsg msg
     other -> assertFailure ("exclusive=false must be refused, got: " ++ show other)
   where
-    exclMsg = "storage.exclusive_provider_ownership=false is not supported (the store is always single-writer with O_EXCL create): must be true"
+    exclMsg = "storage.exclusive_provider_ownership=false is not supported (haskoki processes share a store, other programs must not write to it): must be true"
 
 caseExclTrue :: IO ()
 caseExclTrue =
@@ -359,17 +357,16 @@ caseExclTrue =
     Right cfg -> assertEqual "exclusive true" True (scExclusiveOwnership (cfgStorage cfg))
     other -> assertFailure ("exclusive=true must parse, got: " ++ show other)
 
--- | Env seams default off: absent key parses to False (opens ignore
--- the environment). Explicit @true@ opts in and parses.
+-- | Configs written by earlier versions carry the key: it parses and
+-- changes nothing.
 caseAllowEnvSeams :: IO ()
 caseAllowEnvSeams = do
-  assertEqual "defaultConfig allow_env_seams" False (scAllowEnvSeams (cfgStorage defaultConfig))
-  case parseConfig (unlines ["schema_version = 1"]) of
-    Right cfg -> assertEqual "allow_env_seams default" False (scAllowEnvSeams (cfgStorage cfg))
-    other -> assertFailure ("minimal config must parse, got: " ++ show other)
-  case parseConfig (unlines ["schema_version = 1", "[storage]", "allow_env_seams = true"]) of
-    Right cfg -> assertEqual "allow_env_seams true" True (scAllowEnvSeams (cfgStorage cfg))
-    other -> assertFailure ("allow_env_seams=true must parse, got: " ++ show other)
+  let parse extra = parseConfig (unlines (["schema_version = 1", "[storage]"] ++ extra))
+  case (parse [], parse ["allow_env_seams = false"], parse ["allow_env_seams = true"]) of
+    (Right a, Right b, Right c) -> do
+      assertEqual "false changes nothing" a b
+      assertEqual "true changes nothing" a c
+    other -> assertFailure ("allow_env_seams must parse, got: " ++ show other)
 
 -- ---------------------------------------------------------------------------
 -- Engine (knobs + never-knobs)
@@ -1046,6 +1043,7 @@ caseAuditReserved = do
     , "transcript_bytes", "aggregate_payload_bytes", "attribute_depth"
     , "persist_detached", "template-bounds"
     , "reserved-profile", "reserved-interfaces", "reserved-engine"
+    , "reserved-storage"
     ]
 
 caseAuditNeverKnobs :: IO ()
@@ -1177,7 +1175,7 @@ undisclosedReserved out =
 caseReservedOnLines :: IO ()
 caseReservedOnLines = withTimeout "capabilities run" $ do
   r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "reserved keys in the catalog" 10
+  assertEqual "reserved keys in the catalog" 11
     (length [ () | (_, Reserved) <- configKeyCatalog ])
   assertEqual "undisclosed reserved keys" [] (undisclosedReserved (ceOut r))
 

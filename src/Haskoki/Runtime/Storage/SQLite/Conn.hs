@@ -8,18 +8,16 @@ module Haskoki.Runtime.Storage.SQLite.Conn
   , closeConn
   , sameFile
   , closeQuietFd
-  , releaseQuiet
   , c_flock
   ) where
 
 import Control.Concurrent.MVar (putMVar, readMVar, takeMVar)
 import Control.Exception (bracket_, mask_, throwIO, uninterruptibleMask_)
-import Control.Monad (when)
 import Data.IORef (readIORef)
 import qualified Database.SQLite3 as S
 import Foreign.C.Types (CInt (..))
 import System.IO.Error (tryIOError)
-import System.Posix.Files (deviceID, fileID, getFdStatus, getFileStatus, removeLink)
+import System.Posix.Files (deviceID, fileID, getFdStatus, getFileStatus)
 import System.Posix.IO (closeFd)
 import System.Posix.Types (Fd)
 import Haskoki.Runtime.Storage
@@ -67,13 +65,13 @@ connectionQuarantined why =
 
 -- | Idempotent close under the connection guard: the close waits
 -- for any in-flight use, then either retires (the database
--- handle closes and the lock - path plus both held kernel
--- guards - is released exactly once) or, when the close cannot
+-- handle closes, then our use of the file is released exactly
+-- once: its fd must outlive SQLite's own) or, when the close cannot
 -- complete, poisons the handle. A close that cannot complete -
 -- an injected 'FaultClose' (which skips the real close
 -- entirely) or a SQLite close error (which leaves the
--- connection open per @sqlite3_close@) - retains the handle,
--- the lock path, and both kernel guards, refuses new operations
+-- connection open per @sqlite3_close@) - retains the handle
+-- and the use of the file, refuses new operations
 -- exactly like a closed handle, reports the failure by throwing
 -- it, and a later close retries for real. A failed close never
 -- half-releases, and the next owner can never enter around the
@@ -87,8 +85,8 @@ connectionQuarantined why =
 -- guard set behind a handle already marked closed (whose
 -- retries would no-op); the tail performs only fast local
 -- releases, never blocking operations.
-closeConn :: SQLiteConn -> IO ()
-closeConn conn = mask_ $
+closeConn :: (Fd -> IO ()) -> SQLiteConn -> IO ()
+closeConn release conn = mask_ $
   bracket_ (takeMVar (sqLock conn)) (putMVar (sqLock conn) ()) $ do
     st <- readMVar (sqClosed conn)
     case st of
@@ -107,12 +105,11 @@ closeConn conn = mask_ $
           Right () -> uninterruptibleMask_ $ do
             _ <- takeMVar (sqClosed conn)
             putMVar (sqClosed conn) HandleClosed
-            releaseQuiet (sqLockFd conn) (sqLockPath conn)
-            closeQuietFd (sqDbFd conn)
+            release (sqDbFd conn)
 
 -- | True when the open fd and the path name the same file (the
--- unlink race: a closer may have removed the path after we opened
--- it, in which case the fd names an orphan, not the lock).
+-- unlink race: a reset may have removed the path after we opened
+-- it, in which case the fd names an orphan, not the store).
 sameFile :: Fd -> FilePath -> IO Bool
 sameFile fd path = do
   eSt <- tryIOError (getFdStatus fd)
@@ -132,20 +129,6 @@ closeQuietFd fd = do
   _ <- c_flock (fromIntegral fd) lockUn
   _ <- tryIOError (closeFd fd)
   pure ()
-
--- | Release ownership best-effort (close path; errors ignored).
--- The path is unlinked only while it still names OUR lock inode -
--- a live owner's close must never delete a replacement lock
--- planted after the path was deleted. The unlink happens while the
--- kernel lock is still held, so no takeover can confirm on the
--- stale inode mid-release; 'closeQuietFd' then drops it.
-releaseQuiet :: Fd -> FilePath -> IO ()
-releaseQuiet fd lockPath = do
-  owned <- sameFile fd lockPath
-  when owned $ do
-    _ <- tryIOError (removeLink lockPath)
-    pure ()
-  closeQuietFd fd
 
 lockUn :: CInt
 lockUn = 8 -- LOCK_UN

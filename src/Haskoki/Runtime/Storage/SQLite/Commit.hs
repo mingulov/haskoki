@@ -54,6 +54,7 @@ import Haskoki.Runtime.Storage
   )
 import Haskoki.Runtime.Storage.SQLite.Conn
 import Haskoki.Runtime.Storage.SQLite.Records
+import Haskoki.Runtime.Storage.SQLite.Shared
 import Haskoki.Runtime.Storage.SQLite.Statements
 import Haskoki.Runtime.Storage.Stats
 import Haskoki.Runtime.Storage.SQLite.Txn
@@ -76,13 +77,19 @@ mkStore conn = Store
   , storeCommit = protocolDelta conn
   , storeResetToken = resetTokenConn conn
   , storeReserveJobId = reserveJobIdConn conn
-  , storeClose = closeConn conn
+  , storeClose = closeConn leaveStore conn
   , storeInspect = withLive conn Left inspectConn
   , storeQuarantined = readMVar (sqQuarantine conn)
   , storeReload = reloadConn conn
   , storeStats = readIORef (sqStats conn)
   , storeLoadMeta = withLive conn Left loadMeta
   , storeClaims = sqClaims conn
+  , storeBeginWrite = beginWriteConn conn
+  , storeEndWrite = endWriteConn conn
+  , storeNews = newsConn conn
+  , storeMark = markConn conn
+  , storeUnmark = unmarkConn conn
+  , storeMarkedElsewhere = markedElsewhereConn conn
   }
 
 -- | The commit protocol: closed-handle refusal, quarantine
@@ -219,7 +226,7 @@ protocolLocked conn db delta0 = do
     runTxn :: StoreDelta -> IO (Either TxnFailure [Word64])
     runTxn d = do
       sthBeforeBegin (sqHooks conn) db
-      eBegin <- trySQLite (S.exec db "BEGIN IMMEDIATE")
+      eBegin <- beginTxn conn db
       case eBegin of
         Left err -> pure (Left (TxnRolledBack err))
         Right () -> do
