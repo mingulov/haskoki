@@ -7,6 +7,8 @@
  * served.
  *
  * Usage: consumer_live_control /path/to/libhaskoki.so
+ * HASKOKI_LIVE_DIR names the directory for the files; behind a proxy the
+ * daemon was started with the haskoki.toml in it.
  */
 #define _GNU_SOURCE
 #define CK_PTR *
@@ -38,6 +40,8 @@ static int g_failures = 0;
 
 static CK_FUNCTION_LIST_3_2 *g_api;
 static CK_FUNCTION_LIST *g_api240;
+static CK_SLOT_ID g_slot;
+static int g_proxied; /* HASKOKI_LIVE_DIR is given */
 static char g_dir[64], g_cfg[128], g_live[128], g_tmp[128], g_trace[128];
 
 static void die(const char *what) {
@@ -59,8 +63,10 @@ static void live(const char *text) {
 static void setup(void) {
   char text[640];
   char pattern[] = "/tmp/haskoki-live-XXXXXX";
-  if (!mkdtemp(pattern)) die("mkdtemp");
-  snprintf(g_dir, sizeof(g_dir), "%s", pattern);
+  const char *given = getenv("HASKOKI_LIVE_DIR");
+  g_proxied = given != NULL;
+  if (!given && !mkdtemp(pattern)) die("mkdtemp");
+  snprintf(g_dir, sizeof(g_dir), "%s", given ? given : pattern);
   snprintf(g_cfg, sizeof(g_cfg), "%s/haskoki.toml", g_dir);
   snprintf(g_live, sizeof(g_live), "%s/live.toml", g_dir);
   snprintf(g_tmp, sizeof(g_tmp), "%s/live.new", g_dir);
@@ -71,6 +77,7 @@ static void setup(void) {
            "[trace]\nenabled = true\npath = \"%s\"\n",
            g_live, g_trace);
   write_file(g_cfg, text);
+  unlink(g_live);
   if (setenv("HASKOKI_CONFIG", g_cfg, 1) != 0) die("setenv");
 }
 
@@ -89,7 +96,7 @@ static int trace_has(const char *text) {
 
 static CK_RV open_session(CK_FLAGS flags, CK_SESSION_HANDLE *ph) {
   *ph = 0;
-  return g_api->C_OpenSession(0, CKF_SERIAL_SESSION | flags, NULL_PTR, NULL_PTR, ph);
+  return g_api->C_OpenSession(g_slot, CKF_SERIAL_SESSION | flags, NULL_PTR, NULL_PTR, ph);
 }
 
 static CK_RV session_alive(CK_SESSION_HANDLE h) {
@@ -99,7 +106,7 @@ static CK_RV session_alive(CK_SESSION_HANDLE h) {
 
 static CK_RV token_flags(CK_FLAGS *flags) {
   CK_TOKEN_INFO info;
-  CK_RV rv = g_api->C_GetTokenInfo(0, &info);
+  CK_RV rv = g_api->C_GetTokenInfo(g_slot, &info);
   *flags = rv == CKR_OK ? info.flags : 0;
   return rv;
 }
@@ -198,8 +205,10 @@ static void failures(void) {
   CHECK(g_api->C_SessionCancel(h, 0) == CKR_HOST_MEMORY, "fail: C_SessionCancel");
   CHECK(g_api->C_VerifySignatureFinal(h) == CKR_HOST_MEMORY,
         "fail: C_VerifySignatureFinal");
-  CHECK(g_api->C_AsyncGetID(h, (CK_UTF8CHAR *)"C_Digest", &n) == CKR_VENDOR_DEFINED,
-        "fail: C_AsyncGetID");
+  /* pkcs11-proxy-ng answers this one itself. */
+  if (!g_proxied)
+    CHECK(g_api->C_AsyncGetID(h, (CK_UTF8CHAR *)"C_Digest", &n) == CKR_VENDOR_DEFINED,
+          "fail: C_AsyncGetID");
 
   if (unlink(g_live) != 0) die("unlink");
   CHECK(g_api->C_GetInfo(&info) == CKR_OK && slots(CK_FALSE) == 1,
@@ -278,9 +287,9 @@ static void write_protection(void) {
   CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_WRITE_PROTECTED) == 0 &&
             g_api->C_DestroyObject(rw, obj) == CKR_OK,
         "protected: off again, same session");
-  CHECK(g_api->C_CloseAllSessions(0) == CKR_OK, "protected: close");
+  CHECK(g_api->C_CloseAllSessions(g_slot) == CKR_OK, "protected: close");
   live("write_protected = true\n");
-  CHECK(g_api->C_InitToken(0, (CK_UTF8CHAR *)"5678", 4, label) ==
+  CHECK(g_api->C_InitToken(g_slot, (CK_UTF8CHAR *)"5678", 4, label) ==
             CKR_TOKEN_WRITE_PROTECTED,
         "protected: C_InitToken");
   live("");
@@ -325,13 +334,18 @@ static void removed_token(void) {
   CHECK(g_api->C_WaitForSlotEvent(CKF_DONT_BLOCK, &slot, NULL_PTR) == CKR_NO_EVENT,
         "removed: no event yet");
   /* Nobody else calls the module: the waiting call itself must see the
-   * change. */
-  if (pthread_create(&t, NULL, wait_for_event, &w) != 0) die("thread");
-  live("token_present = false\n");
-  pthread_join(t, NULL);
-  CHECK(w.rv == CKR_OK && w.slot == 0, "removed: the waiting call reports the slot");
+   * change. pkcs11-proxy-ng forwards no blocking wait: poll there. */
+  if (g_proxied) {
+    live("token_present = false\n");
+    w.rv = g_api->C_WaitForSlotEvent(CKF_DONT_BLOCK, &w.slot, NULL_PTR);
+  } else {
+    if (pthread_create(&t, NULL, wait_for_event, &w) != 0) die("thread");
+    live("token_present = false\n");
+    pthread_join(t, NULL);
+  }
+  CHECK(w.rv == CKR_OK && w.slot == g_slot, "removed: the waiting call reports the slot");
   CHECK(slots(CK_TRUE) == 0 && slots(CK_FALSE) == 1, "removed: slot without token");
-  CHECK(g_api->C_GetSlotInfo(0, &info) == CKR_OK &&
+  CHECK(g_api->C_GetSlotInfo(g_slot, &info) == CKR_OK &&
             (info.flags & CKF_TOKEN_PRESENT) == 0 &&
             (info.flags & CKF_REMOVABLE_DEVICE) != 0,
         "removed: slot flags");
@@ -340,7 +354,7 @@ static void removed_token(void) {
   CHECK(open_session(0, &h) == CKR_TOKEN_NOT_PRESENT, "removed: C_OpenSession");
   live("token_present = true\n");
   CHECK(slots(CK_TRUE) == 1 && open_session(0, &h) == CKR_OK, "removed: back again");
-  CHECK(g_api->C_WaitForSlotEvent(CKF_DONT_BLOCK, &slot, NULL_PTR) == CKR_OK && slot == 0,
+  CHECK(g_api->C_WaitForSlotEvent(CKF_DONT_BLOCK, &slot, NULL_PTR) == CKR_OK && slot == g_slot,
         "removed: insertion is an event too");
   CHECK(g_api->C_CloseSession(h) == CKR_OK, "removed: close");
 }
@@ -399,13 +413,18 @@ int main(int argc, char **argv) {
   g_api = (CK_FUNCTION_LIST_3_2 *)iface->pFunctionList;
 
   CHECK(g_api->C_Initialize(NULL_PTR) == CKR_OK, "C_Initialize");
+  {
+    CK_ULONG n = 1; /* a proxy numbers the slots itself */
+    if (g_api->C_GetSlotList(CK_TRUE, &g_slot, &n) != CKR_OK || n != 1) die("slot");
+  }
   no_file();
   failures();
   delay();
   write_protection();
   dropped_sessions();
   removed_token();
-  intervals();
+  /* A proxy daemon keeps its module initialized. */
+  if (!g_proxied) intervals();
 
   printf(g_failures ? "consumer_live_control: %d FAILURES\n"
                     : "consumer_live_control: all passing (%d failures)\n",

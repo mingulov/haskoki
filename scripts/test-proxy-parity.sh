@@ -1203,7 +1203,16 @@ for scen in $RUN_LIST; do
   if [ "$base" = "consumer_certificates" ]; then
     continue
   fi
-  start_daemon "$TMPD/backend.toml" "$TMPD/server-$base.log"
+  backend="$TMPD/backend.toml"
+  if [ "$base" = "consumer_live_control" ]; then
+    # The daemon loads the module, so it needs the test's own config.
+    export HASKOKI_LIVE_DIR="$TMPD/live"
+    mkdir "$HASKOKI_LIVE_DIR"
+    backend="$HASKOKI_LIVE_DIR/haskoki.toml"
+    printf 'schema_version = 1\n[control]\nfile = "%s/live.toml"\n[trace]\nenabled = true\npath = "%s/trace.jsonl"\n' \
+      "$HASKOKI_LIVE_DIR" "$HASKOKI_LIVE_DIR" > "$backend"
+  fi
+  start_daemon "$backend" "$TMPD/server-$base.log"
   run_parity "$base"
   stop_daemon
   flush_reprobes "$TMPD/backend.toml" "$TMPD/server-$base-reprobe"
