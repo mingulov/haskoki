@@ -49,3 +49,22 @@ In a shell, `. /tmp/token/env.sh` sets the same variables. Every client needs
 An imported object is labelled with its file name without the extension, and
 its `CKA_ID` is that label. A certificate gets the label and ID of the key it
 belongs to. `pkcs11-tool` selects a signing key by `--id`, not by `--label`.
+
+## Look into the token
+
+```sh
+haskoki-ctl token show --dir /tmp/token      # or --config FILE, or HASKOKI_CONFIG
+```
+
+```
+store: /tmp/token/token.sqlite
+slot 0: token "ci"
+  private key  RSA 2048        label "seed-rsa"  id 01  private  decrypt,sign,unwrap
+  public key   RSA 2048        label "seed-rsa"  id 01  public   encrypt,verify,wrap
+  certificate  X.509           label "seed-rsa"  id 01  public
+```
+
+It lists every stored object of every token, the private ones too, without a
+PIN: the store is not encrypted. It prints no key values. `--json` gives the
+same as JSON. It reads the store file, so it works while your client runs.
+Session objects live only in the client's process and are not listed.
