@@ -31,6 +31,7 @@ REASONS = {
     "D-wtls": "the proxy does not forward CKM_WTLS_PRE_MASTER_KEY_GEN",
     "E-boundary": "the proxy checks arguments in a different order",
     "F-collection": "the test only applies to one of the two setups",
+    "G-destroyed-handle": "the proxy answers for a destroyed key itself, with a general code",
 }
 
 
