@@ -26,7 +26,8 @@ The image is AlmaLinux 9 with the official GHC and cabal binaries. The old
 base is deliberate: a program needs at least the glibc it was linked with, so
 the bundle runs on everything from glibc 2.34 on. The compiler of a newer
 distribution would tie the bundle to that distribution. Development, tests and
-the bundle use this one image.
+the bundle use this one image. The same Dockerfile builds natively on x86-64
+and aarch64.
 
 ## Optional local Docker build
 
@@ -66,7 +67,7 @@ tar -xzf openssl-4.1.0.tar.gz
   cd openssl-4.1.0
   perl ./Configure --prefix=/opt/openssl-4.1.0 \
     --openssldir=/opt/openssl-4.1.0/ssl --libdir=lib \
-    no-docs no-tests threads no-shared no-pinshared linux-x86_64
+    no-docs no-tests threads no-shared no-pinshared "linux-$(uname -m)"
   make -j"$(nproc)"
   sudo make install_sw
   /opt/openssl-4.1.0/bin/openssl version
@@ -160,7 +161,9 @@ scripts:
 | `bash scripts/run-gates.sh` | quick, C drivers, release bundle, install test on every supported system, pkcs11-check fast lane |
 
 CI adds the pkcs11-check run with test vectors, the source package, the USDT
-build and the demo image. [weekly.yml](../.github/workflows/weekly.yml) adds
+build and the demo image. On arm64 it runs the Haskell suites, the C drivers,
+the bundle with its install test, and the demo image with every documented
+command; the rest runs on amd64 only. [weekly.yml](../.github/workflows/weekly.yml) adds
 [stress runs](../scripts/test-stress.sh), the
 [client portfolio](client-portfolio.md) and [coverage](../scripts/coverage.sh).
 

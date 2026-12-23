@@ -8,7 +8,8 @@ checks. [docs/trust-ladder.md](trust-ladder.md) explains their evidence levels.
 
 Download the native archive and `SHA256SUMS` from
 [GitHub Releases](https://github.com/mingulov/haskoki/releases). Check its
-checksum against the downloaded file. It runs on x86-64 Linux with
+checksum against the downloaded file. There is one for x86-64 and, from
+0.8.0.0 on, one for ARM (`linux-aarch64`). It runs on Linux with
 glibc 2.34 or newer (RHEL 9, Ubuntu 22.04, Debian 12 and later; see
 [host requirements](../SUPPORTED-HOSTS.md)) and needs no other package.
 Extract the whole bundle so the module can find its runtime libraries.

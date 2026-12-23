@@ -47,10 +47,9 @@ generate a key with `pkcs11-tool`, and sign your own message.
 The demo image includes Haskoki, its runtime and crypto libraries, OpenSC
 `pkcs11-tool`, `pkcs11-check`, and `pkcs11-proxy-ng`, plus
 p11-kit server/client examples. Extra
-test-vector collections are an optional download. The tested platform is
-**Linux x86-64 (amd64)**; Docker supplies the Linux libraries. Other platforms
-and ARM emulation have not been qualified. Image measurements and contents
-are in [Try it](docs/try-it.md#image-contents-and-size).
+test-vector collections are an optional download. The image is for **Linux
+x86-64 (amd64) and ARM (arm64)**; Docker picks the right one, also on a Mac.
+Image measurements and contents are in [Try it](docs/try-it.md#image-contents-and-size).
 
 Try the [Firefox client-certificate experiment](docs/firefox-example.md) for a
 disposable browser desktop and explicit real-browser acceptance checks.

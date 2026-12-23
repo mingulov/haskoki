@@ -1,8 +1,8 @@
 # Try Haskoki
 
 About half an hour: run the demo, sign something yourself, check the token and
-reach it from another process. You need Docker on Linux amd64, and nothing
-else. All keys and PINs here are disposable test values.
+reach it from another process. You need Docker on an amd64 or arm64 machine,
+and nothing else. All keys and PINs here are disposable test values.
 
 ## Choose the image
 
@@ -119,7 +119,8 @@ docker image inspect "$HASKOKI_IMAGE" --format '{{.Size}} bytes; {{json .RepoDig
 
 - **Docker or the image is unavailable:** check `docker version`, and that the
   tag exists on the releases page.
-- **Another architecture:** the image is Linux amd64; emulation is untested.
+- **Another architecture:** the image is for Linux amd64 and arm64 (from
+  0.8.0.0 on; older tags are amd64 only).
 - **Output permission denied:** create `out` yourself and keep the `--user`
   option.
 - **Exit status:** 1 means a check failed, 2 means a bad argument or setup.
@@ -128,7 +129,7 @@ docker image inspect "$HASKOKI_IMAGE" --format '{{.Size}} bytes; {{json .RepoDig
   too large. A SQLite store holds up to 4096 objects and about 6 MB of values,
   one value up to about 98 kB. Destroy objects or free disk space.
 
-To try a branch that has no published image, download the `demo-image`
-artifact of a green [CI run](https://github.com/mingulov/haskoki/actions/workflows/ci.yml),
+To try a branch that has no published image, download the
+`demo-image-amd64` or `demo-image-arm64` artifact of a green [CI run](https://github.com/mingulov/haskoki/actions/workflows/ci.yml),
 `docker load -i demo-image.tar.gz` and set
 `HASKOKI_IMAGE=haskoki-demo:candidate`.
