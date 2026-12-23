@@ -1,35 +1,21 @@
 # Try Haskoki
 
-You need Docker running on Linux amd64. No Haskell setup or hardware
-token is needed. The [README](../README.md#try-it-with-docker) runs the
-newest published demo; this guide uses the same commands. To run a
-particular release instead, pin its tag as shown in
-[Choose the image](#choose-the-image).
-
-For a browser-based experiment, see [Firefox with a Haskoki client
-certificate](firefox-example.md), including its tested versions and acceptance checks.
+About half an hour: run the demo, sign something yourself, check the token and
+reach it from another process. You need Docker on Linux amd64, and nothing
+else. All keys and PINs here are disposable test values.
 
 ## Choose the image
-
-Use the published image. The `latest` tag always points at the newest
-published demo:
 
 ```sh
 HASKOKI_IMAGE=ghcr.io/mingulov/haskoki-demo:latest
 ```
 
-Keep that variable in your host terminal for the commands below. If you
-have an older copy cached, `docker pull "$HASKOKI_IMAGE"` refreshes it
-first. To run a particular release instead, substitute its versioned tag
-for `latest`.
-Each [release](https://github.com/mingulov/haskoki/releases) names its tag,
-source, and image digest. Trying an unpublished branch instead? See
-[Contributor builds](#contributor-builds).
+Keep that variable in your terminal for the commands below. `docker pull
+"$HASKOKI_IMAGE"` refreshes a cached copy. For one particular release, use its
+versioned tag; each [release](https://github.com/mingulov/haskoki/releases)
+names the tag and digest.
 
-## Run the demo and keep its output
-
-The demo creates disposable keys and keeps its reports and example files
-in a writable directory on your machine (Linux shell):
+## Run the demo
 
 ```sh
 mkdir -p out
@@ -37,20 +23,12 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$PWD/out:/out" "$HASKOKI_IMAGE" demo
 ```
 
-Expect `demo-ok: 8/8 verifications hold`. Open `out/demo-*/report.json` for
-the result; the same directory contains the messages, signatures, and logs.
-Each run creates fresh keys and a new directory. The demo PINs are public
-fixtures: user `1234`, security officer `5678`.
-
-A **signature** lets a public key check that a message was signed with the
-matching private key. It does not hide the message. **Encryption** hides
-its contents; decryption recovers them. A **digest** is a fixed-size
-fingerprint of the input. The demo exercises all three.
+Expect `demo-ok: 8/8 verifications hold`. `out/demo-*/` has `report.json`, the
+messages, signatures and logs.
 
 ## Try pkcs11-tool yourself
 
-Open a prepared shell. It creates a fresh token store, sets the module and
-configuration paths, and puts the included tools on `PATH`:
+Open a shell with a fresh token store and the tools on `PATH`:
 
 ```sh
 mkdir -p out
@@ -58,8 +36,8 @@ docker run --rm -it --network none --user "$(id -u):$(id -g)" \
   -v "$PWD/out:/out" "$HASKOKI_IMAGE" shell
 ```
 
-Paste these commands **inside that shell**, in order. `--module` chooses
-Haskoki; `--login --pin 1234` unlocks the disposable demo token.
+Paste these **inside that shell**. The user PIN is `1234`, the security
+officer PIN `5678`.
 
 ```sh
 # See the token, then create one EC key pair for signing.
@@ -79,50 +57,32 @@ pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234 \
   --input-file message.txt --signature-file signature.bin
 ```
 
-Expect `Signature is valid`. Change the message and repeat the verification:
-it must fail. That is the useful part of a signature. To inspect your keys,
-run `pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234 --list-objects`.
-Type `exit` when finished.
+Expect `Signature is valid`. Change `message.txt` and verify again: it must
+fail. `pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234
+--list-objects` shows your keys. Type `exit` when finished.
 
-Each shell starts a fresh store. With the mount above, its files remain in
-`out/session-*/`; without a mount they disappear with the container. To
-reuse one saved token, pass its printed configuration path on the next run:
-
-```sh
-# Replace XXXXXXXX with the session directory you want to reuse.
-docker run --rm -it --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD/out:/out" -e HASKOKI_CONFIG=/out/session-XXXXXXXX/backend.toml \
-  "$HASKOKI_IMAGE" shell
-```
-
-A session saved by an older image needs a one-time
-`haskoki-ctl store migrate` with the matching newer bundle before the
-newer image serves it (see [Upgrading a v0.4 token
-store](demo-walkthrough.md#upgrading-a-v04-token-store)); otherwise the
-open refuses: `C_Initialize` answers `CKR_GENERAL_ERROR`, so no slot
-is listed. `haskoki-ctl store check` names the reason.
-
-The store contains disposable private keys in plaintext. Stop its clients
-before reusing it. Keep one key pair in this introductory exercise: some
-OpenSC operations select the first matching key. Start a new shell for a
-fresh experiment.
+Each shell starts a fresh store in `out/session-*/`. To go back to one, add
+`-e HASKOKI_CONFIG=/out/session-XXXXXXXX/backend.toml` (with the real
+directory name) to the `docker run` line. One process at a time can have a
+store open, and it holds private keys in plaintext. A store made by v0.4 or
+older needs [one migration](demo-walkthrough.md#upgrading-a-v04-token-store).
 
 ## Check the token
 
-Back in your **host terminal**, run the bundled external checker:
+In your **host terminal**, run the bundled external checker:
 
 ```sh
 docker run --rm --network none "$HASKOKI_IMAGE" check --mode direct --profile smoke
 ```
 
-Expect `check-ok: zero findings`; allow a few minutes. The pinned
-`pkcs11-check` 0.3.5 smoke profile collects about 800 cases, including skipped
-and expected-failure cases. It is not that many passing tests or a certification.
-Add the output mount from the first command to retain its detailed reports.
+Expect `check-ok: zero findings` after several minutes. It is a smoke test with
+`pkcs11-check`, not a certification. The long `--profile full` run exits 1
+for [documented findings](release-results.md).
 
 ## Try another process
 
-These are two independent, optional routes to the same token:
+Two independent ways to the same token, both inside one container with no
+published port:
 
 ```sh
 docker run --rm --network none "$HASKOKI_IMAGE" proxy-demo
@@ -131,94 +91,44 @@ docker run --rm --network none "$HASKOKI_IMAGE" p11-kit-demo
 
 | Route | What happens | Success marker |
 | --- | --- | --- |
-| pkcs11-proxy-ng | Its client shim talks to its daemon over loopback; the example compares five operations with direct loading. | `proxy-example-ok: 5/5 steps hold` |
-| p11-kit | `pkcs11-tool` loads `p11-kit-client.so`, which talks over a local Unix socket to a process loading Haskoki. | `p11-kit-demo-ok: 7/7 checks hold` |
+| pkcs11-proxy-ng | A client shim talks to a daemon over loopback (no authentication, test only). | `proxy-example-ok: 5/5 steps hold` |
+| p11-kit | `p11-kit-client.so` talks over a local socket to a process that loads Haskoki. | `p11-kit-demo-ok: 7/7 checks hold` |
 
-The p11-kit example performs key generation, signing, verification, and a
-known digest check. It also rejects a changed message and checks that the
-token disappears and digesting fails after the server stops. It needs no
-pkcs11-proxy-ng service.
-The [small script](../examples/release/p11-kit-example) shows the server and
-client commands; [upstream remoting documentation](https://p11-glue.github.io/p11-glue/p11-kit/manual/remoting.html)
-explains forwarding. This demo checks those basic operations only, not the
-full PKCS#11 3.x remoting surface.
-
-Both examples stay inside one container with no published port. The proxy
-uses unauthenticated plaintext loopback; the p11-kit example uses a private
-local socket. Neither recipe configures a remote production service.
+The [p11-kit script](../examples/release/p11-kit-example) shows the commands.
+For a server that forks workers, see [pre-fork servers](pre-fork.md).
 
 ## Image contents and size
 
-The image carries the Haskoki module and control tool, GHC runtime,
-OpenSSL libraries, OpenSC `pkcs11-tool`, Python with `pkcs11-check` 0.3.5,
-`pkcs11-proxy-ng` v0.3.1, p11-kit server/client, and the example scripts.
-Compilers and build caches belong to the separate developer image.
-p11scope is an optional host-side observer, not an image dependency.
-
-For scale, the published **v0.3.0.0** image is **112.45 MiB compressed**
-(sum of registry layers) and **341.97 MiB unpacked** (`docker inspect .Size`
-in its [GitHub build](https://github.com/mingulov/haskoki/actions/runs/37961585654/job/113928599520)).
-The published **v0.3.1.0** image (October 12, 2026, source `a89fb09`)
-is **113.64 MiB compressed** (sum of registry layer sizes from an
-anonymous `docker manifest inspect`) and **346.66 MiB unpacked**
-(363,496,136 bytes in the release `image-record.txt`, the same bytes
-as the pre-publication candidate). The published **v0.4.0.0** image
-(October 15, 2026, source `d35650d`) is **113.95 MiB compressed** and
-**348.11 MiB unpacked** (365,021,250 bytes in the release
-`image-record.txt`). The published **v0.5.0.0** image (October 19, 2026,
-source `091a222`) is **113.79 MiB compressed** and **347.97 MiB unpacked**
-(364,869,133 bytes in the release `image-record.txt`). Those are different measurements,
-not extra amounts to add together. Actual disk use also depends on shared
-Docker layers and retained reports.
-
-Everything needed above is included. Larger vector-test collections are
-optional downloads; see [results](release-results.md#vector-data-runs).
-The release notes name the published image digest. To inspect the
-selected image locally (a loaded candidate has no registry digest):
+The image has the Haskoki module and `haskoki-ctl`, its runtime and OpenSSL,
+OpenSC `pkcs11-tool`, `pkcs11-check`, `pkcs11-proxy-ng` and p11-kit. It is
+about 130 MB to download and 550 MB on disk. To see the one you have:
 
 ```sh
 docker image inspect "$HASKOKI_IMAGE" --format '{{.Size}} bytes; {{json .RepoDigests}}'
 ```
 
-## Contributor builds
+## Next
 
-A source branch preparing a release does not create its GHCR tag. To
-try an unpublished candidate, get the **demo-image** artifact
-from a successful [CI and Release run](https://github.com/mingulov/haskoki/actions/workflows/ci.yml)
-on that branch. Download and extract the ZIP, then run in that directory:
-
-```sh
-docker load -i demo-image.tar.gz
-HASKOKI_IMAGE=haskoki-demo:candidate
-```
-
-The artifact appears before the image tests finish: check that the run is green.
-Downloading Actions artifacts requires a GitHub login.
+- [A test token in CI](use-in-ci.md), without Docker.
+- [Live control](live-control.md): make calls fail or pull the token while
+  your client runs.
+- [Observe the calls with p11scope](p11scope-trace.md).
+- [Firefox with a Haskoki client certificate](firefox-example.md).
 
 ## When something fails
 
-- **`CKR_DEVICE_MEMORY`:** the token store is full or the object is too large.
-  A SQLite store holds up to 4096 objects and 16 MiB in total, and one object
-  up to 256 KiB, all counted in the stored form. That form holds `CKA_VALUE`
-  twice as base64 text, so a value can have about 98 kB, and the store is
-  full with about 6 MB of values. The code also means a full disk.
-  Destroy objects or free disk space. Session objects do not count.
+- **Docker or the image is unavailable:** check `docker version`, and that the
+  tag exists on the releases page.
+- **Another architecture:** the image is Linux amd64; emulation is untested.
+- **Output permission denied:** create `out` yourself and keep the `--user`
+  option.
+- **Exit status:** 1 means a check failed, 2 means a bad argument or setup.
+  Share the logs when you report it, not token databases.
+- **`CKR_DEVICE_MEMORY`:** the token store or the disk is full, or the object is
+  too large. A SQLite store holds up to 4096 objects and about 6 MB of values,
+  one value up to about 98 kB. Destroy objects or free disk space.
 
-- **Image unavailable:** check that the selected version is published on
-  [GitHub Releases](https://github.com/mingulov/haskoki/releases). A source
-  branch preparing a release does not create its GHCR tag.
-- **Docker unavailable:** start Docker and check `docker version`. A registry
-  download needs network access; `--network none` isolates the running demo.
-- **Wrong architecture:** this image is Linux amd64. Docker Desktop or ARM
-  emulation may provide that environment, but those paths are unqualified.
-- **Output permission denied:** create `out` yourself and use the UID/GID
-  arguments shown above. A read-only mount cannot hold reports.
-- **A command reports findings:** exit 1 means a check failed; exit 2 means
-  invalid arguments or setup trouble. Keep the report and logs. A shell
-  command returns that tool's own exit code.
-
-The optional `check --mode direct --profile full`, proxy full profile, and
-`compare` take much longer and intentionally exit 1 for documented findings.
-Read [the results](release-results.md) before using them. The short demo
-and smoke checks should exit 0. Share logs when reporting a problem, but
-omit token databases, keys, and credentials.
+To try a branch that has no published image, download the `demo-image`
+artifact of a green [CI run](https://github.com/mingulov/haskoki/actions/workflows/ci.yml),
+`docker load -i demo-image.tar.gz` and set
+`HASKOKI_IMAGE=haskoki-demo:candidate`.
