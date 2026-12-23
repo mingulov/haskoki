@@ -28,7 +28,7 @@ import Haskoki.Bytes (bitsOf)
 import Haskoki.Der
   ( curveCoordLen, curveOidOfParams, curveOrderOfOid, dhPrivateDer, dhPrivateDerQ, dhPublicDer, dhPublicDerQ, dsaPrivateDer, dsaPublicDer,
    ecPrivateDer, ecPublicDer, eddsaPrivateDer, eddsaPublicDer,
-   edwardsOidOfParams, edwardsWidthsOfParams, mldsaOidOfCkp,
+   edwardsOidOfParams, edwardsPointOnCurve, edwardsWidthsOfParams, mldsaOidOfCkp,
    montgomeryOidOfParams, montgomeryPrivateDer, montgomeryPublicDer,
    montgomeryWidthOfParams, unwrapMontgomeryPoint,
    mldsaPrivateDer, mldsaPublicDer, mldsaWidthsOfOid,
@@ -163,8 +163,10 @@ data ImportCheck = ImportCheck
 -- | The engine check a creation template needs, if any. An ML-DSA
 -- or ML-KEM seed must expand to the private value next to it, or the
 -- token would hold two different keys in one object; without a value
--- the expanded key becomes the value. Templates the
--- planner refuses anyway answer 'Nothing', so its codes stand.
+-- the expanded key becomes the value. An EC public point must lie on
+-- its curve (Edwards points are checked by the planner itself).
+-- Templates the planner refuses anyway answer 'Nothing', so its codes
+-- stand.
 importCheck :: [(AttributeType, AttributeValue)] -> Maybe ImportCheck
 importCheck tmpl = case validateTemplate tmpl of
   Left _ -> Nothing
@@ -172,8 +174,17 @@ importCheck tmpl = case validateTemplate tmpl of
     (Just (ValULong c), Just (ValULong k))
       | c == ckoPrivateKey && k == ckkMlDsa -> seeded attrs mldsaOidOfCkp mldsaSeedLen
       | c == ckoPrivateKey && k == ckkMlKem -> seeded attrs mlkemOidOfCkp mlkemSeedLen
+      | c == ckoPublicKey && k == ckkEc -> publicPoint attrs
     _ -> Nothing
   where
+    publicPoint attrs = case Map.lookup AttrValue <$> importMaterial attrs of
+      Right (Just (ValBytes spki)) -> Just ImportCheck
+        { icPrivate = False
+        , icDer = spki
+        , icResume = maybe (Left (templateRejection CKR_ATTRIBUTE_VALUE_INVALID
+            "CKA_EC_POINT is not a point on the curve")) (const (Right tmpl))
+        }
+      _ -> Nothing
     seeded attrs oidOf seedLen = case
       (Map.lookup AttrParameterSet attrs, Map.lookup AttrSeed attrs) of
       (Just (ValULong set), Just (ValBytes seed)) -> do
@@ -205,8 +216,8 @@ mlkemSeedLen = 64
 -- require the complete component set ('CKR_TEMPLATE_INCOMPLETE'
 -- when short), assemble the DER, and store it as the value
 -- alongside the verbatim components. An RSA public import
--- additionally stamps the authoritative @CKA_MODULUS_BITS@ (the
--- true bit width of the modulus, overwriting any supplied size);
+-- additionally stamps @CKA_MODULUS_BITS@ (the true bit width of the
+-- modulus) and refuses a template that supplies one;
 -- the private half carries no size, per PKCS#11 3.2 section 6.1.
 -- An explicit value next to
 -- components contradicts (inconsistent), except the EC private
@@ -223,7 +234,8 @@ mlkemSeedLen = 64
 -- value, the private 4n secret). Secret keys require the
 -- value, cohere it with an explicit value length, restrict AES to
 -- its fixed lengths, and stamp a derived value length when the
--- caller omits it. Anything else stores verbatim.
+-- caller omits it. A public or private object with a symmetric key
+-- type refuses as inconsistent. Anything else stores verbatim.
 importMaterial
   :: Map AttributeType AttributeValue
   -> Either (ReturnCode, String) (Map AttributeType AttributeValue)
@@ -248,6 +260,8 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     | c == ckoPrivateKey && k == ckkMlKem -> mlkemPrivate
     | c == ckoPublicKey && k == ckkMlKem -> mlkemPublic
     | c == ckoSecretKey -> secretKey k
+    | c == ckoPublicKey || c == ckoPrivateKey, not (isAsymmetricKeyType k) ->
+        Left (CKR_TEMPLATE_INCONSISTENT, "symmetric key type on an asymmetric object")
   _ -> Right attrs
   where
     classOf = case Map.lookup AttrClass attrs of
@@ -286,6 +300,10 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       n <- need AttrModulus
       e <- need AttrPublicExponent
       forbidValue
+      if Map.member AttrModulusBits attrs
+        then Left (CKR_TEMPLATE_INCONSISTENT,
+          "CKA_MODULUS_BITS may not be supplied for a public key import")
+        else Right ()
       pure (Map.insert AttrModulusBits (ValULong (fromIntegral (bitsOf n)))
         (Map.insert AttrValue
           (ValBytes (rsaPublicDer n e)) attrs))
@@ -368,6 +386,10 @@ importMaterial attrs = case (classOf, keyTypeOf) of
           "EC_POINT is not a raw or wrapped Edwards point")
         (unwrapEdwardsPoint seedW point)
       forbidValue
+      if edwardsPointOnCurve oid raw
+        then Right ()
+        else Left (CKR_ATTRIBUTE_VALUE_INVALID,
+          "CKA_EC_POINT is not a point on the curve")
       pure (Map.insert AttrValue
         (ValBytes (eddsaPublicDer oid raw)) attrs)
     resolveEdwards params = do

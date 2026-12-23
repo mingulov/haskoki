@@ -279,6 +279,35 @@ static void check_seeded_import(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   f->C_DestroyObject(sess, priv);
 }
 
+/* Import a P-256 public key: the generator, or a point one bit off. */
+static CK_RV import_point(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                          CK_BYTE *params, CK_ULONG params_len,
+                          CK_BYTE flip) {
+  static const CK_BYTE g[] = {
+      0x04, 0x41, 0x04, 0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8,
+      0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40, 0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d,
+      0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96, 0x4f,
+      0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c,
+      0x0f, 0x9e, 0x16, 0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb,
+      0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5};
+  CK_BYTE point[sizeof(g)];
+  CK_BBOOL no = CK_FALSE;
+  CK_OBJECT_CLASS cls = CKO_PUBLIC_KEY;
+  CK_KEY_TYPE kt = CKK_EC;
+  CK_OBJECT_HANDLE obj = 0;
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &cls, sizeof(cls)},
+                      {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                      {CKA_TOKEN, &no, sizeof(no)},
+                      {CKA_EC_PARAMS, params, params_len},
+                      {CKA_EC_POINT, point, sizeof(point)}};
+  CK_RV rv;
+  memcpy(point, g, sizeof(g));
+  point[sizeof(point) - 1] ^= flip;
+  rv = f->C_CreateObject(sess, t, 5, &obj);
+  if (rv == CKR_OK) f->C_DestroyObject(sess, obj);
+  return rv;
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -999,6 +1028,12 @@ int main(int argc, char **argv) {
     check_pair_values(f, sess, "SLH-DSA-128f", CKM_SLH_DSA_KEY_PAIR_GEN, a, 64,
                       32);
     check_ec_value_moves(f, sess, p256, sizeof(p256));
+    rv = import_point(f, sess, p256, sizeof(p256), 0);
+    CHECK(rv == CKR_OK, "public point on the curve imports (rv=0x%lx)",
+          (unsigned long)rv);
+    rv = import_point(f, sess, p256, sizeof(p256), 1);
+    CHECK(rv == CKR_ATTRIBUTE_VALUE_INVALID,
+          "public point off the curve refused (rv=0x%lx)", (unsigned long)rv);
     check_seeded_import(f, sess, "ML-DSA-44", CKM_ML_DSA_KEY_PAIR_GEN,
                         CKK_ML_DSA, mldsa44, 2560, 32);
     check_seeded_import(f, sess, "ML-KEM-512", CKM_ML_KEM_KEY_PAIR_GEN,
