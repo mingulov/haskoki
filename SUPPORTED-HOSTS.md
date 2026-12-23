@@ -107,10 +107,8 @@ probe in `tests/c/loader.c`, run by `scripts/test-loader.sh`):
 
 Enforcement: probe `A06a` (fork + assert the table above, child
 exits via `_exit`, parent unaffected) runs in every
-`scripts/test-loader.sh` invocation, which the release-evidence
-manifest runs; `scripts/check-fork-stance.py` (gate 12 in
-`scripts/run-gates.sh`) pins this stance text plus the probe's
-presence.
+`scripts/test-loader.sh` run.
+
 ## Limitations (release scope — read before deploying)
 
 - Demo and test purpose only. No certification, FIPS, Common

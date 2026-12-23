@@ -1409,10 +1409,9 @@ handle.
 | FFI entries (`Haskoki.FFI.Standard`) | Entries borrow the instance; callers own native buffers per the entry contract | Session close, close-all, removal, and finalize retire associations without callbacks | State lock, except blocking waits which park in STM without it; callbacks hold the lock as their lease |
 | Standalone proof APIs (`Haskoki.FFI.Async`, `Haskoki.FFI.Exports`) | The caller owns each standalone context and its store box (serving instead borrows `AsyncCtx` views sharing its backend/table, with no teardown authority); close every context on a box (and join their calls) before closing the box; a Store no caller can receive is recovered by the next standalone open or close that reaches acquisition, and until then its lock stays held | Explicit close per context (`haskoki_hs_async_close`, `haskoki_hs_async_store_close`, `haskoki_hs_crypto_close`); the store box outlives contexts opened on it; a failed or canceled close keeps its slot — a close canceled in the borrower wait reopens the context, while one canceled past it stays owned by its slot in a closing state that admits nothing and the next close resumes it, and a box close keeps its slot until a retry closes the Store | Direct Haskell calls take no C state lock; `AsyncCtx` carries its table and leases; context close is cancellable at every blocking wait but the bounded SQLite busy waits inside FFI calls, and resumable through the slot; borrowed views are internal (installed/retired under the C state lock); an admitted caller runs outside that lock; raw `AsyncTable` methods take no context admission, so callers serialize use with destruction; `CryptoCtx` has no retirement lease, so callers must not use it after close |
 
-## Stub and contract inventory (B3)
+## Stubs and contracts
 
-The [B3 inventory](b3-docs-inventory.md) records the C-table stub set and
-the stale planner-catalog rows found at `f4a967a`, for H3/V5 owners:
+Measured at `f4a967a`:
 
 | Set | Count | Detail |
 |---|---|---:|
@@ -1423,5 +1422,4 @@ the stale planner-catalog rows found at `f4a967a`, for H3/V5 owners:
 The 11 genuine stubs keep accurate catalog reasons. R4-R10 no longer deny
 C-table routes (B12 reworded them to planner-scope-only claims), R1-R3
 carry serving-context wording, and R11 names the live
-`CKR_FUNCTION_NOT_PARALLEL` return. See gaps D2 and D3 in the inventory
-(closed by the B12 reword).
+`CKR_FUNCTION_NOT_PARALLEL` return.

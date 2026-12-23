@@ -54,9 +54,7 @@ run_pinned() {
   $PIN_PREFIX "$@"
 }
 
-# Wave builds: under the release-evidence driver wave the coordinator
-# pre-builds once and verifies the artifacts, so concurrent units skip
-# their entry build and only read the tree (nothing writes it mid-wave).
+# scripts/run-drivers.sh builds once for all drivers and sets this.
 if [ "${HASKOKI_DRIVER_SKIP_BUILD:-0}" = "1" ]; then
   echo "build skipped by coordinator (HASKOKI_DRIVER_SKIP_BUILD=1)"
 else

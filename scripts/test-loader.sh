@@ -6,9 +6,7 @@
 # Compiles tests/c/loader.c as an independent non-Haskell executable,
 # runs it against the built .so, then performs the no-hs_exit and
 # loader-pinning static checks. Case A06a is the fork-child probe
-# (fork + assert the SUPPORTED-HOSTS.md fork-safety stance); the
-# loader proof's enforcement surface is pinned by
-# scripts/check-fork-stance.py.
+# (fork + assert the SUPPORTED-HOSTS.md fork-safety stance).
 #
 # NORM RECIPE: a loader norm is this script's full log
 # with addresses normalized (0xADDR) AND the recorded-not-gated
@@ -35,9 +33,7 @@ fail() {
   exit 1
 }
 
-# Wave builds: under the release-evidence driver wave the coordinator
-# pre-builds once and verifies the artifacts, so concurrent units skip
-# their entry build and only read the tree (nothing writes it mid-wave).
+# scripts/run-drivers.sh builds once for all drivers and sets this.
 if [ "${HASKOKI_DRIVER_SKIP_BUILD:-0}" = "1" ]; then
   echo "build skipped by coordinator (HASKOKI_DRIVER_SKIP_BUILD=1)"
 else

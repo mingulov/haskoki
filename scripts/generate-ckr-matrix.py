@@ -33,6 +33,7 @@ Usage:
 STDLIB ONLY.
 """
 
+import functools
 import importlib.util
 import json
 import re
@@ -277,6 +278,7 @@ def prod_files(suffix=".hs"):
     return found
 
 
+@functools.lru_cache(maxsize=None)
 def strip_blocks(text):
     """Blank `{- ... -}` spans (nesting-aware), keeping newlines.
 
@@ -284,26 +286,22 @@ def strip_blocks(text):
     unbalanced file falls back to the original text: mining stays
     complete rather than inventing a span.
     """
-    out = []
-    depth = 0
-    i = 0
-    while i < len(text):
-        if text.startswith("{-", i):
+    out, depth, pos = [], 0, 0
+    for m in re.finditer(r"\{-|-\}", text):
+        chunk = text[pos:m.start()]
+        out.append(re.sub(r"[^\n]", " ", chunk) if depth else chunk)
+        pos = m.end()
+        if m[0] == "{-":
             depth += 1
-            out.append("  ")
-            i += 2
-        elif text.startswith("-}", i) and depth > 0:
+        elif depth:
             depth -= 1
-            out.append("  ")
-            i += 2
-        elif depth > 0:
-            out.append("\n" if text[i] == "\n" else " ")
-            i += 1
         else:
-            out.append(text[i])
-            i += 1
-    if depth != 0:
+            out.append("-}")
+            continue
+        out.append("  ")
+    if depth:
         return text
+    out.append(text[pos:])
     return "".join(out)
 
 

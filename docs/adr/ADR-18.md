@@ -7,7 +7,7 @@ per function joining the planner site to the C site, with
 `test_evidence` on every row (proving suites for served rows,
 refusal evidence for refused rows). The join is generated
 (`scripts/generate-function-contracts.py` inputs, never hand
-edits) and gated (`scripts/check-planner-join.py`).
+edits); the generator refuses a row without evidence.
 
 **Rejected:** a split register (planner rows here, C routes
 there); hand-maintained JSON; evidence-free rows.

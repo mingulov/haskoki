@@ -146,17 +146,8 @@ compiler, the libcrypto hash, the image ID, and every case verdict. Exit
 codes: 0 pass, 1 failure, 3 open gate (a required capability is unavailable;
 never reported as a pass).
 
-Receipt path: `$HASKOKI_SAN_ART/receipt.json`, default
-`${TMPDIR:-/tmp}/haskoki-native-sanitizers`. The qualification workflow
-writes it under the evidence root (`qualify-evidence/sanitizer/art`), which
-the evidence upload carries. Both the qualify and report jobs then run
-`check-qualification-wiring.py --verify-sanitizer` against the requested
-revision. It requires gate `pass`, the requested sha, a clean tree, source
-hashes equal to the checkout, and the exact case and negative-control sets.
-An open gate fails there as well. The workflow also syntax-checks the harness
-inside the toolchain image against the pinned OpenSSL 4 headers (toolchain
-job, read-only mount, pinned include directory asserted first); the wiring
-gate pins that placement and refuses a runner-side compile.
+It writes to `$HASKOKI_SAN_ART` (default
+`${TMPDIR:-/tmp}/haskoki-native-sanitizers`). CI runs it weekly.
 
 Evidence limits:
 

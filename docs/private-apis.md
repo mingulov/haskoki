@@ -4,9 +4,8 @@ The product interface is the C ABI (the versioned PKCS#11 tables
 in `cbits/` plus `ffi/`). There is intentionally no public
 Haskell API: the package has no main library, and both
 implementation libraries are `visibility: private`, so no
-downstream package can depend on them. `scripts/check-exposure.py`
-(pinned by CI) and `scripts/check-consumer.sh` (an out-of-tree
-build probe) enforce this mechanically.
+downstream package can depend on them. `scripts/check-consumer.sh`,
+an out-of-tree build probe run by CI, enforces this.
 
 ## Library layout
 
@@ -49,15 +48,6 @@ against the pinned toolchain (cabal-install 3.12.1.0):
   own closure; privacy blocks downstream *dependencies*,
   not the build. Flipping one library public was verified
   to resolve exactly its probe.)
-- **Static gate.** `check-exposure.py` rejects any main stanza
-  and any non-`private` visibility marker (layout or brace
-  syntax, any letter case, conditionals included — a marker
-  in dead configuration fails closed so it gets removed).
-  Unmarked named libraries are private by default (probed);
-  `common` stanzas cannot carry visibility (Cabal parses
-  them with the build-info grammar, which has no such
-  field). Partial publicity fails the build even where
-  the solver would already refuse it.
 
 The consumer check (`check-consumer.sh`) runs one fixture
 probe *project* per library — separate projects because

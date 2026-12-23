@@ -28,11 +28,12 @@ algorithm of public key` cause line. Prior receipts from
 product-review run 38346498528 establish the named artifact only,
 never the current tree.
 
-## Pinned versions
+## Client versions
 
-Qualification pins these exact versions on Linux amd64, Ubuntu 26.04.
-Any drift re-opens the affected legs. Package is the dpkg version;
-runtime is the first line of the probe output.
+The recorded runs used these versions on Linux amd64, Ubuntu 26.04.
+Package is the dpkg version; runtime is the first line of the probe
+output. The weekly CI run uses what Ubuntu ships that day and records the
+versions it saw; a newer package is not a failure.
 
 | Client | Package | Package version | Runtime probe | Runtime version | Role |
 | --- | --- | --- | --- | --- | --- |
@@ -48,11 +49,10 @@ with explicit `jdk.crypto.cryptoki,jdk.crypto.ec` modules; that is
 not evidence from a Java 17 runtime. `p11-kit 0.26.2-2` stays
 transport-only outside this portfolio.
 
-Install the pinned clients with:
+Run the portfolio against a bundle archive with:
 
 ```sh
-apt-get install -y opensc=0.27.0~rc1-1 \
-  gnutls-bin=3.8.12-2ubuntu1.1 default-jdk-headless=2:1.25-77
+bash scripts/test-client-portfolio.sh dist-release/haskoki-X.Y.Z.W-linux-x86_64.tar.gz
 ```
 
 ## Runner, profiles, and the installed-only contract

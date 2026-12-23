@@ -6,7 +6,7 @@ checks. [docs/trust-ladder.md](trust-ladder.md) explains their evidence levels.
 
 ## Install the native bundle
 
-Download the native archive, `release-manifest.json`, and `SHA256SUMS` from
+Download the native archive and `SHA256SUMS` from
 [GitHub Releases](https://github.com/mingulov/haskoki/releases). Check its
 checksum against the downloaded file. Linux x86-64, glibc >= 2.43, and the
 system libraries in [host requirements](../SUPPORTED-HOSTS.md) are required.
@@ -235,11 +235,9 @@ contract, not byte equality.
 ## Full checker comparison
 
 `compare` runs the full checker profile in both modes. It intentionally
-exits 1 for documented findings. The shipped classifier checks the frozen
-exclusions and shared findings; it must exit 0 when those sets match. The
-published demo image checks its frozen exclusions and shared findings
-(61 exclusions and 21 shared findings at v0.5.0.0; v0.4.0.0 checked 83
-and 22).
+exits 1 for documented findings. The shipped classifier knows the expected
+differences and findings: it exits 0 when nothing else shows up, and lists
+the known ones that are gone.
 From your host terminal, with the image selected in [Try Haskoki](try-it.md#choose-the-image):
 
 ```sh

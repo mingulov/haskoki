@@ -25,7 +25,8 @@ Bundled provider modules must resolve inside the artifact.
 ## Optional local Docker build
 
 From a repository checkout, run as a non-root host user. This needs several
-GB of disk space and network access to prepare the builder:
+GB of disk space and network access. The image holds tools and dependencies
+only: rebuild it when those change, not when the source does.
 
 ```sh
 HASKOKI_BUILD_USER=ubuntu
@@ -143,37 +144,37 @@ docker run --rm -v "$PWD:/src" -w /src haskoki-dev:ghc-9.10.3 \
   sh -c 'cabal update && cabal build all --enable-tests && cabal test all'
 ```
 
-## Packaging and maintenance
+## Checks
 
-[scripts/make-release.sh](../scripts/make-release.sh) stages the native
-bundle; [package-release.sh](../scripts/package-release.sh) creates its
-archive; [test-release-install.sh](../scripts/test-release-install.sh)
-requires that packaged archive and tests installation on bare images.
-[run-gates.sh](../scripts/run-gates.sh) is the full contributor driver.
-These commands build or launch containers; use GitHub when local resources
-are limited.
+Everything runs in the developer image, locally and in CI, from the same
+scripts:
 
-Local full gate: `bash scripts/run-gates.sh` needs docker, and its
-checker-backed fast lane runs only against a pkcs11-check checkout that
+| Command | What it does |
+| --- | --- |
+| `bash scripts/run-gates.sh static` | generated files and sources agree; no build, under a minute |
+| `bash scripts/run-gates.sh quick` | static, build, all Haskell suites |
+| `bash scripts/run-gates.sh` | quick, C drivers, release bundle, install test, pkcs11-check fast lane |
 
-- sits INSIDE the work checkout (the lane container mounts only the work
-  tree) and is named by `PKCS11_CHECK_DIR`; unset, or a checkout outside the
-  tree, fails the lane `checker-unverifiable` or refuses it. Give the
-  directory a dotted name such as `.pkcs11-check`: the static source scans
-  skip dot-directories, and an undotted name makes them read the checker's
-  files and fail;
-- is clean and at exactly the pin recorded in
-  `spec/pkcs11-check/baseline-fast-*-openssl-memory.json` (a different HEAD
-  fails the gate `checker-unverifiable`: checker HEAD does not match baseline pin);
-- has no `.venv` left by an earlier run (the lane refuses a reused env, so
-  remove the checkout's `.venv` before each run).
+CI adds the pkcs11-check run with test vectors, the source package, the USDT
+build and the demo image. [weekly.yml](../.github/workflows/weekly.yml) adds
+[stress runs](../scripts/test-stress.sh), the
+[client portfolio](client-portfolio.md) and [coverage](../scripts/coverage.sh).
 
-From a linked git worktree, also export `HASKOKI_SOURCE_REV=<40-hex HEAD>`.
+pkcs11-check is pinned in `spec/pkcs11-check/PIN`; the findings it is
+expected to report are listed per lane next to it. A new finding, a crash or
+fewer passing tests fail the check. After a deliberate change, update the
+list with `scripts/check-pkcs11-baseline.py LIST RESULTS --update` and review
+the diff. The demo image takes the same version from
+`docker/checker-requirements.txt`; change both together.
 
-The proxy-parity driver needs the canonical pkcs11-proxy-ng pair
-(daemon and shim, hashes pinned in `scripts/test-proxy-parity.sh`)
-in `/opt/pkcs11-proxy-ng`, or in the directory named by
-`HASKOKI_PROXY_DIR`; without it the full gate misses that step.
+`test-proxy-parity` needs the pkcs11-proxy-ng pair (hashes in
+`scripts/test-proxy-parity.sh`) in `/opt/pkcs11-proxy-ng` or
+`HASKOKI_PROXY_DIR`, and is left out with a message otherwise. The demo
+image's `compare` test covers the proxy route in CI.
+
+A check belongs here when its failure means that a user of the module, the
+bundle or the image would see something wrong. Checks of documents, of other
+checks, or of the release process itself do not.
 
 Changing OpenSSL, compiler, or frozen dependencies requires rebuilding and
 qualifying the artifacts under a new release identity. Release files include

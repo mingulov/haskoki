@@ -39,8 +39,7 @@ tags fail loudly, restore always checks profile equality.
 the ADR-22 re-enforcement rule). A future 3.3 extends each site in
 place — one `LAYOUTS` row, one `Pkcs11Version` constructor, one
 snapshot tag, one exports table instance, one config allowlist entry,
-one layout probe — without reinterpreting the old rows, as rehearsed
-by `scripts/rehearse-33-rotation.sh`.
+one layout probe — without reinterpreting the old rows.
 
 **Alternatives:** dispatching on `descBaseline` or `reqVersion` now
 would invent version-gated behavior with no pinned consumer and no
