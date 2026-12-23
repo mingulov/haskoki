@@ -58,6 +58,7 @@ module Haskoki.Der.Classical
   , ecSpkiFields
   , ecPkcs8HasPub
   , ecSec1HasPub
+  , sec1Scalar
   ) where
 
 
@@ -623,6 +624,15 @@ ecSec1HasPub der = isJust $ do
   guard (ver == derSmallInt 1)
   _ <- whole 0x04 oct
   guard (any isA1 rest)
+
+-- | The private scalar of a raw SEC1 @ECPrivateKey@: version 1, then
+-- the scalar octets at the group order width.
+sec1Scalar :: ByteString -> Maybe ByteString
+sec1Scalar der = do
+  parts <- whole 0x30 der >>= seqTop
+  case parts of
+    (ver : oct : _) | ver == derSmallInt 1 -> whole 0x04 oct
+    _ -> Nothing
 
 isA1 :: ByteString -> Bool
 isA1 el = case BS.uncons el of

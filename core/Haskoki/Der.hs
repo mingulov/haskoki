@@ -3,12 +3,12 @@
 'planCreateObject' stores asymmetric keys the same way key generation
 does: @AttrValue@ carries PKCS#8 (private) or SubjectPublicKeyInfo
 (public) DER, while the PKCS#11 components stay stored verbatim for
-reads. The writers assemble that DER purely from components - the
+reads. That DER is the engine's form only: the read view converts it
+to the raw @CKA_VALUE@ ('Haskoki.Object.readView'). The writers assemble that DER purely from components - the
 only runtime input the backend needs beyond the components is the
 curve OID, resolved by 'curveOidOfParams'. The readers run the
 other way at keygen finish time: the backend returns DER halves,
-and 'finishWork' stamps the components back onto the new objects
-so reads serve them without a decode-on-read path.
+and 'finishWork' stamps the components back onto the new objects.
 
 Scope is deliberately narrow: RSA PKCS#1/SPKI/PKCS#8, SEC1 EC
 keys on the 22 covered curves ('curveTable'), DSA DSS-Parms /
@@ -104,6 +104,11 @@ module Haskoki.Der
   , ecSpkiFields
   , ecPkcs8HasPub
   , ecSec1HasPub
+  , sec1Scalar
+  , pkcs8KeyOctets
+  , pqcExpandedKey
+  , derInt
+  , whole
   , derOctet
   ) where
 

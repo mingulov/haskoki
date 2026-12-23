@@ -25,7 +25,7 @@ import Haskoki.Attribute
   , payloadSealed
   , sealedAttrs
   )
-import Haskoki.Der (dhSpkiFields, dsaSpkiFields, ecParamsNameOfOid)
+import Haskoki.Der (derInt, dhSpkiFields, dsaSpkiFields, ecParamsNameOfOid, mldsaSpkiFields, mlkemSpkiFields, pkcs8KeyOctets, pqcExpandedKey, sec1Scalar, slhdsaSpkiFields, whole)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -117,32 +117,46 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
            , NativeOutput (RegionHandle "object") (encodeHandle h) : outs
            )
 
--- | Public-component projection for reads: 'AttrValue' stores
--- the SPKI DER (the engine's material shape), but PKCS#11 reads
--- the DSA/DH public value @y@ through @CKA_VALUE@ - so a public
--- DSA/DH object whose value parses as an SPKI reads @y@ instead
--- of the DER. Anything else (private halves, secrets, opaque
--- synthetic values, unparseable DER) passes through untouched.
--- The projection runs as part of 'readView' before 'getAttributes'
--- and before find matching; the seal never applies to these public
--- objects, so @y@ always reads and always matches.
-projectPublicValue :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-projectPublicValue attrs = case (classOf, keyTypeOf, Map.lookup AttrValue attrs) of
-  ( Just c, Just k, Just (ValBytes der))
-    | c == ckoPublicKey && k == ckkDsa
-    , Just (_, _, _, y) <- dsaSpkiFields der ->
-        Map.insert AttrValue (ValBytes y) attrs
-    | c == ckoPublicKey && (k == ckkDh || k == ckkX9_42Dh)
-    , Just (_, _, _, y) <- dhSpkiFields der ->
-        Map.insert AttrValue (ValBytes y) attrs
+-- | Key-value projection for reads: 'AttrValue' stores the DER the
+-- engine loads (SPKI or PKCS#8/SEC1), while PKCS#11 defines
+-- @CKA_VALUE@ as the raw key value, or not at all for RSA keys and
+-- for EC, Edwards and Montgomery public keys. The projection runs as
+-- part of 'readView', so reads, finds and copies agree, and objects
+-- written by earlier releases convert the same way. Integers read
+-- back minimal; EC scalars at the group order width. Other classes,
+-- and material that is not in a DER key form (a raw ML-KEM key),
+-- pass through.
+projectKeyValue :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+projectKeyValue attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs, Map.lookup AttrValue attrs) of
+  ( Just (ValULong c), Just (ValULong k), Just (ValBytes der))
+    | c == ckoPublicKey -> publicValue k der
+    | c == ckoPrivateKey -> privateValue k der
   _ -> attrs
   where
-    classOf = case Map.lookup AttrClass attrs of
-      Just (ValULong c) -> Just c
-      _ -> Nothing
-    keyTypeOf = case Map.lookup AttrKeyType attrs of
-      Just (ValULong k) -> Just k
-      _ -> Nothing
+    absent = Map.delete AttrValue attrs
+    raw v = Map.insert AttrValue (ValBytes v) attrs
+    publicValue k der
+      | k `elem` [ckkRsa, ckkEc, ckkEcEdwards, ckkEcMontgomery] = absent
+      | k == ckkDsa = maybe attrs (\(_, _, _, y) -> raw y) (dsaSpkiFields der)
+      | k == ckkDh || k == ckkX9_42Dh =
+          maybe attrs (\(_, _, _, y) -> raw y) (dhSpkiFields der)
+      | k == ckkMlDsa = maybe attrs (raw . snd) (mldsaSpkiFields der)
+      | k == ckkSlhDsa = maybe attrs (raw . snd) (slhdsaSpkiFields der)
+      | k == ckkMlKem = maybe attrs (raw . snd) (mlkemSpkiFields der)
+      | otherwise = attrs
+    privateValue k der
+      | k == ckkRsa = absent
+      -- Key generation stores bare SEC1 for EC keys.
+      | k == ckkEc, Just d <- sec1Scalar der = raw d
+      | otherwise = case pkcs8KeyOctets der of
+          Just oct -> maybe absent raw (octetsValue k oct)
+          Nothing -> attrs
+    octetsValue k oct
+      | k == ckkEc = sec1Scalar oct
+      | k `elem` [ckkDsa, ckkDh, ckkX9_42Dh] = derInt oct
+      | k == ckkEcEdwards || k == ckkEcMontgomery = whole 0x04 oct
+      | k == ckkMlDsa || k == ckkMlKem = pqcExpandedKey oct
+      | otherwise = Just oct
 
 -- | Curve-name normalization for reads: 'AttrEcParams' stores either
 -- the engine curve name (generated and C-ABI-created keys) or the
@@ -160,9 +174,9 @@ normalizeEcParams attrs = case Map.lookup AttrEcParams attrs of
     Nothing -> attrs
   _ -> attrs
 
--- | The single shared read/find view: the public-value projection
+-- | The single shared read/find view: the key-value projection
 -- and the curve-name normalization run only for the named
--- attributes that they change (find skips an SPKI parse when the
+-- attributes that they change (find skips the DER parse when the
 -- template does not name @CKA_VALUE@), then the common storage
 -- defaults. Both 'planGetAttributes' (via 'readView') and
 -- 'planFindObjects' match over this representation, so a value a
@@ -171,7 +185,7 @@ viewForFind :: Set AttributeType -> Map AttributeType AttributeValue -> Map Attr
 viewForFind names attrs = effectiveAttrs (norm (proj attrs))
   where
     proj
-      | Set.member AttrValue names = projectPublicValue
+      | Set.member AttrValue names = projectKeyValue
       | otherwise = id
     norm
       | Set.member AttrEcParams names = normalizeEcParams
@@ -233,7 +247,7 @@ planGetAttributes model st h wanted = case resolveHandle model h of
 -- visible to the calling session, then the size commits as one
 -- 8-byte scalar: the sum of 'encodeValue' lengths over the STORED
 -- attribute map ('osAttrs') only. Reported storage defaults
--- ('effectiveAttrs'), the public-value projection, and the
+-- ('effectiveAttrs'), the key-value projection, and the
 -- curve-name normalization ('readView') never count: the size is
 -- the canonical stored bytes, stable across reads and finds. The
 -- plan is effect-free (empty delta, no releases).

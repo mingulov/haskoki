@@ -19,6 +19,7 @@ module Haskoki.Der.Primitives
   , seqTop
   , derInt
   , whole
+  , pkcs8KeyOctets
   ) where
 
 
@@ -168,4 +169,17 @@ whole tag el = do
   (t, content, rest) <- tlv el
   case (t, BS.null rest) of
     (tag', True) | tag' == tag -> Just content
+    _ -> Nothing
+
+-- | The private-key octets of a PKCS#8 structure: SEQ of [version,
+-- algId, OCTET STRING] plus any trailing attributes or public key.
+-- What the octets hold depends on the algorithm.
+pkcs8KeyOctets :: ByteString -> Maybe ByteString
+pkcs8KeyOctets der = do
+  parts <- whole 0x30 der >>= seqTop
+  case parts of
+    (ver : algId : oct : _) -> do
+      _ <- derInt ver
+      _ <- whole 0x30 algId
+      whole 0x04 oct
     _ -> Nothing

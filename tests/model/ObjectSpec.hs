@@ -1570,8 +1570,8 @@ casePublicKeysStayReadable = do
   (sid, m0) <- openSession seeded
   (pc, m1) <- runCommit m0 (createReq sid publicRsa)
   h <- commitHandle pc
-  (pcV, _) <- runCommit m1 (getReq sid h [AttrValue])
-  assertEqual "legacy public value reads" CKR_OK (pcCode pcV)
+  (pcV, _) <- runCommit m1 (getReq sid h [AttrModulus])
+  assertEqual "legacy public modulus reads" CKR_OK (pcCode pcV)
   (pcE, _) <- runCommit m1 (getReq sid h [AttrSensitive, AttrExtractable])
   assertEqual "legacy public reports the public defaults"
     [encodeValue (ValBool False), encodeValue (ValBool True)]
@@ -1582,8 +1582,8 @@ casePublicKeysStayReadable = do
   (pcS, m2) <- runCommit m1 (createReq sid
     (publicRsa ++ [(AttrSensitive, ValBool True), (AttrExtractable, ValBool False)]))
   hs <- commitHandle pcS
-  (pcSV, _) <- runCommit m2 (getReq sid hs [AttrValue])
-  assertEqual "flagged public value reads" CKR_OK (pcCode pcSV)
+  (pcSV, _) <- runCommit m2 (getReq sid hs [AttrModulus])
+  assertEqual "flagged public modulus reads" CKR_OK (pcCode pcSV)
   (pcSE, _) <- runCommit m2 (getReq sid hs [AttrSensitive, AttrExtractable])
   assertEqual "flagged public reports stored marks"
     [encodeValue (ValBool True), encodeValue (ValBool False)]
