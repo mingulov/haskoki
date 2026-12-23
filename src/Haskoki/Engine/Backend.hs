@@ -392,14 +392,13 @@ dsaSigCap (SigDSA enc digest)
 dsaSigCap _ = Nothing
 
 -- | Capability string required by one EdDSA spec:
--- @EDDSA-<curve>@, pure only (RAW encoding, empty context).
+-- @EDDSA-<curve>@ for all schemes of the curve (RAW encoding).
 -- 'Nothing' means the spec is never servable (non-EdDSA family,
--- off-set curve, a non-RAW encoding, or a non-empty context).
+-- off-set curve, or a non-RAW encoding).
 eddsaSigCap :: SigSpec -> Maybe String
-eddsaSigCap (SigEdDSA (EcSpec curve enc) ctx)
+eddsaSigCap (SigEdDSA (EcSpec curve enc) _ _)
   | curve `elem` edwardsCurveNames
-  , enc == "RAW"
-  , BS.null ctx = Just ("EDDSA-" ++ curve)
+  , enc == "RAW" = Just ("EDDSA-" ++ curve)
 eddsaSigCap _ = Nothing
 
 -- | Capability string required by one ML-DSA spec:
@@ -820,7 +819,9 @@ data SigSpec
     -- ^ DSA (FIPS 186): Nothing = raw (caller hashed, >= 20 bytes);
     -- Just d = digested input. Encoding is "RAW" (r||s) or "DER".
     -- No curve label (unlike ECDSA): the key carries p/q/g.
-  | SigEdDSA { sigEc :: !EcSpec, sigContext :: !ByteString }
+  | SigEdDSA { sigEc :: !EcSpec, sigEdPrehash :: !Bool, sigContext :: !ByteString }
+    -- ^ RFC 8032: Ed25519 with a context is Ed25519ctx. The input is
+    -- the message, also with prehash.
   | SigMLDSA
       { sigPqcAlg :: !PqcSigAlg
       , sigMu :: !Bool -- ^ ML-DSA-MU external-mu mode

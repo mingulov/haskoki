@@ -49151,8 +49151,8 @@ CKM_EDDSA|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_EDDSA|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_EDDSA|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_EDDSA|sign|empty|present|GotBytes len=64 fnv=a4533e4e68ef8c7d
-CKM_EDDSA|sign|empty|present-der|GotBytes len=64 fnv=bd6349ebc95c14c7
+CKM_EDDSA|sign|empty|present|GotBytes len=64 fnv=267b4df412b4b726
+CKM_EDDSA|sign|empty|present-der|GotBytes len=64 fnv=8384624e0668c1da
 CKM_EDDSA|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_EDDSA|sign|malformed|present|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
@@ -49199,8 +49199,8 @@ CKM_EDDSA|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_EDDSA|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_EDDSA|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_EDDSA|msg-sign|empty|present|GotBytes len=64 fnv=a4533e4e68ef8c7d
-CKM_EDDSA|msg-sign|empty|present-der|GotBytes len=64 fnv=bd6349ebc95c14c7
+CKM_EDDSA|msg-sign|empty|present|GotBytes len=64 fnv=267b4df412b4b726
+CKM_EDDSA|msg-sign|empty|present-der|GotBytes len=64 fnv=8384624e0668c1da
 CKM_EDDSA|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_EDDSA|msg-sign|malformed|present|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"

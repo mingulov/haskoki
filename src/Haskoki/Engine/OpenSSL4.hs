@@ -446,14 +446,13 @@ instance CryptoBackend OpenSSL4 where
         -- No key allowlist (the DSA precedent): the shim checks the
         -- key's actual algorithm against the curve and refuses
         -- garbage/cross-curve keys as BADKEY before any provider
-        -- math. Only pure specs translate (anything else is
-        -- unservable, never executed).
-        SigEdDSA ec ctx -> case eddsaNativeCurve ec ctx of
+        -- math.
+        SigEdDSA ec prehash ctx -> case eddsaNativeCurve ec of
           Nothing -> pure (EngineFail (BackendUnsupported "sign"
             ("no provider name: " ++ show spec)))
           Just curvename -> do
             r <- withForeignPtr (osslEnv env) $ \_ ->
-              Raw.eddsaSign (osslCtx env) curvename (osslPropQ env) kb msg
+              Raw.eddsaSign (osslCtx env) curvename (osslPropQ env) kb msg prehash ctx
             case r of
               Left code
                 | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
@@ -623,12 +622,12 @@ instance CryptoBackend OpenSSL4 where
             rc <- withForeignPtr (osslEnv env) $ \_ ->
               Raw.dsaVerify (osslCtx env) mdname (osslPropQ env) kb msg sig (sigWantRaw spec) noHash
             verifyRc "verify" "raw digest shorter than 20 bytes" rc
-        SigEdDSA ec ctx -> case eddsaNativeCurve ec ctx of
+        SigEdDSA ec prehash ctx -> case eddsaNativeCurve ec of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no provider name: " ++ show spec)))
           Just curvename -> do
             rc <- withForeignPtr (osslEnv env) $ \_ ->
-              Raw.eddsaVerify (osslCtx env) curvename (osslPropQ env) kb msg sig
+              Raw.eddsaVerify (osslCtx env) curvename (osslPropQ env) kb msg prehash ctx sig
             verifyRc "verify" "signature is not a raw EdDSA signature" rc
         SigMLDSA alg mu ctx _ -> case mldsaNativeAlg alg mu of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
@@ -1354,22 +1353,22 @@ osslDsaNotes algs =
 t16EdwardsCurves :: [String]
 t16EdwardsCurves = edwardsCurveNames
 
--- | EdDSA capability names: one pure-sign name per curve. The
+-- | EdDSA capability names: one per curve. The
 -- pre-probe caps cover 't16EdwardsCurves'; 'probeCaps' keeps each
 -- curve under its own pkey gate.
 osslEddsaSpecNames :: [String] -> [String]
 osslEddsaSpecNames curves =
   [ name
   | curve <- curves
-  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") BS.empty)]
+  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") False BS.empty)]
   ]
 
 -- | Per-name EdDSA parameter notes for the capability report.
 osslEddsaNotes :: [String] -> [(String, String)]
 osslEddsaNotes curves =
-  [ (name, "pure EdDSA, one-shot; raw fixed-width signatures (64/114 bytes)")
+  [ (name, "EdDSA with context and prehash, one-shot; raw fixed-width signatures (64/114 bytes)")
   | curve <- curves
-  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") BS.empty)]
+  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") False BS.empty)]
   ]
 
 -- | The ML-KEM set list: all three FIPS 203 sets.
@@ -1769,12 +1768,11 @@ x931NativeDigest Nothing msg = case BS.length msg of
   _ -> Nothing
 
 -- | Native curve selection for one EdDSA spec: the provider fetch
--- name, pure specs only (RAW encoding, empty context).
--- 'Nothing' means unservable (off-set curve, a non-RAW encoding,
--- or a non-empty context).
-eddsaNativeCurve :: EcSpec -> ByteString -> Maybe String
-eddsaNativeCurve (EcSpec curve enc) ctx
-  | enc == "RAW", BS.null ctx = case curve of
+-- name. 'Nothing' means unservable (off-set curve or a non-RAW
+-- encoding).
+eddsaNativeCurve :: EcSpec -> Maybe String
+eddsaNativeCurve (EcSpec curve enc)
+  | enc == "RAW" = case curve of
       "Ed25519" -> Just "ED25519"
       "Ed448" -> Just "ED448"
       _ -> Nothing

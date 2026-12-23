@@ -284,10 +284,10 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_dsa_gen_keypair"
   c_dsa_gen_keypair :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_eddsa_sign"
-  c_eddsa_sign :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
+  c_eddsa_sign :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_eddsa_verify"
-  c_eddsa_verify :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> IO CInt
+  c_eddsa_verify :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_edwards_gen"
   c_edwards_gen :: Ptr OsslLibCtx -> CString -> CString -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
@@ -1046,25 +1046,29 @@ dsaGenKeypair ctx propq paramsDer =
           then pure (Left (fromIntegral rc))
           else collectPair ppriv npriv ppub npub
 
--- | Pure EdDSA sign: the raw signature for (curve name, PKCS#8,
--- message); empty messages serve.
-eddsaSign :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> IO (Either Int ByteString)
-eddsaSign ctx curvename propq privDer msg =
+-- | EdDSA sign: the raw signature for (curve name, PKCS#8, message,
+-- prehash flag, context); empty messages serve.
+eddsaSign :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Bool -> ByteString -> IO (Either Int ByteString)
+eddsaSign ctx curvename propq privDer msg prehash context =
   withCString curvename $ \ccurve ->
     withCString propq $ \cpq ->
       withBytes privDer $ \(ppriv, npriv) ->
         withBytes msg $ \(pmsg, nmsg) ->
-          withOut (c_eddsa_sign ctx ccurve cpq ppriv npriv pmsg nmsg)
+          withBytes context $ \(pctx, nctx) ->
+            withOut (c_eddsa_sign ctx ccurve cpq ppriv npriv pmsg nmsg
+              (if prehash then 1 else 0) pctx nctx)
 
--- | Pure EdDSA verify: 1 valid, 0 mismatch, negative shim code.
-eddsaVerify :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> IO Int
-eddsaVerify ctx curvename propq pubDer msg sig =
+-- | EdDSA verify: 1 valid, 0 mismatch, negative shim code.
+eddsaVerify :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Bool -> ByteString -> ByteString -> IO Int
+eddsaVerify ctx curvename propq pubDer msg prehash context sig =
   withCString curvename $ \ccurve ->
     withCString propq $ \cpq ->
       withBytes pubDer $ \(ppub, npub) ->
         withBytes msg $ \(pmsg, nmsg) ->
-          withBytes sig $ \(psig, nsig) ->
-            fromIntegral <$> c_eddsa_verify ctx ccurve cpq ppub npub pmsg nmsg psig nsig
+          withBytes context $ \(pctx, nctx) ->
+            withBytes sig $ \(psig, nsig) ->
+              fromIntegral <$> c_eddsa_verify ctx ccurve cpq ppub npub pmsg nmsg
+                (if prehash then 1 else 0) pctx nctx psig nsig
 
 -- | Edwards keypair for a curve name: PKCS#8 + SPKI halves.
 edwardsGen :: Ptr OsslLibCtx -> String -> String -> IO (Either Int (ByteString, ByteString))

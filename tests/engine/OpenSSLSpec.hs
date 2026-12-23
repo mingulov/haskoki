@@ -66,6 +66,7 @@ spec = testGroup "openssl4 engine"
   , testCase "DSA wycheproof KAT + roundtrips (q224/q256)" caseDsa
   , testCase "DSA paramgen + keygen mint usable pairs" caseDsaKeygen
   , testCase "EdDSA wycheproof KAT + roundtrips (Ed25519/Ed448)" caseEddsa
+  , testCase "EdDSA RFC 8032 vectors (context, prehash)" caseEddsaRfc8032
   , testCase "EdDSA keygen mints usable pairs" caseRealEddsaKeygen
   , testCase "ML-DSA wycheproof KAT + roundtrips (44/65/87)" caseMldsa
   , testCase "ML-DSA keygen mints usable pairs" caseRealMldsaKeygen

@@ -234,15 +234,15 @@ caseDriverMap :: IO ()
 caseDriverMap = do
   let eddsa = MechanismId ckm_EDDSA
   assertEqual "Ed25519 pure image"
-    (Just (SigEdDSA (EcSpec "Ed25519" "RAW") ""))
+    (Just (SigEdDSA (EcSpec "Ed25519" "RAW") False ""))
     (eddsaSpecFor eddsa pureImage ed19Pub)
   assertEqual "Ed448 pure image"
-    (Just (SigEdDSA (EcSpec "Ed448" "RAW") ""))
+    (Just (SigEdDSA (EcSpec "Ed448" "RAW") False ""))
     (eddsaSpecFor eddsa pureImage ed48Priv)
   assertEqual "Ed25519 PKCS#8"
-    (Just (SigEdDSA (EcSpec "Ed25519" "RAW") ""))
+    (Just (SigEdDSA (EcSpec "Ed25519" "RAW") False ""))
     (eddsaSpecFor eddsa pureImage ed19Priv)
-  assertEqual "empty maps to pure" (Just (SigEdDSA (EcSpec "Ed25519" "RAW") ""))
+  assertEqual "empty maps to pure" (Just (SigEdDSA (EcSpec "Ed25519" "RAW") False ""))
     (eddsaSpecFor eddsa BS.empty ed19Pub)
   assertEqual "prehash refused" Nothing
     (eddsaSpecFor eddsa (encodeEddsaParams True BS.empty) ed19Pub)
@@ -255,14 +255,14 @@ caseDriverMap = do
   assertEqual "ECDSA uncovered" Nothing
     (eddsaSpecFor (MechanismId ckm_ECDSA) BS.empty ed19Pub)
   assertEqual "unscannable key defaults Ed25519"
-    (Just (SigEdDSA (EcSpec "Ed25519" "RAW") ""))
+    (Just (SigEdDSA (EcSpec "Ed25519" "RAW") False ""))
     (eddsaSpecFor eddsa pureImage (KeyBytes (BS.replicate 32 0)))
   -- Production shape: stored keys resolve as KeyBytes carrying
   -- DER (stdResolver); the sniff must still find Ed448, or the
   -- shim's base-id check refuses every production Ed448 op.
   case ed48Pub of
     KeyDer der -> assertEqual "Ed448 KeyBytes sniffs Ed448"
-      (Just (SigEdDSA (EcSpec "Ed448" "RAW") ""))
+      (Just (SigEdDSA (EcSpec "Ed448" "RAW") False ""))
       (eddsaSpecFor eddsa pureImage (KeyBytes der))
     _ -> assertFailure "Ed448 fixture not DER"
 

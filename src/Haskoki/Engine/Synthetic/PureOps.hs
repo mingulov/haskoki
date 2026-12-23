@@ -390,7 +390,7 @@ classSignFor spec@(SigECDSA _ _) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigDSA _ _) identity input =
   classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigEdDSA _ _) identity input =
+classSignFor spec@(SigEdDSA {}) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigMLDSA {}) identity input =
   classSign (BC8.pack (show spec)) identity input

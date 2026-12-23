@@ -1753,7 +1753,7 @@ static int prep_slhdsa128s(fail_keys_t *k)
 static long inv_eddsa(fail_keys_t *k, unsigned char **out)
 {
     return hsk_ossl4_eddsa_sign(g_lib, "ED25519", "", k->priv, k->privlen,
-                                k->msg, k->msglen, out);
+                                k->msg, k->msglen, 0, NULL, 0, out);
 }
 
 static long inv_mldsa(fail_keys_t *k, unsigned char **out)

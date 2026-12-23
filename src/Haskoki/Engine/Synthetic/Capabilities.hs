@@ -136,22 +136,22 @@ synthDsaNotes =
     note (SigDSA _ Nothing) = "raw operation, no hashing (>= 20-byte digest); encodings DER and RAW"
     note _ = "hash-and-sign; encodings DER and RAW"
 
--- | The EdDSA names: one pure-sign name per served curve (exactly
+-- | The EdDSA names: one name per served curve (exactly
 -- the OpenSSL4 pre-probe set, so both engines advertise the same
 -- names).
 synthEddsaSpecNames :: [String]
 synthEddsaSpecNames =
   [ name
   | curve <- edwardsCurveNames
-  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") "")]
+  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") False "")]
   ]
 
 -- | Per-name EdDSA parameter notes for the capability report.
 synthEddsaNotes :: [(String, String)]
 synthEddsaNotes =
-  [ (name, "pure EdDSA, one-shot; raw fixed-width signatures (64/114 bytes)")
+  [ (name, "EdDSA with context and prehash, one-shot; raw fixed-width signatures (64/114 bytes)")
   | curve <- edwardsCurveNames
-  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") "")]
+  , Just name <- [eddsaSigCap (SigEdDSA (EcSpec curve "RAW") False "")]
   ]
 
 -- | The ML-DSA names: one sign name per level (exactly the
