@@ -285,6 +285,10 @@ badKeyCode fid = case fid of
   F_Verify -> CKR_FUNCTION_FAILED
   F_VerifyUpdate -> CKR_GENERAL_ERROR
   F_VerifyFinal -> CKR_FUNCTION_FAILED
+  F_VerifySignatureInit -> CKR_GENERAL_ERROR
+  F_VerifySignature -> CKR_FUNCTION_FAILED
+  F_VerifySignatureUpdate -> CKR_GENERAL_ERROR
+  F_VerifySignatureFinal -> CKR_FUNCTION_FAILED
   F_VerifyRecoverInit -> CKR_GENERAL_ERROR
   F_VerifyRecover -> CKR_FUNCTION_FAILED
   -- Cipher legs (5.8-5.11).
@@ -382,6 +386,10 @@ badParamCode fid = case fid of
   F_Verify -> CKR_DATA_LEN_RANGE
   F_VerifyUpdate -> CKR_GENERAL_ERROR
   F_VerifyFinal -> CKR_DATA_LEN_RANGE
+  F_VerifySignatureInit -> CKR_GENERAL_ERROR
+  F_VerifySignature -> CKR_DATA_LEN_RANGE
+  F_VerifySignatureUpdate -> CKR_GENERAL_ERROR
+  F_VerifySignatureFinal -> CKR_DATA_LEN_RANGE
   F_VerifyRecoverInit -> CKR_GENERAL_ERROR
   F_VerifyRecover -> CKR_SIGNATURE_LEN_RANGE
   -- Cipher legs (5.8-5.11).
@@ -475,6 +483,10 @@ resourceGoneCode fid = case fid of
   F_Verify -> CKR_DEVICE_ERROR
   F_VerifyUpdate -> CKR_GENERAL_ERROR
   F_VerifyFinal -> CKR_DEVICE_ERROR
+  F_VerifySignatureInit -> CKR_GENERAL_ERROR
+  F_VerifySignature -> CKR_DEVICE_ERROR
+  F_VerifySignatureUpdate -> CKR_GENERAL_ERROR
+  F_VerifySignatureFinal -> CKR_DEVICE_ERROR
   F_VerifyRecoverInit -> CKR_GENERAL_ERROR
   F_VerifyRecover -> CKR_DEVICE_ERROR
   -- Cipher legs (5.8-5.11).

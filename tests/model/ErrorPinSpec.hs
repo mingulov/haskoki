@@ -199,7 +199,7 @@ casePerFunctionCells = do
   let cells = filter ("cell." `isPrefixOfStr`) (Map.keys snap)
       fidByName = [(show fid, fid) | fid <- [minBound .. maxBound]]
   mapM_ (checkCell snap fidByName) cells
-  assertEqual "cell row count" 79 (length cells)
+  assertEqual "cell row count" 85 (length cells)
   where
     checkCell :: Map String String -> [(String, FunctionId)] -> String -> IO ()
     checkCell snap fidByName key = case stripPrefixStr "cell." key of

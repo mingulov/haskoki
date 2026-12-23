@@ -69,6 +69,7 @@ import Haskoki.Operation
   , mkActiveSign
   , mkActiveVerify
   , mkSlotCommon
+  , setSignature
   )
 import Haskoki.Operation.Cipher (planCipherFinal, planCipherOneShot, planCipherUpdate)
 import Haskoki.Operation.Digest (planDigestOneShot)
@@ -86,6 +87,9 @@ import Haskoki.Operation.Signature
   , planSignRecoverOneShot
   , planSignUpdate
   , planVerifyFinal
+  , planVerifySignature
+  , planVerifySignatureFinal
+  , planVerifySignatureUpdate
   , planVerifyOneShot
   , planVerifyRecoverOneShot
   , planVerifyUpdate
@@ -238,6 +242,8 @@ finisherJustSet =
   , F_VerifyMessageNext
   , F_SignRecover
   , F_VerifyRecover
+  , F_VerifySignature
+  , F_VerifySignatureFinal
   ]
 
 -- | A quiescent probe step: finishers answer deny outcomes on the
@@ -747,6 +753,8 @@ acceptRows =
   , (F_VerifyMessageNext, SlotVerify, [fxMsgVerify]) -- planMessageNext
   , (F_SignRecover, SlotSign, [fxSignRecover]) -- planSignRecoverOneShot
   , (F_VerifyRecover, SlotVerify, [fxVerifyRecover]) -- planVerifyRecoverOneShot
+  , (F_VerifySignature, SlotVerify, [fxVerify]) -- planVerifySignature
+  , (F_VerifySignatureFinal, SlotVerify, [fxVerify]) -- planVerifySignatureFinal
   ]
 
 -- | The slot table agrees with the finisher legs in both directions:
@@ -1033,6 +1041,16 @@ caseCoherentEmissions = do
   let (_, _, vF) = planVerifyFinal opsVU stVU "" "lo"
   _ <- assertEmission F_VerifyFinal SlotVerify
     (FxVerify hmacMech oid mempty "hel" "lo") vF
+  -- The same verify effects when the signature came at init.
+  let sigOps = insertOp (mkActiveVerify (setSignature "sig" vCommon)) emptySessionOps
+      (_, _, w1) = planVerifySignature sigOps st "hello"
+  _ <- assertEmission F_VerifySignature SlotVerify
+    (FxVerify hmacMech oid mempty "hello" "sig") w1
+  let (opsWU, stWU, wU) = planVerifySignatureUpdate sigOps st "hel"
+  assertEqual "verify-signature update buffers" [] (soEffects wU)
+  let (_, _, wF) = planVerifySignatureFinal opsWU stWU
+  _ <- assertEmission F_VerifySignatureFinal SlotVerify
+    (FxVerify hmacMech oid mempty "hel" "sig") wF
   -- Recovery one-shots over seeded slots.
   let (_, _, sR) = planSignRecoverOneShot srOps st "" "hello"
   _ <- assertEmission F_SignRecover SlotSign

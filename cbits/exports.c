@@ -23,8 +23,9 @@
  * publishes completion version 0, and returns CKR_OK after successful
  * Join binding installation. Private proof exports retain context/job-token
  * ownership, version 1, pending Join and their query/short-buffer dialogue.
- * The remaining generated entries retain lifecycle-aware stubs. Message
- * and async routing leave mechanism advertising unchanged.
+ * C_VerifySignature* route there in the 3.2 table. The remaining generated
+ * entries retain lifecycle-aware stubs. Message and async routing leave
+ * mechanism advertising unchanged.
  *
  * Discovery data (interface array, tables) is static and needs no Haskell
  * entry. Tables are filled once via pthread_once on first 3.x discovery.
@@ -100,6 +101,17 @@ extern CK_RV std_UnwrapKeyAuthenticated(CK_SESSION_HANDLE hSession,
                                         CK_BYTE_PTR pAssociatedData,
                                         CK_ULONG ulAssociatedDataLen,
                                         CK_OBJECT_HANDLE_PTR phKey);
+
+extern CK_RV std_VerifySignatureInit(CK_SESSION_HANDLE hSession,
+                                     CK_MECHANISM_PTR pMechanism,
+                                     CK_OBJECT_HANDLE hKey,
+                                     CK_BYTE_PTR pSignature,
+                                     CK_ULONG ulSignatureLen);
+extern CK_RV std_VerifySignature(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
+                                 CK_ULONG ulDataLen);
+extern CK_RV std_VerifySignatureUpdate(CK_SESSION_HANDLE hSession,
+                                       CK_BYTE_PTR pPart, CK_ULONG ulPartLen);
+extern CK_RV std_VerifySignatureFinal(CK_SESSION_HANDLE hSession);
 
 /* Lifecycle-aware stub result: state first (matches the contract
  * order), arguments are never inspected by stubs. Fork children observe no

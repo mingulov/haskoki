@@ -334,6 +334,8 @@ routeOfFunc f = case f of
   F_SignRecover -> Just RouteSign
   F_Verify -> Just RouteVerify
   F_VerifyFinal -> Just RouteVerify
+  F_VerifySignature -> Just RouteVerify
+  F_VerifySignatureFinal -> Just RouteVerify
   F_VerifyRecover -> Just RouteVerify
   F_Encrypt -> Just RouteEncrypt
   F_EncryptFinal -> Just RouteEncrypt
@@ -384,6 +386,10 @@ slotKindOfFunc f = case f of
   F_Verify -> Just SlotVerify
   F_VerifyUpdate -> Just SlotVerify
   F_VerifyFinal -> Just SlotVerify
+  F_VerifySignatureInit -> Just SlotVerify
+  F_VerifySignature -> Just SlotVerify
+  F_VerifySignatureUpdate -> Just SlotVerify
+  F_VerifySignatureFinal -> Just SlotVerify
   F_VerifyRecoverInit -> Just SlotVerify
   F_VerifyRecover -> Just SlotVerify
   F_EncryptInit -> Just SlotEncrypt

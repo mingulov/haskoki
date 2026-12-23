@@ -29,6 +29,9 @@ module Haskoki.Operation.Signature
   , planVerifyOneShot
   , planVerifyFinal
   , finishVerify
+  , planVerifySignatureUpdate
+  , planVerifySignature
+  , planVerifySignatureFinal
   , planSignRecoverOneShot
   , finishSignRecover
   , planVerifyRecoverOneShot
@@ -75,6 +78,7 @@ import Haskoki.Operation
   , mkActiveSign
   , mkActiveVerify
   , setBuffered
+  , signatureOf
   , validateOperationIn
   )
 import Haskoki.Output (verdictPlan)
@@ -232,6 +236,24 @@ withPlainSlot ops kind = case lookupSingle ops kind of
           "signature slot holds a foreign operation")
     _ -> Left (mkDeny CKR_GENERAL_ERROR
       "signature slot holds a foreign operation")
+
+-- | The active verify operation that gets its signature with the last
+-- data call (C_VerifyInit).
+withVerifySlot :: SessionOps -> Either StepDeny SlotCommon
+withVerifySlot ops = withPlainSlot ops SlotVerify >>= \sc ->
+  case signatureOf sc of
+    Nothing -> Right sc
+    Just _ -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "the operation was started with its signature")
+
+-- | The active verify operation that got its signature at init
+-- (C_VerifySignatureInit), with that signature.
+withSignatureSlot :: SessionOps -> Either StepDeny (SlotCommon, ByteString)
+withSignatureSlot ops = withPlainSlot ops SlotVerify >>= \sc ->
+  case signatureOf sc of
+    Just sig -> Right (sc, sig)
+    Nothing -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "the operation was started without a signature")
 
 -- | The active recovery operation in a sign/verify slot with the
 -- expected role.
@@ -433,7 +455,7 @@ finishSign fid ops kind name result intent
 planVerifyUpdate
   :: SessionOps -> SessionState -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
-planVerifyUpdate ops st part = case withPlainSlot ops SlotVerify of
+planVerifyUpdate ops st part = case withVerifySlot ops of
   Left d -> (ops, st, denyOutcome d)
   Right sc -> runBuffer ops st SlotVerify mkActiveVerify sc part
 
@@ -442,38 +464,73 @@ planVerifyUpdate ops st part = case withPlainSlot ops SlotVerify of
 planVerifyOneShot
   :: SessionOps -> SessionState -> String -> ByteString -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
-planVerifyOneShot ops st _name input sig = case withPlainSlot ops SlotVerify of
+planVerifyOneShot ops st _name input sig = case withVerifySlot ops of
   Left d -> (ops, st, denyOutcome d)
-  Right sc -> case stagedOf sc of
-    Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "operation is finalized"))
-    Nothing
-      | not (BS.null (bufferedOf sc)) ->
-          (removeSingle SlotVerify ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
-            "multipart input already buffered; re-init to continue"))
-      | BS.null sig ->
-          ( removeSingle SlotVerify ops
-          , st
-          , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
-      | otherwise -> case gateDataCall st sc of
-          GateDeny d ->
-            (removeSingle SlotVerify ops, st, denyOutcome d)
-          GateOk st' sc' -> case validateSignatureIn sc' input of
-            Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
-            Right joined ->
-              let sc'' = setBuffered joined sc'
-              in case rawFloorDeny sc'' (bufferedOf sc'') of
-                Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
-                Nothing ->
-                  ( insertOp (mkActiveVerify sc'') ops
-                  , st'
-                  , StepOutcome CKR_OK
-                      [FxVerify (commonMech sc'') (commonKey sc'') (commonParams sc'')
-                        (bufferedOf sc'') sig]
-                      Nothing
-                      ["verify one-shot planned over "
-                        ++ show (BS.length input) ++ " bytes"] [] Nothing
-                  )
+  Right sc -> verifyOneShot ops st sc input sig CKR_OPERATION_ACTIVE
+
+-- | Plan one C_VerifySignatureUpdate: 'planVerifyUpdate' for the
+-- operation that got its signature at init.
+planVerifySignatureUpdate
+  :: SessionOps -> SessionState -> ByteString
+  -> (SessionOps, SessionState, StepOutcome)
+planVerifySignatureUpdate ops st part = case withSignatureSlot ops of
+  Left d -> (ops, st, denyOutcome d)
+  Right (sc, _) -> runBuffer ops st SlotVerify mkActiveVerify sc part
+
+-- | Plan a C_VerifySignature one-shot. After an update it refuses
+-- 'CKR_OPERATION_NOT_INITIALIZED': unlike C_Verify, its return list
+-- (section 5.15.8) has no 'CKR_OPERATION_ACTIVE'.
+planVerifySignature
+  :: SessionOps -> SessionState -> ByteString
+  -> (SessionOps, SessionState, StepOutcome)
+planVerifySignature ops st input = case withSignatureSlot ops of
+  Left d -> (ops, st, denyOutcome d)
+  Right (sc, sig) ->
+    verifyOneShot ops st sc input sig CKR_OPERATION_NOT_INITIALIZED
+
+-- | Plan a C_VerifySignatureFinal.
+planVerifySignatureFinal
+  :: SessionOps -> SessionState
+  -> (SessionOps, SessionState, StepOutcome)
+planVerifySignatureFinal ops st = case withSignatureSlot ops of
+  Left d -> (ops, st, denyOutcome d)
+  Right (sc, sig) -> verifyFinal ops st sc sig
+
+-- | The one-shot step of both verify forms; the code is the refusal
+-- after an update.
+verifyOneShot
+  :: SessionOps -> SessionState -> SlotCommon -> ByteString -> ByteString
+  -> ReturnCode -> (SessionOps, SessionState, StepOutcome)
+verifyOneShot ops st sc input sig afterUpdate = case stagedOf sc of
+  Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+    "operation is finalized"))
+  Nothing
+    | not (BS.null (bufferedOf sc)) ->
+        (removeSingle SlotVerify ops, st, denyOutcome (mkDeny afterUpdate
+          "multipart input already buffered; re-init to continue"))
+    | BS.null sig ->
+        ( removeSingle SlotVerify ops
+        , st
+        , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
+    | otherwise -> case gateDataCall st sc of
+        GateDeny d ->
+          (removeSingle SlotVerify ops, st, denyOutcome d)
+        GateOk st' sc' -> case validateSignatureIn sc' input of
+          Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
+          Right joined ->
+            let sc'' = setBuffered joined sc'
+            in case rawFloorDeny sc'' (bufferedOf sc'') of
+              Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
+              Nothing ->
+                ( insertOp (mkActiveVerify sc'') ops
+                , st'
+                , StepOutcome CKR_OK
+                    [FxVerify (commonMech sc'') (commonKey sc'') (commonParams sc'')
+                      (bufferedOf sc'') sig]
+                    Nothing
+                    ["verify one-shot planned over "
+                      ++ show (BS.length input) ++ " bytes"] [] Nothing
+                )
 
 -- | Plan a verify final: one effect over the concatenation plus the
 -- witness. An empty witness is invalid without an effect.
@@ -483,38 +540,44 @@ planVerifyOneShot ops st _name input sig = case withPlainSlot ops SlotVerify of
 planVerifyFinal
   :: SessionOps -> SessionState -> String -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
-planVerifyFinal ops st _name sig = case withPlainSlot ops SlotVerify of
+planVerifyFinal ops st _name sig = case withVerifySlot ops of
   Left d -> (ops, st, denyOutcome d)
-  Right sc
-    | isGenericPrehashMech (commonMech sc) ->
-        ( removeSingle SlotVerify ops
-        , st
-        , denyOutcome (mkDeny CKR_MECHANISM_INVALID
-            "generic pre-hash takes no multipart calls")
-        )
-    | otherwise -> case stagedOf sc of
-        Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-          "operation is finalized"))
-        Nothing
-          | BS.null sig ->
-              ( removeSingle SlotVerify ops
-              , st
-              , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
-          | otherwise -> case gateDataCall st sc of
-              GateDeny d ->
-                (removeSingle SlotVerify ops, st, denyOutcome d)
-              GateOk st' sc' -> case rawFloorDeny sc' (bufferedOf sc') of
-                Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
-                Nothing ->
-                  ( insertOp (mkActiveVerify sc') ops
-                  , st'
-                  , StepOutcome CKR_OK
-                      [FxVerify (commonMech sc') (commonKey sc') (commonParams sc')
-                        (bufferedOf sc') sig]
-                      Nothing
-                      ["verify final planned over "
-                        ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
-                  )
+  Right sc -> verifyFinal ops st sc sig
+
+-- | The final step of both verify forms.
+verifyFinal
+  :: SessionOps -> SessionState -> SlotCommon -> ByteString
+  -> (SessionOps, SessionState, StepOutcome)
+verifyFinal ops st sc sig
+  | isGenericPrehashMech (commonMech sc) =
+      ( removeSingle SlotVerify ops
+      , st
+      , denyOutcome (mkDeny CKR_MECHANISM_INVALID
+          "generic pre-hash takes no multipart calls")
+      )
+  | otherwise = case stagedOf sc of
+      Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+        "operation is finalized"))
+      Nothing
+        | BS.null sig ->
+            ( removeSingle SlotVerify ops
+            , st
+            , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
+        | otherwise -> case gateDataCall st sc of
+            GateDeny d ->
+              (removeSingle SlotVerify ops, st, denyOutcome d)
+            GateOk st' sc' -> case rawFloorDeny sc' (bufferedOf sc') of
+              Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
+              Nothing ->
+                ( insertOp (mkActiveVerify sc') ops
+                , st'
+                , StepOutcome CKR_OK
+                    [FxVerify (commonMech sc') (commonKey sc') (commonParams sc')
+                      (bufferedOf sc') sig]
+                    Nothing
+                    ["verify final planned over "
+                      ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                )
 
 -- | Finish a planned verify final or one-shot. A valid witness
 -- completes, a mismatch reports 'CKR_SIGNATURE_INVALID', and bytes

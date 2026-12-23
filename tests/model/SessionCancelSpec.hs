@@ -39,6 +39,7 @@ import Haskoki.Operation
   , SlotKind (..)
   , activeDigest
   , activeSlots
+  , commonOf
   , emptySessionOps
   , hasDual
   , initDualOperation
@@ -49,6 +50,7 @@ import Haskoki.Operation
   , mkActiveDigest
   , opsActive
   , setLive
+  , signatureOf
   )
 import Haskoki.Operation.Codec (decodeCancelInput, encodeCancelInput)
 import Haskoki.Outcome
@@ -65,11 +67,12 @@ import Haskoki.Registry
   , mkCapabilities
   )
 import Haskoki.Request
-  ( FunctionId (..)
+  ( DecodedRequest (..)
+  , FunctionId (..)
   , Request (..)
   )
 import Haskoki.Rules (defaultRules)
-import Haskoki.Transition (planCall, planTerminate, publishDelta)
+import Haskoki.Transition (planCall, planDecoded, planTerminate, publishDelta)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
@@ -97,6 +100,7 @@ spec = testGroup "session cancel"
   , testCase "cancel on an unknown session refuses" caseCancelUnknown
   , testCase "cancel with malformed input refuses" caseCancelMalformed
   , testCase "termination drops only that operation" caseTerminate
+  , testCase "a verify that has its signature ends like any verify" caseVerifySignature
   , testCase "message bits cancel only message operations" caseMessageBits
   ]
 
@@ -422,6 +426,32 @@ caseTerminate = do
   digested <- terminate OpDigest
   assertEqual "stream released" [ReleaseEngineResource streamRid]
     (pcReleases digested)
+
+-- | C_VerifySignatureInit uses the verify slot: it conflicts with
+-- C_VerifyInit both ways, and the same flag and NULL-mechanism
+-- termination end it.
+caseVerifySignature :: IO ()
+caseVerifySignature = do
+  let begin model = planDecoded defaultRules model
+        (DRInitVerifySignature (SessionId 1) (Just (ExternalHandle 3)) hmacMech
+          [OpVerify] False BS.empty "tag")
+      idle = opsModel emptySessionOps
+  pc <- expectImmediate "init" (begin idle)
+  ops <- publishedOps idle pc
+  assertEqual "verify slot" [SlotVerify] (activeSlots ops)
+  assertEqual "signature kept" (Just "tag")
+    (signatureOf . commonOf =<< lookupSingle ops SlotVerify)
+  expectReject "second init" CKR_OPERATION_ACTIVE (begin (opsModel ops))
+  let (_, classic) = initOperation (cancelEnv (opsModel ops)) ops testSession verifyArgs
+  assertEqual "C_VerifyInit beside it" CKR_OPERATION_ACTIVE (ioCode classic)
+  expectReject "beside C_VerifyInit" CKR_OPERATION_ACTIVE
+    (begin (opsModel (mustInit emptySessionOps [verifyArgs])))
+  cancelled <- expectImmediate "cancel"
+    (planCancel (opsModel ops) (encodeCancelInput ckfVerify))
+  assertEqual "cancelled" emptySessionOps =<< publishedOps (opsModel ops) cancelled
+  ended <- expectImmediate "NULL mechanism"
+    (planTerminate (opsModel ops) (SessionId 1) OpVerify)
+  assertEqual "ended" emptySessionOps =<< publishedOps (opsModel ops) ended
 
 -- | CKF_MESSAGE_* bits select the message operation of their family
 -- and nothing else: not a classic operation, not another family.

@@ -7,9 +7,9 @@ Reads (parsed as text, never evaluated as Haskell):
                                      [denyInit]/[denyReason] pins
   tests/fixtures/taxonomy.txt        error->taxonomy rows ([encode])
   spec/return-codes.json             served code universe (63 names)
-  tests/model/ErrorPinSpec.hs        the cell-count pin (79) the matrix
+  tests/model/ErrorPinSpec.hs        the cell-count pin the matrix
                                      cross-checks against, never silenced
-  tests/model/ErrorInterpSpec.hs     the routed per-function rows (85) and
+  tests/model/ErrorInterpSpec.hs     the routed per-function rows and
                                      the funnel file lists
   core/Haskoki/Request.hs            FunctionId universe (gap classes)
   core/Haskoki/Operation/Effect.hs   CryptoError tags plus the three
@@ -21,7 +21,7 @@ Reads (parsed as text, never evaluated as Haskell):
   tests/model/KeyManagement*.hs      denial-assertion histograms
 
 Writes (deterministic bytes, no timestamps):
-  docs/ckr-operation-matrix.md       the 79-cell matrix with explicit gaps,
+  docs/ckr-operation-matrix.md       the cell matrix with explicit gaps,
                                      the 63 tally equation, the negative-test
                                      inventory, and the serving-code inventory
 

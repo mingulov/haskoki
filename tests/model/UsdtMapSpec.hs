@@ -85,6 +85,8 @@ routePins = testGroup "function routes"
   [ testCase "classic finals route" $ do
       assertEqual "sign" (Just RouteSign) (routeOfFunc F_SignFinal)
       assertEqual "verify" (Just RouteVerify) (routeOfFunc F_VerifyFinal)
+      assertEqual "verify-signature" (Just RouteVerify)
+        (routeOfFunc F_VerifySignatureFinal)
       assertEqual "encrypt" (Just RouteEncrypt) (routeOfFunc F_EncryptFinal)
       assertEqual "decrypt" (Just RouteDecrypt) (routeOfFunc F_DecryptFinal)
   , testCase "inits and updates do not route" $ do
