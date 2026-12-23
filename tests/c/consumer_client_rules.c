@@ -467,6 +467,23 @@ static void unique_id(void) {
            "unique id: set");
 }
 
+/* An empty CK_DATE is the default and means no date (4.6, 4.7). */
+static void empty_date(void) {
+  static const CK_BYTE value[16] = {3};
+  CK_KEY_TYPE aes = CKK_AES;
+  CK_OBJECT_HANDLE h;
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                      {CKA_KEY_TYPE, &aes, sizeof(aes)},
+                      {CKA_VALUE, (void *)value, sizeof(value)},
+                      {CKA_START_DATE, NULL, 0},
+                      {CKA_END_DATE, NULL, 0}};
+  CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_OK, "empty date");
+  t[3].pValue = "2026";
+  t[3].ulValueLen = 4;
+  CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_TEMPLATE_INCONSISTENT,
+           "short date");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -502,6 +519,7 @@ int main(int argc, char **argv) {
   ctr_bits();
   check_value();
   unique_id();
+  empty_date();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);
