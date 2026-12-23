@@ -83,6 +83,7 @@ import Haskoki.Operation
   , KeyPolicy (..)
   , MsgFamily (..)
   , OpEnv (..)
+  , RecoverSpec
   , SessionOps
   , SlotKind (..)
   , StepOutcome (..)
@@ -97,6 +98,7 @@ import Haskoki.Operation
   , hasSingleAuthPendingOp
   , initMessageOperation
   , initOperation
+  , insertOp
   , keptCause
   , lookupSingle
   , msgFamilyKind
@@ -105,7 +107,9 @@ import Haskoki.Operation
   , removeSingle
   , reopenStaged
   , retryStaged
+  , setCommon
   , setDual
+  , setSignature
   , stagedOf
   , streamOf
   )
@@ -155,6 +159,9 @@ import Haskoki.Operation.Signature
   , planVerifyFinal
   , planVerifyOneShot
   , planVerifyRecoverOneShot
+  , planVerifySignature
+  , planVerifySignatureFinal
+  , planVerifySignatureUpdate
   , planVerifyUpdate
   , retrySignFinal
   )
@@ -267,6 +274,15 @@ planCall rules model req = case reqFunction req of
     planVerifyUpdate ops st (reqInput req)
   F_VerifyFinal -> withSession $ planOutput req SlotVerify $ \ops st ->
     planVerifyFinal ops st "" (reqInput req)
+  -- The signature form arrives decoded only: no legacy-bytes arm.
+  F_VerifySignatureInit -> withSession $ \_st ->
+    badArgs "verify-signature init arrives decoded"
+  F_VerifySignature -> withSession $ planOutput req SlotVerify $ \ops st ->
+    planVerifySignature ops st (reqInput req)
+  F_VerifySignatureUpdate -> withSession $ planData req SlotVerify $ \ops st ->
+    planVerifySignatureUpdate ops st (reqInput req)
+  F_VerifySignatureFinal -> withSession $
+    planOutput req SlotVerify planVerifySignatureFinal
   F_EncryptInit -> withSession $ planInitCompat rules model req InitEncrypt
   F_Encrypt -> withSession $ planRetryable req SlotEncrypt
     (\ops st -> planCipherOneShot ops st SlotEncrypt "" (reqInput req))
@@ -473,55 +489,29 @@ planDecoded rules model dreq = case dreq of
   -- stream through an effect instead: the finisher records the
   -- resource on the slot.
   DRInit sid ifunc mkey mech permits auth params ->
-    withSessionSid model sid $ \st ->
-      let op = Req.initOperation ifunc
-          func = initFunctionId ifunc
-      in case cipherShapeArg op mech of
-        Nothing -> Reject Rejection
-          { rejCode = CKR_MECHANISM_INVALID
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["no cipher shape for mechanism"]
-          , rejCause = Nothing
-          }
-        Just cshape ->
-          let key = fmap (\h -> KeyPolicy h permits auth) mkey
-              args = InitArgs op mech params key cshape Nothing
-              env = OpEnv (rulesRegistry rules) (rulesCaps rules) model
-              (ops', outcome) = initOperation env (ssOps st) st args
-          in if ioCode outcome /= CKR_OK
-            then Reject Rejection
-              { rejCode = ioCode outcome
-              , rejOutputs = []
-              , rejDelta = StateDelta []
-              , rejReleases = []
-              , rejReasons = ioReasons outcome
-              , rejCause = Nothing
-              }
-            else if op == OpDigest
-              then Execute
-                (Reservation
-                  { resOperation = "digest"
-                  , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
-                  , resResource = Nothing
-                  , resStep = Just (CryptoStep func SlotDigest ""
-                      (IntentBuffer 0) Nothing ops' st)
-                  })
-                (EffectCrypto (FxDigestInit mech))
-              else Immediate PreparedCommit
-                { pcCode = CKR_OK
-                , pcDelta = StateDelta [DeltaSetSessionOps (ssId st) ops']
-                , pcPersist = []
-                , pcOutputs = []
-                , pcReleases = []
-                , pcReasons = ioReasons outcome
-                }
-  -- Plan a recovery init from decoded arguments plus the
-  -- caller-fixed recover shape: the 'DRInit' shape with the
-  -- shape threaded into the init arguments (a non-recovery tag
-  -- carrying a shape fails closed in 'checkRecover').
+    planInit rules model sid ifunc mkey mech permits auth params Nothing id
+  -- A recovery init: the 'DRInit' shape with the caller-fixed
+  -- recover shape threaded into the init arguments (a non-recovery
+  -- tag carrying a shape fails closed in 'checkRecover').
   DRInitRecover sid ifunc mkey mech permits auth params spec ->
+    planInit rules model sid ifunc mkey mech permits auth params (Just spec) id
+  -- A verify init whose slot also keeps the signature.
+  DRInitVerifySignature sid mkey mech permits auth params sig ->
+    planInit rules model sid InitVerify mkey mech permits auth params Nothing
+      (keepSignature sig)
+  where
+    keepSignature sig ops = case lookupSingle ops SlotVerify of
+      Just active ->
+        insertOp (setCommon active (setSignature sig (commonOf active))) ops
+      Nothing -> ops
+
+-- | Plan one init; the last argument completes the slot of an
+-- accepted one. See the 'DRInit' arm of 'planDecoded'.
+planInit
+  :: Rules -> Model -> SessionId -> InitFunction -> Maybe ExternalHandle
+  -> MechanismId -> [Operation] -> Bool -> BC8.ByteString -> Maybe RecoverSpec
+  -> (SessionOps -> SessionOps) -> PlanResult
+planInit rules model sid ifunc mkey mech permits auth params recover complete =
     withSessionSid model sid $ \st ->
       let op = Req.initOperation ifunc
           func = initFunctionId ifunc
@@ -536,7 +526,7 @@ planDecoded rules model dreq = case dreq of
           }
         Just cshape ->
           let key = fmap (\h -> KeyPolicy h permits auth) mkey
-              args = InitArgs op mech params key cshape (Just spec)
+              args = InitArgs op mech params key cshape recover
               env = OpEnv (rulesRegistry rules) (rulesCaps rules) model
               (ops', outcome) = initOperation env (ssOps st) st args
           in if ioCode outcome /= CKR_OK
@@ -560,7 +550,7 @@ planDecoded rules model dreq = case dreq of
                 (EffectCrypto (FxDigestInit mech))
               else Immediate PreparedCommit
                 { pcCode = CKR_OK
-                , pcDelta = StateDelta [DeltaSetSessionOps (ssId st) ops']
+                , pcDelta = StateDelta [DeltaSetSessionOps (ssId st) (complete ops')]
                 , pcPersist = []
                 , pcOutputs = []
                 , pcReleases = []
@@ -1570,6 +1560,8 @@ runFinisher step res = case csFunction step of
   F_SignRecover -> go F_SignRecover finishSignRecover
   F_Verify -> go F_Verify finishVerify
   F_VerifyFinal -> go F_VerifyFinal finishVerify
+  F_VerifySignature -> go F_VerifySignature finishVerify
+  F_VerifySignatureFinal -> go F_VerifySignatureFinal finishVerify
   F_VerifyRecover -> go F_VerifyRecover finishVerifyRecover
   F_Encrypt -> go F_Encrypt finishCipher
   F_EncryptFinal -> go F_EncryptFinal finishCipher
@@ -1612,6 +1604,8 @@ runFinisher step res = case csFunction step of
   F_InitPIN -> Nothing
   F_SetPIN -> Nothing
   F_VerifyUpdate -> Nothing
+  F_VerifySignatureInit -> Nothing
+  F_VerifySignatureUpdate -> Nothing
   F_EncryptInit -> Nothing
   F_EncryptUpdate -> go F_EncryptUpdate finishCipherUpdate
   F_DecryptInit -> Nothing

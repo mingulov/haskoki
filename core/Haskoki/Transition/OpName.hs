@@ -23,6 +23,8 @@ opName fid = case fid of
   F_SignRecover -> "sign"
   F_Verify -> "verify"
   F_VerifyFinal -> "verify"
+  F_VerifySignature -> "verify"
+  F_VerifySignatureFinal -> "verify"
   F_VerifyRecoverInit -> "verify"
   F_VerifyRecover -> "verify"
   F_Encrypt -> "encrypt"

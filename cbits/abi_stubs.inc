@@ -17,38 +17,6 @@ static CK_DECLARE_FUNCTION(CK_RV, x30_C_LoginUser)
   return x_live_check();
 }
 
-static CK_DECLARE_FUNCTION(CK_RV, x32_C_VerifySignatureInit)
-(CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4) {
-  (void)p0;
-  (void)p1;
-  (void)p2;
-  (void)p3;
-  (void)p4;
-  return x_live_check();
-}
-
-static CK_DECLARE_FUNCTION(CK_RV, x32_C_VerifySignature)
-(CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  (void)p0;
-  (void)p1;
-  (void)p2;
-  return x_live_check();
-}
-
-static CK_DECLARE_FUNCTION(CK_RV, x32_C_VerifySignatureUpdate)
-(CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  (void)p0;
-  (void)p1;
-  (void)p2;
-  return x_live_check();
-}
-
-static CK_DECLARE_FUNCTION(CK_RV, x32_C_VerifySignatureFinal)
-(CK_SESSION_HANDLE p0) {
-  (void)p0;
-  return x_live_check();
-}
-
 static CK_DECLARE_FUNCTION(CK_RV, x32_C_GetSessionValidationFlags)
 (CK_SESSION_HANDLE p0, CK_SESSION_VALIDATION_FLAGS_TYPE p1, CK_FLAGS * p2) {
   (void)p0;
@@ -91,10 +59,10 @@ static CK_DECLARE_FUNCTION(CK_RV, x32_C_GetSessionValidationFlags)
   do { \
     (T)->C_EncapsulateKey = std_EncapsulateKey; \
     (T)->C_DecapsulateKey = std_DecapsulateKey; \
-    (T)->C_VerifySignatureInit = x32_C_VerifySignatureInit; \
-    (T)->C_VerifySignature = x32_C_VerifySignature; \
-    (T)->C_VerifySignatureUpdate = x32_C_VerifySignatureUpdate; \
-    (T)->C_VerifySignatureFinal = x32_C_VerifySignatureFinal; \
+    (T)->C_VerifySignatureInit = std_VerifySignatureInit; \
+    (T)->C_VerifySignature = std_VerifySignature; \
+    (T)->C_VerifySignatureUpdate = std_VerifySignatureUpdate; \
+    (T)->C_VerifySignatureFinal = std_VerifySignatureFinal; \
     (T)->C_GetSessionValidationFlags = x32_C_GetSessionValidationFlags; \
     (T)->C_AsyncComplete = std_AsyncComplete; \
     (T)->C_AsyncGetID = std_AsyncGetID; \

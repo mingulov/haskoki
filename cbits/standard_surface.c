@@ -193,6 +193,17 @@ extern uint64_t haskoki_std_verify_update(void *instance, uint64_t h_session,
                                           uint8_t *p_part, uint64_t part_len);
 extern uint64_t haskoki_std_verify_final(void *instance, uint64_t h_session,
                                          uint8_t *p_sig, uint64_t sig_len);
+extern uint64_t haskoki_std_verify_signature_init(
+    void *instance, uint64_t h_session, uint64_t mechanism, uint8_t *p_params,
+    uint64_t params_len, uint64_t h_key, uint8_t *p_sig, uint64_t sig_len);
+extern uint64_t haskoki_std_verify_signature(void *instance, uint64_t h_session,
+                                             uint8_t *p_data, uint64_t data_len);
+extern uint64_t haskoki_std_verify_signature_update(void *instance,
+                                                    uint64_t h_session,
+                                                    uint8_t *p_part,
+                                                    uint64_t part_len);
+extern uint64_t haskoki_std_verify_signature_final(void *instance,
+                                                   uint64_t h_session);
 extern uint64_t haskoki_std_sign_recover_init(void *instance, uint64_t h_session,
                                               uint64_t mechanism,
                                               uint8_t *p_params,
@@ -2185,6 +2196,125 @@ CK_RV std_VerifyFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature,
   rv = (CK_RV)haskoki_std_verify_final(inst, (uint64_t)hSession,
                                        (uint8_t *)pSignature,
                                        (uint64_t)ulSignatureLen);
+  (void)haskoki_state_unlock();
+  return rv;
+}
+
+CK_RV std_VerifySignatureInit(CK_SESSION_HANDLE hSession,
+                              CK_MECHANISM_PTR pMechanism,
+                              CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pSignature,
+                              CK_ULONG ulSignatureLen) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  /* Fast-path precedence peek (the resolve under the state lock
+   * below is authoritative; this keeps NOT_INITIALIZED first). */
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  if (pMechanism == NULL_PTR) {
+    return terminate_operation(hSession, HSK_OP_VERIFY);
+  }
+  if ((pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) ||
+      (ulSignatureLen > 0 && pSignature == NULL_PTR)) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_verify_signature_init(
+      inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
+      (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
+      (uint64_t)hKey, (uint8_t *)pSignature, (uint64_t)ulSignatureLen);
+  (void)haskoki_state_unlock();
+  return rv;
+}
+
+CK_RV std_VerifySignature(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
+                          CK_ULONG ulDataLen) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  /* Fast-path precedence peek (the resolve under the state lock
+   * below is authoritative; this keeps NOT_INITIALIZED first). */
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  if (ulDataLen > 0 && pData == NULL_PTR) {
+    return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
+  }
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_verify_signature(inst, (uint64_t)hSession, (uint8_t *)pData,
+      (uint64_t)ulDataLen);
+  (void)haskoki_state_unlock();
+  return rv;
+}
+
+CK_RV std_VerifySignatureUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart,
+                                CK_ULONG ulPartLen) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  /* Fast-path precedence peek (the resolve under the state lock
+   * below is authoritative; this keeps NOT_INITIALIZED first). */
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  if (ulPartLen > 0 && pPart == NULL_PTR) {
+    return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
+  }
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_verify_signature_update(inst, (uint64_t)hSession, (uint8_t *)pPart,
+      (uint64_t)ulPartLen);
+  (void)haskoki_state_unlock();
+  return rv;
+}
+
+CK_RV std_VerifySignatureFinal(CK_SESSION_HANDLE hSession) {
+  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
+  void *inst = 0;
+  /* Fast-path precedence peek (the resolve under the state lock
+   * below is authoritative; this keeps NOT_INITIALIZED first). */
+  if (!haskoki_live_interval()) {
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_verify_signature_final(inst, (uint64_t)hSession);
   (void)haskoki_state_unlock();
   return rv;
 }

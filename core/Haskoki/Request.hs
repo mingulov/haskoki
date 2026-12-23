@@ -114,6 +114,12 @@ data FunctionId
   -- Object size: the legacy C_GetObjectSize entry served by the
   -- object-size planner; appended, never reordered.
   | F_GetObjectSize
+  -- Verification with the signature given at init (3.2); appended,
+  -- never reordered.
+  | F_VerifySignatureInit
+  | F_VerifySignature
+  | F_VerifySignatureUpdate
+  | F_VerifySignatureFinal
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | How the caller provided (or omitted) an output buffer. Null (absent)
@@ -230,6 +236,16 @@ data DecodedRequest
       !Bool
       !ByteString
       !RecoverSpec
+  | -- | Initialize a verify operation that already knows its
+      -- signature: 'DRInit' for 'InitVerify' plus the signature.
+    DRInitVerifySignature
+      !SessionId
+      !(Maybe ExternalHandle)
+      !MechanismId
+      ![Operation]
+      !Bool
+      !ByteString
+      !ByteString
   | -- | Size one object (decoded handle, no template).
     DRGetObjectSize
       { drSession :: !SessionId
@@ -283,6 +299,14 @@ instance Show DecodedRequest where
       ++ ", drInitAuth = " ++ show auth
       ++ ", drInitParams = " ++ show params
       ++ ", drInitRecover = " ++ show spec ++ "}"
+  show (DRInitVerifySignature sid key mech permits auth params sig) =
+    "DRInitVerifySignature {drSession = " ++ show sid
+      ++ ", drInitKey = " ++ show key
+      ++ ", drInitMech = " ++ show mech
+      ++ ", drInitPermits = " ++ show permits
+      ++ ", drInitAuth = " ++ show auth
+      ++ ", drInitParams = " ++ show params
+      ++ ", drInitSignature = " ++ show sig ++ "}"
   show (DRGetObjectSize sid h) =
     "DRGetObjectSize {drSession = " ++ show sid
       ++ ", drHandle = " ++ show h ++ "}"

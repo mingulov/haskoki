@@ -795,19 +795,6 @@ int main(int argc, char **argv) {
     CK_FLAGS vflags = 0;
     CK_ULONG outlen = 0;
     CK_OBJECT_HANDLE hkey = 0xFFFFFFFFUL;
-    rv = g_t32->C_VerifySignatureInit(0xFFFFFFFFUL, NULL_PTR,
-                                      0xFFFFFFFFUL, NULL_PTR, 0);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub verify-signature-init (3.2)");
-    rv = g_t32->C_VerifySignature(0xFFFFFFFFUL, NULL_PTR, 0);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub verify-signature (3.2)");
-    rv = g_t32->C_VerifySignatureUpdate(0xFFFFFFFFUL, NULL_PTR, 0);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub verify-signature-update (3.2)");
-    rv = g_t32->C_VerifySignatureFinal(0xFFFFFFFFUL);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub verify-signature-final (3.2)");
     rv = g_t32->C_GetSessionValidationFlags(0xFFFFFFFFUL, 0, &vflags);
     CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
            "stub session-validation-flags (3.2)");

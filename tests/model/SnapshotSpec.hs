@@ -58,6 +58,7 @@ import Haskoki.Operation
   , mkActiveDigest
   , mkActiveMessage
   , mkActiveRecover
+  , mkActiveVerify
   , mkSlotCommon
   , msgFamilyKind
   , msgOperation
@@ -65,6 +66,7 @@ import Haskoki.Operation
   , setBuffered
   , setDual
   , setLive
+  , setSignature
   , slotAuth
   )
 import Haskoki.Operation.Cipher (finishCipherUpdate, planCipherFinal, planCipherUpdate)
@@ -132,6 +134,7 @@ spec = testGroup "operation snapshots"
   , testCase "absurd length claims reject" caseAbsurdLength
   , testCase "save quota boundary: at quota OK, over rejected" caseSaveQuota
   , testCase "staged quota boundary on save and restore" caseStagedQuota
+  , testCase "a verify that has its signature refuses to save" caseVerifySignatureUnsaveable
   , testCase "defaults admit buffer-bound states" caseBufferBound
   , testCase "fixtures carry no pointer or handle encodings" caseNoPointers
   , testCase "dual save/restore roundtrip preserves both sides" caseDualRoundtrip
@@ -716,6 +719,21 @@ caseSaveQuota = do
       assertEqual "quota error" (SaveOverQuota len (len - 1)) err
       assertEqual "quota code" CKR_STATE_UNSAVEABLE (saveCode err)
     Right _ -> assertFailure "over-quota save succeeded"
+
+-- | A restored slot would have lost its signature and taken C_Verify*
+-- calls instead.
+caseVerifySignatureUnsaveable :: IO ()
+caseVerifySignatureUnsaveable = do
+  let plain = mkSlotCommon (MechanismId 0x250) OpVerify Nothing BS.empty AuthNone
+      save sc = saveOperation defaultQuotas emptyModel
+        (mkSession (SessionId 1)) { ssOps = insertOp (mkActiveVerify sc) emptySessionOps }
+        Pkcs11_3_2 (SaveSlot SlotVerify)
+  case save (setSignature "tag" plain) of
+    Left err -> do
+      assertEqual "error" SaveHoldsSignature err
+      assertEqual "code" CKR_STATE_UNSAVEABLE (saveCode err)
+    Right _ -> assertFailure "saved without the signature"
+  either (assertFailure . ("plain verify: " ++) . show) (const (pure ())) (save plain)
 
 -- | A digest whose 40-byte final is staged behind a 2-byte buffer.
 stagedDigest :: IO SessionState

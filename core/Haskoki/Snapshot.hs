@@ -150,6 +150,7 @@ import Haskoki.Operation.State
   , dualOf
   , hasDual
   , holdsKeyOf
+  , signatureOf
   , insertChecked
   , kindOccupied
   , lookupSingle
@@ -284,6 +285,7 @@ data SaveError
   | SaveStagedOverQuota !Int !Int
   | SaveStreamLive !SlotKind
   | SaveHoldsKey !SlotKind
+  | SaveHoldsSignature
   deriving (Eq, Show)
 
 -- | Source-defined return code for each save failure.
@@ -299,6 +301,7 @@ saveCode e = case e of
   SaveStagedOverQuota _ _ -> CKR_STATE_UNSAVEABLE
   SaveStreamLive _ -> CKR_STATE_UNSAVEABLE
   SaveHoldsKey _ -> CKR_STATE_UNSAVEABLE
+  SaveHoldsSignature -> CKR_STATE_UNSAVEABLE
 
 -- | Save one slot's operation, or the dual operation, to portable bytes.
 -- The session supplies the token identity; the model resolves bound keys
@@ -757,7 +760,10 @@ encodeActive mac model stream active
       PhaseBuffered -> plain 0 sc
       PhaseStaged _ -> plain 0 sc
   | Just sc <- activeSign active = plain 1 sc
-  | Just sc <- activeVerify active = plain 2 sc
+  -- The format has no field for a signature given at init, and
+  -- restoring without it would make a C_Verify operation of it.
+  | Just sc <- activeVerify active =
+      if isJust (signatureOf sc) then Left SaveHoldsSignature else plain 2 sc
   | Just (role, sc, spec) <- activeRecover active = do
     scBs <- encodeCommon mac model sc
     let roleB = case role of

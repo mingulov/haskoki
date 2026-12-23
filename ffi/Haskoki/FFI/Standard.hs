@@ -187,6 +187,10 @@ module Haskoki.FFI.Standard
   , haskokiStdSignUpdate
   , haskokiStdSignFinal
   , haskokiStdVerifyInit
+  , haskokiStdVerifySignatureInit
+  , haskokiStdVerifySignature
+  , haskokiStdVerifySignatureUpdate
+  , haskokiStdVerifySignatureFinal
   , haskokiStdVerify
   , haskokiStdVerifyUpdate
   , haskokiStdVerifyFinal
@@ -418,6 +422,7 @@ import Haskoki.Operation
   , setCommon
   , setDualLink
   , setHoldsKey
+  , signatureOf
   , slotLinkFresh
   , stagedOf
   , streamOf
@@ -4866,6 +4871,8 @@ runCryptoSilent inst req = do
     (Just sid, Just kind)
       | reqFunction req == F_Verify
         || reqFunction req == F_VerifyFinal
+        || reqFunction req == F_VerifySignature
+        || reqFunction req == F_VerifySignatureFinal
         || reqFunction req == F_VerifyMessage ->
           usdtTerminalRV inst m sid kind (reqFunction req) ModeSync
             PathCommit Nothing rv
@@ -4918,16 +4925,19 @@ runCryptoSilentDecoded inst dreq = do
   case dreq of
     DRInit sid ifunc _ mech _ _ _ -> hookInit m rv sid ifunc mech
     DRInitRecover sid ifunc _ mech _ _ _ _ -> hookInit m rv sid ifunc mech
+    DRInitVerifySignature sid _ mech _ _ _ _ -> hookFunc m rv sid F_VerifySignatureInit mech
     _ -> pure rv
   where
     hookInit m0 rv0 sid ifunc mech =
-      case slotKindOfFunc (initFunctionId ifunc) of
+      hookFunc m0 rv0 sid (initFunctionId ifunc) mech
+    hookFunc m0 rv0 sid func mech =
+      case slotKindOfFunc func of
         Just kind -> do
           -- A successful init supersedes the slot: drop any
           -- retention (normally empty - inits are refused on staged
           -- slots - so this only ever clears stale entries).
           when (rv0 == ckrOk) $ usdtDropRetained inst sid kind
-          usdtNonTerminalRV inst m0 sid kind (initFunctionId ifunc)
+          usdtNonTerminalRV inst m0 sid kind func
             (Just mech) rv0
         Nothing -> pure rv0
 
@@ -5955,6 +5965,68 @@ haskokiStdVerifyFinal ctx h pSig (CULong sigLen) =
         runCryptoSilent inst req
 
 -- ---------------------------------------------------------------------------
+-- verify with the signature given at init (3.2 table)
+-- ---------------------------------------------------------------------------
+
+foreign export ccall "haskoki_std_verify_signature_init" haskokiStdVerifySignatureInit
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
+  -> Ptr Word8 -> CULong -> IO CULong
+foreign export ccall "haskoki_std_verify_signature" haskokiStdVerifySignature
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
+foreign export ccall "haskoki_std_verify_signature_update" haskokiStdVerifySignatureUpdate
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
+foreign export ccall "haskoki_std_verify_signature_final" haskokiStdVerifySignatureFinal
+  :: StablePtr StdInstance -> CULong -> IO CULong
+
+-- | Initialize a verify operation over one key and one signature.
+haskokiStdVerifySignatureInit
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
+  -> Ptr Word8 -> CULong -> IO CULong
+haskokiStdVerifySignatureInit ctx h (CULong mech) pParams (CULong paramsLen)
+    (CULong key) pSig (CULong sigLen) =
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
+    eParams <- decodeInputBytes pParams paramsLen
+    eSig <- decodeInputBytes pSig sigLen
+    case (eParams, eSig) of
+      (Right raw, Right sig) -> do
+        let mid = MechanismId (fromIntegral mech)
+        params <- normalizeMechParams mid pParams paramsLen raw
+        runCryptoSilentDecoded inst (DRInitVerifySignature sid
+          (Just (ExternalHandle (fromIntegral key))) mid
+          [initOperation InitVerify] False params sig)
+      _ -> pure ckrArgsBad
+
+-- | Verify one-shot against the signature given at init.
+haskokiStdVerifySignature
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
+haskokiStdVerifySignature ctx h pData dataLen =
+  verifySignatureData ctx h pData dataLen F_VerifySignature
+    [RegionBytes "verify" (IntentBuffer 0)]
+
+-- | Feed one part to the operation that has its signature.
+haskokiStdVerifySignatureUpdate
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
+haskokiStdVerifySignatureUpdate ctx h pData dataLen =
+  verifySignatureData ctx h pData dataLen F_VerifySignatureUpdate []
+
+-- | Check the parts against the signature given at init.
+haskokiStdVerifySignatureFinal :: StablePtr StdInstance -> CULong -> IO CULong
+haskokiStdVerifySignatureFinal ctx h =
+  verifySignatureData ctx h nullPtr 0 F_VerifySignatureFinal
+    [RegionBytes "verify" (IntentBuffer 0)]
+
+verifySignatureData
+  :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> FunctionId
+  -> [OutputRegion] -> IO CULong
+verifySignatureData ctx h pData (CULong dataLen) func regions =
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
+    eInput <- decodeInputBytes pData dataLen
+    case eInput of
+      Left _ -> refuseArgsTerminate inst sid SlotVerify
+      Right input -> runCryptoSilent inst
+        (Request Pkcs11_3_2 func (Just sid) Nothing input regions)
+
+-- ---------------------------------------------------------------------------
 -- sign/verify recovery
 -- ---------------------------------------------------------------------------
 
@@ -6814,8 +6886,17 @@ haskokiStdDualDecryptVerify ctx h pPart (CULong partLen) pOut pLen =
                 F_DecryptUpdate "decrypt" SlotVerify input pLen
             | otherwise -> do
                 CULong cap <- peek pLen
+                m <- snapshotModel (siEnv inst)
+                -- Either verify form may be the peer.
+                let withSignature = isJust $ do
+                      st <- lookupSession m sid
+                      active <- lookupSingle (ssOps st) SlotVerify
+                      signatureOf (commonOf active)
+                    peerFunc
+                      | withSignature = F_VerifySignatureUpdate
+                      | otherwise = F_VerifyUpdate
                 runDualUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate "decrypt"
-                  SlotVerify F_VerifyUpdate True input pOut pLen cap
+                  SlotVerify peerFunc True input pOut pLen cap
 
 -- ---------------------------------------------------------------------------
 -- random

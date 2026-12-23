@@ -98,6 +98,8 @@ module Haskoki.Operation.State
   , setMultipartActive
   , holdsKeyOf
   , setHoldsKey
+  , signatureOf
+  , setSignature
   , bufferedOf
   , setBuffered
   , chainIvOf
@@ -313,6 +315,10 @@ data SlotCommon = SlotCommon
   -- | C_DigestKey fed a key value into this digest, so its running
   -- state and buffer may hold key bytes and must not be saved.
   , scHoldsKey :: !Bool
+  -- | The signature C_VerifySignatureInit supplied. A verify slot
+  -- that has one takes the C_VerifySignature* data calls, any other
+  -- the C_Verify* ones. Never serialized: such a slot refuses to save.
+  , scSignature :: !(Maybe ByteString)
   } deriving (Eq, Show)
 
 -- | One active single operation: its kind plus its shared state and,
@@ -508,6 +514,7 @@ sessionOpsBytes ops =
     slotBytes sc = BS.length (scParams sc)
       + BS.length (scBuffered sc)
       + maybe 0 BS.length (scChainIv sc)
+      + maybe 0 BS.length (scSignature sc)
       + phaseBytes (scPhase sc)
     phaseBytes :: SlotPhase -> Int
     phaseBytes PhaseBuffered = 0
@@ -787,6 +794,7 @@ mkSlotCommon mech op key params auth = SlotCommon
   , scDualLink = Nothing
   , scMultipartActive = False
   , scHoldsKey = False
+  , scSignature = Nothing
   }
 
 -- | Build single-shape active operations.
@@ -912,6 +920,14 @@ holdsKeyOf = scHoldsKey
 -- | Record that a key value was digested into this slot.
 setHoldsKey :: SlotCommon -> SlotCommon
 setHoldsKey sc = sc { scHoldsKey = True }
+
+-- | The signature given at init, if this verify slot has one.
+signatureOf :: SlotCommon -> Maybe ByteString
+signatureOf = scSignature
+
+-- | Record the signature given at init.
+setSignature :: ByteString -> SlotCommon -> SlotCommon
+setSignature sig sc = sc { scSignature = Just sig }
 
 -- | The buffered multipart bytes of shared slot state.
 bufferedOf :: SlotCommon -> ByteString

@@ -75,8 +75,10 @@ import Haskoki.Operation
   , retryStaged
   , sdReason
   , setBuffered
+  , setCommon
   , setCommonAuth
   , setLive
+  , setSignature
   , streamOf
   , slotAuth
   , validCipherSpec
@@ -130,6 +132,9 @@ import Haskoki.Operation.Signature
   , planVerifyFinal
   , planVerifyOneShot
   , planVerifyRecoverOneShot
+  , planVerifySignature
+  , planVerifySignatureFinal
+  , planVerifySignatureUpdate
   , planVerifyUpdate
   , validateSignatureIn
   )
@@ -211,6 +216,7 @@ spec = testGroup "operation lifecycles"
   , testCase "recover spec bounds admit and refuse at init" caseRecoverSpecBounds
   , testCase "corrupt cipher shape refuses without crashing" caseCipherCorruptShape
   , testCase "sign multipart and verify roundtrip" caseSignRoundtrip
+  , testCase "a verify takes the calls of its own init only" caseVerifyForms
   , testCase "Guard: sign updates stay buffered" caseSignStaysBuffered
   , testCase "Guard: verify updates stay buffered" caseVerifyStaysBuffered
   , testCase "verify mismatch frees with SIGNATURE_INVALID" caseVerifyMismatch
@@ -2144,6 +2150,50 @@ caseSignRoundtrip = do
       assertEqual "verify ok" CKR_OK (soCode fin)
       assertEqual "verify frees" [] (activeSlots ops9)
     other -> assertFailure ("expected one verify effect, got " ++ show other)
+
+-- | A verify that got its signature at init takes the
+-- C_VerifySignature* calls, any other the C_Verify* ones. The wrong
+-- form changes nothing; a one-shot after an update ends the operation.
+caseVerifyForms :: IO ()
+caseVerifyForms = do
+  let (classic, i0) = initOperation signEnv emptySessionOps testSession verifyArgs
+      given = case lookupSingle classic SlotVerify of
+        Just active -> insertOp
+          (setCommon active (setSignature "tag" (commonOf active))) classic
+        Nothing -> classic
+      kept label ops (ops', _, out) = do
+        assertEqual (label ++ " code") CKR_OPERATION_NOT_INITIALIZED (soCode out)
+        assertEqual (label ++ " keeps the operation") ops ops'
+      ended label code (ops', _, out) = do
+        assertEqual (label ++ " code") code (soCode out)
+        assertEqual (label ++ " ends the operation") [] (activeSlots ops')
+      verifies input sig (_, _, out) = case soEffects out of
+        [FxVerify _ _ _ input' sig'] ->
+          assertEqual "effect" (input, sig) (input', sig')
+        other -> assertFailure ("expected one verify effect, got " ++ show other)
+  assertEqual "init" CKR_OK (ioCode i0)
+  kept "C_Verify" given (planVerifyOneShot given testSession "" "data" "tag")
+  kept "C_VerifyUpdate" given (planVerifyUpdate given testSession "data")
+  kept "C_VerifyFinal" given (planVerifyFinal given testSession "" "tag")
+  kept "C_VerifySignature" classic (planVerifySignature classic testSession "data")
+  kept "C_VerifySignatureUpdate" classic
+    (planVerifySignatureUpdate classic testSession "data")
+  kept "C_VerifySignatureFinal" classic (planVerifySignatureFinal classic testSession)
+  verifies "data" "tag" (planVerifySignature given testSession "data")
+  let (part, _, _) = planVerifySignatureUpdate given testSession "da"
+      (parts, _, _) = planVerifySignatureUpdate part testSession "ta"
+  verifies "data" "tag" (planVerifySignatureFinal parts testSession)
+  ended "C_VerifySignature after an update" CKR_OPERATION_NOT_INITIALIZED
+    (planVerifySignature part testSession "ta")
+  let (classicPart, _, _) = planVerifyUpdate classic testSession "da"
+  ended "C_Verify after an update" CKR_OPERATION_ACTIVE
+    (planVerifyOneShot classicPart testSession "" "ta" "tag")
+  let empty = case lookupSingle classic SlotVerify of
+        Just active -> insertOp
+          (setCommon active (setSignature "" (commonOf active))) classic
+        Nothing -> classic
+  ended "empty signature" CKR_SIGNATURE_INVALID
+    (planVerifySignature empty testSession "data")
 
 -- | No live stream on the slot: buffered operations never
 -- allocate one.

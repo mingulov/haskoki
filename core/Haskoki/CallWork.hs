@@ -150,6 +150,8 @@ callFunctionSlot fid = case fid of
   F_SignRecover -> Just SlotSign
   F_Verify -> Just SlotVerify
   F_VerifyFinal -> Just SlotVerify
+  F_VerifySignature -> Just SlotVerify
+  F_VerifySignatureFinal -> Just SlotVerify
   F_VerifyRecover -> Just SlotVerify
   F_Encrypt -> Just SlotEncrypt
   F_EncryptUpdate -> Just SlotEncrypt
@@ -188,6 +190,8 @@ callFunctionSlot fid = case fid of
   F_VerifyInit -> Nothing
   F_VerifyRecoverInit -> Nothing
   F_VerifyUpdate -> Nothing
+  F_VerifySignatureInit -> Nothing
+  F_VerifySignatureUpdate -> Nothing
   F_EncryptInit -> Nothing
   F_DecryptInit -> Nothing
   F_MessageEncryptInit -> Nothing
@@ -244,6 +248,8 @@ callFunctionEffect fid fx =
     F_SignRecover -> shape == ShapeSignRecover
     F_Verify -> shape == ShapeVerify
     F_VerifyFinal -> shape == ShapeVerify
+    F_VerifySignature -> shape == ShapeVerify
+    F_VerifySignatureFinal -> shape == ShapeVerify
     F_VerifyRecover -> shape == ShapeVerifyRecover
     F_Encrypt -> shape == ShapeCipher DirEncrypt
     F_EncryptUpdate -> shape == ShapeCipher DirEncrypt
@@ -282,6 +288,8 @@ callFunctionEffect fid fx =
     F_VerifyInit -> False
     F_VerifyRecoverInit -> False
     F_VerifyUpdate -> False
+    F_VerifySignatureInit -> False
+    F_VerifySignatureUpdate -> False
     F_EncryptInit -> False
     F_DecryptInit -> False
     F_MessageEncryptInit -> False
@@ -368,6 +376,8 @@ callFunctionFamily fid = case fid of
   F_DigestFinal -> FamilyDigest
   F_Verify -> FamilyOther
   F_VerifyFinal -> FamilyOther
+  F_VerifySignature -> FamilyOther
+  F_VerifySignatureFinal -> FamilyOther
   F_VerifyRecover -> FamilyOther
   F_Encrypt -> FamilyOther
   F_EncryptUpdate -> FamilyOther
@@ -401,6 +411,8 @@ callFunctionFamily fid = case fid of
   F_VerifyInit -> FamilyOther
   F_VerifyRecoverInit -> FamilyOther
   F_VerifyUpdate -> FamilyOther
+  F_VerifySignatureInit -> FamilyOther
+  F_VerifySignatureUpdate -> FamilyOther
   F_EncryptInit -> FamilyOther
   F_DecryptInit -> FamilyOther
   F_MessageEncryptInit -> FamilyOther

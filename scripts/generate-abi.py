@@ -471,6 +471,10 @@ def main():
     }
     routed320 = {"C_EncapsulateKey": "std_EncapsulateKey",
                  "C_DecapsulateKey": "std_DecapsulateKey",
+                 "C_VerifySignatureInit": "std_VerifySignatureInit",
+                 "C_VerifySignature": "std_VerifySignature",
+                 "C_VerifySignatureUpdate": "std_VerifySignatureUpdate",
+                 "C_VerifySignatureFinal": "std_VerifySignatureFinal",
                  "C_AsyncComplete": "std_AsyncComplete",
                  "C_AsyncGetID": "std_AsyncGetID",
                  "C_AsyncJoin": "std_AsyncJoin",
