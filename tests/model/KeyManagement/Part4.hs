@@ -185,7 +185,7 @@ caseWrapMismatch = withSynth $ \answer -> do
   -- A short IV is a parameter refusal.
   case planWrapKey m2 st aesCbcMech "short" wrapH targetH (IntentBuffer 32) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "short IV code" CKR_ARGUMENTS_BAD code
+      assertEqual "short IV code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("short IV must deny, got: " ++ show other)
   -- A ragged blob is a parameter refusal.
   case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH "15-bytes-blob!!" tmpl of

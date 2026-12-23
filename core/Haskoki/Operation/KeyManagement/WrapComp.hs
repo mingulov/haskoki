@@ -80,7 +80,7 @@ planAesKwPkcs7WrapKey
   -> KeyPlan
 planAesKwPkcs7WrapKey model st mech params wrapH targetH intent
   | not (BS.null params) && BS.length params /= 8 =
-      KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+      KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
         "AES-KW-PKCS7 wrap takes empty or 8-byte-IV mechanism parameters")
   | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
       Left deny -> KeyDenied deny
@@ -117,7 +117,7 @@ planAesKwPkcs7UnwrapKey rules model st mech params wrapH blob tmpl =
   where
     validated
       | not (BS.null params) && BS.length params /= 8 =
-          Left (KeyDeny CKR_ARGUMENTS_BAD
+          Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
             "AES-KW-PKCS7 unwrap takes empty or 8-byte-IV mechanism parameters")
       | not (kwBlobFramed mech (BS.length blob)) =
           Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
@@ -156,7 +156,7 @@ planEcdhCompWrapKey model st mech params wrapH targetH intent =
       ("not a wrap mechanism: " ++ show mech))
     Just r
       | not (wrapCompEcdhParamsWellFormed params) ->
-          KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
             "ECDH wrap takes framed parameters with a served AES strength")
       | not (wrapCompEcdhKdfServed params) ->
           KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
@@ -206,7 +206,7 @@ planEcdhCompUnwrapKey rules model st mech params wrapH blob tmpl =
         ("not a wrap mechanism: " ++ show mech))
       Just r
         | not (wrapCompEcdhParamsWellFormed params) ->
-            Left (KeyDeny CKR_ARGUMENTS_BAD
+            Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "ECDH unwrap takes framed parameters with a served AES strength")
         | not (wrapCompEcdhKdfServed params) ->
             Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
@@ -230,7 +230,7 @@ planEcdhCompUnwrapKey rules model st mech params wrapH blob tmpl =
                         ( PwUnwrapRaw (pendingFromAttrs st (stampUnwrapped attrs))
                         , FxUnwrap mech (Just wrapOid) params blob
                         )
-              _ -> Left (KeyDeny CKR_ARGUMENTS_BAD
+              _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "ECDH unwrap takes null-KDF parameters with a served AES strength")
 
 -- | Plan one RSA-composition wrap: parameters validate against
@@ -254,7 +254,7 @@ planRsaCompWrapKey model st mech params wrapH targetH intent =
       ("not a wrap mechanism: " ++ show mech))
     Just r
       | not (wrapCompRsaParamsValid r params) ->
-          KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
             "RSA wrap takes framed OAEP parameters with a served AES strength")
       | otherwise -> case withRsaWrappingKey model st AttrWrap "wrapping" mech ckoPublicKey wrapH of
           Left deny -> KeyDenied deny
@@ -273,7 +273,7 @@ planRsaCompWrapKey model st mech params wrapH targetH intent =
               -- Unreachable post-validation (both projections are
               -- 'Just' exactly when the recipe validates); typed,
               -- never a crash.
-              _ -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+              _ -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "RSA wrap takes framed OAEP parameters with a served AES strength")
 
 -- | Plan one RSA-composition unwrap: parameters validate against
@@ -302,7 +302,7 @@ planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl =
         ("not a wrap mechanism: " ++ show mech))
       Just r
         | not (wrapCompRsaParamsValid r params) ->
-            Left (KeyDeny CKR_ARGUMENTS_BAD
+            Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "RSA unwrap takes framed OAEP parameters with a served AES strength")
         | not (any ((== AttrKeyType) . fst) tmpl) ->
             Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
@@ -324,7 +324,7 @@ planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl =
                         , FxUnwrap mech (Just wrapOid) params blob
                         )
               -- Unreachable post-validation; typed, never a crash.
-              _ -> Left (KeyDeny CKR_ARGUMENTS_BAD
+              _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "RSA unwrap takes framed OAEP parameters with a served AES strength")
 
 -- | Plan one authenticated wrap: like 'planWrapKey', but the blob
@@ -340,7 +340,7 @@ planAuthWrapKey model st mech iv wrapH targetH aad intent
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a wrap mechanism: " ++ show mech))
   | BS.length iv /= 16 =
-      KeyDenied (KeyDeny CKR_ARGUMENTS_BAD "AES-CBC wrap needs a 16-byte IV")
+      KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC wrap needs a 16-byte IV")
   | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
       Left deny -> KeyDenied deny
       Right (wrapOid, _) -> case withWrapTarget model st targetH of
@@ -396,7 +396,7 @@ planAuthUnwrapKey rules model st mech iv wrapH blob aad tmpl =
           Left (KeyDeny CKR_MECHANISM_INVALID
             ("not a wrap mechanism: " ++ show mech))
       | BS.length iv /= 16 =
-          Left (KeyDeny CKR_ARGUMENTS_BAD "AES-CBC unwrap needs a 16-byte IV")
+          Left (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC unwrap needs a 16-byte IV")
       | BS.length blob < 32 || (BS.length blob - 32) `mod` 16 /= 0 =
           Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "authenticated blob has a bad length")
       | not (any ((== AttrKeyType) . fst) tmpl) =

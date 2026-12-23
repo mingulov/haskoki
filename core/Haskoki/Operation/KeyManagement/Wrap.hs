@@ -242,11 +242,11 @@ rsaWrapOverhead :: MechanismId -> ByteString -> Either KeyDeny Int
 rsaWrapOverhead mech params
   | mech == rsaPkcsMech = case rsaPkcs1RecipeFor mech of
       Just r | rsaPkcs1ParamsValid r params -> Right 11
-      _ -> Left (KeyDeny CKR_ARGUMENTS_BAD
+      _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
         "RSA v1.5 wrap takes empty mechanism parameters")
   | mech == rsaX509Mech = case rsaX509RecipeFor mech of
       Just r | rsaX509ParamsValid r params -> Right 0
-      _ -> Left (KeyDeny CKR_ARGUMENTS_BAD
+      _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
         "RSA-X.509 wrap takes empty mechanism parameters")
   | otherwise = case rsaOaepRecipeFor mech of
       Just r | rsaOaepParamsValid r params ->
@@ -255,11 +255,11 @@ rsaWrapOverhead mech params
             Just h -> Right (2 * h + 2)
             -- Unreachable post-validation (the width table covers
             -- every code the codec admits); typed, never a crash.
-            Nothing -> Left (KeyDeny CKR_ARGUMENTS_BAD
+            Nothing -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "RSA-OAEP hash width is unknown")
-          Nothing -> Left (KeyDeny CKR_ARGUMENTS_BAD
+          Nothing -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
             "RSA-OAEP mechanism parameters rejected by the recipe")
-      _ -> Left (KeyDeny CKR_ARGUMENTS_BAD
+      _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
         "RSA-OAEP mechanism parameters rejected by the recipe")
 
 -- | Plan one RSA wrap: the public wrapping key needs the wrap
@@ -297,7 +297,7 @@ planAesWrapKey
   -> KeyPlan
 planAesWrapKey model st mech iv wrapH targetH intent
   | BS.length iv /= 16 =
-      KeyDenied (KeyDeny CKR_ARGUMENTS_BAD "AES-CBC wrap needs a 16-byte IV")
+      KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC wrap needs a 16-byte IV")
   | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
       Left deny -> KeyDenied deny
       Right (wrapOid, _) -> case withWrapTarget model st targetH of
@@ -374,7 +374,7 @@ planAesKwWrapKey
   -> KeyPlan
 planAesKwWrapKey model st mech params wrapH targetH intent
   | not (BS.null params) =
-      KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+      KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
         "AES key wrap takes empty mechanism parameters")
   | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
       Left deny -> KeyDenied deny
@@ -446,7 +446,7 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
   where
     validated
       | BS.length iv /= 16 =
-          Left (KeyDeny CKR_ARGUMENTS_BAD "AES-CBC unwrap needs a 16-byte IV")
+          Left (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC unwrap needs a 16-byte IV")
       | BS.null blob || BS.length blob `mod` 16 /= 0 =
           Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "wrapped blob is not block-aligned")
       | not (any ((== AttrKeyType) . fst) tmpl) =
@@ -483,7 +483,7 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
   where
     validated
       | not (BS.null params) =
-          Left (KeyDeny CKR_ARGUMENTS_BAD
+          Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
             "AES key unwrap takes empty mechanism parameters")
       | not (kwBlobFramed mech (BS.length blob)) =
           Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE

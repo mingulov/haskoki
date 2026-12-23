@@ -1370,7 +1370,7 @@ createViaPlan rules model sid t = do
     other -> assertFailure ("setup create failed: " ++ show other)
 
 -- | Unwrap at a full store refuses the validation code first: a
--- short IV and a misaligned blob both refuse ARGUMENTS_BAD, and
+-- short IV and a misaligned blob refuse their own codes, and
 -- an unknown wrapping handle refuses OBJECT_HANDLE_INVALID -
 -- never the bound code.
 caseUnwrapDoubleFault :: IO ()
@@ -1380,7 +1380,7 @@ caseUnwrapDoubleFault = do
       codeOf kp = denyCodeOf kp
   codeIv <- codeOf
     (planUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 8 0) hW blob16 (aesTmpl 16))
-  assertEqual "unwrap double-fault (IV) code" CKR_ARGUMENTS_BAD codeIv
+  assertEqual "unwrap double-fault (IV) code" CKR_MECHANISM_PARAM_INVALID codeIv
   codeBlob <- codeOf
     (planUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0) hW
       (BS.replicate 20 0x62) (aesTmpl 16))
@@ -1391,15 +1391,15 @@ caseUnwrapDoubleFault = do
   assertEqual "unwrap double-fault (handle) code" CKR_UNWRAPPING_KEY_HANDLE_INVALID codeH
 
 -- | Authenticated unwrap at a full store refuses the validation
--- code first: a short IV and a wrong-length blob both refuse
--- ARGUMENTS_BAD - never the bound code.
+-- code first: a short IV and a wrong-length blob refuse
+-- their own codes - never the bound code.
 caseAuthUnwrapDoubleFault :: IO ()
 caseAuthUnwrapDoubleFault = do
   (mFull, st, hW) <- fillWithWrapper
   codeIv <- denyCodeOf
     (planAuthUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 8 0) hW
       (BS.replicate 48 0x61) BS.empty (aesTmpl 16))
-  assertEqual "auth-unwrap double-fault (IV) code" CKR_ARGUMENTS_BAD codeIv
+  assertEqual "auth-unwrap double-fault (IV) code" CKR_MECHANISM_PARAM_INVALID codeIv
   codeBlob <- denyCodeOf
     (planAuthUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0) hW
       (BS.replicate 16 0x61) BS.empty (aesTmpl 16))

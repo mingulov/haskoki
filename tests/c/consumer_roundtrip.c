@@ -4626,7 +4626,7 @@ int main(int argc, char **argv) {
       noiv.ulParameterLen = 0;
       rv = f->C_UnwrapKey(wsess, &noiv, wrapKey, blob, blobLen,
                           dtmpl, 6, &unwrapped);
-      CHECKC(rv == CKR_ARGUMENTS_BAD, "UnwrapKey empty IV refused");
+      CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "UnwrapKey empty IV refused");
       rv = f->C_UnwrapKey(wsess, &um, wrapKey, blob, blobLen,
                           dtmpl, 6, &unwrapped);
       CHECKC(rv == CKR_OK && unwrapped != 0 && unwrapped != targetKey,
@@ -4810,7 +4810,7 @@ int main(int argc, char **argv) {
       kw7m.ulParameterLen = sizeof(kw7iv4);
       kw7blobLen = sizeof(kw7blob);
       rv = f->C_WrapKey(wsess, &kw7m, wrapKey, targetKey, kw7blob, &kw7blobLen);
-      CHECKC(rv == CKR_ARGUMENTS_BAD, "kw-pkcs7 ragged iv refused");
+      CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "kw-pkcs7 ragged iv refused");
       kw7m.pParameter = kw7iv;
       kw7m.ulParameterLen = sizeof(kw7iv);
       kw7blobLen = sizeof(kw7blob);
