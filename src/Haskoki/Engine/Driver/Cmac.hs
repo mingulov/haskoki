@@ -23,7 +23,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (chunksOf, driverCtEq, padBlock, xorB)
+import Haskoki.Engine.Driver.Common (chunksOf, macVerdict, padBlock, xorB)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Cmac
@@ -88,7 +88,7 @@ runCmacSign env mech params key input = case key of
     "CMAC needs raw symmetric key bytes"))
 
 -- | CMAC verify effects: recompute, truncate, constant-time
--- compare. A mismatch is the 'False' verdict, never a
+-- compare ('macVerdict'). A mismatch is the 'False' verdict, never a
 -- malfunction.
 runCmacVerify :: CryptoBackend b => BackendEnv b -> MechanismId -> ByteString -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
 runCmacVerify env mech params key input tag = case key of
@@ -97,9 +97,7 @@ runCmacVerify env mech params key input tag = case key of
       r <- cmacTag env spec key input
       pure $ case r of
         EngineFail err -> GotCryptoError (toCryptoError err)
-        EngineOk full
-          | driverCtEq want tag -> GotValid True
-          | otherwise -> GotValid False
+        EngineOk full -> macVerdict want tag
           where want = maybe full (`BS.take` full) trunc
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: CMAC (mechanism, key length, params) rejected by the recipe"))

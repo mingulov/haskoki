@@ -21,7 +21,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (chunksOf, driverCtEq, padBlock, xorB)
+import Haskoki.Engine.Driver.Common (chunksOf, macVerdict, padBlock, xorB)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.XcbcMac (xcbcOutLen, xcbcRecipeFor)
@@ -64,7 +64,7 @@ runXcbcSign env mech params key input = case key of
     "XCBC-MAC needs raw symmetric key bytes"))
 
 -- | XCBC-MAC verify effects: recompute, truncate,
--- constant-time compare. A mismatch is the 'False' verdict,
+-- constant-time compare ('macVerdict'). A mismatch is the 'False' verdict,
 -- never a malfunction.
 runXcbcVerify :: CryptoBackend b => BackendEnv b -> MechanismId -> ByteString -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
 runXcbcVerify env mech params key input tag = case key of
@@ -73,9 +73,7 @@ runXcbcVerify env mech params key input tag = case key of
       r <- xcbcTag env spec key input
       pure $ case r of
         EngineFail err -> GotCryptoError (toCryptoError err)
-        EngineOk full
-          | driverCtEq want tag -> GotValid True
-          | otherwise -> GotValid False
+        EngineOk full -> macVerdict want tag
           where want = maybe full (`BS.take` full) trunc
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: XCBC-MAC (mechanism, key length, params) rejected by the recipe"))

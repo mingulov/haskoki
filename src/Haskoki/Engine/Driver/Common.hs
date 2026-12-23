@@ -26,6 +26,7 @@ module Haskoki.Engine.Driver.Common
   , chunksOf
   , zeroPad
   , driverCtEq
+  , macVerdict
   ) where
 
 import Data.Bits ((.|.), xor)
@@ -160,3 +161,11 @@ driverCtEq :: ByteString -> ByteString -> Bool
 driverCtEq a b =
   BS.length a == BS.length b
     && foldl' (\acc (x, y) -> acc .|. (x `xor` y)) 0 (BS.zip a b) == 0
+
+-- | The answer of a MAC verification: a tag of another length than the
+-- expected one is a length error (PKCS#11 v3.2 section 5.1.6), any
+-- other mismatch the 'False' verdict.
+macVerdict :: ByteString -> ByteString -> CryptoResult
+macVerdict want tag
+  | BS.length want /= BS.length tag = GotCryptoError (CryptoSigLenRange "mac")
+  | otherwise = GotValid (driverCtEq want tag)

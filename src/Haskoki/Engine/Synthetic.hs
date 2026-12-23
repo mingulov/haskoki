@@ -242,9 +242,12 @@ instance CryptoBackend Synthetic where
     case mkey of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb ->
-        if ctEq (classMac spec kb msg) tag
-          then pure (B.EngineOk True)
-          else pure (B.EngineFail (BackendAuthFailed "macVerify"))
+        let want = classMac spec kb msg
+        in pure (if BS.length want /= BS.length tag
+          then B.EngineFail (B.BackendSigLenRange "macVerify")
+          else if ctEq want tag
+          then B.EngineOk True
+          else B.EngineFail (BackendAuthFailed "macVerify"))
 
   sign be spec key input = runGuarded be "sign" (sigSupported be spec) $ \env ->
     let msg = x931Message spec input

@@ -1100,7 +1100,7 @@ caseVerifyVerdict = do
   be <- openSynthetic
   let resolve = const (Just (B.KeyBytes (BS.replicate 32 0xAA)))
   res <- runEffect be resolve
-    (FxVerify (MechanismId 0x251) (Just (ObjectId 0)) BS.empty "hello" "badtag")
+    (FxVerify (MechanismId 0x251) (Just (ObjectId 0)) BS.empty "hello" (BS.replicate 32 0))
   case res of
     GotValid _ -> pure ()
     other -> assertFailure ("verify must stay verdict-typed, got " ++ show other)

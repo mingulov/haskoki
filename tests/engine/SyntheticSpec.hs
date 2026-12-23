@@ -233,6 +233,12 @@ expectUnsavable label r = case r of
   Left _ -> pure ()
   Right b -> assertFailure (label ++ ": expected Left, got " ++ show (BS.length b) ++ " bytes")
 
+expectSigLenRange :: String -> EngineResult a -> IO ()
+expectSigLenRange label r = case r of
+  EngineFail (BackendSigLenRange _) -> pure ()
+  EngineFail e -> assertFailure (label ++ ": expected BackendSigLenRange, got " ++ show e)
+  EngineOk _ -> assertFailure (label ++ ": expected BackendSigLenRange, got EngineOk")
+
 expectAuthFailed :: String -> EngineResult a -> IO ()
 expectAuthFailed label r = case r of
   EngineFail (BackendAuthFailed _) -> pure ()
@@ -521,7 +527,7 @@ caseHmacTrunc = withSynth "11" $ \env -> do
   assertEqual "truncation slices the full tag" (BS.take 16 full) trunc16
   ok <- expectOk "truncated verifies" =<< macVerify env (MacHMAC D_SHA256 (Just 16)) key32 "hello" trunc16
   assertBool "truncated roundtrip" ok
-  expectAuthFailed "full tag rejected under trunc spec" =<<
+  expectSigLenRange "full tag rejected under trunc spec" =<<
     macVerify env (MacHMAC D_SHA256 (Just 16)) key32 "hello" full
   -- Every recipe alg honors its own ceiling: width ok, width+1 and
   -- zero refused without fallback.
@@ -591,9 +597,9 @@ caseMac = withSynth "11" $ \env -> do
     macVerify env hmacFull key32 "hellp" mac
   expectAuthFailed "wrong key rejected" =<<
     macVerify env hmacFull otherKey32 "hello" mac
-  expectAuthFailed "tampered tag rejected" =<<
+  expectSigLenRange "extended tag rejected" =<<
     macVerify env hmacFull key32 "hello" (mac <> "x")
-  expectAuthFailed "truncated tag rejected" =<<
+  expectSigLenRange "truncated tag rejected" =<<
     macVerify env hmacFull key32 "hello" (BS.take 16 mac)
   -- Capability misses: wrong MAC family (per-algorithm HMAC;
   -- see caseHmacWidths).

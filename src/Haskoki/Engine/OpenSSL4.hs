@@ -379,7 +379,9 @@ instance CryptoBackend OpenSSL4 where
                   let want = case trunc of
                         Nothing -> good
                         Just n -> BS.take n good
-                  in if ctEq want tag
+                  in if BS.length want /= BS.length tag
+                    then pure (EngineFail (BackendSigLenRange "macVerify"))
+                    else if ctEq want tag
                     then pure (EngineOk True)
                     else pure (EngineFail (BackendAuthFailed "macVerify"))
       MacPoly1305 -> do
@@ -392,7 +394,9 @@ instance CryptoBackend OpenSSL4 where
             case r of
               Left code -> nativeFail "macVerify" code
               Right good ->
-                if ctEq good tag
+                if BS.length good /= BS.length tag
+                  then pure (EngineFail (BackendSigLenRange "macVerify"))
+                  else if ctEq good tag
                   then pure (EngineOk True)
                   else pure (EngineFail (BackendAuthFailed "macVerify"))
       _ -> pure (EngineFail (BackendUnsupported "macVerify"

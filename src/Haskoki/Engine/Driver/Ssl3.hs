@@ -22,7 +22,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (driverCtEq)
+import Haskoki.Engine.Driver.Common (macVerdict)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Hmac (decodeMacGeneral)
@@ -188,9 +188,7 @@ runSsl3MacVerify env alg n key input tag = case key of
     r <- ssl3Mac env alg kb input
     pure $ case r of
       EngineFail err -> GotCryptoError (toCryptoError err)
-      EngineOk full
-        | driverCtEq (BS.take n full) tag -> GotValid True
-        | otherwise -> GotValid False
+      EngineOk full -> macVerdict (BS.take n full) tag
   _ -> pure (GotCryptoError (CryptoBadKey "driver"
     "SSL3 MAC needs raw symmetric key bytes"))
 
