@@ -2,7 +2,8 @@
 
 Bug-fix release over 0.7.1.0. The bugs were found by our own tests and by running
 the test suites of other PKCS#11 projects. Stores written by 0.7.x work without a
-migration.
+migration. 0.7.1.0 cannot open a store that holds a certificate with the new
+attribute `CKA_NAME_HASH_ALGORITHM`.
 
 ```sh
 docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.2.0
@@ -13,8 +14,6 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.2.0
 - **Session object to token object.** `C_SetAttributeValue` refuses to change
   `CKA_TOKEN` with `CKR_ATTRIBUTE_READ_ONLY`. Use `C_CopyObject`, as the standard
   says.
-- **CAST3 keys** are 1 to 8 bytes. `CKM_PBE_MD5_CAST3_CBC` made a 10-byte key,
-  which no CAST3 key may be. A stored 10-byte key answers `CKR_KEY_SIZE_RANGE`.
 - **Return values.** A MAC of a wrong length answers `CKR_SIGNATURE_LEN_RANGE`,
   raw RSA input above the modulus `CKR_DATA_INVALID`, a full store or disk
   `CKR_DEVICE_MEMORY`, SP 800-108 parameters that are not served
@@ -32,8 +31,8 @@ Keys and objects:
 - `CKK_DES2` keys work with the Triple-DES mechanisms.
 - RSA keys of every even size from 1024 to 4096 bits can be generated.
 - Generic secrets of 1 to 1024 bytes can be generated; the limit was 255.
-- `edwards25519`, `curve25519` and the other curve names are accepted in
-  `CKA_EC_PARAMS`.
+- `CKA_EC_PARAMS` takes the names `edwards25519`, `edwards448`, `curve25519` and
+  `curve448`.
 - Every storage object has a `CKA_UNIQUE_ID`, and certificates keep
   `CKA_NAME_HASH_ALGORITHM`.
 - `CKA_CHECK_VALUE` in a template is ignored, not refused; an empty
