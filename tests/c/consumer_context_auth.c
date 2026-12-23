@@ -42,7 +42,8 @@
  *       mask (and the zero mask) retire it.
  *   C12 a context-PIN miss bumps the user counter without granting;
  *       the correct context PIN then grants and clears the counter.
- *   C14 the mark needs CKA_PRIVATE=true and never fits a public key.
+ *   C14 a marked key is private, also when the template does not say so;
+ *       the mark never fits CKA_PRIVATE=false or a public key.
  *   C15-C17 generated, imported and unwrapped marked keys: the mark
  *       reads back and every use needs its own context login.
  *   C18 combined sign-encrypt and decrypt-verify with one marked side.
@@ -333,7 +334,14 @@ static void other_uses(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE kA) {
             CKR_TEMPLATE_INCONSISTENT, "C14: mark on a CKA_PRIVATE=false key");
   EXPECT_RV(make_pair(s, CKM_EC_KEY_PAIR_GEN, (CK_BBOOL)2, CK_TRUE, CK_FALSE,
                       &pub, &prv),
-            CKR_TEMPLATE_INCONSISTENT, "C14: mark without CKA_PRIVATE");
+            CKR_OK, "C14: mark without CKA_PRIVATE");
+  {
+    CK_BBOOL isPrivate = CK_FALSE;
+    CK_ATTRIBUTE a = {CKA_PRIVATE, &isPrivate, sizeof(isPrivate)};
+    EXPECT_RV(F->C_GetAttributeValue(s, prv, &a, 1), CKR_OK, "C14: read back");
+    CHECK(isPrivate == CK_TRUE && marked_attr(s, prv),
+          "C14: such a key is private and keeps the mark");
+  }
   EXPECT_RV(make_pair(s, CKM_EC_KEY_PAIR_GEN, CK_TRUE, CK_TRUE, CK_TRUE, &pub,
                       &prv),
             CKR_TEMPLATE_INCONSISTENT, "C14: mark on a public key");
