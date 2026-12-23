@@ -183,9 +183,12 @@ testStaleLockTakeoverServing = testGroup "stale locks take over when no holder k
             storeClose s1
             storeClose s0
             assertFailure "second open in the same process succeeded (state fork)"
-          Left (StoreSecondWriter msg) ->
+          Left (StoreSecondWriter msg) -> do
             assertBool ("second open refusal names same process, got: " ++ msg)
               ("already open in this process" `isInfixOf` msg)
+            -- A same-numbered process in another container looks alike.
+            assertBool ("refusal admits another container, got: " ++ msg)
+              ("container" `isInfixOf` msg)
           Left other -> do
             storeClose s0
             assertFailure ("second open wrong error: " ++ show other)

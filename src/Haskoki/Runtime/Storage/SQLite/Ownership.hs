@@ -218,7 +218,9 @@ inspectLock dbPath lockPath procRoot pid attempts = do
     takeOver heldMsg = confirmTakeoverWithReason dbPath lockPath procRoot pid attempts heldMsg
     inspectContent content = case reads content of
       [(ownerN, _) :: (Int, String)] | show ownerN == show pid ->
-        takeOver ("store is already open in this process: " ++ dbPath)
+        -- Another container's process can have our number.
+        takeOver ("store is already open in this process, or in one with the same pid "
+          ++ "in another container: " ++ dbPath)
       [(ownerN, _) :: (Int, String)] -> do
         live <- pidLiveness procRoot ownerN
         case live of

@@ -373,7 +373,8 @@ probeOwner allowEnv path = do
             LockUnreadable -> pure (OwnerLive "the lock file is unreadable")
         Right content -> case reads (BC8.unpack content) of
           [(n, _) :: (Int, String)]
-            | n == fromIntegral me -> checkKernelWithReason "this process holds the store"
+            | n == fromIntegral me -> checkKernelWithReason
+                ("this process, or one with the same pid in another container, holds the store")
             | otherwise -> do
                 live <- pidLiveness procRoot n
                 case live of
