@@ -235,7 +235,9 @@ caseDriverMap =
         hashAlg = case alg of
           Nothing -> D_SHA256
           Just a -> a
-        want = SigRSA_PSS (PssParams hashAlg D_SHA384 20)
+        -- The raw row signs a ready digest; the others hash.
+        build = maybe SigRSA_PSS_Raw (const SigRSA_PSS) stem
+        want = build (PssParams hashAlg D_SHA384 20)
     assertEqual ("driver " ++ T.unpack suffix) (Just want)
       (rsaPssSpecFor mech (encodePssParams hashStem "SHA384" 20))
     assertEqual ("driver rejects empty " ++ T.unpack suffix) Nothing

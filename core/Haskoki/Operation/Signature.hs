@@ -77,6 +77,7 @@ import Haskoki.Operation
   , validateOperationIn
   )
 import Haskoki.Output (verdictPlan)
+import Haskoki.Recipe.RsaPss (rsaPssRawInputLen)
 import Haskoki.Recipe.Dsa (dsaRawFloorFor)
 import Haskoki.Recipe.MlDsa
   ( MldsaMode (..)
@@ -128,7 +129,12 @@ signRecoverAllowance sc spec
 -- terminate the slot). Hash-and-sign rows and non-DSA mechanisms
 -- pass ('Nothing').
 rawFloorDeny :: SlotCommon -> Int -> Maybe StepDeny
-rawFloorDeny sc len = case dsaRawFloorFor (commonMech sc) of
+rawFloorDeny sc len
+  | Just want <- rsaPssRawInputLen (commonMech sc) (commonParams sc)
+  , len /= want =
+      Just (mkDeny CKR_DATA_LEN_RANGE
+        ("raw RSA-PSS input has " ++ show len ++ " bytes, want " ++ show want))
+  | otherwise = case dsaRawFloorFor (commonMech sc) of
   Just fl
     | len < fl -> Just (mkDeny CKR_DATA_LEN_RANGE
         ("raw DSA digest is shorter than " ++ show fl ++ " bytes"))

@@ -43,6 +43,7 @@ module Haskoki.Recipe.RsaPss
   , encodePssParams
   , decodePssParams
   , rsaPssParamsValid
+  , rsaPssRawInputLen
   ) where
 
 import Data.ByteString (ByteString)
@@ -172,3 +173,19 @@ rsaPssRecipeFor mid =
            , MechanismId (mustGeneratedId (rpName r)) == mid ] of
     (r : _) -> Just r
     [] -> Nothing
+
+-- | The exact input width of the raw row (@CKM_RSA_PKCS_PSS@ signs a
+-- caller-computed digest of the parameter's hash). 'Nothing' for the
+-- hashing rows and for parameters that do not decode.
+rsaPssRawInputLen :: MechanismId -> ByteString -> Maybe Int
+rsaPssRawInputLen mech params = do
+  r <- rsaPssRecipeFor mech
+  case rpDigestStem r of
+    Just _ -> Nothing
+    Nothing -> do
+      (hashStem, _, _) <- decodePssParams params
+      lookup hashStem
+        [ ("MD5", 16), ("SHA_1", 20), ("SHA224", 28), ("SHA256", 32)
+        , ("SHA384", 48), ("SHA512", 64), ("SHA3_224", 28)
+        , ("SHA3_256", 32), ("SHA3_384", 48), ("SHA3_512", 64)
+        , ("RIPEMD160", 20) ]

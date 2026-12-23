@@ -569,6 +569,18 @@ instance CryptoBackend OpenSSL4 where
                 Right sig -> pure (EngineOk sig)
             _ -> pure (EngineFail (BackendUnsupported "sign"
               ("no fetch name: " ++ show spec)))
+        SigRSA_PSS_Raw (PssParams h m s) ->
+          case (digestFetchName h, digestFetchName m) of
+            (Just mdname, Just mgfname) -> do
+              r <- withForeignPtr (osslEnv env) $ \_ ->
+                Raw.rsaPssSignDigest (osslCtx env) mdname mgfname s (osslPropQ env) kb msg
+              case r of
+                Left code
+                  | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
+                  | otherwise -> nativeFail "sign" code
+                Right sig -> pure (EngineOk sig)
+            _ -> pure (EngineFail (BackendUnsupported "sign"
+              ("no fetch name: " ++ show spec)))
         SigRSA_X931 mdigest -> let bare = maybe (rsaX931BareDigest msg) (const msg) mdigest
           in case x931NativeDigest mdigest bare of
           -- Unreachable post-guard for covered rows (the driver
@@ -684,6 +696,14 @@ instance CryptoBackend OpenSSL4 where
             (Just mdname, Just mgfname) -> do
               rc <- withForeignPtr (osslEnv env) $ \_ ->
                 Raw.rsaPssVerify (osslCtx env) mdname mgfname s (osslPropQ env) kb msg sig
+              verifyRc "verify" "malformed RSA signature" rc
+            _ -> pure (EngineFail (BackendUnsupported "verify"
+              ("no fetch name: " ++ show spec)))
+        SigRSA_PSS_Raw (PssParams h m s) ->
+          case (digestFetchName h, digestFetchName m) of
+            (Just mdname, Just mgfname) -> do
+              rc <- withForeignPtr (osslEnv env) $ \_ ->
+                Raw.rsaPssVerifyDigest (osslCtx env) mdname mgfname s (osslPropQ env) kb msg sig
               verifyRc "verify" "malformed RSA signature" rc
             _ -> pure (EngineFail (BackendUnsupported "verify"
               ("no fetch name: " ++ show spec)))

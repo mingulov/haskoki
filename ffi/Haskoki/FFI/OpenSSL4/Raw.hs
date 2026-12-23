@@ -92,6 +92,8 @@ module Haskoki.FFI.OpenSSL4.Raw
   , rsaVerify
   , rsaPssSign
   , rsaPssVerify
+  , rsaPssSignDigest
+  , rsaPssVerifyDigest
   , rsaX931Sign
   , rsaX931Verify
   , rsaOaepEncrypt
@@ -360,6 +362,12 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_rsa_pss_sign"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_rsa_pss_verify"
   c_rsa_pss_verify :: Ptr OsslLibCtx -> CString -> CString -> CInt -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> IO CInt
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_rsa_pss_sign_digest"
+  c_rsa_pss_sign_digest :: Ptr OsslLibCtx -> CString -> CString -> CInt -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_rsa_pss_verify_digest"
+  c_rsa_pss_verify_digest :: Ptr OsslLibCtx -> CString -> CString -> CInt -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_rsa_x931_sign"
   c_rsa_x931_sign :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
@@ -1334,6 +1342,26 @@ rsaPssVerify ctx mdname mgfname saltlen propq pubDer msg sig =
           withBytes msg $ \(pmsg, nmsg) ->
             withBytes sig $ \(psig, nsig) ->
               fromIntegral <$> c_rsa_pss_verify ctx cmd cmgf (fromIntegral saltlen) cpq ppub npub pmsg nmsg psig nsig
+
+-- | RSA-PSS over a caller-computed digest.
+rsaPssSignDigest :: Ptr OsslLibCtx -> String -> String -> Int -> String -> ByteString -> ByteString -> IO (Either Int ByteString)
+rsaPssSignDigest ctx mdname mgfname saltlen propq privDer msg =
+  withCString mdname $ \cmd ->
+    withCString mgfname $ \cmgf ->
+      withCString propq $ \cpq ->
+        withBytes privDer $ \(ppriv, npriv) ->
+          withBytes msg $ \(pmsg, nmsg) ->
+            withOut (c_rsa_pss_sign_digest ctx cmd cmgf (fromIntegral saltlen) cpq ppriv npriv pmsg nmsg)
+
+rsaPssVerifyDigest :: Ptr OsslLibCtx -> String -> String -> Int -> String -> ByteString -> ByteString -> ByteString -> IO Int
+rsaPssVerifyDigest ctx mdname mgfname saltlen propq pubDer msg sig =
+  withCString mdname $ \cmd ->
+    withCString mgfname $ \cmgf ->
+      withCString propq $ \cpq ->
+        withBytes pubDer $ \(ppub, npub) ->
+          withBytes msg $ \(pmsg, nmsg) ->
+            withBytes sig $ \(psig, nsig) ->
+              fromIntegral <$> c_rsa_pss_verify_digest ctx cmd cmgf (fromIntegral saltlen) cpq ppub npub pmsg nmsg psig nsig
 
 -- | RSA-X9.31 sign/verify: @prehash@ selects caller-digest mode
 -- (the md only names the X9.31 hash id) over hash-inside mode.

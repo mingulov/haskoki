@@ -402,6 +402,8 @@ classSignFor spec@(SigSLHDSA_PH {}) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigRSA_PSS _) identity input =
   classSign (BC8.pack (show spec)) identity input
+classSignFor spec@(SigRSA_PSS_Raw _) identity input =
+  classSign (BC8.pack (show spec)) identity input
 classSignFor spec@(SigRSA_X931 _) identity input =
   classSign (BC8.pack (show spec)) identity input
 classSignFor spec identity input =
