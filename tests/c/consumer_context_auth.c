@@ -46,6 +46,8 @@
  *   C15-C17 generated, imported and unwrapped marked keys: the mark
  *       reads back and every use needs its own context login.
  *   C18 combined sign-encrypt and decrypt-verify with one marked side.
+ *   C19 CKA_ALLOWED_MECHANISMS refuses unlisted mechanisms at every
+ *       init, wrap, unwrap and derive.
  *   C13 context-PIN lockout (LAST: the token is this process's fresh
  *       in-memory token directly, a fresh per-scenario daemon behind the
  *       proxy): the locking miss performs the full logout transition -
@@ -486,6 +488,87 @@ static void other_uses(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE kA) {
   }
 }
 
+/* CKA_ALLOWED_MECHANISMS: every way of using a key refuses a mechanism
+ * outside its list. */
+static void allowed_list(CK_SESSION_HANDLE s) {
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_KEY_TYPE kt = CKK_AES;
+  CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+  CK_MECHANISM_TYPE only = CKM_AES_ECB;
+  CK_BYTE val[16] = {1, 2, 3}, iv[16] = {0}, wrapped[64];
+  CK_ULONG len = sizeof(wrapped);
+  CK_OBJECT_HANDLE k = 0, u = 0, pub = 0, prv = 0;
+  CK_ATTRIBUTE t[] = {
+      {CKA_CLASS, &cls, sizeof(cls)},
+      {CKA_KEY_TYPE, &kt, sizeof(kt)},
+      {CKA_VALUE, val, sizeof(val)},
+      {CKA_TOKEN, &no, sizeof(no)},
+      {CKA_PRIVATE, &yes, sizeof(yes)},
+      {CKA_ENCRYPT, &yes, sizeof(yes)},
+      {CKA_DECRYPT, &yes, sizeof(yes)},
+      {CKA_SIGN, &yes, sizeof(yes)},
+      {CKA_VERIFY, &yes, sizeof(yes)},
+      {CKA_WRAP, &yes, sizeof(yes)},
+      {CKA_UNWRAP, &yes, sizeof(yes)},
+      {CKA_DERIVE, &yes, sizeof(yes)},
+      {CKA_EXTRACTABLE, &yes, sizeof(yes)},
+      {CKA_ALLOWED_MECHANISMS, &only, sizeof(only)},
+  };
+  CK_ATTRIBUTE ut[] = {{CKA_CLASS, &cls, sizeof(cls)},
+                       {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                       {CKA_TOKEN, &no, sizeof(no)}};
+  CK_MECHANISM ecb = {CKM_AES_ECB, NULL_PTR, 0};
+  CK_MECHANISM cbc = {CKM_AES_CBC, iv, sizeof(iv)};
+  CK_GCM_PARAMS gp = {iv, 12, 96, NULL_PTR, 0, 128};
+  CK_MECHANISM gcm = {CKM_AES_GCM, &gp, sizeof(gp)};
+  CK_MECHANISM cmac = {CKM_AES_CMAC, NULL_PTR, 0};
+  CK_MECHANISM kw = {CKM_AES_KEY_WRAP, NULL_PTR, 0};
+  CK_KEY_DERIVATION_STRING_DATA dd = {val, sizeof(val)};
+  CK_MECHANISM der = {CKM_AES_ECB_ENCRYPT_DATA, &dd, sizeof(dd)};
+  const CK_RV no_ = CKR_KEY_FUNCTION_NOT_PERMITTED;
+
+  EXPECT_RV(F->C_CreateObject(s, t, 14, &k), CKR_OK, "C19: listed AES key");
+  EXPECT_RV(F->C_EncryptInit(s, &ecb, k), CKR_OK, "C19: listed mechanism");
+  len = sizeof(wrapped);
+  EXPECT_RV(F->C_Encrypt(s, iv, sizeof(iv), wrapped, &len), CKR_OK,
+            "C19: listed mechanism encrypts");
+  EXPECT_RV(F->C_EncryptInit(s, &cbc, k), no_, "C19: encrypt");
+  EXPECT_RV(F->C_DecryptInit(s, &cbc, k), no_, "C19: decrypt");
+  EXPECT_RV(F->C_SignInit(s, &cmac, k), no_, "C19: sign");
+  EXPECT_RV(F->C_VerifyInit(s, &cmac, k), no_, "C19: verify");
+  EXPECT_RV(F->C_MessageEncryptInit(s, &gcm, k), no_, "C19: message encrypt");
+  EXPECT_RV(F->C_MessageDecryptInit(s, &gcm, k), no_, "C19: message decrypt");
+  EXPECT_RV(F->C_WrapKey(s, &kw, k, k, wrapped, &len), no_, "C19: wrap");
+  EXPECT_RV(F->C_UnwrapKey(s, &kw, k, wrapped, 24, ut, 3, &u),
+            no_, "C19: unwrap");
+  EXPECT_RV(F->C_DeriveKey(s, &der, k, ut, 3, &u), no_, "C19: derive");
+
+  only = CKM_SHA256_RSA_PKCS;
+  {
+    CK_MECHANISM gen = {CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0};
+    CK_MECHANISM rsa = {CKM_RSA_PKCS, NULL_PTR, 0};
+    CK_MECHANISM p2p = {CKM_PUB_KEY_FROM_PRIV_KEY, NULL_PTR, 0};
+    CK_ULONG bits = 2048;
+    CK_OBJECT_CLASS pcls = CKO_PUBLIC_KEY;
+    CK_KEY_TYPE rkt = CKK_RSA;
+    CK_ATTRIBUTE pubT[] = {{CKA_MODULUS_BITS, &bits, sizeof(bits)},
+                           {CKA_VERIFY_RECOVER, &yes, sizeof(yes)},
+                           {CKA_ALLOWED_MECHANISMS, &only, sizeof(only)}};
+    CK_ATTRIBUTE prvT[] = {{CKA_SIGN_RECOVER, &yes, sizeof(yes)},
+                           {CKA_ALLOWED_MECHANISMS, &only, sizeof(only)}};
+    CK_ATTRIBUTE fromT[] = {{CKA_CLASS, &pcls, sizeof(pcls)},
+                            {CKA_KEY_TYPE, &rkt, sizeof(rkt)},
+                            {CKA_TOKEN, &no, sizeof(no)}};
+    EXPECT_RV(F->C_GenerateKeyPair(s, &gen, pubT, 3, prvT, 2, &pub, &prv),
+              CKR_OK, "C19: listed RSA pair");
+    EXPECT_RV(F->C_SignRecoverInit(s, &rsa, prv), no_, "C19: sign-recover");
+    EXPECT_RV(F->C_VerifyRecoverInit(s, &rsa, pub), no_,
+              "C19: verify-recover");
+    EXPECT_RV(F->C_DeriveKey(s, &p2p, prv, fromT, 3, &u), no_,
+              "C19: public key from private key");
+  }
+}
+
 #define PIN_FLAGS                                                          \
   (CKF_USER_PIN_COUNT_LOW | CKF_USER_PIN_FINAL_TRY | CKF_USER_PIN_LOCKED)
 
@@ -824,6 +907,11 @@ int main(int argc, char **argv) {
   sign_exact(s1, kMacA, "C12 after miss then grant");
 
   other_uses(s1, kA);
+  {
+    CK_SESSION_HANDLE fresh = open_rw("C19");
+    allowed_list(fresh);
+    EXPECT_RV(F->C_CloseSession(fresh), CKR_OK, "C19: close");
+  }
 
   /* ---- C13: context-PIN lockout retires everything (runs LAST) ---- */
   {

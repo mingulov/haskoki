@@ -98,7 +98,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_copy_policy.c:422"
+        "ref": "tests/c/consumer_copy_policy.c:423"
       },
       "verdict": "forward"
     },
@@ -162,7 +162,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_context_auth.c:502"
+        "ref": "tests/c/consumer_context_auth.c:790"
       },
       "verdict": "forward"
     },
@@ -306,7 +306,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_copy_policy.c:750"
+        "ref": "tests/c/consumer_copy_policy.c:751"
       },
       "verdict": "forward"
     },
@@ -460,7 +460,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_context_auth.c:671"
+        "ref": "tests/c/consumer_context_auth.c:960"
       },
       "verdict": "forward"
     },
@@ -585,7 +585,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_context_auth.c:587"
+        "ref": "tests/c/consumer_context_auth.c:869"
       },
       "verdict": "forward"
     },
@@ -593,7 +593,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_copy_policy.c:480"
+        "ref": "tests/c/consumer_copy_policy.c:481"
       },
       "verdict": "forward"
     },
@@ -630,7 +630,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_context_auth.c:412"
+        "ref": "tests/c/consumer_context_auth.c:700"
       },
       "verdict": "forward"
     },
@@ -686,7 +686,7 @@
       "note": "compared transcript assert (diffed direct vs proxied)",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_context_auth.c:406"
+        "ref": "tests/c/consumer_context_auth.c:694"
       },
       "verdict": "forward"
     },

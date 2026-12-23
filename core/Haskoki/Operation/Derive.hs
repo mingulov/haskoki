@@ -255,7 +255,7 @@ planDerive rules model st mech baseH blob
       -- only row allowed to ignore it); class, type and
       -- material contradictions outrank parameter shape (the
       -- Init-matrix ordering, shared with the ECDH arm).
-      Just (infoSeg, tmpls) -> case resolveBaseAnyMark model st baseH of
+      Just (infoSeg, tmpls) -> case resolveBaseAnyMark model st mech baseH of
         Left deny -> KeyDenied deny
         Right (ost, mat)
           | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPrivateKey) ->

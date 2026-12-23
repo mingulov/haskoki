@@ -219,8 +219,8 @@ tree, not carried-over figures.
 38 recipe specs; 38 match the rule; 31 cite codes; 7 are
 predicate-only (refusal keywords, no `CKR_` literal).
 
-`tests/model/OperationSpec.hs` denial cites: 145 non-OK literal
-occurrences (`CKR_OK` cites: 133, shown for scale, never counted
+`tests/model/OperationSpec.hs` denial cites: 143 non-OK literal
+occurrences (`CKR_OK` cites: 134, shown for scale, never counted
 as negatives).
 
 | Code | Occurrences |
@@ -241,9 +241,9 @@ as negatives).
 | `CKR_OPERATION_NOT_INITIALIZED` | 7 |
 | `CKR_SIGNATURE_INVALID` | 4 |
 | `CKR_SIGNATURE_LEN_RANGE` | 2 |
-| `CKR_USER_NOT_LOGGED_IN` | 7 |
+| `CKR_USER_NOT_LOGGED_IN` | 5 |
 
-Key-management specs: 353 non-OK literal occurrences across 13
+Key-management specs: 354 non-OK literal occurrences across 13
 files (per-file code sets cited, `CKR_OK` excluded).
 
 | Spec file | Non-OK occurrences | Codes cited |
@@ -255,8 +255,8 @@ files (per-file code sets cited, `CKR_OK` excluded).
 | `tests/model/KeyManagement/Part1.hs` | 2 | `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` |
 | `tests/model/KeyManagement/Part2.hs` | 6 | `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
 | `tests/model/KeyManagement/Part2Fixtures.hs` | 0 | — |
-| `tests/model/KeyManagement/Part3.hs` | 35 | `CKR_ARGUMENTS_BAD` `CKR_GENERAL_ERROR` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
-| `tests/model/KeyManagement/Part4.hs` | 23 | `CKR_ARGUMENTS_BAD` `CKR_ENCRYPTED_DATA_INVALID` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_UNEXTRACTABLE` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_USER_NOT_LOGGED_IN` `CKR_WRAPPED_KEY_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
+| `tests/model/KeyManagement/Part3.hs` | 36 | `CKR_ARGUMENTS_BAD` `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
+| `tests/model/KeyManagement/Part4.hs` | 23 | `CKR_ARGUMENTS_BAD` `CKR_ENCRYPTED_DATA_INVALID` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_UNEXTRACTABLE` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_WRAPPED_KEY_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
 | `tests/model/KeyManagement/Part5.hs` | 103 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_FUNCTION_FAILED` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` |
 | `tests/model/KeyManagement/Part6.hs` | 7 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCONSISTENT` |
 | `tests/model/KeyManagement/Premaster.hs` | 165 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_LEN_RANGE` `CKR_DOMAIN_PARAMS_INVALID` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
@@ -296,9 +296,9 @@ call sites above); the rest serve the code at the edge.
 | `core/Haskoki/Operation/Cipher.hs:636` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Cipher.hs:706` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Digest.hs:37` | export | `, interpretError` |
-| `core/Haskoki/Operation/Digest.hs:294` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Digest.hs:323` | call site (serving) | `, denyOutcomeR (mkDeny (interpretError fid (TyCrypto err)) ("digest feed failed: " ++ show err))` |
-| `core/Haskoki/Operation/Digest.hs:386` | call site (serving) | `, denyOutcomeR (mkDeny (interpretError fid (TyCrypto err)) ("digest crypto failed: " ++ show err))` |
+| `core/Haskoki/Operation/Digest.hs:292` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Digest.hs:321` | call site (serving) | `, denyOutcomeR (mkDeny (interpretError fid (TyCrypto err)) ("digest feed failed: " ++ show err))` |
+| `core/Haskoki/Operation/Digest.hs:384` | call site (serving) | `, denyOutcomeR (mkDeny (interpretError fid (TyCrypto err)) ("digest crypto failed: " ++ show err))` |
 | `core/Haskoki/Operation/Dual.hs:39` | export | `, interpretError` |
 | `core/Haskoki/Operation/Dual.hs:218` | call site (serving) | `GotCryptoError err -> kill (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Dual.hs:228` | call site (serving) | `GotCryptoError err -> kill (interpretError fid (TyCrypto err))` |
@@ -343,7 +343,7 @@ Direct-code denials choose their code at construction; `TyDeny`
 projects it unchanged (`sdCode`), so the funnel pin cannot see
 them. Shapes mined live, per file:
 
-#### `mkDeny` literals (251 sites)
+#### `mkDeny` literals (250 sites)
 
 | File | Sites | Codes |
 | --- | --- | --- |
@@ -352,13 +352,13 @@ them. Shapes mined live, per file:
 | `core/Haskoki/Operation/Dual.hs` | 14 | `CKR_DATA_LEN_RANGE` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_OPERATION_NOT_INITIALIZED` |
 | `core/Haskoki/Operation/Message.hs` | 68 | `CKR_ARGUMENTS_BAD` `CKR_DATA_LEN_RANGE` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_MECHANISM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` |
 | `core/Haskoki/Operation/Signature.hs` | 49 | `CKR_ARGUMENTS_BAD` `CKR_DATA_INVALID` `CKR_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_MECHANISM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_SIGNATURE_LEN_RANGE` |
-| `core/Haskoki/Operation.hs` | 59 | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_USER_NOT_LOGGED_IN` |
+| `core/Haskoki/Operation.hs` | 58 | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_USER_NOT_LOGGED_IN` |
 
-#### `KeyDeny` literals (362 sites)
+#### `KeyDeny` literals (363 sites)
 
 | File | Sites | Codes |
 | --- | --- | --- |
-| `core/Haskoki/Operation/Derive/Resolution.hs` | 14 | `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_TYPE_INCONSISTENT` |
+| `core/Haskoki/Operation/Derive/Resolution.hs` | 15 | `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_TYPE_INCONSISTENT` |
 | `core/Haskoki/Operation/Derive.hs` | 108 | `CKR_ARGUMENTS_BAD` `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
 | `core/Haskoki/Operation/Kem.hs` | 20 | `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_TEMPLATE_INCONSISTENT` `CKR_UNWRAPPING_KEY_HANDLE_INVALID` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_WRAPPED_KEY_LEN_RANGE` |
 | `core/Haskoki/Operation/KeyManagement/Currency.hs` | 3 | `CKR_ATTRIBUTE_READ_ONLY` `CKR_TEMPLATE_INCOMPLETE` |
@@ -393,7 +393,7 @@ Grand per-code histogram across all four denial shapes (662):
 | `CKR_ENCRYPTED_DATA_LEN_RANGE` | 7 |
 | `CKR_FUNCTION_FAILED` | 1 |
 | `CKR_GENERAL_ERROR` | 95 |
-| `CKR_KEY_FUNCTION_NOT_PERMITTED` | 21 |
+| `CKR_KEY_FUNCTION_NOT_PERMITTED` | 22 |
 | `CKR_KEY_HANDLE_INVALID` | 12 |
 | `CKR_KEY_NOT_WRAPPABLE` | 1 |
 | `CKR_KEY_SIZE_RANGE` | 7 |
@@ -414,7 +414,7 @@ Grand per-code histogram across all four denial shapes (662):
 | `CKR_TOKEN_NOT_PRESENT` | 5 |
 | `CKR_UNWRAPPING_KEY_HANDLE_INVALID` | 2 |
 | `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` | 2 |
-| `CKR_USER_NOT_LOGGED_IN` | 5 |
+| `CKR_USER_NOT_LOGGED_IN` | 4 |
 | `CKR_WRAPPED_KEY_INVALID` | 2 |
 | `CKR_WRAPPED_KEY_LEN_RANGE` | 9 |
 | `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` | 1 |
@@ -473,9 +473,9 @@ at generation time; a dead pointer fails the generator by name.
 | `interpretError` | `core/Haskoki/Operation/Effect.hs:233`, `core/Haskoki/Operation/Effect.hs:234` | 31 |
 | `cryptoCode` | `core/Haskoki/Operation/Effect.hs:69`, `core/Haskoki/Operation/Effect.hs:70` | 4 |
 | `denyCode` | `core/Haskoki/Operation.hs:794`, `core/Haskoki/Operation.hs:795`, `core/Haskoki/Session.hs:187`, `core/Haskoki/Session.hs:188`, `src/Haskoki/Runtime/Detached/Join.hs:162`, `src/Haskoki/Runtime/Detached/Join.hs:163`, `src/Haskoki/Runtime/Detached/Join.hs:164`, `src/Haskoki/Runtime/Detached/Join.hs:165`, `src/Haskoki/Runtime/Detached/Join.hs:166`, `ffi/Haskoki/FFI/Async.hs:1805`, `ffi/Haskoki/FFI/Async.hs:1806`, `ffi/Haskoki/FFI/Async.hs:1807`, `ffi/Haskoki/FFI/Async.hs:1808`, `ffi/Haskoki/FFI/Async.hs:1809` | 21 |
-| `denyOutcome` | `core/Haskoki/Operation.hs:799`, `core/Haskoki/Operation.hs:800` | 247 |
+| `denyOutcome` | `core/Haskoki/Operation.hs:799`, `core/Haskoki/Operation.hs:800` | 246 |
 | `denyOutcomeR` | `core/Haskoki/Operation.hs:806`, `core/Haskoki/Operation.hs:807` | 13 |
-| `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 281 |
+| `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 280 |
 | `rejectDeny` | `core/Haskoki/Operation.hs:686`, `core/Haskoki/Operation.hs:722`, `core/Haskoki/Operation.hs:760` | 11 |
 | `admitCode` | `core/Haskoki/Session.hs:331`, `core/Haskoki/Session.hs:332` | 37 |
 | `saveCode` | `core/Haskoki/Snapshot.hs:290`, `core/Haskoki/Snapshot.hs:291` | 5 |
