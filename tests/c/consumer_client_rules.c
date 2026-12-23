@@ -284,6 +284,26 @@ static void rsa_empty_data(void) {
            "rsa one byte: verify as no data");
 }
 
+/* The PSS salt goes up to k - 2 - hLen (6.1.10): 222 bytes here. */
+static void pss_salt(void) {
+  static const CK_ULONG salts[] = {64, 65, 222, 223};
+  for (size_t i = 0; i < COUNT(salts); i++) {
+    CK_ULONG salt = salts[i];
+    CK_RSA_PKCS_PSS_PARAMS p = {CKM_SHA256, CKG_MGF1_SHA256, salt};
+    CK_MECHANISM m = {CKM_SHA256_RSA_PKCS_PSS, &p, sizeof(p)};
+    CK_RV want = salt <= 222 ? CKR_OK : CKR_MECHANISM_PARAM_INVALID;
+    CK_BYTE sig[256];
+    CK_ULONG n = sizeof(sig);
+    CHECK_RV(f->C_SignInit(s, &m, g_rsa_prv), want, "pss salt: sign init");
+    CHECK_RV(f->C_VerifyInit(s, &m, g_rsa_pub), want, "pss salt: verify init");
+    if (want != CKR_OK) break;
+    CHECK_RV(f->C_Sign(s, (CK_BYTE_PTR) "msg", 3, sig, &n), CKR_OK,
+             "pss salt: sign");
+    CHECK_RV(f->C_Verify(s, (CK_BYTE_PTR) "msg", 3, sig, n), CKR_OK,
+             "pss salt: verify");
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -314,6 +334,7 @@ int main(int argc, char **argv) {
   unwrap_private();
   rsa_pair();
   rsa_empty_data();
+  pss_salt();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

@@ -659,7 +659,7 @@ synthCapsBuild () = forceCaps BackendCaps
       ([ ("open", "decimal Word64 seed string; nothing else opens")
        , ("AES-256-CBC", "length-preserving stream construction; key 32 bytes, iv 16 bytes")
        ] ++ synthMacNotes ++ synthEcdsaNotes ++ synthDsaNotes ++ synthEddsaNotes ++ synthMldsaNotes ++ synthSlhdsaNotes ++
-       [ ("RSA-PSS", "salt 0..64; hash/MGF any fixed-width digest")
+       [ ("RSA-PSS", "salt up to the key limit; hash/MGF any fixed-width digest")
        , ("RSA-OAEP", "deterministic labeled modulus-wide envelope; 8-byte tag; label free")
        , ("ECDH", "deterministic test agreement; 72-byte max-width secrets")
        , ("ECDH-COFACTOR", "deterministic test agreement; cofactor bit in domain")

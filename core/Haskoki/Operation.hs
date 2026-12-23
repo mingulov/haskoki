@@ -82,6 +82,7 @@ module Haskoki.Operation
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
+import Haskoki.Bytes (bitsOf)
 import Data.Maybe (isJust)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
@@ -123,7 +124,7 @@ import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
 import Haskoki.Recipe.Poly1305 (poly1305ParamsValid, poly1305RecipeFor)
 import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
 import Haskoki.Recipe.RsaX931 (rsaX931ParamsValid, rsaX931RecipeFor)
-import Haskoki.Recipe.RsaPss (rsaPssParamsValid, rsaPssRecipeFor)
+import Haskoki.Recipe.RsaPss (rsaPssParamsValid, rsaPssRecipeFor, rsaPssSaltFits)
 import Haskoki.Registry
   ( EngineCapabilities
   , MechanismId
@@ -605,6 +606,9 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (mechAllowed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
             "mechanism is not in the key's allowed list")
+      | not (pssSaltServed (iaMech args) (iaParams args) ost) ->
+          Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+            "RSA-PSS salt is too long for the key")
       | not (cipherKeySizeServed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_SIZE_RANGE
             "key length is not served by this mechanism")
@@ -623,6 +627,13 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
                 "a context grant is already bound to another operation")
               else Right (Just (osId ost),
                 if alwaysAuth then AuthPending else AuthNone)
+
+-- | Whether the RSA-PSS salt fits the modulus of the key.
+pssSaltServed :: MechanismId -> ByteString -> ObjectState -> Bool
+pssSaltServed mech params ost =
+  case (rsaPssRecipeFor mech, Map.lookup AttrModulus (osAttrs ost)) of
+    (Just _, Just (ValBytes n)) -> rsaPssSaltFits (fromIntegral (bitsOf n)) params
+    _ -> True
 
 -- | Whether a block or stream cipher takes a key of this length;
 -- refused here so the backend never meets one it cannot run.

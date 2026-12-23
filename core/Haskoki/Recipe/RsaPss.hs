@@ -43,6 +43,7 @@ module Haskoki.Recipe.RsaPss
   , encodePssParams
   , decodePssParams
   , rsaPssParamsValid
+  , rsaPssSaltFits
   , rsaPssRawInputLen
   ) where
 
@@ -135,18 +136,23 @@ decodePssParams bs = do
   m <- pssCodeDigest c2
   pure (d, m, salt)
 
--- | Maximum accepted salt length: covers every digest-length salt
--- for the bound digests (up to SHA-512's 64).
-pssMaxSalt :: Int
-pssMaxSalt = 64
+-- | Whether the salt fits a key with a modulus of this many bits:
+-- at most @k* - 2 - hLen@ bytes, where @k*@ is the byte length of the
+-- encoded message (@modBits - 1@ bits). Parameters that do not decode
+-- are the business of 'rsaPssParamsValid'.
+rsaPssSaltFits :: Int -> ByteString -> Bool
+rsaPssSaltFits modBits params = case decodePssParams params of
+  Just (d, _, salt) | Just hLen <- lookup d pssDigestLens ->
+    salt <= (modBits + 6) `div` 8 - 2 - hLen
+  _ -> True
 
 -- | PSS parameter validation: strict 24-byte decoding, the bound
--- digest (generic rows take any recipe digest), a table MGF, and a
--- salt in @0..64@.
+-- digest (generic rows take any recipe digest) and a table MGF. The
+-- key bounds the salt ('rsaPssSaltFits').
 rsaPssParamsValid :: RsaPssRecipe -> ByteString -> Bool
 rsaPssParamsValid r params = case decodePssParams params of
   Just (d, _m, salt) ->
-    salt >= 0 && salt <= pssMaxSalt && case rpDigestStem r of
+    salt >= 0 && case rpDigestStem r of
       Nothing -> True
       Just stem -> d == stem
   Nothing -> False
@@ -184,8 +190,12 @@ rsaPssRawInputLen mech params = do
     Just _ -> Nothing
     Nothing -> do
       (hashStem, _, _) <- decodePssParams params
-      lookup hashStem
-        [ ("MD5", 16), ("SHA_1", 20), ("SHA224", 28), ("SHA256", 32)
-        , ("SHA384", 48), ("SHA512", 64), ("SHA3_224", 28)
-        , ("SHA3_256", 32), ("SHA3_384", 48), ("SHA3_512", 64)
-        , ("RIPEMD160", 20) ]
+      lookup hashStem pssDigestLens
+
+-- | Output length of each digest that the parameters can name.
+pssDigestLens :: [(Text, Int)]
+pssDigestLens =
+  [ ("MD5", 16), ("SHA_1", 20), ("SHA224", 28), ("SHA256", 32)
+  , ("SHA384", 48), ("SHA512", 64), ("SHA3_224", 28)
+  , ("SHA3_256", 32), ("SHA3_384", 48), ("SHA3_512", 64)
+  , ("RIPEMD160", 20) ]

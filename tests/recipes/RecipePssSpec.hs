@@ -43,6 +43,7 @@ import Haskoki.Recipe.RsaPss
   , rsaPssCodec
   , rsaPssCodecFor
   , rsaPssParamsValid
+  , rsaPssSaltFits
   , rsaPssRecipeFor
   , rsaPssRecipes
   )
@@ -70,7 +71,7 @@ spec = testGroup "RSA-PSS recipe"
   [ testCase "recipe table covers 10 mechanisms with digests" caseTable
   , testCase "recipe lookup resolves by id" caseLookup
   , testCase "codec is pss-params/1 with a fixed golden" caseCodec
-  , testCase "params: digest-bound, mgf-coded, salt 0..64" caseParams
+  , testCase "params: digest-bound, mgf-coded, salt bound by the key" caseParams
   , testCase "init enforces PSS params" caseInitParams
   , testCase "driver maps every recipe to its SigSpec" caseDriverMap
   ]
@@ -160,8 +161,14 @@ caseParams = do
     (rsaPssParamsValid bound (encodePssParams "SHA256" "SHA256" 0))
   assertBool "bound salt 64 valid"
     (rsaPssParamsValid bound (encodePssParams "SHA256" "SHA256" 64))
-  assertBool "bound salt 65 refused"
-    (not (rsaPssParamsValid bound (encodePssParams "SHA256" "SHA256" 65)))
+  -- 1024-bit modulus: 128 - 2 - 32 bytes; one bit more in the modulus
+  -- adds a byte to the signature, not to the encoded message.
+  assertBool "salt 94 fits 1024 bits"
+    (rsaPssSaltFits 1024 (encodePssParams "SHA256" "SHA256" 94))
+  assertBool "salt 95 does not"
+    (not (rsaPssSaltFits 1024 (encodePssParams "SHA256" "SHA256" 95)))
+  assertBool "salt 95 does not fit 1025 bits"
+    (not (rsaPssSaltFits 1025 (encodePssParams "SHA256" "SHA256" 95)))
   assertBool "bound empty refused"
     (not (rsaPssParamsValid bound BS.empty))
   let generic = recipeOf "CKM_RSA_PKCS_PSS"
@@ -169,8 +176,8 @@ caseParams = do
     (rsaPssParamsValid generic (encodePssParams "SHA256" "SHA256" 32))
   assertBool "generic sha512 valid"
     (rsaPssParamsValid generic (encodePssParams "SHA512" "SHA_1" 20))
-  assertBool "generic salt 65 refused"
-    (not (rsaPssParamsValid generic (encodePssParams "SHA256" "SHA256" 65)))
+  assertBool "long salt decodes"
+    (rsaPssParamsValid generic (encodePssParams "SHA256" "SHA256" 222))
   -- Unknown digest codes never validate (strict 24-byte words with
   -- out-of-table codes).
   assertBool "unknown digest refused"
@@ -218,7 +225,7 @@ caseInitParams = do
   assertEqual "wrong digest refused" CKR_MECHANISM_PARAM_INVALID
     (runInit (InitArgs OpSign pssMech (encodePssParams "SHA512" "SHA512" 32)
       (Just badKey) Nothing Nothing))
-  assertEqual "salt 65 refused" CKR_MECHANISM_PARAM_INVALID
+  assertEqual "salt 65 waits for the key" CKR_KEY_HANDLE_INVALID
     (runInit (InitArgs OpSign pssMech (encodePssParams "SHA256" "SHA256" 65)
       (Just badKey) Nothing Nothing))
   assertEqual "valid passes params" CKR_KEY_HANDLE_INVALID

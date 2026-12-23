@@ -1265,7 +1265,7 @@ ossl4StaticCapsBuild () = forceCaps BackendCaps
   , bcParamNotes = Map.fromList
       (osslCipherNotes t16CipherSpecs
          ++ osslMacNotes t16DigestAlgs ++
-       [ ("RSA-PSS", "salt 0..64; hash/MGF any probed fixed-width digest")
+       [ ("RSA-PSS", "salt up to the key limit; hash/MGF any probed fixed-width digest")
        , ("RSA-OAEP", "label free; hash/MGF any probed fixed-width digest; input bound k-2*hLen-2")
        , ("ECDH", "raw x-coordinate secret; base/peer DER on one NIST prime curve")
        , ("ECDH-COFACTOR", "cofactor-multiplied; no-op on h=1 curves, threaded honestly")
