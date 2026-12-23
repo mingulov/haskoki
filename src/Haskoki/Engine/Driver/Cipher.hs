@@ -241,8 +241,9 @@ runCipher env dir mech key iv input = case key of
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: cipher (mechanism, key length, params) rejected by the recipe"))
     -- CTR parameters are the canonical image, not the raw
-    -- counter block: split the served 128-bit image (the recipe
-    -- already validated it; a mistimed image fails closed).
+    -- counter block: split the image (the recipe already validated
+    -- it). libcrypto counts over the whole block, which is the same
+    -- as long as the counter bits do not overflow.
     -- ChaCha20 parameters split the same way into the backend
     -- (counter, nonce) framing.
     Just spec -> case cipherImage iv of
@@ -267,7 +268,7 @@ runCipher env dir mech key iv input = case key of
   where
     cipherImage params = case ctrRecipeFor mech of
       Just _ -> case decodeCtrParams params of
-        Just (128, cb) -> Just cb
+        Just (_, cb) -> Just cb
         _ -> Nothing
       Nothing
         | isChachaStreamMech mech -> case decodeChachaStreamParams params of

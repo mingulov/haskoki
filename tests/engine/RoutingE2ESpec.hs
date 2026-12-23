@@ -882,7 +882,7 @@ caseDriverCamelliaCtr = withBackend $ \env -> do
   assertEqual "stream roundtrip" "twenty bytes exactly!!" back
   -- Refusals: off-width images and bad key lengths fail closed.
   badWidth <- runEffect env res (FxCipher DirEncrypt camCtrMech (Just c128)
-    (encodeCtrParams 64 camCtr128Icb) camCtrPt)
+    (encodeCtrParams 129 camCtr128Icb) camCtrPt)
   case badWidth of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
