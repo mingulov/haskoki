@@ -196,21 +196,22 @@ slhdsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
 
 -- | The refusal for parameters outside a mechanism's curve table: a
 -- curve this mechanism does not serve (a served name of another
--- family, or a well-formed DER OID, name string or explicit domain)
--- against bytes that are no EC parameters at all.
+-- family, or a well-formed DER OID) against malformed bytes and the
+-- representations that are not served (curve names, explicit
+-- domains).
 curveRefusal :: ByteString -> KeyDeny
 curveRefusal params
   | known || wellFormed = KeyDeny CKR_CURVE_NOT_SUPPORTED
       ("unsupported curve: " ++ show params)
   | otherwise = KeyDeny CKR_DOMAIN_PARAMS_INVALID
-      ("malformed EC parameters: " ++ show params)
+      ("malformed or unserved form of EC parameters: " ++ show params)
   where
     known = params `elem`
       ([n | (n, _, _, _) <- curveTable] ++ [n | (n, _, _, _) <- edwardsTable]
         ++ [n | (n, _, _) <- montgomeryTable])
     wellFormed = case BS.unpack (BS.take 2 params) of
       [tag, len]
-        | tag `elem` [0x06, 0x13, 0x30] -> derLength len (BS.drop 2 params)
+        | tag == 0x06 -> derLength len (BS.drop 2 params)
       _ -> False
     derLength len body
       | len > 0, len < 0x80 = BS.length body == fromIntegral len

@@ -745,6 +745,7 @@ static void refusalCodeChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   {
     static CK_BYTE badOid[] = { 0x06, 0x03, 0x2a, 0x03, 0x04 };
     static CK_BYTE junk[] = { 0xff, 0x01, 0x02 };
+    static CK_BYTE curveName[] = "\x13\x09secp256r1";
     static const CK_MECHANISM_TYPE pairs[] = {
       CKM_EC_KEY_PAIR_GEN, CKM_EC_EDWARDS_KEY_PAIR_GEN,
       CKM_EC_MONTGOMERY_KEY_PAIR_GEN,
@@ -759,6 +760,10 @@ static void refusalCodeChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
       pubT[0].ulValueLen = sizeof(junk);
       rv = f->C_GenerateKeyPair(sess, &kp, pubT, 1, NULL_PTR, 0, &a, &b);
       CHECKC(rv == CKR_DOMAIN_PARAMS_INVALID, "malformed EC parameters");
+      pubT[0].pValue = curveName;
+      pubT[0].ulValueLen = sizeof(curveName) - 1;
+      rv = f->C_GenerateKeyPair(sess, &kp, pubT, 1, NULL_PTR, 0, &a, &b);
+      CHECKC(rv == CKR_DOMAIN_PARAMS_INVALID, "curve name instead of an OID");
     }
   }
 
@@ -4660,7 +4665,7 @@ int main(int argc, char **argv) {
                             dtmpl, 6, &bad);
         CHECKC(rv == CKR_WRAPPED_KEY_INVALID, "tampered blob refused");
         CHECKC(bad == 0, "refused unwrap writes no handle");
-        if (rv != CKR_ENCRYPTED_DATA_INVALID) {
+        if (rv != CKR_WRAPPED_KEY_INVALID) {
           printf("crypto: diag: unwrap tamper rv=0x%lx blobLen=%lu\n",
                  (unsigned long) rv, (unsigned long) blobLen);
         }
@@ -4734,6 +4739,44 @@ int main(int argc, char **argv) {
                           kwpdtmpl, 6, &kwpUnwrapped);
       CHECKC(rv == CKR_OK && kwpUnwrapped != 0 && kwpUnwrapped != targetKey,
              "kwp unwrap mints a distinct key");
+    }
+    /* The unwrapped length must suit the key type and the template. */
+    {
+      CK_KEY_TYPE gkt = CKK_GENERIC_SECRET;
+      CK_ULONG len20 = 20, len24 = 24;
+      CK_BYTE v20[20] = { 7 };
+      CK_ATTRIBUTE src[] = {
+        { CKA_CLASS, &ckcls, sizeof(ckcls) },
+        { CKA_KEY_TYPE, &gkt, sizeof(gkt) },
+        { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+        { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+        { CKA_VALUE, v20, sizeof(v20) }
+      };
+      CK_ATTRIBUTE dst[] = {
+        { CKA_CLASS, &ckcls, sizeof(ckcls) },
+        { CKA_KEY_TYPE, &gkt, sizeof(gkt) },
+        { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+        { CKA_VALUE_LEN, &len24, sizeof(len24) }
+      };
+      CK_MECHANISM lm = { CKM_AES_KEY_WRAP_KWP, NULL_PTR, 0 };
+      CK_OBJECT_HANDLE h20 = 0, out = 0;
+      CK_BYTE lblob[64];
+      CK_ULONG lblobLen = sizeof(lblob);
+      rv = f->C_CreateObject(wsess, src, 5, &h20);
+      CHECKC(rv == CKR_OK && h20 != 0, "20-byte secret imports");
+      rv = f->C_WrapKey(wsess, &lm, wrapKey, h20, lblob, &lblobLen);
+      CHECKC(rv == CKR_OK, "20-byte secret wraps");
+      rv = f->C_UnwrapKey(wsess, &lm, wrapKey, lblob, lblobLen, dst, 4, &out);
+      CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE && out == 0,
+             "CKA_VALUE_LEN 24 for 20 bytes refused");
+      dst[1].pValue = &akt;
+      rv = f->C_UnwrapKey(wsess, &lm, wrapKey, lblob, lblobLen, dst, 3, &out);
+      CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE && out == 0,
+             "20 bytes as an AES key refused");
+      dst[1].pValue = &gkt;
+      dst[3].pValue = &len20;
+      rv = f->C_UnwrapKey(wsess, &lm, wrapKey, lblob, lblobLen, dst, 4, &out);
+      CHECKC(rv == CKR_OK && out != 0, "matching CKA_VALUE_LEN unwraps");
     }
     /* AES-KW-PKCS7 object path: the 16-byte target pads to 24 and
      * wraps to 32 (+8 IV) under a caller IV; unwrap under the same

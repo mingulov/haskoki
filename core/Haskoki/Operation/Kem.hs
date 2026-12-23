@@ -266,8 +266,8 @@ checkKemSecret tmpl
 -- parameter set carrying the decapsulate mark, and the secret
 -- template must describe a 32-byte secret (generic-secret or
 -- AES-256). The answer completes exactly one pending secret
--- object. Wrong key types and the wrong key half refuse
--- @CKR_KEY_TYPE_INCONSISTENT@ (the encaps precedent).
+-- object. A bad handle, a wrong key type and the wrong key half
+-- answer the unwrapping-key codes, the ones C_DecapsulateKey lists.
 planKemDecaps
   :: Model -> SessionState -> MechanismId -> ExternalHandle -> KemAlg
   -> ByteString -> [(AttributeType, AttributeValue)]
@@ -281,16 +281,16 @@ planKemDecaps model st mech h alg ct tmpl
         ("ciphertext length " ++ show (BS.length ct)
           ++ " mismatches " ++ show (kemCtLen alg)))
   | otherwise = case resolveHandle model h of
-      Nothing -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
+      Nothing -> KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_HANDLE_INVALID
         "unknown or destroyed key handle")
       Just ost
-        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
+        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_HANDLE_INVALID
             "object not visible in this session")
         | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkMlKem) ->
-            KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+            KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT
               "key is not an ML-KEM key")
         | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPrivateKey) ->
-            KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+            KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT
               "key is not a private key")
         | Map.lookup AttrKemAlg (osAttrs ost) /= Just (ValULong (fromIntegral (kemAlgNum alg))) ->
             KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
