@@ -439,8 +439,10 @@ static void validation_flags(CK_SESSION_HANDLE s) {
          CKR_OK, T, "last operation");
   CHECK(flags == 0, "%s: no validation claimed", T);
   flags = 5;
-  EXPECT(F->C_GetSessionValidationFlags(s, 2, &flags), CKR_FUNCTION_FAILED, T,
-         "unknown type");
+  EXPECT(F->C_GetSessionValidationFlags(s, 2, &flags), CKR_OK, T,
+         "a type without a name");
+  CHECK(flags == 0, "%s: no flag of that type either", T);
+  flags = 5;
   EXPECT(F->C_GetSessionValidationFlags(0xFFFFFF, CKS_LAST_VALIDATION_OK,
                                         &flags),
          CKR_SESSION_HANDLE_INVALID, T, "unknown session");
