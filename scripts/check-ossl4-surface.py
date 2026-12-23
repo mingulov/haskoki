@@ -35,7 +35,9 @@ BANNED_CODE = [
     r"&\s*OPENSSL_cleanup\b",
     r"(?<![A-Za-z_])OPENSSL_atexit\s*\(",
     r"&\s*OPENSSL_atexit\b",
-    r"\bOPENSSL_init_crypto\s*\(",
+    # One form is allowed: it only keeps libcrypto from reading the
+    # configuration file of the application.
+    r"\bOPENSSL_init_crypto\s*\((?!OPENSSL_INIT_NO_LOAD_CONFIG, NULL\);)",
     r"\bOpenSSL_add_all_[A-Za-z_]+\s*\(",
     r"\bERR_free_strings\s*\(",
     r"\bEVP_cleanup\s*\(",
