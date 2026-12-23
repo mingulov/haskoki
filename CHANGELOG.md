@@ -10,7 +10,7 @@ Bug-fix release. Detail in
 - `CKA_UNIQUE_ID` on every storage object, `CKA_NAME_HASH_ALGORITHM` on
   certificates, `CKF_EC_*` flags of the EC mechanisms.
 - RSA key generation from 1024 bits, generic secrets up to 1024 bytes,
-  curve names for Edwards and Montgomery keys.
+  curve names for Montgomery keys.
 
 ### Changed
 

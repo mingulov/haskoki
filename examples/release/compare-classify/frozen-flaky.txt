@@ -11,3 +11,13 @@
 # variance on shared runners. Follow-up: upstream report and/or
 # Minerva-grade analysis (0.6.0 P-07 triage input).
 skipped passed security/test_cve_regression.py::TestECDSATimingBasic::test_ecdsa_timing_variance
+# unwrap-malformed-rsa: the test wraps a new RSA-2048 key with
+# CKM_AES_KEY_WRAP, which needs a multiple of 8 bytes. About one key in
+# five has such a length; then the test runs and passes, else it is
+# skipped. 48 runs on one module (0.7.2.0): 7 passed, 41 skipped, each
+# time as the length says. 0.7.1.0 could not unwrap private keys and
+# always skipped.
+skipped passed ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[rsa-swap_asym_class_secret_type]
+passed skipped ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[rsa-swap_asym_class_secret_type]
+skipped passed ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[rsa-swap_secret_class_asym_type]
+passed skipped ckr/test_ckr_object.py::TestMalformedObjectUnwrap::test_unwrap_malformed_template[rsa-swap_secret_class_asym_type]

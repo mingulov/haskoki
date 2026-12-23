@@ -27469,8 +27469,7 @@
         "flags": [
           "CKF_GENERATE_KEY_PAIR",
           "CKF_EC_F_P",
-          "CKF_EC_OID",
-          "CKF_EC_CURVENAME"
+          "CKF_EC_OID"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,

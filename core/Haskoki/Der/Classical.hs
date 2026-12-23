@@ -278,8 +278,8 @@ montgomeryNameOfOid oid = case find hit montgomeryTable of
 
 -- | The engine name for a @CKA_EC_PARAMS@ value across the
 -- Weierstrass, Edwards and Montgomery tables: a DER OID, or the
--- curveName form that PKCS#11 also defines for the Edwards and
--- Montgomery curves ('Nothing' for anything else). The single
+-- curveName form of the Montgomery curves ('Nothing' for
+-- anything else). The single
 -- source shared by the core read view and the FFI wire decoder.
 ecParamsNameOfOid :: ByteString -> Maybe ByteString
 ecParamsNameOfOid oid = case curveNameOfOid oid of
@@ -290,14 +290,15 @@ ecParamsNameOfOid oid = case curveNameOfOid oid of
       Just name -> Just name
       Nothing -> lookup oid curveNameForms
 
--- | The curveName values as DER PrintableStrings.
+-- | The served curveName values as DER PrintableStrings. The Edwards
+-- names are refused: such a key follows RFC 8032 (a parameter selects
+-- Ed25519ctx, Ed448 needs one), while the OID always means pure mode,
+-- and only that is served.
 curveNameForms :: [(ByteString, ByteString)]
 curveNameForms =
   [ (BS.pack [0x13, fromIntegral (BC8.length curveName)] <> curveName, name)
   | (curveName, name) <-
-      [ ("edwards25519", "Ed25519"), ("edwards448", "Ed448")
-      , ("curve25519", "X25519"), ("curve448", "X448")
-      ]
+      [("curve25519", "X25519"), ("curve448", "X448")]
   ]
 
 -- | Coordinate width in bytes for a DER Montgomery OID.
