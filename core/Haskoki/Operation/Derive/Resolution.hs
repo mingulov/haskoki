@@ -43,7 +43,7 @@ import Haskoki.Recipe.Ike
   , maxIkeOutput
   )
 import Haskoki.Recipe.ByteOps
-  ( byteOpsBaseKeyOk
+  ( byteOpsBaseClassOk
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Types (ExternalHandle (..), ObjectId, ReturnCode (..))
@@ -166,8 +166,8 @@ resolveAuxKey typeOk label model st dMech auxN =
 
 -- | Byte-op base\/aux type check over object state.
 byteOpsBaseOkState :: ObjectState -> Bool
-byteOpsBaseOkState ost = case Map.lookup AttrKeyType (osAttrs ost) of
-  Just (ValULong kty) -> byteOpsBaseKeyOk kty
+byteOpsBaseOkState ost = case Map.lookup AttrClass (osAttrs ost) of
+  Just (ValULong cls) -> byteOpsBaseClassOk cls
   _ -> False
 
 -- | The output ceiling by kind: the single-shot rows cap at
