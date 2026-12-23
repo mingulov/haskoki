@@ -3,8 +3,8 @@
 Three header mechanisms, @CKM_SP800_108_COUNTER_KDF@,
 @CKM_SP800_108_FEEDBACK_KDF@, @CKM_SP800_108_DOUBLE_PIPELINE_KDF@
 (NIST SP 800-108 section 5.1\/5.2\/5.3 over an HMAC PRF). Parameters
-are the canonical frame (@sp800-params\/1@: @prf:u8 rWidth:u8
-lWidth:u8 ivLen:u64be iv fixedLen:u64be fixed@); the mode rides
+are the canonical frame (@sp800-params\/1@: the PRF, the IV and the
+pieces of the PRF input in the caller's order); the mode rides
 the mechanism. The output length arrives via the derived
 template's @CKA_VALUE_LEN@, capped by 'maxSp800Total', and must
 fit the DKM-length width (L does not fit = typed refusal).
@@ -36,7 +36,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (Sp800Exec (..), Sp800Prf (..), sp800ParamsFor)
-import Haskoki.FFI.NativeParams (Sp800DataParam (..), sp800StructToCanonical)
+import Haskoki.FFI.NativeParams (sp800StructToCanonical)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -55,10 +55,15 @@ import Haskoki.Operation.KeyManagement
   , ckoSecretKey
   )
 import Haskoki.Recipe.Sp800108
-  ( Sp800Mode (..)
+  ( Sp800Int (..)
+  , Sp800LengthOf (..)
+  , Sp800Mode (..)
   , Sp800Params (..)
   , Sp800Recipe (..)
+  , Sp800Segment (..)
+  , decodeSp800Lens
   , decodeSp800Params
+  , encodeSp800Lens
   , encodeSp800Params
   , maxSp800Fixed
   , maxSp800Total
@@ -93,6 +98,7 @@ import Haskoki.Types
   , Revision (..)
   , SlotId (..)
   )
+import Sp800Frame (sp800Frame, sp800FrameInput)
 import TestSession (testSession)
 
 spec :: TestTree
@@ -142,59 +148,71 @@ caseCodec = do
 -- | The oracle-profile frame: HMAC-SHA256 (code 4), 32-bit
 -- counter, 32-bit length, the label/0x00/context fixed input.
 oracleFrame :: BS.ByteString
-oracleFrame = encodeSp800Params 4 32 32 BS.empty oracleFixed
+oracleFrame = sp800Frame 4 32 32 BS.empty oracleFixed
 
 oracleFixed :: BS.ByteString
 oracleFixed = "SP800-108 test label" <> "\x00" <> "SP800-108 test context"
 
+-- | One recipe row by mechanism.
+rowOf :: Word64 -> IO Sp800Recipe
+rowOf mid = maybe (assertFailure "row unresolved") pure (sp800RecipeFor (MechanismId mid))
+
 caseParams :: IO ()
 caseParams = do
-  assertEqual "round-trip"
-    (Just (Sp800Params 4 32 32 BS.empty oracleFixed))
+  let big = Sp800Int False
+      small = Sp800Int True
+      every = Sp800Params 14 (BS.pack [0 .. 15])
+        [ Sp800Bytes "a", Sp800Iteration Nothing, Sp800Count (small 8)
+        , Sp800Length Sp800Segments (big 24), Sp800Bytes ""
+        , Sp800Iteration (Just (big 32)), Sp800Length Sp800Keys (small 16) ]
+  assertEqual "round-trip" (Just (Sp800Params 4 BS.empty (sp800FrameInput 32 32 oracleFixed)))
     (decodeSp800Params oracleFrame)
-  let iv = BS.pack [0 .. 15]
-  assertEqual "iv round-trip"
-    (Just (Sp800Params 4 32 32 iv oracleFixed))
-    (decodeSp800Params (encodeSp800Params 4 32 32 iv oracleFixed))
+  assertEqual "every segment round-trips" (Just every)
+    (decodeSp800Params (encodeSp800Params every))
   -- PRF codes are the kdfCodeDigest space (1..13) plus AES-CMAC
-  -- (14); 0 and 15+ refuse.
-  assertEqual "prf 0 refuses" Nothing
-    (decodeSp800Params (encodeSp800Params 0 32 32 BS.empty oracleFixed))
-  assertEqual "prf 15 refuses" Nothing
-    (decodeSp800Params (encodeSp800Params 15 32 32 BS.empty oracleFixed))
-  -- Widths are one of 8/16/24/32 bits.
-  mapM_ (\w -> assertEqual ("r width " ++ show w ++ " decodes") True $
-    case decodeSp800Params (encodeSp800Params 4 w 32 BS.empty oracleFixed) of
-      Just p -> spCounterBits p == w
-      Nothing -> False) [8, 16, 24, 32]
-  mapM_ (\w -> assertEqual ("r width " ++ show w ++ " refuses") Nothing
-    (decodeSp800Params (encodeSp800Params 4 w 32 BS.empty oracleFixed)))
-    [0, 7, 33, 64]
-  assertEqual "l width 7 refuses" Nothing
-    (decodeSp800Params (encodeSp800Params 4 32 7 BS.empty oracleFixed))
-  -- Truncation, trailing bytes, and over-ceiling inputs refuse.
-  assertEqual "truncated refuses" Nothing
-    (decodeSp800Params (BS.take (BS.length oracleFrame - 1) oracleFrame))
-  assertEqual "short refuses" Nothing
-    (decodeSp800Params (BS.take 3 oracleFrame))
-  assertEqual "trailing refuses" Nothing
-    (decodeSp800Params (oracleFrame <> "x"))
-  let big = BS.replicate (maxSp800Fixed + 1) 0x41
-  assertEqual "over-ceiling fixed refuses" Nothing
-    (decodeSp800Params (encodeSp800Params 4 32 32 BS.empty big))
-  -- Mode/IV consistency needs the recipe: only feedback rows
-  -- take an IV.
-  case sp800RecipeFor (MechanismId ckm_SP800_108_COUNTER_KDF) of
-    Nothing -> assertFailure "COUNTER unresolved"
-    Just r -> do
-      assertEqual "counter frame valid" True (sp800ParamsValid r oracleFrame)
-      assertEqual "counter iv refused" False
-        (sp800ParamsValid r (encodeSp800Params 4 32 32 "iv" oracleFixed))
-      assertEqual "junk refused" False (sp800ParamsValid r "junk")
-  case sp800RecipeFor (MechanismId ckm_SP800_108_FEEDBACK_KDF) of
-    Nothing -> assertFailure "FEEDBACK unresolved"
-    Just r -> assertEqual "feedback iv valid" True
-      (sp800ParamsValid r (encodeSp800Params 4 32 32 "iv" oracleFixed))
+  -- (14); 0 and 15+ refuse. Widths are one of 8/16/24/32 bits.
+  let refuses label frame = assertEqual (label ++ " refuses") Nothing (decodeSp800Params frame)
+  refuses "prf 0" (sp800Frame 0 32 32 BS.empty oracleFixed)
+  refuses "prf 15" (sp800Frame 15 32 32 BS.empty oracleFixed)
+  mapM_ (\w -> assertEqual ("width " ++ show w) True
+    (decodeSp800Params (sp800Frame 4 w w BS.empty oracleFixed) /= Nothing)) [8, 16, 24, 32]
+  mapM_ (\w -> refuses ("width " ++ show w) (sp800Frame 4 w 32 BS.empty oracleFixed)) [7, 33, 64]
+  refuses "truncated" (BS.take (BS.length oracleFrame - 1) oracleFrame)
+  refuses "short" (BS.take 3 oracleFrame)
+  refuses "unknown segment" (oracleFrame <> "x")
+  refuses "over-ceiling bytes"
+    (sp800Frame 4 32 32 BS.empty (BS.replicate (maxSp800Fixed + 1) 0x41))
+  -- The rules of the modes.
+  counter <- rowOf ckm_SP800_108_COUNTER_KDF
+  feedback <- rowOf ckm_SP800_108_FEEDBACK_KDF
+  pipeline <- rowOf ckm_SP800_108_DOUBLE_PIPELINE_KDF
+  let check label want row iv input = assertEqual label want
+        (sp800ParamsValid row (encodeSp800Params (Sp800Params 4 iv input)))
+      iter = Sp800Iteration (Just (big 32))
+      chain = Sp800Iteration Nothing
+      count = Sp800Count (big 32)
+      len = Sp800Length Sp800Keys (big 32)
+  check "counter mode" True counter "" [iter]
+  check "counter mode, any order" True counter "" [len, Sp800Bytes "x", iter]
+  check "counter mode with an IV" False counter "iv" [iter]
+  check "counter mode without a format" False counter "" [chain]
+  check "counter mode with a second counter" False counter "" [iter, count]
+  check "no iteration variable" False counter "" [Sp800Bytes "x", len]
+  check "two iteration variables" False counter "" [iter, iter]
+  check "two lengths" False counter "" [iter, len, len]
+  check "feedback" True feedback "iv" [chain, count, len]
+  check "feedback without a counter" True feedback "" [chain]
+  check "feedback with two counters" False feedback "" [chain, count, count]
+  check "feedback with a format" False feedback "" [iter]
+  check "double pipeline" True pipeline "" [chain, count, len]
+  check "double pipeline with an IV" False pipeline "iv" [chain]
+  check "double pipeline with a format" False pipeline "" [iter]
+  assertEqual "junk refused" False (sp800ParamsValid counter "junk")
+  -- The key lengths of an effect.
+  assertEqual "one key sends no lengths" BS.empty (encodeSp800Lens [48])
+  assertEqual "one key has the total" (Just [48]) (decodeSp800Lens 48 BS.empty)
+  assertEqual "several keys" (Just [16, 32]) (decodeSp800Lens 48 (encodeSp800Lens [16, 32]))
+  assertEqual "another total" Nothing (decodeSp800Lens 47 (encodeSp800Lens [16, 32]))
   assertEqual "output ceiling" 65536 maxSp800Total
   assertEqual "fixed ceiling" 65536 maxSp800Fixed
 
@@ -213,89 +231,18 @@ casePrfCodes = do
   assertEqual "blake hmac has no code" Nothing
     (sp800PrfCodeFor (MechanismId ckm_BLAKE2B_256_HMAC))
 
--- | The oracle-profile data params: iteration first, label /
--- separator / context byte arrays, DKM length last.
-oracleDataParams :: [Sp800DataParam]
-oracleDataParams =
-  [ Sp800Iter False 32
-  , Sp800Bytes "SP800-108 test label"
-  , Sp800Bytes "\x00"
-  , Sp800Bytes "SP800-108 test context"
-  , Sp800DkmLen 1 False 32
-  ]
-
 caseStruct :: IO ()
 caseStruct = do
-  assertEqual "canonical profile translates" (Just oracleFrame)
-    (sp800StructToCanonical Sp800Counter ckm_SHA256_HMAC
-      oracleDataParams BS.empty 0)
-  assertEqual "general prf names the same frame" (Just oracleFrame)
-    (sp800StructToCanonical Sp800Counter ckm_SHA256_HMAC_GENERAL
-      oracleDataParams BS.empty 0)
-  let iv = BS.pack [0 .. 15]
-  assertEqual "feedback keeps its iv"
-    (Just (encodeSp800Params 4 32 32 iv oracleFixed))
-    (sp800StructToCanonical Sp800Feedback ckm_SHA256_HMAC
-      oracleDataParams iv 0)
-  assertEqual "minimal pair translates with empty fixed"
-    (Just (encodeSp800Params 4 16 24 BS.empty BS.empty))
-    (sp800StructToCanonical Sp800Counter ckm_SHA256_HMAC
-      [Sp800Iter False 16, Sp800DkmLen 1 False 24] BS.empty 0)
-  -- The DKM length is optional; the frame records width 0.
-  assertEqual "no dkm length"
-    (Just (encodeSp800Params 4 32 0 BS.empty oracleFixed))
-    (sp800StructToCanonical Sp800Counter ckm_SHA256_HMAC
-      (init oracleDataParams) BS.empty 0)
-  assertEqual "aes-cmac prf"
-    (Just (encodeSp800Params 14 32 32 BS.empty oracleFixed))
-    (sp800StructToCanonical Sp800Counter ckm_AES_CMAC
-      oracleDataParams BS.empty 0)
-  -- Off-profile shapes refuse.
-  let bad label ps iv' add prf =
-        assertEqual label Nothing
-          (sp800StructToCanonical Sp800Counter prf ps iv' add)
-      good = ckm_SHA256_HMAC
-  bad "little-endian counter refuses"
-    (Sp800Iter True 32 : drop 1 oracleDataParams) BS.empty 0 good
-  bad "little-endian dkm refuses"
-    (init oracleDataParams ++ [Sp800DkmLen 1 True 32]) BS.empty 0 good
-  bad "wide counter refuses"
-    (Sp800Iter False 64 : drop 1 oracleDataParams) BS.empty 0 good
-  bad "wide dkm refuses"
-    (init oracleDataParams ++ [Sp800DkmLen 1 False 64]) BS.empty 0 good
-  bad "segments method refuses"
-    (init oracleDataParams ++ [Sp800DkmLen 2 False 32]) BS.empty 0 good
-  bad "iteration must lead"
-    (drop 1 oracleDataParams ++ [Sp800Iter False 32]) BS.empty 0 good
-  bad "dkm must trail"
-    (oracleDataParams ++ [Sp800Bytes "x"]) BS.empty 0 good
-  bad "lone iteration refuses" [Sp800Iter False 32] BS.empty 0 good
-  bad "empty params refuse" [] BS.empty 0 good
-  bad "rsa is no prf" oracleDataParams BS.empty 0 ckm_SHA256_RSA_PKCS
-  bad "unserved hmac is no prf" oracleDataParams BS.empty 0 ckm_MD2_HMAC
-  bad "additional keys refuse" oracleDataParams BS.empty 1 good
-  bad "counter iv refuses" oracleDataParams "iv" 0 good
-  assertEqual "feedback iv-empty translates" (Just oracleFrame)
-    (sp800StructToCanonical Sp800Feedback ckm_SHA256_HMAC
-      oracleDataParams BS.empty 0)
-  assertEqual "double-pipeline iv refuses" Nothing
-    (sp800StructToCanonical Sp800DoublePipeline ckm_SHA256_HMAC
-      oracleDataParams "iv" 0)
-  -- Feedback and double-pipeline callers send the iteration
-  -- variable as a NULL/0 placeholder (lane r56: those modes
-  -- have no counter); the frame records width 32, inert
-  -- downstream. Counter mode refuses the placeholder (it
-  -- needs its width).
-  let noIter = Sp800IterAbsent : drop 1 oracleDataParams
-  assertEqual "feedback absent-iter translates" (Just oracleFrame)
-    (sp800StructToCanonical Sp800Feedback ckm_SHA256_HMAC
-      noIter BS.empty 0)
-  assertEqual "double-pipeline absent-iter translates" (Just oracleFrame)
-    (sp800StructToCanonical Sp800DoublePipeline ckm_SHA256_HMAC
-      noIter BS.empty 0)
-  assertEqual "counter absent-iter refuses" Nothing
-    (sp800StructToCanonical Sp800Counter ckm_SHA256_HMAC
-      noIter BS.empty 0)
+  let input = sp800FrameInput 32 32 oracleFixed
+      iv = BS.pack [0 .. 15]
+  assertEqual "hmac prf" (Just (encodeSp800Params (Sp800Params 4 iv input)))
+    (sp800StructToCanonical ckm_SHA256_HMAC input iv)
+  assertEqual "general names the same prf" (Just oracleFrame)
+    (sp800StructToCanonical ckm_SHA256_HMAC_GENERAL input BS.empty)
+  assertEqual "aes-cmac prf" (Just (encodeSp800Params (Sp800Params 14 BS.empty input)))
+    (sp800StructToCanonical ckm_AES_CMAC input BS.empty)
+  assertEqual "rsa is no prf" Nothing (sp800StructToCanonical ckm_SHA256_RSA_PKCS input BS.empty)
+  assertEqual "unserved hmac is no prf" Nothing (sp800StructToCanonical ckm_MD2_HMAC input BS.empty)
 
 -- planDerive pins (light model harness: one secret base key + handle)
 -- ---------------------------------------------------------------------------
@@ -354,7 +301,8 @@ expectDeny label code plan = case plan of
 caseDriverMap :: IO ()
 caseDriverMap = do
   assertEqual "covered pair decodes"
-    (Just (Sp800Exec Sp800Counter (Sp800Hmac D_SHA256) 32 32 32 BS.empty oracleFixed))
+    (Just (Sp800Exec Sp800Counter (Sp800Hmac D_SHA256) 32 BS.empty
+      (sp800FrameInput 32 32 oracleFixed)))
     (sp800ParamsFor counterMech oracleFrame)
   assertEqual "junk refuses" Nothing (sp800ParamsFor counterMech "junk")
   assertEqual "other mechanism uncovered" Nothing
@@ -385,20 +333,20 @@ casePlan = do
       (encodeDeriveParams oracleFrame [derivedTmpl (maxSp800Total + 1)]))
   -- A total whose bit-length does not fit the L width refuses
   -- typed (320 bits need more than 8).
-  let narrow = encodeSp800Params 4 32 8 BS.empty oracleFixed
+  let narrow = sp800Frame 4 32 8 BS.empty oracleFixed
   expectDeny "L does not fit" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession counterMech baseHandle
       (encodeDeriveParams narrow [derivedTmpl 40]))
   -- Counter mode past 2^r - 1 iterations refuses typed (256
   -- blocks need more than 8 counter bits; the counter never
   -- wraps).
-  let short = encodeSp800Params 4 8 32 BS.empty oracleFixed
+  let short = sp800Frame 4 8 32 BS.empty oracleFixed
   expectDeny "counter does not fit" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession counterMech baseHandle
       (encodeDeriveParams short [derivedTmpl 8192]))
   -- The base key fits the PRF: an HMAC key type goes with its own
   -- HMAC, and AES-CMAC takes an AES key.
-  let cmacFrame = encodeSp800Params 14 32 32 BS.empty oracleFixed
+  let cmacFrame = sp800Frame 14 32 32 BS.empty oracleFixed
       planWith kty frame =
         planDerive defaultRules (mkTypedModel kty) testSession counterMech
           baseHandle (encodeDeriveParams frame [derivedTmpl 16])

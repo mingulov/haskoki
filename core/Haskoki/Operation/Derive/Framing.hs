@@ -14,7 +14,6 @@ module Haskoki.Operation.Derive.Framing
   , decodeHkdfInfo
   , prfHashLen
   , sp800HashLen
-  , sp800LengthFits
   ) where
 
 
@@ -30,8 +29,7 @@ import Haskoki.Recipe.Kdf
   , kdfDigestWidth
   )
 import Haskoki.Recipe.Sp800108
-  ( Sp800Mode (..)
-  , sp800CmacPrf
+  ( sp800CmacPrf
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_HKDF_DATA, ckm_HKDF_DERIVE, ckm_PUB_KEY_FROM_PRIV_KEY)
@@ -156,16 +154,3 @@ sp800HashLen code
   | otherwise = do
       stem <- kdfCodeDigest (fromIntegral code)
       kdfDigestWidth stem
-
--- | SP 800-108 width pre-check: the planned total's bit-length
--- must fit the DKM-length width, and counter mode must fit its
--- iterations in @2^r - 1@ (never wraps). Only well-formed
--- lengths contribute; malformed or missing lengths fall
--- through to 'finish', which reports them with the precise
--- code.
-sp800LengthFits :: Sp800Mode -> Int -> Int -> Int -> [[(AttributeType, AttributeValue)]] -> Bool
-sp800LengthFits mode lBits rBits hashLen tmpls =
-  let total = sum [fromIntegral m | t <- tmpls, (AttrValueLen, ValULong m) <- t] :: Integer
-      n = (total + toInteger hashLen - 1) `div` toInteger hashLen
-  in (lBits == 0 || total * 8 < 2 ^ lBits)
-    && (mode /= Sp800Counter || n <= 2 ^ rBits - 1)

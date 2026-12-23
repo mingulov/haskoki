@@ -2,24 +2,19 @@
 
 Three header mechanisms - @CKM_SP800_108_COUNTER_KDF@,
 @CKM_SP800_108_FEEDBACK_KDF@, @CKM_SP800_108_DOUBLE_PIPELINE_KDF@
-(NIST SP 800-108 section 5.1\/5.2\/5.3 over an HMAC PRF) - share the
-derive shape with a canonical parameter frame (@sp800-params\/1@:
-@prf:u8 rWidth:u8 lWidth:u8 ivLen:u64be iv fixedLen:u64be
-fixed@). The mode rides the mechanism (never the frame); the
-frame carries the engine-local PRF code (the 'kdfCodeDigest'
-space), the counter width @r@ and DKM-length width @l@ (each in
-bits, one of 8\/16\/24\/32), the feedback IV (empty unless
-feedback mode), and the flattened fixed input (byte arrays in
-parameter order, separators included; the DKM length @L@ itself
-is computed at execution from the derived length, so it always
-equals it by construction).
+(NIST SP 800-108 section 5.1\/5.2\/5.3 over an HMAC or AES-CMAC PRF) -
+share the derive shape with a canonical parameter frame
+(@sp800-params\/1@): the engine-local PRF code (the 'kdfCodeDigest'
+space), the feedback IV, and the PRF input as the caller lists it, one
+'Sp800Segment' per @CK_PRF_DATA_PARAM@. The mode rides the mechanism,
+never the frame. The values of the counters, of the iteration variable
+and of the DKM length are computed at execution.
 
-The served profile is the canonical one: big-endian counter and
-length, iteration variable first, DKM length last, single output.
-Profile rules (parameter order, PRF family, endianness,
-additional-keys refusal) live in the FFI struct decoder; this
-module owns the canonical codec, the frame grammar, and the
-ceilings ('maxSp800Total', 'maxSp800Fixed'). Pure core only.
+The segments stand in any order. 'sp800ParamsValid' has the rules of
+PKCS#11 section 6.42.3-6.42.5: one iteration variable, with a counter
+format in counter mode only; a separate counter outside counter mode
+only; one DKM length at most. A key handle as a segment is not served.
+Pure core only.
 
 Consumers:
 
@@ -41,6 +36,14 @@ module Haskoki.Recipe.Sp800108
   ( Sp800Mode (..)
   , Sp800Recipe (..)
   , Sp800Params (..)
+  , Sp800Segment (..)
+  , Sp800Int (..)
+  , Sp800LengthOf (..)
+  , sp800Widths
+  , sp800Blocks
+  , sp800LengthFits
+  , encodeSp800Lens
+  , decodeSp800Lens
   , sp800Recipes
   , sp800RecipeFor
   , sp800Codec
@@ -78,16 +81,36 @@ data Sp800Recipe = Sp800Recipe
   , rsMode :: !Sp800Mode
   } deriving (Eq, Show)
 
+-- | How a counter or a length is written: byte order and width in
+-- bits (one of 'sp800Widths').
+data Sp800Int = Sp800Int
+  { siLittleEndian :: !Bool
+  , siBits :: !Int
+  } deriving (Eq, Show)
+
+-- | What the DKM length counts: the bytes of the derived keys, or all
+-- PRF output made for them.
+data Sp800LengthOf = Sp800Keys | Sp800Segments
+  deriving (Eq, Show)
+
+-- | One piece of the PRF input.
+data Sp800Segment
+  = Sp800Iteration !(Maybe Sp800Int)
+    -- ^ The counter in counter mode (with its format), the running
+    -- block in the other modes (without one).
+  | Sp800Count !Sp800Int
+    -- ^ The optional counter of the other modes.
+  | Sp800Length !Sp800LengthOf !Sp800Int
+  | Sp800Bytes !ByteString
+  deriving (Eq, Show)
+
 -- | Decoded parameters: the engine-local PRF code (the
--- 'Haskoki.Recipe.Kdf.kdfCodeDigest' space), the counter width
--- @r@ and DKM-length width @l@ in bits, the feedback IV, and
--- the flattened fixed input.
+-- 'Haskoki.Recipe.Kdf.kdfCodeDigest' space), the feedback IV, and
+-- the PRF input in order.
 data Sp800Params = Sp800Params
   { spPrf :: !Word8
-  , spCounterBits :: !Int
-  , spLengthBits :: !Int
   , spIv :: !ByteString
-  , spFixed :: !ByteString
+  , spInput :: ![Sp800Segment]
   } deriving (Eq, Show)
 
 -- | SP 800-108 takes the canonical parameter frame.
@@ -115,45 +138,114 @@ decodeWord64 :: ByteString -> Maybe (Int, ByteString)
 decodeWord64 = takeU64be
 
 -- | Encode the canonical parameter frame.
-encodeSp800Params :: Word8 -> Int -> Int -> ByteString -> ByteString -> ByteString
-encodeSp800Params prf r l iv fixed =
-  BS.singleton prf <> BS.singleton (fromIntegral r) <> BS.singleton (fromIntegral l)
-    <> encodeWord64 (BS.length iv) <> iv
-    <> encodeWord64 (BS.length fixed) <> fixed
+encodeSp800Params :: Sp800Params -> ByteString
+encodeSp800Params (Sp800Params prf iv input) =
+  BS.singleton prf <> sized iv <> foldMap segment input
+  where
+    sized b = encodeWord64 (BS.length b) <> b
+    int (Sp800Int le bits) = BS.pack [if le then 1 else 0, fromIntegral bits]
+    segment (Sp800Iteration Nothing) = BS.singleton 0
+    segment (Sp800Iteration (Just f)) = BS.singleton 1 <> int f
+    segment (Sp800Count f) = BS.singleton 2 <> int f
+    segment (Sp800Length Sp800Keys f) = BS.singleton 3 <> int f
+    segment (Sp800Length Sp800Segments f) = BS.singleton 4 <> int f
+    segment (Sp800Bytes b) = BS.singleton 5 <> sized b
 
 -- | Decode the canonical parameter frame ('Nothing' on an
--- unmapped PRF code, a width outside 8\/16\/24\/32, an
--- over-ceiling input, truncation, or trailing bytes).
+-- unmapped PRF code, an unknown segment, a width outside
+-- 8\/16\/24\/32, an over-ceiling input, or truncation).
 decodeSp800Params :: ByteString -> Maybe Sp800Params
 decodeSp800Params bs = do
   (prf, r1) <- BS.uncons bs
-  (rw, r2) <- BS.uncons r1
-  (lw, r3) <- BS.uncons r2
   if prf == sp800CmacPrf
     then pure ()
     else () <$ kdfCodeDigest (fromIntegral prf)
-  let r = fromIntegral rw
-      l = fromIntegral lw
-  if r `notElem` sp800Widths || (l /= 0 && l `notElem` sp800Widths)
+  (iv, r2) <- sized r1
+  input <- segments r2
+  if BS.length iv + sum [BS.length b | Sp800Bytes b <- input] > maxSp800Fixed
     then Nothing
-    else do
-      (il, r4) <- decodeWord64 r3
-      (iv, r5) <- Just (BS.splitAt il r4)
-      (fl, r6) <- decodeWord64 r5
-      (fixed, rest) <- Just (BS.splitAt fl r6)
-      if BS.length iv /= il || BS.length fixed /= fl || not (BS.null rest)
+    else Just (Sp800Params prf iv input)
+  where
+    sized b = do
+      (n, rest) <- decodeWord64 b
+      if BS.length rest < n then Nothing else Just (BS.splitAt n rest)
+    int b = do
+      (le, r1) <- BS.uncons b
+      (w, r2) <- BS.uncons r1
+      let bits = fromIntegral w
+      if le > 1 || bits `notElem` sp800Widths
         then Nothing
-        else if il + fl > maxSp800Fixed then Nothing
-          else Just (Sp800Params prf r l iv fixed)
+        else Just (Sp800Int (le == 1) bits, r2)
+    segments b = case BS.uncons b of
+      Nothing -> Just []
+      Just (tag, rest) -> do
+        (seg, rest') <- case tag of
+          0 -> Just (Sp800Iteration Nothing, rest)
+          1 -> with (Sp800Iteration . Just) (int rest)
+          2 -> with Sp800Count (int rest)
+          3 -> with (Sp800Length Sp800Keys) (int rest)
+          4 -> with (Sp800Length Sp800Segments) (int rest)
+          5 -> with Sp800Bytes (sized rest)
+          _ -> Nothing
+        (seg :) <$> segments rest'
+    with f = fmap (\(x, rest) -> (f x, rest))
 
--- | Parameter validation: the frame decodes and the IV matches
--- the mode (feedback rows alone take an IV).
+-- | Parameter validation: the frame decodes and its segments and IV
+-- fit the mode.
 sp800ParamsValid :: Sp800Recipe -> ByteString -> Bool
 sp800ParamsValid r params = case decodeSp800Params params of
-  Just p -> case rsMode r of
-    Sp800Feedback -> True
-    _ -> BS.null (spIv p)
   Nothing -> False
+  Just p ->
+    let counters = length [() | Sp800Count _ <- spInput p]
+        iterations = [f | Sp800Iteration f <- spInput p]
+        lengths = length [() | Sp800Length _ _ <- spInput p]
+    in lengths <= 1 && case (rsMode r, iterations) of
+      (Sp800Counter, [Just _]) -> counters == 0 && BS.null (spIv p)
+      (Sp800Feedback, [Nothing]) -> counters <= 1
+      (Sp800DoublePipeline, [Nothing]) -> counters <= 1 && BS.null (spIv p)
+      _ -> False
+
+-- | The PRF outputs one key takes: every key starts a new one
+-- (PKCS#11 section 6.42.6), so a derive of several keys has the sum.
+sp800Blocks :: Integral a => a -> a -> a
+sp800Blocks hashLen n = (n + hashLen - 1) `div` hashLen
+
+-- | Do the values an SP 800-108 derive writes into its PRF input fit
+-- their widths? The DKM length in bits and, where one is written, the
+-- last counter value.
+sp800LengthFits :: Sp800Params -> Int -> [Integer] -> Bool
+sp800LengthFits p hashLen lens = all fits (spInput p)
+  where
+    blocks = sum (map (sp800Blocks (toInteger hashLen)) lens)
+    fits seg = case seg of
+      Sp800Iteration (Just f) -> blocks `within` f
+      Sp800Count f -> blocks `within` f
+      Sp800Length Sp800Keys f -> (sum lens * 8) `within` f
+      Sp800Length Sp800Segments f -> (blocks * toInteger hashLen * 8) `within` f
+      _ -> True
+    within v f = v < 2 ^ siBits f
+
+-- | The lengths of several keys, for the effect: a single key has its
+-- length there already and sends nothing.
+encodeSp800Lens :: [Int] -> ByteString
+encodeSp800Lens lens
+  | length lens < 2 = BS.empty
+  | otherwise = foldMap encodeWord64 lens
+
+-- | The key lengths of an effect with this total.
+decodeSp800Lens :: Int -> ByteString -> Maybe [Int]
+decodeSp800Lens total info
+  | BS.null info = Just [total]
+  | otherwise = do
+      lens <- go info
+      if all (> 0) lens && sum (map toInteger lens) == toInteger total
+        then Just lens else Nothing
+  where
+    go b
+      | BS.null b = Just []
+      | otherwise = do
+          (n, rest) <- decodeWord64 b
+          (n :) <$> go rest
 
 -- | The codec rides every recipe row.
 sp800CodecFor :: Sp800Recipe -> ParameterCodec

@@ -149,7 +149,7 @@ import Haskoki.Recipe.Dh (encodeDhParams)
 import Haskoki.Recipe.Ecdh (encodeEcdhParams)
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
 import Haskoki.Recipe.TlsPrf (encodeTlsPrfParams)
-import Haskoki.Recipe.Sp800108 (encodeSp800Params)
+import Sp800Frame (sp800Frame)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.Pbe (encodePbeParams)
@@ -825,7 +825,7 @@ caseDeriveStampsEveryFamily = withSynth $ \answer -> do
     (encodeIkeParams 4 0 7 auxN ikeNi ikeNr) [kid 32]
   assertDerivedHistory "ike1-aux" poIkeAux False True False False
   poSp800 <- derivePending "sp800" m7 st sp800CounterMech plainH
-    (encodeSp800Params 4 32 32 BS.empty sp800Fixed)
+    (sp800Frame 4 32 32 BS.empty sp800Fixed)
     [[ (AttrClass, ValULong ckoSecretKey)
       , (AttrKeyType, ValULong ckkAes)
       , (AttrValueLen, ValULong 16)

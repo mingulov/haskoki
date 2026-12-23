@@ -90,7 +90,16 @@ import Haskoki.Recipe.Kdf (encodePbkd2Params)
 import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams)
 import Haskoki.Recipe.SlhDsa (SlhdsaHedge (..), encodeSlhdsaParams, encodeSlhdsaPrehashParams)
 import Haskoki.Recipe.Pbe (encodePbeParams)
-import Haskoki.Recipe.Sp800108 (encodeSp800Params, maxSp800Total)
+import Haskoki.Recipe.Sp800108
+  ( Sp800Int (..)
+  , Sp800LengthOf (..)
+  , Sp800Params (..)
+  , Sp800Segment (..)
+  , encodeSp800Lens
+  , encodeSp800Params
+  , maxSp800Total
+  )
+import Sp800Frame (sp800Frame)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
 import Haskoki.Recipe.Otp (encodeHotpParams)
 import Haskoki.Recipe.RsaOaep (encodeOaepParams)
@@ -1893,9 +1902,9 @@ caseDriverSp800 = withBackend $ \env -> do
         runEffect env res (FxDerive mech (Just kiOid) Nothing params BS.empty outLen)
           >>= expectBytes
       fixed = "SP800-108 test label" <> "\x00" <> "SP800-108 test context"
-      counter = encodeSp800Params 4 32 32 BS.empty fixed
-      feedbackIv = encodeSp800Params 4 32 32 (BS.pack [0 .. 15]) fixed
-      feedback = encodeSp800Params 4 32 32 BS.empty fixed
+      counter = sp800Frame 4 32 32 BS.empty fixed
+      feedbackIv = sp800Frame 4 0 32 (BS.pack [0 .. 15]) fixed
+      feedback = sp800Frame 4 0 32 BS.empty fixed
       ctrMech = MechanismId 0x3ac
       fbMech = MechanismId 0x3ad
       dpMech = MechanismId 0x3ae
@@ -1909,10 +1918,10 @@ caseDriverSp800 = withBackend $ \env -> do
         runEffect env shortRes
           (FxDerive ctrMech (Just shortKey) Nothing params BS.empty 40)
           >>= expectBytes
-  noL <- deriveShort (encodeSp800Params 4 32 0 BS.empty fixed)
+  noL <- deriveShort (sp800Frame 4 32 0 BS.empty fixed)
   assertEqual "hmac without dkm length"
     (hex "c4698b40f6b495cbd86a35d85b203ec023ee983e454780404a0ab06085987c49067cf634b1954ab6") noL
-  cmac <- deriveShort (encodeSp800Params 14 32 32 BS.empty fixed)
+  cmac <- deriveShort (sp800Frame 14 32 32 BS.empty fixed)
   assertEqual "counter aes-cmac"
     (hex "876b538e597e36759c5e94024d722ad2f174679e7beb9ba1f2bcb5b011788bfa99416d78c2c9c23a") cmac
   c16 <- derive ctrMech counter 16
@@ -1924,11 +1933,22 @@ caseDriverSp800 = withBackend $ \env -> do
   assertEqual "feedback aes128" (hex "0eb73e600b11c4474e6fb84c226c8b1a") f16
   fi16 <- derive fbMech feedbackIv 16
   assertEqual "feedback iv aes128" (hex "6e5e3e704d682f4c420681f60d46da54") fi16
-  d16 <- derive dpMech counter 16
+  d16 <- derive dpMech feedback 16
   assertEqual "double-pipeline aes128" (hex "12a1627e163bbff00bf9d3daf7eddf92") d16
-  d32 <- derive dpMech counter 32
+  d32 <- derive dpMech feedback 32
   assertEqual "double-pipeline aes256"
     (hex "865126a55ca1386cd245a4b2ba4c29ec21a7d46d4b74c26e899fcc5a39f68b65") d32
+  -- Several keys: each starts a new PRF output, and the length
+  -- counts the keys or all output.
+  let several len = runEffect env res (FxDerive ctrMech (Just kiOid) Nothing
+        (encodeSp800Params (Sp800Params 4 BS.empty
+          [ Sp800Iteration (Just (Sp800Int False 32)), Sp800Bytes fixed
+          , Sp800Length len (Sp800Int False 32) ]))
+        (encodeSp800Lens [16, 20]) 36) >>= expectBytes
+  k36 <- several Sp800Keys
+  s36 <- several Sp800Segments
+  assertEqual "two keys, length of the keys" (hex "0608acf4ef7ba3d40b1ab90ba9e5000632c52d09712e4d090c048419ee6d1bc110727dcb") k36
+  assertEqual "two keys, length of the segments" (hex "ca85ae760e833a65a77d34565d5d85c7f0cf5849dc98b93b4a86b4dbecaee4b62988471a") s36
   -- Typed refusals: junk params, a non-empty info string, and
   -- an over-ceiling length.
   junk <- runEffect env res (FxDerive ctrMech (Just kiOid) Nothing "junk" BS.empty 16)
@@ -1944,7 +1964,7 @@ caseDriverSp800 = withBackend $ \env -> do
   case over of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed sp800 length, got: " ++ show other)
-  let short = encodeSp800Params 4 8 32 BS.empty fixed
+  let short = sp800Frame 4 8 32 BS.empty fixed
   overCtr <- runEffect env res (FxDerive ctrMech (Just kiOid) Nothing short BS.empty 8192)
   case overCtr of
     GotCryptoError (CryptoFailed _) -> pure ()

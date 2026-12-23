@@ -116,11 +116,12 @@ import Haskoki.Recipe.PubPriv
   )
 import Haskoki.Recipe.Sp800108
   ( Sp800Params (..)
-  , Sp800Recipe (..)
   , decodeSp800Params
+  , encodeSp800Lens
   , maxSp800Total
   , sp800AnyBaseKeyOk
   , sp800BaseKeyOk
+  , sp800LengthFits
   , sp800ParamsValid
   , sp800RecipeFor
   )
@@ -614,11 +615,9 @@ planDerive rules model st mech baseH blob
               -- accepted); typed, never a crash.
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "SP800-108 frame rejected after validation")
-              -- The DKM length L is the derived bit-length, so
-              -- it must fit its width, and counter mode must
-              -- fit its iterations in @2^r - 1@; malformed or
-              -- missing lengths fall through to 'finish' (which
-              -- reports them).
+              -- The counter and the DKM length must fit their
+              -- widths; malformed or missing lengths fall through
+              -- to 'finish' (which reports them).
               Just p -> case sp800HashLen (spPrf p) of
                 -- Unreachable post-validation (the frame's PRF
                 -- code maps by construction); typed, never a
@@ -626,14 +625,16 @@ planDerive rules model st mech baseH blob
                 Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                   "SP800-108 PRF has no servable hash length")
                 Just h
-                  | sp800LengthFits (rsMode r) (spLengthBits p)
-                      (spCounterBits p) h tmpls -> finish (osAttrs ost) Nothing tmpls maxSp800Total
+                  | sp800LengthFits p h lens -> finish (osAttrs ost) Nothing tmpls maxSp800Total
                       "derived total exceeds the SP800-108 ceiling"
-                      (FxDerive mech (Just (osId ost)) Nothing spBlob BS.empty)
+                      (FxDerive mech (Just (osId ost)) Nothing spBlob
+                        (encodeSp800Lens (map fromInteger lens)))
                       Nothing
                       CKR_ARGUMENTS_BAD
                   | otherwise -> KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
                       "derived length does not fit the counter/length widths")
+                  where
+                    lens = [ toInteger n | t <- tmpls, (AttrValueLen, ValULong n) <- t ]
   | Just r <- encryptDataRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")

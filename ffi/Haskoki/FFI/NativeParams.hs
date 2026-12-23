@@ -138,7 +138,6 @@ module Haskoki.FFI.NativeParams
   , encryptDataEcbNativeSize
   , normalizePbkd2Params2
   , pbkd2Params2NativeSize
-  , Sp800DataParam (..)
   , sp800StructToCanonical
   , normalizeSp800KdfParams
   , sp800NativeSize
@@ -285,9 +284,14 @@ import Haskoki.Recipe.MlDsa
 import Haskoki.Recipe.SlhDsa (encodeSlhdsaParams, slhdsaRecipeFor)
 import qualified Haskoki.Recipe.SlhDsa as SlhDsa
 import Haskoki.Recipe.Sp800108
-  ( Sp800Mode (..)
+  ( Sp800Int (..)
+  , Sp800LengthOf (..)
+  , Sp800Mode (..)
+  , Sp800Params (..)
+  , Sp800Segment (..)
   , encodeSp800Params
   , sp800PrfCodeFor
+  , sp800Widths
   )
 import Haskoki.Recipe.Kdf (encodePbkd2Params, maxPbkd2Iters)
 import Haskoki.Recipe.RsaOaep (decodeOaepParams, encodeOaepParams, rsaOaepRecipeFor)
@@ -995,90 +999,15 @@ slhdsaPrehashStructToCanonical hedge ctx hashId
       Just h -> Just (SlhDsa.encodeSlhdsaPrehashParams h ctx hashId)
       Nothing -> Nothing
 
--- | One chased SP 800-108 data parameter: the iteration
--- variable (little-endian flag, width in bits), its absence
--- (the NULL\/0 placeholder feedback and double-pipeline callers
--- send - those modes have no counter), a byte-array
--- fixed-input segment, or the DKM-length trailer (method,
--- little-endian flag, width in bits). The IO normalizer parses
--- the native @CK_PRF_DATA_PARAM@ array into these; the pure
--- translator below enforces the canonical profile.
-data Sp800DataParam
-  = Sp800Iter !Bool !Word64
-  | Sp800IterAbsent
-  | Sp800Bytes !ByteString
-  | Sp800DkmLen !Word64 !Bool !Word64
-  deriving (Eq, Show)
-
--- | Pure SP 800-108 translation: the mode, the native PRF
--- mechanism id, the chased data parameters, the chased IV, and
--- the additional-keys count onto the canonical
--- @sp800-params\/1@ image. Only the canonical profile
--- translates: an HMAC or AES-CMAC PRF with a frame code, the iteration
--- variable first (big-endian, width 8\/16\/24\/32 - or the
--- NULL\/0 placeholder outside counter mode, which records
--- width 32), byte arrays in the middle (flattened in order),
--- an optional DKM length last (@SUM_OF_KEYS@, big-endian, width
--- 8\/16\/24\/32), an empty IV unless feedback mode, and zero
--- additional keys. Anything else refuses ('Nothing'), which
--- passes through raw so the recipe refusal (and its @CKR@) is
--- unchanged.
-sp800StructToCanonical :: Sp800Mode -> Word64 -> [Sp800DataParam] -> ByteString -> Word64 -> Maybe ByteString
-sp800StructToCanonical mode prf params iv additional = do
-  guard (additional == 0)
-  sp800StructToCanonicalProfile mode prf params iv
-
--- | The profile half of 'sp800StructToCanonical' (no
--- additional-keys gate): the multi-output normalizer chases
--- the array itself and calls this once the chase succeeds.
-sp800StructToCanonicalProfile :: Sp800Mode -> Word64 -> [Sp800DataParam] -> ByteString -> Maybe ByteString
-sp800StructToCanonicalProfile mode prf params iv = do
+-- | Pure SP 800-108 translation: the native PRF mechanism id, the
+-- chased data parameters and the chased IV onto the canonical
+-- @sp800-params\/1@ image. A PRF without a frame code refuses
+-- ('Nothing'), which passes through raw so the recipe refusal (and its
+-- @CKR@) is unchanged; the recipe checks the segments against the mode.
+sp800StructToCanonical :: Word64 -> [Sp800Segment] -> ByteString -> Maybe ByteString
+sp800StructToCanonical prf input iv = do
   code <- sp800PrfCodeFor (MechanismId (fromIntegral prf))
-  guard (mode == Sp800Feedback || BS.null iv)
-  (r, l, fixed) <- sp800ProfileSegments mode params
-  Just (encodeSp800Params code r l iv fixed)
-
--- | The canonical data-parameter profile: the iteration
--- variable leads (big-endian, width 8\/16\/24\/32), byte
--- arrays fill the middle (flattened in order), and an optional
--- DKM length trails (@SUM_OF_KEYS@, big-endian, width
--- 8\/16\/24\/32). Outside counter mode the lead may be the
--- NULL\/0 placeholder (those modes have no counter); the frame
--- records width 32, inert downstream (planner and driver read
--- the counter width in counter mode only). The width check
--- runs on the 'Word64' before narrowing (the ML-DSA
--- precedent), so no wrap-around can smuggle a width.
--- 'Nothing' means off-profile.
-sp800ProfileSegments :: Sp800Mode -> [Sp800DataParam] -> Maybe (Int, Int, ByteString)
-sp800ProfileSegments mode (lead : rest) = do
-  r <- case lead of
-    Sp800Iter False w | w `elem` [8, 16, 24, 32] -> Just (fromIntegral w)
-    Sp800IterAbsent | mode /= Sp800Counter -> Just 32
-    _ -> Nothing
-  -- The DKM length is optional; width 0 records its absence.
-  guard (not (null rest))
-  (mid, l) <- case splitSp800Last rest of
-    Just (segments, Sp800DkmLen m False l) -> do
-      guard (m == 1 && l `elem` [8, 16, 24, 32])
-      pure (segments, l)
-    _ -> pure (rest, 0)
-  segs <- traverse sp800SegBytes mid
-  Just (r, fromIntegral l, BS.concat segs)
-sp800ProfileSegments _ _ = Nothing
-
--- | Split a non-empty list into its init and its last element
--- ('Nothing' on empty - the profile needs at least the
--- iteration\/DKM-length pair).
-splitSp800Last :: [a] -> Maybe ([a], a)
-splitSp800Last [] = Nothing
-splitSp800Last xs = Just (init xs, last xs)
-
--- | One middle segment flattens only when it is a byte array
--- (a second iteration variable or DKM length off-profile
--- refuses).
-sp800SegBytes :: Sp800DataParam -> Maybe ByteString
-sp800SegBytes (Sp800Bytes b) = Just b
-sp800SegBytes _ = Nothing
+  Just (encodeSp800Params (Sp800Params code iv input))
 
 -- | Chase one bounded byte string from caller memory under the
 -- 'decodeInputBytes' null conventions: zero length never
@@ -1850,7 +1779,7 @@ normalizePbeParamsMaybeIv pParams paramsLen
 -- | Normalize one SP 800-108 KDF struct: the native image at
 -- @pParams@/@paramsLen@ onto the canonical @sp800-params\/1@
 -- image. Wrong-sized images, null or over-long data-parameter
--- arrays, refused chases, and off-profile parameters refuse
+-- arrays and refused chases refuse
 -- ('Nothing'), which passes through raw so the recipe refusal
 -- is exactly the planner's.
 normalizeSp800KdfParams :: Sp800Mode -> Ptr Word8 -> Word64 -> IO (Maybe (ByteString, [DerivedKeySlot]))
@@ -1875,7 +1804,7 @@ normalizeSp800KdfParams mode pParams paramsLen
       mIv <- chaseBytes pIv ivLen
       mSlots <- chaseSp800Additional additional pAdditional
       pure (mParams >>= \ps -> mIv >>= \iv -> mSlots >>= \slots ->
-        fmap (\b -> (b, slots)) (sp800StructToCanonicalProfile mode prf ps iv))
+        fmap (\b -> (b, slots)) (sp800StructToCanonical prf ps iv))
 
 -- | Chase the additional-keys array: a zero count demands a
 -- NULL pointer (v3.2: "must be set to NULL_PTR"); a nonzero
@@ -1896,18 +1825,18 @@ sp800DataParamSize = 2 * wordSize + ptrSize
 maxSp800DataParams :: Word64
 maxSp800DataParams = 32
 
--- | Chase the native data-parameter array into 'Sp800DataParam'
--- values. Arrays shorter than the iteration\/DKM-length pair,
+-- | Chase the native data-parameter array into 'Sp800Segment'
+-- values. Arrays that are empty,
 -- longer than 'maxSp800DataParams', null, or holding an
 -- unchased element refuse ('Nothing'). Elements chase in
 -- order and short-circuit on the first refusal.
-chaseSp800DataParams :: Ptr Word8 -> Word64 -> IO (Maybe [Sp800DataParam])
+chaseSp800DataParams :: Ptr Word8 -> Word64 -> IO (Maybe [Sp800Segment])
 chaseSp800DataParams pData n
-  | n < 2 || n > maxSp800DataParams = pure Nothing
+  | n < 1 || n > maxSp800DataParams = pure Nothing
   | pData == nullPtr = pure Nothing
   | otherwise = go 0
   where
-    go :: Word64 -> IO (Maybe [Sp800DataParam])
+    go :: Word64 -> IO (Maybe [Sp800Segment])
     go i
       | i >= n = pure (Just [])
       | otherwise = do
@@ -1920,31 +1849,37 @@ chaseSp800DataParams pData n
             Nothing -> pure Nothing
             Just one -> (fmap . fmap) (one :) (go (i + 1))
 
--- | Chase one data parameter: the iteration variable and the
--- DKM length dereference their native format structs
+-- | Chase one data parameter: the counters and the DKM length
+-- dereference their native format structs
 -- (@CK_SP800_108_COUNTER_FORMAT@, 16 bytes: flag plus width;
 -- @CK_SP800_108_DKM_LENGTH_FORMAT@, 24 bytes: method plus
 -- flag plus width - @spec\/vendor\/pkcs11.h:1881-1890@), byte
--- arrays chase as bytes. A NULL\/0 iteration variable chases
--- as the counterless placeholder (the translator admits it
--- outside counter mode only); half-absent shapes (null with
--- length, zero length with a live pointer), wrong-sized
--- format images, and unknown parameter types refuse
+-- arrays chase as bytes. A NULL\/0 iteration variable has no format,
+-- as every mode but counter mode sends it. Half-absent shapes (null
+-- with length, zero length with a live pointer), wrong-sized
+-- format images, unserved widths and unknown parameter types refuse
 -- ('Nothing').
-chaseSp800One :: Word64 -> Ptr Word8 -> Word64 -> IO (Maybe Sp800DataParam)
+chaseSp800One :: Word64 -> Ptr Word8 -> Word64 -> IO (Maybe Sp800Segment)
 chaseSp800One typ pVal vlen = case typ of
-  1 | pVal == nullPtr && vlen == 0 -> pure (Just Sp800IterAbsent)
-  1 | vlen == 16 && pVal /= nullPtr -> do
-    le <- (peekByteOff pVal 0 :: IO Word8)
-    CULong w <- peekByteOff pVal 8
-    pure (Just (Sp800Iter (le /= 0) w))
+  1 | pVal == nullPtr && vlen == 0 -> pure (Just (Sp800Iteration Nothing))
+    | otherwise -> fmap (Sp800Iteration . Just) <$> counterFormat
+  2 -> fmap Sp800Count <$> counterFormat
   3 | vlen == 24 && pVal /= nullPtr -> do
     CULong m <- peekByteOff pVal 0
-    le <- (peekByteOff pVal 8 :: IO Word8)
-    CULong w <- peekByteOff pVal 16
-    pure (Just (Sp800DkmLen m (le /= 0) w))
+    fmt <- intFormat 8
+    pure (Sp800Length <$> lookup m [(1, Sp800Keys), (2, Sp800Segments)] <*> fmt)
   4 -> (fmap . fmap) Sp800Bytes (chaseBytes pVal vlen)
   _ -> pure Nothing
+  where
+    counterFormat
+      | vlen == 16 && pVal /= nullPtr = intFormat 0
+      | otherwise = pure Nothing
+    -- The width is checked before it is narrowed.
+    intFormat off = do
+      le <- peekByteOff pVal off :: IO Word8
+      CULong w <- peekByteOff pVal (off + 8)
+      pure (if w `elem` map fromIntegral sp800Widths
+        then Just (Sp800Int (le /= 0) (fromIntegral w)) else Nothing)
 
 -- | Normalize one call's mechanism parameters: struct mechanisms
 -- translate from the live caller image at @pParams@/@paramsLen@

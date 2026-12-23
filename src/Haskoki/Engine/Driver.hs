@@ -344,6 +344,7 @@ import Haskoki.Engine.Driver.SlhDsa
   , slhdsaRefusalFor
   , slhdsaSpecFor
   )
+import Haskoki.Recipe.Sp800108 (decodeSp800Lens)
 import Haskoki.Engine.Driver.Sp800
   ( Sp800Exec (..)
   , Sp800Prf (..)
@@ -1046,11 +1047,11 @@ runEffect env resolve fx = case fx of
     | isPbkd2Mech mech -> pure (GotCryptoError (CryptoFailed
         "driver: PBKDF2 mechanism parameters rejected by the recipe"))
     | Just ex <- sp800ParamsFor mech params
-    , BS.null info -> withKey resolve mkey $ \key ->
-        runSp800 env ex key outLen
+    , Just lens <- decodeSp800Lens outLen info -> withKey resolve mkey $ \key ->
+        runSp800 env ex key lens
     | isSp800Mech mech
     , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
-        "driver: SP800-108 derive takes no info string"))
+        "driver: SP800-108 derive takes the key lengths only"))
     | isSp800Mech mech -> pure (GotCryptoError (CryptoFailed
         "driver: SP800-108 mechanism parameters rejected by the recipe"))
     | Just ex <- tlsKdfParamsFor mech params
