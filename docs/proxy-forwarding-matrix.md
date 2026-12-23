@@ -160,7 +160,7 @@ One row per parity gap the matrix files. Targets render live from the ledger; an
 | `todo:proxy-direct-only-stub-forwarding-unprobed` | coverage | fix | provider stub-probe parity leg covering the 7 direct-only stubs; acceptance is compared results or recorded divergences for each entry |
 | `todo:proxy-legacy-parallel-forwarding-unprobed` | coverage | fix | provider parity leg calling the legacy pair through the pinned proxy; acceptance is CKR_FUNCTION_NOT_PARALLEL identical in both topologies |
 
-## Frozen-subset families (65 skips)
+## Frozen-subset families (67 skips)
 
 Live parse of `examples/release/compare-classify/frozen-subset.tsv`. Each family owns one gap row above.
 
@@ -171,7 +171,8 @@ Live parse of `examples/release/compare-classify/frozen-subset.tsv`. Each family
 | `C-tls12` | 2 | passed skipped (2) |
 | `D-wtls` | 3 | passed skipped (3) |
 | `E-boundary` | 2 | passed skipped (2) |
-| `F-collection` | 4 | passed skipped (2), skipped passed (2) |
+| `F-collection` | 2 | passed skipped (2) |
+| `G-destroyed-handle` | 4 | passed skipped (3), skipped passed (1) |
 
 ## Cited divergences (4)
 
