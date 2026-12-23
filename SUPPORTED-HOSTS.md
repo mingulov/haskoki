@@ -4,38 +4,49 @@ The demo image supplies its Linux userland. These requirements apply when
 loading a downloaded native bundle on your own host. For a first run, use
 [Docker](README.md#try-it-with-docker).
 
-## Verified hosts
+## Tested systems
 
-| Host | Evidence |
+Every change runs the release bundle on the plain container image of each of
+these systems, with no package installed and no network
+(`scripts/test-release-install.sh`): the libraries resolve, `haskoki-ctl`
+starts, and the smoke program digests, encrypts and finalizes through the
+module.
+
+| System | glibc |
 |---|---|
-| `ubuntu:26.04` (glibc 2.43, x86-64) + `libgmp10` + `libffi8` + `libnuma1`, clean env (no `LD_LIBRARY_PATH`) | `scripts/test-release-install.sh` passing: ldd closure resolves via `$ORIGIN`, `haskoki-ctl --version` runs, `release_smoke` reports SMOKE-OK (dlopen + init + metadata + FIPS SHA-256 + finalize) |
-| Developer image, GHC 9.10.3 on Ubuntu 26.04 x86-64 | Checkout suites and native consumers; see the [GitHub checks](docs/publishing.md) for the selected revision |
+| AlmaLinux 9 (the same as RHEL 9, Rocky 9) | 2.34 |
+| Ubuntu 22.04 | 2.35 |
+| Debian 12 | 2.36 |
+| Ubuntu 24.04, AlmaLinux 10 (the same as RHEL 10) | 2.39 |
+| Debian 13 | 2.41 |
+| Ubuntu 26.04 | 2.43 |
+
+Other x86-64 distributions with glibc 2.34 or newer should work. To check
+one, run `smoke/release_smoke lib/libhaskoki.so` in the unpacked bundle; it
+ends with `SMOKE-OK`.
 
 ## Host requirements (all hosts)
 
-- Linux x86-64, glibc >= 2.43 (the artifact's maximum `GLIBC_*`
-  reference over `lib/` + `bin/`; captured in `closure/review.txt`).
-- System libraries: `libc`, `libm`, `libgmp.so.10`, `libffi.so.8`,
-  `libnuma.so.1` (Debian/Ubuntu: `apt-get install libgmp10 libffi8
-  libnuma1`). These are the ONLY dynamic host dependencies;
-  everything else ships in the artifact.
+- Linux x86-64 with glibc >= 2.34 and a processor of the x86-64-v2 level
+  (SSE4.2; every server processor since 2009).
+- Nothing to install. The bundle brings the GHC runtime, libgmp and libffi.
+  The last two have private names (`hskgmp.so.10`, `hskffi.so.8`), so they do
+  not mix with the ones that an application loads for itself, and the module
+  exports only its own functions, not those of the OpenSSL inside it.
 - No `LD_LIBRARY_PATH` (or any env setup) in consumer processes:
   the module resolves the bundled `libHS*` GHC runtime libs from
   its own directory (`$ORIGIN` RUNPATH; the module's NEEDED set
   covers the whole flat closure, so no transitive lookup escapes
   the bundle). `bin/haskoki-ctl` statically links its Haskell libraries
-  but still needs the system libraries listed above (see the
-  [dependency inventory](docs/dependency-inventory.md)). Keep
-  `lib/libhaskoki.so` next to the bundled `libHS*.so` files.
+  and finds libgmp in `../lib`. Keep `bin/` and `lib/` as unpacked.
   There is no `ldconfig` or setuid component.
 - libcrypto is STATICALLY linked from the pinned OpenSSL 4.1.0
   build (`/opt/openssl-4.1.0`, `libcrypto.a`); no system libcrypto
   is used, required, or interposable. `ldd` shows no
   `libcrypto`/`libssl` (gated in `make-release.sh`). The bundle
   also carries OpenSSL's legacy provider
-  (`lib/ossl-modules/legacy.so`, with a bundled `libcrypto.so.4`
-  alongside it when the provider module binds one), loaded at open:
-  the open fails without the provider files, so keep `lib/` intact.
+  (`lib/ossl-modules/legacy.so`), loaded at open: the open fails
+  without it, so keep `lib/` intact.
 
 ## Release capability table
 
@@ -76,13 +87,15 @@ unverified — a missing C pin alone never makes a row model-only.
 
 ## Not supported
 
-- Non-x86-64 architectures, non-Linux OSes, glibc < 2.43, musl.
+- Non-x86-64 architectures, non-Linux OSes, glibc < 2.34, musl.
 - Unloading safety beyond the documented pinning: the module is
   built `-z nodelete` (process-pinned embedding); `dlclose` does not
   unload Haskell code. Fork children must not call into the module
   (see the loader proof).
 - `CKF_LIBRARY_CANT_CREATE_OS_THREADS`: refused with
   `CKR_NEED_TO_CREATE_THREADS` (the threaded RTS needs OS threads).
+  GnuTLS 3.8.9, the version of Debian 13, sets this flag, so `p11tool` and
+  other GnuTLS programs report "Thread locking error" there. OpenSC works.
 
 ## Fork safety
 

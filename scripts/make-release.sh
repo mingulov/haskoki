@@ -7,9 +7,10 @@
 #     lib/libhaskoki.so          the loadable module
 #     lib/libHS*.so              bundled GHC/store closure (explicit)
 #     lib/ossl-modules/legacy.so pinned legacy provider module
-#     lib/libcrypto.so.4         pinned libcrypto for it (module builds only)
-#     bin/haskoki-ctl            operator tool (needs only system libs)
-#     smoke/release_smoke.c      install smoke source (self-contained)
+#     lib/hskgmp.so.10, hskffi.so.8  the builder's libgmp and libffi, renamed
+#     bin/haskoki-ctl            operator tool (finds hskgmp in ../lib)
+#     smoke/release_smoke        checks the module on this host
+#     smoke/release_smoke.c      its source (self-contained)
 #     smoke/include/pkcs11*.h    pinned 2.40 headers for the smoke
 #     licenses/Haskoki-LICENSE   Haskoki license text
 #     licenses/OpenSSL-LICENSE.txt  pinned OpenSSL license text
@@ -24,21 +25,14 @@
 #     toolchain-record.txt       compiler, sources lock, engine builds, ABI
 #     INSTALL.md                 host deps + no-env setup (self-resolving bundle)
 #
-# Closure policy (reviewed in closure/review.txt): libcrypto is
-# STATICALLY linked from the pinned /opt/openssl-4.1.0 build (no
-# libcrypto/libssl in the module's ldd - stronger than "pinned .so
-# only"); the dynamic closure is exactly {libHS* (bundled),
-# libm/libgmp/libffi/libnuma/libc (host deps)}. No host-global
-# libcrypto can interpose. The legacy CIPHER provider is the one
-# runtime plugin: OpenSSL ships it only as a separate module, so the
-# artifact carries the pinned legacy.so above and the module anchors
-# its provider search path off its own directory at context creation
-# (cbits/ossl4_ctx.c hsk_ossl4_anchor_providers); the dev tree (no
-# shipped dir) keeps the baked /opt default. The host pinned build
-# links legacy.so against libcrypto.so.4, so host-built artifacts
-# also ship that file with legacy.so's RUNPATH repointed to
-# $ORIGIN/..; the image pinned build is self-contained (no libcrypto
-# NEEDED) and ships legacy.so alone.
+# Closure policy: the bundle needs nothing from the host but glibc.
+# libcrypto is linked in statically from /opt/openssl-4.1.0. libHS*,
+# libgmp and libffi ship in lib/. libgmp and libffi get other sonames:
+# the loader shares a library by soname, so under their own names a host
+# that loads its own libgmp or libffi later would be given ours, and ours
+# would be replaced by one that is loaded already. OpenSSL ships the legacy
+# provider only as a separate module; the module finds it next to itself
+# (cbits/ossl4_ctx.c hsk_ossl4_anchor_providers).
 #
 # Usage:
 #   scripts/make-release.sh                 # build into dist-release/
@@ -155,18 +149,9 @@ esac
 # (never a toplevel-resolving rev-parse, which is forbidden in-container).
 BUNDLE_BUILD_DIR="${BUILDDIR_REQ:-dist-newstyle}"
 
-# USDT probes ship in the bundle (0.6.1): the release build always
-# enables the manual `usdt` flag. sdt.h comes from the toolchain
-# image (Dockerfile); a stale image self-provisions via apt (this
-# script runs as root in its containers) and fails loudly otherwise.
-if ! echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1; then
-  echo "sys/sdt.h missing: installing systemtap-sdt-dev"
-  apt-get update || fail "apt-get update failed (need systemtap-sdt-dev)"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    systemtap-sdt-dev || fail "apt-get install systemtap-sdt-dev failed"
-  echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
-    || fail "sys/sdt.h still missing after install"
-fi
+# The bundle ships the USDT probes; sdt.h comes with the toolchain image.
+echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
+  || fail "sys/sdt.h missing (use the toolchain image)"
 
 _CABAL_PROJ_ARGS=""
 [ -n "$PROJECT_FILE" ] && _CABAL_PROJ_ARGS=" --project-file=$PROJECT_FILE"
@@ -202,6 +187,9 @@ python3 scripts/check-usdt-probes.py --so "$OUT/lib/libhaskoki.so" \
 cp tests/c/release_smoke.c "$OUT/smoke/" || fail "copy smoke"
 cp spec/vendor/pkcs11.h "$OUT/smoke/include/" \
   || fail "copy smoke headers"
+cc -std=c11 -O2 -Wall -Wextra -Werror -I"$OUT/smoke/include" \
+  -o "$OUT/smoke/release_smoke" "$OUT/smoke/release_smoke.c" -ldl \
+  || fail "compile smoke"
 
 # License/notice files (required in every bundle): Haskoki's own
 # license, the pinned OpenSSL license text, and the generated
@@ -212,6 +200,13 @@ cp spec/vendor/pkcs11.h "$OUT/smoke/include/" \
 cp LICENSE "$OUT/licenses/Haskoki-LICENSE" || fail "copy Haskoki license"
 cp licenses/openssl-LICENSE.txt "$OUT/licenses/OpenSSL-LICENSE.txt" \
   || fail "copy OpenSSL license"
+cp licenses/ghc-LICENSE.txt "$OUT/licenses/GHC-copyright" \
+  || fail "copy GHC license"
+cp licenses/libffi-LICENSE.txt "$OUT/licenses/libffi-LICENSE" \
+  || fail "copy libffi license"
+cp /usr/share/licenses/gmp/COPYING.LESSERv3 "$OUT/licenses/GMP-COPYING.LESSERv3" \
+  && cp /usr/share/licenses/gmp/COPYINGv3 "$OUT/licenses/GMP-COPYINGv3" \
+  || fail "copy GMP license"
 
 # Closure capture + review gates.
 ldd "$SO" > "$OUT/closure/ldd-libhaskoki.txt" 2>&1 \
@@ -245,6 +240,27 @@ BUNDLED=$(ls "$OUT/lib"/libHS*.so 2>/dev/null | wc -l)
 [ "$BUNDLED" -gt 0 ] || fail "no libHS bundled (closure parse broke?)"
 echo "bundled GHC closure libs: $BUNDLED"
 
+# libgmp and libffi under names no other library asks for. The new name has
+# the length of the old one, so it is replaced in place in every string table.
+GMP=$(ldd "$SO" | awk '$1 == "libgmp.so.10" {print $3}')
+FFI=$(ldd "$SO" | awk '$1 == "libffi.so.8" {print $3}')
+[ -f "$GMP" ] && [ -f "$FFI" ] || fail "libgmp/libffi not in the module closure"
+cp -L "$GMP" "$OUT/lib/hskgmp.so.10" && cp -L "$FFI" "$OUT/lib/hskffi.so.8" \
+  || fail "copy libgmp/libffi"
+python3 - "$OUT"/lib/*.so* "$OUT/bin/haskoki-ctl" <<'EOPY' || fail "rename libgmp/libffi"
+import sys
+for path in sys.argv[1:]:
+    with open(path, "rb") as f:
+        old = f.read()
+    new = old
+    for name in (b"gmp.so.10", b"ffi.so.8"):
+        new = new.replace(b"\0lib" + name + b"\0", b"\0hsk" + name + b"\0")
+    if new != old:
+        with open(path, "r+b") as f:
+            f.write(new)
+EOPY
+chmod 755 "$OUT"/lib/*.so*
+
 # Provider pair (legacy cipher module + its libcrypto): R1 loads the
 # "legacy" provider at open and the module is a separate .so resolved
 # through the libctx search path (baked MODULESDIR under /opt, absent
@@ -258,55 +274,10 @@ for cand in /opt/openssl-4.1.0/lib64/ossl-modules /opt/openssl-4.1.0/lib/ossl-mo
 done
 [ -n "$MODDIR" ] || fail "pinned legacy.so not found (need ossl-modules under /opt/openssl-4.1.0 lib64/ or lib/)"
 cp "$MODDIR/legacy.so" "$OUT/lib/ossl-modules/legacy.so" || fail "copy legacy.so"
-if readelf -d "$OUT/lib/ossl-modules/legacy.so" | grep -q 'NEEDED.*libcrypto'; then
-  # Module-build legacy.so (host layout): it binds libcrypto.so.4, so
-  # ship the pinned archive next to it and repoint its RUNPATH into
-  # the artifact. In-place same-length DT-string rewrite
-  # (chrpath-equivalent; perl is present on the host and in the
-  # toolchain image, chrpath is not): the old prefix bytes plus NUL
-  # are overwritten with the shorter new path plus NUL padding, so
-  # every file offset stays valid.
-  LIBCRYPTO="$(dirname "$MODDIR")/libcrypto.so.4"
-  [ -f "$LIBCRYPTO" ] || fail "pinned libcrypto.so.4 not found next to $MODDIR"
-  cp -L "$LIBCRYPTO" "$OUT/lib/libcrypto.so.4" || fail "copy libcrypto.so.4"
-  command -v perl >/dev/null 2>&1 || fail "perl required (repoint shipped legacy.so RUNPATH)"
-  command -v readelf >/dev/null 2>&1 || fail "readelf required (verify legacy.so RUNPATH)"
-  OLDPREFIX="$(dirname "$MODDIR")"
-  ACTUALPATHS=$(readelf -d "$OUT/lib/ossl-modules/legacy.so" | grep -E '(RPATH|RUNPATH)' | grep -oE '\[[^]]*\]' || true)
-  echo "$ACTUALPATHS" | grep -qF "[$OLDPREFIX]" \
-    || fail "legacy.so RUNPATH is not the pinned prefix (wont patch blind): $ACTUALPATHS"
-  perl -e '
-    use strict; use warnings;
-    my ($f, $old, $new) = @ARGV;
-    open(my $in, "<:raw", $f) or die "open $f: $!";
-    my $d; { local $/; $d = <$in>; } close $in;
-    my $want = $old . "\x00";
-    die "new path longer than old" if length($new) + 1 > length($want);
-    my $repl = $new . ("\x00" x (length($want) - length($new)));
-    my $c = () = $d =~ /\Q$want\E/g;
-    die "prefix occurs $c times, want >= 1" unless $c >= 1;
-    $d =~ s/\Q$want\E/$repl/g;
-    open(my $out, ">:raw", $f) or die "write $f: $!";
-    print $out $d; close $out;
-  ' "$OUT/lib/ossl-modules/legacy.so" "$OLDPREFIX" '$ORIGIN/..' \
-    || fail "legacy.so RUNPATH rewrite failed"
-  readelf -d "$OUT/lib/ossl-modules/legacy.so" | grep -q 'RUNPATH.*\$ORIGIN/\.\.' \
-    || fail "legacy.so RUNPATH repoint failed"
-  LEGCRYPTO=$(ldd "$OUT/lib/ossl-modules/legacy.so" | awk '/libcrypto\.so\.4 =>/ {print $3}')
-  if [ -z "$LEGCRYPTO" ] || [ "$(realpath "$LEGCRYPTO")" != "$(realpath "$OUT/lib/libcrypto.so.4")" ]; then
-    ldd "$OUT/lib/ossl-modules/legacy.so" | grep "libcrypto" || true
-    fail "shipped legacy.so does not bind the artifact libcrypto.so.4"
-  fi
-  PROVIDER_FILES="ossl-modules/legacy.so + libcrypto.so.4"
-  PROVIDER_KIND="module build; legacy.so RUNPATH repointed to \$ORIGIN/.."
-  EXTRA_CRYPTO_SHA="$OUT/lib/libcrypto.so.4"
-else
-  # Static provider build (image layout): legacy.so binds no libcrypto
-  # (self-contained, SYMBOLIC); ship it alone.
-  PROVIDER_FILES="ossl-modules/legacy.so"
-  PROVIDER_KIND="self-contained static provider build; no libcrypto dep"
-  EXTRA_CRYPTO_SHA=""
+if readelf -d "$OUT/lib/ossl-modules/legacy.so" | grep 'NEEDED.*libcrypto'; then
+  fail "legacy.so needs a shared libcrypto (want the static build of the image)"
 fi
+PROVIDER_FILES="ossl-modules/legacy.so"
 if ldd "$OUT/lib/ossl-modules/legacy.so" | grep "not found"; then
   fail "shipped legacy.so has unresolved libs"
 fi
@@ -318,49 +289,42 @@ fi
 if ldd "$OUT/lib/ossl-modules/legacy.so" | grep "/opt/"; then
   fail "shipped legacy.so references host /opt"
 fi
-if [ -n "$EXTRA_CRYPTO_SHA" ]; then
-  if ldd "$OUT/lib/libcrypto.so.4" | grep "/opt/"; then
-    fail "shipped libcrypto.so.4 references host /opt"
-  fi
-fi
 echo "PROVIDER-ORIGIN: shipped provider modules resolve inside the artifact (no /opt)"
-echo "bundled provider: $PROVIDER_FILES ($PROVIDER_KIND; from $MODDIR)"
+echo "bundled provider: $PROVIDER_FILES (from $MODDIR)"
 
-# Host-side (NOT bundled) dynamic deps of the module: must be exactly
-# the documented system set {libm, libgmp, libffi, libnuma, libc,
-# ld-linux, vdso}. (libffi/libnuma come from the OS GHC's threaded
-# RTS; the ghcup alpha bindist bundles libffi instead.)
-ldd "$SO" | awk '{print $1}' | grep '\.so' | grep -v '^libHS' | sort -u \
-  > "$OUT/closure/host-deps.txt" || fail "cannot write host-deps record"
-echo "host deps (must be system-only):"
+# What the bundle asks of the host: glibc, nothing else.
+for f in "$OUT"/lib/*.so* "$OUT"/lib/ossl-modules/*.so "$OUT/bin/haskoki-ctl" "$OUT/smoke/release_smoke"; do
+  objdump -p "$f" | awk '$1 == "NEEDED" {print $2}'
+done | sort -u | while read -r n; do
+  [ -f "$OUT/lib/$n" ] || echo "$n"
+done > "$OUT/closure/host-deps.txt"
+echo "host deps:"
 cat "$OUT/closure/host-deps.txt"
-if grep -v -E "^(libm\.so|libgmp\.so|libffi\.so|libnuma\.so|libc\.so|linux-vdso)|ld-linux" \
-    "$OUT/closure/host-deps.txt" | grep -q .; then
-  fail "unexpected host dep outside {libm,libgmp,libffi,libnuma,libc,ld-linux,vdso}"
+grep -q '^libc\.so\.6$' "$OUT/closure/host-deps.txt" || fail "host-deps record is not plausible"
+if grep -vE '^(lib(c|m|dl|rt|util|pthread)\.so\.[0-9]|ld-linux-x86-64\.so\.2)$' "$OUT/closure/host-deps.txt"; then
+  fail "the bundle needs the host libraries above"
 fi
-echo "STATIC: host deps are system-only"
 
-# glibc floor: max GLIBC_* ref over EVERY shipped ELF - the module,
-# every bundled lib including versioned names (*.so.*: the shipped
-# libcrypto.so.4 on module-build layouts), the provider modules, and
-# the operator tool. The module alone understates it: OS-built libHS*
-# can exceed it, and the conditional libcrypto.so.4 must count when
-# shipped. This figure is measured, never adjusted.
+# The oldest glibc all shipped files load on. The limit is the promise in
+# SUPPORTED-HOSTS.md (RHEL 9).
 FLOOR=$(for f in "$OUT/lib"/*.so "$OUT/lib"/*.so.* \
-  "$OUT/lib/ossl-modules/"*.so "$OUT/bin/haskoki-ctl"; do
+  "$OUT/lib/ossl-modules/"*.so "$OUT/bin/haskoki-ctl" "$OUT/smoke/release_smoke"; do
   objdump -T "$f" 2>/dev/null | grep -o "GLIBC_[0-9.]*"
 done | sort -uV | tail -1)
 [ -n "$FLOOR" ] || fail "cannot compute glibc floor"
 echo "glibc floor: $FLOOR"
+[ "$(printf '%s\n' "$FLOOR" GLIBC_2.34 | sort -V | tail -1)" = GLIBC_2.34 ] \
+  || fail "the bundle needs $FLOOR, more than GLIBC_2.34"
 
 # Review record. The hash/list inputs are captured (and checked)
 # BEFORE the group write: a pipeline inside the group would mask a
 # failed hash command behind its last stage, and the group
 # redirection itself is a required metadata write (checked) -- the
 # header contract is exit 0 iff the artifact is complete.
-PROVIDER_SHA=$(sha256sum "$OUT/lib/ossl-modules/legacy.so" $EXTRA_CRYPTO_SHA) \
+PROVIDER_SHA=$(sha256sum "$OUT/lib/ossl-modules/legacy.so") \
   || fail "cannot hash provider files"
 [ -n "$PROVIDER_SHA" ] || fail "empty provider hash"
+GMP_PKG=$(rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}' gmp) || fail "cannot name the gmp package"
 BUNDLED_LIST=$(ls "$OUT/lib"/libHS*.so | xargs -n1 basename | sort)
 [ -n "$BUNDLED_LIST" ] || fail "empty bundled-lib inventory for review record"
 HOST_DEPS=$(cat "$OUT/closure/host-deps.txt") \
@@ -375,7 +339,7 @@ HOST_DEPS=$(cat "$OUT/closure/host-deps.txt") \
   /opt/openssl-4.1.0/bin/openssl version 2>/dev/null || echo "(pinned openssl CLI not on PATH; see toolchain-record)"
   echo ""
   echo "provider (shipped, \$ORIGIN-anchored): lib/$PROVIDER_FILES"
-  echo "($PROVIDER_KIND) from the pinned prefix ($MODDIR);"
+  echo "from the pinned prefix ($MODDIR);"
   echo "ldd-verified inside the artifact."
   echo "sha256:"
   printf '%s\n' "$PROVIDER_SHA" | sed 's#^#  #'
@@ -383,7 +347,10 @@ HOST_DEPS=$(cat "$OUT/closure/host-deps.txt") \
   echo "bundled GHC/store libs ($BUNDLED):"
   printf '%s\n' "$BUNDLED_LIST"
   echo ""
-  echo "host system deps (documented in INSTALL.md + SUPPORTED-HOSTS.md):"
+  echo "bundled under a private soname: libgmp ($GMP_PKG),"
+  echo "libffi 3.4.6 (from the GHC distribution)"
+  echo ""
+  echo "host system deps:"
   printf '%s\n' "$HOST_DEPS"
   echo ""
   echo "glibc floor (max GLIBC_* version ref over lib/ + ctl):"
@@ -394,16 +361,12 @@ cat "$OUT/closure/review.txt"
 # GHC + Hackage license texts (every shipped .so needs its grant
 # identifiable here) and the per-library inventory table for the
 # notices below. Origins are observed, not assumed: each bundled
-# lib's source path comes from the captured ldd output above.
-# /usr/lib/ghc/* is the OS GHC distribution (one Debian grant covers
-# it); a cabal store path is a Hackage build (the package's own
-# license file ships alongside); anything else fails loudly so a new
-# origin gets classified explicitly instead of mislabeled.
-[ -f /usr/share/doc/ghc/copyright ] \
-  || fail "GHC distribution license not found (/usr/share/doc/ghc/copyright)"
-cp /usr/share/doc/ghc/copyright "$OUT/licenses/GHC-copyright" \
-  || fail "copy GHC-copyright"
-GHC_DIST_VER=$(ghc --numeric-version 2>/dev/null || echo unknown)
+# lib's source path comes from the captured ldd output above. Below the
+# compiler's own directory it is the GHC distribution; a cabal store path is a
+# Hackage build (the package's own license file ships alongside); anything
+# else fails.
+GHC_LIBS=$(realpath "$(ghc --print-libdir)") || fail "ghc --print-libdir failed"
+GHC_DIST_VER=$(ghc --numeric-version)
 TABLE=""
 for f in "$OUT"/lib/libHS*.so; do
   b=$(basename "$f")
@@ -414,7 +377,7 @@ for f in "$OUT"/lib/libHS*.so; do
       LIC="Apache-2.0 (licenses/Haskoki-LICENSE)" ;;
     *)
       case "$SRC" in
-        /usr/lib/ghc/*)
+        "$GHC_LIBS"/*)
           ORIGIN="GHC distribution"
           LIC="BSD-3-Clause (licenses/GHC-copyright)" ;;
         */cabal/store/*)
@@ -462,14 +425,29 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo "lib/libhaskoki.so, plus the pinned provider files"
   echo "(lib/$PROVIDER_FILES, ldd-verified inside this bundle)."
   echo ""
+  echo "## GMP (lib/hskgmp.so.10)"
+  echo ""
+  echo "LGPL-3.0-or-later or GPL-2.0-or-later - full texts:"
+  echo "licenses/GMP-COPYING.LESSERv3, licenses/GMP-COPYINGv3."
+  echo "The file is libgmp.so.10 of the AlmaLinux 9 package"
+  echo "$GMP_PKG with the soname changed; source package:"
+  echo "https://repo.almalinux.org/vault/9/AppStream/Source/Packages/"
+  echo "or https://gmplib.org/. You may replace it with your own build"
+  echo "of libgmp.so.10 that has the soname hskgmp.so.10."
+  echo ""
+  echo "## libffi (lib/hskffi.so.8)"
+  echo ""
+  echo "MIT - full text: licenses/libffi-LICENSE. From the GHC"
+  echo "distribution, with the soname changed."
+  echo ""
   echo "## GHC runtime closure (lib/libHS*.so, $BUNDLED libs)"
   echo ""
   echo "Per-library inventory (every file below ships in lib/):"
   echo ""
   printf '%s' "$TABLE"
-  echo "Origins: GHC-distribution libs come from the Ubuntu ghc"
-  echo "package (GHC $GHC_DIST_VER; license grant:"
-  echo "licenses/GHC-copyright, BSD-3-Clause, Files: *); Hackage"
+  echo "Origins: GHC-distribution libs come from the official"
+  echo "binary distribution of GHC $GHC_DIST_VER (license grant:"
+  echo "licenses/GHC-copyright, BSD-3-Clause); Hackage"
   echo "libs come from the frozen plan (cabal.project.freeze,"
   echo "checksummed in toolchain-record.txt) with each package's"
   echo "own license file shipped under licenses/ (see above);"
@@ -490,9 +468,7 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo ""
   echo "## Host system libraries (NOT shipped; installed from the OS)"
   echo ""
-  echo "libc, libm, libgmp.so.10, libffi.so.8, libnuma.so.1 — see the"
-  echo "OS packages' own copyright files (Debian/Ubuntu:"
-  echo "/usr/share/doc/*/copyright)."
+  echo "glibc only (libc, libm, libdl, librt, libutil, libpthread, ld-linux)."
 } > "$OUT/licenses/NOTICES.md" || fail "cannot write third-party notices"
 
 # Toolchain record inputs, captured + validated BEFORE the group
@@ -553,8 +529,9 @@ grep -qx "git SHA: $RECORD_SHA" "$OUT/toolchain-record.txt" \
   echo ""
   echo "Contents: \`lib/libhaskoki.so\` (loadable PKCS#11 module),"
   echo "\`lib/libHS*.so\` (bundled GHC runtime closure, $BUNDLED libs),"
-  echo "pinned legacy provider (\$ORIGIN-anchored): \`lib/$PROVIDER_FILES\`"
-  echo "($PROVIDER_KIND), \`bin/haskoki-ctl\` (operator tool), \`smoke/\`"
+  echo "pinned legacy provider (\$ORIGIN-anchored): \`lib/$PROVIDER_FILES\`,"
+  echo "\`lib/hskgmp.so.10\` and \`lib/hskffi.so.8\` (libgmp and libffi"
+  echo "under private names), \`bin/haskoki-ctl\` (operator tool), \`smoke/\`"
   echo "(install smoke source + pinned headers), \`licenses/\` (license"
   echo "texts + third-party notices), \`closure/\` (captured"
   echo "dependency closure + review), \`toolchain-record.txt\`."
@@ -562,9 +539,7 @@ grep -qx "git SHA: $RECORD_SHA" "$OUT/toolchain-record.txt" \
   echo "## Host requirements"
   echo ""
   echo "- Linux x86-64, glibc >= ${FLOOR#GLIBC_} (see SUPPORTED-HOSTS.md)."
-  echo "- System libraries: libc, libm, libgmp.so.10, libffi.so.8,"
-  echo "  libnuma.so.1 (Debian/Ubuntu: \`apt-get install libgmp10"
-  echo "  libffi8 libnuma1\`)."
+  echo "- No packages to install: everything but glibc is in lib/."
   echo "- libcrypto is statically linked from the pinned OpenSSL 4.1.0"
   echo "  build; NO system libcrypto is used or required. (The legacy"
   echo "  cipher provider ships under \`lib/\` as pinned bytes, resolved"
@@ -575,12 +550,13 @@ grep -qx "git SHA: $RECORD_SHA" "$OUT/toolchain-record.txt" \
   echo "No environment setup is needed: the module resolves its"
   echo "bundled closure from its own directory (\$ORIGIN RUNPATH;"
   echo "verified: every libHS* resolves inside lib/ with"
-  echo "LD_LIBRARY_PATH unset), and \`bin/haskoki-ctl\` needs no"
-  echo "bundled libraries at all (only the documented system"
-  echo "libraries above)."
-  echo "Keep \`lib/\` together: \`libhaskoki.so\` next to the bundled"
+  echo "LD_LIBRARY_PATH unset), and \`bin/haskoki-ctl\` looks in"
+  echo "\`../lib\`. Keep \`bin/\` and \`lib/\` together: \`libhaskoki.so\` next to the bundled"
   echo "\`libHS*.so\` files plus the provider files (do not separate"
   echo "them)."
+  echo ""
+  echo "To check this host: \`smoke/release_smoke lib/libhaskoki.so\`"
+  echo "ends with SMOKE-OK."
   echo ""
   echo "Load \`lib/libhaskoki.so\` as a PKCS#11 module, or run"
   echo "\`bin/haskoki-ctl --version\`. No certification or"

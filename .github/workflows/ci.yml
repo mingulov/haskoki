@@ -97,10 +97,10 @@ jobs:
         run: |
           VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
           tar -C dist-release -czf "haskoki-$VER-linux-x86_64.tar.gz" "haskoki-$VER"
-      - name: Install on a bare image
+      - name: Use it on every supported system
         run: |
           VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
-          bash scripts/test-release-install.sh "dist-release/haskoki-$VER" ubuntu:26.04 "haskoki-$VER-linux-x86_64.tar.gz"
+          bash scripts/test-release-install.sh "haskoki-$VER-linux-x86_64.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle

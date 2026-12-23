@@ -22,6 +22,12 @@ and the static archive under `lib/libcrypto.a`, selected by exact filename
 change the link result; the release builder checks the module closure.
 Bundled provider modules must resolve inside the artifact.
 
+The image is AlmaLinux 9 with the official GHC and cabal binaries. The old
+base is deliberate: a program needs at least the glibc it was linked with, so
+the bundle runs on everything from glibc 2.34 on. The compiler of a newer
+distribution would tie the bundle to that distribution. Development, tests and
+the bundle use this one image.
+
 ## Optional local Docker build
 
 From a repository checkout, run as a non-root host user. This needs several
@@ -29,29 +35,27 @@ GB of disk space and network access. The image holds tools and dependencies
 only: rebuild it when those change, not when the source does.
 
 ```sh
-HASKOKI_BUILD_USER=ubuntu
-if [ "$(id -u)" != 1000 ]; then HASKOKI_BUILD_USER=haskoki-builder; fi
-docker build --build-arg USERNAME="$HASKOKI_BUILD_USER" \
-  --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" \
+docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" \
   -t haskoki-dev:ghc-9.10.3 .
 docker run --rm -v "$PWD:/work" -w /work \
   haskoki-dev:ghc-9.10.3 \
   sh -c 'cabal build all --enable-tests && cabal test all'
 ```
 
-The builder supplies Ubuntu 26.04, the compiler, Cabal, pinned OpenSSL, and
-project dependencies. A non-1000 UID also needs the different username:
-the base already contains `ubuntu`. Scripts that launch the builder honor
-`HASKOKI_IMAGE`, defaulting to `haskoki-dev:ghc-9.10.3`.
+Scripts that launch the builder honor `HASKOKI_IMAGE`, defaulting to
+`haskoki-dev:ghc-9.10.3`. After a change of the image start
+with empty build directories (`dist-newstyle`, `dist-bundle`).
 The release nm gate compiles its header-dependent fixtures inside that
 image when the host lacks the pinned headers, so no host OpenSSL
 install is required.
 Build before testing so Cabal registers the implementation libraries before running the
 separate core test package.
 
-## Optional native build on Ubuntu 26.04
+## Optional native build
 
-Install GHC 9.10.3, Cabal, and build prerequisites, then prepare OpenSSL:
+Install GHC 9.10.3 and Cabal (with [ghcup](https://www.haskell.org/ghcup/), or
+from the distribution where it has this version), a C compiler and the libgmp
+headers, then prepare OpenSSL. On Ubuntu 26.04:
 
 ```sh
 sudo apt-get install ghc cabal-install build-essential libgmp-dev
@@ -153,7 +157,7 @@ scripts:
 | --- | --- |
 | `bash scripts/run-gates.sh static` | generated files and sources agree; no build, under a minute |
 | `bash scripts/run-gates.sh quick` | static, build, all Haskell suites |
-| `bash scripts/run-gates.sh` | quick, C drivers, release bundle, install test, pkcs11-check fast lane |
+| `bash scripts/run-gates.sh` | quick, C drivers, release bundle, install test on every supported system, pkcs11-check fast lane |
 
 CI adds the pkcs11-check run with test vectors, the source package, the USDT
 build and the demo image. [weekly.yml](../.github/workflows/weekly.yml) adds

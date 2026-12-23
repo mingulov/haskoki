@@ -13,6 +13,10 @@ The tables describe the 0.3.0.0 preparation snapshot, with notice locations
 for its components. Use the selected image's `/opt/haskoki/image-tools.txt`,
 `/opt/p11c/freeze.txt`, and package metadata for its exact installed versions.
 
+From 0.8.0 on the bundle also ships libgmp (LGPL-3.0-or-later or
+GPL-2.0-or-later) and libffi (MIT) under private names and needs only glibc
+from the host; its `licenses/NOTICES.md` has the texts and sources.
+
 Haskoki itself: Apache-2.0 (`LICENSE`, `haskoki.cabal`
 `license: Apache-2.0`, image label
 `org.opencontainers.image.licenses="Apache-2.0"`). That label

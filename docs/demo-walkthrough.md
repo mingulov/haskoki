@@ -8,8 +8,9 @@ checks. [docs/trust-ladder.md](trust-ladder.md) explains their evidence levels.
 
 Download the native archive and `SHA256SUMS` from
 [GitHub Releases](https://github.com/mingulov/haskoki/releases). Check its
-checksum against the downloaded file. Linux x86-64, glibc >= 2.43, and the
-system libraries in [host requirements](../SUPPORTED-HOSTS.md) are required.
+checksum against the downloaded file. It runs on x86-64 Linux with
+glibc 2.34 or newer (RHEL 9, Ubuntu 22.04, Debian 12 and later; see
+[host requirements](../SUPPORTED-HOSTS.md)) and needs no other package.
 Extract the whole bundle so the module can find its runtime libraries.
 
 ```sh

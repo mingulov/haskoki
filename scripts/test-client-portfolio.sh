@@ -14,7 +14,7 @@ docker run --rm --network host -v "$PWD:/src:ro" -v "$out:$out" -v "$bundle:$bun
   ubuntu:26.04 sh -ec '
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends opensc gnutls-bin \
-      default-jdk-headless openssl python3 libgmp10 libffi8 libnuma1 >/dev/null
+      default-jdk-headless openssl python3 >/dev/null
     rc=0
     sh scripts/test-client-journeys.sh --profile portfolio --out "$OUT/run" --bundle-tar "$BUNDLE" \
       --native-dir "$OUT/native" --source-sha "$SHA" --source-dirty false || rc=$?

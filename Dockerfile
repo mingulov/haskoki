@@ -1,8 +1,8 @@
-# haskoki toolchain image (default: GHC 9.10.3 from OS packages).
+# haskoki toolchain image: GHC 9.10.3 on AlmaLinux 9.
 #
-# Reproducible build/test environment, transferable to any Docker host:
-# Ubuntu 26.04, GHC 9.10.3 + cabal-install from apt, pinned OpenSSL
-# 4.1.0 libcrypto, project deps prebuilt.
+# One image for development, tests and the release bundle. The base is old on
+# purpose: what is linked here needs glibc 2.34, so the bundle runs on every
+# distribution from RHEL 9, Ubuntu 22.04 and Debian 12 on.
 #
 #   Build (from this directory):  docker build -t haskoki-dev:ghc-9.10.3 .
 #   Shell with repo mounted:      docker run --rm -it -v "$PWD:/work" -w /work haskoki-dev:ghc-9.10.3
@@ -10,74 +10,64 @@
 #                                 (elsewhere) docker load < haskoki-dev.tar.zst
 #
 # Pinned versions live in toolchain.lock and in `tested-with`
-# (haskoki.cabal); see docs/toolchain.md.
-# 26.04 base already ships user ubuntu (1000:1000); defaults reuse it so
-# bind-mounted files keep host ownership. For other ids pass e.g.
-# --build-arg USERNAME=dev --build-arg UID=2000 --build-arg GID=2000.
-ARG USERNAME=ubuntu
-ARG UID=1000
-ARG GID=1000
-# Pinned libcrypto for the OpenSSL4 backend (see toolchain.lock
-# [openssl]; haskoki.cabal hardcodes OPENSSL_PREFIX below because the
-# .cabal format has no env substitution).
+# (haskoki.cabal); see docs/toolchain.md. The user has the usual first uid, so
+# bind-mounted files keep host ownership; for other ids pass
+# --build-arg UID=2000 --build-arg GID=2000.
+ARG BASE=almalinux:9
+
+# Static libcrypto; haskoki.cabal names the prefix.
+FROM ${BASE} AS openssl-build
 ARG OPENSSL_VERSION=4.1.0
 ARG OPENSSL_SHA256=50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd
-ARG OPENSSL_PREFIX=/opt/openssl-4.1.0
-
-# Pinned OpenSSL 4.1.0 (libcrypto for the OpenSSL4 backend).
-FROM ubuntu:26.04 AS openssl-build
-ARG OPENSSL_VERSION OPENSSL_SHA256 OPENSSL_PREFIX
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential perl ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+ARG JOBS=
+RUN dnf -y -q install gcc make perl-core && dnf clean all
 WORKDIR /tmp/ossl-build
 RUN curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" \
  && echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c - \
  && tar xzf "openssl-${OPENSSL_VERSION}.tar.gz" \
  && cd "openssl-${OPENSSL_VERSION}" \
- && perl ./Configure --prefix="${OPENSSL_PREFIX}" --openssldir="${OPENSSL_PREFIX}/ssl" \
+ && perl ./Configure --prefix="/opt/openssl-${OPENSSL_VERSION}" --openssldir="/opt/openssl-${OPENSSL_VERSION}/ssl" \
       --libdir=lib no-docs no-tests threads no-shared no-pinshared linux-x86_64 \
- && make -j"$(nproc)" \
+ && make -j"${JOBS:-$(nproc)}" \
  && make install_sw \
- && rm -rf /tmp/ossl-build/openssl-${OPENSSL_VERSION} \
- && "${OPENSSL_PREFIX}/bin/openssl" version
+ && rm -rf /tmp/ossl-build/* \
+ && "/opt/openssl-${OPENSSL_VERSION}/bin/openssl" version
 
-FROM ubuntu:26.04
+# The official compiler and cabal binaries; sums from the SHA256SUMS files
+# next to the downloads.
+FROM ${BASE} AS ghc
+ARG GHC_SHA256=d0504f094b827e64653f8e8d7b4b3029bf7ff026f5091c0b22366dcd1b032f2d
+ARG CABAL_SHA256=24f0a74ba6269204e108327b925de2202e1bfdddb3bd020174a1d76a7feaf42f
+RUN dnf -y -q install gcc gcc-c++ make xz diffutils findutils && dnf clean all
+WORKDIR /tmp/ghc
+# Profiling libraries, documentation and the compiler as a static library are
+# most of the size, and nothing here uses them.
+RUN curl -fsSLO https://downloads.haskell.org/~ghc/9.10.3/ghc-9.10.3-x86_64-rocky8-linux.tar.xz \
+ && echo "${GHC_SHA256}  ghc-9.10.3-x86_64-rocky8-linux.tar.xz" | sha256sum -c - \
+ && tar xf ghc-*.tar.xz && rm ghc-*.tar.xz && cd ghc-* \
+ && ./configure --prefix=/opt/ghc-9.10.3 && make install \
+ && cd /opt/ghc-9.10.3 && rm -rf share/doc share/man /tmp/ghc/* \
+ && find . \( -name '*_p.a' -o -name '*.p_hi' -o -name '*_p-ghc*.so' -o -name '*.p_dyn_hi' \
+      -o -name 'libHSghc-9.10.3-*.a' \) -delete
+RUN curl -fsSLO https://downloads.haskell.org/~cabal/cabal-install-3.12.1.0/cabal-install-3.12.1.0-x86_64-linux-rocky8.tar.xz \
+ && echo "${CABAL_SHA256}  cabal-install-3.12.1.0-x86_64-linux-rocky8.tar.xz" | sha256sum -c - \
+ && tar xf cabal-*.tar.xz -C /opt/ghc-9.10.3/bin cabal && rm cabal-*.tar.xz
 
-ARG USERNAME
-ARG UID
-ARG GID
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8
-
-# System deps: OS Haskell toolchain + C toolchain for cbits/direct-sqlite.
-# The frozen build plan (cabal.project.freeze) pins base-4.20.x, so the
-# image refuses an archive drift past GHC 9.10 with a loud error.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential ghc cabal-install libgmp-dev git systemtap-sdt-dev \
-      python3 gdb \
-    && rm -rf /var/lib/apt/lists/* \
-    && ghc --numeric-version && cabal --numeric-version \
-    && if ! ghc --numeric-version | grep -q '^9\.10\.'; then \
-         echo "GHC drift: image wants 9.10.x (see docs/toolchain.md)" >&2; \
-         exit 1; \
-       fi
-
-# Non-root dev user (create only when the base image lacks it).
-RUN if ! getent passwd "$USERNAME" >/dev/null; then \
-      getent group "$GID" || groupadd -g "$GID" "$USERNAME"; \
-      useradd -m -u "$UID" -g "$GID" -s /bin/bash "$USERNAME"; \
-    fi
-USER $USERNAME
-ENV HOME=/home/$USERNAME
-WORKDIR /home/$USERNAME
-
-# Pinned libcrypto prefix for the OpenSSL4 backend build.
+FROM ${BASE}
+ARG USERNAME=haskoki
+ARG UID=1000
+ARG GID=1000
+ARG JOBS=
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+# gmp-devel for GHC, sdt.h for the probes, the rest for scripts/test-*.sh.
+RUN dnf -y -q install gcc make gmp-devel systemtap-sdt-devel git python3 gdb \
+      libasan libubsan libtsan diffutils findutils which \
+ && dnf clean all
+RUN groupadd -o -g "$GID" "$USERNAME" && useradd -m -o -u "$UID" -g "$GID" "$USERNAME"
 COPY --from=openssl-build /opt/openssl-4.1.0 /opt/openssl-4.1.0
-ENV OPENSSL4_PREFIX=/opt/openssl-4.1.0
+COPY --from=ghc /opt/ghc-9.10.3 /opt/ghc-9.10.3
+ENV PATH=/opt/ghc-9.10.3/bin:$PATH OPENSSL4_PREFIX=/opt/openssl-4.1.0
+USER $USERNAME
 
 # Compiled dependencies, so builds are quick and work offline. The source is
 # mounted at run time, so a source edit never invalidates this image.
@@ -85,7 +75,8 @@ WORKDIR /tmp/deps
 COPY --chown=$UID:$GID haskoki.cabal cabal.project cabal.project.freeze ./
 COPY --chown=$UID:$GID client/haskoki-client.cabal client/
 RUN cabal update \
- && cabal build all --only-dependencies --enable-tests --enable-benchmarks
+ && cabal build all --only-dependencies --enable-tests --enable-benchmarks ${JOBS:+--jobs=$JOBS} \
+ && rm ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar.gz
 
 WORKDIR /work
 CMD ["/bin/bash"]
