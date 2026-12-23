@@ -31,7 +31,6 @@ module Haskoki.Operation.Cipher
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Maybe (fromMaybe)
 
 import Haskoki.Bytes (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Model (SessionState)
@@ -86,7 +85,7 @@ import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Output (OutputPlan (..), planOneShot)
 import Haskoki.Registry (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrDataConsumesLast, ctrNextImage, ctrRecipeFor)
+import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrDataConsumesLast, ctrNextImage, ctrRecipeFor, rc2RecipeFor)
 import Haskoki.Types (Consumption (..), OpState (..))
 import Haskoki.Types (ReturnCode (..))
 
@@ -248,10 +247,19 @@ streamBlock :: MechanismId -> CipherSpec -> Int
 streamBlock mech spec =
   maybe (csBlock spec) crBlockBytes (cipherRecipeFor mech)
 
--- | The chaining IV for a cipher effect: the running value once the
--- slot has streamed, else the init IV from the parameters.
+-- | The parameters for a cipher effect: the init image until the
+-- slot has streamed, then the running chain value in its place. RC2
+-- carries its effective bits beside the IV, so there the chain value
+-- replaces only the IV part.
 effectParamsFor :: SlotCommon -> ByteString
-effectParamsFor sc = fromMaybe (commonParams sc) (chainIvOf sc)
+effectParamsFor sc = case chainIvOf sc of
+  Nothing -> commonParams sc
+  Just chain
+    | Just _ <- rc2RecipeFor (commonMech sc) ->
+        BS.take rc2BitsBytes (commonParams sc) <> chain
+    | otherwise -> chain
+  where
+    rc2BitsBytes = 8
 
 -- | Slot-local CTR-exhaustion marker: stored as the chaining value
 -- once a multipart update consumes the last counter value. It is

@@ -7776,6 +7776,66 @@ int main(int argc, char **argv) {
           rv = f->C_Encrypt(sess, qrc2EcbP, sizeof(qrc2EcbP), qout, &qlen);
           CHECKC(rv == CKR_OK && qlen == 8 && memcmp(qout, qrc2EcbC, 8) == 0,
                  "rc2-ecb oracle KAT");
+          {
+            /* Multi-part RC2 keeps its effective-bits parameter
+             * across updates and matches the one-shot vectors. */
+            struct {
+              CK_MECHANISM_TYPE mech;
+              void *param; CK_ULONG paramLen;
+              const CK_BYTE *pt; CK_ULONG ptLen;
+              const CK_BYTE *ct; CK_ULONG ctLen;
+            } rc2[] = {
+              { CKM_RC2_CBC, &qrc2cb, sizeof(qrc2cb),
+                qrc2CbcP, sizeof(qrc2CbcP), qrc2CbcC, sizeof(qrc2CbcC) },
+              { CKM_RC2_CBC_PAD, &qrc2cb, sizeof(qrc2cb),
+                qrc2PadP, sizeof(qrc2PadP), qrc2PadC, sizeof(qrc2PadC) },
+              { CKM_RC2_ECB, &qrc2ecb, sizeof(qrc2ecb),
+                NULL, 16, NULL, 16 },
+            };
+            CK_BYTE twoP[16], twoC[16];
+            size_t ri;
+            memcpy(twoP, qrc2EcbP, 8);
+            memcpy(twoP + 8, qrc2EcbP, 8);
+            memcpy(twoC, qrc2EcbC, 8);
+            memcpy(twoC + 8, qrc2EcbC, 8);
+            rc2[2].pt = twoP;
+            rc2[2].ct = twoC;
+            for (ri = 0; ri < sizeof(rc2) / sizeof(rc2[0]); ri++) {
+              int dec;
+              for (dec = 0; dec < 2; dec++) {
+                const CK_BYTE *in = dec ? rc2[ri].ct : rc2[ri].pt;
+                const CK_BYTE *want = dec ? rc2[ri].pt : rc2[ri].ct;
+                CK_ULONG inLen = dec ? rc2[ri].ctLen : rc2[ri].ptLen;
+                CK_ULONG wantLen = dec ? rc2[ri].ptLen : rc2[ri].ctLen;
+                CK_ULONG done = 0, off = 0, n;
+                qm.mechanism = rc2[ri].mech;
+                qm.pParameter = rc2[ri].param;
+                qm.ulParameterLen = rc2[ri].paramLen;
+                rv = dec ? f->C_DecryptInit(sess, &qm, qrc2k)
+                         : f->C_EncryptInit(sess, &qm, qrc2k);
+                CHECKC(rv == CKR_OK, "rc2 multipart init");
+                while (off < inLen) {
+                  CK_ULONG part = inLen - off < 8 ? inLen - off : 8;
+                  n = sizeof(qout) - done;
+                  rv = dec ? f->C_DecryptUpdate(sess, (CK_BYTE_PTR) in + off,
+                                                part, qout + done, &n)
+                           : f->C_EncryptUpdate(sess, (CK_BYTE_PTR) in + off,
+                                                part, qout + done, &n);
+                  CHECKC(rv == CKR_OK, "rc2 multipart update");
+                  if (rv != CKR_OK) break;
+                  off += part;
+                  done += n;
+                }
+                if (rv != CKR_OK) continue;
+                n = sizeof(qout) - done;
+                rv = dec ? f->C_DecryptFinal(sess, qout + done, &n)
+                         : f->C_EncryptFinal(sess, qout + done, &n);
+                CHECKC(rv == CKR_OK && done + n == wantLen &&
+                       memcmp(qout, want, wantLen) == 0,
+                       "rc2 multipart matches one-shot");
+              }
+            }
+          }
           qm.mechanism = CKM_RC2_CBC_PAD;
           qm.pParameter = &qrc2cb;
           qm.ulParameterLen = sizeof(qrc2cb);
