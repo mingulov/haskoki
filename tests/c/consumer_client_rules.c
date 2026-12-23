@@ -624,6 +624,30 @@ static void store_limits(void) {
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "limits: finalize");
 }
 
+/* An EC mechanism names the fields, the curve forms and the point forms
+ * that it takes (6.3). */
+static void ec_flags(CK_SLOT_ID slot) {
+  static const CK_FLAGS all = CKF_EC_F_P | CKF_EC_F_2M | CKF_EC_ECPARAMETERS |
+                              CKF_EC_OID | CKF_EC_UNCOMPRESS |
+                              CKF_EC_COMPRESS | CKF_EC_CURVENAME;
+  static const CK_FLAGS ec =
+      CKF_EC_F_P | CKF_EC_F_2M | CKF_EC_OID | CKF_EC_UNCOMPRESS;
+  struct {
+    CK_MECHANISM_TYPE m;
+    CK_FLAGS want;
+  } rows[] = {{CKM_EC_KEY_PAIR_GEN, ec},
+              {CKM_ECDSA, ec},
+              {CKM_ECDH1_DERIVE, ec},
+              {CKM_EDDSA, CKF_EC_F_P | CKF_EC_OID},
+              {CKM_RSA_PKCS, 0}};
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    CK_MECHANISM_INFO info;
+    CHECK_RV(f->C_GetMechanismInfo(slot, rows[i].m, &info), CKR_OK, "ec info");
+    CHECK((info.flags & all) == rows[i].want, "ec flags of 0x%lx: 0x%lx",
+          rows[i].m, info.flags);
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -664,6 +688,7 @@ int main(int argc, char **argv) {
   x509_range();
   mac_length();
   gcm_iv();
+  ec_flags(slots[0]);
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   store_limits();
   if (g_failures != 0) {
