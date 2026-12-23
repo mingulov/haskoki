@@ -70,10 +70,17 @@ static CK_OBJECT_HANDLE import_key(CK_KEY_TYPE type, const CK_BYTE *value,
   return h;
 }
 
+/* Read one attribute; returns its length, or 0 on refusal. */
+static CK_ULONG read_attr(CK_OBJECT_HANDLE h, CK_ATTRIBUTE_TYPE type,
+                          void *out, CK_ULONG cap) {
+  CK_ATTRIBUTE a = {type, out, cap};
+  return f->C_GetAttributeValue(s, h, &a, 1) == CKR_OK ? a.ulValueLen : 0;
+}
+
 /* The pre-master key carries the version the client asked for; the
  * derive call returns it, and the key length is implicit. */
 static void tls_master(void) {
-  CK_BYTE pre[48], cr[32], sr[32], hash[32];
+  CK_BYTE pre[48], cr[32], sr[32], hash[32], full[48], implied[48];
   CK_SSL3_RANDOM_DATA rnd = {cr, sizeof(cr), sr, sizeof(sr)};
   CK_VERSION v;
   CK_SSL3_MASTER_KEY_DERIVE_PARAMS p10 = {rnd, &v};
@@ -120,6 +127,14 @@ static void tls_master(void) {
       CHECK(v.major == 9 && v.minor == 9, "%s: version was written",
             rows[i].name);
     }
+    /* The same key without class, type and length in the template. */
+    (void)read_attr(h, CKA_VALUE, full, sizeof(full));
+    memset(implied, 0, sizeof(implied));
+    CHECK_RV(f->C_DeriveKey(s, &rows[i].m, base, t, 2, &h), CKR_OK,
+             rows[i].name);
+    CHECK(read_attr(h, CKA_VALUE, implied, sizeof(implied)) == 48 &&
+              memcmp(full, implied, sizeof(full)) == 0,
+          "%s: implicit length gives another key", rows[i].name);
   }
   /* No version pointer: nothing to write, the key is still derived. */
   p10.pVersion = NULL;
