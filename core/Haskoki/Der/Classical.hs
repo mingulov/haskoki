@@ -36,6 +36,7 @@ module Haskoki.Der.Classical
   , curveOrderOfOid
   , curveNameOfOid
   , curveTable
+  , namesCurve
   , edwardsTable
   , edwardsOidOfParams
   , edwardsNameOfOid
@@ -240,6 +241,27 @@ edwardsOidOfParams bs = case find hit edwardsTable of
   Nothing -> Nothing
   where
     hit (name, oid, _, _) = bs == name || bs == oid
+
+-- | Whether @CKA_EC_PARAMS@ names some curve: a served name, or a
+-- well-formed DER OID. Malformed bytes and the representations that
+-- are not served (other names, explicit domains) do not.
+namesCurve :: ByteString -> Bool
+namesCurve params = known || wellFormed
+  where
+    known = params `elem`
+      ([n | (n, _, _, _) <- curveTable] ++ [n | (n, _, _, _) <- edwardsTable]
+        ++ [n | (n, _, _) <- montgomeryTable])
+    wellFormed = case BS.unpack (BS.take 2 params) of
+      [tag, len]
+        | tag == 0x06 -> derLength len (BS.drop 2 params)
+      _ -> False
+    derLength len body
+      | len > 0, len < 0x80 = BS.length body == fromIntegral len
+      | len == 0x81, Just (n, rest) <- BS.uncons body =
+          n >= 0x80 && BS.length rest == fromIntegral n
+      | len == 0x82, [hi, lo] <- BS.unpack (BS.take 2 body) =
+          BS.length body - 2 == fromIntegral hi * 256 + fromIntegral lo
+      | otherwise = False
 
 -- | The engine Edwards name for a DER OID ('Nothing' for
 -- foreign OIDs).
