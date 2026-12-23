@@ -1641,14 +1641,18 @@ data FrameError
 -- inventory; values decode in caller-native order (little-endian
 -- @CK_ULONG@, one-byte @CK_BBOOL@, raw bytes).
 parseTemplateFrame :: ByteString -> Either FrameError [(AttributeType, AttributeValue)]
-parseTemplateFrame bs = case takeU64le bs of
+parseTemplateFrame = parseTemplateFrameWith decodeFrameRecords
+
+parseTemplateFrameWith
+  :: ([(Word64, ByteString)] -> Either FrameError a) -> ByteString -> Either FrameError a
+parseTemplateFrameWith decode bs = case takeU64le bs of
   Nothing -> Left FrameTruncated
   Just (n, rest)
     | n > maxTemplateAttrs -> Left FrameTooManyAttrs
     | otherwise -> case takeRecords (fromIntegral n) rest of
         Nothing -> Left FrameTruncated
         Just (entries, trailing)
-          | BS.null trailing -> decodeFrameRecords entries
+          | BS.null trailing -> decode entries
           | otherwise -> Left FrameTruncated
   where
     takeRecords :: Int -> ByteString -> Maybe ([(Word64, ByteString)], ByteString)
@@ -1663,6 +1667,16 @@ parseTemplateFrame bs = case takeU64le bs of
           let (val, r3) = BS.splitAt len r2
           (more, r4) <- takeRecords (k - 1) r3
           pure ((t, val) : more, r4)
+
+-- | 'parseTemplateFrame' for a template that creates an object.
+parseCreationFrame :: ByteString -> Either FrameError [(AttributeType, AttributeValue)]
+parseCreationFrame = parseTemplateFrameWith decodeCreationRecords
+
+-- | Decode the records of a template that creates an object. A token
+-- without @CKA_CHECK_VALUE@ support ignores it there (PKCS#11 v3.2
+-- section 4.11).
+decodeCreationRecords :: [(Word64, ByteString)] -> Either FrameError [(AttributeType, AttributeValue)]
+decodeCreationRecords = decodeFrameRecords . filter ((/= Just "CKA_CHECK_VALUE") . attributeNameById . fst)
 
 -- | Decode raw template records (native type id, value bytes) in
 -- order: the one value decoder for every caller template, shared
@@ -3382,12 +3396,20 @@ maxFrameBytes = 16777216 + 8 + 16 * 64
 
 -- | Read and parse one template frame from C.
 readFrame :: Ptr Word8 -> CULong -> IO (Either FrameError [(AttributeType, AttributeValue)])
-readFrame p (CULong len)
+readFrame = readFrameWith parseTemplateFrame
+
+-- | 'readFrame' for a template that creates an object.
+readCreationFrame :: Ptr Word8 -> CULong -> IO (Either FrameError [(AttributeType, AttributeValue)])
+readCreationFrame = readFrameWith parseCreationFrame
+
+readFrameWith
+  :: (ByteString -> Either FrameError a) -> Ptr Word8 -> CULong -> IO (Either FrameError a)
+readFrameWith parse p (CULong len)
   | p == nullPtr && len /= 0 = pure (Left FrameTruncated)
   | len > maxFrameBytes = pure (Left FrameTruncated)
   | otherwise = do
       bs <- BS.packCStringLen (castPtr p, fromIntegral len)
-      pure (parseTemplateFrame bs)
+      pure (parse bs)
 
 -- | Decode the single handle output of a create/copy plan.
 decodeOneHandle :: [NativeOutput] -> Maybe Word64
@@ -3435,7 +3457,7 @@ haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
           case eW of
             Left rv -> pure rv
             Right () -> do
-              eTmpl <- readFrame pFrame (CULong frameLen)
+              eTmpl <- readCreationFrame pFrame (CULong frameLen)
               eChecked <- traverse (checkImportedKey (siBackend inst)) eTmpl
               case eChecked of
                 Left ferr -> pure (frameErrorRV ferr)
@@ -3480,7 +3502,7 @@ haskokiStdCopyObject ctx (CULong h) (CULong o) pFrame (CULong frameLen) phNew =
           case eW of
             Left rv -> pure rv
             Right () -> do
-              eTmpl <- readFrame pFrame (CULong frameLen)
+              eTmpl <- readCreationFrame pFrame (CULong frameLen)
               case eTmpl of
                 Left ferr -> pure (frameErrorRV ferr)
                 Right entries -> do
@@ -5488,7 +5510,7 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
     if phKey == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        eTmpl <- readFrame pFrame (CULong frameLen)
+        eTmpl <- readCreationFrame pFrame (CULong frameLen)
         eParams <- decodeInputBytes pParams paramsLen
         case (eTmpl, eParams) of
           (Left ferr, _) -> pure (frameErrorRV ferr)
@@ -5558,11 +5580,11 @@ haskokiStdGenerateKeyPair ctx h (CULong mech)
     if phPub == nullPtr || phPriv == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        ePub <- readFrame pPubFrame (CULong pubLen)
+        ePub <- readCreationFrame pPubFrame (CULong pubLen)
         case ePub of
           Left ferr -> pure (frameErrorRV ferr)
           Right pubT -> do
-            ePriv <- readFrame pPrivFrame (CULong privLen)
+            ePriv <- readCreationFrame pPrivFrame (CULong privLen)
             case ePriv of
               Left ferr -> pure (frameErrorRV ferr)
               Right privT -> do
@@ -6760,7 +6782,7 @@ haskokiStdEncapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
           Right raw
             | not (BS.null raw) -> pure (stdRvOf CKR_MECHANISM_PARAM_INVALID)
             | otherwise -> do
-                eTmpl <- readFrame pFrame (CULong frameLen)
+                eTmpl <- readCreationFrame pFrame (CULong frameLen)
                 case eTmpl of
                   Left ferr -> pure (frameErrorRV ferr)
                   Right entries -> do
@@ -6802,7 +6824,7 @@ haskokiStdDecapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
                 case eCt of
                   Left _ -> pure ckrArgsBad
                   Right ct -> do
-                    eTmpl <- readFrame pFrame (CULong frameLen)
+                    eTmpl <- readCreationFrame pFrame (CULong frameLen)
                     case eTmpl of
                       Left ferr -> pure (frameErrorRV ferr)
                       Right entries -> do
@@ -7002,7 +7024,7 @@ haskokiStdUnwrapKey ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
             case eBlob of
               Left _ -> pure ckrArgsBad
               Right blob -> do
-                eTmpl <- readFrame pFrame (CULong frameLen)
+                eTmpl <- readCreationFrame pFrame (CULong frameLen)
                 case eTmpl of
                   Left ferr -> pure (frameErrorRV ferr)
                   Right entries -> do
@@ -7044,7 +7066,7 @@ haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong 
             case eBlob of
               Left _ -> pure ckrArgsBad
               Right blob -> do
-                eTmpl <- readFrame pFrame (CULong frameLen)
+                eTmpl <- readCreationFrame pFrame (CULong frameLen)
                 case eTmpl of
                   Left ferr -> pure (frameErrorRV ferr)
                   Right entries -> do
@@ -7109,7 +7131,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
         case eParams of
           Left _ -> pure ckrArgsBad
           Right raw -> do
-            eTmpl <- readFrame pFrame (CULong frameLen)
+            eTmpl <- readCreationFrame pFrame (CULong frameLen)
             case eTmpl of
               Left ferr -> pure (frameErrorRV ferr)
               Right entries ->
@@ -7183,7 +7205,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
           mMulti <- normalizeSp800KdfParams (rsMode r) pParams paramsLen
           pure $ case mMulti of
             Just (b, slots) -> Just $
-              case mapM (decodeFrameRecords . dksRecords) slots of
+              case mapM (decodeCreationRecords . dksRecords) slots of
                 Left ferr -> Left (frameErrorRV ferr)
                 Right tmpls -> Right (b, tmpls, WbSp800 (map dksOut slots))
             Nothing -> Nothing
@@ -7324,7 +7346,7 @@ haskokiStdDeriveHkdf ctx h (CULong mech) pInfo (CULong infoLen)
         eSalt <- decodeInputBytes pSalt saltLen
         case (eInfo, eSalt) of
           (Right info, Right salt) -> do
-            eTmpl <- readFrame pFrame (CULong frameLen)
+            eTmpl <- readCreationFrame pFrame (CULong frameLen)
             case eTmpl of
               Left ferr -> pure (frameErrorRV ferr)
               Right entries -> do

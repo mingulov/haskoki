@@ -411,6 +411,35 @@ static void ctr_bits(void) {
   }
 }
 
+/* A token without CKA_CHECK_VALUE support ignores it in a template
+ * that creates a key (4.11); empty means that the caller wants none. */
+static void check_value(void) {
+  static const CK_BYTE value[16] = {3};
+  CK_ULONG len = 16;
+  CK_KEY_TYPE aes = CKK_AES;
+  CK_MECHANISM gen = {CKM_AES_KEY_GEN, NULL, 0};
+  CK_BYTE kcv[3] = {0};
+  CK_OBJECT_HANDLE h;
+  for (CK_ULONG n = 0; n <= 3; n += 3) {
+    CK_ATTRIBUTE ct[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                         {CKA_KEY_TYPE, &aes, sizeof(aes)},
+                         {CKA_VALUE, (void *)value, sizeof(value)},
+                         {CKA_CHECK_VALUE, n ? kcv : NULL, n}};
+    CK_ATTRIBUTE gt[] = {{CKA_VALUE_LEN, &len, sizeof(len)},
+                         {CKA_CHECK_VALUE, n ? kcv : NULL, n}};
+    CHECK_RV(f->C_CreateObject(s, ct, COUNT(ct), &h), CKR_OK, "kcv: create");
+    CHECK_RV(f->C_GenerateKey(s, &gen, gt, COUNT(gt), &h), CKR_OK, "kcv: gen");
+  }
+  {
+    CK_ATTRIBUTE q = {CKA_CHECK_VALUE, kcv, 3};
+    CHECK_RV(f->C_GetAttributeValue(s, h, &q, 1), CKR_ATTRIBUTE_TYPE_INVALID,
+             "kcv: read");
+    q.ulValueLen = 3; /* the refused read set it to -1 */
+    CHECK_RV(f->C_FindObjectsInit(s, &q, 1), CKR_ATTRIBUTE_TYPE_INVALID,
+             "kcv: a search does not ignore it");
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -444,6 +473,7 @@ int main(int argc, char **argv) {
   pss_salt();
   des2_key();
   ctr_bits();
+  check_value();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);
