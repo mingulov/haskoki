@@ -64,5 +64,5 @@ Store and start:
   ones that free space.
 
 The optional parts of the standard that Haskoki does not serve are listed in
-[client-portfolio.md](client-portfolio.md), and the limits of the store in
+[demo-walkthrough.md](demo-walkthrough.md), and the limits of the store in
 [try-it.md](try-it.md).
