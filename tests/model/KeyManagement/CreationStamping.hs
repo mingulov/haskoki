@@ -1149,7 +1149,7 @@ caseKemDecapsRefusesPublic = do
   let ctLen = kemCtLen KemMl768
   case planKemDecaps m1 st mlKemMech h KemMl768 (BS.replicate ctLen 0) secretTmpl of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "decaps public-class code" CKR_KEY_TYPE_INCONSISTENT code
+      assertEqual "decaps public-class code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("decaps with a public-class key must not plan: " ++ show other)
 
 -- | KEM directions take opposite halves: the generated public key

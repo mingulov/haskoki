@@ -480,7 +480,7 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
   rv = pEncaps(sess, &kem, 0x7fffff, secT, 6, ct, &ctLen, &tmp);
   CHECKC(rv == CKR_KEY_HANDLE_INVALID, "%s: encaps bad handle", tag);
   rv = pDecaps(sess, &kem, 0x7fffff, secT, 6, ct, 1088, &tmp);
-  CHECKC(rv == CKR_KEY_HANDLE_INVALID, "%s: decaps bad handle", tag);
+  CHECKC(rv == CKR_UNWRAPPING_KEY_HANDLE_INVALID, "%s: decaps bad handle", tag);
 
   /* Non-empty mechanism params refuse on both entries. */
   {
@@ -533,7 +533,7 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
     CHECKC(rv == CKR_KEY_TYPE_INCONSISTENT,
            "%s: AES key encaps is TYPE_INCONSISTENT", tag);
     rv = pDecaps(sess, &kem, aesKey, secT, 6, ct, 1088, &tmp);
-    CHECKC(rv == CKR_KEY_TYPE_INCONSISTENT,
+    CHECKC(rv == CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT,
            "%s: AES key decaps is TYPE_INCONSISTENT", tag);
   }
 

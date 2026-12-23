@@ -439,9 +439,9 @@ finishWork model st pw res
     -- Publish unwrapped material after the type/length coherence
     -- check: the answered bytes must suit the template key type
     -- (AES: 16/24/32; DES3: 24; XTS: 32/64; anything else: any
-    -- length). A mismatch is key-type confusion (Tookan section
-    -- 3.2) and refuses with CKR_TEMPLATE_INCONSISTENT, publishing
-    -- nothing.
+    -- length) and the CKA_VALUE_LEN of the template, if it names
+    -- one. A mismatch refuses with CKR_WRAPPED_KEY_LEN_RANGE
+    -- (PKCS#11 v3.2 section 5.18.4), publishing nothing.
     -- Stamp SPKI components onto a derived public object (the
     -- keygen component shapes, single-sided: the private half
     -- stays with the caller). Unparseable input passes through
@@ -469,15 +469,17 @@ finishWork model st pw res
       | otherwise = po
     publishUnwrap :: ByteString -> PendingObject -> PlanResult
     publishUnwrap mat po
-      | typeLenOk = publish1 (storeMaterial mat po) [] ["unwrapped key"]
+      | typeLenOk && valueLenOk = publish1 (storeMaterial mat po) [] ["unwrapped key"]
       | otherwise = Reject Rejection
-          { rejCode = CKR_TEMPLATE_INCONSISTENT
+          { rejCode = CKR_WRAPPED_KEY_LEN_RANGE
           , rejOutputs = []
           , rejDelta = StateDelta []
           , rejReleases = []
           , rejReasons = ["unwrapped material length "
               ++ show (BS.length mat) ++ " mismatches key type "
-              ++ show (Map.lookup AttrKeyType (poAttrs po))]
+              ++ show (Map.lookup AttrKeyType (poAttrs po))
+              ++ " or the template length "
+              ++ show (Map.lookup AttrValueLen (poAttrs po))]
           , rejCause = Nothing
           }
       where
@@ -486,6 +488,9 @@ finishWork model st pw res
             | k == ckkAes -> BS.length mat `elem` [16, 24, 32]
             | k == ckkDes3 -> BS.length mat == 24
             | k == ckkAesXts -> BS.length mat `elem` [32, 64]
+          _ -> True
+        valueLenOk = case Map.lookup AttrValueLen (poAttrs po) of
+          Just (ValULong n) -> n == fromIntegral (BS.length mat)
           _ -> True
 
 -- | Store driver-supplied key material on a pending object.

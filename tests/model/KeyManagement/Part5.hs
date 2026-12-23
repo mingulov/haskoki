@@ -2607,7 +2607,7 @@ caseKemWrongKeyType = withSynth $ \answer -> do
     other -> assertFailure ("must deny, got: " ++ show other)
   case planKemDecaps m2 st mlKemMech aesH KemMl768 (BS.replicate ctLen 0) secretTmpl of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "decaps wrong-type code" CKR_KEY_TYPE_INCONSISTENT code
+      assertEqual "decaps wrong-type code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("must deny, got: " ++ show other)
   -- A right-typed key on another set refuses PERMITTED (the
   -- usage-class refusal, not a type contradiction).

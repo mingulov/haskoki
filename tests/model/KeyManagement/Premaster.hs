@@ -3173,7 +3173,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
       res <- answer m3 fx
       case finishWork m3 st pw res of
         Reject r -> do
-          assertEqual "confusion code" CKR_TEMPLATE_INCONSISTENT (rejCode r)
+          assertEqual "confusion code" CKR_WRAPPED_KEY_LEN_RANGE (rejCode r)
           assertEqual "confusion publishes nothing" (StateDelta []) (rejDelta r)
         other -> assertFailure ("confused unwrap committed, got: " ++ show other)
     other -> assertFailure ("unwrap plan is not an effect: " ++ show other)
@@ -3209,7 +3209,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
       res <- answer m7 fx
       case finishWork m7 st pw res of
         Reject r -> do
-          assertEqual "xts confusion code" CKR_TEMPLATE_INCONSISTENT (rejCode r)
+          assertEqual "xts confusion code" CKR_WRAPPED_KEY_LEN_RANGE (rejCode r)
           assertEqual "xts confusion publishes nothing" (StateDelta []) (rejDelta r)
         other -> assertFailure ("confused unwrap committed, got: " ++ show other)
     other -> assertFailure ("unwrap plan is not an effect: " ++ show other)

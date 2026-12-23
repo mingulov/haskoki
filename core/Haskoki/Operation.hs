@@ -554,9 +554,8 @@ rsaPkcsRoleWhy _ = "RSA PKCS decryption takes a private key"
 -- 5.10.1, 5.13.1, 5.14.1 and 5.15.1 carry it, never
 -- 'CKR_OBJECT_HANDLE_INVALID'; one code for all three, so the refusal
 -- is no existence oracle, as on the derive path; this covers
--- operation init, C_DigestKey and recover init only: wrap, unwrap
--- and KEM key resolution still refuse 'CKR_OBJECT_HANDLE_INVALID',
--- a target gap recorded in spec/findings-ledger.json), carry a
+-- operation init, C_DigestKey and recover init: wrap, unwrap and
+-- KEM calls have key handle codes of their own), carry a
 -- compatible key type, permit the operation, and (for
 -- always-authenticate keys) sit under a user login. Success carries
 -- the resolved object id and the auth marking. A second
