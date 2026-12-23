@@ -126,6 +126,11 @@ int hsk_ossl4_digest_update(hsk_ossl4_md_t *h, const unsigned char *msg,
  * or a negative HSK_OSSL4_ERR_* code. */
 long hsk_ossl4_digest_final(hsk_ossl4_md_t *h, unsigned char **out);
 void hsk_ossl4_digest_free(hsk_ossl4_md_t *h);
+/* Running-hash state of a live context (not every digest can give it);
+ * import expects a fresh context of the same digest. */
+long hsk_ossl4_digest_export(hsk_ossl4_md_t *h, unsigned char **out);
+int hsk_ossl4_digest_import(hsk_ossl4_md_t *h, const unsigned char *in,
+                            size_t inlen);
 
 /* --- HMAC ------------------------------------------------------------ */
 

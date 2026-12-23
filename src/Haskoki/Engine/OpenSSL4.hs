@@ -65,6 +65,9 @@ module Haskoki.Engine.OpenSSL4
   , withBorrowedRegistry
   , lookupRegistry
   , takeRegistry
+    -- * Running-hash state of a live digest context
+  , digestExport
+  , digestImport
 #ifdef HSK_OSSL4_TEST_HOOKS
     -- * TEST-ONLY ownership gates
   , TestGate
@@ -202,6 +205,27 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
                 else do
                   ctx <- Raw.envCtx envp
                   pure (Right (ctx, version))
+
+-- | The running state of a live digest context, for
+-- C_GetOperationState. 'Nothing' when the context is gone or the
+-- digest cannot serialize it (only SHA-2 and SHA-3 can).
+digestExport :: BackendEnv OpenSSL4 -> EngineResourceId -> IO (Maybe ByteString)
+digestExport (OSSL4Backend env) rid = withEnvGate env $
+  withBorrowedRegistry (osslDigests env) (unEngineResourceId rid) $ \mh ->
+    case mh of
+      Nothing -> pure Nothing
+      Just h -> either (const Nothing) Just
+        <$> withForeignPtr (osslEnv env) (\_ -> Raw.digestExport h)
+
+-- | Load exported state into a fresh context of the same digest;
+-- 'False' when the context is gone or the state does not fit it.
+digestImport :: BackendEnv OpenSSL4 -> EngineResourceId -> ByteString -> IO Bool
+digestImport (OSSL4Backend env) rid state = withEnvGate env $
+  withBorrowedRegistry (osslDigests env) (unEngineResourceId rid) $ \mh ->
+    case mh of
+      Nothing -> pure False
+      Just h -> (== 0)
+        <$> withForeignPtr (osslEnv env) (\_ -> Raw.digestImport h state)
 
 instance CryptoBackend OpenSSL4 where
   data BackendEnv OpenSSL4 = OSSL4Backend !OSSL4Env

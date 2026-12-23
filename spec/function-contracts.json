@@ -502,7 +502,7 @@
       ]
     },
     {
-      "c_route": "no-plan + c-table:stub_GetOperationState",
+      "c_route": "no-plan + c-table:std_GetOperationState",
       "contract": "unsupported-with-reason",
       "csv_acceptance": [
         "A24"
@@ -526,7 +526,7 @@
       ]
     },
     {
-      "c_route": "no-plan + c-table:stub_SetOperationState",
+      "c_route": "no-plan + c-table:std_SetOperationState",
       "contract": "unsupported-with-reason",
       "csv_acceptance": [
         "A24"

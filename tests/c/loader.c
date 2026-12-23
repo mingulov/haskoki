@@ -1145,7 +1145,7 @@ static void case_stub(CK_FUNCTION_LIST_PTR p11) {
                      (CK_UTF8CHAR_PTR)"9999", 4);
   EXPECT_RV(rv, CKR_SESSION_HANDLE_INVALID, "routed set-pin bad session refuses");
   rv = p11->C_GetOperationState(DUMMY_SESSION, NULL, NULL);
-  EXPECT_RV(rv, CKR_FUNCTION_NOT_SUPPORTED, "stub-beats-args get-operation-state");
+  EXPECT_RV(rv, CKR_ARGUMENTS_BAD, "routed get-operation-state NULL length refuses");
   rv = p11->C_Finalize(NULL);
   EXPECT_RV(rv, CKR_OK, "stub finalize");
   CASE_END("STB");

@@ -3,9 +3,10 @@
 Save a multipart operation ('saveOperation'), restore it into a
 compatible session ('restoreOperation'). The bytes carry logical
 state only - mechanism, operation, parameters, buffered input,
-staged output, shape specs, auth marks, and canonical key
-identities - never resource ids, pointers, or native handles, so a
-fixture scan can pin their absence.
+staged output, shape specs, auth marks, canonical key identities,
+and a live digest's serialized hash state - never key bytes,
+resource ids, pointers, or native handles, so a fixture scan can
+pin their absence.
 
 Byte format (all integers big-endian; @len32@ is a u32 length plus
 that many bytes; @u8@ tags reject any other value):
@@ -17,7 +18,8 @@ that many bytes; @u8@ tags reject any other value):
 >
 > SINGLE   0x00 KIND OPTAG COMMON EXTRA
 > KIND     u8 SlotKind tag (must match the reconstructed operation)
-> OPTAG    u8: 0 digest, 1 sign, 2 verify, 3 recover, 4 cipher, 5 message
+> OPTAG    u8: 0 digest, 1 sign, 2 verify, 3 recover, 4 cipher, 5 message,
+>              6 live digest
 > COMMON   MECH OP PARAMS AUTH BUFFERED CHAINIV STAGED KEYSECT
 >   MECH     u64 MechanismId
 >   OP       u8 Operation tag (must cohere with OPTAG)
@@ -37,6 +39,7 @@ that many bytes; @u8@ tags reject any other value):
 > EXTRA (by OPTAG):
 >   digest\/sign\/verify: empty
 >   recover: ROLE CAP TAGLEN (u8 0\/1, u32, u32)
+>   live digest: FED MULTI STATE (u8 0\/1, u8 0\/1, len32)
 >   cipher:  DIR BLOCK PAD (u8 0\/1, u32, u8 0\/1)
 >   message: FAM INNER MCSPEC COUNT
 >     FAM    u8: 0 encrypt, 1 decrypt, 2 sign, 3 verify
@@ -77,17 +80,25 @@ module Haskoki.Snapshot
   , SaveError (..)
   , saveCode
   , saveOperation
+  , saveStreaming
+  , sealSnapshot
     -- * Restore
   , RestoreKeys (..)
   , RestoreError (..)
   , restoreCode
   , restoreOperation
+  , PendingStream (..)
+  , restoreStreaming
+  , attachStream
+  , unsealSnapshot
+  , restoreKeysFor
   ) where
 
 import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust, isNothing)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8, Word64)
@@ -99,6 +110,7 @@ import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Operation (grantAdmitsPending, maxBuffered)
 import Haskoki.Operation.State
   ( ActiveOp
+  , DigestStream (..)
   , CipherDir (..)
   , CipherSpec (..)
   , DualStaged (..)
@@ -130,6 +142,7 @@ import Haskoki.Operation.State
   , dirKind
   , dualOf
   , hasDual
+  , holdsKeyOf
   , insertChecked
   , kindOccupied
   , lookupSingle
@@ -142,9 +155,13 @@ import Haskoki.Operation.State
   , mkSlotCommon
   , msgFamilyKind
   , msgOperation
+  , multipartActiveOf
   , phaseOf
   , setBuffered
+  , setCommon
   , setDual
+  , setLive
+  , setMultipartActive
   , setStaged
   , setChainIv
   , slotOfActive
@@ -156,6 +173,7 @@ import Haskoki.Operation.State
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Types
   ( Consumption (..)
+  , EngineResourceId
   , ExternalHandle
   , ObjectId (..)
   , OpState (..)
@@ -252,6 +270,7 @@ data SaveError
   | SaveOverQuota !Int !Int
   | SaveStagedOverQuota !Int !Int
   | SaveStreamLive !SlotKind
+  | SaveHoldsKey !SlotKind
   deriving (Eq, Show)
 
 -- | Source-defined return code for each save failure.
@@ -260,12 +279,13 @@ saveCode e = case e of
   SaveEmpty _ -> CKR_OPERATION_NOT_INITIALIZED
   SaveNoDual -> CKR_OPERATION_NOT_INITIALIZED
   SaveCorrupt _ -> CKR_GENERAL_ERROR
-  SaveKeyGone _ -> CKR_OBJECT_HANDLE_INVALID
+  SaveKeyGone _ -> CKR_STATE_UNSAVEABLE
   SaveKeyNoIdentity _ -> CKR_STATE_UNSAVEABLE
   SaveBadField _ -> CKR_STATE_UNSAVEABLE
   SaveOverQuota _ _ -> CKR_STATE_UNSAVEABLE
   SaveStagedOverQuota _ _ -> CKR_STATE_UNSAVEABLE
   SaveStreamLive _ -> CKR_STATE_UNSAVEABLE
+  SaveHoldsKey _ -> CKR_STATE_UNSAVEABLE
 
 -- | Save one slot's operation, or the dual operation, to portable bytes.
 -- The session supplies the token identity; the model resolves bound keys
@@ -274,14 +294,22 @@ saveCode e = case e of
 saveOperation
   :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> SaveTarget
   -> Either SaveError ByteString
-saveOperation quotas model st profile target = case target of
+saveOperation quotas model st profile =
+  saveStreaming quotas model st profile Nothing
+
+-- | 'saveOperation' given the backend's running state of the live
+-- digest stream, if it could produce one.
+saveStreaming
+  :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version
+  -> Maybe ByteString -> SaveTarget -> Either SaveError ByteString
+saveStreaming quotas model st profile stream target = case target of
   SaveSlot kind -> case lookupSingle (ssOps st) kind of
     Nothing -> Left (SaveEmpty kind)
     Just active
       | slotOfActive active /= kind -> Left (SaveCorrupt kind)
       | otherwise -> do
           checkSaveStaged quotas (stagedMaxSingle active)
-          common <- encodeActive model active
+          common <- encodeActive model stream active
           slot <- encodeSlot (ssSlot st)
           let bytes = snapshotMagic <> encodeProfile profile <> slot
                 <> BS.singleton 0x00 <> BS.singleton (encodeKind kind)
@@ -361,11 +389,11 @@ restoreCode e = case e of
   RestoreTokenMismatch -> CKR_SAVED_STATE_INVALID
   RestoreSlotBusy _ -> CKR_OPERATION_ACTIVE
   RestoreDualBusy -> CKR_OPERATION_ACTIVE
-  RestoreKeyMissing -> CKR_SAVED_STATE_INVALID
-  RestoreKeyUnexpected -> CKR_SAVED_STATE_INVALID
-  RestoreKeyGone -> CKR_OBJECT_HANDLE_INVALID
-  RestoreKeyNotVisible -> CKR_OBJECT_HANDLE_INVALID
-  RestoreKeyMismatch -> CKR_SAVED_STATE_INVALID
+  RestoreKeyMissing -> CKR_KEY_NEEDED
+  RestoreKeyUnexpected -> CKR_KEY_NOT_NEEDED
+  RestoreKeyGone -> CKR_KEY_CHANGED
+  RestoreKeyNotVisible -> CKR_KEY_CHANGED
+  RestoreKeyMismatch -> CKR_KEY_CHANGED
   RestoreOverQuota _ _ -> CKR_SAVED_STATE_INVALID
   RestoreStagedOverQuota _ _ -> CKR_SAVED_STATE_INVALID
 
@@ -376,6 +404,26 @@ restoreOperation
   :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
   -> ByteString -> Either RestoreError SessionState
 restoreOperation quotas model st profile keys bytes = do
+  (st', pending) <- restoreStreaming quotas model st profile keys bytes
+  case pending of
+    Nothing -> pure st'
+    Just _ -> Left (RestoreMalformed "a live digest needs a backend")
+
+-- | A restored live digest still waiting for its backend context.
+data PendingStream = PendingStream
+  { psMech :: !MechanismId
+  , psFed :: !Bool
+  , psMultipart :: !Bool
+  , psState :: !ByteString
+  } deriving (Eq, Show)
+
+-- | 'restoreOperation' for snapshots that may carry a live digest:
+-- the caller allocates a context, loads 'psState' into it and
+-- installs it with 'attachStream'.
+restoreStreaming
+  :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
+  -> ByteString -> Either RestoreError (SessionState, Maybe PendingStream)
+restoreStreaming quotas model st profile keys bytes = do
   Decoded bodyProfile bodySlot body <- decodeSnapshot bytes
   checkRestoreTotal quotas bytes
   checkRestoreStaged quotas
@@ -394,16 +442,70 @@ restoreOperation quotas model st profile keys bytes = do
       case insertChecked (dsKind ds) active (ssOps st) of
         Left mm -> Left (RestoreMalformed
           ("slot tag mismatches the restored operation: " ++ show mm))
-        Right ops' -> pure st { ssOps = ops' }
+        Right ops' -> pure (st { ssOps = ops' }, pendingOf ds)
     (Right dd, RestoreDual mhd mhc) -> do
       checkDualFree (ssOps st) (ddDir dd)
       du <- buildDual model st mhd mhc dd
       checkGrantFree st (commonAuth (duCipher du)) RestoreDualBusy
-      pure st { ssOps = setDual (Just du) (ssOps st) }
+      pure (st { ssOps = setDual (Just du) (ssOps st) }, Nothing)
     (Left _, RestoreDual _ _) ->
       Left (RestoreMalformed "dual key arguments for a single snapshot")
     (Right _, RestoreSingle _) ->
       Left (RestoreMalformed "single key arguments for a dual snapshot")
+
+  where
+    pendingOf ds = fmap
+      (\(fed, multi, state) ->
+        PendingStream (bcMech (dsCommon ds)) fed multi state)
+      (dsStream ds)
+
+-- | Install the allocated context of a 'PendingStream'.
+attachStream
+  :: EngineResourceId -> PendingStream -> SessionState -> SessionState
+attachStream rid pending st = case lookupSingle (ssOps st) SlotDigest of
+  Just active | Just sc <- activeDigest active ->
+    let live = setLive (DigestStream rid (psFed pending)) sc
+        live' = if psMultipart pending then setMultipartActive live else live
+    in case insertChecked SlotDigest (setCommon active live') (ssOps st) of
+      Right ops -> st { ssOps = ops }
+      Left _ -> st
+  _ -> st
+
+-- | Append the integrity tag the C API hands out, so a damaged blob
+-- is refused rather than resumed. Not a security boundary.
+sealSnapshot :: ByteString -> ByteString
+sealSnapshot bytes = bytes <> putU64 (fingerprintKey bytes)
+
+-- | Check and strip the tag of 'sealSnapshot'.
+unsealSnapshot :: ByteString -> Either RestoreError ByteString
+unsealSnapshot sealed
+  | BS.length sealed > 8, sealSnapshot body == sealed = Right body
+  | otherwise = Left (RestoreMalformed "damaged saved state")
+  where
+    body = BS.take (BS.length sealed - 8) sealed
+
+-- | Match the caller's encryption and authentication key handles to
+-- what a snapshot needs.
+restoreKeysFor
+  :: ByteString -> Maybe ExternalHandle -> Maybe ExternalHandle
+  -> Either RestoreError RestoreKeys
+restoreKeysFor bytes enc auth = do
+  Decoded _ _ body <- decodeSnapshot bytes
+  let (needEnc, needAuth) = case body of
+        Left ds
+          | Nothing <- bcKey (dsCommon ds) -> (False, False)
+          | bcOp (dsCommon ds) `elem`
+              [OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt] ->
+              (True, False)
+          | otherwise -> (False, True)
+        Right _ -> (True, False)
+  if (needEnc && isNothing enc) || (needAuth && isNothing auth)
+    then Left RestoreKeyMissing
+    else if (not needEnc && isJust enc) || (not needAuth && isJust auth)
+      then Left RestoreKeyUnexpected
+      else Right $ case body of
+        Left _ -> RestoreSingle (if needEnc then enc else auth)
+        Right _ -> RestoreDual Nothing enc
 
 -- | Reject snapshot bytes past the total bound.
 checkRestoreTotal :: SnapshotQuotas -> ByteString -> Either RestoreError ()
@@ -485,6 +587,7 @@ buildSingle model st mh ds = do
   let sc = toCommon (dsCommon ds) mkey
   case dsTag ds of
     0 -> pure (mkActiveDigest sc)
+    6 -> pure (mkActiveDigest sc)
     1 -> pure (mkActiveSign sc)
     2 -> pure (mkActiveVerify sc)
     3 -> case dsRecoverShape ds of
@@ -614,18 +717,30 @@ encodeKeySection model (Just oid) = case Map.lookup oid (mObjects model) of
       <> putU64 (kiFingerprint ki))
 
 -- | Operation tag plus shape extras for one active operation.
-encodeActive :: Model -> ActiveOp -> Either SaveError ByteString
-encodeActive model active
-  -- A live digest stream holds backend-native context the portable
-  -- bytes cannot capture: refuse honestly instead of saving an
-  -- empty buffer that would silently drop the fed bytes. Consumed
+encodeActive
+  :: Model -> Maybe ByteString -> ActiveOp -> Either SaveError ByteString
+encodeActive model stream active
+  -- A live digest stream holds backend-native context: it saves
+  -- only with the backend's exported state, and otherwise refuses
+  -- rather than silently dropping the fed bytes. Consumed
   -- (staged) and buffered slots save normally. Each phase is
   -- handled explicitly: no catch-all. The final arm is dead over
   -- the six current shapes (exactly one projector hits) and
   -- degrades to honest refusal if a shape is ever added without
   -- updating this dispatch.
   | Just sc <- activeDigest active = case phaseOf sc of
-      PhaseLive _ -> Left (SaveStreamLive SlotDigest)
+      -- A staged digest of a key is only a hash, unless the buffer
+      -- behind it still holds the fed bytes.
+      _ | holdsKeyOf sc
+        , isNothing (stagedOf sc) || not (BS.null (bufferedOf sc)) ->
+          Left (SaveHoldsKey SlotDigest)
+      PhaseLive ds -> case stream of
+        Nothing -> Left (SaveStreamLive SlotDigest)
+        Just state -> do
+          scBs <- encodeCommon model sc
+          stateBs <- putLen state
+          pure (BS.singleton 6 <> scBs <> flagByte (dsFed ds)
+            <> flagByte (multipartActiveOf sc) <> stateBs)
       PhaseBuffered -> plain 0 sc
       PhaseStaged _ -> plain 0 sc
   | Just sc <- activeSign active = plain 1 sc
@@ -662,6 +777,7 @@ encodeActive model active
   | otherwise = Left (SaveCorrupt (slotOfActive active))
   where
     plain tag sc = (BS.singleton tag <>) <$> encodeCommon model sc
+    flagByte b = BS.singleton (if b then 0x01 else 0x00)
 
 -- | Inner per-message state.
 encodeInner :: MsgInner -> Either SaveError ByteString
@@ -723,8 +839,9 @@ data BareCommon = BareCommon
   } deriving (Eq, Show)
 
 -- | Reattach the resolved key to a decoded common. Restored
--- slots are always streamless: live streams refuse to save, so no
--- snapshot can name one. Each decoded shape maps to its phase
+-- slots start streamless ('attachStream' gives a live digest its
+-- context). A spent context login does not travel: an
+-- always-authenticate operation asks again. Each decoded shape maps to its phase
 -- explicitly: staged output restores staged, anything else restores
 -- buffered. The chaining value restores verbatim, so a mid-stream
 -- cipher save resumes chaining exactly.
@@ -733,7 +850,11 @@ toCommon bc mkey =
   setStaged (bcStaged bc)
     (setChainIv (bcChainIv bc)
       (setBuffered (bcBuffered bc)
-        (mkSlotCommon (bcMech bc) (bcOp bc) mkey (bcParams bc) (bcAuth bc))))
+        (mkSlotCommon (bcMech bc) (bcOp bc) mkey (bcParams bc) auth)))
+  where
+    auth = case bcAuth bc of
+      AuthSatisfied -> AuthPending
+      other -> other
 
 -- | A decoded single-operation body.
 data DecodedSingle = DecodedSingle
@@ -743,6 +864,8 @@ data DecodedSingle = DecodedSingle
   , dsRecoverShape :: !(Maybe (RecoverRole, RecoverSpec))
   , dsCipherShape :: !(Maybe (CipherDir, CipherSpec))
   , dsMessageShape :: !(Maybe (MsgFamily, MsgInner, Maybe CipherSpec, Int))
+  -- | A live digest's fed mark, multipart mark and backend state.
+  , dsStream :: !(Maybe (Bool, Bool, ByteString))
   } deriving (Eq, Show)
 
 -- | A decoded dual-operation body.
@@ -906,6 +1029,13 @@ getSingle = do
       checkMsgSpec fam mspec
       pure ((bare kind tag common)
         { dsMessageShape = Just (fam, inner, mspec, count) })
+    6 -> do
+      fed <- getFlag "fed"
+      multi <- getFlag "multipart"
+      state <- getLenBytes
+      checkOp common OpDigest
+      pure ((bare kind tag common)
+        { dsStream = Just (fed == 1, multi == 1, state) })
     t -> getFail ("operation tag out of range: " ++ show t)
   -- The recorded slot must be the slot the operation truly occupies.
   let want = kindOfDecoded ds
@@ -913,7 +1043,7 @@ getSingle = do
     then pure ds
     else getFail "slot tag mismatches the decoded operation"
   where
-    bare k t c = DecodedSingle k t c Nothing Nothing Nothing
+    bare k t c = DecodedSingle k t c Nothing Nothing Nothing Nothing
     checkOp c op
       | bcOp c == op = pure ()
       | otherwise = getFail "operation field mismatches the operation tag"
@@ -926,6 +1056,7 @@ getSingle = do
 kindOfDecoded :: DecodedSingle -> SlotKind
 kindOfDecoded ds = case dsTag ds of
   0 -> SlotDigest
+  6 -> SlotDigest
   1 -> SlotSign
   2 -> SlotVerify
   3 -> case dsRecoverShape ds of

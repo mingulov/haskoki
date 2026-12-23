@@ -259,9 +259,7 @@ or key label instead.
 Refusals are first-class legs with expected codes, never silent
 passes. Client-facing refusal pins beyond the per-client legs above:
 
-- Token stubs answer `CKR_FUNCTION_NOT_SUPPORTED`
-  (`C_GetOperationState`, `C_SetOperationState`)
-  and `CKR_FUNCTION_NOT_PARALLEL` (the legacy
+- Token stubs answer `CKR_FUNCTION_NOT_PARALLEL` (the legacy
   `C_GetFunctionStatus`/`C_CancelFunction` pair) on a live
   interval; pre-init they answer `CKR_CRYPTOKI_NOT_INITIALIZED`
   (`cbits/function_tables.c` stub table). `C_GetObjectSize` left

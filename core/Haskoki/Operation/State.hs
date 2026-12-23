@@ -93,6 +93,8 @@ module Haskoki.Operation.State
   , slotLinkFresh
   , multipartActiveOf
   , setMultipartActive
+  , holdsKeyOf
+  , setHoldsKey
   , bufferedOf
   , setBuffered
   , chainIvOf
@@ -305,6 +307,9 @@ data SlotCommon = SlotCommon
   -- serialized: restored slots start inactive (the same corner
   -- as the dual link).
   , scMultipartActive :: !Bool
+  -- | C_DigestKey fed a key value into this digest, so its running
+  -- state and buffer may hold key bytes and must not be saved.
+  , scHoldsKey :: !Bool
   } deriving (Eq, Show)
 
 -- | One active single operation: its kind plus its shared state and,
@@ -696,6 +701,7 @@ mkSlotCommon mech op key params auth = SlotCommon
   , scChainIv = Nothing
   , scDualLink = Nothing
   , scMultipartActive = False
+  , scHoldsKey = False
   }
 
 -- | Build single-shape active operations.
@@ -813,6 +819,14 @@ multipartActiveOf = scMultipartActive
 -- without it.
 setMultipartActive :: SlotCommon -> SlotCommon
 setMultipartActive sc = sc { scMultipartActive = True }
+
+-- | Whether a key value was digested into this slot.
+holdsKeyOf :: SlotCommon -> Bool
+holdsKeyOf = scHoldsKey
+
+-- | Record that a key value was digested into this slot.
+setHoldsKey :: SlotCommon -> SlotCommon
+setHoldsKey sc = sc { scHoldsKey = True }
 
 -- | The buffered multipart bytes of shared slot state.
 bufferedOf :: SlotCommon -> ByteString

@@ -69,3 +69,6 @@ _Static_assert(CKR_NO_EVENT == 0x00000008UL, "rv_served CKR_NO_EVENT");
 _Static_assert(CKR_DEVICE_ERROR == 0x00000030UL, "rv_served CKR_DEVICE_ERROR");
 _Static_assert(CKR_DOMAIN_PARAMS_INVALID == 0x00000130UL, "rv_served CKR_DOMAIN_PARAMS_INVALID");
 _Static_assert(CKR_WRAPPED_KEY_LEN_RANGE == 0x00000112UL, "rv_served CKR_WRAPPED_KEY_LEN_RANGE");
+_Static_assert(CKR_KEY_NOT_NEEDED == 0x00000064UL, "rv_served CKR_KEY_NOT_NEEDED");
+_Static_assert(CKR_KEY_CHANGED == 0x00000065UL, "rv_served CKR_KEY_CHANGED");
+_Static_assert(CKR_KEY_NEEDED == 0x00000066UL, "rv_served CKR_KEY_NEEDED");
