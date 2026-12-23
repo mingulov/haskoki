@@ -561,7 +561,8 @@ cancelSlots flags =
 cancelOps :: Word32 -> SessionOps -> SessionOps
 cancelOps flags ops =
   let kinds = cancelSlots flags
-      singles' = foldr Map.delete (soSingles ops) kinds
+      lost = cancelledSingles flags ops
+      singles' = foldr Map.delete (soSingles ops) lost
       dual' = case soDual ops of
         Nothing -> Nothing
         Just du
@@ -569,7 +570,28 @@ cancelOps flags ops =
           | otherwise -> Just du
   -- A cancelled peer ends the combined flows pointing at it, like
   -- any other removal ('removeSingle' shares 'clearLinksTo').
-  in foldr clearLinksTo (SessionOps singles' dual') kinds
+  in foldr clearLinksTo (SessionOps singles' dual') lost
+
+-- | The singles a cancel mask selects: everything in a selected
+-- slot, plus a message operation whose own message bit is set.
+cancelledSingles :: Word32 -> SessionOps -> [SlotKind]
+cancelledSingles flags ops =
+  [ kind
+  | (kind, active) <- Map.toList (soSingles ops)
+  , kind `elem` cancelSlots flags || messageSelected active
+  ]
+  where
+    messageSelected (ActiveMessage ms) =
+      flags .&. messageCancelBit (msFamily ms) /= 0
+    messageSelected _ = False
+
+-- | CKF_MESSAGE_ENCRYPT, DECRYPT, SIGN and VERIFY.
+messageCancelBit :: MsgFamily -> Word32
+messageCancelBit fam = case fam of
+  MsgEncrypt -> 0x2
+  MsgDecrypt -> 0x4
+  MsgSign -> 0x8
+  MsgVerify -> 0x10
 
 -- | Drop the operation of exactly this kind, if one is active. A
 -- sibling sharing its slot (sign and sign-recover, or the classic
@@ -594,7 +616,8 @@ cancelDropsPendingAuth flags ops =
   where
     kinds = cancelSlots flags
     singleLost (kind, active) =
-      kind `elem` kinds && scAuth (commonOf active) == AuthPending
+      kind `elem` cancelledSingles flags ops
+        && scAuth (commonOf active) == AuthPending
     dualLost = case soDual ops of
       Just du
         | scAuth (duCipher du) == AuthPending ->
