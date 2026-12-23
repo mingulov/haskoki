@@ -671,12 +671,17 @@ stampParamsObject po mat
   | otherwise = case parseDsaParams mat of
       Just (p, q, g)
         | not (BS.null p) && not (BS.null q) && not (BS.null g) ->
-            let stamped = Map.insert AttrPrime (ValBytes p)
-                  (Map.insert AttrSubprime (ValBytes q)
+            let base = Map.insert AttrPrime (ValBytes p)
                   (Map.insert AttrBase (ValBytes g)
                   (Map.insert AttrPrimeBits (ValULong (fromIntegral (bitsOf p)))
-                  (Map.insert AttrSubprimeBits (ValULong (fromIntegral (bitsOf q)))
-                    local))))
+                    local))
+                -- PKCS #3 (CKK_DH) parameters are prime and base: a
+                -- subprime copied into a DH pair template is refused.
+                stamped
+                  | Map.lookup AttrKeyType local == Just (ValULong ckkDh) = base
+                  | otherwise = Map.insert AttrSubprime (ValBytes q)
+                      (Map.insert AttrSubprimeBits
+                        (ValULong (fromIntegral (bitsOf q))) base)
             in Just (po { poAttrs = stamped })
       _ -> Just (po { poAttrs = local })
   where
