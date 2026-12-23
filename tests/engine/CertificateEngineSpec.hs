@@ -306,7 +306,7 @@ caseCertDurableMutations envLock = do
     back2 <- getAttrOk ctx h hc ckaLabel
     assertEqual "in-gen set readback" labelC2 back2
     hs <- createObject ctx h (certTemplate False labelSes der subj)
-    setAttrs ctx h hs (buildFrame [(ckaToken, uBool True)])
+    _ <- copyObject ctx h hs (buildFrame [(ckaToken, uBool True)])
     _ <- createObject ctx h (dataTemplate True labelX "doomed")
     copyFound <- findByLabel ctx h labelCopy
     say rep ("phase=live kind=find label=" ++ BC8.unpack labelCopy ++ " hits=" ++ show (length copyFound))

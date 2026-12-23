@@ -484,6 +484,20 @@ static void empty_date(void) {
            "short date");
 }
 
+/* C_SetAttributeValue does not move an object into the token (4.4);
+ * C_CopyObject does. */
+static void set_token(void) {
+  static const CK_BYTE value[16] = {3};
+  CK_OBJECT_HANDLE h = import_key(CKK_AES, value, sizeof(value)), copy;
+  CK_ATTRIBUTE t = {CKA_TOKEN, &bTrue, sizeof(bTrue)};
+  CHECK_RV(f->C_SetAttributeValue(s, h, &t, 1), CKR_ATTRIBUTE_READ_ONLY,
+           "set CKA_TOKEN");
+  CHECK_RV(f->C_CopyObject(s, h, &t, 1, &copy), CKR_OK, "copy to the token");
+  CHECK_RV(f->C_DestroyObject(s, copy), CKR_OK, "destroy the copy");
+  t.pValue = &bFalse;
+  CHECK_RV(f->C_SetAttributeValue(s, h, &t, 1), CKR_OK, "same CKA_TOKEN");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -520,6 +534,7 @@ int main(int argc, char **argv) {
   check_value();
   unique_id();
   empty_date();
+  set_token();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);
