@@ -57,7 +57,9 @@ caseSymKeygen = withBackend $ \env -> do
   expectBadParam "hotp-15 refused" =<< generateKey env (GenSym "HOTP" 15)
   expectBadParam "hotp-65 refused" =<< generateKey env (GenSym "HOTP" 65)
   expectBadParam "generic-0 refused" =<< generateKey env (GenSym "GENERIC" 0)
-  expectBadParam "generic-256 refused" =<< generateKey env (GenSym "GENERIC" 256)
+  (KeyBytes long, Nothing) <- expectOk "gen generic-1024" =<< generateKey env (GenSym "GENERIC" 1024)
+  assertEqual "generic-1024 length" 1024 (BS.length long)
+  expectBadParam "generic-1025 refused" =<< generateKey env (GenSym "GENERIC" 1025)
   expectBadParam "chacha20-16 refused" =<< generateKey env (GenSym "ChaCha20" 16)
   expectBadParam "chacha20-0 refused" =<< generateKey env (GenSym "ChaCha20" 0)
   -- BLAKE2B-512-HMAC widened to VALUE_LEN sizes (slice 11a).

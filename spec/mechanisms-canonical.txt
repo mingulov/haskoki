@@ -158,7 +158,7 @@ mech|0x00000340|CKM_IDEA_KEY_GEN||keygen|no-params/1|bytes:16-16|generate-key:A3
 mech|0x00000341|CKM_IDEA_ECB||cipher|no-params/1|bytes:16-16|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00000342|CKM_IDEA_CBC||cipher|iv-bytes/1|bytes:16-16|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00000345|CKM_IDEA_CBC_PAD||cipher|iv-bytes/1|bytes:16-16|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
-mech|0x00000350|CKM_GENERIC_SECRET_KEY_GEN||keygen|no-params/1|bits:8-2040|generate-key:A37
+mech|0x00000350|CKM_GENERIC_SECRET_KEY_GEN||keygen|no-params/1|bits:8-8192|generate-key:A37
 mech|0x00000360|CKM_CONCATENATE_BASE_AND_KEY||derive|byteops-params/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00000362|CKM_CONCATENATE_BASE_AND_DATA||derive|byteops-params/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00000363|CKM_CONCATENATE_DATA_AND_BASE||derive|byteops-params/1|mechanism-specific:0-0|derive:A20,A37,A39

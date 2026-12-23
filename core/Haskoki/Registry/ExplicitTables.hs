@@ -163,12 +163,11 @@ dChacha20KeyGen = promotedDesc "CKM_CHACHA20_KEY_GEN"
 
 -- | @CKM_GENERIC_SECRET_KEY_GEN@: mechanism parameters are NULL;
 -- the length arrives via the @CKA_VALUE_LEN@ template attribute
--- (1-255 bytes: the floor refuses empty secrets, the ceiling is
--- the one-byte 'GenBytes' planner-driver frame).
+-- (1-1024 bytes: the floor refuses empty secrets).
 dGenericSecretKeyGen :: Descriptor
 dGenericSecretKeyGen = promotedDesc "CKM_GENERIC_SECRET_KEY_GEN" allBaselines FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_GENERIC_SECRET_KEY_GEN"]
-  KeyBits 8 2040
+  KeyBits 8 8192
 
 -- | The keygen sweep (slice 11a): one descriptor per reviewed
 -- fixed, discrete and ranged symmetric keygen. Mechanism

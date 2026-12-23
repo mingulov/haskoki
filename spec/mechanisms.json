@@ -18032,9 +18032,9 @@
         ],
         "key_size_unit": "bits",
         "min_key_size": 8,
-        "max_key_size": 2040
+        "max_key_size": 8192
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via the CKA_VALUE_LEN template attribute (1-255 bytes: empty secrets refused, ceiling is the one-byte GenBytes planner-driver frame). Real execution pinned (OpenSSLSpec caseSymKeygen generic legs, SyntheticSpec HOTP-case generic legs, KeyManagementSpec generic-secret keygen; consumer_roundtrip HMAC key mints via generic-secret keygen).",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via the CKA_VALUE_LEN template attribute (1-1024 bytes, else CKR_KEY_SIZE_RANGE). Real execution pinned (OpenSSLSpec caseSymKeygen generic legs, SyntheticSpec HOTP-case generic legs, KeyManagementSpec generic-secret keygen; consumer_roundtrip HMAC key mints via generic-secret keygen).",
       "numeric_id": "0x00000350",
       "routes": [
         {

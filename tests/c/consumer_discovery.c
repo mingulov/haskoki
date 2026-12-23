@@ -586,7 +586,7 @@ int main(int argc, char **argv) {
       { CKM_BLAKE2B_256_KEY_GEN, 1, 255 },
       { CKM_BLAKE2B_384_KEY_GEN, 1, 255 },
       { CKM_BLAKE2B_512_KEY_GEN, 1, 255 },
-      { CKM_GENERIC_SECRET_KEY_GEN, 8, 2040 },
+      { CKM_GENERIC_SECRET_KEY_GEN, 8, 8192 },
       { CKM_RC2_KEY_GEN, 8, 1024 },
       { CKM_RC4_KEY_GEN, 8, 2040 },
     };

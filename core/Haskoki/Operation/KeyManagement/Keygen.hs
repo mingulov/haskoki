@@ -959,7 +959,7 @@ planGenerateKey rules model st mech params tmpl =
                   ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
                   , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes (fromIntegral n)))
                   )
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              | otherwise -> Left (KeyDeny CKR_KEY_SIZE_RANGE
                   ("generic-secret length must be " ++ show genericSecretKeygenMinBytes ++ " to "
                     ++ show genericSecretKeygenMaxBytes ++ " bytes: " ++ show n))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
