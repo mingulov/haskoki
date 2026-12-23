@@ -78,7 +78,6 @@ import Haskoki.Operation.KeyManagement
   , resolveByteOpsProtection
   , sealedByteOpChildOk
   )
-import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Recipe.Dh
   ( DhRecipe (..)
   , decodeDhParams
@@ -169,6 +168,7 @@ import Haskoki.Recipe.TlsPrf
   , tlsPrfRecipeFor
   )
 import Haskoki.Registry (MechanismId (..))
+import Haskoki.Registry.KeyMatrix (cipherKeyTypes)
 import Haskoki.Rules (Rules)
 import Haskoki.Session (admitCode, admitObjects)
 import Haskoki.Types (ExternalHandle (..), ReturnCode (..))
@@ -638,7 +638,7 @@ planDerive rules model st mech baseH blob
         Left deny -> KeyDenied deny
         Right (ost, _)
           | Map.lookup AttrKeyType (osAttrs ost)
-              /= Just (ValULong (mustKeyTypeId (erKeyType r))) ->
+              `notElem` map (Just . ValULong) (cipherKeyTypes (erKeyType r)) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "encrypt-data base key type mismatch for the mechanism row")
           | not (encryptDataParamsValid r edBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID

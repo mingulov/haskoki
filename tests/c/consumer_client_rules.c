@@ -304,6 +304,58 @@ static void pss_salt(void) {
   }
 }
 
+/* The DES3 mechanisms take a double-length key (6.18): the result is
+ * that of the triple-length key K1, K2, K1. */
+static void des2_key(void) {
+  static const CK_BYTE two[16] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                                  0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98,
+                                  0x76, 0x54, 0x32, 0x10};
+  CK_BYTE three[24], iv[8] = {1};
+  CK_OBJECT_HANDLE k2 = import_key(CKK_DES2, two, sizeof(two)), k3;
+  CK_MECHANISM enc[] = {{CKM_DES3_ECB, NULL, 0},
+                        {CKM_DES3_CBC, iv, sizeof(iv)},
+                        {CKM_DES3_CBC_PAD, iv, sizeof(iv)}};
+  CK_MECHANISM mac[] = {{CKM_DES3_MAC, NULL, 0}, {CKM_DES3_CMAC, NULL, 0}};
+  CK_MECHANISM gen = {CKM_DES2_KEY_GEN, NULL, 0};
+  CK_ATTRIBUTE gt[] = {{CKA_ENCRYPT, &bTrue, sizeof(bTrue)}};
+  CK_BYTE in[16] = {5}, a[32], b[32];
+  CK_ULONG na, nb;
+  memcpy(three, two, 16);
+  memcpy(three + 16, two, 8);
+  k3 = import_key(CKK_DES3, three, sizeof(three));
+  for (size_t i = 0; i < COUNT(enc); i++) {
+    na = nb = sizeof(a);
+    CHECK_RV(f->C_EncryptInit(s, &enc[i], k2), CKR_OK, "des2: encrypt init");
+    CHECK_RV(f->C_Encrypt(s, in, sizeof(in), a, &na), CKR_OK, "des2: encrypt");
+    CHECK_RV(f->C_EncryptInit(s, &enc[i], k3), CKR_OK, "des3: encrypt init");
+    CHECK_RV(f->C_Encrypt(s, in, sizeof(in), b, &nb), CKR_OK, "des3: encrypt");
+    CHECK(na == nb && memcmp(a, b, na) == 0, "des2 encrypt differs");
+  }
+  for (size_t i = 0; i < COUNT(mac); i++) {
+    na = nb = sizeof(a);
+    CHECK_RV(f->C_SignInit(s, &mac[i], k2), CKR_OK, "des2: sign init");
+    CHECK_RV(f->C_Sign(s, in, sizeof(in), a, &na), CKR_OK, "des2: sign");
+    CHECK_RV(f->C_SignInit(s, &mac[i], k3), CKR_OK, "des3: sign init");
+    CHECK_RV(f->C_Sign(s, in, sizeof(in), b, &nb), CKR_OK, "des3: sign");
+    CHECK(na == nb && memcmp(a, b, na) == 0, "des2 mac differs");
+  }
+  CHECK_RV(f->C_GenerateKey(s, &gen, gt, COUNT(gt), &k2), CKR_OK, "des2: gen");
+  CHECK_RV(f->C_EncryptInit(s, &enc[0], k2), CKR_OK, "des2: generated key");
+  na = sizeof(a);
+  CHECK_RV(f->C_Encrypt(s, in, sizeof(in), a, &na), CKR_OK, "des2: use");
+  {
+    CK_KEY_DERIVATION_STRING_DATA d = {in, sizeof(in)};
+    CK_MECHANISM m = {CKM_DES3_ECB_ENCRYPT_DATA, &d, sizeof(d)};
+    CK_OBJECT_HANDLE out;
+    CHECK_RV(f->C_DeriveKey(s, &m, import_key(CKK_DES2, two, sizeof(two)),
+                            NULL, 0, &out),
+             CKR_OK, "des2: encrypt-data derive");
+  }
+  /* A single DES key stays refused. */
+  CHECK_RV(f->C_EncryptInit(s, &enc[0], import_key(CKK_DES, two, 8)),
+           CKR_KEY_TYPE_INCONSISTENT, "des key with a des3 mechanism");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -335,6 +387,7 @@ int main(int argc, char **argv) {
   rsa_pair();
   rsa_empty_data();
   pss_salt();
+  des2_key();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);
