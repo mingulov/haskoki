@@ -99,6 +99,8 @@ unverified — a missing C pin alone never makes a row model-only.
 
 ## Fork safety
 
+For a server that forks workers, see [pre-fork servers](docs/pre-fork.md).
+
 Fork children must not call into the module for crypto or stateful
 work; post-`C_Initialize` fork-without-exec is unsupported (the
 child inherits the GHC RTS image mid-flight, and re-entering
