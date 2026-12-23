@@ -5,7 +5,7 @@ The single header mechanism takes the canonical
 GCM convention, reused verbatim) with the tag width from
 the NIST SP 800-38D approved set (PKCS #11 v3.2 section 6.13.6: the
 tag's length is determined by @ulTagBits@) and a
-caller-supplied 1..64-byte IV. The signed message travels
+caller-supplied 1..128-byte IV. The signed message travels
 as the GCM AAD with empty plaintext; the tag is the GCM
 authentication tag. Keys are 128\/192\/256-bit AES.
 
@@ -68,7 +68,7 @@ gmacTagLens = gcmTagLens
 
 -- | Maximum caller IV in bytes (matches the GCM route).
 gmacIvMax :: Int
-gmacIvMax = 64
+gmacIvMax = 128
 
 -- | Validate canonical parameters: the image decodes, the tag
 -- width is approved, and the IV is caller-supplied in range.

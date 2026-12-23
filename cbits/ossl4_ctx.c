@@ -1476,7 +1476,7 @@ long hsk_ossl4_aead_encrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
     long rc = HSK_OSSL4_ERR_NATIVE;
 
     if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || ivlen < 1 || ivlen > 64 ||
+        key == NULL || iv == NULL || ivlen < 1 || ivlen > 128 ||
         taglen < 1 || taglen > 16 || inlen > INT_MAX || aadlen > INT_MAX ||
         (in == NULL && inlen > 0) || (aad == NULL && aadlen > 0))
         return HSK_OSSL4_ERR_BADPARAM;
@@ -1550,7 +1550,7 @@ long hsk_ossl4_aead_decrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
     long rc = HSK_OSSL4_ERR_NATIVE;
 
     if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || ivlen < 1 || ivlen > 64 ||
+        key == NULL || iv == NULL || ivlen < 1 || ivlen > 128 ||
         tag == NULL || taglen < 1 || taglen > 16 ||
         inlen > INT_MAX || aadlen > INT_MAX ||
         (in == NULL && inlen > 0) || (aad == NULL && aadlen > 0))

@@ -2343,7 +2343,7 @@ aeadRunWorker env op enc spec key iv aad input tag = do
   where
     nonceBounds
       | isCcmAlg (aeadAlg spec) = (7, 13)
-      | otherwise = (1, 64)
+      | otherwise = (1, 128)
 
 -- | Served AEAD algorithm names.
 aeadServedAlgs :: [String]

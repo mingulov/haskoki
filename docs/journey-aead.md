@@ -56,7 +56,7 @@ seal (see below).
 ## Application shape and limits
 
 An application imports or generates an AES key, passes
-`CK_AES_GCM_PARAMS` with caller IV (1..64 bytes, bit width
+`CK_AES_GCM_PARAMS` with caller IV (1..128 bytes, bit width
 agreeing), AAD, and an approved tag width, then splits the returned
 bytes into ciphertext plus trailing tag. One-shot calls buffer the
 whole input; there is no generated-IV path and no streaming AEAD

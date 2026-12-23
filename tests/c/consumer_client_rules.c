@@ -552,6 +552,33 @@ static void mac_length(void) {
   }
 }
 
+/* CKM_AES_GCM and CKM_AES_GMAC take a long IV, up to the 128 bytes of
+ * libcrypto. */
+static void gcm_iv(void) {
+  static const CK_BYTE value[16] = {3};
+  CK_OBJECT_HANDLE h = import_key(CKK_AES, value, sizeof(value));
+  static CK_BYTE iv[129];
+  for (CK_ULONG n = 64; n <= 129; n = n == 65 ? 128 : n + 1) {
+    CK_GCM_PARAMS p = {iv, n, n * 8, NULL, 0, 128};
+    CK_MECHANISM enc = {CKM_AES_GCM, &p, sizeof(p)};
+    CK_MECHANISM mac = {CKM_AES_GMAC, &p, sizeof(p)};
+    CK_RV want = n <= 128 ? CKR_OK : CKR_MECHANISM_PARAM_INVALID;
+    CK_BYTE ct[32], pt[32];
+    CK_ULONG cn = sizeof(ct), pn = sizeof(pt);
+    CHECK_RV(f->C_EncryptInit(s, &enc, h), want, "gcm iv: init");
+    CHECK_RV(f->C_SignInit(s, &mac, h), want, "gmac iv: init");
+    if (want != CKR_OK) break;
+    CHECK_RV(f->C_Encrypt(s, (CK_BYTE_PTR) "msg", 3, ct, &cn), CKR_OK,
+             "gcm iv: encrypt");
+    CHECK_RV(f->C_DecryptInit(s, &enc, h), CKR_OK, "gcm iv: decrypt init");
+    CHECK_RV(f->C_Decrypt(s, ct, cn, pt, &pn), CKR_OK, "gcm iv: decrypt");
+    CHECK(pn == 3 && memcmp(pt, "msg", 3) == 0, "gcm iv: wrong text");
+    cn = sizeof(ct);
+    CHECK_RV(f->C_Sign(s, (CK_BYTE_PTR) "msg", 3, ct, &cn), CKR_OK,
+             "gmac iv: sign");
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -591,6 +618,7 @@ int main(int argc, char **argv) {
   set_token();
   x509_range();
   mac_length();
+  gcm_iv();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

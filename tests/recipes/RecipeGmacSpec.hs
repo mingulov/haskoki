@@ -5,7 +5,7 @@ canonical @gcm-params\/1@ image (tag length, IV, AAD remainder -
 the GCM convention, reused verbatim) with the tag width from the
 SP 800-38D approved set (PKCS #11 v3.2 section 6.13.6: @ulTagBits@
 determines the length) and a caller-supplied
-1..64-byte IV. The signed message travels as the GCM AAD with
+1..128-byte IV. The signed message travels as the GCM AAD with
 empty plaintext; keys are 128\/192\/256-bit AES.
 
 'Haskoki.Recipe.Gmac' owns the group's canonical codec,
@@ -130,8 +130,8 @@ caseParams = do
     (gmacParamsValid r (encodeGcmParams iv12 BS.empty 16))
   assertBool "short IV valid"
     (gmacParamsValid r (encodeGcmParams "i" BS.empty 16))
-  assertBool "64-byte IV valid"
-    (gmacParamsValid r (encodeGcmParams (BS.replicate 64 1) BS.empty 16))
+  assertBool "128-byte IV valid"
+    (gmacParamsValid r (encodeGcmParams (BS.replicate 128 1) BS.empty 16))
   mapM_ (\t -> assertBool ("approved tag " ++ show t)
     (gmacParamsValid r (encodeGcmParams iv12 BS.empty t))) [4, 8, 12, 13, 14, 15, 16]
   mapM_ (\t -> assertBool ("unapproved tag refused " ++ show t)
@@ -139,8 +139,8 @@ caseParams = do
     [0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 17]
   assertBool "empty IV refused"
     (not (gmacParamsValid r (encodeGcmParams BS.empty BS.empty 16)))
-  assertBool "65-byte IV refused"
-    (not (gmacParamsValid r (encodeGcmParams (BS.replicate 65 1) BS.empty 16)))
+  assertBool "129-byte IV refused"
+    (not (gmacParamsValid r (encodeGcmParams (BS.replicate 129 1) BS.empty 16)))
   assertBool "empty params refused" (not (gmacParamsValid r BS.empty))
   assertBool "truncated refused"
     (not (gmacParamsValid r (BS.take 10 (encodeGcmParams iv12 BS.empty 16))))
@@ -149,7 +149,7 @@ caseKeyLens :: IO ()
 caseKeyLens = do
   assertEqual "key lens" [16, 24, 32] (gmacKeyLens recipeOf)
   assertEqual "tag widths" [4, 8, 12, 13, 14, 15, 16] gmacTagLens
-  assertEqual "iv ceiling" 64 gmacIvMax
+  assertEqual "iv ceiling" 128 gmacIvMax
 
 -- ---------------------------------------------------------------------------
 -- Init path
