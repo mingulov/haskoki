@@ -64,6 +64,9 @@ extern unsigned long haskoki_std_open_session(void *instance, unsigned long slot
     void *application, CK_NOTIFY notify, unsigned long *ph_session);
 extern uint64_t haskoki_std_close_session(void *instance, uint64_t h_session);
 extern uint64_t haskoki_std_close_all_sessions(void *instance, uint64_t slot);
+extern uint64_t haskoki_std_terminate_operation(void *instance,
+                                                uint64_t h_session,
+                                                uint64_t op);
 extern uint64_t haskoki_std_session_cancel(void *instance, uint64_t h_session,
                                            uint64_t flags);
 unsigned long haskoki_std_async_complete(void *instance,
@@ -492,6 +495,41 @@ static CK_RV refuse_null_arg(CK_SESSION_HANDLE hSession, uint64_t slot) {
   }
   (void)haskoki_state_unlock();
   return CKR_ARGUMENTS_BAD;
+}
+
+/* Operation codes for haskoki_std_terminate_operation (mirrored by
+ * decodeOperationCode in ffi/Haskoki/FFI/Standard.hs). */
+#define HSK_OP_DIGEST 0u
+#define HSK_OP_SIGN 1u
+#define HSK_OP_VERIFY 2u
+#define HSK_OP_ENCRYPT 3u
+#define HSK_OP_DECRYPT 4u
+#define HSK_OP_SIGN_RECOVER 5u
+#define HSK_OP_VERIFY_RECOVER 6u
+#define HSK_OP_MESSAGE_ENCRYPT 7u
+#define HSK_OP_MESSAGE_DECRYPT 8u
+#define HSK_OP_MESSAGE_SIGN 9u
+#define HSK_OP_MESSAGE_VERIFY 10u
+
+/* An Init call with a NULL mechanism ends that function's active
+ * operation and nothing else. The caller has passed the notification
+ * and liveness checks. */
+static CK_RV terminate_operation(CK_SESSION_HANDLE hSession, uint64_t op) {
+  CK_RV lr = 0;
+  CK_RV rv = 0;
+  void *inst = 0;
+  lr = haskoki_state_lock();
+  if (lr != CKR_OK) {
+    return lr;
+  }
+  inst = live_std();
+  if (inst == 0) {
+    (void)haskoki_state_unlock();
+    return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  rv = (CK_RV)haskoki_std_terminate_operation(inst, (uint64_t)hSession, op);
+  (void)haskoki_state_unlock();
+  return rv;
 }
 
 CK_RV std_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
@@ -1569,7 +1607,7 @@ CK_RV std_DigestInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism) {
   CK_RV lr = 0;
   CK_RV rv = 0;
   if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
+    return terminate_operation(hSession, HSK_OP_DIGEST);
   }
   if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
@@ -1830,7 +1868,7 @@ CK_RV std_SignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   CK_RV lr = 0;
   CK_RV rv = 0;
   if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
+    return terminate_operation(hSession, HSK_OP_SIGN);
   }
   if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
@@ -1956,7 +1994,7 @@ CK_RV std_VerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   CK_RV lr = 0;
   CK_RV rv = 0;
   if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
+    return terminate_operation(hSession, HSK_OP_VERIFY);
   }
   if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
@@ -2083,7 +2121,7 @@ CK_RV std_SignRecoverInit(CK_SESSION_HANDLE hSession,
   CK_RV lr = 0;
   CK_RV rv = 0;
   if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
+    return terminate_operation(hSession, HSK_OP_SIGN_RECOVER);
   }
   if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
@@ -2153,7 +2191,7 @@ CK_RV std_VerifyRecoverInit(CK_SESSION_HANDLE hSession,
   CK_RV lr = 0;
   CK_RV rv = 0;
   if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
+    return terminate_operation(hSession, HSK_OP_VERIFY_RECOVER);
   }
   if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
@@ -2223,7 +2261,7 @@ CK_RV std_EncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   CK_RV lr = 0;
   CK_RV rv = 0;
   if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
+    return terminate_operation(hSession, HSK_OP_ENCRYPT);
   }
   if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
@@ -2355,7 +2393,7 @@ CK_RV std_DecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   CK_RV lr = 0;
   CK_RV rv = 0;
   if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
+    return terminate_operation(hSession, HSK_OP_DECRYPT);
   }
   if (pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
@@ -3270,7 +3308,7 @@ CK_RV std_MessageEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM *pMechanis
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pMechanism == NULL) return CKR_ARGUMENTS_BAD;
+  if (pMechanism == NULL) return terminate_operation(hSession, HSK_OP_MESSAGE_ENCRYPT);
   if (pMechanism->pParameter == NULL && pMechanism->ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;
@@ -3367,7 +3405,7 @@ CK_RV std_MessageDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM *pMechanis
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pMechanism == NULL) return CKR_ARGUMENTS_BAD;
+  if (pMechanism == NULL) return terminate_operation(hSession, HSK_OP_MESSAGE_DECRYPT);
   if (pMechanism->pParameter == NULL && pMechanism->ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;
@@ -3464,7 +3502,7 @@ CK_RV std_MessageSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM *pMechanism, 
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pMechanism == NULL) return CKR_ARGUMENTS_BAD;
+  if (pMechanism == NULL) return terminate_operation(hSession, HSK_OP_MESSAGE_SIGN);
   if (pMechanism->pParameter == NULL && pMechanism->ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;
@@ -3557,7 +3595,7 @@ CK_RV std_MessageVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM *pMechanism
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pMechanism == NULL) return CKR_ARGUMENTS_BAD;
+  if (pMechanism == NULL) return terminate_operation(hSession, HSK_OP_MESSAGE_VERIFY);
   if (pMechanism->pParameter == NULL && pMechanism->ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;

@@ -67,7 +67,7 @@ import Haskoki.Request
   , Request (..)
   )
 import Haskoki.Rules (defaultRules)
-import Haskoki.Transition (planCall, publishDelta)
+import Haskoki.Transition (planCall, planTerminate, publishDelta)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
@@ -94,6 +94,7 @@ spec = testGroup "session cancel"
   , testCase "cancel on an idle session is a no-op OK" caseCancelIdle
   , testCase "cancel on an unknown session refuses" caseCancelUnknown
   , testCase "cancel with malformed input refuses" caseCancelMalformed
+  , testCase "termination drops only that operation" caseTerminate
   ]
 
 -- | CKF_* selector bits (pinned header, see module doc).
@@ -385,3 +386,21 @@ caseCancelMalformed :: IO ()
 caseCancelMalformed =
   expectReject "malformed input" CKR_ARGUMENTS_BAD
     (planCancel (opsModel emptySessionOps) "abc")
+
+-- | Sign and sign-recover share a slot; terminating one must not end
+-- the other. A terminated digest releases its stream.
+caseTerminate :: IO ()
+caseTerminate = do
+  let model = opsModel
+        (withDigestStream (mustInit emptySessionOps [digestArgs, signArgs]))
+      terminate op = expectImmediate ("terminate " ++ show op)
+        (planTerminate model (SessionId 1) op)
+  other <- terminate OpSignRecover
+  assertEqual "sibling untouched" (StateDelta []) (pcDelta other)
+  signed <- terminate OpSign
+  ops <- publishedOps model signed
+  assertEqual "digest stays" [SlotDigest] (activeSlots ops)
+  assertEqual "no release" [] (pcReleases signed)
+  digested <- terminate OpDigest
+  assertEqual "stream released" [ReleaseEngineResource streamRid]
+    (pcReleases digested)

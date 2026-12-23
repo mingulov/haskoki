@@ -54,6 +54,7 @@ module Haskoki.Operation.State
   , lookupSingle
   , removeSingle
   , cancelOps
+  , cancelOperation
     -- * Validated insertion (the kind is derived from the op)
   , slotOfActive
   , SlotMismatch (..)
@@ -564,6 +565,16 @@ cancelOps flags ops =
   -- A cancelled peer ends the combined flows pointing at it, like
   -- any other removal ('removeSingle' shares 'clearLinksTo').
   in foldr clearLinksTo (SessionOps singles' dual') kinds
+
+-- | Drop the operation of exactly this kind, if one is active. A
+-- sibling sharing its slot (sign and sign-recover, or the classic
+-- and message forms of a cipher) stays.
+cancelOperation :: Operation -> SessionOps -> SessionOps
+cancelOperation op ops = foldr removeSingle ops
+  [ kind
+  | (kind, active) <- Map.toList (soSingles ops)
+  , scOp (commonOf active) == op
+  ]
 
 -- | Whether cancelling a mask drops an always-authenticate slot
 -- that still awaited its first data call. Selected pending
