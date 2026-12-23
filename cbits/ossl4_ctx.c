@@ -57,9 +57,7 @@ struct hsk_ossl4_md {
 };
 
 struct hsk_ossl4_env {
-    OSSL_LIB_CTX *ctx;
-    OSSL_PROVIDER *provs[HSK_OSSL4_MAX_PROV];
-    size_t nprov;
+    OSSL_LIB_CTX *ctx; /* the shared context, never owned */
 };
 
 /* --- derive seams (test configuration only) --------------------------------
@@ -275,50 +273,68 @@ void hsk_ossl4_unload_provider(OSSL_PROVIDER *prov)
         OSSL_PROVIDER_unload(prov);
 }
 
-/* Test configuration: retain (never free) the libctx.
- *
- * OpenSSL keeps per-thread state for a libctx (the public/private
- * child DRBGs plus a thread-stop handler whose arg is the libctx)
- * keyed by the libctx ADDRESS on every thread that used it.
- * OSSL_LIB_CTX_free clears that state on the calling thread only.
- * A test binary opens and closes many contexts from safe FFI calls
- * spread across pooled RTS worker threads. So a closed context
- * leaves stale entries on other workers. Once glibc hands the
- * freed block to the next OSSL_LIB_CTX_new, the stale entries
- * match the new context's key. Those threads then use the dead
- * context's child DRBGs. Later they free them, either in the
- * thread-exit destructor or when the new context is itself freed
- * on that thread. In 4.1.0 store-owned methods are no longer
- * refcounted by their users (cached fetch). The method store frees
- * the child's EVP_RAND inside OSSL_LIB_CTX_free, so either path
- * calls meth->freectx through freed memory (SIGSEGV/SIGABRT). This
- * is consistent with all observations (valgrind flags the
- * freed-context read on 4.0.2 as well, so the hazard is latent on
- * every version and 4.1.0 only makes it fatal).
- * Keeping the libctx alive keeps its method store and RAND state
- * valid, and its address is never reused. Provider unload above is
- * unchanged, so the provider/gate accounting is unaffected.
- *
- * The cost is one retained libctx per closed env, for the life of
- * the process. The shipped module never defines this (it requires
- * the test-hook configuration), and the operator tool links no
- * shim code (release hook-symbol check; verified by nm). The
- * sanitizer and bounds harnesses do not define it, so they still
- * free and count the context. NOTE: cabal does not recompile C
- * sources when only cc-options change - a stale dist-newstyle
- * keeps crashing until haskoki-internal is rebuilt clean. */
-#if defined(HSK_OSSL4_RETAIN_LIBCTX) && !defined(HSK_OSSL4_TEST_HOOKS)
-#error "HSK_OSSL4_RETAIN_LIBCTX is test-configuration only (needs HSK_OSSL4_TEST_HOOKS)"
-#endif
-
 void hsk_ossl4_free_ctx(OSSL_LIB_CTX *ctx)
 {
-#ifdef HSK_OSSL4_RETAIN_LIBCTX
-    (void)ctx;
-#else
     if (ctx != NULL)
         OSSL_LIB_CTX_free(ctx);
-#endif
+}
+
+/* --- the shared context ---------------------------------------------- */
+
+/* Every env uses one private context, created on first use and kept
+ * with its providers until the process ends.
+ *
+ * OpenSSL keeps per-thread state for a context (its child DRBGs and a
+ * thread-exit handler) on every thread that used it, keyed by the
+ * context address. OSSL_LIB_CTX_free clears it on the calling thread
+ * only. A host thread that outlives C_Finalize would leak that state or
+ * clean it up through freed memory, and a new context at the same
+ * address could inherit the dead one's DRBGs. We cannot stop host threads, so the
+ * context stays valid instead. The module is never unloaded, so this
+ * costs one context, not one per init cycle.
+ *
+ * Nothing in the context depends on the configuration: property queries
+ * and parameters travel with each call, seeds go to the default
+ * context's DRBG, and both providers are always loaded. The DRBG state
+ * carries over, and OpenSSL reseeds it by itself after a fork. */
+static pthread_mutex_t hsk_shared_mu = PTHREAD_MUTEX_INITIALIZER;
+static OSSL_LIB_CTX *hsk_shared_ctx;
+static OSSL_PROVIDER *hsk_shared_provs[HSK_OSSL4_MAX_PROV];
+static size_t hsk_shared_nprov;
+
+static OSSL_LIB_CTX *hsk_shared_get(void)
+{
+    OSSL_LIB_CTX *ctx;
+    pthread_mutex_lock(&hsk_shared_mu);
+    if (hsk_shared_ctx == NULL)
+        hsk_shared_ctx = hsk_ossl4_new_ctx();
+    ctx = hsk_shared_ctx;
+    pthread_mutex_unlock(&hsk_shared_mu);
+    return ctx;
+}
+
+/* Load a provider once; a failed load is retried by the next env. */
+static int hsk_shared_load(const char *name)
+{
+    OSSL_PROVIDER *prov;
+    size_t i;
+    int rc = HSK_OSSL4_OK;
+    pthread_mutex_lock(&hsk_shared_mu);
+    for (i = 0; i < hsk_shared_nprov; i++)
+        if (strcmp(OSSL_PROVIDER_get0_name(hsk_shared_provs[i]), name) == 0)
+            goto done;
+    if (hsk_shared_nprov >= HSK_OSSL4_MAX_PROV) {
+        rc = HSK_OSSL4_ERR_BADPARAM;
+        goto done;
+    }
+    prov = hsk_ossl4_load_provider(hsk_shared_ctx, name);
+    if (prov == NULL)
+        rc = HSK_OSSL4_ERR_NATIVE;
+    else
+        hsk_shared_provs[hsk_shared_nprov++] = prov;
+done:
+    pthread_mutex_unlock(&hsk_shared_mu);
+    return rc;
 }
 
 /* --- env wrapper ----------------------------------------------------- */
@@ -328,8 +344,7 @@ static hsk_ossl4_env_t *hsk_ossl4_env_new_core(hsk_ossl4_test_gate_t *g)
     hsk_ossl4_env_t *env = OPENSSL_malloc(sizeof(*env));
     if (env == NULL)
         return NULL;
-    env->ctx = hsk_ossl4_new_ctx();
-    env->nprov = 0;
+    env->ctx = hsk_shared_get();
     if (env->ctx == NULL) {
         OPENSSL_free(env);
         return NULL;
@@ -345,14 +360,9 @@ hsk_ossl4_env_t *hsk_ossl4_env_new(void)
 
 int hsk_ossl4_env_load(hsk_ossl4_env_t *env, const char *name)
 {
-    OSSL_PROVIDER *prov;
-    if (env == NULL || name == NULL || env->nprov >= HSK_OSSL4_MAX_PROV)
+    if (env == NULL || name == NULL)
         return HSK_OSSL4_ERR_BADPARAM;
-    prov = hsk_ossl4_load_provider(env->ctx, name);
-    if (prov == NULL)
-        return HSK_OSSL4_ERR_NATIVE;
-    env->provs[env->nprov++] = prov;
-    return HSK_OSSL4_OK;
+    return hsk_shared_load(name);
 }
 
 OSSL_LIB_CTX *hsk_ossl4_env_ctx(const hsk_ossl4_env_t *env)
@@ -364,7 +374,6 @@ OSSL_LIB_CTX *hsk_ossl4_env_ctx(const hsk_ossl4_env_t *env)
 
 void hsk_ossl4_env_free(hsk_ossl4_env_t *env)
 {
-    size_t i;
     if (env == NULL)
         return;
 #ifdef HSK_OSSL4_TEST_HOOKS
@@ -377,10 +386,7 @@ void hsk_ossl4_env_free(hsk_ossl4_env_t *env)
         hsk_ossl4_test_gate_note_env(g, -1);
     }
 #endif
-    for (i = 0; i < env->nprov; i++)
-        hsk_ossl4_unload_provider(env->provs[i]);
-    hsk_ossl4_free_ctx(env->ctx);
-    OPENSSL_free(env);
+    OPENSSL_free(env); /* the context and its providers stay */
 }
 
 /* --- misc ------------------------------------------------------------ */

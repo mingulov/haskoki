@@ -337,6 +337,62 @@ static void case_prod_env_cycle(void)
     REQ_LIVE(before);
 }
 
+/* One thread that uses the context's random generator (OpenSSL then
+ * keeps per-thread state that names the context) and stays alive until
+ * told to exit. */
+typedef struct {
+    OSSL_LIB_CTX *ctx;
+    pthread_barrier_t used, leave;
+    long rc;
+} rand_thread_t;
+
+static void *rand_thread(void *arg)
+{
+    rand_thread_t *t = arg;
+    unsigned char *out = NULL;
+    t->rc = hsk_ossl4_rand_bytes(t->ctx, 32, &out);
+    if (t->rc > 0)
+        hsk_ossl4_free(out, (size_t)t->rc);
+    pthread_barrier_wait(&t->used);
+    pthread_barrier_wait(&t->leave);
+    return NULL;
+}
+
+/* A host thread may outlive the env whose context it used: its exit
+ * must not touch freed memory, with and without a newer env. The next
+ * env then reuses the context, providers included, instead of adding one. */
+static void case_prod_env_thread_exit(void)
+{
+    const OSSL_LIB_CTX *first = NULL;
+    int round;
+    for (round = 0; round < 4; round++) {
+        rand_thread_t t;
+        pthread_t th;
+        hsk_ossl4_env_t *next = NULL;
+        hsk_ossl4_env_t *e = hsk_ossl4_env_new();
+        REQ(e != NULL && hsk_ossl4_env_load(e, "default") == 0, "env");
+        t.ctx = hsk_ossl4_env_ctx(e);
+        REQ(first == NULL || t.ctx == first, "second-context");
+        first = t.ctx;
+        t.rc = 0;
+        REQ(pthread_barrier_init(&t.used, NULL, 2) == 0 &&
+                pthread_barrier_init(&t.leave, NULL, 2) == 0, "barrier");
+        REQ(pthread_create(&th, NULL, rand_thread, &t) == 0, "thread");
+        pthread_barrier_wait(&t.used);
+        hsk_ossl4_env_free(e);
+        if (round & 1) {
+            next = hsk_ossl4_env_new();
+            REQ(next != NULL && hsk_ossl4_env_load(next, "default") == 0,
+                "next-env");
+        }
+        pthread_barrier_wait(&t.leave);
+        REQ(pthread_join(th, NULL) == 0 && t.rc == 32, "thread-rand");
+        pthread_barrier_destroy(&t.used);
+        pthread_barrier_destroy(&t.leave);
+        hsk_ossl4_env_free(next);
+    }
+}
+
 typedef struct {
     unsigned char *priv;
     size_t privlen;
@@ -1911,6 +1967,7 @@ static void case_exit_gate(void)
 static const case_t cases[] = {
     { "prod-digest-cycle", case_prod_digest_cycle, 0, 0, 0 },
     { "prod-env-cycle", case_prod_env_cycle, 0, 0, 0 },
+    { "prod-env-thread-exit", case_prod_env_thread_exit, 0, 0, 0 },
     { "prod-dh-kat", case_prod_dh_kat, 0, 0, 0 },
     { "prod-dh-width", case_prod_dh_width, 0, 0, 0 },
     { "prod-ecdh", case_prod_ecdh, 0, 0, 0 },

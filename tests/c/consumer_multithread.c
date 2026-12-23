@@ -36,6 +36,12 @@
  * is a FAIL. Exit 2 marks a setup failure (module/slot/init), which
  * is never a passing behavior test.
  *
+ * After the final C_Finalize, a series of C_Initialize/C_Finalize
+ * cycles alternates two configurations. In each cycle a host thread
+ * uses the module and stays alive until after C_Finalize. Every cycle
+ * must serve its own configuration and all crypto, and the heap must
+ * not grow by an OpenSSL context per cycle.
+ *
  * Defaults N=4, ITERS=50 (overridable via HASKOKI_MT_N/_ITERS for
  * window tuning). The V4b matrix adds env-selected legs, each a
  * no-op unless its selector is exactly "1" (default behavior is
@@ -87,6 +93,7 @@
 #include "pkcs11.h"
 
 #include <dlfcn.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -858,6 +865,141 @@ kat_close:
   }
 }
 
+/* ---------- init cycles with a thread that outlives them ---------- */
+
+#define REINIT_WARMUP 6
+#define REINIT_CYCLES 30
+/* Less than the per-thread state one freed context leaves behind, and far
+ * less than a whole context. */
+#define REINIT_GROWTH_PER_CYCLE 2048L
+
+typedef struct {
+  CK_BYTE rnd[DIGEST_LEN];
+  pthread_barrier_t used, leave;
+} ReinitThread;
+
+/* One session: random bytes, a digest, and DES-ECB, which only the
+ * legacy provider serves. */
+static void reinit_use(CK_BYTE *rnd) {
+  CK_SESSION_HANDLE s = 0;
+  CK_BYTE abc[3] = {'a', 'b', 'c'}, out[DIGEST_LEN], block[8] = {0}, ct[8];
+  CK_ULONG n = sizeof(out), clen = sizeof(ct);
+  CK_MECHANISM sha = {CKM_SHA256, NULL_PTR, 0};
+  CK_MECHANISM gen = {CKM_DES_KEY_GEN, NULL_PTR, 0};
+  CK_MECHANISM ecb = {CKM_DES_ECB, NULL_PTR, 0};
+  CK_BBOOL yes = CK_TRUE;
+  CK_ATTRIBUTE t[] = {{CKA_ENCRYPT, &yes, sizeof(yes)}};
+  CK_OBJECT_HANDLE key = 0;
+  if (g_f->C_OpenSession(g_slot, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR,
+                         NULL_PTR, &s) != CKR_OK) {
+    note_bad("reinit-open");
+    return;
+  }
+  if (g_f->C_GenerateRandom(s, rnd, DIGEST_LEN) != CKR_OK)
+    note_bad("reinit-random");
+  if (g_f->C_DigestInit(s, &sha) != CKR_OK ||
+      g_f->C_Digest(s, abc, 3, out, &n) != CKR_OK || n != DIGEST_LEN ||
+      memcmp(out, kSha256Abc, DIGEST_LEN) != 0)
+    note_bad("reinit-digest");
+  if (g_f->C_GenerateKey(s, &gen, t, 1, &key) != CKR_OK ||
+      g_f->C_EncryptInit(s, &ecb, key) != CKR_OK ||
+      g_f->C_Encrypt(s, block, 8, ct, &clen) != CKR_OK || clen != 8)
+    note_bad("reinit-legacy-cipher");
+  if (g_f->C_CloseSession(s) != CKR_OK) note_bad("reinit-close");
+}
+
+static void *reinit_thread(void *arg) {
+  ReinitThread *t = arg;
+  reinit_use(t->rnd);
+  pthread_barrier_wait(&t->used);
+  pthread_barrier_wait(&t->leave); /* C_Finalize runs before this */
+  return NULL;
+}
+
+/* A catalog of one or two tokens. */
+static void reinit_config(char *path, size_t cap, int tokens) {
+  int fd;
+  FILE *fp;
+  snprintf(path, cap, "/tmp/haskoki-reinit-XXXXXX");
+  fd = mkstemp(path);
+  fp = fd < 0 ? NULL : fdopen(fd, "w");
+  if (fp == NULL) {
+    perror("reinit config");
+    exit(2);
+  }
+  fprintf(fp,
+          "schema_version = 1\nprofile = \"real-crypto\"\n"
+          "[storage]\nkind = \"memory\"\n"
+          "[engine]\nkind = \"openssl\"\n"
+          "allow_synthetic_fallback = false\n"
+          "private_library_context = true\n"
+          "[trace]\nenabled = false\n"
+          "%s",
+          tokens == 1 ? ""
+                      : "[tokens]\nlabels = [\"haskoki-demo\", \"haskoki-ops\"]\n"
+                        "so_pins = [\"5678\", \"6789\"]\n"
+                        "user_pins = [\"1234\", \"2345\"]\n"
+                        "token_ids = [\"1\", \"26\"]\n");
+  fclose(fp);
+}
+
+static void reinit_phase(CK_FUNCTION_LIST_PTR f) {
+  static CK_BYTE seen[REINIT_WARMUP + REINIT_CYCLES][DIGEST_LEN];
+  const char *old = getenv("HASKOKI_CONFIG");
+  char *saved = old ? strdup(old) : NULL;
+  char paths[2][64];
+  size_t base = 0, end;
+  int i, j;
+  reinit_config(paths[0], sizeof(paths[0]), 1);
+  reinit_config(paths[1], sizeof(paths[1]), 2);
+  for (i = 0; i < REINIT_WARMUP + REINIT_CYCLES; i++) {
+    ReinitThread t;
+    pthread_t th;
+    CK_SLOT_ID slots[4];
+    CK_ULONG n = 4;
+    setenv("HASKOKI_CONFIG", paths[i % 2], 1);
+    if (f->C_Initialize(NULL_PTR) != CKR_OK) {
+      note_bad("reinit-Initialize");
+      break;
+    }
+    if (f->C_GetSlotList(CK_TRUE, slots, &n) != CKR_OK ||
+        n != (CK_ULONG)(i % 2 + 1))
+      note_bad("reinit-config");
+    g_slot = slots[0];
+    memset(&t, 0, sizeof(t));
+    pthread_barrier_init(&t.used, NULL, 2);
+    pthread_barrier_init(&t.leave, NULL, 2);
+    if (pthread_create(&th, NULL, reinit_thread, &t) != 0) {
+      note_bad("reinit-thread");
+      break;
+    }
+    pthread_barrier_wait(&t.used);
+    if (f->C_Finalize(NULL_PTR) != CKR_OK) note_bad("reinit-Finalize");
+    pthread_barrier_wait(&t.leave);
+    pthread_join(th, NULL);
+    pthread_barrier_destroy(&t.used);
+    pthread_barrier_destroy(&t.leave);
+    memcpy(seen[i], t.rnd, DIGEST_LEN);
+    for (j = 0; j < i; j++)
+      if (memcmp(seen[j], seen[i], DIGEST_LEN) == 0)
+        note_bad("reinit-random-repeats");
+    if (i + 1 == REINIT_WARMUP) base = mallinfo2().uordblks;
+  }
+  end = mallinfo2().uordblks;
+  printf("invent: reinit: %d cycles, heap growth %ld bytes per cycle\n", REINIT_CYCLES,
+         ((long)end - (long)base) / REINIT_CYCLES);
+  if ((long)end - (long)base > REINIT_CYCLES * REINIT_GROWTH_PER_CYCLE)
+    note_bad("reinit-heap-growth");
+  unlink(paths[0]);
+  unlink(paths[1]);
+  if (saved) {
+    setenv("HASKOKI_CONFIG", saved, 1);
+    free(saved);
+  } else {
+    unsetenv("HASKOKI_CONFIG");
+  }
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -877,6 +1019,7 @@ int main(int argc, char **argv) {
   CK_MECHANISM mech;
   Guarded vec;
   CK_ULONG vec_len;
+  const char *topo;
 
   setvbuf(stdout, NULL, _IONBF, 0);
   if (argc != 2) {
@@ -1083,6 +1226,10 @@ int main(int argc, char **argv) {
       note_bad("mutex-callbacks locked==unlocked");
     }
   }
+
+  /* Behind the proxy the module and its configuration live elsewhere. */
+  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
+  if (topo == NULL || strcmp(topo, "proxy") != 0) reinit_phase(f);
 
   alarm(0);
   bad = atomic_load(&g_bad);
