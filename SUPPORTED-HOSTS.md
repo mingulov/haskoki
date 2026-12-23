@@ -6,9 +6,9 @@ loading a downloaded native bundle on your own host. For a first run, use
 
 ## Tested systems
 
-Every change runs the release bundle on the plain container image of each of
-these systems, with no package installed and no network
-(`scripts/test-release-install.sh`): the libraries resolve, `haskoki-ctl`
+Every change runs the release bundle, for x86-64 and for aarch64 (ARM), on the
+plain container image of each of these systems, with no package installed and
+no network (`scripts/test-release-install.sh`): the libraries resolve, `haskoki-ctl`
 starts, and the smoke program digests, encrypts and finalizes through the
 module.
 
@@ -21,14 +21,15 @@ module.
 | Debian 13 | 2.41 |
 | Ubuntu 26.04 | 2.43 |
 
-Other x86-64 distributions with glibc 2.34 or newer should work. To check
-one, run `smoke/release_smoke lib/libhaskoki.so` in the unpacked bundle; it
+Other x86-64 and aarch64 distributions with glibc 2.34 or newer should work.
+To check one, run `smoke/release_smoke lib/libhaskoki.so` in the unpacked bundle; it
 ends with `SMOKE-OK`.
 
 ## Host requirements (all hosts)
 
-- Linux x86-64 with glibc >= 2.34 and a processor of the x86-64-v2 level
-  (SSE4.2; every server processor since 2009).
+- Linux with glibc >= 2.34. x86-64: a processor of the x86-64-v2 level
+  (SSE4.2; every server processor since 2009). aarch64: any 64-bit ARM
+  processor. The full pkcs11-check run is on x86-64 only.
 - Nothing to install. The bundle brings the GHC runtime, libgmp and libffi.
   The last two have private names (`hskgmp.so.10`, `hskffi.so.8`), so they do
   not mix with the ones that an application loads for itself, and the module
@@ -87,7 +88,8 @@ unverified — a missing C pin alone never makes a row model-only.
 
 ## Not supported
 
-- Non-x86-64 architectures, non-Linux OSes, glibc < 2.34, musl.
+- Architectures other than x86-64 and aarch64, non-Linux OSes, glibc < 2.34,
+  musl.
 - Unloading safety beyond the documented pinning: the module is
   built `-z nodelete` (process-pinned embedding); `dlclose` does not
   unload Haskell code. Fork children must not call into the module

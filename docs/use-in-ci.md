@@ -28,6 +28,8 @@ jobs:
             --pin "$HASKOKI_USER_PIN" --list-objects
 ```
 
+On an ARM runner (`ubuntu-24.04-arm`) take the `linux-aarch64` archive.
+
 In a shell, `. /tmp/token/env.sh` sets the same variables. Every client needs
 `HASKOKI_CONFIG` in its environment besides the module path.
 

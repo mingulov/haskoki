@@ -18,18 +18,20 @@ commit, or the release already exists
 every pull request, and `publish` ships the files those jobs tested, without
 a rebuild:
 
-- the demo image as `ghcr.io/mingulov/haskoki-demo:vX.Y.Z.W`, then `:latest`;
-- a GitHub release with the native bundle
-  (`haskoki-X.Y.Z.W-linux-x86_64.tar.gz`), the source package
-  (`haskoki-X.Y.Z.W.tar.gz`) and `SHA256SUMS`;
-- a GitHub build attestation for each archive and for the image.
+- the demo image as `ghcr.io/mingulov/haskoki-demo:vX.Y.Z.W`, then `:latest`:
+  one manifest list for amd64 and arm64, made from the two tested images,
+  which are pushed as `:vX.Y.Z.W-amd64` and `:vX.Y.Z.W-arm64`;
+- a GitHub release with the native bundles
+  (`haskoki-X.Y.Z.W-linux-x86_64.tar.gz` and `-linux-aarch64.tar.gz`), the
+  source package (`haskoki-X.Y.Z.W.tar.gz`) and `SHA256SUMS`;
+- a GitHub build attestation for each archive and for the manifest list.
 
 `mode=build` (the default) does everything except `publish`.
 
 ## When a release run fails
 
 The GitHub release is created last. If `publish` fails before that, use
-**Re-run failed jobs**: it pushes the same tested image and files again. Once
+**Re-run failed jobs**: it pushes the same tested images and files again. Once
 the release exists, a problem needs a new version; published versions are
 never replaced.
 
@@ -46,7 +48,7 @@ nothing about security: Haskoki is a demo and test token.
 
 ## Try an unreleased image
 
-Download the `demo-image` artifact of a CI run, unpack it, then:
+Download the `demo-image-amd64` or `demo-image-arm64` artifact of a CI run, unpack it, then:
 
 ```sh
 gunzip -c demo-image.tar.gz | docker load
