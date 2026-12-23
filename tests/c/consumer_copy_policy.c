@@ -129,6 +129,36 @@ static void expect_ulong_attr(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
         (unsigned long)rv);
 }
 
+/* A real expanded private key and its seed: the import refuses a seed
+ * that does not belong to the value. The generated pair is destroyed. */
+static void generate_halves(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE gen,
+                            CK_ULONG set, CK_BYTE *val, CK_ULONG valLen,
+                            CK_BYTE *seed, CK_ULONG seedLen) {
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_MECHANISM m = { gen, NULL_PTR, 0 };
+  CK_ATTRIBUTE pubT[] = {
+    { CKA_TOKEN, &no, sizeof(no) },
+    { CKA_PARAMETER_SET, &set, sizeof(set) }
+  };
+  CK_ATTRIBUTE privT[] = {
+    { CKA_TOKEN, &no, sizeof(no) },
+    { CKA_SENSITIVE, &no, sizeof(no) },
+    { CKA_EXTRACTABLE, &yes, sizeof(yes) }
+  };
+  CK_ATTRIBUTE rd[] = {
+    { CKA_VALUE, val, valLen },
+    { CKA_SEED, seed, seedLen }
+  };
+  CK_OBJECT_HANDLE pub = 0, priv = 0;
+  CK_RV rv = f->C_GenerateKeyPair(s, &m, pubT, 2, privT, 3, &pub, &priv);
+  if (rv == CKR_OK) {
+    rv = f->C_GetAttributeValue(s, priv, rd, 2);
+    f->C_DestroyObject(s, pub);
+    f->C_DestroyObject(s, priv);
+  }
+  CHECK(rv == CKR_OK, "fixture key generates (rv=0x%lx)", (unsigned long)rv);
+}
+
 int main(int argc, char **argv) {
   CK_RV rv;
   CK_C_GetFunctionList getList = NULL;
@@ -182,8 +212,6 @@ int main(int argc, char **argv) {
                                    0x85, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
   static CK_BYTE allowDec[8] = { 0x85, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
-  fill_pat(dsaVal, sizeof(dsaVal), 11);
-  fill_pat(dsaSeed, sizeof(dsaSeed), 21);
   fill_pat(dsaSeedForged, sizeof(dsaSeedForged), 99);
 
   if (argc != 2) {
@@ -269,6 +297,8 @@ int main(int argc, char **argv) {
   }
 
   /* Sensitive ML-DSA private. */
+  generate_halves(sess, CKM_ML_DSA_KEY_PAIR_GEN, CKP_ML_DSA_44, dsaVal,
+                  sizeof(dsaVal), dsaSeed, sizeof(dsaSeed));
   {
     CK_ATTRIBUTE t[] = {
       { CKA_CLASS, &privcls, sizeof(privcls) },

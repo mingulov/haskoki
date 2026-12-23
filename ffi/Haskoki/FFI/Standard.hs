@@ -109,6 +109,7 @@ module Haskoki.FFI.Standard
     -- * Wire mappings (pure)
   , ecParamsFromWire
   , ecParamsToWire
+  , checkImportedKey
     -- * Scalar projections (pure)
   , sessionScalars
   , tokenScalars
@@ -309,6 +310,7 @@ import Haskoki.Engine.Backend
   , BackendError (..)
   , CryptoBackend (..)
   , EngineResult (..)
+  , KeyHalf (..)
   , KeyMaterial (..)
   , generateRandomMaxBytes
   , seedRandomMaxBytes
@@ -382,7 +384,7 @@ import Haskoki.Snapshot
   , sealSnapshot
   , unsealSnapshot
   )
-import Haskoki.Object (maxTemplateEntries, objectVisible, resolveHandle)
+import Haskoki.Object (ImportCheck (..), importCheck, maxTemplateEntries, objectVisible, resolveHandle)
 import Haskoki.Operation
   ( CryptoEffect (..)
   , DigestStream (..)
@@ -3358,6 +3360,29 @@ decodeOneHandle _ = Nothing
 decodeHandles :: [NativeOutput] -> Maybe [Word64]
 decodeHandles = mapM $ \(NativeOutput _ bs) -> beWord64 bs
 
+-- | Ask the engine what a creation template's key needs answered
+-- ('importCheck') and return the template to plan. 'Left' carries
+-- the rejection.
+checkImportedKey
+  :: CryptoBackend b
+  => BackendEnv b -> [(AttributeType, AttributeValue)]
+  -> IO (Either Rejection [(AttributeType, AttributeValue)])
+checkImportedKey be entries = case importCheck entries of
+  Nothing -> pure (Right entries)
+  Just ic -> do
+    r <- checkKey be (if icPrivate ic then KeyHalfPrivate else KeyHalfPublic) (icDer ic)
+    pure $ case r of
+      EngineOk enc -> icResume ic (Just enc)
+      EngineFail (BackendBadKey _ _) -> icResume ic Nothing
+      EngineFail err -> Left Rejection
+        { rejCode = CKR_GENERAL_ERROR
+        , rejOutputs = []
+        , rejDelta = StateDelta []
+        , rejReleases = []
+        , rejReasons = ["key check failed: " ++ show err]
+        , rejCause = Nothing
+        }
+
 -- | Create an object from a template frame.
 haskokiStdCreateObject
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr CULong
@@ -3373,9 +3398,13 @@ haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
             Left rv -> pure rv
             Right () -> do
               eTmpl <- readFrame pFrame (CULong frameLen)
-              case eTmpl of
+              eChecked <- traverse (checkImportedKey (siBackend inst)) eTmpl
+              case eChecked of
                 Left ferr -> pure (frameErrorRV ferr)
-                Right entries -> do
+                Right (Left rej) -> do
+                  publishRejection inst rej
+                  pure (stdRvOf (rejCode rej))
+                Right (Right entries) -> do
                   m0 <- snapshotModel (siEnv inst)
                   -- The decoded frame goes straight to the
                   -- planner - no re-encode into 'reqInput', no

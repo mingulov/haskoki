@@ -40,6 +40,8 @@ module Haskoki.Object
   , objectDestroyable
   , objectVisible
   , planCreateObject
+  , ImportCheck (..)
+  , importCheck
   , planDestroyObject
   , planCopyObject
   , planSetAttributes

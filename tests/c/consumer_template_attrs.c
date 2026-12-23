@@ -196,6 +196,77 @@ static void check_ec_value_moves(CK_FUNCTION_LIST_PTR f,
   f->C_DestroyObject(sess, moved);
 }
 
+/* Create a private key from a parameter set and optional value and
+ * seed (NULL leaves the attribute out). */
+static CK_RV import_seeded(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                           CK_KEY_TYPE kt, CK_ULONG set, CK_BYTE *value,
+                           CK_ULONG value_len, CK_BYTE *seed,
+                           CK_ULONG seed_len, CK_OBJECT_HANDLE *obj) {
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_OBJECT_CLASS cls = CKO_PRIVATE_KEY;
+  CK_ATTRIBUTE t[8] = {{CKA_CLASS, &cls, sizeof(cls)},
+                       {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                       {CKA_TOKEN, &no, sizeof(no)},
+                       {CKA_PARAMETER_SET, &set, sizeof(set)},
+                       {CKA_SENSITIVE, &no, sizeof(no)},
+                       {CKA_EXTRACTABLE, &yes, sizeof(yes)}};
+  CK_ULONG n = 6;
+  if (value != NULL) {
+    t[n].type = CKA_VALUE;
+    t[n].pValue = value;
+    t[n++].ulValueLen = value_len;
+  }
+  if (seed != NULL) {
+    t[n].type = CKA_SEED;
+    t[n].pValue = seed;
+    t[n++].ulValueLen = seed_len;
+  }
+  return f->C_CreateObject(sess, t, n, obj);
+}
+
+/* A private key import must not store a seed that does not expand to
+ * the value next to it. */
+static void check_seeded_import(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                                const char *name, CK_MECHANISM_TYPE gen,
+                                CK_KEY_TYPE kt, CK_ULONG set,
+                                CK_ULONG value_len, CK_ULONG seed_len) {
+  static CK_BYTE value[8192];
+  CK_BYTE seed[64];
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_MECHANISM m = {gen, NULL_PTR, 0};
+  CK_ATTRIBUTE pubT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_PARAMETER_SET, &set, sizeof(set)}};
+  CK_ATTRIBUTE privT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                          {CKA_SENSITIVE, &no, sizeof(no)},
+                          {CKA_EXTRACTABLE, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE rd[] = {{CKA_VALUE, value, sizeof(value)},
+                       {CKA_SEED, seed, sizeof(seed)}};
+  CK_OBJECT_HANDLE pub = 0, priv = 0, obj = 0;
+  CK_RV rv = f->C_GenerateKeyPair(sess, &m, pubT, 2, privT, 3, &pub, &priv);
+  CHECK(rv == CKR_OK, "%s pair for seed import generates", name);
+  if (rv != CKR_OK) return;
+  rv = f->C_GetAttributeValue(sess, priv, rd, 2);
+  CHECK(rv == CKR_OK && rd[0].ulValueLen == value_len &&
+            rd[1].ulValueLen == seed_len,
+        "%s generated value and seed read (rv=0x%lx)", name, (unsigned long)rv);
+  if (rv != CKR_OK) return;
+  rv = import_seeded(f, sess, kt, set, value, value_len, seed, seed_len, &obj);
+  CHECK(rv == CKR_OK, "%s matching seed imports (rv=0x%lx)", name,
+        (unsigned long)rv);
+  if (rv == CKR_OK) f->C_DestroyObject(sess, obj);
+  rv = import_seeded(f, sess, kt, set, value, value_len, seed, seed_len - 1,
+                     &obj);
+  CHECK(rv == CKR_ATTRIBUTE_VALUE_INVALID, "%s short seed refused (rv=0x%lx)",
+        name, (unsigned long)rv);
+  seed[0] ^= 1;
+  rv = import_seeded(f, sess, kt, set, value, value_len, seed, seed_len, &obj);
+  CHECK(rv == CKR_TEMPLATE_INCONSISTENT, "%s foreign seed refused (rv=0x%lx)",
+        name, (unsigned long)rv);
+  seed[0] ^= 1;
+  f->C_DestroyObject(sess, pub);
+  f->C_DestroyObject(sess, priv);
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -916,6 +987,10 @@ int main(int argc, char **argv) {
     check_pair_values(f, sess, "SLH-DSA-128f", CKM_SLH_DSA_KEY_PAIR_GEN, a, 64,
                       32);
     check_ec_value_moves(f, sess, p256, sizeof(p256));
+    check_seeded_import(f, sess, "ML-DSA-44", CKM_ML_DSA_KEY_PAIR_GEN,
+                        CKK_ML_DSA, mldsa44, 2560, 32);
+    check_seeded_import(f, sess, "ML-KEM-512", CKM_ML_KEM_KEY_PAIR_GEN,
+                        CKK_ML_KEM, mlkem512, 1632, 64);
   }
 
   rv = f->C_CloseSession(sess);

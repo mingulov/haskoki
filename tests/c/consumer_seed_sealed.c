@@ -6,9 +6,9 @@
  * length CK_UNAVAILABLE_INFORMATION, and a C_FindObjects template
  * holding the true seed value matches nothing on it. An open
  * (extractable, non-sensitive) key of each family reads its seed
- * back, and a find by that seed hits exactly it. The imports use
- * synthetic component bytes (the import checks widths only, as
- * with the synthetic RSA components elsewhere), so every seed is
+ * back, and a find by that seed hits exactly it. The ML-DSA and
+ * ML-KEM imports use generated keys (the seed must match the
+ * value), SLH-DSA synthetic bytes (widths only), so every seed is
  * known and the find legs use true values. One generated sealed
  * ML-DSA pair pins the same read refusal through key generation,
  * which stamps the seed itself.
@@ -76,6 +76,36 @@ static int filled_canary(const CK_BYTE *p, CK_ULONG n) {
     }
   }
   return 1;
+}
+
+/* A real expanded private key and its seed: the import refuses a seed
+ * that does not belong to the value. The generated pair is destroyed. */
+static void generate_halves(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE gen,
+                            CK_ULONG set, CK_BYTE *val, CK_ULONG valLen,
+                            CK_BYTE *seed, CK_ULONG seedLen) {
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_MECHANISM m = { gen, NULL_PTR, 0 };
+  CK_ATTRIBUTE pubT[] = {
+    { CKA_TOKEN, &no, sizeof(no) },
+    { CKA_PARAMETER_SET, &set, sizeof(set) }
+  };
+  CK_ATTRIBUTE privT[] = {
+    { CKA_TOKEN, &no, sizeof(no) },
+    { CKA_SENSITIVE, &no, sizeof(no) },
+    { CKA_EXTRACTABLE, &yes, sizeof(yes) }
+  };
+  CK_ATTRIBUTE rd[] = {
+    { CKA_VALUE, val, valLen },
+    { CKA_SEED, seed, seedLen }
+  };
+  CK_OBJECT_HANDLE pub = 0, priv = 0;
+  CK_RV rv = f->C_GenerateKeyPair(s, &m, pubT, 2, privT, 3, &pub, &priv);
+  if (rv == CKR_OK) {
+    rv = f->C_GetAttributeValue(s, priv, rd, 2);
+    f->C_DestroyObject(s, pub);
+    f->C_DestroyObject(s, priv);
+  }
+  CHECK(rv == CKR_OK, "fixture key generates (rv=0x%lx)", (unsigned long)rv);
 }
 
 /* Import one PQC private key with a known seed. hasSens/hasExtr
@@ -214,16 +244,6 @@ int main(int argc, char **argv) {
   static CK_BYTE slhVal[64];
   static CK_BYTE slhSeedS[16], slhSeedU[16], slhSeedL[16], slhSeedO[16];
 
-  fill_pat(dsaVal, sizeof(dsaVal), 11);
-  fill_pat(dsaSeedS, sizeof(dsaSeedS), 21);
-  fill_pat(dsaSeedU, sizeof(dsaSeedU), 22);
-  fill_pat(dsaSeedL, sizeof(dsaSeedL), 23);
-  fill_pat(dsaSeedO, sizeof(dsaSeedO), 24);
-  fill_pat(kemVal, sizeof(kemVal), 31);
-  fill_pat(kemSeedS, sizeof(kemSeedS), 41);
-  fill_pat(kemSeedU, sizeof(kemSeedU), 42);
-  fill_pat(kemSeedL, sizeof(kemSeedL), 43);
-  fill_pat(kemSeedO, sizeof(kemSeedO), 44);
   fill_pat(slhVal, sizeof(slhVal), 51);
   fill_pat(slhSeedS, sizeof(slhSeedS), 61);
   fill_pat(slhSeedU, sizeof(slhSeedU), 62);
@@ -260,21 +280,29 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK, "Login user ok");
 
   /* ML-DSA-44: sensitive, unextractable, legacy, open. */
+  generate_halves(sess, CKM_ML_DSA_KEY_PAIR_GEN, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
+                  dsaSeedS, sizeof(dsaSeedS));
   if (import_priv(sess, CKK_ML_DSA, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
                   dsaSeedS, sizeof(dsaSeedS), 1, CK_TRUE, 1, CK_TRUE,
                   "ML-DSA sensitive", &h)) {
     check_sealed(sess, h, dsaSeedS, sizeof(dsaSeedS), "ML-DSA sensitive");
   }
+  generate_halves(sess, CKM_ML_DSA_KEY_PAIR_GEN, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
+                  dsaSeedU, sizeof(dsaSeedU));
   if (import_priv(sess, CKK_ML_DSA, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
                   dsaSeedU, sizeof(dsaSeedU), 1, CK_FALSE, 1, CK_FALSE,
                   "ML-DSA unextractable", &h)) {
     check_sealed(sess, h, dsaSeedU, sizeof(dsaSeedU), "ML-DSA unextractable");
   }
+  generate_halves(sess, CKM_ML_DSA_KEY_PAIR_GEN, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
+                  dsaSeedL, sizeof(dsaSeedL));
   if (import_priv(sess, CKK_ML_DSA, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
                   dsaSeedL, sizeof(dsaSeedL), 0, CK_FALSE, 0, CK_FALSE,
                   "ML-DSA legacy", &h)) {
     check_sealed(sess, h, dsaSeedL, sizeof(dsaSeedL), "ML-DSA legacy");
   }
+  generate_halves(sess, CKM_ML_DSA_KEY_PAIR_GEN, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
+                  dsaSeedO, sizeof(dsaSeedO));
   if (import_priv(sess, CKK_ML_DSA, CKP_ML_DSA_44, dsaVal, sizeof(dsaVal),
                   dsaSeedO, sizeof(dsaSeedO), 1, CK_FALSE, 1, CK_TRUE,
                   "ML-DSA open", &h)) {
@@ -282,21 +310,29 @@ int main(int argc, char **argv) {
   }
 
   /* ML-KEM-512: sensitive, unextractable, legacy, open. */
+  generate_halves(sess, CKM_ML_KEM_KEY_PAIR_GEN, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
+                  kemSeedS, sizeof(kemSeedS));
   if (import_priv(sess, CKK_ML_KEM, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
                   kemSeedS, sizeof(kemSeedS), 1, CK_TRUE, 1, CK_TRUE,
                   "ML-KEM sensitive", &h)) {
     check_sealed(sess, h, kemSeedS, sizeof(kemSeedS), "ML-KEM sensitive");
   }
+  generate_halves(sess, CKM_ML_KEM_KEY_PAIR_GEN, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
+                  kemSeedU, sizeof(kemSeedU));
   if (import_priv(sess, CKK_ML_KEM, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
                   kemSeedU, sizeof(kemSeedU), 1, CK_FALSE, 1, CK_FALSE,
                   "ML-KEM unextractable", &h)) {
     check_sealed(sess, h, kemSeedU, sizeof(kemSeedU), "ML-KEM unextractable");
   }
+  generate_halves(sess, CKM_ML_KEM_KEY_PAIR_GEN, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
+                  kemSeedL, sizeof(kemSeedL));
   if (import_priv(sess, CKK_ML_KEM, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
                   kemSeedL, sizeof(kemSeedL), 0, CK_FALSE, 0, CK_FALSE,
                   "ML-KEM legacy", &h)) {
     check_sealed(sess, h, kemSeedL, sizeof(kemSeedL), "ML-KEM legacy");
   }
+  generate_halves(sess, CKM_ML_KEM_KEY_PAIR_GEN, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
+                  kemSeedO, sizeof(kemSeedO));
   if (import_priv(sess, CKK_ML_KEM, CKP_ML_KEM_512, kemVal, sizeof(kemVal),
                   kemSeedO, sizeof(kemSeedO), 1, CK_FALSE, 1, CK_TRUE,
                   "ML-KEM open", &h)) {

@@ -461,6 +461,7 @@ instance CryptoBackend Counting where
   ecdhDerive (CountingEnv be _) sp priv peer = ecdhDerive be sp priv peer
   dhDerive (CountingEnv be _) sp priv peer = dhDerive be sp priv peer
   pubFromPriv (CountingEnv be _) priv = pubFromPriv be priv
+  checkKey (CountingEnv be _) half der = checkKey be half der
   snapshotResource (CountingEnv be _) rid = snapshotResource be rid
   restoreResource (CountingEnv be _) bs = restoreResource be bs
   releaseResource (CountingEnv be _) rid = releaseResource be rid

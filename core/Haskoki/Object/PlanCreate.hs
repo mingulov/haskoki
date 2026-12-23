@@ -3,9 +3,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Object.PlanCreate
   ( planCreateObject
+  , ImportCheck (..)
+  , importCheck
   ) where
 
+import Control.Monad (guard)
+
 import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
 import Data.List (find)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -31,6 +36,7 @@ import Haskoki.Der
    slhdsaWidthsOfOid,
    mlkemEkWellFormed, mlkemOidOfCkp,
    mlkemPrivateDer, mlkemPublicDer, mlkemWidthsOfOid,
+   pkcs8KeyOctets, pqcExpandedKey, pqcSeedDer,
    rsaPrivateDer, rsaPublicDer,
    unwrapEcPoint, unwrapEdwardsPoint)
 import Haskoki.Model
@@ -42,6 +48,7 @@ import Haskoki.Outcome
   , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
+  , Rejection
   , StateDelta (..)
   )
 import Haskoki.Request (OutputRegion (..))
@@ -140,6 +147,55 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
               where
                 stored = stampCreatedKey stored0
 
+
+-- | A question about the key in a creation template that only the
+-- engine can answer. Planning is pure, so the caller asks it before
+-- planning the creation.
+data ImportCheck = ImportCheck
+  { icPrivate :: !Bool -- ^ whether 'icDer' is PKCS#8 (else SPKI)
+  , icDer :: !ByteString -- ^ key DER for the engine to load
+  , icResume :: Maybe ByteString
+      -> Either Rejection [(AttributeType, AttributeValue)]
+    -- ^ the engine's encoding of the key ('Nothing' when it refuses
+    -- the key) -> the template to plan
+  }
+
+-- | The engine check a creation template needs, if any. An ML-DSA
+-- or ML-KEM seed must expand to the private value next to it, or the
+-- token would hold two different keys in one object. Templates the
+-- planner refuses anyway answer 'Nothing', so its codes stand.
+importCheck :: [(AttributeType, AttributeValue)] -> Maybe ImportCheck
+importCheck tmpl = case validateTemplate tmpl of
+  Left _ -> Nothing
+  Right attrs -> case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
+    (Just (ValULong c), Just (ValULong k))
+      | c == ckoPrivateKey && k == ckkMlDsa -> seeded attrs mldsaOidOfCkp mldsaSeedLen
+      | c == ckoPrivateKey && k == ckkMlKem -> seeded attrs mlkemOidOfCkp mlkemSeedLen
+    _ -> Nothing
+  where
+    seeded attrs oidOf seedLen = case
+      ( Map.lookup AttrParameterSet attrs, Map.lookup AttrSeed attrs
+      , Map.lookup AttrValue attrs) of
+      (Just (ValULong set), Just (ValBytes seed), Just (ValBytes value)) -> do
+        oid <- oidOf (fromIntegral set)
+        guard (BS.length seed == seedLen)
+        Just ImportCheck
+          { icPrivate = True
+          , icDer = pqcSeedDer oid seed
+          , icResume = \enc -> case enc >>= pkcs8KeyOctets >>= pqcExpandedKey of
+              Nothing -> Left (templateRejection CKR_ATTRIBUTE_VALUE_INVALID
+                "the engine refused the private key seed")
+              Just expanded
+                | expanded == value -> Right tmpl
+                | otherwise -> Left (templateRejection CKR_TEMPLATE_INCONSISTENT
+                    "CKA_SEED does not expand to CKA_VALUE")
+          }
+      _ -> Nothing
+
+-- | Seed lengths: the ML-DSA @xi@ and the ML-KEM @d || z@.
+mldsaSeedLen, mlkemSeedLen :: Int
+mldsaSeedLen = 32
+mlkemSeedLen = 64
 
 -- | Key-import material: RSA/EC public/private templates carry
 -- components, but the engine consumes PKCS#8/SPKI DER in 'AttrValue'
@@ -347,6 +403,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       pure (oid, w)
     mldsaPrivate = do
       (oid, _, privW, _) <- needMldsaSet
+      _ <- checkSeed mldsaSeedLen
       expanded <- case Map.lookup AttrValue attrs of
         Just (ValBytes bs)
           | not (BS.null bs) -> orReject (CKR_TEMPLATE_INCONSISTENT,
@@ -423,6 +480,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       pure (oid, pubW, privW, sigW)
     mlkemPrivate = do
       (oid, _, dkW, _, alg) <- needMlkemSet
+      seed <- checkSeed mlkemSeedLen
       dk <- case Map.lookup AttrValue attrs of
         Just (ValBytes bs)
           | not (BS.null bs) -> orReject (CKR_TEMPLATE_INCONSISTENT,
@@ -438,15 +496,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       -- refuses flat-dk PKCS#8, so dk-only import stores the
       -- raw dk verbatim (the backend loads it via fromdata)
       -- while seed+dk assembles the provider form.
-      stored <- case Map.lookup AttrSeed attrs of
-        Just (ValBytes seed)
-          | BS.length seed == 64 ->
-              pure (mlkemPrivateDer oid seed dk)
-          | otherwise -> Left (CKR_TEMPLATE_INCONSISTENT,
-              "ML-KEM seed length is not 64 bytes (d || z)")
-        Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
-          "wrong shape for component: AttrSeed")
-        Nothing -> pure dk
+      let stored = maybe dk (\s -> mlkemPrivateDer oid s dk) seed
       pure (Map.insert AttrKemAlg (ValULong (fromIntegral alg))
         (Map.insert AttrValue (ValBytes stored) attrs))
     mlkemPublic = do
@@ -482,6 +532,16 @@ importMaterial attrs = case (classOf, keyTypeOf) of
         3 -> Just 1024
         _ -> Nothing) :: Maybe Int
       pure (oid, ekW, dkW, ctW, alg)
+    -- An optional seed; a wrong length is a bad value on its own,
+    -- whatever the rest of the template says.
+    checkSeed w = case Map.lookup AttrSeed attrs of
+      Nothing -> Right Nothing
+      Just (ValBytes s)
+        | BS.length s == w -> Right (Just s)
+        | otherwise -> Left (CKR_ATTRIBUTE_VALUE_INVALID,
+            "seed length is not " ++ show w ++ " bytes")
+      Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
+        "wrong shape for component: AttrSeed")
     checkExact w s
       | BS.length s == w = Just s
       | otherwise = Nothing

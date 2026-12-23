@@ -431,6 +431,9 @@ instance CryptoBackend Synthetic where
       B.EngineOk privB ->
         pure (B.EngineOk (prfBytes (frame ["haskoki-synth/pub-from-priv/v1", privB]) 64))
 
+  checkKey be _ _ = runGuarded be "checkKey" Nothing $ \_ ->
+    pure (B.EngineFail (BackendUnsupported "checkKey" "synthetic keys have no DER"))
+
   generateKey be spec = runGuarded be "generateKey" (genSupported be spec) $ \env -> do
     ctr <- modifyMVar (seGenCtr env) $ \c -> pure (c + 1, c)
     seed <- readMVar (seSeed env)
