@@ -604,7 +604,7 @@ static void run_journey(void) {
                   CKR_ATTRIBUTE_READ_ONLY);
     /* All templates valid, one additional handle slot NULL. */
     expect_atomic(ws, ws, base, "null-slot", OK_AES16, good2, 2, 1,
-                  CKR_ARGUMENTS_BAD);
+                  CKR_MECHANISM_PARAM_INVALID);
     /* Read-only session: a session primary plus token additional
      * keys; the session admits the primary but not the tokens. */
     rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR,

@@ -6718,15 +6718,8 @@ int main(int argc, char **argv) {
             badkm.pParameter = garbage;
             badkm.ulParameterLen = sizeof(garbage);
             rv = f->C_DeriveKey(sess, &badkm, kbase, ktmpl, 6, &kd3);
-            if (!isProxy) {
-              CHECKC(rv == CKR_ARGUMENTS_BAD,
-                     "SP800 with garbage params refused typed");
-            } else {
-              /* Derive-path shape gate fails closed on garbage:
-               * known divergence (direct reports ARGUMENTS_BAD). */
-              CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
-                     "proxied SP800-garbage refused closed");
-            }
+            CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
+                   "SP800 with garbage params refused typed");
             rv = f->C_DestroyObject(sess, kd2);
             CHECKC(rv == CKR_OK, "second SP800 secret destroyed");
           }

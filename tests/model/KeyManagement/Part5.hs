@@ -917,14 +917,14 @@ caseSp800Plans = do
   case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams "junk" [kid 16]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "junk code" CKR_ARGUMENTS_BAD code
+      assertEqual "junk code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("junk must deny, got: " ++ show other)
   -- An IV on a counter frame refuses typed (mode/IV
   -- consistency).
   case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams feedback [kid 16]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "counter-iv code" CKR_ARGUMENTS_BAD code
+      assertEqual "counter-iv code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("counter iv must deny, got: " ++ show other)
   -- A missing length stays INCOMPLETE (no natural width).
   let noLen =

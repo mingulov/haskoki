@@ -1899,6 +1899,22 @@ caseDriverSp800 = withBackend $ \env -> do
       ctrMech = MechanismId 0x3ac
       fbMech = MechanismId 0x3ad
       dpMech = MechanismId 0x3ae
+  -- Without a DKM length the fixed input is only the bytes, and
+  -- AES-CMAC (PRF code 14) takes an AES key: openssl KBKDF vectors.
+  let shortKey = ObjectId 84
+      shortRes oid
+        | oid == shortKey = Just (KeyBytes (BS.pack [0 .. 15]))
+        | otherwise = Nothing
+      deriveShort params =
+        runEffect env shortRes
+          (FxDerive ctrMech (Just shortKey) Nothing params BS.empty 40)
+          >>= expectBytes
+  noL <- deriveShort (encodeSp800Params 4 32 0 BS.empty fixed)
+  assertEqual "hmac without dkm length"
+    (hex "c4698b40f6b495cbd86a35d85b203ec023ee983e454780404a0ab06085987c49067cf634b1954ab6") noL
+  cmac <- deriveShort (encodeSp800Params 14 32 32 BS.empty fixed)
+  assertEqual "counter aes-cmac"
+    (hex "876b538e597e36759c5e94024d722ad2f174679e7beb9ba1f2bcb5b011788bfa99416d78c2c9c23a") cmac
   c16 <- derive ctrMech counter 16
   assertEqual "counter aes128" (hex "caff7a6a35ca9b35afcc64fa658d8bc2") c16
   c32 <- derive ctrMech counter 32

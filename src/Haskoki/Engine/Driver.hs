@@ -183,6 +183,7 @@ module Haskoki.Engine.Driver
   , TlsPrfParams (..)
   , tlsPrfParamsFor
   , Sp800Exec (..)
+  , Sp800Prf (..)
   , sp800ParamsFor
   , TlsKdfExec (..)
   , tlsKdfParamsFor
@@ -345,6 +346,7 @@ import Haskoki.Engine.Driver.SlhDsa
   )
 import Haskoki.Engine.Driver.Sp800
   ( Sp800Exec (..)
+  , Sp800Prf (..)
   , isSp800Mech
   , runSp800
   , sp800ParamsFor

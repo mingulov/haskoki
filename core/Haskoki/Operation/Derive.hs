@@ -119,6 +119,8 @@ import Haskoki.Recipe.Sp800108
   , Sp800Recipe (..)
   , decodeSp800Params
   , maxSp800Total
+  , sp800AnyBaseKeyOk
+  , sp800BaseKeyOk
   , sp800ParamsValid
   , sp800RecipeFor
   )
@@ -595,15 +597,19 @@ planDerive rules model st mech baseH blob
       Just (spBlob, tmpls) -> case resolveBase model st mech baseH of
         Left deny -> KeyDenied deny
         Right (ost, _)
-          -- SP 800-108 derives from generic-secret bases only;
-          -- the key-type contradiction outranks parameter shape
+          -- The key-type contradiction outranks parameter shape
           -- (the Init-matrix ordering, shared with the ECDH,
-          -- SHA-KDF, and TLS-PRF arms).
-          | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
+          -- SHA-KDF, and TLS-PRF arms); which key type fits then
+          -- follows the PRF.
+          | not (keyTypeFits sp800AnyBaseKeyOk ost) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-                "SP800-108 base key is not a generic secret")
-          | not (sp800ParamsValid r spBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+                "SP800-108 base key is not a secret key for a served PRF")
+          | not (sp800ParamsValid r spBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "SP800-108 mechanism parameters rejected by the recipe")
+          | Just p <- decodeSp800Params spBlob
+          , not (keyTypeFits (sp800BaseKeyOk (spPrf p)) ost) ->
+              KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+                "SP800-108 base key does not fit the PRF")
           | otherwise -> case decodeSp800Params spBlob of
               -- Unreachable post-validation (the recipe just
               -- accepted); typed, never a crash.
@@ -655,6 +661,9 @@ planDerive rules model st mech baseH blob
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a derive mechanism: " ++ show mech))
   where
+    keyTypeFits ok ost = case Map.lookup AttrKeyType (osAttrs ost) of
+      Just (ValULong kty) -> ok kty
+      _ -> False
     finish baseAttrs mAuxAttrs tmpls ceilingN ceilingMsg fx defLen ceilingCode =
       finishMerged (Right . stampDerived baseAttrs mAuxAttrs) tmpls ceilingN ceilingMsg fx
         (maybe NoLenDefault GenericLenDefault defLen) ceilingCode Nothing
