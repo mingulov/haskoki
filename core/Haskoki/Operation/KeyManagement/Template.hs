@@ -49,7 +49,6 @@ import Data.Word (Word64, Word8)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
-  , attributeTypeByName
   , historyAttrs
   , stampKeyDefaults
   )
@@ -61,7 +60,6 @@ import Haskoki.Model (ObjectState (..), SessionState (..))
 import Haskoki.Object
   ( RuleDeny (..)
   , TemplateError (..)
-  , TemplateRule (..)
   , checkRules
   , effectiveExtractable
   , effectiveSensitive
