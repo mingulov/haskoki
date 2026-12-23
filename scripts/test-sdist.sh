@@ -3,7 +3,7 @@
 # Runs in the toolchain image; leaves dist-newstyle/sdist/haskoki-<version>.tar.gz.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cabal sdist haskoki
+cabal sdist  # the main package only: the client has its own archive
 ver=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 tar xzf "dist-newstyle/sdist/haskoki-$ver.tar.gz" -C "$work"
