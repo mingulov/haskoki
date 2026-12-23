@@ -9,6 +9,7 @@ module Haskoki.Runtime.Storage.SQLite.Conn
   , sameFile
   , closeQuietFd
   , releaseQuiet
+  , c_flock
   ) where
 
 import Control.Concurrent.MVar (putMVar, readMVar, takeMVar)
@@ -16,6 +17,7 @@ import Control.Exception (bracket_, mask_, throwIO, uninterruptibleMask_)
 import Control.Monad (when)
 import Data.IORef (readIORef)
 import qualified Database.SQLite3 as S
+import Foreign.C.Types (CInt (..))
 import System.IO.Error (tryIOError)
 import System.Posix.Files (deviceID, fileID, getFdStatus, getFileStatus, removeLink)
 import System.Posix.IO (closeFd)
@@ -106,8 +108,7 @@ closeConn conn = mask_ $
             _ <- takeMVar (sqClosed conn)
             putMVar (sqClosed conn) HandleClosed
             releaseQuiet (sqLockFd conn) (sqLockPath conn)
-            _ <- tryIOError (closeFd (sqDbFd conn))
-            pure ()
+            closeQuietFd (sqDbFd conn)
 
 -- | True when the open fd and the path name the same file (the
 -- unlink race: a closer may have removed the path after we opened
@@ -120,10 +121,15 @@ sameFile fd path = do
     (Right a, Right b) -> deviceID a == deviceID b && fileID a == fileID b
     _ -> False)
 
--- | Close an fd best-effort (failure-path cleanup; errors
--- ignored).
+-- | Drop the kernel lock of an fd and close it, best-effort (errors
+-- ignored). The unlock is explicit because a close alone keeps the
+-- lock while a forked child still holds a copy of the descriptor:
+-- a worker process that outlives C_Finalize would lock its parent
+-- out of the store. A forked child never gets here (every entry
+-- refuses there), so it cannot unlock a store its parent uses.
 closeQuietFd :: Fd -> IO ()
 closeQuietFd fd = do
+  _ <- c_flock (fromIntegral fd) lockUn
   _ <- tryIOError (closeFd fd)
   pure ()
 
@@ -132,13 +138,16 @@ closeQuietFd fd = do
 -- a live owner's close must never delete a replacement lock
 -- planted after the path was deleted. The unlink happens while the
 -- kernel lock is still held, so no takeover can confirm on the
--- stale inode mid-release; the fd close then drops the kernel
--- lock.
+-- stale inode mid-release; 'closeQuietFd' then drops it.
 releaseQuiet :: Fd -> FilePath -> IO ()
 releaseQuiet fd lockPath = do
   owned <- sameFile fd lockPath
   when owned $ do
     _ <- tryIOError (removeLink lockPath)
     pure ()
-  _ <- tryIOError (closeFd fd)
-  pure ()
+  closeQuietFd fd
+
+lockUn :: CInt
+lockUn = 8 -- LOCK_UN
+
+foreign import ccall unsafe "sys/file.h flock" c_flock :: CInt -> CInt -> IO CInt

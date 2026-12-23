@@ -41,6 +41,9 @@
  *     refuse with CKR_SESSION_HANDLE_INVALID (the FindObjectsFinal
  *     precedent) with outputs untouched, and a fresh session
  *     inherits no cursor (DIRECT-ONLY).
+ *   - fork: a child process that outlives C_Finalize holds copies of
+ *     the store's lock descriptors; the parent still reopens its
+ *     store (DIRECT-ONLY).
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives it through the pinned 3.2 headers.
@@ -63,9 +66,12 @@
 #include "pkcs11.h"
 
 #include <dlfcn.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int g_failures = 0;
@@ -998,6 +1004,32 @@ int main(int argc, char **argv) {
       CHECKM(rv == CKR_OK, "page: fresh session closes");
       rv = f->C_Finalize(NULL_PTR);
       CHECKM(rv == CKR_OK, "page: Finalize ok");
+    }
+
+    /* ---- Phase B/fork: a worker process keeps running ---- */
+    {
+      pid_t child;
+      use_config(g_sql_cfg);
+      rv = f->C_Initialize(NULL_PTR);
+      CHECKM(rv == CKR_OK, "fork: Initialize ok");
+      fflush(stdout);
+      child = fork();
+      if (child == 0) {
+        for (;;) pause();
+      }
+      CHECKM(child > 0, "fork: worker started");
+      rv = f->C_Finalize(NULL_PTR);
+      CHECKM(rv == CKR_OK, "fork: Finalize ok");
+      rv = f->C_Initialize(NULL_PTR);
+      CHECKM(rv == CKR_OK, "fork: Initialize again beside the running worker (rv=0x%lx)", (unsigned long)rv);
+      if (rv == CKR_OK) {
+        rv = f->C_Finalize(NULL_PTR);
+        CHECKM(rv == CKR_OK, "fork: second Finalize ok");
+      }
+      if (child > 0) {
+        kill(child, SIGKILL);
+        waitpid(child, NULL, 0);
+      }
     }
   }
 
