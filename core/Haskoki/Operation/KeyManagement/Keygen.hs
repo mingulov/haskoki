@@ -21,7 +21,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Der
   (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsTable, montgomeryTable, namesCurve)
-import Haskoki.Model (Model (..), SessionState (..))
+import Haskoki.Model (liveRules, Model (..), SessionState (..))
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement.Codec
 import Haskoki.Operation.KeyManagement.Codes
@@ -683,7 +683,7 @@ planGenerateKeyPair rules model st mech pubT privT =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 2 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 2 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
@@ -762,7 +762,7 @@ planGenerateKey rules model st mech params tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx

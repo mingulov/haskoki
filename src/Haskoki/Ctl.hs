@@ -150,7 +150,8 @@ ctlHelp = unlines
   , "migrate use the async home catalog (a store created through"
   , "the async open). live edits the file named by control.file, which a"
   , "module loaded with that configuration checks on every call (keys:"
-  , "write_protected, token_present, fail, delay_ms, drop_sessions)."
+  , "write_protected, token_present, fail, delay_ms, drop_sessions,"
+  , "pin_change_required, protected_auth, max_sessions, max_objects)."
   , "There is no remote administration: this tool cannot reach into"
   , "another process."
   ]

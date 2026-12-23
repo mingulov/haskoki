@@ -396,7 +396,7 @@ caseTokenScalars = do
   assertEqual "no token" (0, 0, 0, 0, 0, 0)
     (tokenScalars defaultRules m0 (SlotId 0))
   let m1 = addToken m0 (SlotId 0)
-  assertEqual "fresh token, no sessions" (0, 0, 0, 0, 3, 3)
+  assertEqual "fresh token, no sessions" (0, 0, 0, 0, 0, 0)
     (tokenScalars defaultRules m1 (SlotId 0))
 
 casePins :: IO ()

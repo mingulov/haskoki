@@ -37,7 +37,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, edwardsNameOfOid, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryNameOfOid, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
-import Haskoki.Model (Model (..), SessionState (..), nextObjectIds)
+import Haskoki.Model (Model (..), SessionState (..), nextObjectIds, pinExpired)
 import Haskoki.Object (importPrivateKeyInfo, mergedIsPrivate)
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
@@ -111,8 +111,9 @@ pendingWantsTrusted pw = any isTrusted (pendingObjects pw)
 -- A write-protected token denies them from any session.
 -- Length queries and wrap paths create nothing and always admit.
 admitPending :: Model -> SessionState -> PendingWork -> Either KeyDeny ()
-admitPending model st pw =
-  case admitPrivate (ssLogin st) wantsPrivate of
+admitPending model st pw
+  | pinExpired model st = Left (KeyDeny CKR_PIN_EXPIRED "the user PIN must be changed first")
+  | otherwise = case admitPrivate (ssLogin st) wantsPrivate of
     Left deny -> Left (KeyDeny (admitCode deny)
       "only the normal user may create private objects")
     Right () -> case admitWritable (mWriteProtected model) (ssReadOnly st) (pendingWantsToken pw) of

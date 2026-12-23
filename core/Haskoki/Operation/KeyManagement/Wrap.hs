@@ -33,7 +33,7 @@ import Haskoki.Attribute
   , encodeValue
   )
 import Haskoki.Der (RsaCrt (..), parseRsaPrivate, parseRsaPublic)
-import Haskoki.Model (Model (..), ObjectState (..), SessionState (..))
+import Haskoki.Model (liveRules, Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object
   ( effectiveAttrs
   , exportPrivateKeyInfo
@@ -323,7 +323,7 @@ planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
@@ -439,7 +439,7 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
@@ -476,7 +476,7 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx

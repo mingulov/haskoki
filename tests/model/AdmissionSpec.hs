@@ -1,7 +1,7 @@
 {- | Object/slot admission-bound tests.
 
 Every creation seam (create, copy, keygen, keypair, unwrap, derive)
-refuses past 'rulesMaxObjects' with 'CKR_HOST_MEMORY', and token
+refuses past 'rulesMaxObjects' with 'CKR_DEVICE_MEMORY', and token
 seating refuses past 'rulesMaxTokens'; bounds come from the resolved
 config on native paths ('rulesFromConfig'). All bounds here are
 test-local (small @B@ via custom 'Rules'); production defaults are
@@ -87,7 +87,7 @@ import Haskoki.Types
 
 spec :: TestTree
 spec = testGroup "admission bounds"
-  [ testCase "create: B+1 refused with CKR_HOST_MEMORY" caseCreateBound
+  [ testCase "create: B+1 refused with CKR_DEVICE_MEMORY" caseCreateBound
   , testCase "copy: refused at a full store" caseCopyBound
   , testCase "keygen: refused at a full store" caseKeygenBound
   , testCase "keypair: pair needs room for two" caseKeypairCount
@@ -193,7 +193,7 @@ caseCreateBound = do
   let req = (mkRequest F_CreateObject (Just sid))
         { reqInput = encodeTemplate tmpl }
   case planCall rulesB mFull req of
-    Reject rej -> assertEqual "refusal code" CKR_HOST_MEMORY (rejCode rej)
+    Reject rej -> assertEqual "refusal code" CKR_DEVICE_MEMORY (rejCode rej)
     Immediate pc -> assertFailure
       ("9th create committed (unbounded): " ++ show (pcCode pc))
     Execute _ _ -> assertFailure "9th create executed (impossible)"
@@ -207,7 +207,7 @@ caseCopyBound = do
   let req = (mkRequest F_CopyObject (Just sid))
         { reqHandle = Just h, reqInput = encodeTemplate [] }
   case planCall rulesB mFull req of
-    Reject rej -> assertEqual "refusal code" CKR_HOST_MEMORY (rejCode rej)
+    Reject rej -> assertEqual "refusal code" CKR_DEVICE_MEMORY (rejCode rej)
     Immediate pc -> assertFailure
       ("copy committed at a full store: " ++ show (pcCode pc))
     Execute _ _ -> assertFailure "copy executed (impossible)"
@@ -218,7 +218,7 @@ caseKeygenBound = do
   mFull <- fillObjects rulesB sid 8 m1
   st <- sessionOf mFull sid
   case planGenerateKey rulesB mFull st aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyDenied deny -> assertEqual "refusal code" CKR_HOST_MEMORY (kdCode deny)
+    KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("keygen planned at a full store: " ++ show other)
 
 caseKeypairCount :: IO ()
@@ -227,7 +227,7 @@ caseKeypairCount = do
   m7 <- fillObjects rulesB sid 7 m1
   st7 <- sessionOf m7 sid
   case planGenerateKeyPair rulesB m7 st7 ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
-    KeyDenied deny -> assertEqual "refusal code" CKR_HOST_MEMORY (kdCode deny)
+    KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("pair planned without room for two: " ++ show other)
   m6 <- fillObjects rulesB sid 6 m1
   st6 <- sessionOf m6 sid
@@ -259,7 +259,7 @@ caseDeriveBound = do
   st <- sessionOf mFull sid
   let blob = encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "derive-info") [soloTmpl]
   case planDerive rulesB mFull st hkdfDeriveMech baseH blob of
-    KeyDenied deny -> assertEqual "refusal code" CKR_HOST_MEMORY (kdCode deny)
+    KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("derive planned at a full store: " ++ show other)
   where
     soloTmpl =
@@ -324,7 +324,7 @@ casePurePins = do
   assertEqual "pair fits" (Right ()) (admitObjects rulesB 6 2)
   assertEqual "tokens full" (Left AdmitTokensFull) (admitToken rulesT 2)
   assertEqual "tokens room" (Right ()) (admitToken rulesT 1)
-  assertEqual "objects code" CKR_HOST_MEMORY (admitCode AdmitObjectsFull)
+  assertEqual "objects code" CKR_DEVICE_MEMORY (admitCode AdmitObjectsFull)
   assertEqual "tokens code" CKR_HOST_MEMORY (admitCode AdmitTokensFull)
 
 caseSeatBound :: IO ()
@@ -420,7 +420,7 @@ caseTracksConfig = do
   let req = (mkRequest F_CreateObject (Just sid))
         { reqInput = encodeTemplate tmpl }
   case planCall rules mFull req of
-    Reject rej -> assertEqual "refusal code" CKR_HOST_MEMORY (rejCode rej)
+    Reject rej -> assertEqual "refusal code" CKR_DEVICE_MEMORY (rejCode rej)
     other -> assertFailure ("9th create not refused: " ++ show other)
   env <- newEnv rules
   _ <- seatToken env (SlotId 0)

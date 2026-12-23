@@ -278,6 +278,12 @@ data Config = Config
     -- (slot 0 carries @TokenId 1@); see 'parseTokenIds'.
   , cfgWriteProtected :: !Bool
     -- ^ Serve every token write-protected.
+  , cfgPinChangeRequired :: !Bool
+    -- ^ The user PIN must be changed after login.
+  , cfgProtectedAuth :: !Bool
+    -- ^ Login with a NULL PIN, as on a token with its own PIN pad.
+  , cfgPinTries :: !Int
+    -- ^ Wrong PINs before a lock; 0 never locks.
   } deriving (Eq)
 
 -- | 'Show' renders every section; the token catalog renders
@@ -299,7 +305,10 @@ instance Show Config where
     ++ ", cfgSim = " ++ show (cfgSim c)
     ++ ", cfgTokens = " ++ show (cfgTokens c)
     ++ ", cfgTokenIds = " ++ show (cfgTokenIds c)
-    ++ ", cfgWriteProtected = " ++ show (cfgWriteProtected c) ++ "}"
+    ++ ", cfgWriteProtected = " ++ show (cfgWriteProtected c)
+    ++ ", cfgPinChangeRequired = " ++ show (cfgPinChangeRequired c)
+    ++ ", cfgProtectedAuth = " ++ show (cfgProtectedAuth c)
+    ++ ", cfgPinTries = " ++ show (cfgPinTries c) ++ "}"
 
 -- | Why configuration failed.
 data ConfigError
@@ -348,6 +357,9 @@ defaultConfig = Config
   , cfgTokens = TokensCfg []
   , cfgTokenIds = Nothing
   , cfgWriteProtected = False
+  , cfgPinChangeRequired = False
+  , cfgProtectedAuth = False
+  , cfgPinTries = 3
   }
 
 -- ---------------------------------------------------------------------------
@@ -387,6 +399,9 @@ configKeyCatalog =
   , (("", "interfaces"), Reserved)
   , (("", "seed"), Refused)
   , (("", "write_protected"), Enforced)
+  , (("", "pin_change_required"), Enforced)
+  , (("", "protected_auth"), Enforced)
+  , (("", "pin_tries"), Enforced)
   , (("storage", "kind"), Enforced)
   , (("storage", "path"), EnforcedRefused)
   , (("storage", "busy_timeout_ms"), Refused)
@@ -663,6 +678,12 @@ build kvs = do
     then Left (CfgInvalid "seed is reserved (no determinism seeding reads it yet): the only accepted value is 1234")
     else pure ()
   writeProtected <- getBool kvs ("", "write_protected") False
+  pinChange <- getBool kvs ("", "pin_change_required") False
+  protectedAuth <- getBool kvs ("", "protected_auth") False
+  pinTries <- getInt kvs ("", "pin_tries") 3
+  if pinTries < 0 || pinTries > 1000000
+    then Left (CfgInvalid "pin_tries must be 0 (never lock) to 1000000")
+    else pure ()
   storageKindName <- getStr kvs ("storage", "kind") "memory"
   storageKind <- case storageKindName of
     "memory" -> Right StorageMemory
@@ -805,6 +826,9 @@ build kvs = do
     , cfgTokens = TokensCfg tokEntries
     , cfgTokenIds = tokIds
     , cfgWriteProtected = writeProtected
+    , cfgPinChangeRequired = pinChange
+    , cfgProtectedAuth = protectedAuth
+    , cfgPinTries = fromIntegral pinTries
     }
 
 -- | Parse one @NAME:TICKS@ delay-schedule entry: a non-empty

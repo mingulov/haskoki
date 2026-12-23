@@ -9,6 +9,10 @@ module Haskoki.Model
   , ObjectState (..)
   , HandleBinding (..)
   , Model (..)
+  , Switches (..)
+  , noSwitches
+  , liveRules
+  , pinExpired
   , emptyModel
   , addToken
   , lookupSession
@@ -24,9 +28,11 @@ module Haskoki.Model
 import Data.List (mapAccumL)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 
 import Haskoki.Attribute (AttributeType, AttributeValue)
 import Haskoki.Operation.State (SessionOps)
+import Haskoki.Rules (Rules (..))
 import Haskoki.Session (SessionLogin (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Types
   ( ExternalHandle
@@ -97,7 +103,38 @@ data Model = Model
   , mWriteProtected :: !Bool
     -- ^ The write-protect switch of the tokens (every slot): what it
     -- refuses is decided by 'Haskoki.Session.admitWritable'.
+  , mSwitches :: !Switches
   } deriving (Eq, Show)
+
+-- | The other settings that the configuration and the live control
+-- file give the tokens (every slot).
+data Switches = Switches
+  { swPinChangeRequired :: !Bool
+  , swProtectedAuth :: !Bool
+  , swMaxSessions :: !(Maybe Int)
+    -- ^ Replaces the configured session bound.
+  , swMaxObjects :: !(Maybe Int)
+    -- ^ Replaces the configured object bound.
+  } deriving (Eq, Show)
+
+noSwitches :: Switches
+noSwitches = Switches False False Nothing Nothing
+
+-- | The rules with the bounds the switches replace.
+liveRules :: Model -> Rules -> Rules
+liveRules m rules = rules
+  { rulesMaxSessions = fromMaybe (rulesMaxSessions rules) (swMaxSessions (mSwitches m))
+  , rulesMaxObjects = fromMaybe (rulesMaxObjects rules) (swMaxObjects (mSwitches m))
+  }
+
+-- | Whether the session's user is logged in with a PIN that has to be
+-- changed first: then only C_SetPIN serves the login (PKCS #11 3.2,
+-- token information flags).
+pinExpired :: Model -> SessionState -> Bool
+pinExpired m st =
+  swPinChangeRequired (mSwitches m)
+    && ssLogin st `elem` [LoginUser, LoginContextUser]
+    && maybe False (not . taPinChanged) (lookupTokenAuth m (ssSlot st))
 
 -- | The empty model: no sessions, no objects, no handles, no tokens,
 -- counters at one so the value zero stays reserved for "no id"
@@ -115,6 +152,7 @@ emptyModel = Model
   , mNextRevision = 1
   , mObjectRevHW = 1
   , mWriteProtected = False
+  , mSwitches = noSwitches
   }
 
 -- | Seat a fresh token in a slot. Seating an already-seated slot

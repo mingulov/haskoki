@@ -651,7 +651,7 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
   CK_TOKEN_INFO tmp = {0};
   CK_RV lr = 0;
   CK_RV rv = 0;
-  uint64_t nSess = 0, nRw = 0, uLock = 0, sLock = 0, uRem = 0, sRem = 0;
+  uint64_t nSess = 0, nRw = 0, uLock = 0, sLock = 0, uState = 0, sState = 0;
   uint64_t provMax = 0, tokMax = 0, rwMax = 0, pinMin = 0, pinMax = 0,
            attempts = 0, uInit = 1, uProtected = 0;
   uint8_t label32[32];
@@ -672,7 +672,7 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
     return rv;
   }
   rv = (CK_RV)haskoki_std_token_live(inst, (uint64_t)slotID, &nSess, &nRw,
-                                     &uLock, &sLock, &uRem, &sRem);
+                                     &uLock, &sLock, &uState, &sState);
   if (rv != CKR_OK) {
     (void)haskoki_state_unlock();
     return rv;
@@ -722,24 +722,23 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
   }
   if (uLock != 0) {
     tmp.flags |= CKF_USER_PIN_LOCKED;
-  } else if (uRem == 1) {
-    tmp.flags |= (CK_FLAGS)(CKF_USER_PIN_COUNT_LOW | CKF_USER_PIN_FINAL_TRY);
-  } else if (uRem == 2) {
-    tmp.flags |= CKF_USER_PIN_COUNT_LOW;
+  } else {
+    if (uState & 1) tmp.flags |= CKF_USER_PIN_COUNT_LOW;
+    if (uState & 2) tmp.flags |= CKF_USER_PIN_FINAL_TRY;
   }
+  if (uState & 4) tmp.flags |= CKF_USER_PIN_TO_BE_CHANGED;
+  if (uState & 8) tmp.flags |= CKF_PROTECTED_AUTHENTICATION_PATH;
   if (sLock != 0) {
     tmp.flags |= CKF_SO_PIN_LOCKED;
-  } else if (sRem == 1) {
-    tmp.flags |= (CK_FLAGS)(CKF_SO_PIN_COUNT_LOW | CKF_SO_PIN_FINAL_TRY);
-  } else if (sRem == 2) {
-    tmp.flags |= CKF_SO_PIN_COUNT_LOW;
+  } else {
+    if (sState & 1) tmp.flags |= CKF_SO_PIN_COUNT_LOW;
+    if (sState & 2) tmp.flags |= CKF_SO_PIN_FINAL_TRY;
   }
   /* Effective policy: per-token maxima and PIN bounds from the
    * Haskell side (the same policy admission enforces). provMax is
    * the provider-wide admission capacity the gate counts against
    * (CK_TOKEN_INFO has no provider field, so it is documented,
-   * not reported); attempts drives the COUNT_LOW/FINAL_TRY/LOCKED
-   * flags above through the remaining-attempt scalars. */
+   * not reported). */
   (void)provMax;
   (void)attempts;
   tmp.ulMaxSessionCount = (CK_ULONG)tokMax;

@@ -42,6 +42,8 @@ import Haskoki.Model
   , lookupObject
   , lookupSession
   , lookupTokenAuth
+  , liveRules
+  , pinExpired
   , sessionsOnSlot
   )
 import Haskoki.Outcome
@@ -189,7 +191,7 @@ import Haskoki.Session
   , LoginOutcome (..)
   , PinCheck (..)
   , SessionLogin (..)
-  , TokenAuth (taLogin, taSoAttempts, taSoLocked, taUserAttempts, taUserLocked)
+  , TokenAuth (taLogin, taPinChanged, taSoAttempts, taSoLocked, taUserAttempts, taUserLocked)
   , admitCode
   , admitObjects
   , admitSession
@@ -197,6 +199,7 @@ import Haskoki.Session
   , closeSessionAuth
   , denyCode
   , effectivePolicy
+  , locksAt
   , loginAttempt
   , logoutToken
   , parseLoginArgs
@@ -215,7 +218,7 @@ import Haskoki.Types
 -- Lifecycle calls (open/close/login/logout) commit immediately: they
 -- are pure state transitions with no engine effect.
 planCall :: Rules -> Model -> Request -> PlanResult
-planCall rules model req = case reqFunction req of
+planCall configured model req = case reqFunction req of
   F_GetInfo -> Immediate okEmpty
   F_GetSlotList -> Immediate okEmpty
   F_GetSessionInfo -> withSession $ \_st -> Immediate okEmpty
@@ -301,10 +304,10 @@ planCall rules model req = case reqFunction req of
   F_DecryptFinal -> withSession $ planRetryable req SlotDecrypt
     (\ops st -> planCipherFinal ops st SlotDecrypt "")
     (retryCipherFinal SlotDecrypt)
-  F_MessageEncryptInit -> withSession $ planMessageInit rules model req MsgEncrypt
-  F_MessageDecryptInit -> withSession $ planMessageInit rules model req MsgDecrypt
-  F_MessageSignInit -> withSession $ planMessageInit rules model req MsgSign
-  F_MessageVerifyInit -> withSession $ planMessageInit rules model req MsgVerify
+  F_MessageEncryptInit -> withSession $ messageInit MsgEncrypt
+  F_MessageDecryptInit -> withSession $ messageInit MsgDecrypt
+  F_MessageSignInit -> withSession $ messageInit MsgSign
+  F_MessageVerifyInit -> withSession $ messageInit MsgVerify
   F_EncryptMessage -> withSession $ planMsgOneShot req MsgEncrypt
   F_DecryptMessage -> withSession $ planMsgOneShot req MsgDecrypt
   F_SignMessage -> withSession $ planMsgOneShot req MsgSign
@@ -379,6 +382,10 @@ planCall rules model req = case reqFunction req of
   F_SignEncryptUpdate -> withSession $ \_st -> notPlannedHere F_SignEncryptUpdate
   F_DecryptVerifyUpdate -> withSession $ \_st -> notPlannedHere F_DecryptVerifyUpdate
   where
+    rules = liveRules model configured
+    messageInit fam st
+      | pinExpired model st = expired
+      | otherwise = planMessageInit rules model req fam st
     withSession :: (SessionState -> PlanResult) -> PlanResult
     withSession k = case reqSession req of
       Nothing -> missingSession
@@ -465,12 +472,12 @@ withSessionSid model sid k = case lookupSession model sid of
 -- codecs, and 'planCall''s legacy-bytes compat arms). Session
 -- lookup precedes admission, exactly as in 'planCall'.
 planDecoded :: Rules -> Model -> DecodedRequest -> PlanResult
-planDecoded rules model dreq = case dreq of
-  DRCreateObject sid tmpl -> withSessionSid model sid $ \st ->
+planDecoded configured model dreq = case dreq of
+  DRCreateObject sid tmpl -> unexpired sid $ \st ->
     case admitObjects rules (Map.size (mObjects model)) 1 of
       Left deny -> admissionDenied deny
       Right () -> planCreateObject model st tmpl
-  DRCopyObject sid h tmpl -> withSessionSid model sid $ \st ->
+  DRCopyObject sid h tmpl -> unexpired sid $ \st ->
     case admitObjects rules (Map.size (mObjects model)) 1 of
       Left deny -> admissionDenied deny
       Right () -> planCopyObject model st h tmpl
@@ -488,22 +495,37 @@ planDecoded rules model dreq = case dreq of
   -- delta is empty. Digest inits allocate the backend
   -- stream through an effect instead: the finisher records the
   -- resource on the slot.
-  DRInit sid ifunc mkey mech permits auth params ->
+  DRInit sid ifunc mkey mech permits auth params -> unexpired sid $ \_ ->
     planInit rules model sid ifunc mkey mech permits auth params Nothing id
   -- A recovery init: the 'DRInit' shape with the caller-fixed
   -- recover shape threaded into the init arguments (a non-recovery
   -- tag carrying a shape fails closed in 'checkRecover').
-  DRInitRecover sid ifunc mkey mech permits auth params spec ->
+  DRInitRecover sid ifunc mkey mech permits auth params spec -> unexpired sid $ \_ ->
     planInit rules model sid ifunc mkey mech permits auth params (Just spec) id
   -- A verify init whose slot also keeps the signature.
-  DRInitVerifySignature sid mkey mech permits auth params sig ->
+  DRInitVerifySignature sid mkey mech permits auth params sig -> unexpired sid $ \_ ->
     planInit rules model sid InitVerify mkey mech permits auth params Nothing
       (keepSignature sig)
   where
+    rules = liveRules model configured
+    -- Calls that start using the token under the user's login.
+    unexpired sid act = withSessionSid model sid $ \st ->
+      if pinExpired model st then expired else act st
     keepSignature sig ops = case lookupSingle ops SlotVerify of
       Just active ->
         insertOp (setCommon active (setSignature sig (commonOf active))) ops
       Nothing -> ops
+
+-- | The refusal of a call while the user's PIN has to be changed.
+expired :: PlanResult
+expired = Reject Rejection
+  { rejCode = CKR_PIN_EXPIRED
+  , rejOutputs = []
+  , rejDelta = StateDelta []
+  , rejReleases = []
+  , rejReasons = ["the user PIN must be changed first"]
+  , rejCause = Nothing
+  }
 
 -- | Plan one init; the last argument completes the slot of an
 -- accepted one. See the 'DRInit' arm of 'planDecoded'.
@@ -907,8 +929,8 @@ planInitToken rules model req =
           | otherwise ->
               let limit = epMaxPinAttempts (effectivePolicy rules)
                   n' = taSoAttempts auth + 1
-                  code = if n' >= limit then CKR_PIN_LOCKED else CKR_PIN_INCORRECT
-                  auth' = auth { taSoAttempts = n', taSoLocked = n' >= limit }
+                  code = if locksAt limit n' then CKR_PIN_LOCKED else CKR_PIN_INCORRECT
+                  auth' = auth { taSoAttempts = n', taSoLocked = locksAt limit n' }
               in Reject Rejection
                 { rejCode = code
                 , rejOutputs = []
@@ -1034,12 +1056,12 @@ planSetPin rules model req st =
                   else case pin of
                     PinIncorrect ->
                       let n' = roleAttempts + 1
-                          code = if n' >= limit then CKR_PIN_LOCKED else CKR_PIN_INCORRECT
+                          code = if locksAt limit n' then CKR_PIN_LOCKED else CKR_PIN_INCORRECT
                           auth' = case kind of
                             LoginAsSO -> auth
-                              { taSoAttempts = n', taSoLocked = n' >= limit }
+                              { taSoAttempts = n', taSoLocked = locksAt limit n' }
                             _ -> auth
-                              { taUserAttempts = n', taUserLocked = n' >= limit }
+                              { taUserAttempts = n', taUserLocked = locksAt limit n' }
                       in Reject Rejection
                         { rejCode = code
                         , rejOutputs = []
@@ -1051,7 +1073,7 @@ planSetPin rules model req st =
                     PinCorrect ->
                       let auth' = case kind of
                             LoginAsSO -> auth { taSoAttempts = 0 }
-                            _ -> auth { taUserAttempts = 0 }
+                            _ -> auth { taUserAttempts = 0, taPinChanged = True }
                           ops = [DeltaSetTokenAuth slot auth' | auth' /= auth]
                       in Immediate PreparedCommit
                         { pcCode = CKR_OK

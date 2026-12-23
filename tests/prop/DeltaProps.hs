@@ -165,7 +165,7 @@ caseSplitSeeded count = do
 -- | Representative token auth for the token lifecycle trace.
 tokenAuthWitness :: TokenAuth
 tokenAuthWitness =
-  TokenAuth (Just AuthUser) (Just "witness-user") 1 0 0 False False
+  TokenAuth (Just AuthUser) (Just "witness-user") 1 0 0 False False False
 
 -- | Deterministic lifecycles over fresh ids: a session login
 -- lifecycle, an object attribute lifecycle

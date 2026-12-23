@@ -30,6 +30,10 @@ example = unlines
   , "fail  = [\"C_Sign:3:CKR_DEVICE_ERROR\", \"C_GetSlotList:*:CKR_GENERAL_ERROR\"]"
   , "delay_ms = [\"C_Sign:500\"]"
   , "drop_sessions = 1"
+  , "pin_change_required = true"
+  , "protected_auth = false"
+  , "max_sessions = 2"
+  , "max_objects = 10"
   ]
 
 exampleSettings :: LiveSettings
@@ -42,6 +46,10 @@ exampleSettings = LiveSettings
       ]
   , lsDelay = [DelayRule "C_Sign" 500]
   , lsDropSessions = 1
+  , lsPinChangeRequired = Just True
+  , lsProtectedAuth = Just False
+  , lsMaxSessions = Just 2
+  , lsMaxObjects = Just 10
   }
 
 caseRoundTrip :: Assertion
@@ -85,7 +93,9 @@ caseCounting = do
 caseSet :: Assertion
 caseSet = do
   let set k v = either error id . setLiveKey k v
-      s = set "drop_sessions" "1" (set "delay_ms" "C_Sign:500" (set "fail"
+      states = set "max_objects" "10" . set "max_sessions" "2"
+        . set "protected_auth" "false" . set "pin_change_required" "true"
+      s = states $ set "drop_sessions" "1" (set "delay_ms" "C_Sign:500" (set "fail"
         "C_Sign:3:CKR_DEVICE_ERROR, C_GetSlotList:*:CKR_GENERAL_ERROR"
         (set "token_present" "false" (set "write_protected" "true" noEffects))))
   assertEqual "built key by key" exampleSettings s
@@ -93,7 +103,7 @@ caseSet = do
     (lsDelay (set "delay_ms" "C_Digest:1" s))
   assertEqual "an empty value clears the key" [] (lsFail (set "fail" "" s))
   mapM_ (\(k, v) -> either (const (pure ())) (assertFailure . show) (setLiveKey k v s))
-    [("nonsense", "1"), ("write_protected", "yes"), ("drop_sessions", "x"), ("fail", "C_Sign")]
+    [("nonsense", "1"), ("write_protected", "yes"), ("drop_sessions", "x"), ("fail", "C_Sign"), ("max_sessions", "0")]
 
 caseWatch :: Assertion
 caseWatch = do

@@ -83,11 +83,15 @@ data LiveSettings = LiveSettings
   , lsFail :: ![FailRule]
   , lsDelay :: ![DelayRule]
   , lsDropSessions :: !Int
+  , lsPinChangeRequired :: !(Maybe Bool)
+  , lsProtectedAuth :: !(Maybe Bool)
+  , lsMaxSessions :: !(Maybe Int)
+  , lsMaxObjects :: !(Maybe Int)
   } deriving (Eq, Show)
 
 -- | An absent file.
 noEffects :: LiveSettings
-noEffects = LiveSettings Nothing Nothing [] [] 0
+noEffects = LiveSettings Nothing Nothing [] [] 0 Nothing Nothing Nothing Nothing
 
 -- | Parse the file: the TOML subset of the configuration file, without
 -- sections. Anything unknown is an error, never skipped: a rule that
@@ -111,13 +115,24 @@ setting ((section, key), val) s = case (section, key, val) of
   ("", "drop_sessions", TInt n)
     | n >= 0 && n <= 1000000000 -> Right s { lsDropSessions = fromInteger n }
     | otherwise -> Left "drop_sessions must be 0 to 1000000000"
+  ("", "pin_change_required", TBool b) -> Right s { lsPinChangeRequired = Just b }
+  ("", "protected_auth", TBool b) -> Right s { lsProtectedAuth = Just b }
+  ("", "max_sessions", TInt n) -> (\v -> s { lsMaxSessions = Just v }) <$> bound n
+  ("", "max_objects", TInt n) -> (\v -> s { lsMaxObjects = Just v }) <$> bound n
   ("", _, _)
     | key `elem` liveKeys -> Left (key ++ ": wrong type of value")
     | otherwise -> Left ("unknown key: " ++ key)
   _ -> Left ("sections are not used here: [" ++ section ++ "]")
+  where
+    bound n
+      | n >= 1 && n <= 1000000000 = Right (fromInteger n)
+      | otherwise = Left (key ++ " must be 1 to 1000000000")
 
 liveKeys :: [String]
-liveKeys = ["write_protected", "token_present", "fail", "delay_ms", "drop_sessions"]
+liveKeys =
+  [ "write_protected", "token_present", "fail", "delay_ms", "drop_sessions"
+  , "pin_change_required", "protected_auth", "max_sessions", "max_objects"
+  ]
 
 failRule :: String -> Either String FailRule
 failRule entry = case splitColon entry of
@@ -177,6 +192,10 @@ renderLive s = unlines $ concat
   , [ "delay_ms = " ++ list [ f ++ ":" ++ show ms | DelayRule f ms <- lsDelay s ]
     | not (null (lsDelay s)) ]
   , [ "drop_sessions = " ++ show (lsDropSessions s) | lsDropSessions s /= 0 ]
+  , [ "pin_change_required = " ++ bool b | Just b <- [lsPinChangeRequired s] ]
+  , [ "protected_auth = " ++ bool b | Just b <- [lsProtectedAuth s] ]
+  , [ "max_sessions = " ++ show n | Just n <- [lsMaxSessions s] ]
+  , [ "max_objects = " ++ show n | Just n <- [lsMaxObjects s] ]
   ]
   where
     bool b = if b then "true" else "false"
@@ -200,10 +219,15 @@ setLiveKey key text s
       "token_present" -> st { lsTokenPresent = Nothing }
       "fail" -> st { lsFail = [] }
       "delay_ms" -> st { lsDelay = [] }
+      "pin_change_required" -> st { lsPinChangeRequired = Nothing }
+      "protected_auth" -> st { lsProtectedAuth = Nothing }
+      "max_sessions" -> st { lsMaxSessions = Nothing }
+      "max_objects" -> st { lsMaxObjects = Nothing }
       _ -> st { lsDropSessions = 0 }
     value
       | key `elem` ["fail", "delay_ms"] = Right (TArr (map trimmed (commas text)))
-      | key == "drop_sessions" = maybe (Left "drop_sessions needs a number")
+      | key `elem` ["drop_sessions", "max_sessions", "max_objects"] =
+          maybe (Left (key ++ " needs a number"))
           (Right . TInt . toInteger) (number (trimmed text))
       | otherwise = case trimmed text of
           "true" -> Right (TBool True)

@@ -50,7 +50,7 @@ import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..), payloadSealed)
-import Haskoki.Model (Model (..), ObjectState (..), SessionState)
+import Haskoki.Model (liveRules, Model (..), ObjectState (..), SessionState)
 import Haskoki.Object (effectiveAttrs, effectiveExtractable, effectiveSensitive)
 import Haskoki.Operation.Derive.Framing
 import Haskoki.Operation.Derive.Resolution
@@ -709,7 +709,7 @@ planDerive rules model st mech baseH blob
           -- effect; one invalid template refuses the batch.
           | Left deny <- mapM_ (uncurry checkDerivedTarget) keyed ->
               KeyDenied deny
-          | Left deny <- admitObjects rules (Map.size (mObjects model))
+          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
               (length keyed) ->
               KeyDenied (KeyDeny (admitCode deny)
                 ("admission denied: " ++ show deny))
@@ -723,7 +723,7 @@ planDerive rules model st mech baseH blob
     -- parameters and a zero length (the SPKI length rides the
     -- answer, which the finisher parses per key type).
     finishPub ost kty caller =
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () ->
@@ -868,7 +868,7 @@ planDerive rules model st mech baseH blob
               (outsFor attrs) -> KeyDenied deny
           | Just msg <- protectionMismatch (osAttrs ost) attrs ->
               KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT msg)
-          | Left deny <- admitObjects rules (Map.size (mObjects model))
+          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
               (length (outsFor attrs)) ->
               KeyDenied (KeyDeny (admitCode deny)
                 ("admission denied: " ++ show deny))
@@ -925,7 +925,7 @@ planDerive rules model st mech baseH blob
               (outsFor attrs) -> KeyDenied deny
           | Just msg <- protectionMismatch (osAttrs ost) attrs ->
               KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT msg)
-          | Left deny <- admitObjects rules (Map.size (mObjects model))
+          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
               (length (outsFor attrs)) ->
               KeyDenied (KeyDeny (admitCode deny)
                 ("admission denied: " ++ show deny))
@@ -1062,7 +1062,7 @@ planDerive rules model st mech baseH blob
               "derive needs at least one template")
           | sum (map snd keyed) > ceilingN ->
               KeyDenied (KeyDeny ceilingCode ceilingMsg)
-          | Left deny <- admitObjects rules (Map.size (mObjects model))
+          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
               (length keyed) ->
               KeyDenied (KeyDeny (admitCode deny)
                 ("admission denied: " ++ show deny))

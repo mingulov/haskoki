@@ -312,6 +312,156 @@ static void dropped_sessions(void) {
   live("");
 }
 
+/* ---------- limits and PIN states ---------- */
+
+static CK_RV login(CK_SESSION_HANDLE h, CK_USER_TYPE who, const char *pin) {
+  return g_api->C_Login(h, who, (CK_UTF8CHAR *)pin, pin ? strlen(pin) : 0);
+}
+
+static CK_RV generate_key(CK_SESSION_HANDLE h, CK_OBJECT_HANDLE *ph) {
+  CK_MECHANISM m = {CKM_GENERIC_SECRET_KEY_GEN, NULL_PTR, 0};
+  CK_ULONG len = 32;
+  CK_BBOOL no = CK_FALSE;
+  CK_ATTRIBUTE t[] = {{CKA_VALUE_LEN, &len, sizeof(len)},
+                      {CKA_TOKEN, &no, sizeof(no)},
+                      {CKA_PRIVATE, &no, sizeof(no)}};
+  return g_api->C_GenerateKey(h, &m, t, 3, ph);
+}
+
+static void limits(void) {
+  CK_SESSION_HANDLE a, b, c;
+  CK_OBJECT_HANDLE x = 0, y = 0;
+  CK_TOKEN_INFO info;
+  live("max_sessions = 2\n");
+  CHECK(open_session(CKF_RW_SESSION, &a) == CKR_OK && open_session(0, &b) == CKR_OK,
+        "limits: two sessions open");
+  CHECK(open_session(0, &c) == CKR_SESSION_COUNT, "limits: the third is CKR_SESSION_COUNT");
+  CHECK(g_api->C_GetTokenInfo(g_slot, &info) == CKR_OK && info.ulMaxSessionCount == 2 &&
+            info.ulMaxRwSessionCount == 2 && info.ulSessionCount == 2 &&
+            info.ulRwSessionCount == 1,
+        "limits: CK_TOKEN_INFO shows the maximum and the counts");
+  live("max_objects = 1\n");
+  CHECK(create_data(a, CK_FALSE, &x) == CKR_OK, "limits: the first object fits");
+  CHECK(create_data(a, CK_FALSE, &y) == CKR_DEVICE_MEMORY &&
+            create_data(a, CK_TRUE, &y) == CKR_DEVICE_MEMORY &&
+            generate_key(a, &y) == CKR_DEVICE_MEMORY,
+        "limits: then CKR_DEVICE_MEMORY");
+  live("");
+  CHECK(create_data(a, CK_FALSE, &y) == CKR_OK && open_session(0, &c) == CKR_OK,
+        "limits: the configured limits are back");
+  CHECK(g_api->C_CloseAllSessions(g_slot) == CKR_OK, "limits: close");
+}
+
+static void pin_change_required(void) {
+  CK_SESSION_HANDLE h;
+  CK_OBJECT_HANDLE key = 0, obj = 0, other = 0;
+  CK_FLAGS flags;
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK && create_mac_key(h, &key) == CKR_OK,
+        "expired: client is set up");
+  live("pin_change_required = true\n");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_USER_PIN_TO_BE_CHANGED) != 0,
+        "expired: CKF_USER_PIN_TO_BE_CHANGED");
+  CHECK(create_data(h, CK_FALSE, &obj) == CKR_OK, "expired: nothing changes before login");
+  CHECK(login(h, CKU_USER, "1234") == CKR_OK, "expired: login succeeds");
+  CHECK(create_data(h, CK_FALSE, &other) == CKR_PIN_EXPIRED, "expired: C_CreateObject");
+  CHECK(generate_key(h, &other) == CKR_PIN_EXPIRED, "expired: C_GenerateKey");
+  CHECK(sign_init(h, key) == CKR_PIN_EXPIRED, "expired: C_SignInit");
+  CHECK(g_api->C_SetPIN(h, (CK_UTF8CHAR *)"1234", 4, (CK_UTF8CHAR *)"4321", 4) == CKR_OK,
+        "expired: C_SetPIN is allowed");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_USER_PIN_TO_BE_CHANGED) == 0,
+        "expired: the flag is gone");
+  CHECK(sign_init(h, key) == CKR_OK && sign(h) == CKR_OK, "expired: and signing works");
+  CHECK(g_api->C_SetPIN(h, (CK_UTF8CHAR *)"4321", 4, (CK_UTF8CHAR *)"1234", 4) == CKR_OK,
+        "expired: the old PIN again");
+  live("pin_change_required = false\n");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_USER_PIN_TO_BE_CHANGED) == 0,
+        "expired: off");
+  live("pin_change_required = true\n");
+  CHECK(sign_init(h, key) == CKR_PIN_EXPIRED, "expired: switched on again, it applies again");
+  live("");
+  CHECK(sign_init(h, key) == CKR_OK && sign(h) == CKR_OK, "expired: file cleared");
+  CHECK(g_api->C_Logout(h) == CKR_OK && g_api->C_CloseSession(h) == CKR_OK, "expired: close");
+}
+
+static void protected_path(void) {
+  CK_SESSION_HANDLE h;
+  CK_FLAGS flags;
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK, "pinpad: session");
+  CHECK(login(h, CKU_USER, NULL) == CKR_PIN_INCORRECT, "pinpad: without it NULL is wrong");
+  live("protected_auth = true\n");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_PROTECTED_AUTHENTICATION_PATH) != 0,
+        "pinpad: CKF_PROTECTED_AUTHENTICATION_PATH");
+  CHECK(login(h, CKU_USER, NULL) == CKR_OK && g_api->C_Logout(h) == CKR_OK,
+        "pinpad: user login with a NULL PIN");
+  CHECK(login(h, CKU_SO, NULL) == CKR_OK && g_api->C_Logout(h) == CKR_OK,
+        "pinpad: SO login with a NULL PIN");
+  CHECK(login(h, CKU_USER, "9999") == CKR_PIN_INCORRECT, "pinpad: a wrong PIN is still wrong");
+  CHECK(login(h, CKU_USER, "1234") == CKR_OK && g_api->C_Logout(h) == CKR_OK,
+        "pinpad: the right PIN still works");
+  live("");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_PROTECTED_AUTHENTICATION_PATH) == 0,
+        "pinpad: off");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "pinpad: close");
+}
+
+/* One run of the module with its own settings in the configuration. */
+static void start_with(const char *settings) {
+  char text[640];
+  CK_ULONG n = 1;
+  snprintf(text, sizeof(text), "schema_version = 1\n%s\n[control]\nfile = \"%s\"\n",
+           settings, g_live);
+  write_file(g_cfg, text);
+  if (g_api->C_Initialize(NULL_PTR) != CKR_OK ||
+      g_api->C_GetSlotList(CK_TRUE, &g_slot, &n) != CKR_OK) die("restart");
+}
+
+static int has(CK_FLAGS want, CK_FLAGS unwanted) {
+  CK_FLAGS flags;
+  return token_flags(&flags) == CKR_OK && (flags & want) == want && (flags & unwanted) == 0;
+}
+
+static void pin_tries(void) {
+  CK_SESSION_HANDLE h;
+  int i, wrong = 0;
+  start_with("pin_tries = 5");
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK, "tries: session");
+  CHECK(has(0, CKF_USER_PIN_COUNT_LOW | CKF_USER_PIN_FINAL_TRY), "tries: fresh token");
+  CHECK(login(h, CKU_USER, "9999") == CKR_PIN_INCORRECT &&
+            has(CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY),
+        "tries: one wrong PIN sets COUNT_LOW");
+  for (i = 0; i < 3; i++) wrong += login(h, CKU_USER, "9999") == CKR_PIN_INCORRECT;
+  CHECK(wrong == 3 && has(CKF_USER_PIN_COUNT_LOW | CKF_USER_PIN_FINAL_TRY, CKF_USER_PIN_LOCKED),
+        "tries: four wrong PINs leave the final try");
+  CHECK(login(h, CKU_USER, "9999") == CKR_PIN_LOCKED && has(CKF_USER_PIN_LOCKED, 0),
+        "tries: the fifth locks");
+  CHECK(login(h, CKU_SO, "9999") == CKR_PIN_INCORRECT &&
+            has(CKF_SO_PIN_COUNT_LOW, CKF_SO_PIN_FINAL_TRY),
+        "tries: the SO PIN counts the same way");
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "tries: C_Finalize");
+
+  start_with("pin_tries = 0");
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK, "never locks: session");
+  for (i = 0, wrong = 0; i < 50; i++) wrong += login(h, CKU_USER, "9999") == CKR_PIN_INCORRECT;
+  CHECK(wrong == 50 && has(CKF_USER_PIN_COUNT_LOW, CKF_USER_PIN_FINAL_TRY | CKF_USER_PIN_LOCKED),
+        "never locks: 50 wrong PINs");
+  CHECK(login(h, CKU_USER, "1234") == CKR_OK && has(0, CKF_USER_PIN_COUNT_LOW),
+        "never locks: the right PIN logs in");
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "never locks: C_Finalize");
+
+  start_with("pin_change_required = true\nprotected_auth = true\npin_tries = 1");
+  CHECK(has(CKF_USER_PIN_TO_BE_CHANGED | CKF_PROTECTED_AUTHENTICATION_PATH |
+                CKF_USER_PIN_FINAL_TRY,
+            CKF_USER_PIN_COUNT_LOW),
+        "configured: the flags of a fresh token");
+  live("pin_change_required = false\nprotected_auth = false\n");
+  CHECK(has(0, CKF_USER_PIN_TO_BE_CHANGED | CKF_PROTECTED_AUTHENTICATION_PATH),
+        "configured: the control file wins");
+  live("");
+  CHECK(has(CKF_USER_PIN_TO_BE_CHANGED | CKF_PROTECTED_AUTHENTICATION_PATH, 0),
+        "configured: and gives way again");
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "configured: C_Finalize");
+}
+
 struct wait {
   CK_RV rv;
   CK_SLOT_ID slot;
@@ -421,10 +571,15 @@ int main(int argc, char **argv) {
   failures();
   delay();
   write_protection();
+  limits();
+  pin_change_required();
+  /* Whether a NULL PIN arrives as one is the transport's business. */
+  if (!g_proxied) protected_path();
   dropped_sessions();
   removed_token();
   /* A proxy daemon keeps its module initialized. */
   if (!g_proxied) intervals();
+  if (!g_proxied) pin_tries();
 
   printf(g_failures ? "consumer_live_control: %d FAILURES\n"
                     : "consumer_live_control: all passing (%d failures)\n",

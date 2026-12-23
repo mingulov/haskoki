@@ -196,6 +196,7 @@ genOpFull s0 =
           (fromIntegral (s3 `div` 1920 `mod` 4))
           (s3 `div` 7680 `mod` 2 == 1)
           (s3 `div` 15360 `mod` 2 == 1)
+          False
   in case pick of
     0 -> (DeltaTouchSession sid, s3)
     1 -> (DeltaCloseSession sid, s3)
@@ -250,7 +251,7 @@ seedBase = case publishDelta seated (StateDelta seedOps) of
 -- | Representative token auth: a logged-in user, distinct from a
 -- fresh token in every field the witnesses compare.
 tokenAuth0 :: TokenAuth
-tokenAuth0 = TokenAuth (Just AuthUser) (Just "test-user") 1 0 0 False False
+tokenAuth0 = TokenAuth (Just AuthUser) (Just "test-user") 1 0 0 False False False
 
 -- | One representative per full constructor (attribute updates
 -- target a seeded object so the success path executes).
