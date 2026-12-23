@@ -2,6 +2,7 @@
 -}
 module Haskoki.Runtime.Storage.ObjectDocs
   ( encodeObjectRecord
+  , objectRecordBytes
   , decodeObjectRecord
   , encodeAttrsDoc
   , decodeAttrsDoc
@@ -41,6 +42,20 @@ encodeObjectRecord o = renderJson $ JObject
   , ("material", maybe JNull (JString . encodeBase64) (orMaterial o))
   , ("revision", JString (encodeHex16 (unRevision (orRevision o))))
   ]
+
+-- | The length of an object document from the lengths of its variable
+-- parts, so that a backend need not load an object to count it: a key
+-- type is present, the attribute document, the material encoding name,
+-- the material.
+objectRecordBytes :: Bool -> Int -> Int -> Maybe Int -> Int
+objectRecordBytes hasKeyType attrs encName material =
+  length (encodeObjectRecord blank) + (if hasKeyType then 14 else 0)
+    + (attrs - 2) + encName + maybe 0 (\n -> 4 * ((n + 2) `div` 3) - 2) material
+  where
+    blank = ObjectRecord
+      { orId = ObjectId 0, orToken = TokenId 0, orClass = 0, orKeyType = Nothing
+      , orAttrs = Map.empty, orMaterialEncoding = "", orMaterial = Nothing
+      , orRevision = Revision 1 }
 
 -- | Decode an object document; unknown format versions and
 -- cross-shape attribute bytes all fail.

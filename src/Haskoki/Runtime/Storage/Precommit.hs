@@ -2,6 +2,7 @@
 -}
 module Haskoki.Runtime.Storage.Precommit
   ( LoadedState (..)
+  , utf8Bytes
   , checkLimits
   , checkExpectedRevisions
   , checkTokenRefs
@@ -31,10 +32,12 @@ import Haskoki.Runtime.Storage.TokenDocs
 -- Pre-commit validation (pure)
 -- ---------------------------------------------------------------------------
 
--- | Loaded state for validation: tokens with their objects,
--- the detached jobs, plus the provisioned credentials.
+-- | Loaded state for validation: the tokens, each object's id, home
+-- token and document size, the detached jobs, plus the provisioned
+-- credentials.
 data LoadedState = LoadedState
-  { lsTokens :: ![(TokenRecord, [ObjectRecord])]
+  { lsTokens :: ![TokenRecord]
+  , lsObjects :: ![(ObjectId, TokenId, Int)]
   , lsJobs :: ![JobRecord]
   , lsCredentials :: ![CredentialRecord]
   } deriving (Eq, Show)
@@ -70,12 +73,13 @@ checkLimits lim delta current
         ++ [("credential " ++ show (crToken c), utf8Bytes (encodeCredentialRecord c)) | c <- putCreds]
     firstOverRecord = listToMaybe [d | (d, n) <- sized, n > limMaxRecordBytes lim]
     tokMap = foldr Map.delete
-      (Map.fromList [(trId t, t) | (t, _) <- lsTokens current]) (sdDropTokens delta)
+      (Map.fromList [(trId t, t) | t <- lsTokens current]) (sdDropTokens delta)
     tokMap' = foldr (\t m -> Map.insert (trId t) t m) tokMap putToks
     objMap = foldr Map.delete
-      (Map.fromList [(orId o, o) | (_, os) <- lsTokens current, o <- os]) (sdDropObjects delta)
-    objKept = Map.filter (\o -> orToken o `notElem` sdDropTokens delta) objMap
-    objMap' = foldr (\o m -> Map.insert (orId o) o m) objKept putObjs
+      (Map.fromList [(o, (t, n)) | (o, t, n) <- lsObjects current]) (sdDropObjects delta)
+    objKept = Map.filter ((`notElem` sdDropTokens delta) . fst) objMap
+    objMap' = foldr
+      (\o m -> Map.insert (orId o) (orToken o, utf8Bytes (encodeObjectRecord o)) m) objKept putObjs
     jobMap = foldr Map.delete
       (Map.fromList [(jrPersistentId j, j) | j <- lsJobs current]) (sdDropJobs delta)
     jobKept = Map.filter (\j -> jrToken j `notElem` sdDropTokens delta) jobMap
@@ -86,7 +90,7 @@ checkLimits lim delta current
     credMap' = foldr (\c m -> Map.insert (crToken c) c m) credKept putCreds
     totalBytes =
       sum [utf8Bytes (encodeTokenRecord t) | t <- Map.elems tokMap']
-        + sum [utf8Bytes (encodeObjectRecord o) | o <- Map.elems objMap']
+        + sum (map snd (Map.elems objMap'))
         + sum [utf8Bytes (encodeJobRecord j) | j <- Map.elems jobMap']
         + sum [utf8Bytes (encodeCredentialRecord c) | c <- Map.elems credMap']
 

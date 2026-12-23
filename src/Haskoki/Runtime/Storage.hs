@@ -73,6 +73,7 @@ module Haskoki.Runtime.Storage
     -- * Pre-commit validation
   , LoadedState (..)
   , checkLimits
+  , utf8Bytes
   , checkExpectedRevisions
   , checkTokenRefs
   , checkSlotUnique
@@ -107,6 +108,7 @@ module Haskoki.Runtime.Storage
   , encodeObjectRecord
   , decodeObjectRecord
   , encodeAttrsDoc
+  , objectRecordBytes
   , decodeAttrsDoc
   , encodeJobRecord
   , decodeJobRecord

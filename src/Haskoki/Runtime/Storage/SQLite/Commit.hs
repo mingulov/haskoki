@@ -396,22 +396,21 @@ tokensForDelta db delta = do
           Nothing -> pure (Left (StoreCorrupt "corrupt token_id on dropped job"))
         Right _ -> pure (Left (StoreCorrupt "corrupt job drop-owner row shape"))
 
--- | Pre-commit validation: limits against a decoded load, then
+-- | Pre-commit validation: limits against the stored sizes (no
+-- object is decoded, so a write costs the same in a full store), then
 -- token references, slot uniqueness, then expected revisions
 -- against the stored revision map. Runs under the connection
 -- guard, so the validated state is the committed-against state.
 validateDelta :: S.Database -> StoreLimits -> StoreDelta -> IO (Either StoreError ())
 validateDelta db limits delta = do
-  eLoaded <- loadTokens db
+  eTokens <- loadTokenRecords db
+  eSizes <- loadObjectSizes db
   eJobs <- loadJobs db
   eCreds <- loadCredentials db
-  case (eLoaded, eJobs, eCreds) of
-    (Left err, _, _) -> pure (Left err)
-    (_, Left err, _) -> pure (Left err)
-    (_, _, Left err) -> pure (Left err)
-    (Right loaded, Right jobs, Right creds) ->
-      let state = LoadedState loaded jobs creds
-          toks = [(trId t, t) | (t, _) <- loaded]
+  case LoadedState <$> eTokens <*> eSizes <*> eJobs <*> eCreds of
+    Left err -> pure (Left err)
+    Right state ->
+      let toks = [(trId t, t) | t <- lsTokens state]
       in case checkLimits limits delta state of
         Just err -> pure (Left err)
         Nothing -> case checkTokenRefs toks delta of

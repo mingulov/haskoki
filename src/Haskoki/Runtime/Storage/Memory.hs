@@ -68,6 +68,7 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   , checkExpectedRevisions
   , checkLimits
+  , utf8Bytes
   , checkSlotUnique
   , checkTokenRefs
   , coverDeletedJobIds
@@ -592,10 +593,10 @@ validateDelta world limits delta = withMVar (mwState world) $ \st ->
 -- round-trip: validation reads the raw state).
 currentLoaded :: WorldState -> LoadedState
 currentLoaded st = LoadedState
-  { lsTokens =
-      [ (t, sortOn orId [o | o <- Map.elems (wsObjects st), orToken o == trId t])
-      | t <- sortOn trId (Map.elems (wsTokens st))
-      ]
+  { lsTokens = Map.elems (wsTokens st)
+  , lsObjects =
+      [ (orId o, orToken o, utf8Bytes (encodeObjectRecord o))
+      | o <- Map.elems (wsObjects st) ]
   , lsJobs = sortOn jrPersistentId (Map.elems (wsJobs st))
   , lsCredentials = sortOn crToken (Map.elems (wsCredentials st))
   }
