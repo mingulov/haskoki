@@ -20,8 +20,7 @@ SR = bytes(range(28,56)), PMS = 03 00 || bytes(range(2,48))):
   f8adc4aa2994ad2296ec759d1a321b0b
 * sha1mac (same): d50aeadef9ad7678028f4188d05989fc869e57ca
 
-The MAC length parameter is in BITS (the oracle passes 128
-for a 16-byte MD5 tag and 160 for a 20-byte SHA-1 tag).
+The MAC length parameter counts BYTES, 4 to 8.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module RecipeSsl3Spec (spec) where
@@ -152,18 +151,17 @@ spec = testGroup "SSL3 recipes"
       assertBool "191-round bound is exact" $
         ssl3ParamsValid r (encodeSsl3KeyMatParams 0 1528 0 cr28 sr28)
           && not (ssl3ParamsValid r (encodeSsl3KeyMatParams 0 1529 0 cr28 sr28))
-  , testCase "MAC lengths are whole bytes in bits" $ do
+  , testCase "MAC lengths are bytes, 4 to 8" $ do
       let md5 = recipeNamed "CKM_SSL3_MD5_MAC"
           sha1 = recipeNamed "CKM_SSL3_SHA1_MAC"
       assertEqual "MD5 output width" 16 (ssl3MacOutLen Ssl3Md5Mac)
       assertEqual "SHA-1 output width" 20 (ssl3MacOutLen Ssl3Sha1Mac)
-      assertBool "MD5 128 bits accepts" (ssl3ParamsValid md5 (encodeMacGeneral 128))
-      assertBool "MD5 8 bits accepts" (ssl3ParamsValid md5 (encodeMacGeneral 8))
-      assertBool "MD5 129 bits refuses" (not (ssl3ParamsValid md5 (encodeMacGeneral 129)))
-      assertBool "MD5 136 bits refuses" (not (ssl3ParamsValid md5 (encodeMacGeneral 136)))
-      assertBool "MD5 zero refuses" (not (ssl3ParamsValid md5 (encodeMacGeneral 0)))
-      assertBool "SHA-1 160 bits accepts" (ssl3ParamsValid sha1 (encodeMacGeneral 160))
-      assertBool "SHA-1 168 bits refuses" (not (ssl3ParamsValid sha1 (encodeMacGeneral 168)))
+      mapM_ (\r -> do
+        mapM_ (\n -> assertBool ("accepts " ++ show n)
+          (ssl3ParamsValid r (encodeMacGeneral n))) [4 .. 8]
+        mapM_ (\n -> assertBool ("refuses " ++ show n)
+          (not (ssl3ParamsValid r (encodeMacGeneral n)))) [0, 3, 9, 16, 64, 128])
+        [md5, sha1]
       assertBool "short image refuses" (not (ssl3ParamsValid md5 (BS.replicate 7 0)))
   , testCase "bases are generic secrets only" $ do
       assertBool "generic secret accepts"

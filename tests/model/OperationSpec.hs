@@ -220,7 +220,7 @@ spec = testGroup "operation lifecycles"
   , testCase "sign short buffer retry; failure terminates" caseSignShortFail
   , testCase "raw DSA digest floor refuses short input" caseRawDsaFloor
   , testCase "EdDSA init admits NULL as pure, refuses rest" caseEddsaParams
-  , testCase "SSL3 MAC init takes whole-byte bit lengths" caseSsl3MacParams
+  , testCase "SSL3 MAC init takes byte lengths 4 to 8" caseSsl3MacParams
   , testCase "X9.31 init takes empty params only" caseX931InitParams
   , testCase "Poly1305 init takes empty params only" casePoly1305InitParams
   , testCase "ML-DSA init admits empty, refuses bad hedge/overlong" caseMldsaParams
@@ -1911,24 +1911,24 @@ caseSsl3MacParams = do
   let (_, i0v) = initOperation ssl3MacSignEnv emptySessionOps testSession
         (InitArgs OpVerify ssl3Md5Mech BS.empty (Just signKey) Nothing Nothing)
   assertEqual "ssl3 verify NULL refused" CKR_MECHANISM_PARAM_INVALID (ioCode i0v)
-  -- Whole-byte bit lengths admit.
+  -- Byte lengths 4 to 8 admit.
   let (_, i1) = initOperation ssl3MacSignEnv emptySessionOps testSession
-        (InitArgs OpSign ssl3Md5Mech (encodeMacGeneral 128)
+        (InitArgs OpSign ssl3Md5Mech (encodeMacGeneral 8)
           (Just signKey) Nothing Nothing)
-  assertEqual "ssl3 md5 128 admits" CKR_OK (ioCode i1)
+  assertEqual "ssl3 md5 8 admits" CKR_OK (ioCode i1)
   let (_, i2) = initOperation ssl3MacSignEnv emptySessionOps testSession
-        (InitArgs OpSign ssl3Sha1Mech (encodeMacGeneral 160)
+        (InitArgs OpSign ssl3Sha1Mech (encodeMacGeneral 4)
           (Just signKey) Nothing Nothing)
-  assertEqual "ssl3 sha1 160 admits" CKR_OK (ioCode i2)
-  -- Fractional bytes and over-width refuse with the recipe code.
+  assertEqual "ssl3 sha1 4 admits" CKR_OK (ioCode i2)
+  -- Outside the range refuses with the recipe code.
   let (_, i3) = initOperation ssl3MacSignEnv emptySessionOps testSession
-        (InitArgs OpSign ssl3Md5Mech (encodeMacGeneral 129)
+        (InitArgs OpSign ssl3Md5Mech (encodeMacGeneral 3)
           (Just signKey) Nothing Nothing)
-  assertEqual "ssl3 md5 129 refused" CKR_MECHANISM_PARAM_INVALID (ioCode i3)
+  assertEqual "ssl3 md5 3 refused" CKR_MECHANISM_PARAM_INVALID (ioCode i3)
   let (_, i4) = initOperation ssl3MacSignEnv emptySessionOps testSession
-        (InitArgs OpSign ssl3Sha1Mech (encodeMacGeneral 168)
+        (InitArgs OpSign ssl3Sha1Mech (encodeMacGeneral 9)
           (Just signKey) Nothing Nothing)
-  assertEqual "ssl3 sha1 168 refused" CKR_MECHANISM_PARAM_INVALID (ioCode i4)
+  assertEqual "ssl3 sha1 9 refused" CKR_MECHANISM_PARAM_INVALID (ioCode i4)
 
 x931SignEnv :: OpEnv
 x931SignEnv = testEnv

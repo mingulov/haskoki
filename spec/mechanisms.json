@@ -19204,7 +19204,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "SSL3 MD5 MAC (RFC 6101: H(secret + pad2 + H(secret + pad1 + data)), 48-byte 0x36/0x5c pads, truncated to the requested length): one-shot sign/verify over generic-secret keys; the length parameter is in BITS (whole bytes within the 16-byte width) via the shared mac-general/1 codec, passed through raw at the FFI. Stance revoked in slice 11n (see CKM_SSL3_MASTER_KEY_DERIVE). Real execution pinned by RoutingE2ESpec caseDriverSsl3Mac (full-width vector KAT-exact vs hashlib, truncation is the tag prefix).",
+      "notes": "SSL3 MD5 MAC (RFC 6101: H(secret + pad2 + H(secret + pad1 + data)), 48-byte 0x36/0x5c pads, truncated to the requested length): one-shot sign/verify over generic-secret keys; the length parameter is in BYTES (4 to 8) via the shared mac-general/1 codec, passed through raw at the FFI. Stance revoked in slice 11n (see CKM_SSL3_MASTER_KEY_DERIVE). Real execution pinned by RoutingE2ESpec caseDriverSsl3Mac (vector prefix KAT-exact vs hashlib).",
       "numeric_id": "0x00000380",
       "routes": [
         {
@@ -19291,7 +19291,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "SSL3 SHA-1 MAC (RFC 6101: H(secret + pad2 + H(secret + pad1 + data)), 40-byte 0x36/0x5c pads, truncated to the requested length): one-shot sign/verify over generic-secret keys; the length parameter is in BITS (whole bytes within the 20-byte width) via the shared mac-general/1 codec, passed through raw at the FFI. Stance revoked in slice 11n (see CKM_SSL3_MASTER_KEY_DERIVE). Real execution pinned by RoutingE2ESpec caseDriverSsl3Mac (full-width vector KAT-exact vs hashlib).",
+      "notes": "SSL3 SHA-1 MAC (RFC 6101: H(secret + pad2 + H(secret + pad1 + data)), 40-byte 0x36/0x5c pads, truncated to the requested length): one-shot sign/verify over generic-secret keys; the length parameter is in BYTES (4 to 8) via the shared mac-general/1 codec, passed through raw at the FFI. Stance revoked in slice 11n (see CKM_SSL3_MASTER_KEY_DERIVE). Real execution pinned by RoutingE2ESpec caseDriverSsl3Mac (vector prefix KAT-exact vs hashlib).",
       "numeric_id": "0x00000381",
       "routes": [
         {

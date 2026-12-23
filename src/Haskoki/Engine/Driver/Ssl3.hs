@@ -74,7 +74,7 @@ isSsl3Mech mech = case ssl3RecipeFor mech of
   Nothing -> False
 
 -- | SSL3-MAC dispatch: covered (mechanism, params) pairs to the
--- digest plus the whole-byte tag length (pinned against
+-- digest plus the tag length in bytes (pinned against
 -- 'Haskoki.Recipe.Ssl3' by RecipeSsl3Spec). 'Nothing' means
 -- uncovered (non-SSL3-MAC mechanism) or malformed parameters.
 ssl3MacSpecFor :: MechanismId -> ByteString -> Maybe (DigestAlg, Int)
@@ -86,7 +86,7 @@ ssl3MacSpecFor mech params = do
     _ -> Nothing
   guard (ssl3ParamsValid r params)
   n <- decodeMacGeneral params
-  pure (alg, n `div` 8)
+  pure (alg, n)
 
 -- | An SSL3-MAC mechanism regardless of parameter validity
 -- (drives the parameter-refusal branch).

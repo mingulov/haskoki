@@ -14,14 +14,14 @@ The five served rows:
 * @CKM_SSL3_MD5_MAC@ (0x380) and @CKM_SSL3_SHA1_MAC@
   (0x381): @H(secret + pad2 + H(secret + pad1 + data))@
   with 48-byte (MD5) \/ 40-byte (SHA-1) @0x36@\/@0x5c@
-  pads, truncated to the requested bit length.
+  pads, truncated to the requested length.
 
 The canonical frames are @ssl3-master-params\/1@
 (@crLen:u16be cr srLen:u16be sr@) and
 @ssl3-keymat-params\/1@ (@mac:u16be key:u16be iv:u16be@
 plus the two length-prefixed randoms); the MAC rows reuse
-the shared @mac-general\/1@ length codec, interpreted in
-BITS (128 selects the full 16-byte MD5 tag).
+the shared @mac-general\/1@ length codec: the tag length in
+bytes, 4 to 8.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Recipe.Ssl3
@@ -169,8 +169,7 @@ decodeSsl3KeyMatParams bs = do
     if BS.length sr /= srLen || not (BS.null rest) then Nothing
       else Just (mac, key, iv, cr, sr)
 
--- | Full MAC output width in bytes (the bit-length
--- ceiling is eight times this).
+-- | Full MAC output width in bytes.
 ssl3MacOutLen :: Ssl3Kind -> Int
 ssl3MacOutLen Ssl3Md5Mac = 16
 ssl3MacOutLen Ssl3Sha1Mac = 20
@@ -180,8 +179,7 @@ ssl3MacOutLen _ = 0
 -- randoms within the material ceiling (no fixed width -
 -- the oracle sends 28-byte randoms); keymat rows
 -- additionally require keys plus a within-ceiling block;
--- MAC rows take a whole-byte bit length within the hash
--- width.
+-- MAC rows take a tag length of 4 to 8 bytes.
 ssl3ParamsValid :: Ssl3Recipe -> ByteString -> Bool
 ssl3ParamsValid r params = case ssl3Kind r of
   Ssl3Master -> masterValid params
@@ -192,8 +190,8 @@ ssl3ParamsValid r params = case ssl3Kind r of
       key > 0
         && randomsOk cr sr
         && 2 * mac + 2 * key + 2 * iv <= maxSsl3KeyBlock
-  Ssl3Md5Mac -> macValid 16 params
-  Ssl3Sha1Mac -> macValid 20 params
+  Ssl3Md5Mac -> macValid params
+  Ssl3Sha1Mac -> macValid params
   where
     masterValid bs = case decodeSsl3MasterParams bs of
       Nothing -> False
@@ -201,8 +199,8 @@ ssl3ParamsValid r params = case ssl3Kind r of
     randomsOk cr sr =
       not (BS.null cr) && not (BS.null sr)
         && BS.length cr + BS.length sr <= maxSsl3Material
-    macValid outLen bs = case decodeMacGeneral bs of
-      Just n -> n >= 8 && n <= 8 * outLen && n `mod` 8 == 0
+    macValid bs = case decodeMacGeneral bs of
+      Just n -> n >= 4 && n <= 8
       Nothing -> False
 
 -- | SSL3 bases are generic secrets only (the oracle
