@@ -2073,8 +2073,8 @@ caseDriverIke = withBackend $ \env -> do
     other -> assertFailure ("expected Failed ike digest cap, got: " ++ show other)
   trunc <- runEffect env res (FxDerive ext (Just baseOid) Nothing fExtNox BS.empty 48)
   case trunc of
-    GotCryptoError (CryptoFailed _) -> pure ()
-    other -> assertFailure ("expected Failed ike trunc cap, got: " ++ show other)
+    GotBytes out -> assertEqual "ike extended past the base expands" 48 (BS.length out)
+    other -> assertFailure ("expected ike expansion, got: " ++ show other)
 
 caseDriverByteOps :: IO ()
 caseDriverByteOps = withBackend $ \env -> do
