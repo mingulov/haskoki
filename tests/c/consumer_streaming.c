@@ -545,6 +545,24 @@ static void operation_state_scenario(CK_FUNCTION_LIST_PTR f) {
          memcmp(whole, split, wholeLen) == 0,
          "state: resumed ciphertext matches");
 
+  /* Aligned parts come out at once, and the pad follows at the end. */
+  CHECKC(f->C_EncryptInit(a, NULL_PTR, 0) == CKR_OK, "cbc-pad: a idle");
+  wholeLen = sizeof(whole);
+  CHECKC(f->C_EncryptInit(a, &cbc, aes) == CKR_OK &&
+         f->C_Encrypt(a, g_buf8, 32, whole, &wholeLen) == CKR_OK &&
+         wholeLen == 48, "cbc-pad: aligned one-shot");
+  part = sizeof(split);
+  CHECKC(f->C_EncryptInit(a, &cbc, aes) == CKR_OK &&
+         f->C_EncryptUpdate(a, g_buf8, 16, split, &part) == CKR_OK &&
+         part == 16, "cbc-pad: first block out at once");
+  len = sizeof(split) - part;
+  CHECKC(f->C_EncryptUpdate(a, g_buf8 + 16, 16, split + part, &len) ==
+         CKR_OK && len == 16, "cbc-pad: second block out at once");
+  last = sizeof(split) - part - len;
+  CHECKC(f->C_EncryptFinal(a, split + part + len, &last) == CKR_OK &&
+         last == 16 && memcmp(whole, split, 48) == 0,
+         "cbc-pad: final is the pad block of the same chain");
+
   /* A multipart MAC restores with its authentication key. */
   wholeLen = sizeof(whole);
   CHECKC(f->C_SignInit(a, &hmac, mac) == CKR_OK &&

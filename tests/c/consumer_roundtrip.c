@@ -4013,15 +4013,15 @@ int main(int argc, char **argv) {
              "update streams 16 (query consumed nothing)");
       streamLen = 1;
       rv = f->C_EncryptUpdate(esess, longPt + 17, 31, streamCt + 16, &streamLen);
-      CHECKC(rv == CKR_BUFFER_TOO_SMALL && streamLen == 16,
+      CHECKC(rv == CKR_BUFFER_TOO_SMALL && streamLen == 32,
              "short update refuses with the streamable length");
       streamLen = sizeof(streamCt) - 16;
       rv = f->C_EncryptUpdate(esess, longPt + 17, 31, streamCt + 16, &streamLen);
-      CHECKC(rv == CKR_OK && streamLen == 16,
-             "retry after short streams 16 (consumed nothing)");
-      finalLen = sizeof(streamCt) - 32;
-      rv = f->C_EncryptFinal(esess, streamCt + 32, &finalLen);
-      CHECKC(rv == CKR_OK && finalLen == 32, "stream final yields 32");
+      CHECKC(rv == CKR_OK && streamLen == 32,
+             "retry after short streams 32 (consumed nothing)");
+      finalLen = sizeof(streamCt) - 48;
+      rv = f->C_EncryptFinal(esess, streamCt + 48, &finalLen);
+      CHECKC(rv == CKR_OK && finalLen == 16, "stream final yields the pad block");
       rv = f->C_DecryptInit(esess, &dm, ekey);
       CHECKC(rv == CKR_OK, "stream decrypt init ok");
       ptLen = sizeof(streamPt);
