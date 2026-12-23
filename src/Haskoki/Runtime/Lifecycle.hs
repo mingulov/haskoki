@@ -53,6 +53,7 @@ module Haskoki.Runtime.Lifecycle
   , gateBusy
   , publish
   , setWriteProtected
+  , setSwitches
   , withHeldModel
   , publishPresence
   , invalidateSession
@@ -91,6 +92,7 @@ import qualified Data.Map.Strict as Map
 import Haskoki.Model
   ( Model (..)
   , SessionState (..)
+  , Switches (..)
   , addToken
   , emptyModel
   , lookupSession
@@ -119,7 +121,7 @@ import Haskoki.Runtime.Storage
   , restoredObject
   )
 import Haskoki.Runtime.Trace (Tracer, drainTracer, emitRejectionCause)
-import Haskoki.Session (AdmitDeny (..), admitToken)
+import Haskoki.Session (AdmitDeny (..), TokenAuth (..), admitToken)
 import Haskoki.Transition (publishDelta, reservationStale)
 import Haskoki.Types
   ( Generation (..)
@@ -288,7 +290,7 @@ sameEnv a b = envModel a == envModel b && envProvider a == envProvider b
 
 -- | Derive instance policy from a resolved config: the @[limits]@
 -- admission bounds become the 'Rules' bounds (sessions, objects,
--- slots); every other knob stays at 'defaultRules'. This is the
+-- slots) and @pin_tries@ the lockout threshold; every other knob stays at 'defaultRules'. This is the
 -- single source of truth for the bounds on native paths: operators
 -- tune @limits.*@ and enforcement tracks it. On 'defaultConfig' this
 -- equals 'defaultRules' (pinned by the admission spec).
@@ -297,6 +299,7 @@ rulesFromConfig cfg = defaultRules
   { rulesMaxSessions = limSessions lims
   , rulesMaxObjects = limObjects lims
   , rulesMaxTokens = limSlots lims
+  , rulesMaxPinAttempts = cfgPinTries cfg
   }
   where
     lims = cfgLimits cfg
@@ -459,6 +462,16 @@ publish env delta = withGate (envGate env) $
 setWriteProtected :: Env -> Bool -> IO ()
 setWriteProtected env on = withGate (envGate env) $ atomically $
   modifyTVar' (envModel env) (\m -> m { mWriteProtected = on })
+
+-- | Set the other switches of the tokens. Asking for a PIN change
+-- anew forgets earlier changes.
+setSwitches :: Env -> Switches -> IO ()
+setSwitches env sw = withGate (envGate env) $ atomically $
+  modifyTVar' (envModel env) $ \m ->
+    let anew = swPinChangeRequired sw && not (swPinChangeRequired (mSwitches m))
+        forget a = a { taPinChanged = False }
+    in m { mSwitches = sw
+         , mTokenAuth = if anew then Map.map forget (mTokenAuth m) else mTokenAuth m }
 
 -- | Run a durable-publication action holding the mutation gate.
 -- The action receives the current model; a @Just m'@ result is

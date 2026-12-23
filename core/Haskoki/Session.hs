@@ -31,6 +31,7 @@ module Haskoki.Session
   , LoginDeny (..)
   , denyCode
   , LoginOutcome (..)
+  , locksAt
   , loginAttempt
   , logoutToken
   , closeSessionAuth
@@ -102,7 +103,15 @@ data TokenAuth = TokenAuth
   , taSoAttempts :: !Int
   , taUserLocked :: !Bool
   , taSoLocked :: !Bool
+  , taPinChanged :: !Bool
+    -- ^ The user changed the PIN since a PIN change was last asked
+    -- for (the @pin_change_required@ setting). Never stored.
   } deriving (Eq, Show)
+
+-- | Whether the @n@th consecutive wrong PIN locks a role. A limit of
+-- zero never locks.
+locksAt :: Int -> Int -> Bool
+locksAt limit n = limit > 0 && n >= limit
 
 -- | Fresh token: public, epoch zero, counters zero, nothing locked.
 tokenAuthNew :: TokenAuth
@@ -114,6 +123,7 @@ tokenAuthNew = TokenAuth
   , taSoAttempts = 0
   , taUserLocked = False
   , taSoLocked = False
+  , taPinChanged = False
   }
 
 -- | The DURABLE half of 'TokenAuth': per-role PIN retry counters
@@ -205,7 +215,7 @@ data LoginOutcome
 -- | Attempt a login. State conflicts are decided before PIN
 -- evaluation; a locked role denies before anything else for that
 -- role. Counters reset on success and lock deterministically at
--- 'rulesMaxPinAttempts' failures (default 3).
+-- 'rulesMaxPinAttempts' failures (default 3, 0 never locks).
 loginAttempt
   :: Rules
   -> TokenAuth
@@ -256,15 +266,15 @@ loginAttempt rules auth roExists hasEligible kind mName pin =
     bump :: Int -> LoginDeny
     bump limit =
       let n' = attemptsOf kind auth + 1
-      in if n' >= limit then DenyPinLocked else DenyPinIncorrect (limit - n')
+      in if locksAt limit n' then DenyPinLocked else DenyPinIncorrect (max 0 (limit - n'))
     bumpAuth :: Int -> TokenAuth
     bumpAuth limit = case kind of
       LoginAsSO ->
         let n' = taSoAttempts auth + 1
-        in auth { taSoAttempts = n', taSoLocked = n' >= limit }
+        in auth { taSoAttempts = n', taSoLocked = locksAt limit n' }
       _ ->
         let n' = taUserAttempts auth + 1
-        in auth { taUserAttempts = n', taUserLocked = n' >= limit }
+        in auth { taUserAttempts = n', taUserLocked = locksAt limit n' }
     grantAuth :: LoginKind -> Maybe String -> TokenAuth
     grantAuth k name = case k of
       LoginAsUser -> auth
@@ -325,16 +335,16 @@ data AdmitDeny
   | AdmitLoginRequired
   deriving (Eq, Show)
 
--- | Source-defined return code for each admission denial. Exhaustion
--- denials report @CKR_HOST_MEMORY@: the PKCS#11-conventional refusal
--- when the host cannot house another session, object, or token
--- (sessions keep their narrower @CKR_SESSION_COUNT@).
+-- | Source-defined return code for each admission denial: a full
+-- token reports @CKR_DEVICE_MEMORY@ for objects and
+-- @CKR_SESSION_COUNT@ for sessions; a full provider has no room for
+-- another token (@CKR_HOST_MEMORY@).
 admitCode :: AdmitDeny -> ReturnCode
 admitCode d = case d of
   AdmitTokenAbsent -> CKR_TOKEN_NOT_PRESENT
   AdmitSessionsFull -> CKR_SESSION_COUNT
   AdmitReadOnlyWhileSO -> CKR_SESSION_READ_ONLY_EXISTS
-  AdmitObjectsFull -> CKR_HOST_MEMORY
+  AdmitObjectsFull -> CKR_DEVICE_MEMORY
   AdmitTokensFull -> CKR_HOST_MEMORY
   AdmitReadOnly -> CKR_SESSION_READ_ONLY
   AdmitWriteProtected -> CKR_TOKEN_WRITE_PROTECTED
@@ -457,7 +467,7 @@ data EffectivePolicy = EffectivePolicy
   , epPinMaxLen :: !Int
     -- ^ Maximum configured PIN length in bytes ('policyPinMaxLen').
   , epMaxPinAttempts :: !Int
-    -- ^ Consecutive failures before a role locks (@>= 1@).
+    -- ^ Consecutive failures before a role locks (0: never).
   } deriving (Eq, Show)
 
 -- | Minimum configured PIN length in bytes. Shorter catalog PINs
@@ -480,7 +490,7 @@ policyPinMaxLen = 32
 -- the policy constants; the lockout threshold is the rules
 -- threshold. Every bound is clamped to @>= 1@ so a degenerate
 -- rules value degrades to a one-slot gate, never an open or
--- negative one.
+-- negative one (a lockout threshold of zero means no lockout).
 effectivePolicy :: Rules -> EffectivePolicy
 effectivePolicy rules = EffectivePolicy
   { epProviderMaxSessions = max 1 (rulesMaxSessions rules)
@@ -488,7 +498,7 @@ effectivePolicy rules = EffectivePolicy
   , epTokenMaxRwSessions = max 1 (rulesMaxSessions rules)
   , epPinMinLen = policyPinMinLen
   , epPinMaxLen = policyPinMaxLen
-  , epMaxPinAttempts = max 1 (rulesMaxPinAttempts rules)
+  , epMaxPinAttempts = max 0 (rulesMaxPinAttempts rules)
   }
 
 -- | Why a configured PIN length was denied: too short or too long.

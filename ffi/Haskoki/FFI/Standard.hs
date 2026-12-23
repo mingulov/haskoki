@@ -378,6 +378,9 @@ import Haskoki.Model
   , SessionState (..)
   , lookupSession
   , lookupTokenAuth
+  , Switches (..)
+  , liveRules
+  , noSwitches
   , firstSessionObjectId
   , sessionsOnSlot
   )
@@ -553,6 +556,7 @@ import Haskoki.Runtime.Lifecycle
   , rulesFromConfig
   , seatToken
   , setWriteProtected
+  , setSwitches
   , setEnvTracer
   , snapshotModel
   , snapshotPresence
@@ -599,6 +603,7 @@ import Haskoki.Session
   , checkPinLength
   , clearTransientAuth
   , effectivePolicy
+  , locksAt
   )
 import Haskoki.Transition (finishEffect, planCall, planDecoded, planTerminate, publishDelta)
 import Haskoki.Types
@@ -748,9 +753,9 @@ data StdInstance = StdInstance
   , siLive :: !(Maybe LiveControl)
   }
 
--- | The control file's watch, and the configured write protection that
--- applies while the file does not say.
-data LiveControl = LiveControl !Watch !Bool
+-- | The control file's watch, and the configured write protection and
+-- switches that apply while the file does not say.
+data LiveControl = LiveControl !Watch !Bool !Switches
 
 -- | Gate-held durable-publication observations, in emission order.
 -- Production instances carry 'Nothing' (zero overhead, zero behavior
@@ -1108,9 +1113,14 @@ assembleStdInstance env be opened cfg slots unbind release invoker = do
     EngineOk bytes -> pure bytes
     EngineFail err -> ioError (userError ("saved state secret: " ++ show err))
   setWriteProtected env (cfgWriteProtected cfg)
+  let switches = noSwitches
+        { swPinChangeRequired = cfgPinChangeRequired cfg
+        , swProtectedAuth = cfgProtectedAuth cfg
+        }
+  setSwitches env switches
   when (isJust mStore) (separateSessionObjects env be)
   live <- forM (ccFile (cfgControl cfg)) $ \path ->
-    (`LiveControl` cfgWriteProtected cfg) <$> newWatch path
+    (\watch -> LiveControl watch (cfgWriteProtected cfg) switches) <$> newWatch path
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
     serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret live)
@@ -1880,21 +1890,29 @@ sessionScalars st =
 
 -- | Project a slot's token liveness onto C scalars:
 -- @(sessionCount, rwSessionCount, userLocked, soLocked,
--- userAttemptsRemaining, soAttemptsRemaining)@. A slot without a
--- token projects all zeros; the C side maps locks and remaining
--- attempts onto @CKF_*_PIN_*@ flags.
+-- userPinState, soPinState)@. A slot without a token projects all
+-- zeros. The state words add up: 1 a wrong PIN since the last
+-- success, 2 one more locks, 4 the PIN must be changed, 8 the token
+-- has its own PIN pad (user word only). The C side maps them onto
+-- @CKF_*@ flags.
 tokenScalars :: Rules -> Model -> SlotId -> (Word64, Word64, Word64, Word64, Word64, Word64)
 tokenScalars rules m slot = case lookupTokenAuth m slot of
   Nothing -> (0, 0, 0, 0, 0, 0)
   Just auth ->
     let ss = sessionsOnSlot m slot
         limit = epMaxPinAttempts (effectivePolicy rules)
+        state n =
+          (if n > 0 then 1 else 0) + (if locksAt limit (n + 1) then 2 else 0)
+        sw = mSwitches m
+        userExtra =
+          (if swPinChangeRequired sw && not (taPinChanged auth) then 4 else 0)
+            + (if swProtectedAuth sw then 8 else 0)
     in ( fromIntegral (length ss)
        , fromIntegral (length (filter (not . ssReadOnly) ss))
        , if taUserLocked auth then 1 else 0
        , if taSoLocked auth then 1 else 0
-       , fromIntegral (max 0 (limit - taUserAttempts auth))
-       , fromIntegral (max 0 (limit - taSoAttempts auth)))
+       , state (taUserAttempts auth) + userExtra
+       , state (taSoAttempts auth))
 
 -- | Project the ONE effective session/PIN policy onto C scalars:
 -- @(providerMaxSessions, tokenMaxSessions, tokenMaxRwSessions,
@@ -2163,13 +2181,13 @@ haskokiStdLiveEnter ctx pName pDelay = do
       inst <- deRefStablePtr ctx
       case siLive inst of
         Nothing -> pure ckrOk
-        Just (LiveControl watch protected) -> do
+        Just (LiveControl watch protected switches) -> do
           news <- checkFile watch
           case news of
             SameFile -> pure ()
             BadFile why -> liveTrace inst
               ("control file ignored, the previous state stays: " ++ why)
-            NewSettings old new -> applyLive ctx inst protected old new
+            NewSettings old new -> applyLive ctx inst protected switches old new
           if pName == nullPtr then pure ckrOk else do
             name <- BC8.unpack <$> BS.packCString pName
             (rv, delay) <- countCall watch name
@@ -2178,8 +2196,9 @@ haskokiStdLiveEnter ctx pName pDelay = do
 
 -- | Bring sessions, slots and the write protection in line with a new
 -- version of the control file. It holds for every token.
-applyLive :: StablePtr StdInstance -> StdInstance -> Bool -> LiveSettings -> LiveSettings -> IO ()
-applyLive ctx inst protected old new = do
+applyLive
+  :: StablePtr StdInstance -> StdInstance -> Bool -> Switches -> LiveSettings -> LiveSettings -> IO ()
+applyLive ctx inst protected configured old new = do
   slots <- map ssSlotId <$> snapshotSlots (siSlots inst)
   let present = fromMaybe True . lsTokenPresent
   when (lsDropSessions new /= 0 && lsDropSessions new /= lsDropSessions old) $
@@ -2190,6 +2209,13 @@ applyLive ctx inst protected old new = do
       Left err -> liveTrace inst ("control file: token_present failed: " ++ show err)
       Right _ -> pure ()
   setWriteProtected (siEnv inst) (fromMaybe protected (lsWriteProtected new))
+  setSwitches (siEnv inst) Switches
+    { swPinChangeRequired =
+        fromMaybe (swPinChangeRequired configured) (lsPinChangeRequired new)
+    , swProtectedAuth = fromMaybe (swProtectedAuth configured) (lsProtectedAuth new)
+    , swMaxSessions = lsMaxSessions new
+    , swMaxObjects = lsMaxObjects new
+    }
 
 -- | One trace row about the control file, written out at once: whoever
 -- edits the file is looking for it now.
@@ -3387,14 +3413,14 @@ haskokiStdTokenLive
   -> Ptr CULong -> Ptr CULong -> Ptr CULong
   -> Ptr CULong -> Ptr CULong -> Ptr CULong -> IO CULong
 haskokiStdTokenLive ctx slot
-    pSess pRw pUserLock pSoLock pUserRem pSoRem =
+    pSess pRw pUserLock pSoLock pUserState pSoState =
   withLiveStdCtx ctx $ \inst -> do
     (m, slots) <- snapshotPresence (siEnv inst) (siSlots inst)
     case tokenSlot slots slot of
       Left rv -> pure rv
       Right slotId
         | pSess == nullPtr || pRw == nullPtr || pUserLock == nullPtr
-          || pSoLock == nullPtr || pUserRem == nullPtr || pSoRem == nullPtr ->
+          || pSoLock == nullPtr || pUserState == nullPtr || pSoState == nullPtr ->
             pure ckrArgsBad
         | otherwise -> do
             let (ns, nrw, ul, sl, ur, sr) =
@@ -3403,8 +3429,8 @@ haskokiStdTokenLive ctx slot
             poke pRw (CULong nrw)
             poke pUserLock (CULong ul)
             poke pSoLock (CULong sl)
-            poke pUserRem (CULong ur)
-            poke pSoRem (CULong sr)
+            poke pUserState (CULong ur)
+            poke pSoState (CULong sr)
             pure ckrOk
 
 -- | Project the effective session/PIN policy for a seated slot
@@ -3421,7 +3447,7 @@ haskokiStdTokenPolicy
 haskokiStdTokenPolicy ctx slot
     pProvMax pTokMax pRwMax pPinMin pPinMax pAttempts =
   withLiveStdCtx ctx $ \inst -> do
-    (_m, slots) <- snapshotPresence (siEnv inst) (siSlots inst)
+    (m, slots) <- snapshotPresence (siEnv inst) (siSlots inst)
     case tokenSlot slots slot of
       Left rv -> pure rv
       Right _slotId
@@ -3430,7 +3456,7 @@ haskokiStdTokenPolicy ctx slot
             pure ckrArgsBad
         | otherwise -> do
             let (prov, tok, rw, pmin, pmax, att) =
-                  policyScalars (envRules (siEnv inst))
+                  policyScalars (liveRules m (envRules (siEnv inst)))
             poke pProvMax (CULong prov)
             poke pTokMax (CULong tok)
             poke pRwMax (CULong rw)
@@ -4106,8 +4132,10 @@ haskokiStdLoginUser ctx (CULong h) (CULong userType) pPin (CULong pinLen)
             -- against, so no attempt is consumed.
             Right Nothing -> pure ckrUserPinNotInitialized
             Right (Just expected) -> do
-              let verdict
-                    | pinsMatch pin expected && nameOk = "ok"
+              -- A token with its own PIN pad takes no PIN here.
+              let onPad = pPin == nullPtr && swProtectedAuth (mSwitches m0)
+                  verdict
+                    | (onPad || pinsMatch pin expected) && nameOk = "ok"
                     | otherwise = "bad"
                   req = Request Pkcs11_3_2 F_Login
                     (Just (SessionId (fromIntegral h))) Nothing

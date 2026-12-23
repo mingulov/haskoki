@@ -21,10 +21,28 @@ Without `control.file` nothing is looked at.
 | `delay_ms = ["C_Sign:500"]` | Every `C_Sign` starts 500 ms later. Other threads go on. |
 | `drop_sessions = 1` | Closes all sessions once. Write another number to do it again. |
 | `token_present = false` | Pulls the token: sessions are gone, `C_GetTokenInfo` returns `CKR_TOKEN_NOT_PRESENT`, `C_WaitForSlotEvent` reports the slot. `true` puts it back. |
+| `max_sessions = 2`, `max_objects = 10` | Replace `limits.sessions` and `limits.objects`. See [limits and PIN states](#limits-and-pin-states). |
+| `pin_change_required = true` | The user PIN has to be changed. |
+| `protected_auth = true` | The token has its own PIN pad. |
 | `write_protected = true` | `CKF_WRITE_PROTECTED`; read/write sessions and every change to token objects, PINs or the token fail with `CKR_TOKEN_WRITE_PROTECTED`. Session objects, login and cryptography work. Also a setting of the configuration file, for a token that is always protected. |
 
 The settings hold for all configured tokens. A setting that is left out, or a
 file that is removed, goes back to normal.
+
+## Limits and PIN states
+
+| Setting | What the client sees |
+|---|---|
+| `limits.sessions` (configuration), `max_sessions` | `CK_TOKEN_INFO` shows it as `ulMaxSessionCount` and `ulMaxRwSessionCount`, beside the open counts. One more `C_OpenSession` returns `CKR_SESSION_COUNT`. The bound is for all tokens together. |
+| `limits.objects` (configuration), `max_objects` | Creating, generating, copying, unwrapping or deriving one object too many returns `CKR_DEVICE_MEMORY`. Token and session objects of all tokens count. |
+| `pin_tries` (configuration, default 3, 0 = never locks) | After a wrong PIN: `CKF_USER_PIN_COUNT_LOW`. When one more locks: `CKF_USER_PIN_FINAL_TRY`. Then `CKF_USER_PIN_LOCKED` and `CKR_PIN_LOCKED`. The `SO_` flags work the same way. |
+| `pin_change_required` | `CKF_USER_PIN_TO_BE_CHANGED`. User login succeeds; creating, copying, generating, deriving, wrapping, unwrapping and every `C_*Init` of an operation return `CKR_PIN_EXPIRED` until `C_SetPIN` succeeds. Writing `true` again after `false` asks again. |
+| `protected_auth` | `CKF_PROTECTED_AUTHENTICATION_PATH`. `C_Login` and `C_LoginUser` with a NULL PIN succeed. A PIN that is given is checked as usual. `C_InitToken`, `C_InitPIN` and `C_SetPIN` still need their PINs. |
+
+`pin_change_required`, `protected_auth` and `pin_tries` can stand at the top of
+the configuration file; the control file overrides the first two. That a PIN
+was changed is remembered by the running process only: after a restart the
+configured `pin_change_required` asks again.
 
 ## Example: does my client survive lost sessions?
 

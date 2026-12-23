@@ -89,4 +89,5 @@ decodeAuth kvs = do
     , taSoAttempts = satt
     , taUserLocked = ulock
     , taSoLocked = slock
+    , taPinChanged = False
     }

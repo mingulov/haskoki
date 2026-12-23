@@ -25,7 +25,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   , encodeValue
   )
-import Haskoki.Model (Model (..), SessionState (..))
+import Haskoki.Model (pinExpired, liveRules, Model (..), SessionState (..))
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement.Codec
 import Haskoki.Operation.KeyManagement.Codes
@@ -110,7 +110,7 @@ planAesKwPkcs7UnwrapKey rules model st mech params wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
@@ -196,7 +196,7 @@ planEcdhCompUnwrapKey rules model st mech params wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
@@ -292,7 +292,7 @@ planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
@@ -336,6 +336,7 @@ planAuthWrapKey
   -> ExternalHandle -> ExternalHandle -> ByteString -> OutputIntent
   -> KeyPlan
 planAuthWrapKey model st mech iv wrapH targetH aad intent
+  | pinExpired model st = KeyDenied (KeyDeny CKR_PIN_EXPIRED "the user PIN must be changed first")
   | mech /= aesCbcMech =
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a wrap mechanism: " ++ show mech))
@@ -386,7 +387,7 @@ planAuthUnwrapKey rules model st mech iv wrapH blob aad tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
-      case admitObjects rules (Map.size (mObjects model)) 1 of
+      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
         Left deny -> KeyDenied (KeyDeny (admitCode deny)
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx

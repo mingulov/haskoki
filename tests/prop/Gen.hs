@@ -236,6 +236,7 @@ genOpFull14 s0 =
           (fromIntegral (s3 `div` 1920 `mod` 4))
           (s3 `div` 7680 `mod` 2 == 1)
           (s3 `div` 15360 `mod` 2 == 1)
+          False
   in case pick of
     0 -> (DeltaTouchSession sid, s3)
     1 -> (DeltaCloseSession sid, s3)

@@ -249,7 +249,7 @@ import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   )
-import Haskoki.Model (Model (..), SessionState (..))
+import Haskoki.Model (pinExpired, Model (..), SessionState (..))
 import Haskoki.Operation.KeyManagement.Codes
 import Haskoki.Operation.KeyManagement.MechIds
 import Haskoki.Operation.KeyManagement.Codec
@@ -311,6 +311,7 @@ planWrapKey
   -> ExternalHandle -> ExternalHandle -> OutputIntent
   -> KeyPlan
 planWrapKey model st mech params wrapH targetH intent
+  | pinExpired model st = KeyDenied (KeyDeny CKR_PIN_EXPIRED "the user PIN must be changed first")
   | mech == aesCbcMech = planAesWrapKey model st mech params wrapH targetH intent
   | mech == aesKwMech || mech == aesKwPadMech || mech == aesKwpMech =
       planAesKwWrapKey model st mech params wrapH targetH intent
