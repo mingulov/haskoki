@@ -27,10 +27,13 @@ own planners and gates and are not matrix rows; digest is unkeyed.
 module Haskoki.Registry.KeyMatrix
   ( matrixKeyTypes
   , cipherKeyTypes
+  , keyTypeServes
   ) where
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Word (Word64)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
@@ -51,6 +54,7 @@ import Haskoki.Recipe.RsaPkcs1 (RsaPkcs1Recipe (..), rsaPkcs1Recipes)
 import Haskoki.Recipe.RsaPss (RsaPssRecipe (..), rsaPssRecipes)
 import Haskoki.Recipe.RsaX509 (RsaX509Recipe (..), rsaX509Recipes)
 import Haskoki.Recipe.RsaX931 (RsaX931Recipe (..), rsaX931Recipes)
+import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe (..), wrapCompEcdhRecipes)
 import Haskoki.Recipe.XcbcMac (XcbcRecipe (..), xcbcRecipes)
 import Haskoki.Registry (Operation (..))
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -69,6 +73,33 @@ cipherKeyTypes :: MechanismName -> [Word64]
 cipherKeyTypes t
   | t == "CKK_DES3" = [mustKeyTypeId t, mustKeyTypeId "CKK_DES2"]
   | otherwise = [mustKeyTypeId t]
+
+-- | Whether a key of this @CKK_*@ type has a mechanism for the
+-- operation.
+keyTypeServes :: Operation -> Word64 -> Bool
+keyTypeServes op kt = Set.member (op, kt) servedTypes
+
+-- | The matrix rows, plus the operations whose planners check the
+-- key type themselves.
+servedTypes :: Set (Operation, Word64)
+servedTypes = Set.fromList (matrixPairs ++ named ++ ecdhWrap)
+  where
+    matrixPairs = [(op, kt) | ((_, op), kts) <- Map.toList matrixTable, kt <- kts]
+    named =
+      [ (op, mustKeyTypeId kt)
+      | (ops, kts) <-
+          [ ( [OpSign, OpVerify]
+            , ["CKK_DSA", "CKK_EC_EDWARDS", "CKK_ML_DSA", "CKK_SLH_DSA"] )
+          , ([OpSignRecover, OpVerifyRecover], ["CKK_RSA"])
+          , ([OpWrap, OpUnwrap], ["CKK_AES", "CKK_RSA"])
+          , ([OpEncapsulate, OpDecapsulate], ["CKK_ML_KEM"])
+          ]
+      , op <- ops
+      , kt <- kts
+      ]
+    ecdhWrap =
+      [ (op, mustKeyTypeId kt)
+      | r <- wrapCompEcdhRecipes, kt <- wceKeyTypes r, op <- [OpWrap, OpUnwrap] ]
 
 -- | The reviewed table, derived from the recipe rows. One entry per
 -- (recipe row, covered operation); pairs outside the table look up

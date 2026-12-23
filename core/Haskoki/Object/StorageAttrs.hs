@@ -7,6 +7,7 @@ module Haskoki.Object.StorageAttrs
   , isKeyClass
   , isPublicKeyClass
   , keyDefaults
+  , stampUsageDefaults
   , effectiveAttrs
   , objectToken
   , objectPrivate
@@ -43,6 +44,8 @@ import Haskoki.Model
   )
 import Haskoki.Session (SessionLogin (LoginContextUser, LoginUser))
 import Haskoki.Object.PlanCerts
+import Haskoki.Registry.KeyMatrix (keyTypeServes)
+import Haskoki.Registry.Types (Operation (..))
 
 -- | The value the provider enforces for each common storage flag an
 -- object's stored attributes lack: an absent TOKEN is a session
@@ -122,20 +125,49 @@ commonKeyDefaults =
   , (AttrEndDate, ValBytes BS.empty)
   ]
 
+-- | The usage attributes a key class owns, with the operation each
+-- one permits. @CKA_DERIVE@ is not here: every key class owns it and
+-- the standard fixes its default (CK_FALSE).
+classUsage :: Word64 -> [(AttributeType, Operation)]
+classUsage c
+  | c == ckoPrivateKey =
+      [ (AttrDecrypt, OpDecrypt), (AttrSign, OpSign)
+      , (AttrSignRecover, OpSignRecover), (AttrUnwrap, OpUnwrap)
+      , (AttrDecapsulate, OpDecapsulate) ]
+  | c == ckoSecretKey =
+      [ (AttrEncrypt, OpEncrypt), (AttrDecrypt, OpDecrypt)
+      , (AttrSign, OpSign), (AttrVerify, OpVerify)
+      , (AttrWrap, OpWrap), (AttrUnwrap, OpUnwrap) ]
+  | c == ckoPublicKey =
+      [ (AttrEncrypt, OpEncrypt), (AttrVerify, OpVerify)
+      , (AttrVerifyRecover, OpVerifyRecover), (AttrWrap, OpWrap)
+      , (AttrEncapsulate, OpEncapsulate) ]
+  | otherwise = []
+
+-- | The usage rule for every new key, whether imported, generated,
+-- unwrapped, derived or decapsulated: a usage attribute the template
+-- leaves out is true when the token has a mechanism for that use with
+-- this class and key type. The standard leaves the default to the
+-- token, and clients such as @pkcs11-tool --write-object@ rely on a
+-- usable key. Only the true ones are stored; an absent one reads and
+-- enforces as false, so keys stored by releases without this rule
+-- keep what they have. Supplied values win.
+stampUsageDefaults :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+stampUsageDefaults attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
+  (Just (ValULong c), Just (ValULong k)) -> attrs `Map.union` Map.fromList
+    [(t, ValBool True) | (t, op) <- classUsage c, keyTypeServes op k]
+  _ -> attrs
+
 -- | The attributes only one key class owns. An absent usage flag is
 -- enforced as false ('policyFromObject'), so false is what it
 -- reports.
 privateOnlyDefaults, secretOnlyDefaults, publicOnlyDefaults
   :: [(AttributeType, AttributeValue)]
 privateOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
-  [ AttrAlwaysAuthenticate, AttrDecrypt, AttrSign, AttrSignRecover
-  , AttrUnwrap, AttrDecapsulate ]
-secretOnlyDefaults = falseFlags
-  [ AttrTrusted, AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
-  , AttrWrap, AttrUnwrap ]
+  (AttrAlwaysAuthenticate : map fst (classUsage ckoPrivateKey))
+secretOnlyDefaults = falseFlags (AttrTrusted : map fst (classUsage ckoSecretKey))
 publicOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
-  [ AttrTrusted, AttrEncrypt, AttrVerify, AttrVerifyRecover
-  , AttrWrap, AttrEncapsulate ]
+  (AttrTrusted : map fst (classUsage ckoPublicKey))
 
 falseFlags :: [AttributeType] -> [(AttributeType, AttributeValue)]
 falseFlags ts = [(t, ValBool False) | t <- ts]

@@ -100,6 +100,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Derive mark refuses before the family key type" caseDeriveRefusalOrderPin
   , testCase "Derive mark refuses before the object class" caseDeriveMarkBeforeClassPin
   , testCase "Derive allowed list refuses before the family key type" caseDeriveAllowedBeforeTypePin
+  , testCase "Usage defaults follow the class and key type" caseUsageDefaultsFollowKeyType
   , testCase "SHA-KDF derive refuses a destroyed base handle" caseDeriveKdfBadHandle
   , testCase "SHA-KDF derive refuses a non-generic-secret base" caseDeriveKdfWrongKeyType
   , testCase "Shared publication is all-or-nothing" casePublishAtomic

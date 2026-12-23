@@ -31,7 +31,7 @@ import qualified Data.Map.Strict as Map
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..), encodeValue, stampKeyDefaults)
 import Haskoki.Model (Model, ObjectState (..), SessionState)
-import Haskoki.Object (objectVisible, resolveHandle)
+import Haskoki.Object (objectVisible, resolveHandle, stampUsageDefaults)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
@@ -137,7 +137,7 @@ stampKemOutput attrs =
       (Map.insert AttrNeverExtractable (ValBool False)
         (Map.insert AttrAlwaysSensitive (ValBool False) filled)))
   where
-    filled = stampKeyDefaults ckoSecretKey
+    filled = stampUsageDefaults $ stampKeyDefaults ckoSecretKey
       (Map.insertWith (\_ old -> old) AttrExtractable (ValBool True) attrs)
 
 -- | Plan one encapsulation against a peer public key: the mechanism

@@ -68,8 +68,8 @@ import Haskoki.Object.PlanReject
 import Haskoki.Object.StorageAttrs
 import Haskoki.Object.TemplateValidation
 
--- | Stamp one imported key: the caller-wins protection defaults
--- plus import history. Imported material was exposed outside the
+-- | Stamp one imported key: the caller-wins protection and usage
+-- defaults plus import history. Imported material was exposed outside the
 -- token, so history and origin read false (secret and private
 -- keys take false history rows; public keys take the origin pair
 -- and own no history rows). Non-key classes pass through
@@ -79,13 +79,15 @@ stampCreatedKey attrs = case Map.lookup AttrClass attrs of
   Just (ValULong c)
     | c == ckoPublicKey ->
         Map.insert AttrKeyGenMechanism (ValULong maxBound)
-          (Map.insert AttrLocal (ValBool False) (stampKeyDefaults c attrs))
+          (Map.insert AttrLocal (ValBool False) (filled c))
     | c == ckoPrivateKey || c == ckoSecretKey ->
         Map.insert AttrKeyGenMechanism (ValULong maxBound)
           (Map.insert AttrLocal (ValBool False)
             (Map.insert AttrNeverExtractable (ValBool False)
-              (Map.insert AttrAlwaysSensitive (ValBool False) (stampKeyDefaults c attrs))))
+              (Map.insert AttrAlwaysSensitive (ValBool False) (filled c))))
   _ -> attrs
+  where
+    filled c = stampUsageDefaults (stampKeyDefaults c attrs)
 
 -- | Plan object creation: validate the template, derive key-import
 -- material ('importMaterial'), stamp creation history on keys,
