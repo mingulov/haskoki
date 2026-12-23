@@ -45,6 +45,8 @@ module Haskoki.Recipe.RsaX931
   , rsaX931DigestOfLen
   , x931Digests
   , rsaX931BareDigest
+  , X931Refusal (..)
+  , rsaX931RawRefusal
   ) where
 
 import qualified Data.ByteString as BS
@@ -98,6 +100,24 @@ rsaX931BareDigest input = case BS.unsnoc input of
   _ -> input
   where
     hashIds = [(20, 0x33), (32, 0x34), (48, 0x36), (64, 0x35)]
+
+-- | Why the raw row cannot take an input.
+data X931Refusal
+  = X931BadLength
+  | X931BadHashId
+  deriving (Eq, Show)
+
+-- | Judge a caller's input to @CKM_RSA_X9_31@: a digest of a served
+-- width, bare or followed by its hash identifier. 'Nothing' for a
+-- servable input and for every other mechanism.
+rsaX931RawRefusal :: MechanismId -> ByteString -> Maybe X931Refusal
+rsaX931RawRefusal mech input
+  | fmap rx931Name (rsaX931RecipeFor mech) /= Just "CKM_RSA_X9_31" = Nothing
+  | BS.length (rsaX931BareDigest input) `elem` widths = Nothing
+  | (BS.length input - 1) `elem` widths = Just X931BadHashId
+  | otherwise = Just X931BadLength
+  where
+    widths = [20, 32, 48, 64] :: [Int]
 
 -- | The two covered mechanisms.
 rsaX931Recipes :: [RsaX931Recipe]

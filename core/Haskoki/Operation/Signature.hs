@@ -24,6 +24,7 @@ module Haskoki.Operation.Signature
   , finishSign
   , retrySignFinal
   , isGenericPrehashMech
+  , x931InputDeny
   , planVerifyUpdate
   , planVerifyOneShot
   , planVerifyFinal
@@ -78,6 +79,7 @@ import Haskoki.Operation
   )
 import Haskoki.Output (verdictPlan)
 import Haskoki.Recipe.RsaPss (rsaPssRawInputLen)
+import Haskoki.Recipe.RsaX931 (X931Refusal (..), rsaX931RawRefusal)
 import Haskoki.Recipe.Dsa (dsaRawFloorFor)
 import Haskoki.Recipe.MlDsa
   ( MldsaMode (..)
@@ -123,13 +125,14 @@ signRecoverAllowance sc spec
   | isRecoverRsa (commonMech sc) = 0
   | otherwise = rsTagLen spec
 
--- | Raw-DSA digest-floor denial: the raw row signs a
+-- | What a raw row cannot take as input. Raw DSA: the raw row signs a
 -- caller-supplied digest of at least 'dsaRawFloorFor' bytes;
 -- shorter input refuses @CKR_DATA_LEN_RANGE@ (the callers
 -- terminate the slot). Hash-and-sign rows and non-DSA mechanisms
 -- pass ('Nothing').
-rawFloorDeny :: SlotCommon -> Int -> Maybe StepDeny
-rawFloorDeny sc len
+rawFloorDeny :: SlotCommon -> ByteString -> Maybe StepDeny
+rawFloorDeny sc input
+  | Just deny <- x931InputDeny sc input = Just deny
   | Just want <- rsaPssRawInputLen (commonMech sc) (commonParams sc)
   , len /= want =
       Just (mkDeny CKR_DATA_LEN_RANGE
@@ -139,6 +142,17 @@ rawFloorDeny sc len
     | len < fl -> Just (mkDeny CKR_DATA_LEN_RANGE
         ("raw DSA digest is shorter than " ++ show fl ++ " bytes"))
   _ -> Nothing
+  where
+    len = BS.length input
+
+-- | The raw X9.31 row's refusal of an input it cannot sign.
+x931InputDeny :: SlotCommon -> ByteString -> Maybe StepDeny
+x931InputDeny sc input = case rsaX931RawRefusal (commonMech sc) input of
+  Just X931BadLength -> Just (mkDeny CKR_DATA_LEN_RANGE
+    "raw RSA X9.31 takes a 20, 32, 48 or 64 byte digest")
+  Just X931BadHashId -> Just (mkDeny CKR_DATA_INVALID
+    "raw RSA X9.31 input carries another hash's identifier")
+  Nothing -> Nothing
 
 -- | Generic pre-hash digest-length denial (spec Tables
 -- 283/293): the generic row signs a caller-hashed @PH(M)@ of
@@ -178,10 +192,10 @@ genericHashId mech params = case mldsaRecipeFor mech of
 -- | Sign input-length denials: the raw-DSA floor plus the
 -- generic pre-hash width (mutually exclusive by mechanism, so
 -- order is irrelevant).
-signLenDeny :: SlotCommon -> Int -> Maybe StepDeny
-signLenDeny sc len = case rawFloorDeny sc len of
+signLenDeny :: SlotCommon -> ByteString -> Maybe StepDeny
+signLenDeny sc input = case rawFloorDeny sc input of
   Just d -> Just d
-  Nothing -> prehashLenDeny sc len
+  Nothing -> prehashLenDeny sc (BS.length input)
 
 -- | Generic pre-hash mechanisms, both families (single-part
 -- only per spec Tables 283/293 prose): multipart updates
@@ -309,7 +323,7 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
             Left d -> (removeSingle SlotSign ops, st', denyOutcome d)
             Right joined ->
               let sc'' = setBuffered joined sc'
-              in case signLenDeny sc'' (BS.length (bufferedOf sc'')) of
+              in case signLenDeny sc'' (bufferedOf sc'') of
                 Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
                 Nothing ->
                   ( insertOp (mkActiveSign sc'') ops
@@ -344,7 +358,7 @@ planSignFinal ops st _name = case withPlainSlot ops SlotSign of
         Nothing -> case gateDataCall st sc of
           GateDeny d term ->
             (if term then removeSingle SlotSign ops else ops, st, denyOutcome d)
-          GateOk st' sc' -> case signLenDeny sc' (BS.length (bufferedOf sc')) of
+          GateOk st' sc' -> case signLenDeny sc' (bufferedOf sc') of
             Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
             Nothing ->
               ( insertOp (mkActiveSign sc') ops
@@ -448,7 +462,7 @@ planVerifyOneShot ops st _name input sig = case withPlainSlot ops SlotVerify of
             Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
             Right joined ->
               let sc'' = setBuffered joined sc'
-              in case rawFloorDeny sc'' (BS.length (bufferedOf sc'')) of
+              in case rawFloorDeny sc'' (bufferedOf sc'') of
                 Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
                 Nothing ->
                   ( insertOp (mkActiveVerify sc'') ops
@@ -489,7 +503,7 @@ planVerifyFinal ops st _name sig = case withPlainSlot ops SlotVerify of
           | otherwise -> case gateDataCall st sc of
               GateDeny d term ->
                 (if term then removeSingle SlotVerify ops else ops, st, denyOutcome d)
-              GateOk st' sc' -> case rawFloorDeny sc' (BS.length (bufferedOf sc')) of
+              GateOk st' sc' -> case rawFloorDeny sc' (bufferedOf sc') of
                 Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
                 Nothing ->
                   ( insertOp (mkActiveVerify sc') ops

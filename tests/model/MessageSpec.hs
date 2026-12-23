@@ -170,6 +170,7 @@ spec = testGroup "message operations"
   , testCase "single-part rsa cipher rows refuse message aad" caseSingleRsaCipherMsgAad
   , testCase "doomed pre-hash one-shot spends no grant" casePrehashOneShotNoGrantSpend
   , testCase "doomed cipher one-shot length spends no grant" caseCipherLengthNoGrantSpend
+  , testCase "raw X9.31 message calls name the bad input" caseX931MessageInput
   , testCase "oaep message one-shot keeps per-message params" caseOaepMsgParamsAccepted
   ]
 
@@ -217,6 +218,8 @@ testEnv = OpEnv
       , (hmacMech, OpVerify)
       , (aesCbcMech, OpEncrypt)
       , (aesCbcMech, OpDecrypt)
+      , (x931Mech, OpSign)
+      , (x931Mech, OpVerify)
       ]
   , oeModel = modelWithKey
   }
@@ -1771,12 +1774,16 @@ caseSingleRsaSignMsgParams = do
       let (_, _, badVN) = planMessageNext opsV2 stV2 MsgVerify
             (MsgNextVerify "per-message" "hello" (Just "witness"))
       assertEqual (tag ++ ": verify next params refused") CKR_ARGUMENTS_BAD (soCode badVN)
-      -- Control: empty-parameter one-shots plan.
+      -- Control: empty-parameter one-shots plan. Raw X9.31 takes a
+      -- digest only.
+      let input
+            | tag == "rsa-x931" = BS.replicate 32 0x42
+            | otherwise = "hello"
       let (_, _, ok) = planMessageOneShot ops1 testSession MsgSign "sig"
-            (MsgOneShotSign BS.empty "hello")
+            (MsgOneShotSign BS.empty input)
       assertEqual (tag ++ ": empty sign params control") CKR_OK (soCode ok)
       let (_, _, okV) = planMessageOneShot opsV1 testSession MsgVerify "vrf"
-            (MsgOneShotVerify BS.empty "hello" "witness")
+            (MsgOneShotVerify BS.empty input "witness")
       assertEqual (tag ++ ": empty verify params control") CKR_OK (soCode okV)
 
 -- | A nonempty AAD on the non-AEAD raw RSA cipher message rows
@@ -1907,3 +1914,35 @@ caseOaepMsgParamsAccepted = do
   let (_, _, o) = planMessageOneShot ops0 testSession MsgEncrypt "ct"
         (MsgOneShotCipher (encodeOaepParams "SHA_1" "SHA_1" "label") BS.empty "hello")
   assertEqual "nonempty per-message params plan" CKR_OK (soCode o)
+
+x931Mech :: MechanismId
+x931Mech = MechanismId 0x0B
+
+-- | The message forms refuse the same raw X9.31 inputs as C_Sign.
+caseX931MessageInput :: IO ()
+caseX931MessageInput = do
+  let args = signArgs { iaMech = x931Mech }
+      digest = BS.replicate 32 0x42
+      long = BS.replicate 34 0x42
+      wrongId = BS.snoc digest 0x33
+      (opsS, iS) = initMessageOperation MsgSign testEnv emptySessionOps testSession args
+      (opsV, iV) = initMessageOperation MsgVerify testEnv emptySessionOps testSession
+        args { iaOp = OpVerify }
+  assertEqual "sign init" CKR_OK (ioCode iS)
+  assertEqual "verify init" CKR_OK (ioCode iV)
+  mapM_ (\(label, input, code) -> do
+      let (_, _, signed) = planMessageOneShot opsS testSession MsgSign "s"
+            (MsgOneShotSign BS.empty input)
+          (_, _, verified) = planMessageOneShot opsV testSession MsgVerify "v"
+            (MsgOneShotVerify BS.empty input "signature")
+          (opsB, stB, _) = planMessageBegin opsS testSession MsgSign
+            (MsgBegin BS.empty BS.empty)
+          (_, _, ended) = planMessageNext opsB stB MsgSign
+            (MsgNextSign BS.empty input True)
+      assertEqual (label ++ " one-shot sign") code (soCode signed)
+      assertEqual (label ++ " one-shot verify") code (soCode verified)
+      assertEqual (label ++ " multipart sign") code (soCode ended))
+    [ ("digest", digest, CKR_OK)
+    , ("too long", long, CKR_DATA_LEN_RANGE)
+    , ("wrong identifier", wrongId, CKR_DATA_INVALID)
+    ]
