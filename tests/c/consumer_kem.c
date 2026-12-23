@@ -403,7 +403,7 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
     if (rv == CKR_OK && minEnc != 0) {
       expect_kem_bool(tag, pGetAttr, sess, minEnc, CKA_SENSITIVE, CK_FALSE,
                       "minimal encaps SENSITIVE");
-      expect_kem_bool(tag, pGetAttr, sess, minEnc, CKA_EXTRACTABLE, CK_FALSE,
+      expect_kem_bool(tag, pGetAttr, sess, minEnc, CKA_EXTRACTABLE, CK_TRUE,
                       "minimal encaps EXTRACTABLE");
       expect_kem_bool(tag, pGetAttr, sess, minEnc, CKA_ALWAYS_SENSITIVE,
                       CK_FALSE, "minimal encaps ALWAYS_SENSITIVE");
@@ -420,7 +420,7 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
     if (rv == CKR_OK && minDec != 0) {
       expect_kem_bool(tag, pGetAttr, sess, minDec, CKA_SENSITIVE, CK_FALSE,
                       "minimal decaps SENSITIVE");
-      expect_kem_bool(tag, pGetAttr, sess, minDec, CKA_EXTRACTABLE, CK_FALSE,
+      expect_kem_bool(tag, pGetAttr, sess, minDec, CKA_EXTRACTABLE, CK_TRUE,
                       "minimal decaps EXTRACTABLE");
       expect_kem_bool(tag, pGetAttr, sess, minDec, CKA_ALWAYS_SENSITIVE,
                       CK_FALSE, "minimal decaps ALWAYS_SENSITIVE");
@@ -432,6 +432,19 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
                        CK_UNAVAILABLE_INFORMATION,
                        "minimal decaps KEY_GEN_MECHANISM");
     }
+  }
+
+  /* An explicit CK_FALSE still wins over the CK_TRUE default. */
+  {
+    CK_OBJECT_HANDLE shut = 0;
+    secT[4].pValue = &bFalse;
+    rv = pDecaps(sess, &kem, privs[1], secT, 6, ct, ctLen, &shut);
+    CHECKC(rv == CKR_OK && shut != 0, "%s: unextractable decaps mints", tag);
+    if (rv == CKR_OK && shut != 0) {
+      expect_kem_bool(tag, pGetAttr, sess, shut, CKA_EXTRACTABLE, CK_FALSE,
+                      "explicit unextractable");
+    }
+    secT[4].pValue = &bTrue;
   }
 
   /* Generic-secret output shape serves too. */

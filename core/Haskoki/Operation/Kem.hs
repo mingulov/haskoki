@@ -121,8 +121,10 @@ kemAlgOfKey model h = case resolveHandle model h of
     _ -> KemMl768
   Nothing -> KemMl768
 
--- | Stamp one KEM output secret: the caller-wins secret-key
--- protection defaults plus false history and origin. Shared-secret
+-- | Stamp one KEM output secret: the caller-wins protection
+-- defaults plus false history and origin. Unlike other secret keys
+-- the standard makes a KEM output extractable unless the caller
+-- says otherwise. Shared-secret
 -- material is exposed through the ciphertext, so history and origin
 -- read false (never a never-extracted claim) and the mechanism id
 -- reads unavailable. Explicit caller flags always win. Runs after
@@ -135,7 +137,8 @@ stampKemOutput attrs =
       (Map.insert AttrNeverExtractable (ValBool False)
         (Map.insert AttrAlwaysSensitive (ValBool False) filled)))
   where
-    filled = stampKeyDefaults ckoSecretKey attrs
+    filled = stampKeyDefaults ckoSecretKey
+      (Map.insertWith (\_ old -> old) AttrExtractable (ValBool True) attrs)
 
 -- | Plan one encapsulation against a peer public key: the mechanism
 -- must be ML-KEM, the handle must resolve to a visible ML-KEM key
