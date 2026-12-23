@@ -225,7 +225,7 @@ static CK_RV import_seeded(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
 }
 
 /* A private key import must not store a seed that does not expand to
- * the value next to it. */
+ * the value next to it; a seed alone imports the expanded key. */
 static void check_seeded_import(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
                                 const char *name, CK_MECHANISM_TYPE gen,
                                 CK_KEY_TYPE kt, CK_ULONG set,
@@ -263,6 +263,18 @@ static void check_seeded_import(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   CHECK(rv == CKR_TEMPLATE_INCONSISTENT, "%s foreign seed refused (rv=0x%lx)",
         name, (unsigned long)rv);
   seed[0] ^= 1;
+  rv = import_seeded(f, sess, kt, set, NULL, 0, seed, seed_len, &obj);
+  CHECK(rv == CKR_OK, "%s seed alone imports (rv=0x%lx)", name,
+        (unsigned long)rv);
+  if (rv == CKR_OK) {
+    static CK_BYTE expanded[8192];
+    CK_ATTRIBUTE ex = {CKA_VALUE, expanded, sizeof(expanded)};
+    rv = f->C_GetAttributeValue(sess, obj, &ex, 1);
+    CHECK(rv == CKR_OK && ex.ulValueLen == value_len &&
+              memcmp(expanded, value, value_len) == 0,
+          "%s seed expands to the generated value", name);
+    f->C_DestroyObject(sess, obj);
+  }
   f->C_DestroyObject(sess, pub);
   f->C_DestroyObject(sess, priv);
 }

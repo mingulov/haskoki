@@ -74,6 +74,7 @@ spec = testGroup "key import"
   , testCase "stored provider DER reads back the raw key value" caseRawValueOfStoredDer
   , testCase "keys without a CKA_VALUE report none" caseNoValueAttribute
   , testCase "a private key seed must match its value" caseSeedMatchesValue
+  , testCase "a seed alone imports the expanded private key" caseSeedOnlyImport
   , testCase "read and find agree over the fixture objects" caseReadFindAgreement
   , testCase "read view names every served curve OID" caseViewNamesAllCurves
   , testCase "find view agrees with read view on named attributes" caseViewForFindAgreement
@@ -1114,6 +1115,36 @@ caseSeedMatchesValue = withRealEnv $ \env -> do
       Reject rej -> assertFailure (label ++ ": refused " ++ show (rejCode rej))
       Execute _ _ -> assertFailure (label ++ ": must not execute")
 
+-- | A seed without a value stores the same object as the seed next
+-- to its expanded value. SLH-DSA defines no seed import, so it still
+-- needs the value.
+caseSeedOnlyImport :: IO ()
+caseSeedOnlyImport = withRealEnv $ \env -> do
+  m0 <- seedModel
+  st <- getSession m0
+  imports <- seededImports
+  mapM_ (\(label, tmpl, seed, value) -> do
+    let noValue = filter ((/= AttrValue) . fst) tmpl
+        seedOnly = noValue ++ [(AttrSeed, ValBytes seed)]
+    res <- checkedCreate env m0 st seedOnly
+    attrs <- case res of
+      Immediate c -> case pcDelta c of
+        StateDelta (DeltaCreateObjectFull _ stored _ _ : _) -> pure stored
+        _ -> assertFailure (label ++ ": no object created") >> undefined
+      Reject rej -> assertFailure (label ++ ": refused " ++ show (rejReasons rej)) >> undefined
+      Execute _ _ -> assertFailure (label ++ ": must not execute") >> undefined
+    assertBool (label ++ ": value reads back")
+      (Map.lookup AttrValue (readView attrs) == Just (ValBytes value))
+    (_, _, both) <- doCreate m0 st (tmpl ++ [(AttrSeed, ValBytes seed)])
+    assertBool (label ++ ": same object as seed plus value") (attrs == both)
+    expectReject CKR_ATTRIBUTE_VALUE_INVALID =<< checkedCreate env m0 st
+      (noValue ++ [(AttrSeed, ValBytes (BS.drop 1 seed))])
+    expectReject CKR_TEMPLATE_INCOMPLETE =<< checkedCreate env m0 st noValue) imports
+  (ckp, _, slhRaw) <- loadSlhdsaHalves "sha2-128s"
+  expectReject CKR_TEMPLATE_INCONSISTENT =<< checkedCreate env m0 st
+    (filter ((/= AttrValue) . fst) (slhdsaPrivTmpl (fromIntegral ckp) slhRaw)
+      ++ [(AttrSeed, ValBytes (BS.take 48 slhRaw))])
+
 caseReadFindAgreement :: IO ()
 caseReadFindAgreement = do
   m0 <- seedModel
@@ -2043,11 +2074,11 @@ caseBadMldsaValue = do
   -- An unknown set refuses inconsistent.
   expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
     (setT priv AttrParameterSet (ValULong 7)))
-  -- A seed-only private template refuses inconsistent (haskoki
-  -- requires the expanded AttrValue); seed plus value
-  -- imports fine (the seed rides verbatim).
+  -- The planner itself needs the expanded value: the engine check
+  -- before it supplies the value for a seed-only template. Seed
+  -- plus value imports with the seed kept verbatim.
   let seedOnly = setT (filter ((/= AttrValue) . fst) priv) AttrSeed (ValBytes seed)
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st seedOnly)
+  expectReject CKR_TEMPLATE_INCOMPLETE (planCreateObject m0 st seedOnly)
   (_, _, bothAttrs) <- doCreate m0 st (priv ++ [(AttrSeed, ValBytes seed)])
   assertEqual "seed kept verbatim" (Just (ValBytes seed)) (Map.lookup AttrSeed bothAttrs)
 
