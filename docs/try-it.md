@@ -63,8 +63,8 @@ fail. `pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234
 
 Each shell starts a fresh store in `out/session-*/`. To go back to one, add
 `-e HASKOKI_CONFIG=/out/session-XXXXXXXX/backend.toml` (with the real
-directory name) to the `docker run` line. One process at a time can have a
-store open, and it holds private keys in plaintext. A store made by v0.4 or
+directory name) to the `docker run` line. The store holds private keys in
+plaintext. A store made by v0.4 or
 older needs [one migration](demo-walkthrough.md#upgrading-a-v04-token-store).
 
 ## Check the token
