@@ -951,6 +951,23 @@ spec = testGroup "native mechanism params"
       case chachaRecipeFor mid of
         Nothing -> fail "chacha recipe missing"
         Just r -> assertEqual "recipe accepts" True (chachaParamsValid r out)
+  , testCase "chacha poly nonce length in bits chases the nonce bytes" $ do
+      let mid = MechanismId (mustGeneratedId "CKM_CHACHA20_POLY1305")
+          nonce = "0123456789ab" :: ByteString
+          aad = "AD" :: ByteString
+          w = sizeOf (undefined :: CULong)
+          pw = sizeOf (undefined :: Ptr Word8)
+      out <- BS.useAsCStringLen nonce $ \(np, _) ->
+        BS.useAsCStringLen aad $ \(ap, alen) ->
+          allocaBytes chachaPolyNativeSize $ \p -> do
+            pokeByteOff p 0 (castPtr np)
+            pokeByteOff p pw (CULong 96)
+            pokeByteOff p (pw + w) (castPtr ap)
+            pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
+            raw <- BS.packCStringLen (castPtr p, chachaPolyNativeSize)
+            normalizeMechParams mid p (fromIntegral chachaPolyNativeSize) raw
+      assertEqual "canonical poly image"
+        (encodeChachaPolyParams nonce aad 16) out
   , testCase "chacha poly off-12 nonce translates, recipe refuses" $ do
       let mid = MechanismId (mustGeneratedId "CKM_CHACHA20_POLY1305")
           nonce = "12345678" :: ByteString
