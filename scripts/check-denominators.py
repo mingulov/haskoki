@@ -23,8 +23,10 @@ Usage: python3 scripts/check-denominators.py   (from haskoki/)
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -273,16 +275,23 @@ def main():
         return 1
     inc_h = REPO / "cbits" / "mech_catalog.inc"
     artifacts = [MECH_PATH, ATTR_PATH, FUNC_PATH, HS_PATH, attr_hs, inc_h]
-    before = {p: sha256_of(p) for p in artifacts}
-    for script in ("generate-mechanisms.py", "generate-attributes.py",
-                   "generate-function-contracts.py"):
-        r = subprocess.run([sys.executable, f"scripts/{script}"],
-                           cwd=REPO, capture_output=True, text=True)
-        if r.returncode != 0:
-            fail(f"idempotency re-run {script} failed: {r.stderr.strip()[:200]}")
-    for p in artifacts:
-        if sha256_of(p) != before[p]:
-            fail(f"idempotency: {p.relative_to(REPO)} changed on re-run")
+    # In a copy: other checks read these files at the same time.
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp)
+        shutil.copy(REPO / "haskoki.cabal", copy)
+        for d in ("scripts", "spec", "cbits", "core", "tests"):
+            shutil.copytree(REPO / d, copy / d)
+        for script in ("generate-mechanisms.py", "generate-attributes.py",
+                       "generate-function-contracts.py"):
+            r = subprocess.run([sys.executable, f"scripts/{script}"],
+                               cwd=copy, capture_output=True, text=True)
+            if r.returncode != 0:
+                fail(f"idempotency re-run {script} failed: "
+                     f"{r.stderr.strip()[:200]}")
+        for p in artifacts:
+            rel = p.relative_to(REPO)
+            if sha256_of(copy / rel) != sha256_of(p):
+                fail(f"idempotency: {rel} changed on re-run")
 
     if failures:
         print("denominators: INVALID", file=sys.stderr)
