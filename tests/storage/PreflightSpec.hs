@@ -531,7 +531,7 @@ caseProbeStaleTakeover = testGroup "owner probe: stale locks are offline when no
   [ testCase "own pid, free reports offline" $
       withOwnPid (\content -> testFree "own-pid" content)
   , testCase "own pid, held reports live" $
-      withOwnPid (\content -> testHeld "own-pid" content "this process holds the store")
+      withOwnPid (\content -> testHeld "own-pid" content "this process, or one with the same pid in another container, holds the store")
   , testCase "pid-1, free reports offline" $ testFree "pid-1" "1\n"
   , testCase "pid-1, held reports live" $ testHeld "pid-1" "1\n" "pid 1 holds the lock"
   , testCase "empty, free reports offline" $ testFree "empty" ""
@@ -583,7 +583,7 @@ caseCheckStaleTakeover = testGroup "check takes over stale locks when no holder 
   [ testCase "own pid, free plans migration" $
       withOwnPid (\content -> testFree "own-pid" content)
   , testCase "own pid, held refuses live" $
-      withOwnPid (\content -> testHeld "own-pid" content "this process holds the store")
+      withOwnPid (\content -> testHeld "own-pid" content "this process, or one with the same pid in another container, holds the store")
   , testCase "pid-1, free plans migration" $ testFree "pid-1" "1\n"
   , testCase "pid-1, held refuses live" $ testHeld "pid-1" "1\n" "pid 1 holds the lock"
   , testCase "empty, free plans migration" $ testFree "empty" ""
@@ -631,7 +631,7 @@ caseMigrateStaleTakeover = testGroup "migrate takes over stale locks when no hol
   [ testCase "own pid, free migrates" $
       withOwnPid (\content -> testFree "own-pid" content)
   , testCase "own pid, held refuses without writing" $
-      withOwnPid (\content -> testHeld "own-pid" content "this process holds the store")
+      withOwnPid (\content -> testHeld "own-pid" content "this process, or one with the same pid in another container, holds the store")
   , testCase "pid-1, free migrates" $ testFree "pid-1" "1\n"
   , testCase "pid-1, held refuses without writing" $ testHeld "pid-1" "1\n" "pid 1 holds the lock"
   , testCase "empty, free migrates" $ testFree "empty" ""
