@@ -2,7 +2,8 @@
 #
 # One image for development, tests and the release bundle. The base is old on
 # purpose: what is linked here needs glibc 2.34, so the bundle runs on every
-# distribution from RHEL 9, Ubuntu 22.04 and Debian 12 on.
+# distribution from RHEL 9, Ubuntu 22.04 and Debian 12 on. It builds natively
+# on x86_64 and aarch64.
 #
 #   Build (from this directory):  docker build -t haskoki-dev:ghc-9.10.3 .
 #   Shell with repo mounted:      docker run --rm -it -v "$PWD:/work" -w /work haskoki-dev:ghc-9.10.3
@@ -27,30 +28,43 @@ RUN curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${
  && tar xzf "openssl-${OPENSSL_VERSION}.tar.gz" \
  && cd "openssl-${OPENSSL_VERSION}" \
  && perl ./Configure --prefix="/opt/openssl-${OPENSSL_VERSION}" --openssldir="/opt/openssl-${OPENSSL_VERSION}/ssl" \
-      --libdir=lib no-docs no-tests threads no-shared no-pinshared linux-x86_64 \
+      --libdir=lib no-docs no-tests threads no-shared no-pinshared "linux-$(uname -m)" \
  && make -j"${JOBS:-$(nproc)}" \
  && make install_sw \
  && rm -rf /tmp/ossl-build/* \
  && "/opt/openssl-${OPENSSL_VERSION}/bin/openssl" version
 
 # The official compiler and cabal binaries; sums from the SHA256SUMS files
-# next to the downloads.
+# next to the downloads. There is no rocky8 build of them for aarch64; the
+# deb11 one needs glibc 2.31 and so runs here too.
 FROM ${BASE} AS ghc
-ARG GHC_SHA256=d0504f094b827e64653f8e8d7b4b3029bf7ff026f5091c0b22366dcd1b032f2d
-ARG CABAL_SHA256=24f0a74ba6269204e108327b925de2202e1bfdddb3bd020174a1d76a7feaf42f
 RUN dnf -y -q install gcc gcc-c++ make xz diffutils findutils && dnf clean all
 WORKDIR /tmp/ghc
 # Profiling libraries, documentation and the compiler as a static library are
 # most of the size, and nothing here uses them.
-RUN curl -fsSLO https://downloads.haskell.org/~ghc/9.10.3/ghc-9.10.3-x86_64-rocky8-linux.tar.xz \
- && echo "${GHC_SHA256}  ghc-9.10.3-x86_64-rocky8-linux.tar.xz" | sha256sum -c - \
+RUN case $(uname -m) in \
+      x86_64)  f=ghc-9.10.3-x86_64-rocky8-linux.tar.xz \
+               sum=d0504f094b827e64653f8e8d7b4b3029bf7ff026f5091c0b22366dcd1b032f2d ;; \
+      aarch64) f=ghc-9.10.3-aarch64-deb11-linux.tar.xz \
+               sum=052789dfe7f6fba6dc3822de0da272e8a5bd358c37adae17d8e82cff39bc1008 ;; \
+      *) echo "no GHC archive chosen for $(uname -m)"; exit 1 ;; \
+    esac \
+ && curl -fsSLO "https://downloads.haskell.org/~ghc/9.10.3/$f" \
+ && echo "$sum  $f" | sha256sum -c - \
  && tar xf ghc-*.tar.xz && rm ghc-*.tar.xz && cd ghc-* \
  && ./configure --prefix=/opt/ghc-9.10.3 && make install \
  && cd /opt/ghc-9.10.3 && rm -rf share/doc share/man /tmp/ghc/* \
  && find . \( -name '*_p.a' -o -name '*.p_hi' -o -name '*_p-ghc*.so' -o -name '*.p_dyn_hi' \
       -o -name 'libHSghc-9.10.3-*.a' \) -delete
-RUN curl -fsSLO https://downloads.haskell.org/~cabal/cabal-install-3.12.1.0/cabal-install-3.12.1.0-x86_64-linux-rocky8.tar.xz \
- && echo "${CABAL_SHA256}  cabal-install-3.12.1.0-x86_64-linux-rocky8.tar.xz" | sha256sum -c - \
+RUN case $(uname -m) in \
+      x86_64)  f=cabal-install-3.12.1.0-x86_64-linux-rocky8.tar.xz \
+               sum=24f0a74ba6269204e108327b925de2202e1bfdddb3bd020174a1d76a7feaf42f ;; \
+      aarch64) f=cabal-install-3.12.1.0-aarch64-linux-deb11.tar.xz \
+               sum=c14e8198407f37f7276c77b5cefef60ee6a929b4c22d7316577ce8e2301a758e ;; \
+      *) echo "no cabal archive chosen for $(uname -m)"; exit 1 ;; \
+    esac \
+ && curl -fsSLO "https://downloads.haskell.org/~cabal/cabal-install-3.12.1.0/$f" \
+ && echo "$sum  $f" | sha256sum -c - \
  && tar xf cabal-*.tar.xz -C /opt/ghc-9.10.3/bin cabal && rm cabal-*.tar.xz
 
 FROM ${BASE}
