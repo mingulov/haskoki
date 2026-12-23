@@ -1,61 +1,21 @@
 # Demo results
 
-## Measured baseline
+## Current result
 
-The [November 25 CI run](https://github.com/mingulov/haskoki/actions/runs/45628210649)
-passed the demo-image driver on checker 0.3.1 with the v0.6.0.0 candidate
-image. These counters come from its reports, recorded in the
-[JSON summary](release-results/summary.json). The run tested the PR #44
-merge-ref `b25fc8c`, whose tree is byte-identical to the `fdfcb950`
-release source. The October 8 baseline (checker 0.2.3 era) is archived in
-the summary's `historical_snapshot`.
+Haskoki 0.7.1.0 with `pkcs11-check` 0.3.5: the smoke and full profiles report no
+findings, directly and through the proxy. CI repeats this on every pull request
+and additionally runs the Wycheproof, ACVP and CCTV vectors.
 
-| Profile | Mode | Collected | Passed | Findings | Skipped | Expected failures | Exit |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Smoke | Direct | 791 | 407 | 0 | 364 | 20 | 0 |
-| Smoke | Proxy | 791 | 407 | 0 | 364 | 20 | 0 |
-| Full | Direct | 11,466 | 5,756 | 24 | 5,043 | 643 | 1 |
-| Full | Proxy | 11,466 | 5,695 | 24 | 5,043 | 704 | 1 |
+About half of the collected cases are skipped, mostly because they need a
+mechanism that Haskoki does not serve, and several hundred are expected
+failures. The counts do not measure conformance.
 
-All four reports record zero runner errors, crashes, and timeouts. Collected
-counts include skips and expected failures; they do not count passing tests
-or establish how many complete test bodies ran. Pass counts do not measure
-feature coverage or conformance.
-
-## What the findings mean
-
-The full profile has **24** findings, all provider-owned value-encoding
-gaps (checker 0.3.1, proxy v0.3.1):
-
-| Family | Count | Cause |
-| --- | ---: | --- |
-| Attribute value encodings | 12 | Provider gap: `CKA_VALUE` reads return DER/textual forms instead of raw bytes (known DER read-back limitation); covers PQC public lengths, EC-family known material, public-value absence, and generated/imported equivalence |
-| Protected-component size/read | 8 | Provider gap: unsealed import reads report impossible lengths (size/bytes encoding mismatch, same DER family) |
-| BLAKE2 generic-secret message | 4 | Provider gap: output mismatch specific to the generic-secret import path; sibling keyed-BLAKE2 tests pass |
-
-The 0.2.3-era checker-side families are gone with checker 0.3.1: the
-async-ctypes binding failures and the X9.42 `CKA_DERIVE` default
-assumption ([pkcs11-check#62](https://github.com/mingulov/pkcs11-check/issues/62))
-no longer appear, and the sixteen BLAKE2B key-type cases were replaced
-by the checker's new message-interface coverage, which exposes the four
-genuine import-path gaps above. The DES-parity family (21 cases) was
-fixed provider-side by the FIPS 46-3 odd-parity adjustment and retired
-from the ledger.
-
-The set is shared by direct and proxy modes, with no proxy-only findings in
-this baseline. [Qualification notes](pkcs11-oracle-triage.md) explain the
-inputs and attribution. Findings remain visible as failed outcomes.
-
-On the v0.6.0.0 candidate image the comparison accepts only **65 frozen
-exclusions in six reason families** (A-msg-init-0x71: 34, B-blowfish: 20,
-C-tls12: 2, D-wtls: 3, E-boundary: 2, F-collection: 4) and **24 shared
-findings**, with zero allowed variance (the v0.5.0.0 image's classifier
-accepted 61 and 21). The
-[per-case exclusions](../examples/release/compare-classify/frozen-subset.tsv)
-and [shared finding IDs](../examples/release/compare-classify/frozen-shared.txt)
-are checked by [the demo driver](../scripts/test-demo-image.sh). These are
-checker comparison sets; native consumer transport exclusions are maintained
-separately by [the parity driver](../scripts/test-proxy-parity.sh).
+`compare` lists the tests whose result changes behind the proxy. The
+[known differences and their reasons](../examples/release/compare-classify/frozen-subset.tsv)
+come from the proxy, not from the token; [the demo driver](../scripts/test-demo-image.sh)
+fails on any other line. [Qualification notes](pkcs11-oracle-triage.md) explain
+inputs and attribution. The counters of 0.6.0.0 are kept in the
+[JSON summary](release-results/summary.json).
 
 ## Client journeys
 
@@ -73,13 +33,14 @@ image `0074ddc8…f54dd`) with the legs.json-pinned clients in
 ## Run and interpret the checks
 
 [Try Haskoki](try-it.md) gives the image setup and commands. The image pins
-`pkcs11-check` 0.3.2 and `pkcs11-proxy-ng` v0.3.1. Smoke/full select offline
+`pkcs11-check` 0.3.5 and `pkcs11-proxy-ng` v0.3.1. Smoke/full select offline
 cases, excluding vector corpora, stress, fuzz, and slow tests. Timeouts are
 180 seconds per direct case and 360 per proxy case. `doctor` must pass first.
 
 - The short demo expects `demo-ok: 8/8 verifications hold` and exit 0.
 - Smoke expects zero findings and exit 0 in either mode.
-- Full and raw `compare` intentionally exit 1 for the documented findings.
+- Full expects zero findings and exit 0. Raw `compare` exits 1 because of the
+  known proxy differences.
 - The comparison classifier exits 0 when it sees only known lines.
 - Setup or argument trouble exits 2 from the image entrypoint.
 
@@ -91,7 +52,7 @@ the machine. Run one checker command at a time in each container.
 
 The [GitHub workflow](publishing.md) builds one candidate image and tests
 its commands and the full comparison on it.
-Its framework jobs share the checker's pin (`3d75c264`) but select
+Its framework jobs share the checker's pin but select
 differently: demo full uses the CI fast marker verbatim, smoke adds
 a category match filter, and the vector lane uses its own selection
 over fetched data. Keep their counters separate from this table.
