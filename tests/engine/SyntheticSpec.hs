@@ -3216,21 +3216,21 @@ caseSsl3 = withSynth "14" $ \env -> do
   assertEqual "block width" 96 (BS.length blk)
   blk0 <- deriveAs kmat secOid (encodeSsl3KeyMatParams 0 16 0 cr sr) 32
   assertEqual "key-only width" 32 (BS.length blk0)
-  mac16 <- signAs md5 secOid (encodeMacGeneral 128) "test handshake data"
-  assertEqual "md5 width" 16 (BS.length mac16)
-  mac16b <- signAs md5 secOid (encodeMacGeneral 128) "test handshake data"
+  mac16 <- signAs md5 secOid (encodeMacGeneral 8) "test handshake data"
+  assertEqual "md5 tag width" 8 (BS.length mac16)
+  mac16b <- signAs md5 secOid (encodeMacGeneral 8) "test handshake data"
   assertEqual "mac deterministic" mac16 mac16b
-  mac8 <- signAs md5 secOid (encodeMacGeneral 64) "test handshake data"
-  assertEqual "truncation is the prefix" (BS.take 8 mac16) mac8
-  mac20 <- signAs sha1 secOid (encodeMacGeneral 160) "test handshake data"
-  assertEqual "sha1 width" 20 (BS.length mac20)
-  assertBool "hashes separated" (BS.take 16 mac20 /= mac16)
-  macKey <- signAs md5 oddOid (encodeMacGeneral 128) "test handshake data"
+  mac4 <- signAs md5 secOid (encodeMacGeneral 4) "test handshake data"
+  assertEqual "truncation is the prefix" (BS.take 4 mac16) mac4
+  mac20 <- signAs sha1 secOid (encodeMacGeneral 8) "test handshake data"
+  assertEqual "sha1 tag width" 8 (BS.length mac20)
+  assertBool "hashes separated" (mac20 /= mac16)
+  macKey <- signAs md5 oddOid (encodeMacGeneral 8) "test handshake data"
   assertBool "mac keys separated" (mac16 /= macKey)
-  vOk <- runEffect env res (FxVerify md5 (Just secOid) (encodeMacGeneral 128)
+  vOk <- runEffect env res (FxVerify md5 (Just secOid) (encodeMacGeneral 8)
     "test handshake data" mac16)
   assertEqual "mac verifies" (GotValid True) vOk
-  vBad <- runEffect env res (FxVerify md5 (Just secOid) (encodeMacGeneral 128)
+  vBad <- runEffect env res (FxVerify md5 (Just secOid) (encodeMacGeneral 8)
     "test handshake data" (BS.map succ mac16))
   assertEqual "tamper refuses" (GotValid False) vBad
   expectFailed "junk master frame"

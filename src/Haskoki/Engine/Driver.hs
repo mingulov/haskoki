@@ -509,7 +509,7 @@ runEffect env resolve fx = case fx of
     | Just (alg, n) <- ssl3MacSpecFor mech params -> withKey resolve mkey $ \key ->
         runSsl3MacSign env alg n key input
     | isSsl3MacMech mech -> pure (GotCryptoError (CryptoFailed
-        "driver: SSL3 MAC takes a whole-byte bit length within the hash width"))
+        "driver: SSL3 MAC takes a tag length of 4 to 8 bytes"))
     | Just spec <- rsaPkcs1SpecFor mech params -> withKey resolve mkey $ \key ->
         toBytes <$> sign env spec key input
     | isRsaPkcs1Mech mech -> pure (GotCryptoError (CryptoFailed
@@ -571,7 +571,7 @@ runEffect env resolve fx = case fx of
     | Just (alg, n) <- ssl3MacSpecFor mech params -> withKey resolve mkey $ \key ->
         runSsl3MacVerify env alg n key input sig
     | isSsl3MacMech mech -> pure (GotCryptoError (CryptoFailed
-        "driver: SSL3 MAC takes a whole-byte bit length within the hash width"))
+        "driver: SSL3 MAC takes a tag length of 4 to 8 bytes"))
     | Just spec <- rsaPkcs1SpecFor mech params -> withKey resolve mkey $ \key ->
         toVerifyUnit <$> verify env spec key input sig
     | isRsaPkcs1Mech mech -> pure (GotCryptoError (CryptoFailed

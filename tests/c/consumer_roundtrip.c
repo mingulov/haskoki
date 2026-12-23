@@ -7314,7 +7314,7 @@ int main(int argc, char **argv) {
             for (si = 0; si < 16; si++) smkey[si] = (CK_BYTE)si;
             rv = f->C_CreateObject(sess, smkeyT, 6, &smkeyh);
             CHECKC(rv == CKR_OK && smkeyh != 0, "ssl3 mac key imports");
-            smbits = 128;
+            smbits = 8; /* bytes */
             smec.mechanism = CKM_SSL3_MD5_MAC;
             smec.pParameter = &smbits;
             smec.ulParameterLen = sizeof(smbits);
@@ -7322,15 +7322,14 @@ int main(int argc, char **argv) {
             CHECKC(rv == CKR_OK, "ssl3 md5 init ok");
             smoutlen = sizeof(smout);
             rv = f->C_Sign(sess, smmsg, sizeof(smmsg) - 1, smout, &smoutlen);
-            CHECKC(rv == CKR_OK && smoutlen == 16 && memcmp(smout, smd5, 16) == 0,
+            CHECKC(rv == CKR_OK && smoutlen == 8 && memcmp(smout, smd5, 8) == 0,
                    "ssl3 md5 matches KAT bytes");
-            smbits = 160;
             smec.mechanism = CKM_SSL3_SHA1_MAC;
             rv = f->C_SignInit(sess, &smec, smkeyh);
             CHECKC(rv == CKR_OK, "ssl3 sha1 init ok");
             smoutlen = sizeof(smout);
             rv = f->C_Sign(sess, smmsg, sizeof(smmsg) - 1, smout, &smoutlen);
-            CHECKC(rv == CKR_OK && smoutlen == 20 && memcmp(smout, smsha, 20) == 0,
+            CHECKC(rv == CKR_OK && smoutlen == 8 && memcmp(smout, smsha, 8) == 0,
                    "ssl3 sha1 matches KAT bytes");
             f->C_DestroyObject(sess, smkeyh);
           }
