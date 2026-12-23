@@ -60,7 +60,7 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.1.0
   digest (SHA-2, SHA-3), cipher or MAC. States that OpenSSL cannot save, such as
   SHA-1 and MD5 digests, and two independent operations at once answer
   `CKR_STATE_UNSAVEABLE`. The state of an operation with a key can be restored
-  only in the same process. The state is protected against damage, not against
+  only until `C_Finalize`. The state is protected against damage, not against
   forgery.
 - ML-KEM and ML-DSA private keys can be imported from the seed alone.
 
