@@ -23,6 +23,7 @@ import System.FilePath ((</>), takeExtension)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
+import Data.Word (Word64)
 import Haskoki.Model (SessionState (..), emptyModel)
 import Haskoki.Operation
   ( CryptoResult (..)
@@ -52,7 +53,8 @@ import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Snapshot
-  ( RestoreKeys (..)
+  ( checksum
+  , RestoreKeys (..)
   , SaveError (..)
   , SaveTarget (..)
   , defaultQuotas
@@ -70,6 +72,10 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   )
+
+-- | Stands in for the instance's keyed MAC.
+testMac :: BS.ByteString -> Maybe Word64
+testMac = Just . checksum
 
 spec :: TestTree
 spec = testGroup "Slot phases"
@@ -121,7 +127,7 @@ caseLiveRefuses = do
         { ssOps = insertOp (mkActiveDigest sc) emptySessionOps }
   assertEqual "live error"
     (Left (SaveStreamLive SlotDigest))
-    (saveOperation defaultQuotas emptyModel st Pkcs11_3_2 (SaveSlot SlotDigest))
+    (saveOperation testMac defaultQuotas emptyModel st Pkcs11_3_2 (SaveSlot SlotDigest))
 
 -- | A buffered (legacy-shaped) digest slot saves and restores
 -- exactly.
@@ -130,11 +136,11 @@ caseBufferedRoundtrip = do
   let sc = setBuffered "hello" sampleCommon
       stA = (mkSession (SessionId 1))
         { ssOps = insertOp (mkActiveDigest sc) emptySessionOps }
-  bytes <- case saveOperation defaultQuotas emptyModel stA
+  bytes <- case saveOperation testMac defaultQuotas emptyModel stA
     Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
-  stB <- case restoreOperation defaultQuotas emptyModel
+  stB <- case restoreOperation testMac defaultQuotas emptyModel
     (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -150,18 +156,18 @@ caseStagedRoundtrip = do
             (setBuffered "retained-input" sampleCommon)
       stA = (mkSession (SessionId 1))
         { ssOps = insertOp (mkActiveDigest sc) emptySessionOps }
-  bytes1 <- case saveOperation defaultQuotas emptyModel stA
+  bytes1 <- case saveOperation testMac defaultQuotas emptyModel stA
     Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
-  stB <- case restoreOperation defaultQuotas emptyModel
+  stB <- case restoreOperation testMac defaultQuotas emptyModel
     (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes1 of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
   assertEqual "restored slot equals saved slot"
     (lookupSingle (ssOps stA) SlotDigest)
     (lookupSingle (ssOps stB) SlotDigest)
-  bytes2 <- case saveOperation defaultQuotas emptyModel stB
+  bytes2 <- case saveOperation testMac defaultQuotas emptyModel stB
     Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("re-save failed: " ++ show err) >> undefined
     Right b -> pure b

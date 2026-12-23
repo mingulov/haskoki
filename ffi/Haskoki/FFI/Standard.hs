@@ -269,7 +269,7 @@ import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef,
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Control.Applicative ((<|>))
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Types (CULong (..))
@@ -307,6 +307,8 @@ import Haskoki.Der
   )
 import Haskoki.Engine.Backend
   ( BackendEnv
+  , DigestAlg (..)
+  , MacSpec (..)
   , BackendError (..)
   , CryptoBackend (..)
   , EngineResult (..)
@@ -376,6 +378,8 @@ import Haskoki.Snapshot
   , SnapshotQuotas (..)
   , attachStream
   , defaultQuotas
+  , KeyMac
+  , keyMaterial
   , restoreCode
   , restoreKeysFor
   , restoreStreaming
@@ -387,6 +391,9 @@ import Haskoki.Snapshot
 import Haskoki.Object (ImportCheck (..), importCheck, maxTemplateEntries, objectVisible, resolveHandle)
 import Haskoki.Operation
   ( CryptoEffect (..)
+  , dualOf
+  , commonKey
+  , DualState (..)
   , DigestStream (..)
   , MsgFamily (..)
   , MsgState (..)
@@ -708,6 +715,8 @@ data StdInstance = StdInstance
   , siNotifyInvoker :: !NotifyInvoker
   , siLedger :: !(Maybe (IORef [LedgerEvent]))
   , siUsdtRetain :: !(IORef UsdtRetainMap)
+    -- | Keys the MAC that names keys in saved operation states.
+  , siStateSecret :: !ByteString
   }
 
 -- | Gate-held durable-publication observations, in emission order.
@@ -1008,9 +1017,12 @@ assembleStdInstance env be mStore cfg slots unbind release invoker = do
   bindings <- newIORef Map.empty
   notify <- newIORef Map.empty
   usdtRetain <- newIORef Map.empty
+  secret <- randomBytes be 32 >>= \case
+    EngineOk bytes -> pure bytes
+    EngineFail err -> ioError (userError ("saved state secret: " ++ show err))
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
-    serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain)
+    serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret)
 
 -- | The instance's slot-to-identity layout: the reconciled store
 -- layout where a store is open (restored slots plus seeds), else
@@ -2987,21 +2999,42 @@ haskokiStdGetOperationState ctx h pOut pLen =
 -- independent operations do not fit one saved state.
 saveSessionOps
   :: StdInstance -> Model -> SessionState -> IO (Either ReturnCode ByteString)
-saveSessionOps inst m st = case activeSlots ops of
-  [] -> pure (Left CKR_OPERATION_NOT_INITIALIZED)
-  [_, _] | hasDual ops -> pure (save Nothing SaveDual)
-  [kind] -> case liveStream kind of
-    Nothing -> pure (save Nothing (SaveSlot kind))
-    Just rid -> digestExport (siBackend inst) rid >>= \case
-      Nothing -> pure (Left CKR_STATE_UNSAVEABLE)
-      Just state -> pure (save (Just state) (SaveSlot kind))
-  _ -> pure (Left CKR_STATE_UNSAVEABLE)
+saveSessionOps inst m st = do
+  mac <- keyMacFor inst
+    [ ost
+    | common <- map commonOf (mapMaybe (lookupSingle ops) (activeSlots ops))
+        ++ maybe [] (\du -> [duDigest du, duCipher du]) (dualOf ops)
+    , Just oid <- [commonKey common]
+    , Just ost <- [Map.lookup oid (mObjects m)]
+    ]
+  let save state target = either (Left . saveCode) (Right . sealSnapshot)
+        (saveStreaming mac defaultQuotas m st Pkcs11_3_2 state target)
+  case activeSlots ops of
+    [] -> pure (Left CKR_OPERATION_NOT_INITIALIZED)
+    [_, _] | hasDual ops -> pure (save Nothing SaveDual)
+    [kind] -> case liveStream kind of
+      Nothing -> pure (save Nothing (SaveSlot kind))
+      Just rid -> digestExport (siBackend inst) rid >>= \case
+        Nothing -> pure (Left CKR_STATE_UNSAVEABLE)
+        Just state -> pure (save (Just state) (SaveSlot kind))
+    _ -> pure (Left CKR_STATE_UNSAVEABLE)
   where
     ops = ssOps st
     liveStream kind =
       lookupSingle ops kind >>= activeDigest >>= fmap dsResource . streamOf
-    save state target = either (Left . saveCode) (Right . sealSnapshot)
-      (saveStreaming defaultQuotas m st Pkcs11_3_2 state target)
+
+-- | The key MAC of this instance (HMAC-SHA-256, cut to 8 bytes),
+-- computed ahead for the keys one call can name.
+keyMacFor :: StdInstance -> [ObjectState] -> IO KeyMac
+keyMacFor inst objects = do
+  macs <- forM (mapMaybe keyMaterial objects) $ \material ->
+    macSign (siBackend inst) (MacHMAC D_SHA256 Nothing)
+      (KeyBytes (siStateSecret inst)) material >>= \case
+        EngineOk tag -> pure [(material, BS.foldl' step 0 (BS.take 8 tag))]
+        EngineFail _ -> pure []
+  pure (`Map.lookup` Map.fromList (concat macs))
+  where
+    step n byte = n * 256 + fromIntegral byte
 
 -- | C_SetOperationState: a successful restore replaces whatever the
 -- session was doing; a refused one changes nothing.
@@ -3018,6 +3051,11 @@ haskokiStdSetOperationState ctx h pState (CULong len) (CULong enc) (CULong auth)
             pure (stdRvOf CKR_SAVED_STATE_INVALID)
         | otherwise -> do
             sealed <- BS.packCStringLen (castPtr pState, fromIntegral len)
+            mac <- keyMacFor inst
+              [ ost
+              | w <- [enc, auth], w /= 0
+              , Just ost <- [resolveHandle m (ExternalHandle (fromIntegral w))]
+              ]
             let -- The grant belonged to an operation being replaced.
                 cleared = st
                   { ssOps = emptySessionOps
@@ -3030,7 +3068,7 @@ haskokiStdSetOperationState ctx h pState (CULong len) (CULong enc) (CULong auth)
                 restored = do
                   body <- unsealSnapshot sealed
                   keys <- restoreKeysFor body (handleOf enc) (handleOf auth)
-                  restoreStreaming defaultQuotas m cleared Pkcs11_3_2 keys body
+                  restoreStreaming mac defaultQuotas m cleared Pkcs11_3_2 keys body
             case restored of
               Left e -> pure (stdRvOf (restoreCode e))
               Right (st', Nothing) -> commitRestore inst sid m st st'

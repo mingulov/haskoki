@@ -33,7 +33,7 @@ import Haskoki.Runtime.Storage
   , encodeAttrsDoc
   , encodeObjectRecord
   )
-import Haskoki.Snapshot (KeyIdentity (..), fingerprintKey, keyIdentityOf)
+import Haskoki.Snapshot (KeyIdentity (..), checksum, keyIdentityOf)
 import Haskoki.Types
   ( Generation (..)
   , ObjectId (..)
@@ -47,7 +47,7 @@ spec = testGroup "Byte representation"
   , testCase "structured byte strings round-trip exactly" caseStructured
   , testCase "over-bound byte strings reject" caseBoundRejects
   , testCase "persisted v1 object doc survives byte-identically" casePersistedDocCompat
-  , testCase "key fingerprint pins the FNV-1a value" caseFingerprintStable
+  , testCase "the saved state checksum pins the FNV-1a value" caseFingerprintStable
   , testCase "key identity reads high-byte material" caseKeyIdentityHighBytes
   , testCase "text contract admits exactly label+application" caseTextContract
   , testCase "text decoding accepts valid UTF-8 labels" caseTextValid
@@ -121,15 +121,15 @@ casePersistedDocCompat = case decodeObjectRecord v1DocHighBytes of
       (Just (ValBytes (BS.pack [0, 127, 128, 255, 1, 254])))
       (Map.lookup AttrValue (orAttrs rec))
 
--- | The FNV-1a 64 fingerprint of the high-byte material, pinned
+-- | The FNV-1a 64 checksum of high bytes, pinned
 -- against an independently computed oracle (Python).
 caseFingerprintStable :: IO ()
 caseFingerprintStable =
   assertEqual "FNV-1a 64 of high bytes" 3599896030550276814
-    (fingerprintKey (BS.pack [0, 127, 128, 255, 1, 254]))
+    (checksum (BS.pack [0, 127, 128, 255, 1, 254]))
 
 -- | 'keyIdentityOf' over high-byte material: class, key type, and
--- the pinned fingerprint.
+-- whatever the MAC says of the material.
 caseKeyIdentityHighBytes :: IO ()
 caseKeyIdentityHighBytes =
   let ost = ObjectState
@@ -146,7 +146,7 @@ caseKeyIdentityHighBytes =
         }
   in assertEqual "identity over high-byte material"
     (Just (KeyIdentity 4 (Just 0x1F) 3599896030550276814))
-    (keyIdentityOf ost)
+    (keyIdentityOf (Just . checksum) ost)
 
 -- | Exactly the label and application attributes carry a text
 -- contract; a new inventory entry defaults to non-contract until

@@ -13,6 +13,7 @@ import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (u32be)
 import Haskoki.Model
@@ -85,7 +86,8 @@ import Haskoki.Registry
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Snapshot
-  ( RestoreError (..)
+  ( checksum
+  , RestoreError (..)
   , RestoreKeys (..)
   , SaveError (..)
   , SaveTarget (..)
@@ -107,6 +109,10 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   )
+
+-- | Stands in for the instance's keyed MAC.
+testMac :: BS.ByteString -> Maybe Word64
+testMac = Just . checksum
 
 spec :: TestTree
 spec = testGroup "operation snapshots"
@@ -224,19 +230,19 @@ caseDigestRoundtrip :: IO ()
 caseDigestRoundtrip = do
   -- A live stream refuses to save: the backend context is not portable.
   stLive <- initPlusUpdate (mkSession (SessionId 1)) "hello "
-  case saveOperation defaultQuotas emptyModel stLive Pkcs11_3_2 (SaveSlot SlotDigest) of
+  case saveOperation testMac defaultQuotas emptyModel stLive Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> do
       assertEqual "live error" (SaveStreamLive SlotDigest) err
       assertEqual "live code" CKR_STATE_UNSAVEABLE (saveCode err)
     Right _ -> assertFailure "live stream saved"
   -- A staged (consumed, streamless) slot roundtrips exactly.
   stA <- stagedDigest
-  bytes <- case saveOperation defaultQuotas emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest) of
+  bytes <- case saveOperation testMac defaultQuotas emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
   assertEqual "magic" "HKSNAP02" (BS.take 8 bytes)
   let stB = mkSession (SessionId 2)
-  stB' <- case restoreOperation defaultQuotas emptyModel stB Pkcs11_3_2 (RestoreSingle Nothing) bytes of
+  stB' <- case restoreOperation testMac defaultQuotas emptyModel stB Pkcs11_3_2 (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
   assertEqual "restored slot equals saved slot"
@@ -259,11 +265,11 @@ caseFinalizeEquals = do
   let (opsA1, _, _) = planDigestOneShot (ssOps stA) stA "digest" "hello"
   let (opsA2, _) = finishDigest F_Digest opsA1 SlotDigest "digest"
         (GotBytes cannedDigest) (IntentBuffer 2)
-  bytes <- case saveOperation defaultQuotas emptyModel
+  bytes <- case saveOperation testMac defaultQuotas emptyModel
       (stA { ssOps = opsA2 }) Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
-  stR0 <- case restoreOperation defaultQuotas emptyModel
+  stR0 <- case restoreOperation testMac defaultQuotas emptyModel
       (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -336,10 +342,10 @@ caseCipherRoundtrip = do
       (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 SlotEncrypt "block#1-block#2-" Nothing
   assertEqual "update code" CKR_OK (soCode stepU)
   let stA = stA2 { ssOps = ops2 }
-  bytes <- case saveOperation defaultQuotas modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotEncrypt) of
+  bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotEncrypt) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
-  stB' <- case restoreOperation defaultQuotas modelWithAesKey
+  stB' <- case restoreOperation testMac defaultQuotas modelWithAesKey
       (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -367,10 +373,10 @@ caseMidStreamRoundtrip = do
         (GotBytes answer) (IntentBuffer 128)
   assertEqual "update finish ok" CKR_OK (soCode finU)
   let stA = stA1 { ssOps = ops3 }
-  bytes <- case saveOperation defaultQuotas modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotEncrypt) of
+  bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotEncrypt) of
     Left err -> assertFailure ("save failed: " ++ show err)
     Right b -> pure b
-  stB' <- case restoreOperation defaultQuotas modelWithAesKey
+  stB' <- case restoreOperation testMac defaultQuotas modelWithAesKey
       (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err)
     Right s -> pure s
@@ -417,10 +423,10 @@ caseCtrExhaustionRoundtrip = do
         (GotBytes (BS.replicate 16 0x55)) (IntentBuffer 128)
   assertEqual "update finish ok" CKR_OK (soCode finU)
   let stA = stA1 { ssOps = ops3 }
-  bytes <- case saveOperation defaultQuotas modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotDecrypt) of
+  bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotDecrypt) of
     Left err -> assertFailure ("save failed: " ++ show err)
     Right b -> pure b
-  stB' <- case restoreOperation defaultQuotas modelWithAesKey
+  stB' <- case restoreOperation testMac defaultQuotas modelWithAesKey
       (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err)
     Right s -> pure s
@@ -458,7 +464,7 @@ goldenDigestAb = BS.pack
 caseGolden :: IO ()
 caseGolden = do
   stA <- legacyBuffered (mkSession (SessionId 1)) "ab"
-  bytes <- case saveOperation defaultQuotas emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest) of
+  bytes <- case saveOperation testMac defaultQuotas emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
   assertEqual "golden bytes" goldenDigestAb bytes
@@ -483,11 +489,11 @@ caseProfileMismatch = do
   bytes <- expectSaved emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest)
   let target = mkSession (SessionId 2)
   assertRejectedUntouched
-    (restoreOperation defaultQuotas emptyModel target Pkcs11_3_0
+    (restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_0
       (RestoreSingle Nothing) bytes)
     RestoreProfileMismatch CKR_SAVED_STATE_INVALID
   -- The same bytes restore fine under the matching profile.
-  case restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
       (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("valid restore failed: " ++ show err)
     Right _ -> pure ()
@@ -498,11 +504,11 @@ caseTokenMismatch = do
   bytes <- expectSaved emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest)
   let target = (mkSession (SessionId 2)) { ssSlot = SlotId 9 }
   assertRejectedUntouched
-    (restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
       (RestoreSingle Nothing) bytes)
     RestoreTokenMismatch CKR_SAVED_STATE_INVALID
   -- The same bytes restore fine into the home token.
-  case restoreOperation defaultQuotas emptyModel (mkSession (SessionId 2))
+  case restoreOperation testMac defaultQuotas emptyModel (mkSession (SessionId 2))
       Pkcs11_3_2 (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("valid restore failed: " ++ show err)
     Right _ -> pure ()
@@ -562,11 +568,11 @@ caseKeyMismatch = do
   bytes <- expectSaved modelWithTwoKeys stA Pkcs11_3_2 (SaveSlot SlotEncrypt)
   let target = mkSession (SessionId 2)
   assertRejectedUntouched
-    (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just otherHandle)) bytes)
     RestoreKeyMismatch CKR_KEY_CHANGED
   -- The same bytes restore fine under the recorded key.
-  case restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("valid restore failed: " ++ show err)
     Right _ -> pure ()
@@ -578,16 +584,16 @@ caseKeyShape = do
   keyed <- expectSaved modelWithTwoKeys stA Pkcs11_3_2 (SaveSlot SlotEncrypt)
   let target = mkSession (SessionId 2)
   assertRejectedUntouched
-    (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle Nothing) keyed)
     RestoreKeyMissing CKR_KEY_NEEDED
   -- Unknown handle: gone, not mismatched.
   assertRejectedUntouched
-    (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just (ExternalHandle 99))) keyed)
     RestoreKeyGone CKR_KEY_CHANGED
   -- The target still accepts the valid restore afterwards.
-  case restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) keyed of
     Left err -> assertFailure ("valid restore failed: " ++ show err)
     Right _ -> pure ()
@@ -595,7 +601,7 @@ caseKeyShape = do
   stD <- legacyBuffered (mkSession (SessionId 1)) "hello "
   unkeyed <- expectSaved emptyModel stD Pkcs11_3_2 (SaveSlot SlotDigest)
   assertRejectedUntouched
-    (restoreOperation defaultQuotas modelWithTwoKeys target Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas modelWithTwoKeys target Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) unkeyed)
     RestoreKeyUnexpected CKR_KEY_NOT_NEEDED
 
@@ -606,14 +612,14 @@ caseSchemaAndBusy = do
   let target = mkSession (SessionId 2)
   -- Flipped magic: not a snapshot at all.
   let badMagic = BS.singleton 0x00 <> BS.drop 1 bytes
-  case restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
       (RestoreSingle Nothing) badMagic of
     Left (RestoreMalformed _) -> pure ()
     other -> assertFailure ("bad magic accepted: " ++ show other)
   -- Occupied target slot: busy, and the occupying op is untouched -
   -- it still finalizes over exactly its own buffered input.
   occupier <- initPlusUpdate (mkSession (SessionId 2)) "resident"
-  case restoreOperation defaultQuotas emptyModel occupier Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas emptyModel occupier Pkcs11_3_2
       (RestoreSingle Nothing) bytes of
     Left err -> do
       assertEqual "busy error" (RestoreSlotBusy SlotDigest) err
@@ -629,7 +635,7 @@ caseSchemaAndBusy = do
 expectSaved
   :: Model -> SessionState -> Pkcs11Version -> SaveTarget -> IO BS.ByteString
 expectSaved model st profile target =
-  case saveOperation defaultQuotas model st profile target of
+  case saveOperation testMac defaultQuotas model st profile target of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
 
@@ -638,14 +644,14 @@ caseTruncated = do
   stA <- legacyBuffered (mkSession (SessionId 1)) "hello "
   bytes <- expectSaved emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest)
   let target = mkSession (SessionId 2)
-      go n = case restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+      go n = case restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
         (RestoreSingle Nothing) (BS.take n bytes) of
         Left (RestoreMalformed _) -> pure ()
         other -> assertFailure
           ("prefix length " ++ show n ++ " accepted: " ++ show other)
   mapM_ go [0 .. BS.length bytes - 1]
   -- The full bytes still restore (the loop above proves nothing alone).
-  case restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
       (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("full bytes rejected: " ++ show err)
     Right _ -> pure ()
@@ -654,7 +660,7 @@ caseRandomFlips :: IO ()
 caseRandomFlips = do
   let target = mkSession (SessionId 2)
       rejects label bs =
-        case restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+        case restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
             (RestoreSingle Nothing) bs of
           Left (RestoreMalformed _) -> pure ()
           other -> assertFailure (label ++ " accepted: " ++ show other)
@@ -669,7 +675,7 @@ caseRandomFlips = do
   rejects "auth tag 9" (poke goldenDigestAb 29 0x09)
   -- A flipped CONTENT byte still decodes: buffered input is free-form.
   -- (Golden layout: buffered "ab" sits at indices 34..35.)
-  case restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
       (RestoreSingle Nothing) (poke goldenDigestAb 35 0x63) of
     Left err -> assertFailure ("content flip rejected: " ++ show err)
     Right st' -> case lookupSingle (ssOps st') SlotDigest of
@@ -688,7 +694,7 @@ caseAbsurdLength = do
   let huge = BS.take 30 goldenDigestAb <> BS.replicate 4 0xFF
         <> BS.drop 34 goldenDigestAb
       target = mkSession (SessionId 2)
-  case restoreOperation defaultQuotas emptyModel target Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas emptyModel target Pkcs11_3_2
       (RestoreSingle Nothing) huge of
     Left (RestoreMalformed _) -> pure ()
     other -> assertFailure ("absurd length accepted: " ++ show other)
@@ -699,12 +705,12 @@ caseSaveQuota = do
   bytes <- expectSaved emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest)
   let len = BS.length bytes
   -- At quota: OK.
-  case saveOperation (SnapshotQuotas len maxBuffered) emptyModel stA
+  case saveOperation testMac (SnapshotQuotas len maxBuffered) emptyModel stA
       Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("at-quota save failed: " ++ show err)
     Right b -> assertEqual "at-quota bytes" bytes b
   -- One byte over: rejected with the measured size and the bound.
-  case saveOperation (SnapshotQuotas (len - 1) maxBuffered) emptyModel stA
+  case saveOperation testMac (SnapshotQuotas (len - 1) maxBuffered) emptyModel stA
       Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> do
       assertEqual "quota error" (SaveOverQuota len (len - 1)) err
@@ -729,24 +735,24 @@ caseStagedQuota = do
   let len = BS.length bytes
       target = mkSession (SessionId 2)
   -- Staged boundary on save: 40 OK, 39 rejected.
-  case saveOperation (SnapshotQuotas len 40) emptyModel stS
+  case saveOperation testMac (SnapshotQuotas len 40) emptyModel stS
       Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("at-quota staged save failed: " ++ show err)
     Right _ -> pure ()
-  case saveOperation (SnapshotQuotas len 39) emptyModel stS
+  case saveOperation testMac (SnapshotQuotas len 39) emptyModel stS
       Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> do
       assertEqual "staged error" (SaveStagedOverQuota 40 39) err
       assertEqual "staged code" CKR_STATE_UNSAVEABLE (saveCode err)
     Right _ -> assertFailure "over-quota staged save succeeded"
   -- Restore enforces the same staged bound on hostile bytes.
-  case restoreOperation (SnapshotQuotas len 39) emptyModel target Pkcs11_3_2
+  case restoreOperation testMac (SnapshotQuotas len 39) emptyModel target Pkcs11_3_2
       (RestoreSingle Nothing) bytes of
     Left err -> assertEqual "restore staged error"
       (RestoreStagedOverQuota 40 39) err
     Right _ -> assertFailure "over-quota staged restore succeeded"
   -- And the same total bound.
-  case restoreOperation (SnapshotQuotas (len - 1) maxBuffered) emptyModel
+  case restoreOperation testMac (SnapshotQuotas (len - 1) maxBuffered) emptyModel
       target Pkcs11_3_2 (RestoreSingle Nothing) bytes of
     Left err -> assertEqual "restore total error"
       (RestoreOverQuota len (len - 1)) err
@@ -757,7 +763,7 @@ caseBufferBound = do
   stA <- legacyBuffered (mkSession (SessionId 1))
     (BS.replicate maxBuffered 0x41)
   bytes <- expectSaved emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest)
-  stB' <- case restoreOperation defaultQuotas emptyModel
+  stB' <- case restoreOperation testMac defaultQuotas emptyModel
       (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -842,7 +848,7 @@ caseDualRoundtrip = do
   assertEqual "update code" CKR_OK (soCode stepU)
   let stA = stA2 { ssOps = ops2 }
   bytes <- expectSaved modelWithTwoKeys stA Pkcs11_3_2 SaveDual
-  stB' <- case restoreOperation defaultQuotas modelWithTwoKeys
+  stB' <- case restoreOperation testMac defaultQuotas modelWithTwoKeys
       (mkSession (SessionId 2)) Pkcs11_3_2
       (RestoreDual Nothing (Just keyHandle)) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
@@ -851,7 +857,7 @@ caseDualRoundtrip = do
     (dualOf (ssOps stA)) (dualOf (ssOps stB'))
   -- A dual restore onto an occupied cipher slot stays out, untouched.
   stC <- initEncryptAs keyHandle (mkSession (SessionId 3))
-  case restoreOperation defaultQuotas modelWithTwoKeys stC Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas modelWithTwoKeys stC Pkcs11_3_2
       (RestoreDual Nothing (Just keyHandle)) bytes of
     Left err -> assertEqual "dual busy error"
       (RestoreSlotBusy SlotEncrypt) err
@@ -940,7 +946,7 @@ caseRestoreGrantBound = do
   let granted = (tgt0 { ssOps = opsB }) { ssLogin = LoginContextUser }
   -- The restore refuses: the grant already binds to the decrypt.
   assertRejectedUntouched
-    (restoreOperation defaultQuotas modelWithAuthKeys granted Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas modelWithAuthKeys granted Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) bytes)
     (RestoreSlotBusy SlotEncrypt) CKR_OPERATION_ACTIVE
   -- Non-consumption proof: the resident decrypt still spends its own
@@ -951,7 +957,7 @@ caseRestoreGrantBound = do
   assertEqual "grant spent" LoginUser (ssLogin stB')
   assertEqual "owner satisfied" (Just AuthSatisfied) (slotAuth opsB' SlotDecrypt)
   -- Valid-restore control: the same bytes land in a fresh session.
-  stC <- case restoreOperation defaultQuotas modelWithAuthKeys
+  stC <- case restoreOperation testMac defaultQuotas modelWithAuthKeys
       (mkSession (SessionId 3)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("valid restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -961,7 +967,7 @@ caseRestoreGrantBound = do
   -- Ungranted pair admits (init parity): B pending without a grant is
   -- no barrier to the pending restore.
   let ungranted = tgt0 { ssOps = opsB }
-  case restoreOperation defaultQuotas modelWithAuthKeys ungranted Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas modelWithAuthKeys ungranted Pkcs11_3_2
       (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("ungranted pair restore failed: " ++ show err)
     Right stD -> assertEqual "pair slots" [SlotEncrypt, SlotDecrypt]
@@ -970,7 +976,7 @@ caseRestoreGrantBound = do
   -- AuthNone digest lands without disturbing the bound grant.
   stP <- legacyBuffered (mkSession (SessionId 4)) "hello "
   plain <- expectSaved emptyModel stP Pkcs11_3_2 (SaveSlot SlotDigest)
-  case restoreOperation defaultQuotas modelWithAuthKeys granted Pkcs11_3_2
+  case restoreOperation testMac defaultQuotas modelWithAuthKeys granted Pkcs11_3_2
       (RestoreSingle Nothing) plain of
     Left err -> assertFailure ("plain restore under grant failed: " ++ show err)
     Right stE -> do
@@ -1001,7 +1007,7 @@ caseRestoreGrantBoundDual = do
   assertEqual "target init code" CKR_OK (ioCode outB)
   let granted = (tgt0 { ssOps = opsB }) { ssLogin = LoginContextUser }
   assertRejectedUntouched
-    (restoreOperation defaultQuotas modelWithAuthKeys granted Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas modelWithAuthKeys granted Pkcs11_3_2
       (RestoreDual Nothing (Just keyHandle)) dualBytes)
     RestoreDualBusy CKR_OPERATION_ACTIVE
   -- Bound dual target refuses a pending single on a free slot.
@@ -1018,7 +1024,7 @@ caseRestoreGrantBoundDual = do
   singleBytes <- expectSaved modelWithAuthKeys (srcS0 { ssOps = opsS })
     Pkcs11_3_2 (SaveSlot SlotDecrypt)
   assertRejectedUntouched
-    (restoreOperation defaultQuotas modelWithAuthKeys grantedDual Pkcs11_3_2
+    (restoreOperation testMac defaultQuotas modelWithAuthKeys grantedDual Pkcs11_3_2
       (RestoreSingle (Just otherHandle)) singleBytes)
     (RestoreSlotBusy SlotDecrypt) CKR_OPERATION_ACTIVE
   -- Non-consumption proof: the resident dual still spends its own
@@ -1031,7 +1037,7 @@ caseRestoreGrantBoundDual = do
       (commonAuth (duCipher du))
     Nothing -> assertFailure "dual missing after update"
   -- Valid-restore control: the same dual bytes land in a fresh session.
-  case restoreOperation defaultQuotas modelWithAuthKeys
+  case restoreOperation testMac defaultQuotas modelWithAuthKeys
       (mkSession (SessionId 5)) Pkcs11_3_2
       (RestoreDual Nothing (Just keyHandle)) dualBytes of
     Left err -> assertFailure ("valid dual restore failed: " ++ show err)
@@ -1067,7 +1073,7 @@ saveCipherSlot cspec = do
 -- target untouched.
 expectRestorePlan :: BS.ByteString -> SessionState -> IO ()
 expectRestorePlan bytes target = do
-  stR <- case restoreOperation defaultQuotas modelWithTwoKeys target
+  stR <- case restoreOperation testMac defaultQuotas modelWithTwoKeys target
       Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("follow-up restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -1087,7 +1093,7 @@ caseCipherGeometry = do
   padded <- saveCipherSlot (CipherSpec 16 True)
   let target = mkSession (SessionId 2)
       rejects label bytes =
-        case restoreOperation defaultQuotas modelWithTwoKeys target
+        case restoreOperation testMac defaultQuotas modelWithTwoKeys target
             Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
           Left err@(RestoreMalformed _) -> do
             assertEqual (label ++ " code")
@@ -1101,7 +1107,7 @@ caseCipherGeometry = do
   -- Negative control: 256 unpadded is in range, restores, and plans
   -- (the 16 buffered bytes are ragged for a 256 final, so an update
   -- proves the slot is live instead).
-  stN <- case restoreOperation defaultQuotas modelWithTwoKeys target
+  stN <- case restoreOperation testMac defaultQuotas modelWithTwoKeys target
       Pkcs11_3_2 (RestoreSingle (Just keyHandle)) (pokeU32 good 5 256) of
     Left err -> assertFailure ("block 256 rejected: " ++ show err) >> undefined
     Right s -> pure s
@@ -1110,7 +1116,7 @@ caseCipherGeometry = do
   assertEqual "block-256 update code" CKR_OK (soCode updN)
   -- Aligned control: block 8 divides the 16 buffered bytes, so the
   -- restored slot plans a final.
-  stA <- case restoreOperation defaultQuotas modelWithTwoKeys target
+  stA <- case restoreOperation testMac defaultQuotas modelWithTwoKeys target
       Pkcs11_3_2 (RestoreSingle (Just keyHandle)) (pokeU32 good 5 8) of
     Left err -> assertFailure ("block 8 rejected: " ++ show err) >> undefined
     Right s -> pure s
@@ -1143,7 +1149,7 @@ caseCipherBounds = mapM_ check
         (BS.pack [0x00] <> u32be (csBlock cspec)
           <> BS.singleton (if csPad cspec then 0x01 else 0x00))
         (BS.takeEnd 6 bytes)
-      stR <- case restoreOperation defaultQuotas modelWithTwoKeys
+      stR <- case restoreOperation testMac defaultQuotas modelWithTwoKeys
           (mkSession (SessionId 2)) Pkcs11_3_2
           (RestoreSingle (Just keyHandle)) bytes of
         Left err ->
@@ -1183,7 +1189,7 @@ caseRecoverGeometry = do
   cipher <- saveCipherSlot (CipherSpec 16 False)
   let target = mkSession (SessionId 2)
       rejects label bytes =
-        case restoreOperation defaultQuotas modelWithTwoKeys target
+        case restoreOperation testMac defaultQuotas modelWithTwoKeys target
             Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
           Left err@(RestoreMalformed _) -> do
             assertEqual (label ++ " code")
@@ -1212,7 +1218,7 @@ caseMessagePresence = do
   let target = mkSession (SessionId 2)
       rejects label fam mspec = do
         bytes <- saveMessageSlot fam mspec
-        case restoreOperation defaultQuotas modelWithTwoKeys target
+        case restoreOperation testMac defaultQuotas modelWithTwoKeys target
             Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
           Left err@(RestoreMalformed _) -> do
             assertEqual (label ++ " code")
@@ -1234,7 +1240,7 @@ caseMessagePresence = do
   assertEqual "message wire suffix"
     (BS.pack [0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00])
     (BS.takeEnd 10 valid)
-  stV <- case restoreOperation defaultQuotas modelWithTwoKeys target
+  stV <- case restoreOperation testMac defaultQuotas modelWithTwoKeys target
       Pkcs11_3_2 (RestoreSingle (Just keyHandle)) valid of
     Left err -> assertFailure ("valid message rejected: " ++ show err) >> undefined
     Right s -> pure s
@@ -1276,7 +1282,7 @@ caseDualGeometry = do
     (BS.takeEnd 6 valid)
   -- Accepted control: the valid dual restores and plans a final
   -- over the restored geometry (one digest plus one cipher effect).
-  stV <- case restoreOperation defaultQuotas modelWithTwoKeys
+  stV <- case restoreOperation testMac defaultQuotas modelWithTwoKeys
       (mkSession (SessionId 4)) Pkcs11_3_2
       (RestoreDual Nothing (Just keyHandle)) valid of
     Left err -> assertFailure ("valid dual rejected: " ++ show err) >> undefined
@@ -1290,7 +1296,7 @@ caseDualGeometry = do
   let target = mkSession (SessionId 2)
       rejects label cspec = do
         bytes <- saveDualSlot cspec
-        case restoreOperation defaultQuotas modelWithTwoKeys target
+        case restoreOperation testMac defaultQuotas modelWithTwoKeys target
             Pkcs11_3_2 (RestoreDual Nothing (Just keyHandle)) bytes of
           Left err@(RestoreMalformed _) -> do
             assertEqual (label ++ " code")
@@ -1325,7 +1331,7 @@ casePreflightRestoredBuffer = do
             { ssOps = insertOp
                 (mkActiveCipher DirEncrypt sc (CipherSpec 16 False)) emptySessionOps }
       bytes <- expectSaved modelWithAesKey stA Pkcs11_3_2 (SaveSlot SlotEncrypt)
-      case restoreOperation defaultQuotas modelWithAesKey
+      case restoreOperation testMac defaultQuotas modelWithAesKey
           (mkSession (SessionId 2)) Pkcs11_3_2
           (RestoreSingle (Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
