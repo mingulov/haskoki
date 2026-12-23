@@ -34,8 +34,8 @@ in_image bash scripts/run-drivers.sh
 step release bundle and install test
 in_image scripts/make-release.sh --builddir dist-bundle --source-rev "$(git rev-parse HEAD)"
 VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
-tar -C dist-release -czf "dist-release/haskoki-$VER-linux-x86_64.tar.gz" "haskoki-$VER"
-bash scripts/test-release-install.sh "dist-release/haskoki-$VER-linux-x86_64.tar.gz"
+tar -C dist-release -czf "dist-release/haskoki-$VER-linux-$(uname -m).tar.gz" "haskoki-$VER"
+bash scripts/test-release-install.sh "dist-release/haskoki-$VER-linux-$(uname -m).tar.gz"
 
 step pkcs11-check fast lane
 PIN=$(cat spec/pkcs11-check/PIN)
