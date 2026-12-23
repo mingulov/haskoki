@@ -70,14 +70,7 @@ validity for in-flight effects, observed destruction for later
 calls — is recorded in the
 [async construction contract](async-config-design.md#construction-and-linearization).
 
-The seal is pinned by [`scripts/check-sealed-callwork.py`](../scripts/check-sealed-callwork.py):
-shipped code reaches the fixture names only at their definitions
-and quoted Haddock references, and no production match inspects
-the raw pair. The abstract type seals the value; gate 3 is a
-textual backstop against direct construction (`WorkCall (`),
-while the closed 1-ary `WorkCall _)` wildcard, which binds
-nothing, stays permitted for the two outer-function refusal arms
-over key functions (see `src/Haskoki/Runtime/Async/Operations.hs`).
+The abstract type seals the value.
 
 ## Public Haskell surface
 
@@ -205,10 +198,9 @@ PKCS#11 conformance, eliminate timing leaks, or make C and OpenSSL memory-safe.
 That boundary still needs native tests and careful ownership.
 See the [evidence levels](trust-ladder.md) and [current results](release-results.md).
 
-## Module surface inventory (B3)
+## Module surface
 
-The [B3 inventory](b3-docs-inventory.md) lists the module sets read from
-`haskoki.cabal` at `f4a967a`, for H3/V5 owners:
+Measured at `f4a967a`:
 
 | Set | Count | Source |
 |---|---|---:|
@@ -221,11 +213,9 @@ Two facts from that survey matter here: the `Haskoki.PKCS11` facade
 (`initialize`, `finalize`, `getInfo`, `getSlotList`) always answered
 `CKR_GENERAL_ERROR` and was not the serving path, and 7 library-exposed
 modules were absent from the foreign library while flib-only
-`Haskoki.FFI.Types` had zero in-tree importers. See gaps D1 and D4 in the
-inventory for the H3 follow-ups. Freshness: at this tree there is no
+`Haskoki.FFI.Types` had zero in-tree importers. At this tree there is no
 public library at all (`docs/private-apis.md`); the private
 `haskoki-internal` holds the 32 implementation modules, the foreign
 library bundles its own sources, and `haskoki-core` holds the pure
-core. The D1 facade row is closed (facade deleted); the
-supported-path answer to D4 is the Public Haskell surface section
-above.
+core. The facade is deleted; the Public Haskell surface section above
+names the supported path.

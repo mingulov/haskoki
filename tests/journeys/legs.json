@@ -3,28 +3,28 @@
   "clients": {
     "opensc": {
       "package": "opensc",
-      "package_version": "0.27.0~rc1-1",
+      "package_version": null,
       "runtime_argv": ["dpkg-query", "-W", "-f=${Version}", "opensc"],
-      "runtime_version": "0.27.0~rc1-1"
+      "runtime_version": null
     },
     "gnutls": {
       "package": "gnutls-bin",
-      "package_version": "3.8.12-2ubuntu1.1",
+      "package_version": null,
       "runtime_argv": ["p11tool", "--version"],
-      "runtime_version": "p11tool 3.8.12"
+      "runtime_version": null
     },
     "java": {
       "package": "default-jdk-headless",
-      "package_version": "2:1.25-77",
+      "package_version": null,
       "runtime_argv": ["java", "-version"],
-      "runtime_version": "25.0.5.1",
+      "runtime_version": null,
       "compile_target": "17"
     },
     "openssl": {
       "package": "openssl",
-      "package_version": "3.5.5-1ubuntu3.7",
+      "package_version": null,
       "runtime_argv": ["openssl", "version"],
-      "runtime_version": "OpenSSL 3.5.5"
+      "runtime_version": null
     },
     "native": {
       "package": null,

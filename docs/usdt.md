@@ -245,13 +245,11 @@ past a 2x bound (catastrophe detection, not a tight budget).
 
 - `cabal build --flags=+usdt` enables probes; without the flag the
   shim does not compile and the Haskell side stubs out.
-- CI matrix: `haskell` (default flags) plus `haskell-usdt`
-  (flag on, full 8-suite matrix incl. non-root storage), with the
-  readelf manifest gate on both halves and the bench in the
-  flag-on leg. Publication needs the flag-on leg.
-- `scripts/test-usdt-bench.sh` and `scripts/test-usdt-live.sh`
-  also run in the release-evidence manifest (17 container
-  drivers); the live recipe is the publish-time proof.
+- CI checks both halves: the `haskell` job proves that a default build has
+  no probes, the `usdt` job runs `scripts/test-usdt-bench.sh` (exact probe
+  manifest and overhead) on a `+usdt` build.
+- `scripts/test-usdt-live.sh` captures real records under gdb; the weekly
+  workflow runs it.
 - `Dockerfile` carries `systemtap-sdt-dev` (probe headers),
   `python3` (gate scripts), and `gdb` (live recipe); the drivers
   self-provision via apt on stale images and fail loudly without.

@@ -21,7 +21,7 @@
 #        KAT (proves the shipped provider executes) + finalize
 #
 #   Leg B (downloadable archive): extracts the DOWNLOADABLE bundle
-#   archive (scripts/package-release.sh output, not a prepared tree)
+#   archive (not a prepared tree)
 #   inside the bare image to a path WITH SPACES, installs ONLY the
 #   runtime system libraries (no compiler in this leg), and verifies
 #   the same closure/provider/ctl/smoke contract using a PREBUILT
@@ -34,16 +34,9 @@
 #   defaults: dist-release/haskoki-<ver from cabal>  ubuntu:26.04
 #             dist-release/haskoki-<ver>-linux-x86_64.tar.gz
 #
-# Release-evidence contract: scripts/release-evidence.sh always passes
-# all three arguments explicitly (absolute paths to the just-built
-# bundle tree and the fresh staged tarball) with
-# HASKOKI_REQUIRE_EXPLICIT_ARGS=1, under which missing arguments fail
-# instead of defaulting. The defaults above are for direct developer
-# invocation only and never satisfy the release-evidence prerequisite.
-#
 # All artifact paths are normalized to absolute paths before any
 # docker mount. The missing-tarball case fails loudly (leg B needs
-# the packaged archive; run scripts/package-release.sh first).
+# the packaged archive).
 #
 # The inner docker runs honor the standing hard rules themselves
 # (timeout -s KILL + --network host - default-bridge DNS is dead in
@@ -67,10 +60,6 @@ fail() {
   exit 1
 }
 
-if [ "${HASKOKI_REQUIRE_EXPLICIT_ARGS:-0}" = "1" ] && [ "$#" -lt 3 ]; then
-  fail "explicit artifact args required (release-evidence contract): $0 <artifact-dir> <image> <bundle-tarball>"
-fi
-
 VER=$(grep -m1 '^version:' haskoki.cabal | awk '{print $2}')
 [ -n "$VER" ] || fail "cannot parse version from haskoki.cabal"
 ART="${1:-dist-release/haskoki-$VER}"
@@ -87,7 +76,7 @@ esac
 [ -f "$ART_ABS/lib/libhaskoki.so" ] || fail "artifact missing: $ART_ABS (run: scripts/make-release.sh)"
 [ -f "$ART_ABS/smoke/release_smoke.c" ] || fail "artifact smoke missing: $ART_ABS"
 [ -x "$ART_ABS/bin/haskoki-ctl" ] || fail "artifact ctl missing: $ART_ABS"
-[ -f "$TAR_ABS" ] || fail "downloadable bundle archive missing: $TAR_ABS (run: scripts/package-release.sh)"
+[ -f "$TAR_ABS" ] || fail "downloadable bundle archive missing: $TAR_ABS"
 command -v docker >/dev/null 2>&1 || fail "docker required (host invocation)"
 command -v cc >/dev/null 2>&1 || fail "host cc required (prebuilt consumer for leg B)"
 

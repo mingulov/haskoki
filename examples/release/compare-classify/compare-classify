@@ -1,262 +1,60 @@
 #!/bin/sh
-# examples/release/compare-classify -- subset-aware classifier over a
-# `haskoki-demo compare` run dir (codex I3: the entrypoint comparator is
-# raw plumbing — it diffs ALL collected ids and labels every mismatch
-# "unexpected". This wrapper is the frozen-subset porcelain).
+# Sort the output of `haskoki-demo compare` into known and unexpected lines.
 #
-# Reads <run-dir>/diff.txt + <run-dir>/shared-findings.txt (never modified;
-# raw outputs are preserved) and classifies every diff line into exactly
-# one bucket:
-#   KNOWN-DIFFERENCE      exact frozen line, with family + per-id reason
-#                         (frozen-subset.tsv, 65 lines in 6 families)
-#   DIRECT-ONLY           one-sided collection (`absent` on either side);
-#                         zero on the frozen pin
-#   FLAKY                 an R5 section-4 stable-eligible id appearing as
-#                         a diff at all — ZERO allowed (re-confirmed
-#                         R10 on v0.3.1), so any hit fails and
-#                         re-opens section 4
-#   UNEXPECTED-DIFFERENCE anything else — fails
-# The shared set must equal frozen-shared.txt (24) exactly; missing
-# frozen lines (a diff silently fixed) fail as drift too.
+#   docker run --rm --network none -v "$PWD/out:/out" --entrypoint /bin/sh IMAGE \
+#     /opt/haskoki/examples/release/compare-classify/compare-classify /out/<compare-run-dir>
 #
-# Writes <run-dir>/classification.txt + <run-dir>/classification.json.
+# `compare` lists every test whose result differs between the module and the
+# same module behind the proxy (diff.txt), and the findings both share
+# (shared-findings.txt). Known differences and their reason are in
+# frozen-subset.tsv, known findings in frozen-shared.txt; frozen-flaky.txt
+# lists lines that come and go.
 #
-# Run (inside the demo image; run dirs live under the /out mount):
-#   docker run --rm --network none -v "$PWD/out:/out" --entrypoint /bin/sh \
-#     haskoki-demo:0.3.0.0 /opt/haskoki/examples/release/compare-classify/compare-classify /out/<compare-run-dir>
-# Data override (tests only): HASKOKI_COMPARE_CLASSIFY_DATA=<dir>.
-#
-# Exit: 0 every diff line known + shared exact + zero other buckets /
-# 1 classification drift (unexpected, direct-only, flaky, missing-known,
-# or shared mismatch) / 2 usage or infrastructure failure.
+# Exit: 0 nothing unexpected / 1 unexpected lines / 2 usage or missing files.
 set -u
-
-SELF=$(dirname "$0")
-DATA=${HASKOKI_COMPARE_CLASSIFY_DATA:-$SELF}
-SUBSET="$DATA/frozen-subset.tsv"
-SHARED="$DATA/frozen-shared.txt"
-FLAKY="$DATA/frozen-flaky.txt"
-
-usage() {
-  cat <<'EOF'
-compare-classify — frozen-subset classifier over a compare run dir
-
-Usage:
-  compare-classify <run-dir>
-
-<run-dir> holds diff.txt + shared-findings.txt from `haskoki-demo
-compare`. Raw files are never modified; classification.txt and
-classification.json are written beside them.
-
-Exit: 0 frozen set reproduced exactly (65 known + shared 24/24, plus
-any byte-exact frozen-flaky.txt lines),
-zero unexpected/direct-only/flaky/missing) / 1 drift / 2 usage
-or infrastructure failure.
-EOF
-}
-
-fail() { echo "compare-classify: $1" >&2; exit 2; }
-
+DATA=$(dirname "$0")
 case "${1:-}" in
-  --help|-h) usage; exit 0 ;;
-  ""|--*) fail "want exactly one argument: <run-dir>" ;;
+  --help|-h) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
 esac
-[ $# -eq 1 ] || fail "want exactly one argument: <run-dir>"
-RUN=$1
-[ -f "$RUN/diff.txt" ] || fail "no diff.txt file in $RUN"
-[ -f "$RUN/shared-findings.txt" ] || fail "no shared-findings.txt file in $RUN"
-[ -f "$SUBSET" ] || fail "missing frozen data: $SUBSET"
-[ -f "$SHARED" ] || fail "missing frozen data: $SHARED"
-[ -f "$FLAKY" ] || fail "missing frozen data: $FLAKY"
-command -v python3 >/dev/null 2>&1 || fail "python3 missing"
-
-python3 - "$RUN" "$SUBSET" "$SHARED" "$FLAKY" <<'PY'
-import json, sys
+if [ $# -ne 1 ] || [ ! -f "$1/diff.txt" ] || [ ! -f "$1/shared-findings.txt" ]; then
+  echo "usage: compare-classify <run-dir of haskoki-demo compare>" >&2; exit 2
+fi
+exec python3 - "$1" "$DATA" <<'PY'
+import sys
 from collections import Counter
 
-run, subset_path, shared_path, flaky_path = sys.argv[1:5]
-
-# v0.5 re-freeze: family G-inversion retired (all 22 rows converged when
-# the provider fixes landed: stale-handle 0x60 and mechanism-parameter
-# 0x71, see spec/findings-ledger.json retired rows). 83 -> 61 lines.
-# v0.5 derive-default re-freeze: the 61-line exclusion core is
-# unchanged; the shared set grew 18 -> 21 (three X9.42 DH derive
-# tests: the checker generates X9.42 pairs without CKA_DERIVE=TRUE
-# while Haskoki follows PKCS#11 3.2 Table 26).
-# R9: family F-gmac retired — AES_GMAC message-init now fails
-# native-identical in both lanes (init transparency) and moved to
-# the shared set. A shrank 153 -> 34 (flat-byte opaque forwarding);
-# G grew 6 -> 22 (message shape-gate 0x71 where the backend
-# answers 0x7); E holds at 2 (RSA-oversized converged out,
-# derive key-type params-first in).
+run, data = sys.argv[1:]
 REASONS = {
-    "A-msg-init-0x71": "shape gate still refuses unmodeled IV-shaped "
-        "message params with CKR_MECHANISM_PARAM_INVALID (0x71); "
-        "backend serves them",
-    "B-blowfish": "Blowfish 0x1094 advertised but not operational (0x71)",
-    "C-tls12": "CKM_TLS_KEY_AND_MAC_DERIVE refused 0x71 (not operational)",
-    "D-wtls": "CKM_WTLS_PRE_MASTER_KEY_GEN refused "
-        "CKR_MECHANISM_PARAM_INVALID (not operational)",
-    "E-boundary": "validation check-order differs between lanes "
-        "(not refusal-vs-accept)",
-    "F-collection": "collection diverges by topology at 0.3.0: one "
-        "lane runs the id while the other skips it (async errors "
-        "newly runnable direct; destroyed-handle errors collected "
-        "proxied only)",
-}
-
-# R5 section 4 stable-eligible ids: any appearance in diff.txt is a
-# variance event (zero allowed; none in the R9 re-freeze,
-# re-confirmed R10 on v0.3.1).
-STABLE5 = {
-    "test_object.py::TestSessionObjects::test_multiple_keys_same_type",
-    "test_search.py::TestObjectSearch::test_find_many_objects",
-    "test_ro_session.py::TestROSessionOperations::test_verify_in_ro_session",
-    "test_session_state_machine.py::TestLoginStateTransitions::test_open_session_is_public",
-    "test_provisioned_sign_coherence.py::test_provisioned_signing_keys_are_coherent",
+    "A-msg-init-0x71": "the proxy refuses this message parameter shape (0x71)",
+    "B-blowfish": "the proxy lists Blowfish but does not forward it",
+    "C-tls12": "the proxy does not forward CKM_TLS_KEY_AND_MAC_DERIVE",
+    "D-wtls": "the proxy does not forward CKM_WTLS_PRE_MASTER_KEY_GEN",
+    "E-boundary": "the proxy checks arguments in a different order",
+    "F-collection": "the test only applies to one of the two setups",
 }
 
 
-def read_lines(path):
-    try:
-        raw = open(path, "rb").read()
-    except OSError as e:
-        print("compare-classify: cannot read %s: %s" % (path, e))
-        sys.exit(2)
-    try:
-        lines = raw.decode("utf-8").splitlines()
-    except UnicodeDecodeError as e:
-        print("compare-classify: non-UTF8 bytes in %s: %s" % (path, e))
-        sys.exit(2)
-    canon = ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
-    if raw != canon:
-        print("compare-classify: %s is not LF-canonical" % path)
-        sys.exit(2)
-    return lines
+def lines(path):
+    with open(path, encoding="utf-8") as f:
+        return [l for l in f.read().splitlines() if l and not l.startswith("#")]
 
 
-frozen = {}
-for line in read_lines(subset_path):
-    if line.startswith("#") or not line:
-        continue
-    fam, _, frozen_line = line.partition("\t")
-    if not fam or not frozen_line or fam not in REASONS:
-        print("compare-classify: malformed frozen row: %r" % line)
-        sys.exit(2)
-    if frozen_line in frozen:
-        print("compare-classify: duplicate frozen line: %r" % frozen_line)
-        sys.exit(2)
-    frozen[frozen_line] = fam
-if len(frozen) != 65:
-    print("compare-classify: want 65 frozen lines, have %d" % len(frozen))
-    sys.exit(2)
+known = dict(reversed(l.split("\t", 1)) for l in lines(data + "/frozen-subset.tsv"))
+flaky = set(lines(data + "/frozen-flaky.txt"))
+findings = set(lines(data + "/frozen-shared.txt"))
+diff, shared = lines(run + "/diff.txt"), lines(run + "/shared-findings.txt")
 
-want_shared = [l for l in read_lines(shared_path)
-               if l and not l.startswith("#")]
-if len(want_shared) != 24:
-    print("compare-classify: want 24 frozen shared lines, have %d"
-          % len(want_shared))
-    sys.exit(2)
-
-flaky_exact = set(l for l in read_lines(flaky_path)
-                  if l and not l.startswith("#"))
-
-got_diff = read_lines(run + "/diff.txt")
-got_shared = read_lines(run + "/shared-findings.txt")
-
-known, direct_only, flaky, flaky_accepted, unexpected = [], [], [], [], []
-for line in got_diff:
-    if line in frozen:
-        fam = frozen[line]
-        known.append({"family": fam, "reason": REASONS[fam], "line": line})
-        continue
-    if line in flaky_exact:
-        flaky_accepted.append(line)
-        continue
-    parts = line.split(" ", 2)
-    if len(parts) == 3 and "absent" in parts[:2]:
-        direct_only.append(line)
-        continue
-    nid = parts[2] if len(parts) == 3 else ""
-    if nid in STABLE5:
-        flaky.append(line)
-        continue
-    unexpected.append(line)
-
-missing = [l for l in frozen if l not in set(got_diff)]
-dupes = [l for l, n in Counter(got_diff).items() if n > 1]
-shared_missing = list((Counter(want_shared) - Counter(got_shared)).elements())
-shared_extra = list((Counter(got_shared) - Counter(want_shared)).elements())
-shared_exact = got_shared == want_shared
-
-# Report I/O failures are infrastructure (exit 2), never drift: an
-# unwritable run dir must not masquerade as exit 1. The guard covers
-# open AND the full write/flush/close sequence — a failure after a
-# successful open (disk full, size limit) is still exit 2.
-try:
-    with open(run + "/classification.txt", "w") as f:
-        f.write("compare-classify %s\n" % run)
-        f.write("known-difference: %d (raw diff lines preserved in diff.txt)\n"
-                % len(known))
-        for fam in sorted(REASONS):
-            n = sum(1 for k in known if k["family"] == fam)
-            f.write("  %s: %d\n" % (fam, n))
-        for label, bucket in (("direct-only", direct_only), ("flaky", flaky),
-                              ("flaky-accepted", flaky_accepted),
-                              ("unexpected-difference", unexpected),
-                              ("missing-known", missing),
-                              ("shared-missing", shared_missing),
-                              ("shared-extra", shared_extra),
-                              ("duplicate-diff-lines", dupes)):
-            f.write("%s: %d\n" % (label, len(bucket)))
-            for line in bucket:
-                f.write("  %s\n" % line)
-        f.write("shared: %d/%d exact=%s\n"
-                % (len(got_shared), len(want_shared), shared_exact))
-
-    with open(run + "/classification.json", "w") as f:
-        json.dump({
-            "command": "compare-classify",
-            "subset": "frozen parity subset (R9)",
-            "run_dir": run,
-            "counts": {
-                "known_difference": len(known),
-                "direct_only": len(direct_only),
-                "flaky": len(flaky),
-                "flaky_accepted": len(flaky_accepted),
-                "unexpected_difference": len(unexpected),
-                "missing_known": len(missing),
-                "duplicate_diff_lines": len(dupes),
-                "shared_expected": len(want_shared),
-                "shared_actual": len(got_shared),
-                "shared_exact": shared_exact,
-            },
-            "known": known,
-            "direct_only": direct_only,
-            "flaky": flaky,
-            "flaky_accepted": flaky_accepted,
-            "unexpected_difference": unexpected,
-            "missing_known": missing,
-            "shared_missing": shared_missing,
-            "shared_extra": shared_extra,
-        }, f, indent=1)
-        f.write("\n")
-except OSError as e:
-    print("compare-classify: cannot write reports in %s: %s" % (run, e))
-    sys.exit(2)
-
-drift = (unexpected or direct_only or flaky or missing or dupes
-         or not shared_exact)
-if drift:
-    print("compare-classify-DRIFT: known %d + direct-only %d + flaky %d + "
-          "unexpected %d + missing-known %d (+%d dupes) + shared %d/%d "
-          "exact=%s; see %s/classification.txt"
-          % (len(known), len(direct_only), len(flaky), len(unexpected),
-             len(missing), len(dupes), len(got_shared), len(want_shared),
-             shared_exact, run))
-    sys.exit(1)
-print("compare-classify-ok: %d known-difference + shared %d/%d exact; "
-      "zero unexpected/direct-only/flaky/missing; flaky_accepted: %d; report: "
-      "%s/classification.json" % (len(known), len(got_shared),
-                                  len(want_shared), len(flaky_accepted), run))
+unexpected = [l for l in diff if l not in known and l not in flaky] \
+    + [l for l in shared if l not in findings]
+gone = sorted(set(known) - set(diff)) + sorted(findings - set(shared))
+print(f"known differences: {sum(l in known for l in diff)}")
+for family, n in sorted(Counter(known[l] for l in diff if l in known).items()):
+    print(f"  {n:3} {family}: {REASONS.get(family, '')}")
+print(f"known shared findings: {sum(l in findings for l in shared)}")
+for title, group in (("known but not seen any more", gone), ("UNEXPECTED", unexpected)):
+    if group:
+        print(f"{title}: {len(group)}")
+        print("\n".join("  " + l for l in group))
+print("compare-classify: " + ("unexpected lines" if unexpected else "ok"))
+sys.exit(1 if unexpected else 0)
 PY

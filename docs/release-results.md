@@ -80,7 +80,7 @@ cases, excluding vector corpora, stress, fuzz, and slow tests. Timeouts are
 - The short demo expects `demo-ok: 8/8 verifications hold` and exit 0.
 - Smoke expects zero findings and exit 0 in either mode.
 - Full and raw `compare` intentionally exit 1 for the documented findings.
-- The comparison classifier expects the frozen sets and exits 0.
+- The comparison classifier exits 0 when it sees only known lines.
 - Setup or argument trouble exits 2 from the image entrypoint.
 
 Mounted output contains the raw checker counters, per-case outcomes, logs,
@@ -90,7 +90,7 @@ For scale, earlier measurements took roughly 17 minutes direct/full,
 the machine. Run one checker command at a time in each container.
 
 The [GitHub workflow](publishing.md) builds one candidate image and tests
-contracts, full profiles, and comparison against the same saved bytes.
+its commands and the full comparison on it.
 Its framework jobs share the checker's pin (`3d75c264`) but select
 differently: demo full uses the CI fast marker verbatim, smoke adds
 a category match filter, and the vector lane uses its own selection

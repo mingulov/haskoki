@@ -81,27 +81,13 @@ ENV OPENSSL4_PREFIX=/opt/openssl-4.1.0
 
 # Project layer: copy the package, fetch Hackage index, build + test so the
 # image carries compiled deps and works offline on the next machine.
-WORKDIR /work
-COPY --chown=$UID:$GID haskoki.cabal cabal.project cabal.project.freeze Setup.hs ./
-COPY --chown=$UID:$GID toolchain.lock toolchain.lock
-COPY --chown=$UID:$GID README.md CHANGELOG.md SUPPORTED-HOSTS.md LICENSE ./
-COPY --chown=$UID:$GID licenses/ licenses/
-COPY --chown=$UID:$GID src/ src/
-COPY --chown=$UID:$GID core/ core/
-COPY --chown=$UID:$GID ffi/ ffi/
-COPY --chown=$UID:$GID cbits/ cbits/
-COPY --chown=$UID:$GID test/ test/
-COPY --chown=$UID:$GID tests/ tests/
-COPY --chown=$UID:$GID spec/ spec/
-COPY --chown=$UID:$GID scripts/ scripts/
-COPY --chown=$UID:$GID app/ app/
-COPY --chown=$UID:$GID tools/ tools/
-COPY --chown=$UID:$GID docs/ docs/
-COPY --chown=$UID:$GID client/ client/
-COPY --chown=$UID:$GID examples/ examples/
-# Build before testing: a fresh `cabal test all` can run haskoki-core-tests
-# before the sibling main library unit registers (Cabal-9341); the
-# explicit build first is the same workaround scripts/run-gates.sh uses.
-RUN cabal update && cabal build all --enable-tests && cabal test all
+# Dependencies only: the source is mounted at run time, so a source edit
+# never invalidates this image.
+WORKDIR /tmp/deps
+COPY --chown=$UID:$GID haskoki.cabal cabal.project cabal.project.freeze ./
+COPY --chown=$UID:$GID client/haskoki-client.cabal client/
+RUN cabal update \
+ && cabal build all --only-dependencies --enable-tests --enable-benchmarks
 
+WORKDIR /work
 CMD ["/bin/bash"]

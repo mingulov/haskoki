@@ -1,5 +1,5 @@
 -- | Ownership counter lines for the private-RTS matrix
--- (scripts/test-ownership-matrix.sh). A test is wrapped in 'counted'
+-- (scripts/test-stress.sh). A test is wrapped in 'counted'
 -- with its matrix case id and a distinct label; every
 -- 'assertZero' / 'assertCensusZero' inside it prints one
 -- @OWNERSHIP-COUNTERS case=<id> test=<label> k=v@ line and then

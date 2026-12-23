@@ -6,6 +6,9 @@ dist-newstyle/
 .superpowers/
 docs/superpowers/
 ws/
+dist-bundle/
+dist-coverage/
+.pkcs11-check/
 out/
 dist-release/
 dist-release-evidence/

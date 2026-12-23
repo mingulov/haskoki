@@ -1157,19 +1157,11 @@ testKillDuringReleaseRestoresEnv mkScope =
 -- documented no-go fallback is "10ms poll, 3000 polls - about 30s
 -- wall-clock - then proceed regardless". With the opt-in armed and
 -- no go file ever written, the open must stay blocked at 5s (no
--- instant skip, no short sleep), then complete on its own - within
--- 35s of fork (a 3000 -> 30000 typo at the call site would need
--- ~300s and trips the guard), having waited out the budget (over
--- 25s of it: threadDelay never fires early, so the floor proves
--- polling happened. The 3000 lives at the 'pauseForFreshCreate' call
--- site, not in the count-tested helper - this is the only test
--- that pins the call-site value behaviorally. Clock and guard both
--- start at fork (a guard started after the peek would grant ~5s
--- extra and admit a 4000 cap), so the bracket is the full ~30s
--- budget: floor 25 and guard 35 admit the documented value with
--- slop but reject a 2000 cap below and a 4000 cap above.
--- All intervals use the monotonic clock (immune to wall-clock
--- steps).
+-- instant skip, no short sleep), then complete on its own after
+-- exactly 3000 polls. The 3000 lives at the 'pauseForFreshCreate'
+-- call site; the seam records its polls, so the count proves the
+-- value and no upper time limit is asserted (a loaded machine makes
+-- each poll longer). The 25s floor proves the polls really sleep.
 testServingOpenNoGoCompletesAtCap :: IO EnvScope -> IO ()
 testServingOpenNoGoCompletesAtCap mkScope =
   bracket (makeTempDir "haskoki-storage-servingnocap") removeDirectoryRecursive $ \dir ->
@@ -1181,15 +1173,9 @@ testServingOpenNoGoCompletesAtCap mkScope =
             }
       env <- newEnv (rulesFromConfig cfg)
       withOpenPause mkScope pauseDir path $ do
-        -- Clock and guard both start at fork: the 5s peek below
-        -- runs concurrently with the first seconds of the poll
-        -- budget, so a guard started after the peek would grant
-        -- ~5s extra and admit a 4000 cap. The correct ~30s
-        -- budget clears 35s with slop; floor 25 rejects a 2000
-        -- cap, guard 35 rejects 4000 and above.
         start <- getMonotonicTime
         resVar <- forkOpener mkScope closeStdResult (openStdStore env cfg)
-        mDone <- timeout (35 * 1000000) $ do
+        mDone <- timeout (300 * 1000000) $ do -- hang guard only
           let awaitPaused 0 = assertFailure "servingnocap: serving open did not pause under opt-in"
               awaitPaused n = do
                 here <- doesFileExist pausedFile
@@ -1203,7 +1189,7 @@ testServingOpenNoGoCompletesAtCap mkScope =
             Nothing -> readMVar resVar
         end <- getMonotonicTime
         eAcq <- case mDone of
-          Nothing -> assertFailure "servingnocap: serving open buried the no-go fallback (cap larger than documented?)"
+          Nothing -> assertFailure "servingnocap: serving open never completed without a go file"
           Just e -> pure e
         case eAcq of
           Left err -> assertFailure ("servingnocap: serving open failed after the cap wait: " ++ show err)

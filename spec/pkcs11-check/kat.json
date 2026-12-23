@@ -1,0 +1,29 @@
+{
+ "min_passed": 86663,
+ "findings": [
+  "test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_160_HMAC]",
+  "test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_256_HMAC]",
+  "test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_384_HMAC]",
+  "test_mech_message.py::TestRegistryMessageBlake2GenericSecret::test_registry_message_blake2_generic_secret_sign[BLAKE2B_512_HMAC]",
+  "test_object.py::TestAttributeValueEncodings::test_pqc_public_value_raw_lengths[ml_dsa_44]",
+  "test_object.py::TestAttributeValueEncodings::test_pqc_public_value_raw_lengths[ml_kem_512]",
+  "test_object.py::TestAttributeValueEncodings::test_pqc_public_value_raw_lengths[slh_dsa_sha2_128s]",
+  "test_object.py::TestAttributeValueEncodings::test_private_ec_family_value_raw_known_material[ec]",
+  "test_object.py::TestAttributeValueEncodings::test_private_ec_family_value_raw_known_material[edwards]",
+  "test_object.py::TestAttributeValueEncodings::test_private_ec_family_value_raw_known_material[ml_dsa_44]",
+  "test_object.py::TestAttributeValueEncodings::test_private_ec_family_value_raw_known_material[montgomery]",
+  "test_object.py::TestAttributeValueEncodings::test_private_value_generated_imported_equivalent",
+  "test_object.py::TestAttributeValueEncodings::test_public_value_absent[ec]",
+  "test_object.py::TestAttributeValueEncodings::test_public_value_absent[edwards]",
+  "test_object.py::TestAttributeValueEncodings::test_public_value_absent[montgomery]",
+  "test_object.py::TestAttributeValueEncodings::test_public_value_absent[rsa]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[dh-import-unsealed]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[ec-import-unsealed]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[edwards-import-unsealed]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[mldsa-import-unsealed]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[mlkem-import-unsealed]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[montgomery-import-unsealed]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[slhdsa-import-unsealed]",
+  "test_sensitivity.py::TestProtectedComponentMatrix::test_unsealed_components_readable[x942-import-unsealed]"
+ ]
+}

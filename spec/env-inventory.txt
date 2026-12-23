@@ -1,9 +1,7 @@
 # Pinned environment reads for product paths.
 #
-# Every `lookupEnv` in product code (`src/`, `core/`, `ffi/`,
-# `cbits/`, `app/`, `client/`) must name one of these variables;
-# `scripts/check-scope-gate.py` refuses anything else, and refuses
-# pins that product code never reads. One variable per line; text
+# Each `lookupEnv` in product code (`src/`, `core/`, `ffi/`,
+# `cbits/`, `app/`, `client/`). One variable per line; text
 # after `#` is a note carrying the read site.
 #
 # `tests/` is out of scope for the scan: suites use computed names

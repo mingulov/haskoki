@@ -1,7 +1,6 @@
 # R-11 pre-hash probe
 
-Committed probe program behind `spec/pqc-prehash-probe-receipt.json`
-(gate: `scripts/check-prehash-receipt.py`). It answers R-11: do the
+Committed probe program behind `spec/pqc-prehash-probe-receipt.json`. It answers R-11: do the
 OpenSSL 4.1.0 ML-DSA / SLH-DSA providers ACCEPT caller-formed
 FIPS 204 HashML-DSA / FIPS 205 HashSLH-DSA encodings under
 `OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING=0` (no internal encoding)?
@@ -61,10 +60,8 @@ docker run --rm -v "$PWD/tests/c/prehash:/src:ro" -v /tmp/prehash-probe:/work \
 python3 tests/c/prehash/harness.py ML-DSA
 python3 tests/c/prehash/harness.py SLH-DSA
 
-# 4. Regenerate the receipt and re-run the gate.
+# 4. Regenerate the receipt.
 python3 tests/c/prehash/gen_receipt.py
-python3 scripts/check-prehash-receipt.py
-python3 scripts/check-prehash-receipt.py --self-test
 ```
 
 Flag overrides: `--work` (default `/tmp/prehash-probe`, mounted
