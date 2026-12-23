@@ -95,7 +95,33 @@ unverified — a missing C pin alone never makes a row model-only.
 - `CKF_LIBRARY_CANT_CREATE_OS_THREADS`: refused with
   `CKR_NEED_TO_CREATE_THREADS` (the threaded RTS needs OS threads).
   GnuTLS 3.8.9, the version of Debian 13, sets this flag, so `p11tool` and
-  other GnuTLS programs report "Thread locking error" there. OpenSC works.
+  other GnuTLS programs report "Thread locking error" there. OpenSC works, and
+  [p11-kit can run the module for GnuTLS](#gnutls-389-debian-13).
+
+## GnuTLS 3.8.9 (Debian 13)
+
+Let p11-kit run Haskoki in a process of its own, which GnuTLS reaches over a
+pipe. Install `p11-kit` and `p11-kit-modules`, and register the module with a
+`remote:` line instead of `module:`, in `~/.config/pkcs11/modules/haskoki.module`
+(for root: `/etc/pkcs11/modules/haskoki.module`):
+
+```
+remote: |p11-kit remote /opt/haskoki/lib/libhaskoki.so
+```
+
+The `haskoki.module` file that `haskoki-ctl token new` writes has a `module:`
+line: replace it with this one.
+
+```sh
+export HASKOKI_CONFIG=/path/to/haskoki.toml   # the remote process inherits it
+p11tool --list-tokens
+p11tool --login --list-all "pkcs11:token=haskoki-demo"
+```
+
+Programs then use `pkcs11:` URIs. Do not pass the module to `p11tool
+--provider`: that loads it directly again. Each client starts its own
+Haskoki process, so use a SQLite store (`haskoki-ctl token new` makes one) to
+keep keys between commands, and one client at a time.
 
 ## Fork safety
 
