@@ -90,6 +90,7 @@ module Haskoki.Der
   , montgomeryOidOfParams
   , montgomeryNameOfOid
   , ecParamsNameOfOid
+  , curveNameOf
   , montgomeryWidthOfParams
   , montgomeryPrivateDer
   , montgomeryPublicDer

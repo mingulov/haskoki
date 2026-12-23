@@ -45,6 +45,7 @@ module Haskoki.Der.Classical
   , montgomeryOidOfParams
   , montgomeryNameOfOid
   , ecParamsNameOfOid
+  , curveNameOf
   , montgomeryWidthOfParams
   , montgomeryPrivateDer
   , montgomeryPublicDer
@@ -240,9 +241,10 @@ edwardsOidOfParams bs = case find hit edwardsTable of
   Just (_, oid, _, _) -> Just oid
   Nothing -> Nothing
   where
-    hit (name, oid, _, _) = bs == name || bs == oid
+    hit (name, oid, _, _) = bs == name || bs == oid || curveNameOf bs == Just name
 
--- | Whether @CKA_EC_PARAMS@ names some curve: a served name, or a
+-- | Whether @CKA_EC_PARAMS@ names some curve: a served name (of the
+-- engine or as a curveName), or a
 -- well-formed DER OID. Malformed bytes and the representations that
 -- are not served (other names, explicit domains) do not.
 namesCurve :: ByteString -> Bool
@@ -250,7 +252,7 @@ namesCurve params = known || wellFormed
   where
     known = params `elem`
       ([n | (n, _, _, _) <- curveTable] ++ [n | (n, _, _, _) <- edwardsTable]
-        ++ [n | (n, _, _) <- montgomeryTable])
+        ++ [n | (n, _, _) <- montgomeryTable] ++ map fst curveNameForms)
     wellFormed = case BS.unpack (BS.take 2 params) of
       [tag, len]
         | tag == 0x06 -> derLength len (BS.drop 2 params)
@@ -280,14 +282,14 @@ edwardsWidthsOfParams oid = case find hit edwardsTable of
   where
     hit (_, o, _, _) = oid == o
 
--- | Resolve engine Montgomery names (@"X25519"@, ...) or raw DER
--- OIDs to the DER OID (the 'curveOidOfParams' precedent).
+-- | Resolve engine Montgomery names (@"X25519"@, ...), curveNames or
+-- raw DER OIDs to the DER OID (the 'curveOidOfParams' precedent).
 montgomeryOidOfParams :: ByteString -> Maybe ByteString
 montgomeryOidOfParams bs = case find hit montgomeryTable of
   Just (_, oid, _) -> Just oid
   Nothing -> Nothing
   where
-    hit (name, oid, _) = bs == name || bs == oid
+    hit (name, oid, _) = bs == name || bs == oid || curveNameOf bs == Just name
 
 -- | The engine Montgomery name for a DER OID ('Nothing' for
 -- foreign OIDs).
@@ -298,29 +300,34 @@ montgomeryNameOfOid oid = case find hit montgomeryTable of
   where
     hit (_, o, _) = oid == o
 
--- | The engine name for a @CKA_EC_PARAMS@ value across the
--- Weierstrass, Edwards and Montgomery tables: a DER OID, or the
--- curveName form of the Montgomery curves ('Nothing' for
--- anything else). The single
--- source shared by the core read view and the FFI wire decoder.
+-- | The engine name for a DER OID in @CKA_EC_PARAMS@ across the
+-- Weierstrass, Edwards and Montgomery tables ('Nothing' for anything
+-- else). The single source shared by the core read view and the FFI
+-- wire decoder.
+--
+-- Keys named by OID are stored under this name. A curveName is stored as
+-- the client gave it, so that it reads back and, for Edwards curves,
+-- marks an RFC 8032 key ('curveNameOf').
 ecParamsNameOfOid :: ByteString -> Maybe ByteString
 ecParamsNameOfOid oid = case curveNameOfOid oid of
   Just name -> Just name
   Nothing -> case edwardsNameOfOid oid of
     Just name -> Just name
-    Nothing -> case montgomeryNameOfOid oid of
-      Just name -> Just name
-      Nothing -> lookup oid curveNameForms
+    Nothing -> montgomeryNameOfOid oid
 
--- | The served curveName values as DER PrintableStrings. The Edwards
--- names are refused: such a key follows RFC 8032 (a parameter selects
--- Ed25519ctx, Ed448 needs one), while the OID always means pure mode,
--- and only that is served.
+-- | The engine name for a curveName (a DER PrintableString), the other
+-- form that PKCS#11 defines for Edwards and Montgomery curves.
+curveNameOf :: ByteString -> Maybe ByteString
+curveNameOf params = lookup params curveNameForms
+
+-- | The curveName values as DER PrintableStrings.
 curveNameForms :: [(ByteString, ByteString)]
 curveNameForms =
   [ (BS.pack [0x13, fromIntegral (BC8.length curveName)] <> curveName, name)
   | (curveName, name) <-
-      [("curve25519", "X25519"), ("curve448", "X448")]
+      [ ("edwards25519", "Ed25519"), ("edwards448", "Ed448")
+      , ("curve25519", "X25519"), ("curve448", "X448")
+      ]
   ]
 
 -- | Coordinate width in bytes for a DER Montgomery OID.

@@ -19,6 +19,7 @@ import Data.ByteString (ByteString)
 import Data.Char (isPrint)
 import Data.List (dropWhileEnd, intercalate, sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Encoding.Error (lenientDecode)
@@ -32,6 +33,7 @@ import Text.Printf (printf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (classNameById, keyTypeNameById)
 import Haskoki.Ctl.Init (isOption)
+import Haskoki.Der (curveNameOf)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), loadConfigFile)
 import Haskoki.Runtime.Control (Json (..), renderJson)
 import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..))
@@ -183,7 +185,7 @@ seen o = Seen
     toLowerAscii c = if c >= 'A' && c <= 'Z' then toEnum (fromEnum c + 32) else c
     strip p s = if take (length p) s == p then drop (length p) s else s
     size kt
-      | Just curve <- bytes AttrEcParams = Just (Right (printable curve))
+      | Just curve <- bytes AttrEcParams = Just (Right (printable (fromMaybe curve (curveNameOf curve))))
       | Just n <- ulong AttrParameterSet = Just (Right (parameterSet kt n))
       | Just n <- ulong AttrKemAlg = Just (Right (show n))
       | Just m <- bytes AttrModulus = Just (Left (bitLength m))
