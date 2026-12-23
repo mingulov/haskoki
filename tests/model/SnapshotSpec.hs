@@ -725,7 +725,7 @@ caseSaveQuota = do
 caseVerifySignatureUnsaveable :: IO ()
 caseVerifySignatureUnsaveable = do
   let plain = mkSlotCommon (MechanismId 0x250) OpVerify Nothing BS.empty AuthNone
-      save sc = saveOperation defaultQuotas emptyModel
+      save sc = saveOperation testMac defaultQuotas emptyModel
         (mkSession (SessionId 1)) { ssOps = insertOp (mkActiveVerify sc) emptySessionOps }
         Pkcs11_3_2 (SaveSlot SlotVerify)
   case save (setSignature "tag" plain) of
