@@ -527,128 +527,17 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 | CKM_X2RATCHET_DECRYPT | 0x00004028 | special | Signal-protocol Double Ratchet (v3.2 section 6.6) is missing: the X25519 agreement is served via the ECDH recipe, but the ratchet state machine is unmapped; beh |
 | CKM_XEDDSA | 0x00004029 | ec | XEdDSA: not in either pinned OpenSSL 4.1.0 provider signature list (default or legacy); behavior stays planned. |
 
-## Function contracts
+## Functions
 
-104 function contracts from spec/function-contracts.json 2 not-applicable, 86 planned-with-behavior, 16 unsupported-with-reason. The contract scope is planner/in-process reachability, NOT C-table routing, so the planner and C columns can differ.
-
-### C hard refusals
-
-6 C functions are refused by the C function tables with `CKR_FUNCTION_NOT_SUPPORTED` once the library is initialised (`CKR_CRYPTOKI_NOT_INITIALIZED` before): `C_GetSessionValidationFlags`, `C_LoginUser`, `C_VerifySignature`, `C_VerifySignatureFinal`, `C_VerifySignatureInit`, `C_VerifySignatureUpdate`. Two further entries (`C_GetFunctionStatus`, `C_CancelFunction`) give the mandated legacy responses and are not counted. These are the "C routing" refusals; they are a different set from the planner-unsupported contracts below. Decisions are in the [findings ledger](../spec/findings-ledger.json).
-
-| function | ordinal (3.2) | C routing | planner contract | planner reason |
-|---|---|---|---|---|
-| C_Initialize | 1 | served | planned-with-behavior |  |
-| C_Finalize | 2 | served | planned-with-behavior |  |
-| C_GetInfo | 3 | served | planned-with-behavior |  |
-| C_GetFunctionList | 4 | served | planned-with-behavior |  |
-| C_GetSlotList | 5 | served | planned-with-behavior |  |
-| C_GetSlotInfo | 6 | served | planned-with-behavior |  |
-| C_GetTokenInfo | 7 | served | planned-with-behavior |  |
-| C_GetMechanismList | 8 | served | planned-with-behavior |  |
-| C_GetMechanismInfo | 9 | served | planned-with-behavior |  |
-| C_InitToken | 10 | served | planned-with-behavior |  |
-| C_InitPIN | 11 | served | planned-with-behavior |  |
-| C_SetPIN | 12 | served | planned-with-behavior |  |
-| C_OpenSession | 13 | served | planned-with-behavior |  |
-| C_CloseSession | 14 | served | planned-with-behavior |  |
-| C_CloseAllSessions | 15 | served | unsupported-with-reason | no close-all planning (single-session close only; served above the planner by the routed entry) |
-| C_GetSessionInfo | 16 | served | planned-with-behavior |  |
-| C_GetOperationState | 17 | served | planned-with-behavior |  |
-| C_SetOperationState | 18 | served | planned-with-behavior |  |
-| C_Login | 19 | served | planned-with-behavior |  |
-| C_Logout | 20 | served | planned-with-behavior |  |
-| C_CreateObject | 21 | served | planned-with-behavior |  |
-| C_CopyObject | 22 | served | planned-with-behavior |  |
-| C_DestroyObject | 23 | served | planned-with-behavior |  |
-| C_GetObjectSize | 24 | served | planned-with-behavior |  |
-| C_GetAttributeValue | 25 | served | planned-with-behavior |  |
-| C_SetAttributeValue | 26 | served | planned-with-behavior |  |
-| C_FindObjectsInit | 27 | served | unsupported-with-reason | planner scope: one-shot find model only, no cursor state (serving cursors live in the public FFI layer above) |
-| C_FindObjects | 28 | served | planned-with-behavior |  |
-| C_FindObjectsFinal | 29 | served | unsupported-with-reason | planner scope: one-shot find model only, no cursor state (serving cursors live in the public FFI layer above) |
-| C_EncryptInit | 30 | served | planned-with-behavior |  |
-| C_Encrypt | 31 | served | planned-with-behavior |  |
-| C_EncryptUpdate | 32 | served | planned-with-behavior |  |
-| C_EncryptFinal | 33 | served | planned-with-behavior |  |
-| C_DecryptInit | 34 | served | planned-with-behavior |  |
-| C_Decrypt | 35 | served | planned-with-behavior |  |
-| C_DecryptUpdate | 36 | served | planned-with-behavior |  |
-| C_DecryptFinal | 37 | served | planned-with-behavior |  |
-| C_DigestInit | 38 | served | planned-with-behavior |  |
-| C_Digest | 39 | served | planned-with-behavior |  |
-| C_DigestUpdate | 40 | served | planned-with-behavior |  |
-| C_DigestKey | 41 | served | planned-with-behavior |  |
-| C_DigestFinal | 42 | served | planned-with-behavior |  |
-| C_SignInit | 43 | served | planned-with-behavior |  |
-| C_Sign | 44 | served | planned-with-behavior |  |
-| C_SignUpdate | 45 | served | planned-with-behavior |  |
-| C_SignFinal | 46 | served | planned-with-behavior |  |
-| C_SignRecoverInit | 47 | served | planned-with-behavior |  |
-| C_SignRecover | 48 | served | planned-with-behavior |  |
-| C_VerifyInit | 49 | served | planned-with-behavior |  |
-| C_Verify | 50 | served | planned-with-behavior |  |
-| C_VerifyUpdate | 51 | served | planned-with-behavior |  |
-| C_VerifyFinal | 52 | served | planned-with-behavior |  |
-| C_VerifyRecoverInit | 53 | served | planned-with-behavior |  |
-| C_VerifyRecover | 54 | served | planned-with-behavior |  |
-| C_DigestEncryptUpdate | 55 | served | planned-with-behavior |  |
-| C_DecryptDigestUpdate | 56 | served | planned-with-behavior |  |
-| C_SignEncryptUpdate | 57 | served | planned-with-behavior |  |
-| C_DecryptVerifyUpdate | 58 | served | planned-with-behavior |  |
-| C_GenerateKey | 59 | served | unsupported-with-reason | operation-layer behavior tested but no planCall FunctionId (served above the planner by the routed entry) (KeyManagementSpec keygen cases) |
-| C_GenerateKeyPair | 60 | served | unsupported-with-reason | operation-layer behavior tested but no planCall FunctionId (served above the planner by the routed entry) (KeyManagementSpec keypair + KEM cases) |
-| C_WrapKey | 61 | served | planned-with-behavior |  |
-| C_UnwrapKey | 62 | served | planned-with-behavior |  |
-| C_DeriveKey | 63 | served | unsupported-with-reason | operation-layer behavior tested but no planCall FunctionId (served above the planner by the routed entry) (KeyManagementSpec derive cases) |
-| C_SeedRandom | 64 | served | unsupported-with-reason | no model planning (served above the planner by the routed entry) |
-| C_GenerateRandom | 65 | served | unsupported-with-reason | no model planning (served above the planner by the routed entry) |
-| C_GetFunctionStatus | 66 | legacy response | not-applicable | legacy parallel-management entry; haskoki never enters legacy mode and the stub returns CKR_FUNCTION_NOT_PARALLEL (loader pin) |
-| C_CancelFunction | 67 | legacy response | not-applicable | legacy parallel-management entry; haskoki never enters legacy mode and the stub returns CKR_FUNCTION_NOT_PARALLEL (loader pin) |
-| C_WaitForSlotEvent | 68 | served | planned-with-behavior |  |
-| C_GetInterfaceList | 69 | served | planned-with-behavior |  |
-| C_GetInterface | 70 | served | planned-with-behavior |  |
-| C_LoginUser | 71 | hard refusal (C routing) | unsupported-with-reason | no C_LoginUser entry; role-login planning covers C_Login only |
-| C_SessionCancel | 72 | served | planned-with-behavior |  |
-| C_MessageEncryptInit | 73 | served | planned-with-behavior |  |
-| C_EncryptMessage | 74 | served | planned-with-behavior |  |
-| C_EncryptMessageBegin | 75 | served | planned-with-behavior |  |
-| C_EncryptMessageNext | 76 | served | planned-with-behavior |  |
-| C_MessageEncryptFinal | 77 | served | planned-with-behavior |  |
-| C_MessageDecryptInit | 78 | served | planned-with-behavior |  |
-| C_DecryptMessage | 79 | served | planned-with-behavior |  |
-| C_DecryptMessageBegin | 80 | served | planned-with-behavior |  |
-| C_DecryptMessageNext | 81 | served | planned-with-behavior |  |
-| C_MessageDecryptFinal | 82 | served | planned-with-behavior |  |
-| C_MessageSignInit | 83 | served | planned-with-behavior |  |
-| C_SignMessage | 84 | served | planned-with-behavior |  |
-| C_SignMessageBegin | 85 | served | planned-with-behavior |  |
-| C_SignMessageNext | 86 | served | planned-with-behavior |  |
-| C_MessageSignFinal | 87 | served | planned-with-behavior |  |
-| C_MessageVerifyInit | 88 | served | planned-with-behavior |  |
-| C_VerifyMessage | 89 | served | planned-with-behavior |  |
-| C_VerifyMessageBegin | 90 | served | planned-with-behavior |  |
-| C_VerifyMessageNext | 91 | served | planned-with-behavior |  |
-| C_MessageVerifyFinal | 92 | served | planned-with-behavior |  |
-| C_EncapsulateKey | 93 | served | unsupported-with-reason | operation-layer behavior tested but no planCall FunctionId (served above the planner by the routed entry) (KeyManagementSpec KEM encaps cases, SyntheticSpec KEM) |
-| C_DecapsulateKey | 94 | served | unsupported-with-reason | operation-layer behavior tested but no planCall FunctionId (served above the planner by the routed entry) (KeyManagementSpec KEM cases, SyntheticSpec KEM) |
-| C_VerifySignatureInit | 95 | hard refusal (C routing) | unsupported-with-reason | no validation-object verify planning |
-| C_VerifySignature | 96 | hard refusal (C routing) | unsupported-with-reason | no validation-object verify planning |
-| C_VerifySignatureUpdate | 97 | hard refusal (C routing) | unsupported-with-reason | no validation-object verify planning |
-| C_VerifySignatureFinal | 98 | hard refusal (C routing) | unsupported-with-reason | no validation-object verify planning |
-| C_GetSessionValidationFlags | 99 | hard refusal (C routing) | unsupported-with-reason | no validation-flags planning |
-| C_AsyncComplete | 100 | served | planned-with-behavior |  |
-| C_AsyncGetID | 101 | served | planned-with-behavior |  |
-| C_AsyncJoin | 102 | served | planned-with-behavior |  |
-| C_WrapKeyAuthenticated | 103 | served | planned-with-behavior |  |
-| C_UnwrapKeyAuthenticated | 104 | served | planned-with-behavior |  |
+Every function of every table is served: 68 in 2.40, 92 in 3.0, 92 in 3.1, 104 in 3.2. Two of them only give the legacy answer that the specification asks for: `C_GetFunctionStatus` and `C_CancelFunction` return `CKR_FUNCTION_NOT_PARALLEL`.
 
 Release-wide limitations (reviewed, non-generated):
 
 - C surface: the default config serves 1 slot with its token (a
   `[tokens]` catalog serves N slots; see [host requirements](../SUPPORTED-HOSTS.md)
   and [token provisioning](demo-walkthrough.md#token-provisioning-and-state)). Real C-surface crypto routes
-  over the 338-row tested catalog; genuinely unsupported calls
-  keep their documented refusals.
+  over the 338-row tested catalog; an unsupported mechanism is
+  refused with `CKR_MECHANISM_INVALID`.
 - `haskoki-ctl scenario run` simulates against an owned in-memory
   model; it never controls another live process.
 - No certification, FIPS, Common Criteria, or production-security
