@@ -1,33 +1,41 @@
 # Observing PKCS#11 calls with p11scope
 
-[p11scope](https://github.com/mingulov/p11scope) can observe PKCS#11 calls
-on a Linux host. It is useful for seeing which calls a client makes while
-Haskoki handles a workload. It runs separately and is not required by the
-Haskoki demo image.
+[p11scope](https://github.com/mingulov/p11scope) shows which PKCS#11 calls a
+Linux program makes, with mechanisms, latency and errors. It watches with
+eBPF, so neither the program nor Haskoki is changed. It needs a 6.6 or newer
+kernel and root (or the capabilities its documentation lists); Haskoki and
+your client stay ordinary user processes.
 
-Start with p11scope's setup instructions and `doctor` command. Capture
-requires its Linux/eBPF prerequisites and observer privileges; the Haskoki
-workload can remain an ordinary unprivileged container. Select the workload's
-actual process or cgroup, including descendants, using the installed
-version's `profile --help`.
+Install p11scope as its [README](https://github.com/mingulov/p11scope#install)
+says, then check the host with `sudo p11scope doctor`.
 
-A full checker run provides a longer observation window than the short
-demo. Keep its reports in a host directory:
+## One session
+
+Make a token with keys from the unpacked Haskoki bundle:
 
 ```sh
-# HASKOKI_IMAGE is selected in Try Haskoki.
-mkdir -p out
-docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD/out:/out" "$HASKOKI_IMAGE" \
-  check --mode direct --profile full
+haskoki-0.8.0.0/bin/haskoki-ctl token new --dir /tmp/hsk --seed-keys
+. /tmp/hsk/env.sh
+printf 'hello' > /tmp/hsk/message.txt
 ```
 
-That profile intentionally exits 1 for documented findings; see
-[release results](release-results.md). Start the observer from another
-terminal while it runs.
+Run one signature under observation. `run` starts the program after the probes
+are in place, so no call is missed, and under `sudo` the program runs as you
+again:
 
-Read the capture's completeness, discovery gaps, attach refusals, and
-unattributed counts before drawing conclusions. An empty mechanism table
-need not mean no crypto happened. Provider-call latency also does not
-measure a complete proxy round trip. These limits belong in any shared
-trace result, together with the observer and workload versions.
+```sh
+sudo --preserve-env=HASKOKI_CONFIG p11scope run \
+  --module "$HASKOKI_MODULE" -o /tmp/hsk/report.json -- \
+  pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234 \
+    --sign --mechanism ECDSA-SHA256 --id 02 \
+    --input-file /tmp/hsk/message.txt --output-file /tmp/hsk/signature.bin
+```
+
+The terminal summary lists the functions called, how often, their results and
+their times; `report.json` has the full record. To watch a program that is
+already running, use `sudo p11scope profile --pid <PID> --duration 60s`.
+
+Read the completeness notes of a capture (`PARTIAL`, gaps) before drawing
+conclusions from a missing call. Haskoki in a container is observed from the
+host in the same way; through `pkcs11-proxy-ng`, the calls you see in the
+daemon do not include the time spent in transport.
