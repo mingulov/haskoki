@@ -81,6 +81,7 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | I want to... | Start here |
 | --- | --- |
 | Generate a key and sign something myself | [Hands-on guide](docs/try-it.md#try-pkcs11-tool-yourself) |
+| See how my client copes with errors, lost sessions or a pulled token | [Live control](docs/live-control.md) |
 | Try the checker or another process | [Checker and remoting](docs/try-it.md) |
 | Understand the project and its creation | [Development story](docs/haskoki-creation-story.md) |
 | Load it in my own application | [Native reference](docs/demo-walkthrough.md) and [host requirements](SUPPORTED-HOSTS.md) |
