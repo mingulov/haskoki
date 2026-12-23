@@ -3,9 +3,10 @@
 Two header mechanisms with the empty parameter shape -
 @no-params\/1@:
 
-* @CKM_RSA_X9_31@ signs caller-hashed digests (the input length
-  selects the X9.31 hash identifier: 20\/32\/48\/64 bytes map to
-  SHA-1\/SHA-256\/SHA-384\/SHA-512; every other length refuses -
+* @CKM_RSA_X9_31@ signs caller-hashed digests, bare or followed
+  by the hash identifier byte as the standard describes the input
+  (the digest length selects the hash: 20\/32\/48\/64 bytes map
+  to SHA-1\/SHA-256\/SHA-384\/SHA-512; anything else refuses -
   the pinned provider has no hash id for it, proven by probe);
 * @CKM_SHA1_RSA_X9_31@ hashes the message with SHA-1, then
   signs with X9.31 padding.
@@ -43,6 +44,7 @@ module Haskoki.Recipe.RsaX931
   , rsaX931ParamsValid
   , rsaX931DigestOfLen
   , x931Digests
+  , rsaX931BareDigest
   ) where
 
 import qualified Data.ByteString as BS
@@ -85,6 +87,17 @@ x931Digests =
 -- | The digest stem for a raw-input length, if servable.
 rsaX931DigestOfLen :: Int -> Maybe Text
 rsaX931DigestOfLen n = lookup n x931Digests
+
+-- | Drop the hash identifier byte from a raw input that carries
+-- the one matching its digest length (the provider appends it
+-- again while padding). Anything else passes through untouched.
+rsaX931BareDigest :: ByteString -> ByteString
+rsaX931BareDigest input = case BS.unsnoc input of
+  Just (digest, hashId)
+    | lookup (BS.length digest) hashIds == Just hashId -> digest
+  _ -> input
+  where
+    hashIds = [(20, 0x33), (32, 0x34), (48, 0x36), (64, 0x35)]
 
 -- | The two covered mechanisms.
 rsaX931Recipes :: [RsaX931Recipe]

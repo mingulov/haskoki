@@ -2499,6 +2499,20 @@ caseDriverX931 = withBackend $ \env -> do
   vBad <- runEffect env res
     (FxVerify raw (Just pubOid) BS.empty d32 (BS.map complement s1))
   assertEqual "tamper refuses" (GotValid False) vBad
+  -- The standard's input is the digest plus the hash identifier;
+  -- it signs exactly as the bare digest does.
+  s1t <- runEffect env res
+    (FxSign raw (Just privOid) BS.empty (d32 <> BS.singleton 0x34))
+    >>= expectBytes
+  assertEqual "trailer form matches" s1 s1t
+  vT <- runEffect env res
+    (FxVerify raw (Just pubOid) BS.empty (d32 <> BS.singleton 0x34) s1)
+  assertEqual "trailer form verifies" (GotValid True) vT
+  wrongId <- runEffect env res
+    (FxSign raw (Just privOid) BS.empty (d32 <> BS.singleton 0x33))
+  case wrongId of
+    GotCryptoError (CryptoUnsupported _ _) -> pure ()
+    other -> assertFailure ("expected Unsupported, got: " ++ show other)
   badLen <- runEffect env res
     (FxSign raw (Just privOid) BS.empty (BS.replicate 28 0xAA))
   case badLen of

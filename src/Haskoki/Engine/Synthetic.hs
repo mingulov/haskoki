@@ -129,6 +129,7 @@ import Haskoki.Engine.Synthetic.PureOps
 import Haskoki.Operation.KeyManagement
   (genericSecretKeygenMaxBytes, genericSecretKeygenMinBytes)
 import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
+import Haskoki.Recipe.RsaX931 (rsaX931BareDigest)
 import Haskoki.Types (EngineResourceId (..))
 
 
@@ -245,8 +246,9 @@ instance CryptoBackend Synthetic where
           then pure (B.EngineOk True)
           else pure (B.EngineFail (BackendAuthFailed "macVerify"))
 
-  sign be spec key msg = runGuarded be "sign" (sigSupported be spec) $ \env ->
-    case dsaFloor spec msg <|> x931Floor spec msg <|> prehashFloor spec msg of
+  sign be spec key input = runGuarded be "sign" (sigSupported be spec) $ \env ->
+    let msg = x931Message spec input
+    in case dsaFloor spec msg <|> x931Floor spec msg <|> prehashFloor spec msg of
       Just why -> pure (B.EngineFail (BackendBadParam "sign" why))
       Nothing -> do
         mkey <- resolveKeyBytes env key
@@ -255,7 +257,8 @@ instance CryptoBackend Synthetic where
           B.EngineOk kb ->
             pure (B.EngineOk (classSignFor spec (signIdentity kb) msg))
 
-  verify be spec key msg sig = runGuarded be "verify" (sigSupported be spec) $ \env -> do
+  verify be spec key input sig = runGuarded be "verify" (sigSupported be spec) $ \env -> do
+    let msg = x931Message spec input
     mkey <- resolveKeyBytes env key
     case mkey of
       B.EngineFail err -> pure (B.EngineFail err)
@@ -930,3 +933,9 @@ runGuarded (SynthBackend env) op miss action = case miss of
     if closed
       then pure (B.EngineFail (BackendInvalidState op "backend is closed"))
       else action env
+
+-- | The raw X9.31 row signs the bare digest, whichever input form
+-- the caller used (mirrors the real backend).
+x931Message :: SigSpec -> ByteString -> ByteString
+x931Message (SigRSA_X931 Nothing) msg = rsaX931BareDigest msg
+x931Message _ msg = msg
