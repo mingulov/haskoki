@@ -502,12 +502,12 @@
       ]
     },
     {
-      "c_route": "no-plan + c-table:std_GetOperationState",
-      "contract": "unsupported-with-reason",
+      "c_route": "above-planner + c-table:std_GetOperationState",
+      "contract": "planned-with-behavior",
       "csv_acceptance": [
         "A24"
       ],
-      "entry": "none",
+      "entry": "haskoki-export:haskoki_std_get_operation_state",
       "first_layout": "CK_FUNCTION_LIST",
       "layouts": [
         "2.40",
@@ -517,21 +517,25 @@
       ],
       "name": "C_GetOperationState",
       "ordinal_3_2": 17,
-      "reason": "no C_GetOperationState framing; engine snapshot machinery is tested but unwired to this entry",
+      "reason": null,
       "test_evidence": [
         {
+          "suite": "haskoki-model-tests",
+          "spec": "tests/model/SnapshotSpec.hs"
+        },
+        {
           "suite": "test-consumers.sh",
-          "spec": "tests/c/consumer_errors.c"
+          "spec": "tests/c/consumer_streaming.c"
         }
       ]
     },
     {
-      "c_route": "no-plan + c-table:std_SetOperationState",
-      "contract": "unsupported-with-reason",
+      "c_route": "above-planner + c-table:std_SetOperationState",
+      "contract": "planned-with-behavior",
       "csv_acceptance": [
         "A24"
       ],
-      "entry": "none",
+      "entry": "haskoki-export:haskoki_std_set_operation_state",
       "first_layout": "CK_FUNCTION_LIST",
       "layouts": [
         "2.40",
@@ -541,11 +545,15 @@
       ],
       "name": "C_SetOperationState",
       "ordinal_3_2": 18,
-      "reason": "no C_SetOperationState framing; engine snapshot machinery is tested but unwired to this entry",
+      "reason": null,
       "test_evidence": [
         {
+          "suite": "haskoki-model-tests",
+          "spec": "tests/model/SnapshotSpec.hs"
+        },
+        {
           "suite": "test-consumers.sh",
-          "spec": "tests/c/consumer_errors.c"
+          "spec": "tests/c/consumer_streaming.c"
         }
       ]
     },

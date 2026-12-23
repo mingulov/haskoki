@@ -263,6 +263,12 @@ PLANNED = {
     "C_SessionCancel": ("planCall:F_SessionCancel",
                         [("haskoki-model-tests", "tests/model/SessionCancelSpec.hs"),
                          ("test-consumers.sh", "tests/c/consumer_session_cancel.c")]),
+    "C_GetOperationState": ("haskoki-export:haskoki_std_get_operation_state",
+                            [("haskoki-model-tests", "tests/model/SnapshotSpec.hs"),
+                             ("test-consumers.sh", "tests/c/consumer_streaming.c")]),
+    "C_SetOperationState": ("haskoki-export:haskoki_std_set_operation_state",
+                            [("haskoki-model-tests", "tests/model/SnapshotSpec.hs"),
+                             ("test-consumers.sh", "tests/c/consumer_streaming.c")]),
     "C_WrapKey": ("c-table:std_WrapKey",
                 [("haskoki-model-tests", "tests/model/KeyManagementSpec.hs"),
                  ("test-consumers.sh", "tests/c/consumer_roundtrip.c")]),
@@ -377,10 +383,6 @@ UNSUPPORTED = {
                     "C_Login only"),
     "C_CloseAllSessions": ("no close-all planning (single-session close only; "
                            "served above the planner by the routed entry)"),
-    "C_GetOperationState": ("no C_GetOperationState framing; engine snapshot "
-                            "machinery is tested but unwired to this entry"),
-    "C_SetOperationState": ("no C_SetOperationState framing; engine snapshot "
-                            "machinery is tested but unwired to this entry"),
     "C_FindObjectsInit": "planner scope: one-shot find model only, no cursor state (serving cursors live in the public FFI layer above)",
     "C_FindObjectsFinal": "planner scope: one-shot find model only, no cursor state (serving cursors live in the public FFI layer above)",
     # Recover rows live in PLANNED (wired + executed).
@@ -424,10 +426,6 @@ MODEL_ONLY = frozenset({"C_GetInfo", "C_GetSlotList"})
 REFUSAL_EVIDENCE = {
     "C_CloseAllSessions": [("test-consumers.sh",
                             "tests/c/consumer_discovery.c")],
-    "C_GetOperationState": [("test-consumers.sh",
-                             "tests/c/consumer_errors.c")],
-    "C_SetOperationState": [("test-consumers.sh",
-                             "tests/c/consumer_errors.c")],
     "C_FindObjectsInit": [("test-consumers.sh",
                            "tests/c/consumer_find_sealed.c")],
     "C_FindObjectsFinal": [("test-consumers.sh",
