@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 2
 
 if [ $# -eq 0 ]; then
   set -- test-loader test-c-abi "test-c-abi --negative" test-c-output test-c-mutexes \
-    test-consumers test-client test-crypto-routed test-sim-threaded test-finalize-race \
+    test-consumers test-client test-token-new test-crypto-routed test-sim-threaded test-finalize-race \
     test-async-attached test-async-detached test-control-events test-lifecycle
   if [ -x "${HASKOKI_PROXY_DIR:-/opt/pkcs11-proxy-ng}/pkcs11-proxy-ng" ]; then
     set -- "$@" test-proxy-parity

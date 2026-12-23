@@ -64,6 +64,7 @@ import Haskoki.Ctl.Doctor (doctorCommand)
 import Haskoki.Ctl.Init (initCommand, isOption)
 import Haskoki.Ctl.Live (liveCommand)
 import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
+import Haskoki.Ctl.Token (tokenNewCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
 import Haskoki.Runtime.SimCkr
@@ -125,6 +126,8 @@ ctlHelp = unlines
   , "Usage:"
   , "  haskoki-ctl config check --config FILE"
   , "  haskoki-ctl config init --output FILE [--force]"
+  , "  haskoki-ctl token new --dir DIR [--label NAME] [--user-pin PIN] [--so-pin PIN]"
+  , "                        [--slots N] [--seed-keys] [--import FILE.pem ...]"
   , "  haskoki-ctl capabilities --config FILE [--json]"
   , "  haskoki-ctl doctor SYMPTOM"
   , "  haskoki-ctl scenario run --config FILE --scenario FILE"
@@ -169,6 +172,7 @@ runCtl ("config" : "check" : rest) = do
            ++ " interfaces=" ++ show (cfgInterfaces cfg)
            ++ " storage.allow_env_seams=" ++ show (scAllowEnvSeams (cfgStorage cfg)) ++ "\n") "")
 runCtl ("config" : "init" : rest) = toCtlExit <$> initCommand rest
+runCtl ("token" : "new" : rest) = toCtlExit <$> tokenNewCommand rest
 runCtl ("capabilities" : rest) = do
   case flag "--config" rest of
     Nothing -> pure (CtlExit 2 "" "capabilities needs --config FILE\n")

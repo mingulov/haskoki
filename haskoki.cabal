@@ -282,6 +282,7 @@ library haskoki-internal
     Haskoki.Ctl.Init
     Haskoki.Ctl.Live
     Haskoki.Ctl.Store
+    Haskoki.Ctl.Token
     Haskoki.FFI.Async
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
@@ -370,6 +371,7 @@ library haskoki-internal
     cbits/notify_guard.c
     cbits/table_mint.c
     cbits/context_registry.c
+    cbits/ctl_token.c
   include-dirs:
     cbits
     spec/vendor
