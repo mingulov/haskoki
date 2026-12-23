@@ -73,6 +73,7 @@ module Haskoki.Der
   , slhdsaOidOfCkp
   , unwrapEcPoint
   , unwrapEdwardsPoint
+  , edwardsPointOnCurve
   , unwrapMontgomeryPoint
   , curveOidOfParams
   , curveCoordLen

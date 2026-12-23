@@ -18,6 +18,7 @@ import qualified Data.ByteString.Char8 as BS8
 import Data.Char (digitToInt, isHexDigit)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Data.Maybe (isJust)
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
@@ -26,7 +27,8 @@ import Test.Tasty.HUnit
 import Haskoki.Attribute
   (AttributeResult (..), AttributeType (..), AttributeValue (..),
    PartialReads (..), decodeValue, encodeValue, getAttributes)
-import Haskoki.Der (curveCoordLen, curveOidOfParams, curveOrderLen, curveOrderOfOid, curveTable, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecPublicDer, eddsaPkcs8Fields, eddsaPrivateDer, eddsaPublicDer, eddsaSpkiFields, edwardsNameOfOid, edwardsOidOfParams, edwardsTable, edwardsWidthsOfParams, mldsaOidOfCkp, montgomeryNameOfOid, montgomeryOidOfParams, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomeryPublicDer, montgomerySpkiFields, montgomeryTable, montgomeryWidthOfParams, mldsaPkcs8Fields, mldsaPrivateDer, mldsaPublicDer, mldsaSpkiFields, mldsaTable, mldsaWidthsOfOid, mlkemEkWellFormed, mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPrivateDer, mlkemPublicDer, mlkemSpkiFields, mlkemTable, mlkemWidthsOfOid, parseDsaParams, slhdsaCkpOfOid, slhdsaPkcs8Fields, slhdsaSpkiFields, unwrapEcPoint, unwrapEdwardsPoint, unwrapMontgomeryPoint)
+import Haskoki.Attribute.Generated (keyTypeNameById)
+import Haskoki.Der (curveCoordLen, curveOidOfParams, curveOrderLen, curveOrderOfOid, curveTable, derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecPrivateDer, ecPublicDer, eddsaPkcs8Fields, eddsaPrivateDer, eddsaPublicDer, eddsaSpkiFields, edwardsNameOfOid, edwardsOidOfParams, edwardsTable, edwardsWidthsOfParams, mldsaOidOfCkp, montgomeryNameOfOid, montgomeryOidOfParams, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomeryPublicDer, montgomerySpkiFields, montgomeryTable, montgomeryWidthOfParams, mldsaPkcs8Fields, mldsaPrivateDer, mldsaPublicDer, mldsaSpkiFields, mldsaTable, mldsaWidthsOfOid, mlkemEkWellFormed, mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPrivateDer, mlkemPublicDer, mlkemSpkiFields, mlkemTable, mlkemWidthsOfOid, parseDsaParams, slhdsaCkpOfOid, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint, unwrapEcPoint, unwrapEdwardsPoint, unwrapMontgomeryPoint)
 import Haskoki.Engine.Backend
   (CryptoBackend (..), DhSpec (..), DigestAlg (..), EcSpec (..),
    EngineResult (..), KemSpec (..), KeyMaterial (..), PqcKemAlg (..), PqcSigAlg (..), SigSpec (..))
@@ -35,7 +37,7 @@ import Haskoki.FFI.Standard (checkImportedKey, decodeNativeValue, ecParamsFromWi
 import Haskoki.Model
   (Model, ObjectState (..), SessionState, addToken, emptyModel,
    lookupSession)
-import Haskoki.Object (decodeHandle, planCopyObject, planCreateObject, planFindObjects, planGetAttributes, readView, resolveHandle, viewForFind)
+import Haskoki.Object (decodeHandle, isAsymmetricKeyType, planCopyObject, planCreateObject, planFindObjects, planGetAttributes, readView, resolveHandle, viewForFind)
 import Haskoki.Operation.Derive (encodeDeriveParams, planDerive, pubPrivMech)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Operation.KeyManagement
@@ -75,6 +77,8 @@ spec = testGroup "key import"
   , testCase "keys without a CKA_VALUE report none" caseNoValueAttribute
   , testCase "a private key seed must match its value" caseSeedMatchesValue
   , testCase "a seed alone imports the expanded private key" caseSeedOnlyImport
+  , testCase "off-curve public points refuse on every curve" caseOffCurvePoints
+  , testCase "asymmetric classes refuse symmetric key types" caseClassTypePairs
   , testCase "read and find agree over the fixture objects" caseReadFindAgreement
   , testCase "read view names every served curve OID" caseViewNamesAllCurves
   , testCase "find view agrees with read view on named attributes" caseViewForFindAgreement
@@ -629,6 +633,10 @@ caseRsaImportModulusBits = do
   m0 <- seedModel
   st <- getSession m0
   (_, _, pubAttrs) <- doCreate m0 st rsaPubTmpl
+  -- The size is output only: a template may not carry it, even right.
+  mapM_ (\bits -> expectReject CKR_TEMPLATE_INCONSISTENT
+      (planCreateObject m0 st (rsaPubTmpl ++ [(AttrModulusBits, ValULong bits)])))
+    [2048, 1024]
   assertEqual "public modulus bits"
     (Just (ValULong 2048))
     (Map.lookup AttrModulusBits pubAttrs)
@@ -1144,6 +1152,62 @@ caseSeedOnlyImport = withRealEnv $ \env -> do
   expectReject CKR_TEMPLATE_INCONSISTENT =<< checkedCreate env m0 st
     (filter ((/= AttrValue) . fst) (slhdsaPrivTmpl (fromIntegral ckp) slhRaw)
       ++ [(AttrSeed, ValBytes (BS.take 48 slhRaw))])
+
+-- | A public point must lie on its curve: checked for every served
+-- Weierstrass and Edwards curve with the public key of scalar 1 and
+-- a point one bit away. Every X25519/X448 value of the right width
+-- is a valid u-coordinate, so those stay accepted.
+caseOffCurvePoints :: IO ()
+caseOffCurvePoints = withRealEnv $ \env -> do
+  m0 <- seedModel
+  st <- getSession m0
+  let set t v = map (\(t', v') -> (t', if t' == t then ValBytes v else v'))
+      create tmpl = checkedCreate env m0 st tmpl
+      onCurve label res = case res of
+        Immediate c -> assertEqual (label ++ " on curve") CKR_OK (pcCode c)
+        Reject rej -> assertFailure (label ++ " on curve: " ++ show (rejReasons rej))
+        Execute _ _ -> assertFailure (label ++ ": must not execute")
+      offCurve label res = case res of
+        Reject rej -> assertEqual (label ++ " off curve") CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
+        _ -> assertFailure (label ++ " off curve: accepted")
+      flipLast p = BS.init p <> BS.singleton (complement (BS.last p))
+  mapM_ (\(name, oid, _, orderW) -> do
+    let scalar = BS.replicate (orderW - 1) 0 <> BS.singleton 1
+        label = BS8.unpack name
+    r <- pubFromPriv env (KeyDer (ecPrivateDer oid scalar))
+    point <- case r of
+      EngineOk spki | Just p <- spkiPoint spki -> pure p
+      other -> assertFailure (label ++ ": no public key: " ++ show other) >> undefined
+    let tmpl p = set AttrEcParams oid (set AttrEcPoint (derOctet p) ecPubTmpl)
+    onCurve label =<< create (tmpl point)
+    offCurve label =<< create (tmpl (flipLast point))) curveTable
+  mapM_ (\(name, oid, w, _) -> do
+    let label = BS8.unpack name
+        tmpl p = set AttrEcParams oid (set AttrEcPoint p eddsaPubTmpl)
+    -- Public keys of several seeds cover both signs of x.
+    mapM_ (\b -> do
+      r <- pubFromPriv env (KeyDer (eddsaPrivateDer oid (BS.replicate w b)))
+      case r of
+        EngineOk spki | Just (_, p) <- eddsaSpkiFields spki -> onCurve label =<< create (tmpl p)
+        other -> assertFailure (label ++ ": no public key: " ++ show other)) [1 .. 8]
+    -- y = 2 has no matching x on either curve; all-ones exceeds the field.
+    mapM_ (\p -> offCurve label =<< create (tmpl p))
+      [BS.singleton 2 <> BS.replicate (w - 1) 0, BS.replicate w 0xff]) edwardsTable
+  onCurve "X25519" =<< create xdhPubTmpl
+  onCurve "X25519" =<< create (set AttrEcPoint (BS.singleton 2 <> BS.replicate 31 0) xdhPubTmpl)
+
+-- | A public or private object needs an asymmetric key type.
+caseClassTypePairs :: IO ()
+caseClassTypePairs = do
+  m0 <- seedModel
+  st <- getSession m0
+  mapM_ (\(cls, kty) ->
+    expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+      [ (AttrClass, ValULong cls), (AttrKeyType, ValULong kty)
+      , (AttrToken, ValBool False), (AttrValue, ValBytes (BS.replicate 16 7)) ]))
+    [ (cls, kty) | cls <- [ckoPublicKey, ckoPrivateKey]
+    , kty <- filter (not . isAsymmetricKeyType)
+        [k | k <- [0 .. 0x80], isJust (keyTypeNameById k)] ]
 
 caseReadFindAgreement :: IO ()
 caseReadFindAgreement = do

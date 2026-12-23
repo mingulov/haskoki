@@ -28,6 +28,7 @@ module Haskoki.Der.Classical
   , eddsaPkcs8Fields
   , unwrapEcPoint
   , unwrapEdwardsPoint
+  , edwardsPointOnCurve
   , unwrapMontgomeryPoint
   , curveOidOfParams
   , curveCoordLen
@@ -333,6 +334,32 @@ unwrapEdwardsPoint seedW bs
   | otherwise = do
       body <- whole 0x04 bs
       if BS.length body == seedW then Just body else Nothing
+
+-- | Whether raw point bytes decode to a point on the Edwards curve
+-- of the given DER OID (RFC 8032 sections 5.1.3 and 5.2.3): the
+-- y-coordinate is reduced and a matching x exists. The engine loads
+-- any bytes of the right width, so the check is made here.
+edwardsPointOnCurve :: ByteString -> ByteString -> Bool
+edwardsPointOnCurve oid bs = case edwardsNameOfOid oid of
+  Just "Ed25519" -> onCurve (2 ^ (255 :: Int) - 19) 255 (\p y2 ->
+    -- d = -121665/121666; both sides scaled by the denominator.
+    ((y2 - 1) * 121666 `mod` p, (121666 - 121665 * y2) `mod` p))
+  Just "Ed448" -> onCurve (2 ^ (448 :: Int) - 2 ^ (224 :: Int) - 1) 455 (\p y2 ->
+    ((1 - y2) `mod` p, (1 + 39081 * y2) `mod` p))
+  _ -> False
+  where
+    encoded = BS.foldr (\b acc -> toInteger b + 256 * acc) 0 bs :: Integer
+    onCurve p signBit xSquared =
+      let (sign, y) = encoded `divMod` (2 ^ (signBit :: Int))
+          (u, v) = xSquared p (y * y `mod` p)
+          euler = powMod p (u * v `mod` p) ((p - 1) `div` 2)
+      in y < p && (if u == 0 then sign == 0 else euler == 1)
+    powMod :: Integer -> Integer -> Integer -> Integer
+    powMod m = go 1
+      where
+        go acc _ 0 = acc
+        go acc b e =
+          go (if odd e then acc * b `mod` m else acc) (b * b `mod` m) (e `div` 2)
 
 -- | Unwrap a @CKA_EC_POINT@ value for a @CKK_EC_MONTGOMERY@ key
 -- against the expected coordinate width. Raw RFC 7748 bytes
