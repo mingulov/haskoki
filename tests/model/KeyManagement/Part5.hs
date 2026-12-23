@@ -15,7 +15,7 @@ module KeyManagement.Part5
   , caseRealHkdfVector
   , caseRealHkdfExtractExpand
   , caseRealHkdfMultiPrf
-  , caseHkdfExtractOnlyRefused
+  , caseHkdfExtractOnly
   , caseHkdfDataPlans
   , caseRealHkdfDataVector
   , caseSp800Plans
@@ -44,6 +44,7 @@ module KeyManagement.Part5
   , caseKemKeygenParamSet
   ) where
 
+import Control.Monad (forM_)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -744,8 +745,8 @@ caseRealHkdfMultiPrf = withRealEnv $ \env -> do
   Just ost2 <- pure (resolveHandle m3 h2)
   assertEqual "HKDF-SHA-512 OKM" (Just sha512Okm) (keyBytesOf ost2)
 
-caseHkdfExtractOnlyRefused :: IO ()
-caseHkdfExtractOnlyRefused = do
+caseHkdfExtractOnly :: IO ()
+caseHkdfExtractOnly = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   (m1, baseH) <- plantKey m0 st
@@ -754,17 +755,38 @@ caseHkdfExtractOnlyRefused = do
     , (AttrToken, ValBool False)
     , (AttrDerive, ValBool True)
     ] rfcIkm
-  let kid =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrValueLen, ValULong 32)
-        , (AttrToken, ValBool False)
-        ]
-      blob = encodeDeriveParams (encodeHkdfInfo 4 0x01 BS.empty BS.empty) [kid]
-  case planDerive defaultRules m1 st hkdfDeriveMech baseH blob of
-    KeyDenied (KeyDeny code _) ->
-      assertEqual "extract-only code" CKR_MECHANISM_PARAM_INVALID code
-    other -> assertFailure ("extract-only must deny, got: " ++ show other)
+  let kid ty = [ (AttrClass, ValULong ckoSecretKey)
+               , (AttrKeyType, ValULong ty)
+               , (AttrToken, ValBool False)
+               ]
+      dat = [ (AttrClass, ValULong ckoData), (AttrToken, ValBool False) ]
+      -- The info string plays no part in the extract stage.
+      frame t = encodeDeriveParams
+        (encodeHkdfInfo 4 0x01 rfcSalt rfcInfo) [t]
+      len n = [(AttrValueLen, ValULong n)]
+  forM_ [ (hkdfDeriveMech, kid ckkGenericSecret)
+        , (hkdfDeriveMech, kid ckkHkdf)
+        , (hkdfDeriveMech, kid ckkGenericSecret ++ len 32)
+        , (hkdfDataMech, dat)
+        ] $ \(mech, tmpl) ->
+    case planDerive defaultRules m1 st mech baseH (frame tmpl) of
+      KeyEffect pw fx -> do
+        res <- answerReal env m1 fx
+        c <- finishCommit m1 st pw res 1
+        h <- handleOf (pcOutputs c !! 0)
+        m2 <- expectRight (publishDelta m1 (pcDelta c))
+        Just ost <- pure (resolveHandle m2 h)
+        assertEqual "RFC 5869 A.1 PRK" (Just rfcPrk) (keyBytesOf ost)
+        assertEqual "length" (Just (ValULong 32))
+          (Map.lookup AttrValueLen (osAttrs ost))
+      other -> assertFailure ("extract-only must plan: " ++ show other)
+  -- The PRK has the length of the hash, no other.
+  forM_ [16, 64] $ \n ->
+    case planDerive defaultRules m1 st hkdfDeriveMech baseH
+        (frame (kid ckkGenericSecret ++ len n)) of
+      KeyDenied (KeyDeny code _) ->
+        assertEqual "other length" CKR_TEMPLATE_INCONSISTENT code
+      other -> assertFailure ("other length must deny: " ++ show other)
 
 caseHkdfDataPlans :: IO ()
 caseHkdfDataPlans = do
@@ -815,11 +837,6 @@ caseHkdfDataPlans = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "missing length code" CKR_TEMPLATE_INCOMPLETE code
     other -> assertFailure ("missing length must deny, got: " ++ show other)
-  case planDerive defaultRules m2 st hkdfDataMech baseH
-      (encodeDeriveParams (encodeHkdfInfo 4 0x01 BS.empty BS.empty) [dat]) of
-    KeyDenied (KeyDeny code _) ->
-      assertEqual "extract-only code" CKR_MECHANISM_PARAM_INVALID code
-    other -> assertFailure ("extract-only must deny, got: " ++ show other)
   -- A history attribute in a data-output template refuses
   -- inconsistent, like every other creation entry.
   case planDerive defaultRules m2 st hkdfDataMech baseH

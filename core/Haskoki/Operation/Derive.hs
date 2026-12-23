@@ -11,8 +11,8 @@ Key derivation offers HKDF with HMAC-SHA-256 (RFC 5869):
 expand-only over the base key bytes, or extract-then-expand with
 an explicit salt (empty salt extracts against HashLen zeros).
 The same base, salt, context and lengths replay the same bytes
-on every backend offering HMAC-SHA-256. Extract-only is refused:
-combine extract and expand.
+on every backend offering HMAC-SHA-256. The extract stage
+alone gives the pseudorandom key.
 ECDH agreement (plain or cofactor, per the mechanism row) runs
 between the base EC key and the peer public key
 carried in the frame's info segment: the raw x-coordinate secret,
@@ -48,6 +48,7 @@ module Haskoki.Operation.Derive
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
+import Data.Word (Word8)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..), payloadSealed)
 import Haskoki.Model (liveRules, Model (..), ObjectState (..), SessionState)
@@ -196,7 +197,7 @@ import Haskoki.Types (ExternalHandle (..), ReturnCode (..))
 -- curve's coordinate width; HKDF frames carry the
 -- prf/mode/salt/context segment ('encodeHkdfInfo'), capped by the
 -- PRF's HKDF-Expand ceiling (255 x HashLen).
--- Extract-only refuses; admission gates with the
+-- Extract-only makes one hash-long output; admission gates with the
 -- EXACT validated template count (post-validation: an
 -- unvalidated count could over-refuse).
 planDerive
@@ -213,15 +214,13 @@ planDerive rules model st mech baseH blob
       Just (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
         Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
           "malformed HKDF info segment")
-        Just (prf, mode, salt, info)
-          | mode == 0x01 -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
-              "HKDF extract-only is not served; combine extract and expand")
-          | otherwise -> case prfHashLen prf of
+        Just (prf, mode, salt, info) -> case prfHashLen prf of
               Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "HKDF PRF has no servable hash length")
               Just hashLen -> case resolveBase model st mech baseH of
                 Left deny -> KeyDenied deny
-                Right (ost, _) -> finishData tmpls (255 * hashLen)
+                Right (ost, _) -> withHkdfLens mode hashLen tmpls $ \sized ->
+                  finishData sized (255 * hashLen)
                   "derived total exceeds the HKDF-Expand ceiling"
                   (FxDerive mech (Just (osId ost)) Nothing
                     (BS.singleton prf <> BS.singleton mode <> salt) info)
@@ -232,15 +231,13 @@ planDerive rules model st mech baseH blob
       Just (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
         Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
           "malformed HKDF info segment")
-        Just (prf, mode, salt, info)
-          | mode == 0x01 -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
-              "HKDF extract-only is not served; combine extract and expand")
-          | otherwise -> case prfHashLen prf of
+        Just (prf, mode, salt, info) -> case prfHashLen prf of
               Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "HKDF PRF has no servable hash length")
               Just hashLen -> case resolveBase model st mech baseH of
                 Left deny -> KeyDenied deny
-                Right (ost, _) -> finish (osAttrs ost) Nothing tmpls (255 * hashLen)
+                Right (ost, _) -> withHkdfLens mode hashLen tmpls $ \sized ->
+                  finish (osAttrs ost) Nothing sized (255 * hashLen)
                   "derived total exceeds the HKDF-Expand ceiling"
                   (FxDerive mech (Just (osId ost)) Nothing
                     (BS.singleton prf <> BS.singleton mode <> salt) info)
@@ -1052,6 +1049,20 @@ planDerive rules model st mech baseH blob
                 "target type has no single defined length; needs CKA_VALUE_LEN")
             where
               typeAbsent = lookup AttrKeyType tmpl == Nothing
+    -- | The extract stage alone gives one hash-long value: supply
+    -- that length, refuse another one.
+    withHkdfLens
+      :: Word8 -> Int -> [[(AttributeType, AttributeValue)]]
+      -> ([[(AttributeType, AttributeValue)]] -> KeyPlan) -> KeyPlan
+    withHkdfLens mode hashLen tmpls k
+      | mode /= 0x01 = k tmpls
+      | any (any otherLen) tmpls = KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
+          "HKDF-Extract gives a value as long as the hash")
+      | otherwise = k [ if any isLen t then t else t ++ [prkLen] | t <- tmpls ]
+      where
+        prkLen = (AttrValueLen, ValULong (fromIntegral hashLen))
+        isLen = (== AttrValueLen) . fst
+        otherLen a = isLen a && a /= prkLen
     -- | 'finish' for data-output derivations: every template must
     -- describe a data object with a positive length (no
     -- length default - data objects have no natural width).

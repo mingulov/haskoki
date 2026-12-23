@@ -164,7 +164,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Real derive matches RFC 5869" caseRealHkdfVector
   , testCase "Real derive extracts then expands (RFC 5869 A.1/A.3)" caseRealHkdfExtractExpand
   , testCase "Real derive serves SHA-1/SHA-512 PRFs" caseRealHkdfMultiPrf
-  , testCase "HKDF extract-only refuses mechanism-param-invalid" caseHkdfExtractOnlyRefused
+  , testCase "HKDF extract-only gives the PRK" caseHkdfExtractOnly
   , testCase "HKDF-DATA plans data outputs, refuses key shapes" caseHkdfDataPlans
   , testCase "Real HKDF-DATA derive matches RFC 5869" caseRealHkdfDataVector
   , testCase "SP800-108 plans the three modes, refuses bad shapes" caseSp800Plans

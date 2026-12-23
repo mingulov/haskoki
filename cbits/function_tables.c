@@ -776,7 +776,7 @@ static CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
  * (pre-init stays inside std_, as for every routed entry). */
 
 /* Wrap/unwrap/derive routed (std_WrapKey/std_UnwrapKey/
- * std_DeriveKey: HKDF expand-only plus extract-and-expand,
+ * std_DeriveKey: HKDF extract, expand and both,
  * opaque ECDH/DH/SHA-KDF/TLS-PRF arms). */
 
 /* ---------- non-slice stubs ---------- */
