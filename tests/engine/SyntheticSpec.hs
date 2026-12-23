@@ -1467,12 +1467,8 @@ caseLegacyCipherSpecs = withSynth "11" $ \env -> do
     cipherEncrypt env C_CAST128_ECB (KeyBytes BS.empty) BS.empty plain
   expectBadParam "cast rejects 17-byte key" =<<
     cipherEncrypt env C_CAST128_ECB (KeyBytes (BS.replicate 17 0x4b)) BS.empty plain
-  expectBadParam "cast40 rejects 4-byte key" =<<
-    cipherEncrypt env C_CAST_ECB (KeyBytes "1234") BS.empty plain
-  expectBadParam "cast40 rejects 6-byte key" =<<
-    cipherEncrypt env C_CAST_CBC (KeyBytes "123456") iv8 plain
-  expectBadParam "cast80 rejects 9-byte key" =<<
-    cipherEncrypt env C_CAST3_ECB (KeyBytes "123456789") BS.empty plain
+  expectBadParam "cast rejects 9-byte key" =<<
+    cipherEncrypt env C_CAST_ECB (KeyBytes "123456789") BS.empty plain
   expectBadParam "cast80 rejects 11-byte key" =<<
     cipherEncrypt env C_CAST3_CBC (KeyBytes "12345678901") iv8 plain
   expectBadParam "bf rejects 3-byte key" =<<

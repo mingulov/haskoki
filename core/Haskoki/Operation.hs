@@ -80,9 +80,11 @@ module Haskoki.Operation
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
 import Data.Maybe (isJust)
 
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model, ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Outcome (ResourceRelease)
@@ -94,7 +96,7 @@ import Haskoki.Output
   , planOneShot
   )
 import Haskoki.Recipe.Ccm (ccmParamsValid, ccmRecipeFor)
-import Haskoki.Recipe.Cipher (BlockCipherRecipe (crName), cipherParamsValid, cipherRecipeFor, ctsName, desOfbName, desStreamNames, kwPkcs7Name, kwpNames, ofbName, rc4Name, streamNames, wrapNames, xtsName)
+import Haskoki.Recipe.Cipher (BlockCipherRecipe (crName), cipherKeyLenValid, cipherParamsValid, cipherRecipeFor, ctsName, desOfbName, desStreamNames, kwPkcs7Name, kwpNames, ofbName, rc4Name, streamNames, wrapNames, xtsName)
 import Haskoki.Recipe.CbcMac (cbcmacParamsValid, cbcmacRecipeFor)
 import Haskoki.Recipe.Cmac (cmacParamsValid, cmacRecipeFor)
 import Haskoki.Recipe.Des3Mac (des3macParamsValid, des3macRecipeFor)
@@ -604,6 +606,9 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (mechAllowed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
             "mechanism is not in the key's allowed list")
+      | not (cipherKeySizeServed (iaMech args) ost) ->
+          Left (mkDeny CKR_KEY_SIZE_RANGE
+            "key length is not served by this mechanism")
       | otherwise ->
           let (permits, alwaysAuth) = case policyFromObject ost of
                 Just (p, a) -> (p, a)
@@ -619,6 +624,14 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
                 "a context grant is already bound to another operation")
               else Right (Just (osId ost),
                 if alwaysAuth then AuthPending else AuthNone)
+
+-- | Whether a block or stream cipher takes a key of this length;
+-- refused here so the backend never meets one it cannot run.
+cipherKeySizeServed :: MechanismId -> ObjectState -> Bool
+cipherKeySizeServed mech ost =
+  case (cipherRecipeFor mech, Map.lookup AttrValue (osAttrs ost)) of
+    (Just r, Just (ValBytes v)) -> cipherKeyLenValid r (BS.length v)
+    _ -> True
 
 -- | Allocate a single slot from validated init arguments.
 allocateSingle
