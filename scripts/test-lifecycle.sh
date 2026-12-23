@@ -46,7 +46,7 @@ fi
 echo "STATIC: lifecycle probe does not include provider-generated artifacts"
 
 # 1. Locate exactly one built shared module.
-SO_LIST=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+SO_LIST=$(sh scripts/find-module.sh dist-newstyle)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 if [ -z "$SO_LIST" ]; then
   fail "no loadable module found (expected dist-newstyle/.../libhaskoki*.so; run: cabal build all)"

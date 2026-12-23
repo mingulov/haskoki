@@ -402,7 +402,7 @@ if [ -n "${HASKOKI_PARITY_MODULE:-}" ]; then
   [ -f "$SO" ] || fail "HASKOKI_PARITY_MODULE missing: $SO"
   echo "module under test: $SO (HASKOKI_PARITY_MODULE override)"
 else
-  SO_LIST=$(find "$PWD/dist-newstyle" -name 'libhaskoki*.so' 2>/dev/null | sort)
+  SO_LIST=$(sh scripts/find-module.sh "$PWD/dist-newstyle")
   SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
   if [ -z "$SO_LIST" ]; then
     fail "no loadable module found (run: cabal build all)"

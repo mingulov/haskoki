@@ -28,7 +28,7 @@ EVID=${2:-$(mktemp -d "${TMPDIR:-/tmp}/haskoki-qualify-store-XXXXXX")}
 mkdir -p "$EVID"
 CTL=${HASKOKI_CTL:-$(cabal list-bin haskoki-ctl)}
 if [ -z "${HASKOKI_MODULE:-}" ]; then
-  mapfile -t mods < <(find dist-newstyle -name 'libhaskoki.so' -type f | sort)
+  mapfile -t mods < <(sh scripts/find-module.sh dist-newstyle)
   [ "${#mods[@]}" -eq 1 ] || { echo "qualify-store-upgrade: FAIL: want exactly one built libhaskoki.so, found ${#mods[@]}" >&2; exit 1; }
   HASKOKI_MODULE=${mods[0]}
 fi

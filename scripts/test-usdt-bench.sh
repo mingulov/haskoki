@@ -46,7 +46,7 @@ echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
 
 cabal build flib:haskoki --flags=+usdt || fail "cabal build flib:haskoki --flags=+usdt failed"
 
-SO_LIST=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+SO_LIST=$(sh scripts/find-module.sh dist-newstyle)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 [ -n "$SO_LIST" ] || fail "no loadable module found"
 [ "$SO_COUNT" -eq 1 ] || fail "expected exactly one libhaskoki*.so, found $SO_COUNT"
@@ -61,7 +61,7 @@ python3 scripts/check-usdt-probes.py --so "$TMPD/libhaskoki-on.so" \
 
 cabal build flib:haskoki || fail "cabal build flib:haskoki (default flags) failed"
 
-SO_LIST=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+SO_LIST=$(sh scripts/find-module.sh dist-newstyle)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 [ -n "$SO_LIST" ] || fail "no loadable module found after off rebuild"
 [ "$SO_COUNT" -eq 1 ] || fail "expected exactly one libhaskoki*.so, found $SO_COUNT"

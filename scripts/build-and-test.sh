@@ -18,7 +18,7 @@ start() { # NAME COMMAND...: run beside the others, log to $LOGS/NAME.log
   pids+=($!) names+=("$name")
 }
 bin() { cabal list-bin "$@" || { echo "no binary: ${*: -1}" >&2; exit 1; }; }
-module=$(find "$PWD"/dist-newstyle/build -path '*/f/haskoki/build/haskoki/libhaskoki.so')
+module=$(sh scripts/find-module.sh "$PWD/dist-newstyle")
 [ -f "$module" ] || { echo "expected one libhaskoki.so, found: $module"; exit 1; }
 
 for s in $(sed -n 's/^test-suite  *//p' haskoki.cabal client/haskoki-client.cabal); do

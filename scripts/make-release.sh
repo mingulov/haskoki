@@ -160,7 +160,7 @@ _CABAL_PROJ_ARGS=""
 # shellcheck disable=SC2086
 cabal build all --flags=+usdt $_CABAL_PROJ_ARGS || fail "cabal build all --flags=+usdt failed"
 
-SO_LIST=$(find "$BUNDLE_BUILD_DIR" -name 'libhaskoki*.so' 2>/dev/null | sort)
+SO_LIST=$(sh scripts/find-module.sh "$BUNDLE_BUILD_DIR")
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 [ -n "$SO_LIST" ] || fail "no loadable module found"
 [ "$SO_COUNT" -eq 1 ] || fail "expected exactly one libhaskoki*.so, found $SO_COUNT"
