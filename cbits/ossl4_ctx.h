@@ -26,9 +26,9 @@ extern "C" {
 /* Opaque multipart-digest handle (owns EVP_MD_CTX + fetched EVP_MD). */
 typedef struct hsk_ossl4_md hsk_ossl4_md_t;
 
-/* Opaque backend env: owns one private libctx + loaded providers so the
- * Haskell ForeignPtr finalizer tears them down in the right order
- * (unload providers, then free ctx). */
+/* Opaque backend env, one per open backend. All envs share one private
+ * libctx and its providers, kept for the life of the process so that
+ * host threads may exit after an env is freed. */
 typedef struct hsk_ossl4_env hsk_ossl4_env_t;
 
 /* Error codes (negative return values). AUTHFAIL is a verdict
@@ -60,7 +60,7 @@ void hsk_ossl4_unload_provider(OSSL_PROVIDER *prov);
 /* Free a context created by hsk_ossl4_new_ctx. */
 void hsk_ossl4_free_ctx(OSSL_LIB_CTX *ctx);
 
-/* --- env wrapper (ordered teardown for one ForeignPtr finalizer) ----- */
+/* --- env wrapper (one ForeignPtr finalizer per open backend) --------- */
 
 hsk_ossl4_env_t *hsk_ossl4_env_new(void);
 int hsk_ossl4_env_load(hsk_ossl4_env_t *env, const char *name);
