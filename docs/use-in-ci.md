@@ -4,25 +4,22 @@
 PKCS#11 client. **It is a test token: do not put real keys or secrets in it.**
 The PINs are public defaults and the store is not encrypted.
 
-The bundle needs glibc 2.43 or newer ([host requirements](../SUPPORTED-HOSTS.md)),
-so this GitHub Actions job runs in an `ubuntu:26.04` container:
+A GitHub Actions job (other systems: [host requirements](../SUPPORTED-HOSTS.md)):
 
 ```yaml
 jobs:
   pkcs11:
     runs-on: ubuntu-latest
-    container: ubuntu:26.04
     env:
       HASKOKI: 0.8.0.0
     steps:
       - name: Get Haskoki and make a token
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl \
-            libgmp10 libffi8 libnuma1 opensc
+          sudo apt-get update
+          sudo apt-get install -y opensc
           curl -fsSLO "https://github.com/mingulov/haskoki/releases/download/v$HASKOKI/haskoki-$HASKOKI-linux-x86_64.tar.gz"
-          tar xzf "haskoki-$HASKOKI-linux-x86_64.tar.gz" -C /opt
-          /opt/haskoki-$HASKOKI/bin/haskoki-ctl token new --dir /tmp/token --label ci --seed-keys
+          tar xzf "haskoki-$HASKOKI-linux-x86_64.tar.gz"
+          haskoki-$HASKOKI/bin/haskoki-ctl token new --dir /tmp/token --label ci --seed-keys
           # HASKOKI_CONFIG, HASKOKI_MODULE and the PINs, for the later steps
           sed -n "s/^export \([A-Z_]*\)='\(.*\)'$/\1=\2/p" /tmp/token/env.sh >> "$GITHUB_ENV"
       - name: Use it
@@ -38,8 +35,7 @@ In a shell, `. /tmp/token/env.sh` sets the same variables. Every client needs
 
 `--dir` must be absent or empty. It receives the config, the SQLite store,
 `env.sh`, `haskoki.module` (for p11-kit: copy it to
-`~/.config/pkcs11/modules/`, or `/etc/pkcs11/modules/` when running as root, as
-in the job above) and `openssl.cnf` (for pkcs11-provider: set
+`~/.config/pkcs11/modules/`, or `/etc/pkcs11/modules/` when running as root) and `openssl.cnf` (for pkcs11-provider: set
 `OPENSSL_CONF`, then use `pkcs11:` URIs). The files hold absolute paths.
 
 | Option | Effect |
