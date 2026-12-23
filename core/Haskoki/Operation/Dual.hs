@@ -198,7 +198,7 @@ finishSide
   -> (StagedOutput, OutputPlan, Bool)
 finishSide name bytes intent =
   let (st', plan) = planOneShot (OpLive (Consumption 0)) name bytes intent
-  in (StagedOutput name bytes st', plan, opCode plan == CKR_OK)
+  in (StagedOutput name bytes st' Nothing, plan, opCode plan == CKR_OK)
 
 -- | Finish a planned dual final: resolve both driver answers (the
 -- cipher side strips padding exactly as for singles), then stage

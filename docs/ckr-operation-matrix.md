@@ -436,26 +436,26 @@ upstream; literals decide here.
 | `core/Haskoki/Operation/KeyManagement/WrapComp.hs:366` | `CKR_BUFFER_TOO_SMALL` |
 | `core/Haskoki/Transition/InitPin.hs:49` | `CKR_TOKEN_NOT_PRESENT` |
 | `core/Haskoki/Transition/InitPin.hs:58` | `CKR_USER_NOT_LOGGED_IN` |
-| `core/Haskoki/Transition.hs:383` | `CKR_SESSION_HANDLE_INVALID` |
-| `core/Haskoki/Transition.hs:395` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:427` | `CKR_FUNCTION_FAILED` |
-| `core/Haskoki/Transition.hs:478` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:527` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:714` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:787` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:796` | `CKR_USER_NOT_LOGGED_IN` |
-| `core/Haskoki/Transition.hs:889` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:899` | `CKR_PIN_LOCKED` |
-| `core/Haskoki/Transition.hs:998` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:1015` | `CKR_SESSION_READ_ONLY` |
-| `core/Haskoki/Transition.hs:1026` | `CKR_PIN_LOCKED` |
-| `core/Haskoki/Transition.hs:1119` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:1221` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1256` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:1272` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1319` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:1397` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1432` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:385` | `CKR_SESSION_HANDLE_INVALID` |
+| `core/Haskoki/Transition.hs:397` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:429` | `CKR_FUNCTION_FAILED` |
+| `core/Haskoki/Transition.hs:480` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:529` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:716` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:789` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:798` | `CKR_USER_NOT_LOGGED_IN` |
+| `core/Haskoki/Transition.hs:891` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:901` | `CKR_PIN_LOCKED` |
+| `core/Haskoki/Transition.hs:1000` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:1017` | `CKR_SESSION_READ_ONLY` |
+| `core/Haskoki/Transition.hs:1028` | `CKR_PIN_LOCKED` |
+| `core/Haskoki/Transition.hs:1121` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:1245` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1280` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:1297` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1344` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:1422` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1457` | `CKR_GENERAL_ERROR` |
 | `ffi/Haskoki/FFI/Standard.hs:3416` | `CKR_GENERAL_ERROR` |
 
 ### Remap tables
@@ -466,8 +466,8 @@ at generation time; a dead pointer fails the generator by name.
 
 | Remap | Definitions | Mentions |
 | --- | --- | --- |
-| `toCryptoError` | `core/Haskoki/Transition.hs:1512`, `core/Haskoki/Transition.hs:1513`, `src/Haskoki/Engine/Driver/Result.hs:88`, `src/Haskoki/Engine/Driver/Result.hs:89` | 86 |
-| `toCrypto` | `core/Haskoki/Transition.hs:1501`, `core/Haskoki/Transition.hs:1502` | 16 |
+| `toCryptoError` | `core/Haskoki/Transition.hs:1540`, `core/Haskoki/Transition.hs:1541`, `src/Haskoki/Engine/Driver/Result.hs:88`, `src/Haskoki/Engine/Driver/Result.hs:89` | 86 |
+| `toCrypto` | `core/Haskoki/Transition.hs:1529`, `core/Haskoki/Transition.hs:1530` | 16 |
 | `cryptoToCore` | `src/Haskoki/Engine/Driver/Result.hs:133`, `src/Haskoki/Engine/Driver/Result.hs:134` | 7 |
 | `encodeResult` | `src/Haskoki/Engine/Driver/Result.hs:153`, `src/Haskoki/Engine/Driver/Result.hs:154`, `src/Haskoki/Engine/Driver/Result.hs:155`, `src/Haskoki/Engine/Driver/Result.hs:156`, `src/Haskoki/Engine/Driver/Result.hs:157`, `src/Haskoki/Engine/Driver/Result.hs:158` | 24 |
 | `interpretError` | `core/Haskoki/Operation/Effect.hs:233`, `core/Haskoki/Operation/Effect.hs:234` | 31 |

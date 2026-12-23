@@ -26,6 +26,8 @@ Bug-fix release. Detail in
 
 ### Fixed
 
+- After a length query or `CKR_BUFFER_TOO_SMALL`, a call with other data
+  returned the result for the earlier data with `CKR_OK`.
 - Seeds that do not match the key (#70) and invalid templates (#80) are
   refused.
 - RC2 multi-part (#75), CAST/CAST3 key lengths (#74), RSA X9.31 input

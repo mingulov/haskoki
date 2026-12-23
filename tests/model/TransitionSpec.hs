@@ -248,6 +248,7 @@ finisherProbeStep fid = CryptoStep
   , csKind = SlotDigest
   , csName = ""
   , csIntent = IntentNull
+  , csInput = Nothing
   , csOps = emptySessionOps
   , csSession = SessionState
       { ssId = SessionId 1
@@ -657,6 +658,7 @@ h1Step fid slot = CryptoStep
   , csKind = slot
   , csName = "h1"
   , csIntent = IntentBuffer 64
+  , csInput = Nothing
   , csOps = emptySessionOps
   , csSession = h1Session
   }

@@ -111,6 +111,7 @@ spec = testGroup "Operation routing"
   , testCase "finishEffect completes the one-shot with bytes" caseFinishCompletes
   , testCase "finishEffect rejects stale reservations" caseFinishStale
   , testCase "short one-shot stages; recall retries to bytes" caseDigestRetry
+  , testCase "other input after a short one-shot is computed" caseOtherInput
   , testCase "message short output recalls through retry" caseMessageRetry
   , testCase "init matrix: verify/cipher/message families" caseInitMatrix
   , testCase "every FunctionId routes (no crash, principled)" caseEveryFunctionRoutes
@@ -546,7 +547,7 @@ caseDigestRetry = do
     Left rej -> assertFailure ("expected commit: " ++ show (rejCode rej))
   st2 <- opsOf m2 sid
   assertEqual "slot kept" [SlotDigest] (activeSlots (ssOps st2))
-  let recallReq = dataReq F_Digest sid "digest" BS.empty 64
+  let recallReq = dataReq F_Digest sid "digest" "abc" 64
   case planCall defaultRules m2 recallReq of
     Immediate pc -> do
       assertEqual "recall code" CKR_OK (pcCode pc)
@@ -559,6 +560,42 @@ caseDigestRetry = do
           st3 <- opsOf m3 sid
           assertEqual "slot freed" [] (activeSlots (ssOps st3))
     other -> assertFailure ("expected Immediate recall, got: " ++ show other)
+
+-- | The staged output answers one input. A call with other input runs
+-- again over that input, and the answer to it is what is staged next.
+caseOtherInput :: IO ()
+caseOtherInput = do
+  (sid, m0) <- openModel
+  let iReq = initReq F_DigestInit sid Nothing
+        (encodeInitInput sha256Mech [] False BS.empty)
+      run m req answer = case planCall defaultRules m req of
+        Execute res (EffectCrypto (FxDigest _ input)) -> do
+          assertEqual "computed input" (reqInput req) input
+          case finishEffect defaultRules m res (EngineOkBytes answer) of
+            Right pc -> do
+              m' <- either (assertFailure . show) pure
+                (publishDelta m (pcDelta pc))
+              pure (pcCode pc, pcOutputs pc, m')
+            Left rej -> assertFailure ("expected commit: " ++ show (rejCode rej))
+        other -> assertFailure ("expected Execute, got: " ++ show other)
+      first = BS.replicate 32 1
+      second = BS.replicate 32 2
+  (m1, _) <- runDigestInit m0 iReq
+  (c1, _, m2) <- run m1 (dataReq F_Digest sid "digest" BS.empty 0) first
+  assertEqual "empty input, no room" CKR_BUFFER_TOO_SMALL c1
+  (c2, _, m3) <- run m2 (dataReq F_Digest sid "digest" "abc" 8) second
+  assertEqual "other input, short buffer" CKR_BUFFER_TOO_SMALL c2
+  case planCall defaultRules m3 (dataReq F_Digest sid "digest" "abc" 64) of
+    Immediate pc -> assertEqual "same input is not computed again"
+      [NativeOutput (RegionBytes "digest" (IntentBuffer 64)) second]
+      (pcOutputs pc)
+    other -> assertFailure ("expected Immediate, got: " ++ show other)
+  (c4, outs, m4) <- run m3 (dataReq F_Digest sid "digest" "xyz" 64) first
+  assertEqual "other input, room" CKR_OK c4
+  assertEqual "its own answer"
+    [NativeOutput (RegionBytes "digest" (IntentBuffer 64)) first] outs
+  st <- opsOf m4 sid
+  assertEqual "slot freed" [] (activeSlots (ssOps st))
 
 caseMessageRetry :: IO ()
 caseMessageRetry = do

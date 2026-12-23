@@ -203,7 +203,7 @@ sampleStream = DigestStream (EngineResourceId 7) True
 
 -- | A sample staged final output.
 sampleStaged :: StagedOutput
-sampleStaged = StagedOutput "digest" "out" (OpLive (Consumption 0))
+sampleStaged = StagedOutput "digest" "out" (OpLive (Consumption 0)) Nothing
 
 -- | A sample session over slot 7.
 mkSession :: SessionId -> SessionState

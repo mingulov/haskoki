@@ -101,7 +101,9 @@ import Haskoki.Operation
   , lookupSingle
   , msgFamilyKind
   , msgFamilyOp
+  , noteStagedCall
   , removeSingle
+  , reopenStaged
   , retryStaged
   , setDual
   , stagedOf
@@ -503,7 +505,7 @@ planDecoded rules model dreq = case dreq of
                   , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
                   , resResource = Nothing
                   , resStep = Just (CryptoStep func SlotDigest ""
-                      (IntentBuffer 0) ops' st)
+                      (IntentBuffer 0) Nothing ops' st)
                   })
                 (EffectCrypto (FxDigestInit mech))
               else Immediate PreparedCommit
@@ -552,7 +554,7 @@ planDecoded rules model dreq = case dreq of
                   , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
                   , resResource = Nothing
                   , resStep = Just (CryptoStep func SlotDigest ""
-                      (IntentBuffer 0) ops' st)
+                      (IntentBuffer 0) Nothing ops' st)
                   })
                 (EffectCrypto (FxDigestInit mech))
               else Immediate PreparedCommit
@@ -1163,7 +1165,9 @@ planOutput req kind step st = case singleOutput req of
 
 -- | 'planOutput' for one-shot and final calls: when the slot holds
 -- staged output, the call is a retry with a fresh intent (PKCS#11
--- recall semantics); otherwise the normal step runs. Arguments
+-- recall semantics); otherwise the normal step runs. Staged output
+-- answers one input: a call with other input drops it and computes
+-- again. Arguments
 -- decode before the staged check, so malformed recalls reject
 -- instead of retrying.
 planRetryable
@@ -1176,10 +1180,30 @@ planRetryable
 planRetryable req kind step retry st = case singleOutput req of
   Nothing -> rejectArgs "data calls need exactly one byte output region"
   Just (_, intent)
+    | Just input <- retriedInput req
+    , Just ops <- reopenStaged (messageCall req) kind input (ssOps st) ->
+        planData req kind step st { ssOps = ops }
     | slotStaged (ssOps st) kind ->
         let (ops', outcome) = retry (ssOps st) intent
         in packStep req st kind ops' st outcome
     | otherwise -> planData req kind step st
+
+-- | The input of a call whose output can be staged. Final calls have
+-- none: their input came with the updates.
+retriedInput :: Request -> Maybe BS.ByteString
+retriedInput req
+  | messageCall req || reqFunction req `elem`
+      [ F_Digest, F_Sign, F_SignRecover, F_VerifyRecover
+      , F_Encrypt, F_Decrypt
+      ] = Just (reqInput req)
+  | otherwise = Nothing
+
+-- | Whether the call is a message function with input and output.
+messageCall :: Request -> Bool
+messageCall req = reqFunction req `elem`
+  [ F_EncryptMessage, F_DecryptMessage, F_SignMessage
+  , F_EncryptMessageNext, F_DecryptMessageNext, F_SignMessageNext
+  ]
 
 -- | Whether the slot holds staged output awaiting a retry.
 slotStaged :: SessionOps -> SlotKind -> Bool
@@ -1249,7 +1273,7 @@ packStep req st kind ops' st' outcome
                 , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
                 , resResource = Nothing
                 , resStep = Just (CryptoStep (reqFunction req) kind ""
-                    (IntentBuffer 0) ops' st'')
+                    (IntentBuffer 0) Nothing ops' st'')
                 })
               (EffectCrypto fx)
           | otherwise -> Reject Rejection
@@ -1265,7 +1289,8 @@ packStep req st kind ops' st' outcome
             { resOperation = opName (reqFunction req)
             , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
             , resResource = Nothing
-            , resStep = Just (CryptoStep (reqFunction req) kind name intent ops' st'')
+            , resStep = Just (CryptoStep (reqFunction req) kind name intent
+                (retriedInput req) ops' st'')
             })
           (EffectCrypto fx)
       _ -> Reject Rejection
@@ -1453,7 +1478,7 @@ finishStep :: Model -> CryptoStep -> EngineResult -> Either Rejection PreparedCo
 finishStep model step result = case runFinisher step (toCrypto result) of
   Nothing -> Left (stepRejection CKR_GENERAL_ERROR (csOps step) []
     ["no finisher for " ++ show (csFunction step)] Nothing)
-  Just (ops'', outcome) -> case soPlan outcome of
+  Just (finished, outcome) -> let ops'' = noteCall finished in case soPlan outcome of
     Just plan -> case planToOutputs plan of
       Nothing -> Left (stepRejection CKR_GENERAL_ERROR ops'' []
         ("unencodable output plan" : soReasons outcome)
@@ -1479,6 +1504,9 @@ finishStep model step result = case runFinisher step (toCrypto result) of
           (soReleases outcome) (soReasons outcome)
           (keptCause (csFunction step) (toCrypto result) (soCode outcome)))
   where
+    noteCall ops = case csInput step of
+      Just input -> noteStagedCall (csKind step) input (ssOps (csSession step)) ops
+      Nothing -> ops
     stepRejection code ops'' releases reasons cause = Rejection
       { rejCode = code
       , rejOutputs = []

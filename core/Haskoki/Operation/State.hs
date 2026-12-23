@@ -37,6 +37,7 @@ module Haskoki.Operation.State
   , DualState (..)
   , DualStaged (..)
   , StagedOutput (..)
+  , StagedCall (..)
   , SessionOps
   , emptySessionOps
   , activeSlots
@@ -64,6 +65,8 @@ module Haskoki.Operation.State
   , stagedOf
   , streamOf
   , setStaged
+  , noteStagedCall
+  , reopenStaged
   , commonOf
   , setCommon
     -- * Validated constructors (the only way to build states)
@@ -376,6 +379,16 @@ data StagedOutput = StagedOutput
   { stName :: !String
   , stBytes :: !ByteString
   , stState :: !OpState
+  , stCall :: !(Maybe StagedCall)
+  } deriving (Eq, Show)
+
+-- | The call that produced a staged output: its input and the operation
+-- as it was before. The staged bytes are the answer to that input only.
+-- Final calls have no input and record nothing. Not in saved states: a
+-- restored output answers the next call, whatever its input.
+data StagedCall = StagedCall
+  { sgInput :: !ByteString
+  , sgBefore :: !ActiveOp
   } deriving (Eq, Show)
 
 -- | Per-session operation state: the active singles by slot plus at
@@ -502,6 +515,8 @@ sessionOpsBytes ops =
     phaseBytes (PhaseStaged so) = stagedBytes so
     stagedBytes :: StagedOutput -> Int
     stagedBytes so = retainedStringBytes (stName so) + BS.length (stBytes so)
+      + maybe 0 (\c -> BS.length (sgInput c) + activeOpBytes (sgBefore c))
+          (stCall so)
     msgInnerBytes :: MsgInner -> Int
     msgInnerBytes MsgIdle = 0
     msgInnerBytes (MsgOpen p a b) = BS.length p + BS.length a + BS.length b
@@ -698,6 +713,40 @@ streamOf sc = case scPhase sc of
 setStaged :: Maybe StagedOutput -> SlotCommon -> SlotCommon
 setStaged Nothing sc = sc
 setStaged (Just s) sc = sc { scPhase = PhaseStaged s }
+
+-- | Record the input a freshly staged output belongs to, with the
+-- slot as it was before the call.
+noteStagedCall :: SlotKind -> ByteString -> SessionOps -> SessionOps -> SessionOps
+noteStagedCall kind input before ops =
+  case (lookupSingle ops kind, lookupSingle before kind) of
+    (Just active, Just old)
+      | let sc = commonOf active
+      , Just staged <- stagedOf sc
+      , Nothing <- stCall staged ->
+          let staged' = staged { stCall = Just (StagedCall input old) }
+          in insertOp (setCommon active (setStaged (Just staged') sc)) ops
+    _ -> ops
+
+-- | When the slot holds the answer to a different input: the operations
+-- as they were before that call, so the new input is computed. A context
+-- login the first call used stays used, and its digest stream is gone.
+-- The flag says whether the caller is a message function: those and the
+-- classic ones never take over each other's operation.
+reopenStaged :: Bool -> SlotKind -> ByteString -> SessionOps -> Maybe SessionOps
+reopenStaged message kind input ops = do
+  active <- lookupSingle ops kind
+  let now = commonOf active
+  call <- stCall =<< stagedOf now
+  if sgInput call == input || isJust (activeMessage active) /= message then Nothing else
+    let old = commonOf (sgBefore call)
+        phase = case scPhase old of
+          PhaseLive _ -> PhaseBuffered
+          p -> p
+    in Just (insertOp (setCommon (sgBefore call) old
+         { scPhase = phase
+         , scAuth = scAuth now
+         , scDualLink = scDualLink now
+         }) ops)
 
 -- | The shared state of any active operation.
 commonOf :: ActiveOp -> SlotCommon

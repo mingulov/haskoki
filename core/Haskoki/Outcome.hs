@@ -121,7 +121,9 @@ data Reservation = Reservation
   } deriving (Eq, Show)
 
 -- | One planned crypto step pinned to a reservation: the finishing
--- function, the slot, the output region name and caller intent, and
+-- function, the slot, the output region name and caller intent, the
+-- input of a call that carries one (a staged output answers only that
+-- input), and
 -- the post-plan operation/session snapshot the finisher runs over.
 -- The revision dependencies on the reservation guard the snapshot:
 -- any concurrent session-ops change goes stale instead of clobbering.
@@ -130,6 +132,7 @@ data CryptoStep = CryptoStep
   , csKind :: !SlotKind
   , csName :: !String
   , csIntent :: !OutputIntent
+  , csInput :: !(Maybe ByteString)
   , csOps :: !SessionOps
   , csSession :: !SessionState
   } deriving (Eq, Show)

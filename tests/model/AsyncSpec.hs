@@ -2179,7 +2179,7 @@ caseByteAccountingFields = do
         , jrFunction = JobSign
         , jrWork = WorkCall (mkFixtureCallWork sid1
             (Reservation "field-probe" [] Nothing (Just (CryptoStep
-              F_Sign SlotSign "" (IntentBuffer 0) ops (snapSession ops))))
+              F_Sign SlotSign "" (IntentBuffer 0) Nothing ops (snapSession ops))))
             (EffectCrypto base))
         , jrTicks = 1
         , jrCapacity = 64
@@ -2392,7 +2392,7 @@ caseCipherSlicesIndependent = do
         , jrFunction = JobDigest
         , jrWork = WorkCall (mkFixtureCallWork sid1
             (Reservation "tail-snap" [] Nothing (Just (CryptoStep
-              F_Encrypt SlotEncrypt "tail" (IntentBuffer 0) opsE
+              F_Encrypt SlotEncrypt "tail" (IntentBuffer 0) Nothing opsE
               (st { ssOps = opsE }))))
             (EffectCrypto (FxCipher DirEncrypt (MechanismId 0x251) Nothing BS.empty "tail")))
         , jrTicks = 1
