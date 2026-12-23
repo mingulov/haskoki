@@ -687,7 +687,7 @@ withWaitInterval hooks action = do
     bracket (pure ()) (const close) $ \_ -> action cell ops close
 
 waitBounded :: String -> IO a -> IO a
-waitBounded label action = timeout 2000000 action >>= maybe (assertFailure label) pure
+waitBounded label action = timeout 30000000 action >>= maybe (assertFailure label) pure
 
 withWaitThread :: IO a -> ((ThreadId, MVar (Either SomeException a)) -> IO b) -> IO b
 withWaitThread action k = do

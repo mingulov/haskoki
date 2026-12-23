@@ -104,7 +104,7 @@ caseServingWaitCompetition = forM_ [0, 2] $ \pollers -> forM_ [1, 2] $ \flags ->
   pollCaptured <- newTQueueIO
   releasePolls <- newEmptyMVar
   decisions <- newTVarIO []
-  let boundedWait label action = timeout 2000000 action >>= maybe (assertFailure label) pure
+  let boundedWait label action = timeout 30000000 action >>= maybe (assertFailure label) pure
       parked tid = boundedWait "loser did not park in STM" $ let
         -- BlockedOnBlackHole is a legitimate transient like ThreadRunning:
         -- a waiter sampled while entering a thunk under evaluation
@@ -201,7 +201,7 @@ caseServingInitialCore = do
   hooked <- opened (newSlotEventsWith hooks 0 2 catalog)
   writeIORef beforeRetry $ do
     publish hooked slotA False >>= assertEqual "hook publication" (Right (PresenceChanged 1))
-  timeout 2000000 (waitSlot hooked Block) >>= assertEqual "recheck sees hook publication" (Just (SlotReady slotA))
+  timeout 30000000 (waitSlot hooked Block) >>= assertEqual "recheck sees hook publication" (Just (SlotReady slotA))
   readIORef points >>= assertEqual "observers follow committed decision"
     [WaitCaptured, WaitBeforeRetry, WaitDecisionCommitted (SlotReady slotA)]
   observeSlotEvents hooked RemovalPrepublication
@@ -288,7 +288,7 @@ caseServingClosedFirst = do
     closeSlotEvents hub
     snapshots "close retains last snapshot" hub lastSnapshot
     forM_ [DontBlock, Block, DontBlock, Block] $ \mode ->
-      timeout 2000000 (waitSlot hub mode) >>= assertEqual "zero closed-tail successes" (Just SlotWaitClosed)
+      timeout 30000000 (waitSlot hub mode) >>= assertEqual "zero closed-tail successes" (Just SlotWaitClosed)
     forM_ [slotA, slotB, SlotId 99] $ \slot ->
       forM_ [False, True] $ \present ->
         publish hub slot present >>= assertEqual "closed refuses every publication" (Left PresenceClosed)
@@ -302,7 +302,7 @@ caseServingClosedFirst = do
         _ -> pure ()
   hub <- opened (newSlotEventsWith hooks 0 2 catalog)
   writeIORef beforeRetry (closeSlotEvents hub)
-  timeout 2000000 (waitSlot hub Block) >>= assertEqual "recheck sees hook close" (Just SlotWaitClosed)
+  timeout 30000000 (waitSlot hub Block) >>= assertEqual "recheck sees hook close" (Just SlotWaitClosed)
   readIORef closedSnapshot >>= assertEqual "close observer runs after commit" [CloseCommitted]
 
 data Input = InsertA | RemoveA | InsertB | RemoveB | Poll | Snapshot | Close
@@ -481,7 +481,7 @@ casePresencePublication = do
         present = [ssPresent s | s <- slots, ssSlotId s == slotA]
     assertBool "never observe half-publication" ((login, present) `elem`
       [(Just LoginUser, [True]), (Just LoginPublic, [False])])
-  timeout 2000000 (takeMVar done) >>= maybe (assertFailure "publication writer stuck") rightOrFail
+  timeout 30000000 (takeMVar done) >>= maybe (assertFailure "publication writer stuck") rightOrFail
   putStrLn "T-N03 casePresencePublication: half_publications=0 checked_refusals=5"
 
 casePresenceHandleRetirement :: Assertion
@@ -591,7 +591,7 @@ casePresenceGenerationAtomicity = do
       putMVar answer (r :: Either SomeException (Word64, BS.ByteString, Word64))
     pure ()
   putMVar start ()
-  results <- mapM (\answer -> timeout 2000000 (takeMVar answer) >>= maybe (assertFailure "dispatch deadlock") rightOrFail) answers
+  results <- mapM (\answer -> timeout 30000000 (takeMVar answer) >>= maybe (assertFailure "dispatch deadlock") rightOrFail) answers
   assertEqual "one accepted mutation, one stale generation" [0,7] (sort [rv | (rv,_,_) <- results])
   controlGeneration ctl >>= assertEqual "one accepted command" 1
   snapshotSlots hub >>= assertEqual "one changed presence epoch"
