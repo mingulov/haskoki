@@ -65,7 +65,7 @@ FLIB_OBJ=$(find dist-newstyle -path '*/f/haskoki/build/haskoki/haskoki-tmp/cbits
   || fail "foreign-library build did not recreate cbits/ossl4_ctx.o (stale module)"
 echo "REBUILT: $FLIB_OBJ"
 
-SO_LIST=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+SO_LIST=$(sh scripts/find-module.sh dist-newstyle)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 if [ -z "$SO_LIST" ]; then
   fail "no loadable module found (foreign-library build produced none)"

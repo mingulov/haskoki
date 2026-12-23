@@ -36,7 +36,7 @@ else
 fi
 
 # 1. Locate exactly one built shared module.
-SO_LIST=$(find dist-newstyle -name 'libhaskoki*.so' 2>/dev/null | sort)
+SO_LIST=$(sh scripts/find-module.sh dist-newstyle)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 [ -n "$SO_LIST" ] || fail "no loadable module found (run: cabal build all)"
 [ "$SO_COUNT" -eq 1 ] || fail "expected exactly one libhaskoki*.so, found $SO_COUNT"
