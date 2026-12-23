@@ -178,7 +178,7 @@
       "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:315"
+        "ref": "tests/c/consumer_errors.c:312"
       },
       "verdict": "forward"
     },
@@ -186,7 +186,7 @@
       "note": "proxy-owned digest-key divergence: after a refused C_DigestKey the backend digest stays active behind the proxy (OPERATION_ACTIVE) while direct terminates it",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:657"
+        "ref": "tests/c/consumer_errors.c:654"
       },
       "verdict": "branch"
     },
@@ -194,7 +194,7 @@
       "note": "proxy-owned digest-key divergence: the shim refuses C_DigestKey on an unknown handle itself, so the backend never sees the error and its digest stays active",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:663"
+        "ref": "tests/c/consumer_errors.c:660"
       },
       "verdict": "branch"
     },
@@ -202,7 +202,7 @@
       "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:318"
+        "ref": "tests/c/consumer_errors.c:315"
       },
       "verdict": "forward"
     },
@@ -415,7 +415,7 @@
       "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:342"
+        "ref": "tests/c/consumer_errors.c:339"
       },
       "verdict": "forward"
     },
@@ -428,9 +428,12 @@
       "verdict": "forward"
     },
     "C_GetSessionValidationFlags": {
-      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
-      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
-      "verdict": "unknown"
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_v3_additions.c:440"
+      },
+      "verdict": "forward"
     },
     "C_GetSlotInfo": {
       "note": "compared transcript assert (diffed direct vs proxied)",
@@ -489,9 +492,12 @@
       "verdict": "forward"
     },
     "C_LoginUser": {
-      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
-      "note": "3.0 stub pinned direct-only by tests/c/consumer_errors.c (the shim interposes its own behavior), so forwarding is unobserved",
-      "verdict": "unknown"
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_v3_additions.c:362"
+      },
+      "verdict": "forward"
     },
     "C_Logout": {
       "note": "compared transcript assert (diffed direct vs proxied)",
@@ -513,7 +519,7 @@
       "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:581"
+        "ref": "tests/c/consumer_errors.c:578"
       },
       "verdict": "forward"
     },
@@ -529,7 +535,7 @@
       "note": "crypto:-strict assert in both topologies (exit-enforced); the parity diff excludes crypto: lines",
       "pointer": {
         "kind": "consumer",
-        "ref": "tests/c/consumer_errors.c:577"
+        "ref": "tests/c/consumer_errors.c:574"
       },
       "verdict": "forward"
     },
@@ -771,24 +777,36 @@
       "verdict": "forward"
     },
     "C_VerifySignature": {
-      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
-      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
-      "verdict": "unknown"
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_v3_additions.c:97"
+      },
+      "verdict": "forward"
     },
     "C_VerifySignatureFinal": {
-      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
-      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
-      "verdict": "unknown"
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_v3_additions.c:107"
+      },
+      "verdict": "forward"
     },
     "C_VerifySignatureInit": {
-      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
-      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
-      "verdict": "unknown"
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_v3_additions.c:96"
+      },
+      "verdict": "forward"
     },
     "C_VerifySignatureUpdate": {
-      "ledger": "todo:proxy-direct-only-stub-forwarding-unprobed",
-      "note": "3.2 stub pinned direct-only by tests/c/consumer_errors.c (module contract, out of the parity transcript), so forwarding is unobserved",
-      "verdict": "unknown"
+      "note": "compared transcript assert (diffed direct vs proxied)",
+      "pointer": {
+        "kind": "consumer",
+        "ref": "tests/c/consumer_v3_additions.c:104"
+      },
+      "verdict": "forward"
     },
     "C_VerifyUpdate": {
       "note": "compared transcript assert (diffed direct vs proxied)",
