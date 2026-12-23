@@ -603,7 +603,9 @@ int main(int argc, char **argv) {
 
     EXPECT_RV(sign_init(s1, kA), CKR_OK, "C11: init A (zero mask)");
     EXPECT_RV(ctx_login(s1, kUserPin), CKR_OK, "C11: grant (zero mask)");
-    EXPECT_RV(F->C_SessionCancel(s1, 0), CKR_OK, "C11: zero-mask cancel");
+    EXPECT_RV(F->C_SessionCancel(s1, CKF_ENCRYPT | CKF_DECRYPT | CKF_DIGEST |
+                                           CKF_SIGN | CKF_VERIFY),
+              CKR_OK, "C11: all-operations cancel");
     EXPECT_RV(sign_init(s1, kA), CKR_OK, "C11: re-init after zero mask");
     sign_refused(s1, CKR_USER_NOT_LOGGED_IN,
                  "C11 zero-mask cancel retired the grant");

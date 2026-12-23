@@ -2856,10 +2856,9 @@ haskokiStdCloseAllSessions ctx slot =
 
 -- | Cancel a session's active operations under its CKF_* selector
 -- mask (unknown handles refuse; the planner clears the selected
--- slots and drains a cancelled live digest stream). A zero mask or
--- the CKF_FIND_OBJECTS bit (0x40, pinned header) also drops the
--- session's find cursor: cancel-all means every session operation,
--- find included.
+-- slots and drains a cancelled live digest stream). The
+-- CKF_FIND_OBJECTS bit (0x40, pinned header) drops the session's
+-- find cursor. No flags, no change.
 haskokiStdSessionCancel
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
@@ -2867,11 +2866,14 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
     m0 <- snapshotModel (siEnv inst)
     let sid = SessionId (fromIntegral h)
         req = Request Pkcs11_3_2 F_SessionCancel (Just sid)
-          Nothing (encodeCancelInput (fromIntegral flags)) []
+          -- CK_FLAGS is wider than the planner's mask. No bit above 31
+          -- names an operation, so those are dropped like other unknown
+          -- bits, without disturbing the low ones.
+          Nothing (encodeCancelInput (fromIntegral (flags .&. 0xFFFFFFFF))) []
     case planCall (envRules (siEnv inst)) m0 req of
       Immediate pc -> do
-        -- CKF_DIGEST is 0x400 in the pinned header; zero selects all slots.
-        when (pcCode pc == CKR_OK && (flags == 0 || flags .&. 0x400 /= 0)) $
+        -- CKF_DIGEST is 0x400 in the pinned header.
+        when (pcCode pc == CKR_OK && flags .&. 0x400 /= 0) $
           cancelStdAsyncBinding inst sid JobDigest
         pr <- publishCommit inst pc
         case pr of
@@ -2879,7 +2881,7 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
           Right ()
             | pcCode pc == CKR_OK -> do
                 -- CKF_FIND_OBJECTS is 0x40 in the pinned header.
-                when (flags == 0 || flags .&. 0x40 /= 0) $
+                when (flags .&. 0x40 /= 0) $
                   clearCursor inst sid
                 mPost <- snapshotModel (siEnv inst)
                 usdtFlushAbandoned inst m0 mPost sid

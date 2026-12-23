@@ -2773,7 +2773,7 @@ caseContextGrantBinding = do
   (_, m16) <- runCommit m15 (signInitReq a hA)
   m17 <- snd <$> runCommit m16 (ctxLoginReq a)
   assertEqual "grant lands again" LoginContextUser =<< loginOf m17 a
-  m18 <- snd <$> runCommit m17 (cancelReq a 0)
+  m18 <- snd <$> runCommit m17 (cancelReq a 0x7f00)
   assertEqual "cancel kills the grant" LoginUser =<< loginOf m18 a
   (_, m19) <- runCommit m18 (signInitReq a hB)
   (codeCancel, m20) <- runReject m19 (dataReq F_Sign a "signature" "g27-bytes" 64)
@@ -2797,7 +2797,7 @@ caseContextGrantBinding = do
   -- A grant never crosses sessions: B's pending key cannot spend A's.
   (_, m26) <- runCommit m25 (signInitReq a hA)
   m27 <- snd <$> runCommit m26 (ctxLoginReq a)
-  m28 <- snd <$> runCommit m27 (cancelReq b 0)
+  m28 <- snd <$> runCommit m27 (cancelReq b 0x7f00)
   (_, m29) <- runCommit m28 (signInitReq b hB)
   (codeX, m30) <- runReject m29 (dataReq F_Sign b "signature" "g27-bytes" 64)
   assertEqual "sibling grant does not cross" CKR_USER_NOT_LOGGED_IN codeX

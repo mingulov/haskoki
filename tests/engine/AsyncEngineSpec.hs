@@ -1702,7 +1702,7 @@ caseAsyncEpochSurface envLock = do
       deliveredCount (siAsyncTable inst) >>= assertEqual "one delivery" 1
       tableStats (siAsyncTable inst) >>= assertEqual "delivered tombstone" (0, 1, 1)
       readBytes bound 32 >>= assertEqual "epoch fixture KAT" sha256Abc
-      expectAsync "cancel after delivery" CKR_OK (haskokiStdSessionCancel ctx h 0)
+      expectAsync "cancel after delivery" CKR_OK (haskokiStdSessionCancel ctx h 0x7f40)
       epoch 2 Nothing
       readBytes bound 32 >>= assertEqual "cancel cannot undo delivery" sha256Abc
       deliveredCount (siAsyncTable inst) >>= assertEqual "cancel cannot deliver twice" 1
@@ -1733,7 +1733,7 @@ caseAsyncCleanupSurface envLock = do
       -- The existing planner is lenient on unknown mask bits, treating them
       -- as unselected. Preserve that policy and pin that these invalid-only
       -- masks, unrelated selectors, and invalid sessions do not retire jobs.
-      forM_ [0x800, 0x40, 1, 0x80000000] $ \flags ->
+      forM_ [0, 0x100000000, 0x800, 0x40, 1, 0x80000000] $ \flags ->
         expectAsync "unselected cancel" CKR_OK (haskokiStdSessionCancel ctx h flags)
       expectAsync "invalid cancel session" CKR_SESSION_HANDLE_INVALID (haskokiStdSessionCancel ctx 999999 0)
       tableStats (siAsyncTable inst) >>= assertEqual "unselected masks preserve job" (1, 0, 1)
@@ -1748,7 +1748,7 @@ caseAsyncCleanupSurface envLock = do
       forM_ [0 :: Int, 1, 2, 3] $ \mode -> do
         startPublicDigest ctx h bound 32
         case mode of
-          0 -> expectAsync "cancel-all" CKR_OK (haskokiStdSessionCancel ctx h 0)
+          0 -> expectAsync "cancel-all" CKR_OK (haskokiStdSessionCancel ctx h 0x7f40)
           1 -> expectAsync "classic bad input" CKR_ARGUMENTS_BAD (haskokiStdDigest ctx h nullPtr 1 bound pLen)
           2 -> expectAsync "classic bad length output" CKR_ARGUMENTS_BAD (stdDigestCall ctx h bound nullPtr)
           _ -> expectAsync "C refusal termination hook" CKR_OK (haskokiStdTerminateSlot ctx h 0)

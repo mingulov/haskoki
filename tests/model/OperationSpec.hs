@@ -827,8 +827,10 @@ caseCancelDropsPendingAuth = do
       authArgs = encryptArgs { iaKey = Just aesKey { kpAlwaysAuth = True } }
       (ops0, _) = initOperation testEnv emptySessionOps logged authArgs
       (opsBoth, _) = initOperation testEnv ops0 testSession digestArgs
+  assertBool "no flags keep the pending grant"
+    (not (cancelDropsPendingAuth 0 ops0))
   assertBool "cancel-all drops the pending grant"
-    (cancelDropsPendingAuth 0 ops0)
+    (cancelDropsPendingAuth 0x7f00 ops0)
   assertBool "cancel-encrypt drops the pending grant"
     (cancelDropsPendingAuth 0x100 ops0)
   assertBool "cancel-digest keeps the pending grant"
