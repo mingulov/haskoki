@@ -14,6 +14,7 @@ import Control.Exception (AsyncException (..), IOException, bracket, catch, thro
 import Control.Monad (unless)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
+import qualified Data.Map.Strict as Map
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf)
 import qualified Data.Text as T
@@ -46,10 +47,11 @@ import Haskoki.FFI.Async (haskokiAsyncStoreClose, haskokiAsyncStoreOpen)
 import Haskoki.FFI.Standard (StdStoreError (..), openStdStore)
 import Haskoki.Runtime.Catalog (asyncHomeEntry)
 import Haskoki.Runtime.Lifecycle (newEnv, rulesFromConfig)
-import Haskoki.Runtime.Storage (CommitResult (..), CredentialRecord (..), Store (..), StoreError (..), TokenRecord (..), emptyDelta)
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Runtime.Storage (CommitResult (..), CredentialRecord (..), ObjectPut (..), ObjectRecord (..), Store (..), StoreDelta (..), StoreError (..), TokenRecord (..), emptyDelta)
 import Haskoki.Runtime.Storage.SQLite (MigrationHooks (..), noMigrationHooks, openSQLiteStore)
 import Haskoki.Session (TokenAuth (..), tokenAuthNew)
-import Haskoki.Types (TokenId (..))
+import Haskoki.Types (ObjectId (..), Revision (..), TokenId (..))
 
 import StoreFixtures
 
@@ -57,6 +59,7 @@ spec :: IO EnvScope -> TestTree
 spec mkScope = testGroup "Store commands"
   [ testCase "inspect reads an offline store" caseInspect
   , testCase "reset refuses a live store" caseResetLive
+  , testCase "token show lists a token in use, without key values" caseTokenShow
   , testCase "reset removes a leftover lock file too" caseResetLeftoverLock
   , testCase "reset: a replaced database fails and keeps the sidecar" caseResetDbReplacedKeepsSidecar
   , testCase "reset: a denied database removal fails and keeps the sidecar" caseResetDbRemoveDeniedKeepsSidecar
@@ -185,6 +188,57 @@ caseInspect = withStoreFile $ \dir -> do
   r <- runCtl ["store", "inspect", "--path", db]
   assertEqual "inspect exits 0" 0 (ceCode r)
   assertBool "reports offline" ("offline" `elem` words (ceOut r))
+
+-- | A token directory like the one of @token new@: a config, a store
+-- with one private AES key.
+seedTokenDir :: FilePath -> IO ()
+seedTokenDir dir = do
+  let db = dir </> "token.sqlite"
+  _ <- writeStoreConfig (dir </> "haskoki.toml") db ["haskoki-demo"] ["58213946"] ["12873465"]
+  eSt <- openSQLiteStore db
+  st <- either (assertFailure . show) pure eSt
+  r <- storeCommit st emptyDelta
+    { sdPutTokens = [fixtureToken 1 0 "haskoki-demo"]
+    , sdPutObjects = [ObjectPut Nothing (aesKey 1 "kept")]
+    }
+  storeClose st
+  assertEqual "seed commit" Committed r
+
+aesKey :: Int -> String -> ObjectRecord
+aesKey oid label = ObjectRecord
+  (ObjectId (fromIntegral oid)) (TokenId 1) 4 (Just 0x1f)
+  (Map.fromList
+    [ (AttrClass, ValULong 4), (AttrKeyType, ValULong 0x1f)
+    , (AttrLabel, ValBytes (BC8.pack label)), (AttrId, ValBytes (BS.pack [0xab, 0x01]))
+    , (AttrPrivate, ValBool True), (AttrEncrypt, ValBool True), (AttrSign, ValBool False)
+    , (AttrDecrypt, ValBool True), (AttrValueLen, ValULong 32)
+    , (AttrValue, ValBytes (BC8.pack (replicate 32 'S')))
+    ])
+  "attr-value/v1" Nothing (Revision 1)
+
+addKey :: Store -> IO ()
+addKey st = do
+  r <- storeCommit st emptyDelta { sdPutObjects = [ObjectPut Nothing (aesKey 2 "added")] }
+  assertEqual "a client adds a key" Committed r
+
+caseTokenShow :: IO ()
+caseTokenShow = withScratch "ctl-token" $ \dir -> do
+  seedTokenDir dir
+  st <- openSQLiteStore (dir </> "token.sqlite") >>= either (assertFailure . show) pure
+  addKey st
+  r <- runCtl ["token", "show", "--dir", dir]
+  j <- runCtl ["token", "show", "--config", dir </> "haskoki.toml", "--json"]
+  storeClose st
+  assertEqual ("show exits 0: " ++ ceErr r) 0 (ceCode r)
+  assertBool ("names the token: " ++ ceOut r) ("slot 0: token \"haskoki-demo\"" `isInfixOf` ceOut r)
+  let line = [l | l <- lines (ceOut r), "\"added\"" `isInfixOf` l]
+  assertEqual "one line per object"
+    [["secret", "key", "AES", "256", "label", "\"added\"", "id", "ab01", "private", "encrypt,decrypt"]]
+    (map words line)
+  assertEqual ("json exits 0: " ++ ceErr j) 0 (ceCode j)
+  assertBool ("json object: " ++ ceOut j)
+    ("{\"class\":\"secret key\",\"keyType\":\"AES\",\"bits\":256,\"label\":\"kept\",\"id\":\"ab01\",\"private\":true,\"usage\":[\"encrypt\",\"decrypt\"]}" `isInfixOf` ceOut j)
+  assertBool "no key value" (not (any (\o -> "SSSS" `isInfixOf` o || "U1NT" `isInfixOf` o) [ceOut r, ceOut j]))
 
 caseResetLive :: IO ()
 caseResetLive = withStoreFile $ \dir -> do

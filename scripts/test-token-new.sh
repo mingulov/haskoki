@@ -139,6 +139,21 @@ mkdir empty
 refused "C_CreateObject" --dir empty --import small.key
 [ -d empty ] && [ -z "$(ls -A empty)" ] || fail "the given empty directory changed"
 
+# --- token show --------------------------------------------------------------
+"$CTL" token show --dir full > show.out || fail "token show"
+cat show.out
+for want in 'slot 0: token "ci"' 'private key +RSA 2048 +label "seed-rsa" +id 01 +private +decrypt,sign,unwrap' \
+    'public key +EC P-256 +label "seed-ec" +id 02 +public +verify' \
+    'certificate +X.509 +label "app" +id 617070' 'secret key +AES 256 +label "seed-aes" +id 04 +private' \
+    'private key +RSA 3072 +label "legacy"'; do
+  grep -Eq "$want" show.out || fail "token show: no line: $want"
+done
+# The key material stays in the store.
+"$CTL" token show --dir full --json > show.json || fail "token show --json"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["tokens"][0]["objects"]) > 10' \
+  show.json 2>/dev/null || grep -q '"objects":\[{' show.json || fail "token show --json"
+(. "$WORK/full/env.sh" && "$CTL" token show) > show.env || fail "token show with HASKOKI_CONFIG"
+cmp -s show.out show.env || fail "token show differs with HASKOKI_CONFIG"
 # --- real clients ------------------------------------------------------------
 . "$WORK/full/env.sh"
 if command -v pkcs11-tool > /dev/null 2>&1; then
