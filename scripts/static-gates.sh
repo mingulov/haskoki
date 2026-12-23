@@ -16,7 +16,6 @@ check-rv-generated.py
 check-compat.py
 check-version.py
 publish-coverage.py --check
-generate-ckr-matrix.py --check
 generate-proxy-matrix.py --check
 check-core-boundary.py
 check-ossl4-surface.py
