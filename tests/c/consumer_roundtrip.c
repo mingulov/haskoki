@@ -584,6 +584,96 @@ static void pssRawChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   }
 }
 
+/* AES-CTR never runs past the counter maximum: one-shot and
+ * multi-part, both directions, with a partial last block in range. */
+static void ctrLimitChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess) {
+  CK_MECHANISM gen = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+  CK_ULONG klen = 16;
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_ATTRIBUTE t[] = {
+    { CKA_TOKEN, &no, sizeof(no) },
+    { CKA_VALUE_LEN, &klen, sizeof(klen) },
+    { CKA_ENCRYPT, &yes, sizeof(yes) },
+    { CKA_DECRYPT, &yes, sizeof(yes) },
+  };
+  CK_OBJECT_HANDLE key = 0;
+  CK_BYTE in[48] = { 0 }, out[64];
+  int dec;
+  CK_RV rv = f->C_GenerateKey(sess, &gen, t, 4, &key);
+  CHECKC(rv == CKR_OK, "ctr limit key");
+  for (dec = 0; dec < 2; dec++) {
+    CK_RV over = dec ? CKR_ENCRYPTED_DATA_LEN_RANGE : CKR_DATA_LEN_RANGE;
+    CK_RV (*init)(CK_SESSION_HANDLE, CK_MECHANISM_PTR, CK_OBJECT_HANDLE) =
+        dec ? f->C_DecryptInit : f->C_EncryptInit;
+    CK_RV (*one)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR,
+                 CK_ULONG_PTR) = dec ? f->C_Decrypt : f->C_Encrypt;
+    CK_RV (*update)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR,
+                    CK_ULONG_PTR) =
+        dec ? f->C_DecryptUpdate : f->C_EncryptUpdate;
+    CK_RV (*final)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG_PTR) =
+        dec ? f->C_DecryptFinal : f->C_EncryptFinal;
+    CK_AES_CTR_PARAMS cp;
+    CK_MECHANISM m = { CKM_AES_CTR, &cp, sizeof(cp) };
+    CK_ULONG n, done;
+    /* two counter values left */
+    cp.ulCounterBits = 128;
+    memset(cp.cb, 0xff, sizeof(cp.cb));
+    cp.cb[15] = 0xfe;
+
+    n = sizeof(out);
+    rv = init(sess, &m, key);
+    if (rv == CKR_OK)
+      rv = one(sess, in, 33, out, &n);
+    CHECKC(rv == over, "ctr one-shot past the maximum refuses");
+
+    n = sizeof(out);
+    rv = init(sess, &m, key);
+    if (rv == CKR_OK)
+      rv = one(sess, in, 20, out, &n);
+    CHECKC(rv == CKR_OK && n == 20, "ctr one-shot partial block in range");
+
+    rv = init(sess, &m, key);
+    n = sizeof(out);
+    if (rv == CKR_OK)
+      rv = update(sess, in, 16, out, &n);
+    CHECKC(rv == CKR_OK && n == 16, "ctr update in range");
+    n = sizeof(out);
+    rv = update(sess, in, 16, out, &n);
+    CHECKC(rv == CKR_OK && n == 16, "ctr update takes the last block");
+    n = sizeof(out);
+    rv = update(sess, in, 1, out, &n);
+    CHECKC(rv == over, "ctr update past the maximum refuses");
+
+    /* one byte over, met across two updates: refused by the final
+     * at the latest */
+    rv = init(sess, &m, key);
+    n = sizeof(out);
+    if (rv == CKR_OK)
+      rv = update(sess, in, 16, out, &n);
+    n = sizeof(out);
+    if (rv == CKR_OK)
+      rv = update(sess, in, 17, out, &n);
+    CHECKC(rv == CKR_OK && n == 16, "ctr update keeps the partial tail");
+    n = sizeof(out);
+    rv = final(sess, out, &n);
+    CHECKC(rv == over, "ctr final refuses the tail past the maximum");
+
+    rv = init(sess, &m, key);
+    done = sizeof(out);
+    if (rv == CKR_OK)
+      rv = update(sess, in, 16, out, &done);
+    n = sizeof(out) - done;
+    if (rv == CKR_OK)
+      rv = update(sess, in, 4, out + done, &n);
+    done += n;
+    n = sizeof(out) - done;
+    if (rv == CKR_OK)
+      rv = final(sess, out + done, &n);
+    CHECKC(rv == CKR_OK && done + n == 20,
+           "ctr multi-part partial block in range");
+  }
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -6016,6 +6106,7 @@ int main(int argc, char **argv) {
         rv = f->C_Verify(sess, msg, sizeof(msg), psig, psigLen);
         CHECKC(rv == CKR_OK, "PSS verify of its own signature ok");
         pssRawChecks(f, sess, pssPriv, pssPub);
+        ctrLimitChecks(f, sess);
         oaep.hashAlg = CKM_SHA256;
         oaep.mgf = CKG_MGF1_SHA256;
         oaep.source = CKZ_DATA_SPECIFIED;
