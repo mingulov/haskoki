@@ -5,16 +5,20 @@ module OpenSSL.Dsa
   ( caseDsa
   , caseDsaKeygen
   , caseEddsa
+  , caseEddsaRfc8032
   , caseRealEddsaKeygen
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
+import Haskoki.Der (edwardsOidOfParams, eddsaPrivateDer, eddsaPublicDer)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Engine.Backend
   ( CryptoBackend (..)
   , DigestAlg (..)
   , EcSpec (..)
+  , EngineResult (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
   , SigSpec (..)
@@ -259,8 +263,8 @@ caseDsaKeygen = withBackend $ \env -> do
 -- messages, typed key-shape refusals, cross-curve refusal).
 caseEddsa :: IO ()
 caseEddsa = withBackend $ \env -> do
-  let ed19 = SigEdDSA (EcSpec "Ed25519" "RAW") ""
-      ed48 = SigEdDSA (EcSpec "Ed448" "RAW") ""
+  let ed19 = SigEdDSA (EcSpec "Ed25519" "RAW") False ""
+      ed48 = SigEdDSA (EcSpec "Ed448" "RAW") False ""
       tamper bs = BS.init bs <> BS.singleton (BS.last bs + 1)
   -- Wycheproof KATs: TEST 1 + group0 tc1 verify; tc10 invalid
   -- and tampered vectors mismatch.
@@ -316,9 +320,145 @@ caseEddsa = withBackend $ \env -> do
     sign env ed19 (KeyDer ed48Priv) edCliMsg
   expectBadKey "Ed25519 key under Ed448 refused" =<<
     sign env ed48 (KeyDer edCliPriv) edCliMsg
-  -- Non-pure specs (context) stay unsupported.
-  expectUnsupported "context unsupported" =<<
-    sign env (SigEdDSA (EcSpec "Ed25519" "RAW") "CTX") (KeyDer edCliPriv) edCliMsg
+
+-- | One RFC 8032 test vector.
+data Rfc8032 = Rfc8032
+  { rvName, rvCurve :: String
+  , rvPrehash :: Bool
+  , rvSeed, rvPoint, rvMsg, rvContext, rvSig :: ByteString
+  }
+
+-- | RFC 8032 sections 7.2 to 7.5: Ed25519ctx, Ed25519ph, Ed448 and
+-- Ed448ph (without the long Ed448 messages).
+rfc8032Vectors :: [Rfc8032]
+rfc8032Vectors =
+  [ Rfc8032 "Ed25519ctx foo" "Ed25519" False
+      (hex "0305334e381af78f141cb666f6199f57bc3495335a256a95bd2a55bf546663f6")
+      (hex "dfc9425e4f968f7f0c29f0259cf5f9aed6851c2bb4ad8bfb860cfee0ab248292")
+      (hex "f726936d19c800494e3fdaff20b276a8") (hex "666f6f")
+      (hex $ concat
+        [ "55a4cc2f70a54e04288c5f4cd1e45a7bb520b36292911876cada7323198dd87a8b36950b95130022"
+        , "907a7fb7c4e9b2d5f6cca685a587b4b21f4b888e4e7edb0d"
+        ])
+  , Rfc8032 "Ed25519ctx bar" "Ed25519" False
+      (hex "0305334e381af78f141cb666f6199f57bc3495335a256a95bd2a55bf546663f6")
+      (hex "dfc9425e4f968f7f0c29f0259cf5f9aed6851c2bb4ad8bfb860cfee0ab248292")
+      (hex "f726936d19c800494e3fdaff20b276a8") (hex "626172")
+      (hex $ concat
+        [ "fc60d5872fc46b3aa69f8b5b4351d5808f92bcc044606db097abab6dbcb1aee3216c48e8b3b66431"
+        , "b5b186d1d28f8ee15a5ca2df6668346291c2043d4eb3e90d"
+        ])
+  , Rfc8032 "Ed25519ctx foo2" "Ed25519" False
+      (hex "0305334e381af78f141cb666f6199f57bc3495335a256a95bd2a55bf546663f6")
+      (hex "dfc9425e4f968f7f0c29f0259cf5f9aed6851c2bb4ad8bfb860cfee0ab248292")
+      (hex "508e9e6882b979fea900f62adceaca35") (hex "666f6f")
+      (hex $ concat
+        [ "8b70c1cc8310e1de20ac53ce28ae6e7207f33c3295e03bb5c0732a1d20dc64908922a8b052cf99b7"
+        , "c4fe107a5abb5b2c4085ae75890d02df26269d8945f84b0b"
+        ])
+  , Rfc8032 "Ed25519ctx foo3" "Ed25519" False
+      (hex "ab9c2853ce297ddab85c993b3ae14bcad39b2c682beabc27d6d4eb20711d6560")
+      (hex "0f1d1274943b91415889152e893d80e93275a1fc0b65fd71b4b0dda10ad7d772")
+      (hex "f726936d19c800494e3fdaff20b276a8") (hex "666f6f")
+      (hex $ concat
+        [ "21655b5f1aa965996b3f97b3c849eafba922a0a62992f73b3d1b73106a84ad85e9b86a7b6005ea86"
+        , "8337ff2d20a7f5fbd4cd10b0be49a68da2b2e0dc0ad8960f"
+        ])
+  , Rfc8032 "Ed25519ph TEST abc" "Ed25519" True
+      (hex "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42")
+      (hex "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf")
+      (hex "616263") (hex "")
+      (hex $ concat
+        [ "98a70222f0b8121aa9d30f813d683f809e462b469c7ff87639499bb94e6dae4131f85042463c2a35"
+        , "5a2003d062adf5aaa10b8c61e636062aaad11c2a26083406"
+        ])
+  , Rfc8032 "Ed448 Blank" "Ed448" False
+      (hex $ concat
+        [ "6c82a562cb808d10d632be89c8513ebf6c929f34ddfa8c9f63c9960ef6e348a3528c8a3fcc2f044e"
+        , "39a3fc5b94492f8f032e7549a20098f95b"
+        ])
+      (hex $ concat
+        [ "5fd7449b59b461fd2ce787ec616ad46a1da1342485a70e1f8a0ea75d80e96778edf124769b46c706"
+        , "1bd6783df1e50f6cd1fa1abeafe8256180"
+        ])
+      (hex "") (hex "")
+      (hex $ concat
+        [ "533a37f6bbe457251f023c0d88f976ae2dfb504a843e34d2074fd823d41a591f2b233f034f628281"
+        , "f2fd7a22ddd47d7828c59bd0a21bfd3980ff0d2028d4b18a9df63e006c5d1c2d345b925d8dc00b41"
+        , "04852db99ac5c7cdda8530a113a0f4dbb61149f05a7363268c71d95808ff2e652600"
+        ])
+  , Rfc8032 "Ed448 1 octet (with context)" "Ed448" False
+      (hex $ concat
+        [ "c4eab05d357007c632f3dbb48489924d552b08fe0c353a0d4a1f00acda2c463afbea67c5e8d2877c"
+        , "5e3bc397a659949ef8021e954e0a12274e"
+        ])
+      (hex $ concat
+        [ "43ba28f430cdff456ae531545f7ecd0ac834a55d9358c0372bfa0c6c6798c0866aea01eb00742802"
+        , "b8438ea4cb82169c235160627b4c3a9480"
+        ])
+      (hex "03") (hex "666f6f")
+      (hex $ concat
+        [ "d4f8f6131770dd46f40867d6fd5d5055de43541f8c5e35abbcd001b32a89f7d2151f7647f11d8ca2"
+        , "ae279fb842d607217fce6e042f6815ea000c85741de5c8da1144a6a1aba7f96de42505d7a7298524"
+        , "fda538fccbbb754f578c1cad10d54d0d5428407e85dcbc98a49155c13764e66c3c00"
+        ])
+  , Rfc8032 "Ed448ph TEST abc" "Ed448" True
+      (hex $ concat
+        [ "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42ef7822e0d5104127"
+        , "dc05d6dbefde69e3ab2cec7c867c6e2c49"
+        ])
+      (hex $ concat
+        [ "259b71c19f83ef77a7abd26524cbdb3161b590a48f7d17de3ee0ba9c52beb743c09428a131d6b1b5"
+        , "7303d90d8132c276d5ed3d5d01c0f53880"
+        ])
+      (hex "616263") (hex "")
+      (hex $ concat
+        [ "822f6901f7480f3d5f562c592994d9693602875614483256505600bbc281ae381f54d6bce2ea9115"
+        , "74932f52a4e6cadd78769375ec3ffd1b801a0d9b3f4030cd433964b6457ea39476511214f97469b5"
+        , "7dd32dbc560a9a94d00bff07620464a3ad203df7dc7ce360c3cd3696d9d9fab90f00"
+        ])
+  , Rfc8032 "Ed448ph TEST abc (with context)" "Ed448" True
+      (hex $ concat
+        [ "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42ef7822e0d5104127"
+        , "dc05d6dbefde69e3ab2cec7c867c6e2c49"
+        ])
+      (hex $ concat
+        [ "259b71c19f83ef77a7abd26524cbdb3161b590a48f7d17de3ee0ba9c52beb743c09428a131d6b1b5"
+        , "7303d90d8132c276d5ed3d5d01c0f53880"
+        ])
+      (hex "616263") (hex "666f6f")
+      (hex $ concat
+        [ "c32299d46ec8ff02b54540982814dce9a05812f81962b649d528095916a2aa481065b1580423ef92"
+        , "7ecf0af5888f90da0f6a9a85ad5dc3f280d91224ba9911a3653d00e484e2ce232521481c8658df30"
+        , "4bb7745a73514cdb9bf3e15784ab71284f8d0704a608c54a6b62d97beb511d132100"
+        ])
+  ]
+
+-- | Signatures equal the RFC's and verify only under their own scheme;
+-- a context has at most 255 bytes.
+caseEddsaRfc8032 :: IO ()
+caseEddsaRfc8032 = withBackend $ \env -> do
+  mapM_ (check env) rfc8032Vectors
+  let long n = SigEdDSA (EcSpec "Ed25519" "RAW") False (BS.replicate n 0x61)
+  _ <- expectOk "longest context" =<< sign env (long 255) (KeyDer edCliPriv) edCliMsg
+  tooLong <- sign env (long 256) (KeyDer edCliPriv) edCliMsg
+  case tooLong of
+    EngineFail _ -> pure ()
+    EngineOk _ -> assertFailure "a context of 256 bytes signs"
+  where
+    check env v = do
+      oid <- maybe (assertFailure "curve") pure (edwardsOidOfParams (BC8.pack (rvCurve v)))
+      let scheme = SigEdDSA (EcSpec (rvCurve v) "RAW")
+          spec = scheme (rvPrehash v) (rvContext v)
+          priv = KeyDer (eddsaPrivateDer oid (rvSeed v))
+          pub = KeyDer (eddsaPublicDer oid (rvPoint v))
+          refuse why s = expectAuthFailed (rvName v ++ ": " ++ why) =<<
+            verify env s pub (rvMsg v) (rvSig v)
+      sig <- expectOk (rvName v ++ " signs") =<< sign env spec priv (rvMsg v)
+      assertEqual (rvName v) (rvSig v) sig
+      expectOk (rvName v ++ " verifies") =<< verify env spec pub (rvMsg v) (rvSig v)
+      refuse "other prehash flag" (scheme (not (rvPrehash v)) (rvContext v))
+      refuse "other context" (scheme (rvPrehash v) (rvContext v <> "x"))
 
 -- | EdDSA generation: keygen mints usable pairs on both curves,
 -- and unknown curves refuse typed.
@@ -326,13 +466,13 @@ caseRealEddsaKeygen :: IO ()
 caseRealEddsaKeygen = withBackend $ \env -> do
   (priv19, Just pub19) <- expectOk "keygen Ed25519" =<<
     generateKey env (GenEdDSAKeypair "Ed25519")
-  let spec19 = SigEdDSA (EcSpec "Ed25519" "RAW") ""
+  let spec19 = SigEdDSA (EcSpec "Ed25519" "RAW") False ""
   sig19 <- expectOk "genkey sign Ed25519" =<< sign env spec19 priv19 edCliMsg
   assertEqual "genkey Ed25519 width" 64 (BS.length sig19)
   expectOk "genkey verify Ed25519" =<< verify env spec19 pub19 edCliMsg sig19
   (priv48, Just pub48) <- expectOk "keygen Ed448" =<<
     generateKey env (GenEdDSAKeypair "Ed448")
-  let spec48 = SigEdDSA (EcSpec "Ed448" "RAW") ""
+  let spec48 = SigEdDSA (EcSpec "Ed448" "RAW") False ""
   sig48 <- expectOk "genkey sign Ed448" =<< sign env spec48 priv48 edCliMsg
   assertEqual "genkey Ed448 width" 114 (BS.length sig48)
   expectOk "genkey verify Ed448" =<< verify env spec48 pub48 edCliMsg sig48

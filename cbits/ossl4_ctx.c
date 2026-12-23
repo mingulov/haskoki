@@ -2999,7 +2999,7 @@ end:
     return rc;
 }
 
-/* --- EdDSA sign/verify/keygen (RFC 8032, pure) ------------------------ */
+/* --- EdDSA sign/verify/keygen (RFC 8032) ------------------------------ */
 
 /* Provider key type for an engine curve name ("ED25519"/"ED448",
  * the backend's fetch spelling of Ed25519/Ed448); NID_undef for
@@ -3015,11 +3015,31 @@ static int hsk_ossl4_eddsa_nid(const char *curvename)
     return NID_undef;
 }
 
+/* The provider parameters of an RFC 8032 scheme: Ed25519 with a context
+ * is Ed25519ctx, Ed448 always has one (it may be empty). */
+static void hsk_ossl4_eddsa_params(OSSL_PARAM params[3], int nid, int prehash,
+                                   const unsigned char *ctxstr, size_t ctxlen)
+{
+    const char *name = nid == EVP_PKEY_ED448
+        ? (prehash ? "Ed448ph" : "Ed448")
+        : (prehash ? "Ed25519ph" : ctxlen > 0 ? "Ed25519ctx" : "Ed25519");
+
+    params[0] = OSSL_PARAM_construct_utf8_string(
+        OSSL_SIGNATURE_PARAM_INSTANCE, (char *)name, 0);
+    params[1] = ctxlen == 0 ? OSSL_PARAM_construct_end()
+        : OSSL_PARAM_construct_octet_string(
+            OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (void *)ctxstr, ctxlen);
+    params[2] = OSSL_PARAM_construct_end();
+}
+
 long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
                           const char *propq, const unsigned char *priv_der,
                           size_t priv_len, const unsigned char *msg,
-                          size_t msglen, unsigned char **out)
+                          size_t msglen, int prehash,
+                          const unsigned char *ctxstr, size_t ctxlen,
+                          unsigned char **out)
 {
+    OSSL_PARAM params[3];
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     EVP_PKEY *pkey = NULL;
     EVP_MD_CTX *mctx = NULL;
@@ -3030,7 +3050,7 @@ long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
     int nid;
 
     if (ctx == NULL || propq == NULL || out == NULL ||
-        (msg == NULL && msglen > 0))
+        (msg == NULL && msglen > 0) || (ctxstr == NULL && ctxlen > 0))
         return HSK_OSSL4_ERR_BADPARAM;
     nid = hsk_ossl4_eddsa_nid(curvename);
     if (nid == NID_undef)
@@ -3046,12 +3066,13 @@ long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
         EVP_PKEY_free(pkey);
         return HSK_OSSL4_ERR_BADKEY;
     }
-    /* Pure EdDSA is one-shot (no streaming, no prehash, no
-     * context): NULL digest through the whole call. */
+    /* One-shot with a NULL digest: the provider hashes the message,
+     * also for the prehash schemes. */
+    hsk_ossl4_eddsa_params(params, nid, prehash, ctxstr, ctxlen);
     mctx = EVP_MD_CTX_new();
     if (mctx == NULL)
         goto end;
-    if (!EVP_DigestSignInit_ex(mctx, NULL, NULL, ctx, propq, pkey, NULL))
+    if (!EVP_DigestSignInit_ex(mctx, NULL, NULL, ctx, propq, pkey, params))
         goto end;
     if (!EVP_DigestSign(mctx, NULL, &siglen, msg, msglen))
         goto end;
@@ -3082,9 +3103,11 @@ end:
 int hsk_ossl4_eddsa_verify(OSSL_LIB_CTX *ctx, const char *curvename,
                            const char *propq, const unsigned char *pub_der,
                            size_t pub_len, const unsigned char *msg,
-                           size_t msglen, const unsigned char *sig,
-                           size_t siglen)
+                           size_t msglen, int prehash,
+                           const unsigned char *ctxstr, size_t ctxlen,
+                           const unsigned char *sig, size_t siglen)
 {
+    OSSL_PARAM params[3];
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     EVP_PKEY *pkey = NULL;
     EVP_MD_CTX *mctx = NULL;
@@ -3092,7 +3115,7 @@ int hsk_ossl4_eddsa_verify(OSSL_LIB_CTX *ctx, const char *curvename,
     int nid;
 
     if (ctx == NULL || propq == NULL || sig == NULL ||
-        (msg == NULL && msglen > 0))
+        (msg == NULL && msglen > 0) || (ctxstr == NULL && ctxlen > 0))
         return HSK_OSSL4_ERR_BADPARAM;
     nid = hsk_ossl4_eddsa_nid(curvename);
     if (nid == NID_undef)
@@ -3114,10 +3137,11 @@ int hsk_ossl4_eddsa_verify(OSSL_LIB_CTX *ctx, const char *curvename,
         ERR_clear_error();
         return HSK_OSSL4_ERR_SIGLEN;
     }
+    hsk_ossl4_eddsa_params(params, nid, prehash, ctxstr, ctxlen);
     mctx = EVP_MD_CTX_new();
     if (mctx == NULL)
         goto end;
-    if (!EVP_DigestVerifyInit_ex(mctx, NULL, NULL, ctx, propq, pkey, NULL))
+    if (!EVP_DigestVerifyInit_ex(mctx, NULL, NULL, ctx, propq, pkey, params))
         goto end;
     rc = EVP_DigestVerify(mctx, sig, siglen, msg, msglen);
     /* 1 (valid) or 0 (bad signature); provider-internal failures

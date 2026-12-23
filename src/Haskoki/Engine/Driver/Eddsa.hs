@@ -41,7 +41,7 @@ eddsaSpecFor mech params key = do
   r <- eddsaRecipeFor mech
   guard (eddsaParamsValid r params)
   let curve = fromMaybe "Ed25519" (eddsaCurveOfKey key)
-  pure (SigEdDSA (EcSpec (T.unpack curve) "RAW") BS.empty)
+  pure (SigEdDSA (EcSpec (T.unpack curve) "RAW") False BS.empty)
 
 -- | An EdDSA mechanism regardless of parameter validity (drives
 -- the parameter-refusal branch: non-pure EdDSA params are

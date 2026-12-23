@@ -646,9 +646,9 @@ caseSign = withSynth "11" $ \env -> do
   expectUnsupported "xof digest" =<<
     sign env (SigECDSA (EcSpec "P-256" "DER") (Just D_SHAKE128)) key32 "msg"
   edSig <- expectOk "eddsa signs" =<<
-    sign env (SigEdDSA (EcSpec "Ed25519" "RAW") BS.empty) key32 "msg"
+    sign env (SigEdDSA (EcSpec "Ed25519" "RAW") False BS.empty) key32 "msg"
   expectOk "eddsa verifies" =<<
-    verify env (SigEdDSA (EcSpec "Ed25519" "RAW") BS.empty) key32 "msg" edSig
+    verify env (SigEdDSA (EcSpec "Ed25519" "RAW") False BS.empty) key32 "msg" edSig
 
 -- ---------------------------------------------------------------------------
 -- Part 4 case: cipher
@@ -2036,8 +2036,8 @@ caseEddsaRoundtrip = withSynth "11" $ \env -> do
   expectOk "genkey verify" =<< verify env ed19 pub "msg" sig
   expectUnsupported "off-set curve refused" =<< generateKey env (GenEdDSAKeypair "P-256")
   where
-    ed19 = SigEdDSA (EcSpec "Ed25519" "RAW") ""
-    ed48 = SigEdDSA (EcSpec "Ed448" "RAW") ""
+    ed19 = SigEdDSA (EcSpec "Ed25519" "RAW") False ""
+    ed48 = SigEdDSA (EcSpec "Ed448" "RAW") False ""
     eddsaSpecs :: [SigSpec]
     eddsaSpecs = [ed19, ed48]
     roundtrip env sspec = do
@@ -2106,7 +2106,7 @@ caseMldsaRoundtrip = withSynth "11" $ \env -> do
   expectOk "genkey verify" =<< verify env mldsa65 pub "msg" sig
   expectUnsupported "off-set level refused" =<< generateKey env (GenMLDSA SLH_DSA_SHA2_128s)
   where
-    ed19 = SigEdDSA (EcSpec "Ed25519" "RAW") ""
+    ed19 = SigEdDSA (EcSpec "Ed25519" "RAW") False ""
     mldsa44 = SigMLDSA ML_DSA_44 False "" True
     mldsa65 = SigMLDSA ML_DSA_65 False "" True
     mldsa44ctx = SigMLDSA ML_DSA_44 False "CTX" True

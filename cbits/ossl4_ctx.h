@@ -394,18 +394,21 @@ int hsk_ossl4_dsa_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
                               size_t *priv_len, unsigned char **pub_der,
                               size_t *pub_len);
 
-/* --- EdDSA sign/verify/keygen (RFC 8032, pure) ------------------------ */
+/* --- EdDSA sign/verify/keygen (RFC 8032) ------------------------------ */
 /* curvename: "ED25519" or "ED448" (anything else is BADPARAM).
  * priv_der: PKCS#8 DER; the key's actual algorithm must match the
- * requested curve (cross-curve execution is BADKEY). Pure EdDSA is
- * one-shot with a NULL digest (no streaming, no prehash, no
- * context); empty messages serve. Answers the raw signature
- * length with *out set (64/114 bytes), or a negative
+ * requested curve (cross-curve execution is BADKEY). prehash and the
+ * context (at most 255 bytes) select the scheme: Ed25519, Ed25519ctx
+ * (with a context), Ed25519ph, Ed448 or Ed448ph; msg is always the
+ * message itself. One-shot; empty messages serve. Answers the raw
+ * signature length with *out set (64/114 bytes), or a negative
  * HSK_OSSL4_ERR_* code. */
 long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
                           const char *propq, const unsigned char *priv_der,
                           size_t priv_len, const unsigned char *msg,
-                          size_t msglen, unsigned char **out);
+                          size_t msglen, int prehash,
+                          const unsigned char *ctxstr, size_t ctxlen,
+                          unsigned char **out);
 /* pub_der: SPKI DER (same curve-match rule as sign). Off-width
  * signatures (anything but 64/114 for the curve) answer 0
  * (mismatch - they can never be valid). Returns 1 (valid), 0
@@ -414,8 +417,9 @@ long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
 int hsk_ossl4_eddsa_verify(OSSL_LIB_CTX *ctx, const char *curvename,
                            const char *propq, const unsigned char *pub_der,
                            size_t pub_len, const unsigned char *msg,
-                           size_t msglen, const unsigned char *sig,
-                           size_t siglen);
+                           size_t msglen, int prehash,
+                           const unsigned char *ctxstr, size_t ctxlen,
+                           const unsigned char *sig, size_t siglen);
 /* Mints an Edwards pair and answers the PKCS#8 private + SPKI
  * public DER halves (HSK_OSSL4_OK); an unknown curve name is
  * BADPARAM. */
