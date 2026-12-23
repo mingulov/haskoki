@@ -301,7 +301,7 @@ done > "$OUT/closure/host-deps.txt"
 echo "host deps:"
 cat "$OUT/closure/host-deps.txt"
 grep -q '^libc\.so\.6$' "$OUT/closure/host-deps.txt" || fail "host-deps record is not plausible"
-if grep -vE '^(lib(c|m|dl|rt|util|pthread)\.so\.[0-9]|ld-linux-x86-64\.so\.2)$' "$OUT/closure/host-deps.txt"; then
+if grep -vE '^(lib(c|m|dl|rt|util|pthread)\.so\.[0-9]|ld-linux-(x86-64\.so\.2|aarch64\.so\.1))$' "$OUT/closure/host-deps.txt"; then
   fail "the bundle needs the host libraries above"
 fi
 
@@ -538,7 +538,7 @@ grep -qx "git SHA: $RECORD_SHA" "$OUT/toolchain-record.txt" \
   echo ""
   echo "## Host requirements"
   echo ""
-  echo "- Linux x86-64, glibc >= ${FLOOR#GLIBC_} (see SUPPORTED-HOSTS.md)."
+  echo "- Linux $(uname -m), glibc >= ${FLOOR#GLIBC_} (see SUPPORTED-HOSTS.md)."
   echo "- No packages to install: everything but glibc is in lib/."
   echo "- libcrypto is statically linked from the pinned OpenSSL 4.1.0"
   echo "  build; NO system libcrypto is used or required. (The legacy"

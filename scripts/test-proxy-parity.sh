@@ -589,7 +589,7 @@ rts_incdir_parity() {
   _glib=$(ghc --print-libdir) || fail "ghc --print-libdir failed"
   _archdir=""
   _archcount=0
-  for d in "$_glib"/x86_64-linux-ghc-*; do
+  for d in "$_glib"/*-linux-ghc-*; do
     [ -d "$d" ] || continue
     _archdir="$d"
     _archcount=$((_archcount + 1))

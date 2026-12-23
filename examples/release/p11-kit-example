@@ -3,7 +3,7 @@
 # prepared there. A foreground p11-kit server owns the Unix socket; each client
 # loads p11-kit-client.so. No TCP listener or host configuration is involved.
 set -eu
-client=${HASKOKI_P11_KIT_MODULE:-/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-client.so}
+client=${HASKOKI_P11_KIT_MODULE:-/usr/lib/$(uname -m)-linux-gnu/pkcs11/p11-kit-client.so}
 : "${HASKOKI_MODULE:?run with haskoki-demo p11-kit-demo}"
 : "${HASKOKI_CONFIG:?run with haskoki-demo p11-kit-demo}"
 run=$PWD

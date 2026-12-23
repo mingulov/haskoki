@@ -244,7 +244,7 @@ else
   echo "NOT RUN: p11-kit leg (no p11-kit)"
 fi
 
-PROVIDER=/usr/lib/x86_64-linux-gnu/ossl-modules/pkcs11.so
+PROVIDER="/usr/lib/$(uname -m)-linux-gnu/ossl-modules/pkcs11.so"
 if [ -f "$PROVIDER" ] && [ -x /usr/bin/openssl ] && [ -f seed-ec.pub ]; then
   printf 'signed through the provider' > msg2
   OPENSSL_CONF="$WORK/full/openssl.cnf" /usr/bin/openssl dgst -sha256 \

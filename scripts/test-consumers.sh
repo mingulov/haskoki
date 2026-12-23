@@ -220,7 +220,7 @@ if [ "$RUN_PROBE" = "1" ] || [ "$RUN_MIDFORK" = "1" ]; then
   GHC_LIBDIR=$(ghc --print-libdir) || fail "ghc --print-libdir failed"
   RTS_ARCHDIR=""
   RTS_ARCH_COUNT=0
-  for d in "$GHC_LIBDIR"/x86_64-linux-ghc-*; do
+  for d in "$GHC_LIBDIR"/*-linux-ghc-*; do
     [ -d "$d" ] || continue
     RTS_ARCHDIR="$d"
     RTS_ARCH_COUNT=$((RTS_ARCH_COUNT + 1))
