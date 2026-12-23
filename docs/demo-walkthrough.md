@@ -90,9 +90,9 @@ effect at once, and the next open refuses until the catalog entry carries
 the new label; `"$HASKOKI_BUNDLE/bin/haskoki-ctl" store check --path
 token.sqlite --config backend.toml` names the token and both labels.
 Slot 0 keeps
-`haskoki-demo`: the catalog
-anchors slot 0 to that label, so slot-0 relabels refuse in-band and only
-other slots relabel.
+the label it has: a relabel there refuses in-band, because without a
+`[tokens]` section nothing could name the new label and the next open
+would refuse the store. Only other slots relabel in-band.
 Wrong guesses commit per-role retries before the return code is observed,
 until `CKR_PIN_LOCKED`; a restart keeps the counters, and the third strike
 locks durably. A correct login resets retries before lockout and commits
@@ -125,7 +125,7 @@ and serves on, while an unlanded one stays unserved until close and reopen.
 hold the checks behind these behaviors.
 
 A `[tokens]` catalog can configure up to 16 tokens. Slot IDs are their array
-indices; slot 0 must remain `haskoki-demo`. Labels and PIN arrays must have
+indices. Labels must be unique, labels and PIN arrays must have
 equal lengths, and the configured slot limit must fit the catalog:
 
 ```toml

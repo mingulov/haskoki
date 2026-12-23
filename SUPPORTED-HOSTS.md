@@ -131,7 +131,7 @@ exits via `_exit`, parent unaffected) runs in every
 - Token serving: the default config seats exactly one token —
   slot 0, `haskoki-demo` at `C_Initialize` (user PIN `1234`, SO
   PIN `5678`); a `[tokens]` catalog serves N tokens on N slots
-  (slot = index, slot 0 stays `haskoki-demo`). In-band provisioning
+  (slot = index). In-band provisioning
   (`C_InitToken`/`C_InitPIN`/`C_SetPIN`) persists per-token
   credentials on SQLite stores, as described in the
   [Token identity contract](docs/operations-notes.md#token-identity-contract);
