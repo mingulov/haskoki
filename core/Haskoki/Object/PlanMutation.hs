@@ -105,8 +105,10 @@ setAttributePolicy cur t v
              , AttrSignRecover, AttrVerifyRecover
              , AttrWrap, AttrUnwrap, AttrDerive
              , AttrEncapsulate, AttrDecapsulate ] = Nothing
-  | t == AttrToken = ratchet (flagOr tokenDefault AttrToken cur) True
-      "CKA_TOKEN can only change false->true"
+  | t == AttrToken, v /= ValBool (flagOr tokenDefault AttrToken cur) =
+      Just (CKR_ATTRIBUTE_READ_ONLY,
+        "CKA_TOKEN is fixed at creation; copy the object instead")
+  | t == AttrToken = Nothing
   | t == AttrExtractable = ratchet (effectiveExtractable cur) False
       "CKA_EXTRACTABLE can only change true->false"
   | t == AttrSensitive = ratchet (effectiveSensitive cur) True
@@ -343,9 +345,9 @@ planCopyObject model st h tmpl = case resolveHandle model h of
 -- be mutable on this object. Freely mutable: label, application,
 -- id, and the operation usage flags. One-way ratchets (a flip
 -- against the ratchet refuses 'CKR_ATTRIBUTE_READ_ONLY', a no-op
--- write succeeds): token false->true, extractable true->false,
--- sensitive false->true, copyable true->false, destroyable
--- true->false. Everything else (class, key type, value, value
+-- write succeeds): extractable true->false, sensitive false->true,
+-- copyable true->false, destroyable true->false. Everything else
+-- (token, class, key type, value, value
 -- length, mechanism policy, certificate and key-component
 -- attributes) is unmodifiable and refuses
 -- 'CKR_ATTRIBUTE_READ_ONLY'. The change is atomic: one combined

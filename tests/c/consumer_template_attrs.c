@@ -11,11 +11,11 @@
  *   - CKA_COPYABLE=false blocks C_CopyObject; CKA_DESTROYABLE=false
  *     blocks C_DestroyObject (true allows it); a copy cannot set
  *     CKA_EXTRACTABLE=true on a key created without it
- *   - C_SetAttributeValue: LABEL/APPLICATION/ID mutable; TOKEN only
- *     false->true; EXTRACTABLE only true->false; SENSITIVE only
- *     false->true; COPYABLE/DESTROYABLE only true->false; CLASS,
- *     KEY_TYPE, VALUE, VALUE_LEN never mutable; mixed templates are
- *     atomic (all-or-nothing)
+ *   - C_SetAttributeValue: LABEL/APPLICATION/ID mutable; EXTRACTABLE
+ *     only true->false; SENSITIVE only false->true;
+ *     COPYABLE/DESTROYABLE only true->false; TOKEN, CLASS, KEY_TYPE,
+ *     VALUE, VALUE_LEN never mutable; mixed templates are atomic
+ *     (all-or-nothing)
  *   - CKO_CERTIFICATE creation with CERTIFICATE_TYPE/VALUE/SUBJECT/ID
  *   - CKO_DATA up to 1 MiB round-trips
  *   - CKA_ENCAPSULATE on AES keygen refused (non-PQC key)
@@ -700,17 +700,17 @@ int main(int argc, char **argv) {
       CK_ATTRIBUTE tset[] = {
           {CKA_TOKEN, &bTrue, sizeof(bTrue)},
       };
-      CK_BBOOL gotTok = CK_FALSE;
+      CK_BBOOL gotTok = CK_TRUE;
       CK_ATTRIBUTE trd[] = {
           {CKA_TOKEN, &gotTok, sizeof(gotTok)},
       };
       rv = f->C_SetAttributeValue(sess, key, tset, 1);
-      CHECK(rv == CKR_OK, "TOKEN false->true ok");
+      CHECK(rv == CKR_ATTRIBUTE_READ_ONLY, "TOKEN false->true refused");
       rv = f->C_GetAttributeValue(sess, key, trd, 1);
-      CHECK(rv == CKR_OK && gotTok == CK_TRUE, "TOKEN readback true");
+      CHECK(rv == CKR_OK && gotTok == CK_FALSE, "TOKEN readback false");
       tset[0].pValue = &bFalse;
       rv = f->C_SetAttributeValue(sess, key, tset, 1);
-      CHECK(rv == CKR_ATTRIBUTE_READ_ONLY, "TOKEN true->false refused");
+      CHECK(rv == CKR_OK, "TOKEN unchanged ok");
     }
     {
       /* Atomicity: LABEL valid + CLASS invalid must change nothing. */

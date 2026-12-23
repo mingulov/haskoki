@@ -3064,21 +3064,13 @@ caseSetAttrFlow = do
     Nothing -> assertFailure "handle lost after setattr"
     Just ost -> assertEqual "label changed"
       (Just (ValBytes "new")) (Map.lookup AttrLabel (osAttrs ost))
-  -- Token promotion commits, reads back, and moves ownership.
-  (_, m3) <- runCommit m2 (setReq sid h [(AttrToken, ValBool True)])
+  -- CKA_TOKEN is fixed at creation; the current value is a no-op.
+  (code, m3) <- runReject m2 (setReq sid h [(AttrToken, ValBool True)])
+  assertEqual "promotion code" CKR_ATTRIBUTE_READ_ONLY code
+  _ <- runCommit m3 (setReq sid h [(AttrToken, ValBool False)])
   case resolveHandle m3 h of
-    Nothing -> assertFailure "handle lost after promotion"
-    Just ost -> do
-      assertEqual "token reads back" (Just (ValBool True))
-        (Map.lookup AttrToken (osAttrs ost))
-      assertEqual "token-owned" Nothing (osOwner ost)
-  -- Demotion refuses and changes nothing.
-  (code, m4) <- runReject m3 (setReq sid h [(AttrToken, ValBool False)])
-  assertEqual "demote code" CKR_ATTRIBUTE_READ_ONLY code
-  case resolveHandle m4 h of
-    Nothing -> assertFailure "handle lost after refused demote"
-    Just ost -> assertEqual "still token" (Just (ValBool True))
-      (Map.lookup AttrToken (osAttrs ost))
+    Nothing -> assertFailure "handle lost after refused promotion"
+    Just ost -> assertEqual "still a session object" (Just sid) (osOwner ost)
 
 caseSetAttrRatchets :: IO ()
 caseSetAttrRatchets = do
