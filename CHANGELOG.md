@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.7.2.0] - 2026-12-24
+
+Bug-fix release. Detail in
+[docs/release-notes-0.7.2.0.md](docs/release-notes-0.7.2.0.md).
+
+### Added
+
+- `CKA_UNIQUE_ID` on every storage object, `CKA_NAME_HASH_ALGORITHM` on
+  certificates, `CKF_EC_*` flags of the EC mechanisms.
+- RSA key generation from 1024 bits, generic secrets up to 1024 bytes,
+  curve names for Edwards and Montgomery keys.
+
+### Changed
+
+- `C_SetAttributeValue` refuses to change `CKA_TOKEN`.
+- CAST3 keys are 1 to 8 bytes, also the one of `CKM_PBE_MD5_CAST3_CBC`.
+- A MAC of a wrong length answers `CKR_SIGNATURE_LEN_RANGE`, a full store
+  or disk `CKR_DEVICE_MEMORY`.
+- `CKK_DH` parameter objects have no `CKA_SUBPRIME`.
+
+### Fixed
+
+- `C_Initialize` hung when the program's OpenSSL configuration loaded
+  pkcs11-provider; the module no longer reads that configuration.
+- `C_UnwrapKey` for private keys, `CKK_DES2` keys in Triple-DES.
+- TLS, SSL3, IKE and SP 800-108 derivation, ECDH peer point forms.
+- RSA-PSS salt length, AES-CTR counter width, AES-GCM IV length, `CBC_PAD`
+  updates, `CKM_RSA_PKCS` over empty data.
+- `CKA_CHECK_VALUE` and empty dates in templates were refused.
+- Slow writes to a store with many large objects.
+
 ## [0.7.1.0] - 2026-12-23
 
 Bug-fix release. Detail in
