@@ -180,7 +180,8 @@ data EngineEnv = EngineEnv
 
 -- | A model-level fault: the delta could not be published against the
 -- current model (missing entity, generation mismatch, internal
--- inconsistency). Distinct from call rejections.
+-- inconsistency) or the durable store has no room for it. Distinct from
+-- call rejections.
 data ModelFault
   = FaultUnknownSession !SessionId
   | FaultUnknownObject !ObjectId
@@ -190,6 +191,7 @@ data ModelFault
   | FaultUnknownHandle !ExternalHandle
   | FaultUnknownSlot !SlotId
   | FaultGenerationMismatch !SessionId !Generation !Generation
+  | FaultStoreFull !String
   | FaultInternal !String
   deriving (Eq, Show)
 

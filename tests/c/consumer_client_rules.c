@@ -579,6 +579,51 @@ static void gcm_iv(void) {
   }
 }
 
+/* A too large object and a full store answer CKR_DEVICE_MEMORY, and the
+ * store serves on. Only a store on disk has limits. */
+static void store_limits(void) {
+  static CK_BYTE value[300000];
+  char dir[] = "/tmp/haskoki-client-rules-XXXXXX", cfg[64];
+  CK_OBJECT_CLASS data = CKO_DATA;
+  CK_SLOT_ID slot;
+  CK_ULONG n = 1, made = 0;
+  CK_OBJECT_HANDLE h, last = 0;
+  CK_RV rv = CKR_OK;
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &data, sizeof(data)},
+                      {CKA_TOKEN, &bTrue, sizeof(bTrue)},
+                      {CKA_VALUE, value, sizeof(value)}};
+  FILE *out;
+  CHECK(mkdtemp(dir) != NULL, "limits: mkdtemp");
+  snprintf(cfg, sizeof(cfg), "%s/c.toml", dir);
+  out = fopen(cfg, "w");
+  if (out == NULL) {
+    CHECK(0, "limits: config file");
+    return;
+  }
+  fprintf(out, "schema_version = 1\n[storage]\nkind = \"sqlite\"\n"
+               "path = \"%s/t.sqlite\"\n", dir);
+  fclose(out);
+  setenv("HASKOKI_CONFIG", cfg, 1);
+  CHECK_RV(f->C_Initialize(NULL), CKR_OK, "limits: initialize");
+  CHECK_RV(f->C_GetSlotList(CK_TRUE, &slot, &n), CKR_OK, "limits: slots");
+  CHECK_RV(f->C_OpenSession(slot, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL,
+                            NULL, &s), CKR_OK, "limits: session");
+  CHECK_RV(f->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4), CKR_OK,
+           "limits: login");
+  CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_DEVICE_MEMORY,
+           "limits: large object");
+  t[2].ulValueLen = 90000;
+  while (made < 200 && (rv = f->C_CreateObject(s, t, COUNT(t), &h)) == CKR_OK) {
+    last = h;
+    made++;
+  }
+  CHECK_RV(rv, CKR_DEVICE_MEMORY, "limits: full store");
+  CHECK(made > 0 && made < 200, "limits: %lu objects", made);
+  CHECK_RV(f->C_DestroyObject(s, last), CKR_OK, "limits: destroy");
+  CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_OK, "limits: room again");
+  CHECK_RV(f->C_Finalize(NULL), CKR_OK, "limits: finalize");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -620,6 +665,7 @@ int main(int argc, char **argv) {
   mac_length();
   gcm_iv();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
+  store_limits();
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);
     return 1;

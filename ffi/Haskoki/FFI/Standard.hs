@@ -2347,12 +2347,39 @@ publishStdWithCred inst mCred delta = case siStore inst of
                             then do
                               _ <- storeReload store
                               pure (Right (Just m'))
-                            else pure (Left (storeFault res)))
+                            else do
+                              reloadAfterFull store res
+                              pure (Left (storeFault res)))
       (emit EvPublished)
     pure (fmap (const ()) r)
   where
     emit e = forM_ (siLedger inst) (`modifyIORef'` (++ [e]))
-    storeFault res = FaultInternal ("certificate store commit: " ++ show res)
+    storeFault = commitFault "object store commit: "
+
+-- | The fault of a store commit that did not land. A store limit and a
+-- full disk stay apart from malfunctions: the caller can free room.
+commitFault :: String -> CommitResult -> ModelFault
+commitFault what res = case res of
+  NotCommitted (StoreLimit m) -> FaultStoreFull m
+  NotCommitted (StoreFull m) -> FaultStoreFull m
+  -- SQLite mostly finds the disk full at COMMIT, where the outcome
+  -- counts as unknown. The caller has looked, and nothing landed.
+  CommitUnknown (StoreFull m) -> FaultStoreFull m
+  _ -> FaultInternal (what ++ show res)
+
+-- | A full disk refuses the COMMIT before anything lands, but leaves
+-- the token quarantined. Reload, so that the caller can destroy objects
+-- to free space.
+reloadAfterFull :: Store -> CommitResult -> IO ()
+reloadAfterFull store res = case res of
+  CommitUnknown (StoreFull _) -> () <$ storeReload store
+  _ -> pure ()
+
+-- | The return code of a publish that did not land.
+faultRv :: ModelFault -> CULong
+faultRv fault = case fault of
+  FaultStoreFull _ -> stdRvOf CKR_DEVICE_MEMORY
+  _ -> ckrGeneralError
 
 -- | Load the current credential row and project the rewrite:
 -- the stored row when present, else the catalog-derived seed.
@@ -2490,13 +2517,15 @@ publishStdInitToken inst slot tid newLabel newSoPin delta = mask_ $ do
                             then do
                               _ <- storeReload store
                               pure (Right (Just m'))
-                            else pure (Left (initTokenStoreFault res))
+                            else do
+                              reloadAfterFull store res
+                              pure (Left (initTokenStoreFault res))
                 _ -> pure (Left (FaultInternal "init-token projection reload failed")))
     (pure ())
   busy <- readIORef busyVar
   pure (if busy then InitTokenBusy else either InitTokenFault (const InitTokenDone) r)
   where
-    initTokenStoreFault res = FaultInternal ("init-token store commit: " ++ show res)
+    initTokenStoreFault = commitFault "init-token store commit: "
 
 -- | Build the InitToken durable half: the token-row
 -- replacement (same identity and slot, generation bumped, new
@@ -2891,7 +2920,7 @@ haskokiStdCloseSession ctx (CULong h) =
           cancelStdAsyncJobs inst (SessionId (fromIntegral h))
         pr <- publishCommit inst pc `finally` retireClosedSession inst (SessionId (fromIntegral h))
         case pr of
-          Left _ -> pure ckrGeneralError
+          Left fault -> pure (faultRv fault)
           Right ()
             | pcCode pc == CKR_OK -> do
                 mPost <- snapshotModel (siEnv inst)
@@ -2944,7 +2973,7 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
           cancelStdAsyncBinding inst sid JobDigest
         pr <- publishCommit inst pc
         case pr of
-          Left _ -> pure ckrGeneralError
+          Left fault -> pure (faultRv fault)
           Right ()
             | pcCode pc == CKR_OK -> do
                 -- CKF_FIND_OBJECTS is 0x40 in the pinned header.
@@ -2974,7 +3003,7 @@ haskokiStdTerminateOperation ctx (CULong h) (CULong code) =
           when (op == OpDigest) $ cancelStdAsyncBinding inst sid JobDigest
           pr <- publishCommit inst pc
           case pr of
-            Left _ -> pure ckrGeneralError
+            Left fault -> pure (faultRv fault)
             Right () -> do
               mPost <- snapshotModel (siEnv inst)
               usdtFlushAbandoned inst m0 mPost sid
@@ -3484,7 +3513,7 @@ haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
                       Just oh -> do
                         pr <- publishCommit inst pc
                         case pr of
-                          Left _ -> pure ckrGeneralError
+                          Left fault -> pure (faultRv fault)
                           Right ()
                             | pcCode pc == CKR_OK -> do
                                 poke phObj (CULong oh)
@@ -3524,7 +3553,7 @@ haskokiStdCopyObject ctx (CULong h) (CULong o) pFrame (CULong frameLen) phNew =
                       Just oh -> do
                         pr <- publishCommit inst pc
                         case pr of
-                          Left _ -> pure ckrGeneralError
+                          Left fault -> pure (faultRv fault)
                           Right ()
                             | pcCode pc == CKR_OK -> do
                                 poke phNew (CULong oh)
@@ -3562,7 +3591,7 @@ haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
                   | otherwise -> do
                       pr <- publishCommit inst pc
                       case pr of
-                        Left _ -> pure ckrGeneralError
+                        Left fault -> pure (faultRv fault)
                         Right ()
                           | pcCode pc == CKR_OK -> pure ckrOk
                           | otherwise -> pure (stdRvOf (pcCode pc))
@@ -3588,7 +3617,7 @@ haskokiStdDestroyObject ctx (CULong h) (CULong o) =
           Immediate pc -> do
             pr <- publishCommit inst pc
             case pr of
-              Left _ -> pure ckrGeneralError
+              Left fault -> pure (faultRv fault)
               Right ()
                 | pcCode pc == CKR_OK -> pure ckrOk
                 | otherwise -> pure (stdRvOf (pcCode pc))
@@ -3631,7 +3660,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
                   Just native -> do
                     pr <- publishCommit inst pc
                     case pr of
-                      Left _ -> pure ckrGeneralError
+                      Left fault -> pure (faultRv fault)
                       Right () -> writeAttrBytes pValue pLen native
               (code, _) -> do
                 _ <- publishCommit inst pc
@@ -3699,7 +3728,7 @@ haskokiStdGetObjectSize ctx (CULong h) (CULong o) pSize =
                 Just size -> do
                   pr <- publishCommit inst pc
                   case pr of
-                    Left _ -> pure ckrGeneralError
+                    Left fault -> pure (faultRv fault)
                     Right () -> do
                       poke pSize (CULong size)
                       pure ckrOk
@@ -3736,7 +3765,7 @@ haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
                 Just hs -> do
                   pr <- publishCommit inst pc
                   case pr of
-                    Left _ -> pure ckrGeneralError
+                    Left fault -> pure (faultRv fault)
                     Right ()
                       | pcCode pc == CKR_OK -> do
                           atomicModifyIORef' (siFind inst)
@@ -3872,7 +3901,7 @@ haskokiStdLogin ctx (CULong h) (CULong userType) pPin (CULong pinLen) =
                 Immediate pc -> do
                   pr <- publishCommit inst pc
                   case pr of
-                    Left _ -> pure ckrGeneralError
+                    Left fault -> pure (faultRv fault)
                     Right ()
                       | pcCode pc == CKR_OK -> pure ckrOk
                       | otherwise -> pure (stdRvOf (pcCode pc))
@@ -3882,7 +3911,7 @@ haskokiStdLogin ctx (CULong h) (CULong userType) pPin (CULong pinLen) =
                     -- Fail closed: the counters did not move, so the
                     -- denial code (with its remaining-attempts
                     -- implication) must not answer.
-                    Left _ -> pure ckrGeneralError
+                    Left fault -> pure (faultRv fault)
                     Right () -> do
                       when (rejectionLoggedOut rej) $
                         forM_ (lookupSession m0 (SessionId (fromIntegral h))) $ \st -> do
@@ -3910,7 +3939,7 @@ haskokiStdLogout ctx (CULong h) =
       Immediate pc -> do
         pr <- publishCommit inst pc
         case pr of
-          Left _ -> pure ckrGeneralError
+          Left fault -> pure (faultRv fault)
           Right ()
             | pcCode pc == CKR_OK -> do
                 case lookupSession m0 sid of
@@ -4158,9 +4187,9 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                                                        })
                                             pure ckrOk
                                           InitTokenBusy -> pure ckrSessionExists
-                                          InitTokenFault _ -> do
+                                          InitTokenFault fault -> do
                                             settleServingAfterFailure inst slotId
-                                            pure ckrGeneralError
+                                            pure (faultRv fault)
                                     | otherwise -> pure ckrGeneralError
                                   Reject rej -> do
                                     pr <- publishRejectionE inst rej
@@ -4171,7 +4200,7 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                                       -- remaining-attempts
                                       -- implication) must not
                                       -- answer (the SetPIN shape).
-                                      Left _ -> pure ckrGeneralError
+                                      Left fault -> pure (faultRv fault)
                                       Right () -> pure (stdRvOf (rejCode rej))
                                   Execute _ _ -> pure ckrGeneralError
 
@@ -4226,9 +4255,9 @@ haskokiStdInitPin ctx (CULong h) pPin (CULong pinLen) =
                                     (\c -> c { crUserPin = Just newPin })
                               pr <- publishCommitWithCred inst (Just upd) pc
                               case pr of
-                                Left _ -> do
+                                Left fault -> do
                                   settleServingAfterFailure inst slot
-                                  pure ckrGeneralError
+                                  pure (faultRv fault)
                                 Right () -> do
                                   updateServingCredential inst slot
                                     (\e -> e { scUserPin = Just newPin })
@@ -4338,9 +4367,9 @@ haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
                                           else \c -> c { crUserPin = Just newPin })
                                   pr <- publishCommitWithCred inst (Just upd) pc
                                   case pr of
-                                    Left _ -> do
+                                    Left fault -> do
                                       settleServingAfterFailure inst slot
-                                      pure ckrGeneralError
+                                      pure (faultRv fault)
                                     Right () -> do
                                       updateServingCredential inst slot
                                         (if isSO
@@ -4355,7 +4384,7 @@ haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
                         -- so the denial code (with its
                         -- remaining-attempts implication) must not
                         -- answer.
-                        Left _ -> pure ckrGeneralError
+                        Left fault -> pure (faultRv fault)
                         Right () -> pure (stdRvOf (rejCode rej))
                     Execute _ _ -> pure ckrGeneralError
 
@@ -4661,7 +4690,7 @@ runCryptoPlanOn inst m planned = case planned of
   Immediate pc -> do
     pr <- publishCommit inst pc
     case pr of
-      Left _ -> pure (Left ckrGeneralError)
+      Left fault -> pure (Left (faultRv fault))
       Right () -> pure (Right pc)
   Execute res (EffectCrypto fx) -> do
     crypto <- runEffect (siBackend inst) (stdResolver m) fx
@@ -4673,7 +4702,7 @@ runCryptoPlanOn inst m planned = case planned of
       Right pc -> do
         pr <- publishCommit inst pc
         case pr of
-          Left _ -> pure (Left ckrGeneralError)
+          Left fault -> pure (Left (faultRv fault))
           Right () -> pure (Right pc)
 
 -- | Silent crypto dialogue (inits, updates): plan, publish, code.
@@ -5377,7 +5406,7 @@ publishKeyResult inst pr = case pr of
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
-      Left _ -> pure (Left ckrGeneralError)
+      Left fault -> pure (Left (faultRv fault))
       Right () -> case decodeHandles (pcOutputs pc) of
         Nothing -> pure (Left ckrGeneralError)
         Just hs
@@ -5396,7 +5425,7 @@ publishKeyResultFull inst pr = case pr of
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
-      Left _ -> pure (Left ckrGeneralError)
+      Left fault -> pure (Left (faultRv fault))
       Right ()
         | pcCode pc == CKR_OK -> pure (Right (pcOutputs pc))
         | otherwise -> pure (Left (stdRvOf (pcCode pc)))
@@ -6735,7 +6764,7 @@ publishEncapsResult inst pr pOut pLen phKey = case pr of
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
-      Left _ -> pure ckrGeneralError
+      Left fault -> pure (faultRv fault)
       Right ()
         | pcCode pc /= CKR_OK -> pure (stdRvOf (pcCode pc))
         | pOut == nullPtr -> pokeLenOut (pcOutputs pc) pLen ckrOk
@@ -6908,7 +6937,7 @@ publishWrapResult inst pr pOut pLen = case pr of
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
-      Left _ -> pure ckrGeneralError
+      Left fault -> pure (faultRv fault)
       Right ()
         | pcCode pc /= CKR_OK -> pure (stdRvOf (pcCode pc))
         | pOut == nullPtr -> pokeLenOut (pcOutputs pc) pLen ckrOk

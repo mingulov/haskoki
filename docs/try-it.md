@@ -197,6 +197,13 @@ Downloading Actions artifacts requires a GitHub login.
 
 ## When something fails
 
+- **`CKR_DEVICE_MEMORY`:** the token store is full or the object is too large.
+  A SQLite store holds up to 4096 objects and 16 MiB in total, and one object
+  up to 256 KiB, all counted in the stored form. That form holds `CKA_VALUE`
+  twice as base64 text, so a value can have about 98 kB, and the store is
+  full with about 6 MB of values. The code also means a full disk.
+  Destroy objects or free disk space. Session objects do not count.
+
 - **Image unavailable:** check that the selected version is published on
   [GitHub Releases](https://github.com/mingulov/haskoki/releases). A source
   branch preparing a release does not create its GHCR tag.
