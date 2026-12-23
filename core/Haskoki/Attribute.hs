@@ -113,6 +113,7 @@ data AttributeType
   | AttrLocal
   | AttrKeyGenMechanism
   | AttrUniqueId
+  | AttrNameHashAlgorithm
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -319,6 +320,7 @@ shapeOf t = case t of
   AttrPublicKeyInfo -> ShapeBytes
   AttrHashOfSubjectPublicKey -> ShapeBytes
   AttrHashOfIssuerPublicKey -> ShapeBytes
+  AttrNameHashAlgorithm -> ShapeULong
   AttrPrime -> ShapeBytes
   AttrSubprime -> ShapeBytes
   AttrBase -> ShapeBytes
@@ -452,6 +454,7 @@ attributeTypeByName name = case name of
   "CKA_PUBLIC_KEY_INFO" -> Just AttrPublicKeyInfo
   "CKA_HASH_OF_SUBJECT_PUBLIC_KEY" -> Just AttrHashOfSubjectPublicKey
   "CKA_HASH_OF_ISSUER_PUBLIC_KEY" -> Just AttrHashOfIssuerPublicKey
+  "CKA_NAME_HASH_ALGORITHM" -> Just AttrNameHashAlgorithm
   "CKA_PRIME" -> Just AttrPrime
   "CKA_SUBPRIME" -> Just AttrSubprime
   "CKA_BASE" -> Just AttrBase

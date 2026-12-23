@@ -231,6 +231,7 @@ caseTemplate = guarded "template" $ do
   assertEqual "local tag" 59 (fromEnum AttrLocal)
   assertEqual "key-gen-mechanism tag" 60 (fromEnum AttrKeyGenMechanism)
   assertEqual "unique-id tag" 61 (fromEnum AttrUniqueId)
+  assertEqual "name-hash-algorithm tag" 62 (fromEnum AttrNameHashAlgorithm)
   -- entry: tag:u8 vlen:u32 value:vlen.
   let tmpl = [(AttrClass, ValULong 4), (AttrLabel, ValBytes "ab")]
       blob = encodeTemplate tmpl
