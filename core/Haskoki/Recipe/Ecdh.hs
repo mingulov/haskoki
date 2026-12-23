@@ -52,6 +52,7 @@ module Haskoki.Recipe.Ecdh
   , ecdhSecretWidth
   , ecdhSecretWidthMax
   , ecdhPeerWidth
+  , ecdhBarePoint
   , curveWidthOfName
   , xdhCurveOfDer
   , xdhSecretWidth
@@ -64,7 +65,7 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
 import Haskoki.Bytes (takeU64be, u64be)
-import Haskoki.Der (curveTable, montgomeryTable)
+import Haskoki.Der (curveTable, montgomeryTable, whole)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -185,26 +186,34 @@ ecdhSecretWidth mat = case xdhSecretWidth mat of
     Nothing -> ecdhSecretWidthMax
 
 -- | Peer width for the agreement: the DER OID scan first (SPKI
--- peers resolve exactly), else the raw uncompressed-point length
--- (PKCS#11 carries the peer as a bare @0x04 \|\| X \|\| Y@ point
--- with no OID). A bare length resolves a WIDTH, never a curve:
--- lengths collide across curves (65 bytes is P-256, secp256k1, or
--- brainpoolP256r1), so exact peer labels from bare points are
--- unknowable and the agreement gates on width equality instead
--- (the backend arbitrates on-curve membership natively).
+-- peers resolve exactly), else the length of a raw point, either
+-- uncompressed (@0x04 \|\| X \|\| Y@) or compressed
+-- (@0x02@\/@0x03 \|\| X@). A bare length resolves a WIDTH, never a
+-- curve: lengths collide across curves (65 bytes is P-256,
+-- secp256k1, or brainpoolP256r1), so exact peer labels from bare
+-- points are unknowable and the agreement gates on width equality
+-- instead (the backend arbitrates on-curve membership natively).
 ecdhPeerWidth :: ByteString -> Maybe Int
 ecdhPeerWidth bs = case ecdsaCurveOfDer bs >>= curveWidthOfName of
   Just w -> Just w
-  Nothing
-    | BS.length bs >= 2
-    , BS.index bs 0 == 0x04
-    , let n = BS.length bs - 1
-    , even n
-    , let w = n `div` 2
-    , w `elem` knownWidths -> Just w
-    | otherwise -> Nothing
-  where
-    knownWidths = [w | (_, _, w, _) <- curveTable]
+  Nothing -> find (`isPointOfWidth` bs) [w | (_, _, w, _) <- curveTable]
+
+-- | Is this a raw point of a curve with coordinate width @w@?
+isPointOfWidth :: Int -> ByteString -> Bool
+isPointOfWidth w bs = case BS.uncons bs of
+  Just (0x04, rest) -> BS.length rest == 2 * w
+  Just (form, rest) -> (form == 0x02 || form == 0x03) && BS.length rest == w
+  Nothing -> False
+
+-- | The peer value without its DER OCTET STRING wrapper (the form
+-- @CKA_EC_POINT@ reads back), for a base of coordinate width @w@.
+-- A raw point of that width stays as it is, since it also starts
+-- with the OCTET STRING tag; so does everything else.
+ecdhBarePoint :: Int -> ByteString -> ByteString
+ecdhBarePoint w bs
+  | isPointOfWidth w bs = bs
+  | Just point <- whole 0x04 bs, isPointOfWidth w point = point
+  | otherwise = bs
 
 -- | Both covered mechanisms with their cofactor flags.
 ecdhRecipes :: [EcdhRecipe]
