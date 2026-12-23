@@ -572,26 +572,39 @@ cancelOps flags ops =
   -- any other removal ('removeSingle' shares 'clearLinksTo').
   in foldr clearLinksTo (SessionOps singles' dual') lost
 
--- | The singles a cancel mask selects: everything in a selected
--- slot, plus a message operation whose own message bit is set.
+-- | The singles a cancel mask selects: those whose own operation
+-- flag is set. Operations sharing a slot have separate flags.
 cancelledSingles :: Word32 -> SessionOps -> [SlotKind]
 cancelledSingles flags ops =
   [ kind
   | (kind, active) <- Map.toList (soSingles ops)
-  , kind `elem` cancelSlots flags || messageSelected active
+  , flags .&. operationCancelBit (scOp (commonOf active)) /= 0
   ]
-  where
-    messageSelected (ActiveMessage ms) =
-      flags .&. messageCancelBit (msFamily ms) /= 0
-    messageSelected _ = False
 
--- | CKF_MESSAGE_ENCRYPT, DECRYPT, SIGN and VERIFY.
-messageCancelBit :: MsgFamily -> Word32
-messageCancelBit fam = case fam of
-  MsgEncrypt -> 0x2
-  MsgDecrypt -> 0x4
-  MsgSign -> 0x8
-  MsgVerify -> 0x10
+-- | The CKF_* flag naming one operation; zero for those no session
+-- keeps active.
+operationCancelBit :: Operation -> Word32
+operationCancelBit op = case op of
+  OpMessageEncrypt -> 0x2
+  OpMessageDecrypt -> 0x4
+  OpMessageSign -> 0x8
+  OpMessageVerify -> 0x10
+  OpEncrypt -> 0x100
+  OpDecrypt -> 0x200
+  OpDigest -> 0x400
+  OpSign -> 0x800
+  OpSignRecover -> 0x1000
+  OpVerify -> 0x2000
+  OpVerifyRecover -> 0x4000
+  OpGenerateKey -> 0
+  OpGenerateKeyPair -> 0
+  OpDerive -> 0
+  OpWrap -> 0
+  OpUnwrap -> 0
+  OpEncapsulate -> 0
+  OpDecapsulate -> 0
+  OpAuthWrap -> 0
+  OpAuthUnwrap -> 0
 
 -- | Drop the operation of exactly this kind, if one is active. A
 -- sibling sharing its slot (sign and sign-recover, or the classic
