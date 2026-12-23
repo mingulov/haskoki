@@ -441,13 +441,11 @@ lockEx = 2 -- LOCK_EX: exclusive
 lockNb = 4 -- LOCK_NB: non-blocking
 
 -- | Try an exclusive non-blocking kernel lock on a guard fd,
--- retrying briefly: a conflicting lock may be a
--- microsecond-transient inheritance (a forked child between fork
--- and exec\/exit holds copies of our guard fds, so our close
--- cannot release the kernel lock until the child closes them)
--- rather than a live owner. A live owner holds indefinitely, so a
--- bounded retry (10 tries over ~45ms, far longer than any
--- fork-to-exec gap) distinguishes the two. Any persistent failure
+-- retrying briefly: a conflicting lock may be the remains of an
+-- owner that was killed (a child it forked holds copies of the guard
+-- fds until its exec or exit) rather than a live owner. A live owner
+-- holds indefinitely, so a bounded retry (10 tries over ~45ms)
+-- distinguishes the two. Any persistent failure
 -- (held, unavailable) means "not ours": the caller fails closed.
 tryFlock :: Fd -> IO Bool
 tryFlock fd = go (0 :: Int)
@@ -457,8 +455,6 @@ tryFlock fd = go (0 :: Int)
       if ok || n >= 9
         then pure ok
         else threadDelay 5000 >> go (n + 1)
-
-foreign import ccall unsafe "sys/file.h flock" c_flock :: CInt -> CInt -> IO CInt
 
 -- | The @\/proc@ root for owner-liveness checks. Honoured only
 -- with the env-seam opt-in (@True@): @HASKOKI_PROC_ROOT@ overrides
