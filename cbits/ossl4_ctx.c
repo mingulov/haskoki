@@ -252,6 +252,16 @@ static void hsk_ossl4_anchor_providers(OSSL_LIB_CTX *ctx)
     }
 }
 
+/* The application's OpenSSL configuration is not ours to read.
+ * Loading a provider makes libcrypto read it into the default context
+ * first, and a configuration that loads a PKCS#11 provider would then
+ * call C_Initialize from inside C_Initialize. This libcrypto is the
+ * module's own copy, so turn configuration off before anything uses it. */
+__attribute__((constructor)) static void hsk_ossl4_no_config(void)
+{
+    OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, NULL);
+}
+
 OSSL_LIB_CTX *hsk_ossl4_new_ctx(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
