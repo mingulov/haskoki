@@ -115,6 +115,8 @@ configure db = do
       , "PRAGMA journal_mode = DELETE"
       , "PRAGMA synchronous = EXTRA"
       , "PRAGMA busy_timeout = 5000"
+      -- Destroyed keys must not stay readable in free pages.
+      , "PRAGMA secure_delete = ON"
       ]
 
 -- | Verify the durable modes were honored (a database that
