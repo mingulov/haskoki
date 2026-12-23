@@ -177,15 +177,14 @@ LABEL org.opencontainers.image.title="haskoki-demo" \
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Every package documented: libgmp10 + libffi8 + libnuma1 are the bundle's
-# host runtime libs (R2 native proof); opensc provides pkcs11-tool for the
+# The bundle itself needs no package. opensc provides pkcs11-tool for the
 # demo and examples; python3 runs the checker venv (/opt/p11c symlinks to
 # /usr/bin/python3, same base image as the checker stage);
 # p11-kit + p11-kit-modules provide the server and PKCS#11 client module;
 # ca-certificates lets fetch-data download vectors over TLS at runtime
 # (R4: without it every fetch fails with CERTIFICATE_VERIFY_FAILED).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libgmp10 libffi8 libnuma1 opensc python3 ca-certificates p11-kit p11-kit-modules \
+      opensc python3 ca-certificates p11-kit p11-kit-modules \
     && rm -rf /var/lib/apt/lists/*
 
 # The control tool's help uses UTF-8. Keep it usable through a shell or

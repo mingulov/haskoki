@@ -21,9 +21,7 @@
 # Usage:
 #   scripts/test-usdt-live.sh
 #
-# Prerequisites (self-provisioned via apt when missing, failing
-# loudly): sys/sdt.h (systemtap-sdt-dev), python3, gdb. Runs as
-# root in its containers.
+# Needs sys/sdt.h, python3 and gdb: run it in the toolchain image.
 set -u
 
 fail() {
@@ -34,28 +32,8 @@ fail() {
 REPO="$PWD"
 [ -f "$REPO/haskoki.cabal" ] || fail "run from the repository root"
 
-# sdt.h + python3 + gdb come from the toolchain image; a stale
-# image self-provisions via apt and fails loudly.
-need_apt=0
-if ! echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1; then
-  need_apt=1
-fi
-if ! command -v python3 >/dev/null 2>&1; then
-  need_apt=1
-fi
-if ! command -v gdb >/dev/null 2>&1; then
-  need_apt=1
-fi
-if [ "$need_apt" = "1" ]; then
-  echo "provisioning systemtap-sdt-dev + python3 + gdb via apt"
-  apt-get update || fail "apt-get update failed"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    systemtap-sdt-dev python3 gdb || fail "apt-get install failed"
-  echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
-    || fail "sys/sdt.h still missing after install"
-  command -v python3 >/dev/null 2>&1 || fail "python3 still missing after install"
-  command -v gdb >/dev/null 2>&1 || fail "gdb still missing after install"
-fi
+echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
+  || fail "sys/sdt.h missing (use the toolchain image)"
 
 cabal build flib:haskoki --flags=+usdt || fail "cabal build flib:haskoki --flags=+usdt failed"
 

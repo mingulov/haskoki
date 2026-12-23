@@ -35,7 +35,7 @@ step release bundle and install test
 in_image scripts/make-release.sh --builddir dist-bundle --source-rev "$(git rev-parse HEAD)"
 VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
 tar -C dist-release -czf "dist-release/haskoki-$VER-linux-x86_64.tar.gz" "haskoki-$VER"
-bash scripts/test-release-install.sh "dist-release/haskoki-$VER" ubuntu:26.04 "dist-release/haskoki-$VER-linux-x86_64.tar.gz"
+bash scripts/test-release-install.sh "dist-release/haskoki-$VER-linux-x86_64.tar.gz"
 
 step pkcs11-check fast lane
 PIN=$(cat spec/pkcs11-check/PIN)
