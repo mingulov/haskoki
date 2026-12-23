@@ -530,6 +530,81 @@ static void operation_state_scenario(CK_FUNCTION_LIST_PTR f) {
          "state: sessions close");
 }
 
+/* One AES-CBC-PAD encryption saved part way, in a fresh session. */
+static CK_ULONG keyed_state(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE *s,
+                            CK_OBJECT_HANDLE *key, const CK_BYTE *value,
+                            CK_BYTE *state, CK_ULONG cap) {
+  CK_BYTE iv[16] = { 0 };
+  CK_BYTE part[32];
+  CK_ULONG partLen = sizeof(part), len = cap;
+  CK_MECHANISM cbc = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_KEY_TYPE kt = CKK_AES;
+  CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+  CK_ATTRIBUTE tmpl[] = {
+    { CKA_CLASS, &cls, sizeof(cls) },
+    { CKA_KEY_TYPE, &kt, sizeof(kt) },
+    { CKA_VALUE, (CK_VOID_PTR)value, 16 },
+    { CKA_ENCRYPT, &yes, sizeof(yes) },
+    { CKA_SENSITIVE, &yes, sizeof(yes) },
+    { CKA_EXTRACTABLE, &no, sizeof(no) }
+  };
+  CHECKC(f->C_OpenSession(0, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR,
+                          NULL_PTR, s) == CKR_OK &&
+         f->C_CreateObject(*s, tmpl, 6, key) == CKR_OK &&
+         f->C_EncryptInit(*s, &cbc, *key) == CKR_OK &&
+         f->C_EncryptUpdate(*s, g_buf8, 17, part, &partLen) == CKR_OK &&
+         f->C_GetOperationState(*s, state, &len) == CKR_OK,
+         "state: sensitive key saved");
+  return len;
+}
+
+/* The state says which key it needs without letting anyone test a guess
+ * for that key, so it holds no value that another instance reproduces. */
+static void operation_state_instances(CK_FUNCTION_LIST_PTR f) {
+  static const CK_BYTE value[17] = "0123456789abcdef";
+  CK_BYTE first[512], again[512], second[512], digest[512], fnv[8];
+  CK_ULONG firstLen, againLen = sizeof(again), secondLen;
+  CK_ULONG digestLen = sizeof(digest);
+  CK_SESSION_HANDLE s = 0;
+  CK_OBJECT_HANDLE key = 0;
+  CK_MECHANISM sha = { CKM_SHA256, NULL_PTR, 0 };
+  unsigned long long h = 14695981039346656037ULL;
+  int i;
+
+  for (i = 0; i < 16; i++) {
+    h = (h ^ value[i]) * 1099511628211ULL;
+  }
+  for (i = 0; i < 8; i++) {
+    fnv[i] = (CK_BYTE)(h >> (56 - 8 * i));
+  }
+  firstLen = keyed_state(f, &s, &key, value, first, sizeof(first));
+  CHECKC(!has_bytes(first, firstLen, fnv, 8),
+         "state: no unkeyed hash of the key");
+  CHECKC(f->C_GetOperationState(s, again, &againLen) == CKR_OK &&
+         againLen == firstLen && memcmp(first, again, firstLen) == 0,
+         "state: stable within one instance");
+  CHECKC(f->C_CloseSession(s) == CKR_OK, "state: session closed");
+  CHECKC(f->C_OpenSession(0, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &s) ==
+         CKR_OK && f->C_DigestInit(s, &sha) == CKR_OK &&
+         f->C_DigestUpdate(s, g_buf8, 100) == CKR_OK &&
+         f->C_GetOperationState(s, digest, &digestLen) == CKR_OK,
+         "state: digest saved");
+
+  CHECKC(f->C_Finalize(NULL_PTR) == CKR_OK &&
+         f->C_Initialize(NULL_PTR) == CKR_OK, "state: new instance");
+  secondLen = keyed_state(f, &s, &key, value, second, sizeof(second));
+  CHECKC(secondLen == firstLen && memcmp(first, second, firstLen) != 0,
+         "state: another instance marks the same key differently");
+  CHECKC(f->C_SetOperationState(s, first, firstLen, key, 0) ==
+         CKR_KEY_CHANGED, "state: keyed state stays with its instance");
+  CHECKC(f->C_SetOperationState(s, second, secondLen, key, 0) == CKR_OK,
+         "state: own state restores with the key");
+  CHECKC(f->C_SetOperationState(s, digest, digestLen, 0, 0) == CKR_OK,
+         "state: digest restores in another instance");
+  CHECKC(f->C_CloseSession(s) == CKR_OK, "state: closed");
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -621,6 +696,7 @@ int main(int argc, char **argv) {
   STREAM_SCENARIO("3.2", tbl32);
   if (!isProxy) {
     operation_state_scenario(legacy);
+    operation_state_instances(legacy);
   }
 
   rv = legacy->C_Finalize(NULL_PTR);

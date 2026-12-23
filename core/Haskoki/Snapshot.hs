@@ -35,7 +35,7 @@ that many bytes; @u8@ tags reject any other value):
 >   KEYSECT  u8 0, or 0x01 CLASS KEYTYPE FPR
 >     CLASS    u32 CKO_* (< 2^31)
 >     KEYTYPE  u32 CKK_* (< 2^31), or 0xFFFFFFFF when absent
->     FPR      u64 FNV-1a over the stored material bytes
+>     FPR      u64 keyed MAC of the stored material bytes ('KeyMac')
 > EXTRA (by OPTAG):
 >   digest\/sign\/verify: empty
 >   recover: ROLE CAP TAGLEN (u8 0\/1, u32, u32)
@@ -59,7 +59,12 @@ Decoding is strict: truncated input, trailing bytes, unknown tags,
 out-of-range values, incoherent kind\/operation pairs, ill-formed
 cipher\/recovery geometries (revalidated against the shared init
 bounds, with message cipher-spec presence matching the family),
-and quota violations all reject. Restore checks run in documented
+and quota violations all reject.
+
+A key is named by a MAC of its material under a secret the caller
+holds, so a saved state gives no way to test a guess for the key.
+A keyed state therefore restores only where that secret lives.
+Restore checks run in documented
 order: decode, quotas, profile, token, slot occupancy, key binding,
 then grant binding - and any failure returns the target session
 untouched.
@@ -74,7 +79,9 @@ module Haskoki.Snapshot
     -- * Canonical key identities
   , KeyIdentity (..)
   , keyIdentityOf
-  , fingerprintKey
+  , KeyMac
+  , keyMaterial
+  , checksum
     -- * Save
   , SaveTarget (..)
   , SaveError (..)
@@ -212,7 +219,7 @@ defaultQuotas = SnapshotQuotas
 -- ---------------------------------------------------------------------------
 
 -- | The portable identity of a key object: its class, its key type (absent
--- on legacy objects), and a fingerprint over the stored material bytes.
+-- on legacy objects), and a MAC of the stored material bytes.
 -- Object ids and handles are session-local and never cross the wire.
 data KeyIdentity = KeyIdentity
   { kiClass :: !Int
@@ -220,20 +227,28 @@ data KeyIdentity = KeyIdentity
   , kiFingerprint :: !Word64
   } deriving (Eq, Show)
 
--- | FNV-1a 64-bit fingerprint over key material bytes. A
--- non-cryptographic consistency check (same bytes, same identity), not a
--- security boundary: it binds a snapshot to its key, nothing more.
-fingerprintKey :: ByteString -> Word64
-fingerprintKey = BS.foldl' step 14695981039346656037
+-- | The MAC that names key material, under a secret its owner keeps.
+-- 'Nothing' when it cannot be computed.
+type KeyMac = ByteString -> Maybe Word64
+
+-- | FNV-1a 64. It catches damage; anyone can recompute it.
+checksum :: ByteString -> Word64
+checksum = BS.foldl' step 14695981039346656037
   where
     step :: Word64 -> Word8 -> Word64
     step h b = (h `xor` fromIntegral b) * 1099511628211
 
+-- | The stored material of a key object, when it has any.
+keyMaterial :: ObjectState -> Maybe ByteString
+keyMaterial ost = case Map.lookup AttrValue (osAttrs ost) of
+  Just (ValBytes bs) | not (BS.null bs) -> Just bs
+  _ -> Nothing
+
 -- | Read the canonical identity off a key object: 'Nothing' when the
 -- class is missing or malformed, the key type is malformed, or no
 -- material is stored - such a key cannot anchor a portable snapshot.
-keyIdentityOf :: ObjectState -> Maybe KeyIdentity
-keyIdentityOf ost = do
+keyIdentityOf :: KeyMac -> ObjectState -> Maybe KeyIdentity
+keyIdentityOf mac ost = do
   cls <- case lookupAttr AttrClass of
     Just (ValULong c) | c < 0x7FFFFFFF -> Just (fromIntegral c)
     _ -> Nothing
@@ -241,10 +256,8 @@ keyIdentityOf ost = do
     Nothing -> Just Nothing
     Just (ValULong k) | k < 0x7FFFFFFF -> Just (Just (fromIntegral k))
     _ -> Nothing
-  mat <- case lookupAttr AttrValue of
-    Just (ValBytes bs) | not (BS.null bs) -> Just bs
-    _ -> Nothing
-  Just (KeyIdentity cls kty (fingerprintKey mat))
+  fpr <- keyMaterial ost >>= mac
+  Just (KeyIdentity cls kty fpr)
   where
     lookupAttr t = Map.lookup t (osAttrs ost)
 
@@ -292,24 +305,24 @@ saveCode e = case e of
 -- to canonical identities. Quota checks run staged-first (the specific
 -- bound) then total, so a failure names the tightest violated bound.
 saveOperation
-  :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> SaveTarget
+  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> SaveTarget
   -> Either SaveError ByteString
-saveOperation quotas model st profile =
-  saveStreaming quotas model st profile Nothing
+saveOperation mac quotas model st profile =
+  saveStreaming mac quotas model st profile Nothing
 
 -- | 'saveOperation' given the backend's running state of the live
 -- digest stream, if it could produce one.
 saveStreaming
-  :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version
+  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version
   -> Maybe ByteString -> SaveTarget -> Either SaveError ByteString
-saveStreaming quotas model st profile stream target = case target of
+saveStreaming mac quotas model st profile stream target = case target of
   SaveSlot kind -> case lookupSingle (ssOps st) kind of
     Nothing -> Left (SaveEmpty kind)
     Just active
       | slotOfActive active /= kind -> Left (SaveCorrupt kind)
       | otherwise -> do
           checkSaveStaged quotas (stagedMaxSingle active)
-          common <- encodeActive model stream active
+          common <- encodeActive mac model stream active
           slot <- encodeSlot (ssSlot st)
           let bytes = snapshotMagic <> encodeProfile profile <> slot
                 <> BS.singleton 0x00 <> BS.singleton (encodeKind kind)
@@ -320,7 +333,7 @@ saveStreaming quotas model st profile stream target = case target of
     Nothing -> Left SaveNoDual
     Just du -> do
       checkSaveStaged quotas (stagedMaxDual du)
-      body <- encodeDual model du
+      body <- encodeDual mac model du
       slot <- encodeSlot (ssSlot st)
       let bytes = snapshotMagic <> encodeProfile profile <> slot
             <> BS.singleton 0x01 <> body
@@ -401,10 +414,10 @@ restoreCode e = case e of
 -- quotas, profile, token, slot occupancy, key binding, then grant
 -- binding. Any failure returns 'Left' and the session is untouched.
 restoreOperation
-  :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
+  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
   -> ByteString -> Either RestoreError SessionState
-restoreOperation quotas model st profile keys bytes = do
-  (st', pending) <- restoreStreaming quotas model st profile keys bytes
+restoreOperation mac quotas model st profile keys bytes = do
+  (st', pending) <- restoreStreaming mac quotas model st profile keys bytes
   case pending of
     Nothing -> pure st'
     Just _ -> Left (RestoreMalformed "a live digest needs a backend")
@@ -421,9 +434,9 @@ data PendingStream = PendingStream
 -- the caller allocates a context, loads 'psState' into it and
 -- installs it with 'attachStream'.
 restoreStreaming
-  :: SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
+  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
   -> ByteString -> Either RestoreError (SessionState, Maybe PendingStream)
-restoreStreaming quotas model st profile keys bytes = do
+restoreStreaming mac quotas model st profile keys bytes = do
   Decoded bodyProfile bodySlot body <- decodeSnapshot bytes
   checkRestoreTotal quotas bytes
   checkRestoreStaged quotas
@@ -436,7 +449,7 @@ restoreStreaming quotas model st profile keys bytes = do
   case (body, keys) of
     (Left ds, RestoreSingle mh) -> do
       checkSingleFree (ssOps st) (dsKind ds)
-      active <- buildSingle model st mh ds
+      active <- buildSingle mac model st mh ds
       checkGrantFree st (commonAuth (commonOf active))
         (RestoreSlotBusy (dsKind ds))
       case insertChecked (dsKind ds) active (ssOps st) of
@@ -445,7 +458,7 @@ restoreStreaming quotas model st profile keys bytes = do
         Right ops' -> pure (st { ssOps = ops' }, pendingOf ds)
     (Right dd, RestoreDual mhd mhc) -> do
       checkDualFree (ssOps st) (ddDir dd)
-      du <- buildDual model st mhd mhc dd
+      du <- buildDual mac model st mhd mhc dd
       checkGrantFree st (commonAuth (duCipher du)) RestoreDualBusy
       pure (st { ssOps = setDual (Just du) (ssOps st) }, Nothing)
     (Left _, RestoreDual _ _) ->
@@ -474,7 +487,7 @@ attachStream rid pending st = case lookupSingle (ssOps st) SlotDigest of
 -- | Append the integrity tag the C API hands out, so a damaged blob
 -- is refused rather than resumed. Not a security boundary.
 sealSnapshot :: ByteString -> ByteString
-sealSnapshot bytes = bytes <> putU64 (fingerprintKey bytes)
+sealSnapshot bytes = bytes <> putU64 (checksum bytes)
 
 -- | Check and strip the tag of 'sealSnapshot'.
 unsealSnapshot :: ByteString -> Either RestoreError ByteString
@@ -565,9 +578,9 @@ checkGrantFree st auth busy
 -- must resolve to a visible object whose canonical identity equals the
 -- recorded one. Anything else rejects with the target untouched.
 bindKey
-  :: Model -> SessionState -> Maybe KeyIdentity -> Maybe ExternalHandle
+  :: KeyMac -> Model -> SessionState -> Maybe KeyIdentity -> Maybe ExternalHandle
   -> Either RestoreError (Maybe ObjectId)
-bindKey model st mIdent mh = case (mIdent, mh) of
+bindKey mac model st mIdent mh = case (mIdent, mh) of
   (Nothing, Nothing) -> Right Nothing
   (Nothing, Just _) -> Left RestoreKeyUnexpected
   (Just _, Nothing) -> Left RestoreKeyMissing
@@ -575,15 +588,15 @@ bindKey model st mIdent mh = case (mIdent, mh) of
     Nothing -> Left RestoreKeyGone
     Just ost
       | not (objectVisible st ost) -> Left RestoreKeyNotVisible
-      | keyIdentityOf ost /= Just want -> Left RestoreKeyMismatch
+      | keyIdentityOf mac ost /= Just want -> Left RestoreKeyMismatch
       | otherwise -> Right (Just (osId ost))
 
 -- | Build the restored single operation from its decoded shape.
 buildSingle
-  :: Model -> SessionState -> Maybe ExternalHandle -> DecodedSingle
+  :: KeyMac -> Model -> SessionState -> Maybe ExternalHandle -> DecodedSingle
   -> Either RestoreError ActiveOp
-buildSingle model st mh ds = do
-  mkey <- bindKey model st (bcKey (dsCommon ds)) mh
+buildSingle mac model st mh ds = do
+  mkey <- bindKey mac model st (bcKey (dsCommon ds)) mh
   let sc = toCommon (dsCommon ds) mkey
   case dsTag ds of
     0 -> pure (mkActiveDigest sc)
@@ -604,11 +617,11 @@ buildSingle model st mh ds = do
 
 -- | Build the restored dual operation from its decoded shape.
 buildDual
-  :: Model -> SessionState -> Maybe ExternalHandle -> Maybe ExternalHandle
+  :: KeyMac -> Model -> SessionState -> Maybe ExternalHandle -> Maybe ExternalHandle
   -> DecodedDual -> Either RestoreError DualState
-buildDual model st mhd mhc dd = do
-  dk <- bindKey model st (bcKey (ddDigest dd)) mhd
-  ck <- bindKey model st (bcKey (ddCipher dd)) mhc
+buildDual mac model st mhd mhc dd = do
+  dk <- bindKey mac model st (bcKey (ddDigest dd)) mhd
+  ck <- bindKey mac model st (bcKey (ddCipher dd)) mhc
   pure (DualState (toCommon (ddDigest dd) dk) (toCommon (ddCipher dd) ck)
     (ddDir dd) (ddSpec dd) (ddStaged dd))
 
@@ -658,13 +671,13 @@ putLen bs
 
 -- | Encode one shared slot state, resolving its bound key to a canonical
 -- identity. The 'ObjectId' itself is never serialized.
-encodeCommon :: Model -> SlotCommon -> Either SaveError ByteString
-encodeCommon model sc = do
+encodeCommon :: KeyMac -> Model -> SlotCommon -> Either SaveError ByteString
+encodeCommon mac model sc = do
   params <- putLen (commonParams sc)
   buffered <- putLen (bufferedOf sc)
   streamIv <- encodeChainIv (chainIvOf sc)
   staged <- encodeStaged (stagedOf sc)
-  key <- encodeKeySection model (commonKey sc)
+  key <- encodeKeySection mac model (commonKey sc)
   pure (putU64 (unMechanismId (commonMech sc))
     <> BS.singleton (fromIntegral (fromEnum (commonOp sc)))
     <> params
@@ -706,11 +719,11 @@ encodeLiveness st = case st of
 
 -- | Key section: absent for unkeyed operations, otherwise the canonical
 -- identity of the resolved key object.
-encodeKeySection :: Model -> Maybe ObjectId -> Either SaveError ByteString
-encodeKeySection _ Nothing = Right (BS.singleton 0x00)
-encodeKeySection model (Just oid) = case Map.lookup oid (mObjects model) of
+encodeKeySection :: KeyMac -> Model -> Maybe ObjectId -> Either SaveError ByteString
+encodeKeySection _ _ Nothing = Right (BS.singleton 0x00)
+encodeKeySection mac model (Just oid) = case Map.lookup oid (mObjects model) of
   Nothing -> Left (SaveKeyGone oid)
-  Just ost -> case keyIdentityOf ost of
+  Just ost -> case keyIdentityOf mac ost of
     Nothing -> Left (SaveKeyNoIdentity oid)
     Just ki -> Right (BS.singleton 0x01 <> putU32 (kiClass ki)
       <> putU32 (maybe 0xFFFFFFFF id (kiKeyType ki))
@@ -718,8 +731,8 @@ encodeKeySection model (Just oid) = case Map.lookup oid (mObjects model) of
 
 -- | Operation tag plus shape extras for one active operation.
 encodeActive
-  :: Model -> Maybe ByteString -> ActiveOp -> Either SaveError ByteString
-encodeActive model stream active
+  :: KeyMac -> Model -> Maybe ByteString -> ActiveOp -> Either SaveError ByteString
+encodeActive mac model stream active
   -- A live digest stream holds backend-native context: it saves
   -- only with the backend's exported state, and otherwise refuses
   -- rather than silently dropping the fed bytes. Consumed
@@ -737,7 +750,7 @@ encodeActive model stream active
       PhaseLive ds -> case stream of
         Nothing -> Left (SaveStreamLive SlotDigest)
         Just state -> do
-          scBs <- encodeCommon model sc
+          scBs <- encodeCommon mac model sc
           stateBs <- putLen state
           pure (BS.singleton 6 <> scBs <> flagByte (dsFed ds)
             <> flagByte (multipartActiveOf sc) <> stateBs)
@@ -746,14 +759,14 @@ encodeActive model stream active
   | Just sc <- activeSign active = plain 1 sc
   | Just sc <- activeVerify active = plain 2 sc
   | Just (role, sc, spec) <- activeRecover active = do
-    scBs <- encodeCommon model sc
+    scBs <- encodeCommon mac model sc
     let roleB = case role of
           RoleSignRecover -> 0x00
           RoleVerifyRecover -> 0x01
     pure (BS.singleton 3 <> scBs <> BS.singleton roleB
       <> putU32 (rsCapacity spec) <> putU32 (rsTagLen spec))
   | Just (dir, sc, spec) <- activeCipher active = do
-    scBs <- encodeCommon model sc
+    scBs <- encodeCommon mac model sc
     let dirB = case dir of
           DirEncrypt -> 0x00
           DirDecrypt -> 0x01
@@ -761,7 +774,7 @@ encodeActive model stream active
     pure (BS.singleton 4 <> scBs <> BS.singleton dirB
       <> putU32 (csBlock spec) <> BS.singleton padB)
   | Just ms <- activeMessage active = do
-    scBs <- encodeCommon model (msCommon ms)
+    scBs <- encodeCommon mac model (msCommon ms)
     inner <- encodeInner (msInner ms)
     let famB = case msFamily ms of
           MsgEncrypt -> 0x00
@@ -776,7 +789,7 @@ encodeActive model stream active
       <> specB <> putU32 (msMessages ms))
   | otherwise = Left (SaveCorrupt (slotOfActive active))
   where
-    plain tag sc = (BS.singleton tag <>) <$> encodeCommon model sc
+    plain tag sc = (BS.singleton tag <>) <$> encodeCommon mac model sc
     flagByte b = BS.singleton (if b then 0x01 else 0x00)
 
 -- | Inner per-message state.
@@ -789,10 +802,10 @@ encodeInner (MsgOpen p a b) = do
   pure (BS.singleton 0x01 <> pBs <> aBs <> bBs)
 
 -- | Dual-operation body: both sides plus direction, shape, and staging.
-encodeDual :: Model -> DualState -> Either SaveError ByteString
-encodeDual model du = do
-  dBs <- encodeCommon model (duDigest du)
-  cBs <- encodeCommon model (duCipher du)
+encodeDual :: KeyMac -> Model -> DualState -> Either SaveError ByteString
+encodeDual mac model du = do
+  dBs <- encodeCommon mac model (duDigest du)
+  cBs <- encodeCommon mac model (duCipher du)
   staged <- encodeDualStaged (duStaged du)
   let dirB = case duDir du of
         DirEncrypt -> 0x00

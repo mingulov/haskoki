@@ -209,7 +209,9 @@ drains, including close-mid-stream and rejected allocations.
 `C_GetOperationState` and `C_SetOperationState` save and resume one active
 operation per session
 ([consumer_streaming](../tests/c/consumer_streaming.c)). The state holds no
-key bytes, so keyed operations need their key handle again. A live digest is
+key bytes, so keyed operations need their key handle again, and their
+state restores only until `C_Finalize`; another process or instance answers
+`CKR_KEY_CHANGED`. A digest state restores anywhere. A live digest is
 saved through the backend's serialized hash state, which exists for SHA-2 and
 SHA-3 only. `CKR_STATE_UNSAVEABLE` answers other live digests and a digest that
 absorbed a key through `C_DigestKey`. A session with two independent operations

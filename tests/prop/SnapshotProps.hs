@@ -75,7 +75,8 @@ import Haskoki.Registry
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Snapshot
-  ( RestoreError (..)
+  ( checksum
+  , RestoreError (..)
   , RestoreKeys (..)
   , SaveError (SaveEmpty, SaveStreamLive)
   , SaveTarget (..)
@@ -95,6 +96,10 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   )
+
+-- | Stands in for the instance's keyed MAC.
+testMac :: ByteString -> Maybe Word64
+testMac = Just . checksum
 
 spec :: Int -> TestTree
 spec count =
@@ -280,10 +285,10 @@ finishStaged st canned = do
 -- must roundtrip exactly.
 roundtripDigest :: SessionState -> IO ()
 roundtripDigest stA = do
-  bytes <- case saveOperation defaultQuotas emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest) of
+  bytes <- case saveOperation testMac defaultQuotas emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
-  stB <- case restoreOperation defaultQuotas emptyModel
+  stB <- case restoreOperation testMac defaultQuotas emptyModel
     (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -321,7 +326,7 @@ caseFreedSmall = mapM_ check [0, 1, 2]
         (lookupSingle ops2 SlotDigest)
       assertEqual ("save empty size=" ++ show size)
         (Left (SaveEmpty SlotDigest))
-        (saveOperation defaultQuotas emptyModel (stA { ssOps = ops2 })
+        (saveOperation testMac defaultQuotas emptyModel (stA { ssOps = ops2 })
           Pkcs11_3_2 (SaveSlot SlotDigest))
 
 -- | The documented max bound stages and roundtrips (single case).
@@ -371,11 +376,11 @@ caseCipher count = mapM_ check [1 .. fromIntegral count]
           (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 SlotEncrypt part Nothing
       assertEqual "update code" CKR_OK (soCode stepU)
       let stA = stA2 { ssOps = ops2 }
-      bytes <- case saveOperation defaultQuotas modelWithAesKey stA
+      bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
         Pkcs11_3_2 (SaveSlot SlotEncrypt) of
         Left err -> assertFailure ("save failed: " ++ show err) >> undefined
         Right b -> pure b
-      stB <- case restoreOperation defaultQuotas modelWithAesKey
+      stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
         (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
         Right s -> pure s
@@ -400,11 +405,11 @@ caseDual count = mapM_ check [1 .. fromIntegral count]
             planDualUpdate ops1 (stA0 { ssOps = ops1 }) part
       assertEqual "update code" CKR_OK (soCode stepU)
       let stA = stA2 { ssOps = ops2 }
-      bytes <- case saveOperation defaultQuotas modelWithTwoKeys stA
+      bytes <- case saveOperation testMac defaultQuotas modelWithTwoKeys stA
         Pkcs11_3_2 SaveDual of
         Left err -> assertFailure ("save failed: " ++ show err) >> undefined
         Right b -> pure b
-      stB <- case restoreOperation defaultQuotas modelWithTwoKeys
+      stB <- case restoreOperation testMac defaultQuotas modelWithTwoKeys
         (mkSession (SessionId 2)) Pkcs11_3_2
         (RestoreDual Nothing (Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
@@ -438,11 +443,11 @@ roundtripKeyed :: SlotKind -> ActiveOp -> IO ()
 roundtripKeyed kind active = do
   let stA = (mkSession (SessionId 1))
         { ssOps = insertOp active emptySessionOps }
-  bytes <- case saveOperation defaultQuotas modelWithAesKey stA
+  bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
     Pkcs11_3_2 (SaveSlot kind) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
-  stB <- case restoreOperation defaultQuotas modelWithAesKey
+  stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
     (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
@@ -522,11 +527,11 @@ caseDecrypt count = mapM_ check [1 .. fromIntegral count]
           (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 SlotDecrypt part Nothing
       assertEqual "update code" CKR_OK (soCode stepU)
       let stA = stA2 { ssOps = ops2 }
-      bytes <- case saveOperation defaultQuotas modelWithAesKey stA
+      bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
         Pkcs11_3_2 (SaveSlot SlotDecrypt) of
         Left err -> assertFailure ("save failed: " ++ show err) >> undefined
         Right b -> pure b
-      stB <- case restoreOperation defaultQuotas modelWithAesKey
+      stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
         (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
         Right s -> pure s
@@ -549,7 +554,7 @@ saveCipherBytes env args kind = do
   let stA1 = stA0 { ssOps = ops1 }
       (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 kind "probe-part" Nothing
   assertEqual "update code" CKR_OK (soCode stepU)
-  case saveOperation defaultQuotas modelWithAesKey (stA2 { ssOps = ops2 })
+  case saveOperation testMac defaultQuotas modelWithAesKey (stA2 { ssOps = ops2 })
     Pkcs11_3_2 (SaveSlot kind) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
@@ -593,14 +598,14 @@ caseDecryptPadded count = mapM_ check [1 .. fromIntegral count]
           (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 SlotDecrypt part Nothing
       assertEqual "update code" CKR_OK (soCode stepU)
       let stA = stA2 { ssOps = ops2 }
-      bytes <- case saveOperation defaultQuotas modelWithAesKey stA
+      bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
         Pkcs11_3_2 (SaveSlot SlotDecrypt) of
         Left err -> assertFailure ("save failed: " ++ show err) >> undefined
         Right b -> pure b
       assertEqual "tag-4 wire suffix"
         (BS.pack [0x01, 0x00, 0x00, 0x00, 0x10, 0x01])
         (BS.takeEnd 6 bytes)
-      stB <- case restoreOperation defaultQuotas modelWithAesKey
+      stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
         (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
         Right s -> pure s
@@ -679,7 +684,7 @@ saveCipherPart part = do
   let stA1 = stA0 { ssOps = ops1 }
       (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 SlotEncrypt part Nothing
   assertEqual "update code" CKR_OK (soCode stepU)
-  case saveOperation defaultQuotas modelWithAesKey (stA2 { ssOps = ops2 })
+  case saveOperation testMac defaultQuotas modelWithAesKey (stA2 { ssOps = ops2 })
       Pkcs11_3_2 (SaveSlot SlotEncrypt) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
@@ -693,7 +698,7 @@ caseCipherGeometryRejects count = do
   mapM_ check [1 .. fromIntegral count]
   good <- saveCipherPart (lcgBytes 999 16)
   let target = mkSession (SessionId 2)
-  stR <- case restoreOperation defaultQuotas modelWithAesKey target
+  stR <- case restoreOperation testMac defaultQuotas modelWithAesKey target
       Pkcs11_3_2 (RestoreSingle (Just keyHandle)) good of
     Left err -> assertFailure ("follow-up restore failed: " ++ show err)
       >> undefined
@@ -709,7 +714,7 @@ caseCipherGeometryRejects count = do
       good <- saveCipherPart part
       let bad = badBlocks !! fromIntegral (seed `mod` fromIntegral (length badBlocks))
           mutated = pokeU32 good 5 bad
-      case restoreOperation defaultQuotas modelWithAesKey (mkSession (SessionId 2))
+      case restoreOperation testMac defaultQuotas modelWithAesKey (mkSession (SessionId 2))
           Pkcs11_3_2 (RestoreSingle (Just keyHandle)) mutated of
         Left err@(RestoreMalformed _) ->
           assertEqual "restore code" CKR_SAVED_STATE_INVALID (restoreCode err)
@@ -725,7 +730,7 @@ saveRecoverPart part rspec = do
               (mkKeyedCommon rsaX509Mech OpSignRecover part) rspec)
             emptySessionOps
         }
-  case saveOperation defaultQuotas modelWithAesKey stA
+  case saveOperation testMac defaultQuotas modelWithAesKey stA
       Pkcs11_3_2 (SaveSlot SlotSign) of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
@@ -737,7 +742,7 @@ caseRecoverGeometryRejects :: Int -> IO ()
 caseRecoverGeometryRejects count = do
   mapM_ check [1 .. fromIntegral count]
   good <- saveRecoverPart BS.empty (RecoverSpec 128 16)
-  stR <- case restoreOperation defaultQuotas modelWithAesKey (mkSession (SessionId 2))
+  stR <- case restoreOperation testMac defaultQuotas modelWithAesKey (mkSession (SessionId 2))
       Pkcs11_3_2 (RestoreSingle (Just keyHandle)) good of
     Left err -> assertFailure ("follow-up restore failed: " ++ show err)
       >> undefined
@@ -755,7 +760,7 @@ caseRecoverGeometryRejects count = do
       let (cap, tagLen) =
             badShapes !! fromIntegral (seed `mod` fromIntegral (length badShapes))
           mutated = pokeU32 (pokeU32 good 8 cap) 4 tagLen
-      case restoreOperation defaultQuotas modelWithAesKey (mkSession (SessionId 2))
+      case restoreOperation testMac defaultQuotas modelWithAesKey (mkSession (SessionId 2))
           Pkcs11_3_2 (RestoreSingle (Just keyHandle)) mutated of
         Left err@(RestoreMalformed _) ->
           assertEqual "restore code" CKR_SAVED_STATE_INVALID (restoreCode err)
@@ -776,7 +781,7 @@ caseStreamLive = do
         { ssOps = insertOp (mkActiveDigest sc) emptySessionOps }
   assertEqual "live stream refuses save"
     (Left (SaveStreamLive SlotDigest))
-    (saveOperation defaultQuotas emptyModel stA Pkcs11_3_2
+    (saveOperation testMac defaultQuotas emptyModel stA Pkcs11_3_2
       (SaveSlot SlotDigest))
 
 -- | Length-preflight law: admission depends on the two lengths

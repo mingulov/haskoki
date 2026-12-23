@@ -142,7 +142,7 @@ plus format version `02`), then a `u8` profile tag (0 = 2.40, 1 =
 carrying mechanism, operation, parameters, buffered input, the
 cipher chaining value, staged output, shape specs, auth marks,
 and canonical key identities
-(class/key-type/FNV-1a fingerprint — never resource ids,
+(class/key-type/keyed MAC — never resource ids,
 pointers, or native handles). The full section grammar is the
 `Snapshot.hs` module header (quoted here in skeleton; the header
 is authoritative for field order).
@@ -151,9 +151,11 @@ Decoding is strict: truncated input, trailing bytes, unknown
 tags, out-of-range values, incoherent kind/operation pairs, and
 quota violations all reject; restore checks run decode, quotas,
 profile, token, slot occupancy, then key binding, and any failure
-returns the target session untouched. Key fingerprint: FNV-1a
-over the stored material bytes (`fingerprintKey`, pinned value
-in `BytesSpec`).
+returns the target session untouched. The key MAC is HMAC-SHA-256
+over the stored material bytes, cut to 8 bytes, under a random
+secret made when the instance starts; a state naming a key
+restores only in that instance. The C API appends an FNV-1a
+checksum (`checksum`, pinned in `BytesSpec`) that catches damage.
 
 ## 5. SQLite store bytes (`spec/storage-schema.sql`, `src/Haskoki/Runtime/Storage*`)
 
