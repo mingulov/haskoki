@@ -66,7 +66,9 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.1.0
 
 ## Demo image
 
-The image contains pkcs11-check 0.3.5. FINDINGS-LINE
+The image contains pkcs11-check 0.3.5. Its offline tests, about 12,250,
+report no findings; 0.7.0.0 had 24. Twenty of them were key values read back in
+the wrong form (#73), four were a mistake in the older checker.
 
 ## For contributors
 

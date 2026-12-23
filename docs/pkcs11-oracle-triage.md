@@ -49,16 +49,10 @@ its own selection over fetched data — compare counters within each mode.
 
 ## Current demo findings
 
-The frozen full profile has 24 findings shared by direct and proxy modes (0.3.1 re-freeze with the DES-parity provider fix: 44 carried from the 0.3.0 set plus 51 new parity ids, minus all 71 parity ids fixed — provider fix verified by re-run; the 0.3.0 history — 4 ECDSA subgroup-width ids fixed in 0.6.0.0, rows retired; the 21 v0.5 ids all passing at 0.3.0 — stays retired):
-
-| Family | Count | Interpretation |
-| --- | ---: | --- |
-| DES parity on derive | 0 (was 20 byte-concat + 48 digest-KD + 3 sha1-param, fixed) | Provider fixed in 0.6.0.0: derived DES/DES2/DES3/CDMF key bytes take FIPS 46-3 odd-parity adjustment at finish on every derive mechanism. 22 DES2 ids now xfail on the checker's own marker (downstream ECB KAT init refuses: DES2 cipher rows unserved, separate gap) |
-| Attribute value encodings | 8 | Provider limitation: reads return DER/textual forms instead of raw bytes (R-08 DER row) |
-| Public CKA_VALUE exposure | 4 | Provider over-exposure: EC/Edwards public keys expose CKA_VALUE though their tables define none; removal needs a consumer-impact review |
-| Sealed-component reads | 8 | Provider gap, probably DER-family: unsealed import reads report impossible lengths (size/bytes mismatch) |
-| ECDSA subgroup width | 0 (was 4, retired) | Provider fixed in 0.6.0.0: the checker was right (SEC 2 orders are 161/225-bit, nLen is order width); sign halves are order bytes now (42/58), scalars order-bounded |
-| BLAKE2 generic-secret KAT | 4 | Provider-side, import path: 85 sibling BLAKE2 tests pass, so the primitive is sound; only generic-secret-keyed message KATs mismatch |
+The full profile has no findings with checker 0.3.5, direct or through the
+proxy. Releases before 0.7.1.0 had 24: twenty key values that were read back as
+DER instead of the raw value, and four BLAKE2b cases where the checker itself was
+wrong.
 
 The AES-GCM and AES-GMAC message flags were withdrawn because those routes
 have no normative message-parameter shape. HOTP also advertises no message

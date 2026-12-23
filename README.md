@@ -87,7 +87,9 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | Investigate support or build the project | [Coverage](docs/coverage.md), [results](docs/release-results.md), [developer toolchain](docs/toolchain.md) |
 
 Haskoki exposes PKCS#11 2.40-3.2 interfaces, with 338 behavior-tested
-mechanisms out of 464 catalog entries. README-FINDINGS
+mechanisms out of 464 catalog entries. The offline part of
+[pkcs11-check](https://github.com/mingulov/pkcs11-check) 0.3.5, about 12,250
+tests, reports no findings.
 That does not establish conformance or certification. See the [results and
 limits](docs/release-results.md) before choosing it for an integration.
 

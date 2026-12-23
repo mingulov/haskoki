@@ -8,11 +8,11 @@ sources `profiles.conf` and copies `backend-memory.toml` into each run.
 
 | Profile | Selection | Current result, direct and proxied |
 | --- | --- | --- |
-| smoke | Offline interface, slot, digest, and profile cases | 791 collected cases; zero findings; exit 0 |
-| full | All offline cases | 11467 collected cases (`report.json` `total` both full lanes); 24 documented findings in each mode (0.3.1 re-freeze with the DES-parity provider fix); exit 1 |
+| smoke | Offline interface, slot, digest, and profile cases | About 800 collected cases; zero findings; exit 0 |
+| full | All offline cases | About 12,250 collected cases; zero findings; exit 0 |
 
 Collected cases include skips and expected failures. They are not counts
-of passing tests. The checker is pinned to 0.3.2 and the proxy to v0.3.1.
+of passing tests. The checker is pinned to 0.3.5 and the proxy to v0.3.1.
 `scripts/test-demo-image.sh` fails on a finding that is not known; measured
 counters are in [demo results](../../../docs/release-results.md).
 
