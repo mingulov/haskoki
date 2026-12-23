@@ -454,7 +454,7 @@ upstream; literals decide here.
 | `core/Haskoki/Transition.hs:1353` | `CKR_MECHANISM_INVALID` |
 | `core/Haskoki/Transition.hs:1431` | `CKR_GENERAL_ERROR` |
 | `core/Haskoki/Transition.hs:1466` | `CKR_GENERAL_ERROR` |
-| `ffi/Haskoki/FFI/Standard.hs:3523` | `CKR_GENERAL_ERROR` |
+| `ffi/Haskoki/FFI/Standard.hs:3621` | `CKR_GENERAL_ERROR` |
 
 ### Remap tables
 
@@ -487,10 +487,10 @@ at generation time; a dead pointer fails the generator by name.
 | `waitCode` | `src/Haskoki/Runtime/Events.hs:145`, `src/Haskoki/Runtime/Events.hs:146`, `src/Haskoki/Runtime/Events.hs:147`, `src/Haskoki/Runtime/Events.hs:148` | 5 |
 | `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:414`, `src/Haskoki/Runtime/Control.hs:415` | 4 |
 | `outcomeRV` | `src/Haskoki/Runtime/Control.hs:443`, `src/Haskoki/Runtime/Control.hs:444`, `src/Haskoki/Runtime/Control.hs:445` | 4 |
-| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3462`, `ffi/Haskoki/FFI/Standard.hs:3463`, `ffi/Haskoki/FFI/Standard.hs:3464`, `ffi/Haskoki/FFI/Standard.hs:3465`, `ffi/Haskoki/FFI/Standard.hs:3466`, `ffi/Haskoki/FFI/Standard.hs:3467` | 22 |
-| `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:86`, `core/Haskoki/ReturnCode/Generated.hs:87` | 73 |
-| `rvOf` | `ffi/Haskoki/FFI/Async.hs:389`, `ffi/Haskoki/FFI/Async.hs:390`, `ffi/Haskoki/FFI/Exports.hs:156`, `ffi/Haskoki/FFI/Exports.hs:157`, `ffi/Haskoki/FFI/Instance.hs:88`, `ffi/Haskoki/FFI/Instance.hs:89` | 88 |
-| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:815`, `ffi/Haskoki/FFI/Standard.hs:816` | 122 |
+| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3560`, `ffi/Haskoki/FFI/Standard.hs:3561`, `ffi/Haskoki/FFI/Standard.hs:3562`, `ffi/Haskoki/FFI/Standard.hs:3563`, `ffi/Haskoki/FFI/Standard.hs:3564`, `ffi/Haskoki/FFI/Standard.hs:3565` | 22 |
+| `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:87`, `core/Haskoki/ReturnCode/Generated.hs:88` | 75 |
+| `rvOf` | `ffi/Haskoki/FFI/Async.hs:389`, `ffi/Haskoki/FFI/Async.hs:390`, `ffi/Haskoki/FFI/Exports.hs:156`, `ffi/Haskoki/FFI/Exports.hs:157`, `ffi/Haskoki/FFI/Instance.hs:89`, `ffi/Haskoki/FFI/Instance.hs:90` | 88 |
+| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:832`, `ffi/Haskoki/FFI/Standard.hs:833` | 122 |
 | `jobFunctionToFid` | `src/Haskoki/Runtime/Async/Jobs.hs:69`, `src/Haskoki/Runtime/Async/Jobs.hs:70` | 3 |
 | `workFunction` | `core/Haskoki/Operation/KeyManagement/Currency.hs:79`, `core/Haskoki/Operation/KeyManagement/Currency.hs:80` | 12 |
 
@@ -499,24 +499,24 @@ at generation time; a dead pointer fails the generator by name.
 `ReturnCode` reaches the wire only through `returnCodeToRV` (see
 the 63 tally); `rvOf`/`stdRvOf` wrap it as `CULong`.
 Literal-code uses mined live: `stdRvOf` 63, `rvOf` 59,
-`returnCodeToRV` 48; every other use passes a decided code.
+`returnCodeToRV` 50; every other use passes a decided code.
 
 Boundary aliases (`ckr* = stdRvOf <code>`):
 
 | Alias | Code | Occurrence |
 | --- | --- | --- |
-| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2652` |
-| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2656` |
-| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2660` |
-| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2664` |
-| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2668` |
-| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2672` |
-| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2676` |
-| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2680` |
-| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2684` |
-| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2688` |
-| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2692` |
-| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2696` |
+| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2750` |
+| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2754` |
+| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2758` |
+| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2762` |
+| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2766` |
+| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2770` |
+| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2774` |
+| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2778` |
+| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2782` |
+| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2786` |
+| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2790` |
+| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2794` |
 
 C-side `CKR_` mining (`cbits/`; numerics come from the generated
 `.inc` parity files, see the tally):
@@ -524,8 +524,8 @@ C-side `CKR_` mining (`cbits/`; numerics come from the generated
 | C file | Occurrences | Distinct codes |
 | --- | --- | --- |
 | `cbits/control_entry.c` | 12 | `CKR_ARGUMENTS_BAD_INSTANCE` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE` `CKR_FUNCTION_FAILED_INSTANCE` `CKR_GENERAL_ERROR_INSTANCE` `CKR_OK_INSTANCE` |
-| `cbits/exports.c` | 22 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_OK` |
-| `cbits/function_tables.c` | 43 | `CKR_ARGUMENTS_BAD` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` |
+| `cbits/exports.c` | 32 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_NO_EVENT` `CKR_OK` |
+| `cbits/function_tables.c` | 46 | `CKR_ARGUMENTS_BAD` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` |
 | `cbits/notify_guard.c` | 1 | `CKR_OK` |
 | `cbits/ossl4_ctx.c` | 1 | `CKR_ENCRYPTED_DATA_INVALID` |
 | `cbits/standard_surface.c` | 521 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OK` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` |
@@ -533,6 +533,7 @@ C-side `CKR_` mining (`cbits/`; numerics come from the generated
 | `cbits/crypto_trampoline.h` | 1 | `CKR_SESSION_HANDLE_INVALID` |
 | `cbits/haskoki_control.h` | 4 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_OK` |
 | `cbits/ossl4_ctx.h` | 2 | `CKR_DATA_LEN_RANGE` `CKR_SIGNATURE_LEN_RANGE` |
+| `cbits/live_wrappers.inc` | 98 | `CKR_OK` |
 | `cbits/rv_served.inc` | 144 | `CKR_ACTION_PROHIBITED` `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_READ_ONLY` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_ATTRIBUTE_VALUE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CANT_LOCK` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_INVALID` `CKR_DATA_LEN_RANGE` `CKR_DEVICE_ERROR` `CKR_DEVICE_MEMORY` `CKR_DOMAIN_PARAMS_INVALID` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_FUNCTION_CANCELED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_HOST_MEMORY` `CKR_KEY_CHANGED` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_NEEDED` `CKR_KEY_NOT_NEEDED` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_NEED_TO_CREATE_THREADS` `CKR_NO_EVENT` `CKR_OBJECT_HANDLE_INVALID` `CKR_OK` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_PENDING` `CKR_PIN_INCORRECT` `CKR_PIN_LEN_RANGE` `CKR_PIN_LOCKED` `CKR_SAVED_STATE_INVALID` `CKR_SESSION_ASYNC_NOT_SUPPORTED` `CKR_SESSION_COUNT` `CKR_SESSION_EXISTS` `CKR_SESSION_HANDLE_INVALID` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` `CKR_SESSION_READ_ONLY` `CKR_SESSION_READ_ONLY_EXISTS` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` `CKR_SLOT_ID_INVALID` `CKR_STATE_UNSAVEABLE` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_TOKEN_NOT_PRESENT` `CKR_TOKEN_WRITE_PROTECTED` `CKR_UNWRAPPING_KEY_HANDLE_INVALID` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_USER_ALREADY_LOGGED_IN` `CKR_USER_ANOTHER_ALREADY_LOGGED_IN` `CKR_USER_NOT_LOGGED_IN` `CKR_USER_PIN_NOT_INITIALIZED` `CKR_USER_TYPE_INVALID` `CKR_WRAPPED_KEY_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_HANDLE_INVALID` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
 | `cbits/rv_values.inc` | 13 | `CKR_ARGUMENTS_BAD` `CKR_ARGUMENTS_BAD_INSTANCE` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_FAILED_INSTANCE` `CKR_FUNCTION_NOT_PARALLEL` `CKR_GENERAL_ERROR` `CKR_GENERAL_ERROR_INSTANCE` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` `CKR_OK_INSTANCE` |
 

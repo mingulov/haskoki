@@ -254,7 +254,7 @@ import Control.Exception
   , uninterruptibleMask_
   )
 import Control.Concurrent (MVar, forkIO, forkIOWithUnmask, newEmptyMVar, putMVar, takeMVar)
-import Control.Concurrent.STM (atomically, catchSTM, throwSTM)
+import Control.Concurrent.STM (atomically, catchSTM, readTVarIO, throwSTM)
 import System.Timeout (timeout)
 import System.IO (hFlush, hPutStrLn, stderr)
 import Control.Monad (foldM, forM, forM_, unless, when, zipWithM_)
@@ -272,7 +272,8 @@ import Control.Applicative ((<|>))
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64, Word8)
-import Foreign.C.Types (CULong (..))
+import Foreign.C.String (CString)
+import Foreign.C.Types (CInt (..), CULong (..))
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullFunPtr, nullPtr)
 import Foreign.StablePtr
   ( StablePtr
@@ -516,10 +517,21 @@ import Haskoki.Runtime.Config
   , ControlCfg (..)
   , Limits (..)
   , Profile (..)
+  , slotsRemovable
+  )
+import Haskoki.Runtime.Live
+  ( LiveSettings (..)
+  , News (..)
+  , Watch
+  , checkFile
+  , countCall
+  , newWatch
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
   , defaultInitArgs
+  , drainEnvTracer
+  , envTracer
   , emitEnvRejectionCause
   , envRules
   , initialize
@@ -718,7 +730,12 @@ data StdInstance = StdInstance
   , siUsdtRetain :: !(IORef UsdtRetainMap)
     -- | Keys the MAC that names keys in saved operation states.
   , siStateSecret :: !ByteString
+  , siLive :: !(Maybe LiveControl)
   }
+
+-- | The control file's watch, and the configured write protection that
+-- applies while the file does not say.
+data LiveControl = LiveControl !Watch !Bool
 
 -- | Gate-held durable-publication observations, in emission order.
 -- Production instances carry 'Nothing' (zero overhead, zero behavior
@@ -898,7 +915,7 @@ openStdInstanceWith sa cfg = guardedSyncPtr $ mask_ $ do
   when (Map.size catalog > limSlots (cfgLimits cfg)) $
     ioError (userError "serving catalog exceeds limits.slots")
   slots <- newSlotEvents (limEvents (cfgLimits cfg))
-    [SlotDefinition slot (ccTestEnabled (cfgControl cfg)) | slot <- Map.keys catalog]
+    [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure
   openStdInstanceWithSlots sa cfg slots
 
@@ -1023,9 +1040,11 @@ assembleStdInstance env be opened cfg slots unbind release invoker = do
     EngineOk bytes -> pure bytes
     EngineFail err -> ioError (userError ("saved state secret: " ++ show err))
   setWriteProtected env (cfgWriteProtected cfg)
+  live <- forM (ccFile (cfgControl cfg)) $ \path ->
+    (`LiveControl` cfgWriteProtected cfg) <$> newWatch path
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
-    serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret)
+    serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret live)
 
 -- | The serving view of the store: no write goes through while the
 -- token is write-protected, whichever path asks. The planners refuse
@@ -2066,6 +2085,85 @@ setStdTokenPresence :: StdInstance -> SlotId -> Bool
   -> IO (Either PresenceError (PresenceChange, Int))
 setStdTokenPresence inst = setStdTokenPresenceWith
   (\release -> drainReleases (siBackend inst) [release]) inst
+
+foreign export ccall "haskoki_std_live_on" haskokiStdLiveOn
+  :: StablePtr StdInstance -> IO CInt
+
+-- | Whether this instance has a control file (1 or 0).
+haskokiStdLiveOn :: StablePtr StdInstance -> IO CInt
+haskokiStdLiveOn ctx = do
+  inst <- deRefStablePtr ctx
+  pure (if isJust (siLive inst) then 1 else 0)
+
+foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
+  :: StablePtr StdInstance -> CString -> Ptr CULong -> IO CULong
+
+-- | The live-control step before a call, under the C state lock: look
+-- at the file, apply what changed, then count the call. Answers the code
+-- the call must fail with (or OK) and writes the delay in milliseconds.
+-- A NULL name only looks: a waiting call does that between its polls.
+-- Trouble in here never fails the client's call.
+haskokiStdLiveEnter :: StablePtr StdInstance -> CString -> Ptr CULong -> IO CULong
+haskokiStdLiveEnter ctx pName pDelay = do
+  r <- try enter
+  pure $ case r of
+    Right rv -> rv
+    Left (_ :: SomeException) -> ckrOk
+  where
+    enter = do
+      inst <- deRefStablePtr ctx
+      case siLive inst of
+        Nothing -> pure ckrOk
+        Just (LiveControl watch protected) -> do
+          news <- checkFile watch
+          case news of
+            SameFile -> pure ()
+            BadFile why -> liveTrace inst
+              ("control file ignored, the previous state stays: " ++ why)
+            NewSettings old new -> applyLive ctx inst protected old new
+          if pName == nullPtr then pure ckrOk else do
+            name <- BC8.unpack <$> BS.packCString pName
+            (rv, delay) <- countCall watch name
+            poke pDelay (fromIntegral delay)
+            pure (CULong (fromIntegral rv))
+
+-- | Bring sessions, slots and the write protection in line with a new
+-- version of the control file. It holds for every token.
+applyLive :: StablePtr StdInstance -> StdInstance -> Bool -> LiveSettings -> LiveSettings -> IO ()
+applyLive ctx inst protected old new = do
+  slots <- map ssSlotId <$> snapshotSlots (siSlots inst)
+  let present = fromMaybe True . lsTokenPresent
+  when (lsDropSessions new /= 0 && lsDropSessions new /= lsDropSessions old) $
+    forM_ slots $ \slot -> haskokiStdCloseAllSessions ctx (fromIntegral (unSlotId slot))
+  when (present new /= present old) $ forM_ slots $ \slot -> do
+    moved <- setStdTokenPresence inst slot (present new)
+    case moved of
+      Left err -> liveTrace inst ("control file: token_present failed: " ++ show err)
+      Right _ -> pure ()
+  setWriteProtected (siEnv inst) (fromMaybe protected (lsWriteProtected new))
+
+-- | One trace row about the control file, written out at once: whoever
+-- edits the file is looking for it now.
+liveTrace :: StdInstance -> String -> IO ()
+liveTrace inst why = do
+  tracer <- readTVarIO (envTracer (siEnv inst))
+  forM_ tracer $ \tr -> do
+    _ <- emitTrace tr TraceEvent
+      { teFunction = "control.file"
+      , teInterface = "3.2"
+      , teMechanism = Nothing
+      , teSession = Nothing
+      , teObject = Nothing
+      , teJob = Nothing
+      , teInputLen = 0
+      , teOutputLen = 0
+      , teCkr = returnCodeToRV CKR_OK
+      , teDisposition = "rejected"
+      , teReason = why
+      , teMode = "sync"
+      , teSecret = Nothing
+      } (returnCodeToRV CKR_OK)
+    drainEnvTracer (siEnv inst)
 
 -- | Internal Haskell release-interpreter seam. Production uses the backend
 -- above; fixtures can fail one release and verify the remaining obligations.

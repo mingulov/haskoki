@@ -566,6 +566,11 @@ static CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
     if (std == NULL) {
       goto acquisition_failed;
     }
+    failure = (CK_RV)haskoki_live_start(std);
+    if (failure != CKR_OK) {
+      goto acquisition_failed;
+    }
+    failure = CKR_GENERAL_ERROR;
     if (use_callbacks) {
       CK_VOID_PTR m = NULL;
       CK_RV created = a->CreateMutex(&m);
@@ -586,6 +591,7 @@ static CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
     goto acquisition_ready;
 
   acquisition_failed:
+    haskoki_live_stop();
     if (std != NULL) {
       /* Haskell clears its bound owner before releasing native resources. */
       haskoki_std_close(std);
@@ -654,6 +660,7 @@ static CK_RV on_Finalize(CK_VOID_PTR pReserved) {
    * above restores the same live interval without closing its service.
    * Closing makes undecided waits runnable without joining application
    * threads that already own a result but have not returned yet. */
+  haskoki_live_stop();
   haskoki_instance_shutdown();
   /* Standard cleanup may cancel workers and release native resources only
    * after the shared service is closed and its control owner unbound. */
@@ -1090,14 +1097,15 @@ static struct CK_FUNCTION_LIST g_function_list = {
   .C_WaitForSlotEvent = on_WaitForSlotEvent,
 };
 
-/* Exported discovery entry: static table, no Haskell entry required,
+/* Exported discovery entry: the served table (cbits/exports.c) wraps the
+ * implementations above for live control; no Haskell entry required,
  * callable before C_Initialize. */
 CK_RV C_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList) {
   if (ppFunctionList == NULL) {
     return CKR_ARGUMENTS_BAD;
   }
-  *ppFunctionList = &g_function_list;
-  return CKR_OK;
+  *ppFunctionList = (CK_FUNCTION_LIST_PTR)haskoki_served_list_240();
+  return *ppFunctionList == NULL ? CKR_GENERAL_ERROR : CKR_OK;
 }
 
 /* ---------- provider-internal API (consumed by cbits/exports.c) ----------

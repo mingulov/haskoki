@@ -315,6 +315,8 @@ library haskoki-internal
     Haskoki.Runtime.Detached.ClaimSeam
     Haskoki.Runtime.Events
     Haskoki.Runtime.Lifecycle
+    Haskoki.Runtime.Live
+    Haskoki.Runtime.Live.Functions
     Haskoki.Runtime.SlotEvents
     Haskoki.Runtime.Catalog
     Haskoki.Runtime.Storage
@@ -493,6 +495,8 @@ foreign-library haskoki
     Haskoki.Runtime.Detached.ClaimSeam
     Haskoki.Runtime.Events
     Haskoki.Runtime.Lifecycle
+    Haskoki.Runtime.Live
+    Haskoki.Runtime.Live.Functions
     Haskoki.Runtime.SlotEvents
     Haskoki.Runtime.Catalog
     Haskoki.Runtime.Storage
@@ -705,6 +709,7 @@ test-suite haskoki-model-tests
     SessionCancelSpec
     SessionSpec
     LifecycleSpec
+    LiveSpec
     KeyImportSpec
     KeyManagementSpec
     KeyManagement.Fixtures

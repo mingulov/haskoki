@@ -30,9 +30,13 @@
  * entry. Tables are filled once via pthread_once on first 3.x discovery.
  */
 
+#include <errno.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 /* Standard Cryptoki consumer pre-defines, then the pinned 3.2 superset
  * headers (declare CK_FUNCTION_LIST, CK_FUNCTION_LIST_3_0/_3_2 and all
@@ -168,7 +172,96 @@ extern CK_RV std_MessageVerifyFinal(CK_SESSION_HANDLE hSession);
 /* Generated post-2.40 stubs (exact pinned prototypes) + fill macros. */
 #include "abi_stubs.inc"
 
+/* ---------- live control ---------- */
+
+/* With control.file configured every table entry below first asks
+ * live_enter(), which looks at the file and decides whether this call
+ * fails or waits. Without it the question is one atomic load. */
+
+extern unsigned long haskoki_state_lock(void);
+extern unsigned long haskoki_state_unlock(void);
+extern void *haskoki_std_get(void);
+extern void *haskoki_instance_get(void);
+extern int haskoki_std_live_on(void *std);
+extern uint64_t haskoki_std_live_enter(void *std, const char *name,
+                                       uint64_t *delay_ms);
+extern unsigned long haskoki_wait_for_slot_event(void *instance,
+                                                 unsigned long flags,
+                                                 unsigned long *p_slot);
+
+static atomic_int g_live_on;
+
+/* The implementations, by name. Written once by do_fill(). */
+static CK_FUNCTION_LIST_3_2 g_inner;
+
+static void live_sleep(uint64_t ms) {
+  struct timespec left = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+  while (ms != 0 && nanosleep(&left, &left) != 0 && errno == EINTR) {
+  }
+}
+
+unsigned long haskoki_live_start(void *std) {
+  uint64_t delay = 0;
+  CK_RV rv;
+  if (!haskoki_std_live_on(std)) {
+    return CKR_OK;
+  }
+  rv = (CK_RV)haskoki_std_live_enter(std, "C_Initialize", &delay);
+  live_sleep(delay);
+  atomic_store(&g_live_on, 1);
+  return rv;
+}
+
+void haskoki_live_stop(void) { atomic_store(&g_live_on, 0); }
+
+/* The code this call must fail with, or CKR_OK to go on. A NULL name only
+ * brings the token in line with the file. Whatever keeps us from asking
+ * (a notification callback, no live interval, a refused lock) is the
+ * implementation's to report. The delay runs outside the lock, so other
+ * threads go on. */
+static CK_RV live_enter(const char *name) {
+  uint64_t delay = 0;
+  CK_RV rv = CKR_OK;
+  void *std;
+  if (!atomic_load(&g_live_on)) return CKR_OK;
+  if (haskoki_in_notify() || !haskoki_live_interval()) return CKR_OK;
+  if (haskoki_state_lock() != CKR_OK) return CKR_OK;
+  std = haskoki_live_interval() ? haskoki_std_get() : NULL;
+  if (std != NULL) {
+    rv = (CK_RV)haskoki_std_live_enter(std, name, &delay);
+  }
+  (void)haskoki_state_unlock();
+  live_sleep(delay);
+  return rv;
+}
+
+#include "live_wrappers.inc"
+
+/* A blocking wait would never look at the file again, so with a control
+ * file it polls. It stays with the interval it started in: that
+ * interval's instance cell is never freed and answers
+ * CKR_CRYPTOKI_NOT_INITIALIZED once closed. */
+static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
+                                     void *pReserved) {
+  void *started = haskoki_instance_get();
+  CK_RV rv = live_enter("C_WaitForSlotEvent");
+  if (rv != CKR_OK) return rv;
+  if (!atomic_load(&g_live_on) || started == NULL ||
+      (flags & CKF_DONT_BLOCK) != 0) {
+    return g_inner.C_WaitForSlotEvent(flags, pSlot, pReserved);
+  }
+  rv = g_inner.C_WaitForSlotEvent(flags | CKF_DONT_BLOCK, pSlot, pReserved);
+  while (rv == CKR_NO_EVENT) {
+    live_sleep(50);
+    (void)live_enter(NULL);
+    rv = (CK_RV)haskoki_wait_for_slot_event(started, CKF_DONT_BLOCK, pSlot);
+  }
+  return rv;
+}
+
 /* ---------- versioned table instances ---------- */
+
+static CK_FUNCTION_LIST g_list_240;
 
 static CK_FUNCTION_LIST_3_0 g_list_30;
 static CK_FUNCTION_LIST_3_0 g_list_31; /* same layout, version {3,1} */
@@ -191,6 +284,8 @@ static void fill_30(CK_FUNCTION_LIST_3_0 *t, unsigned char minor,
   HASKOKI_FOREACH_240(M)
 #undef M
   HASKOKI_FILL_300_NEW(t);
+  HASKOKI_LIVE_240(t);
+  HASKOKI_LIVE_300_NEW(t);
 }
 
 static void do_fill(void) {
@@ -211,6 +306,13 @@ static void do_fill(void) {
   }
   fill_30(&g_list_30, HASKOKI_ABI_300_MINOR, legacy);
   fill_30(&g_list_31, HASKOKI_ABI_310_MINOR, legacy);
+  g_list_240.version.major = HASKOKI_ABI_240_MAJOR;
+  g_list_240.version.minor = HASKOKI_ABI_240_MINOR;
+  i = 0;
+#define M(name) g_list_240.name = (CK_##name)legacy[i++];
+  HASKOKI_FOREACH_240(M)
+#undef M
+  HASKOKI_LIVE_240(&g_list_240);
   g_list_32.version.major = HASKOKI_ABI_320_MAJOR;
   g_list_32.version.minor = HASKOKI_ABI_320_MINOR;
   i = 0;
@@ -219,6 +321,10 @@ static void do_fill(void) {
 #undef M
   HASKOKI_FILL_300_NEW(&g_list_32);
   HASKOKI_FILL_320_NEW(&g_list_32);
+  g_inner = g_list_32;
+  HASKOKI_LIVE_240(&g_list_32);
+  HASKOKI_LIVE_300_NEW(&g_list_32);
+  HASKOKI_LIVE_320_NEW(&g_list_32);
 
   g_ifaces[0].pInterfaceName = (CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;
   g_ifaces[0].pFunctionList = &g_list_32;
@@ -235,6 +341,10 @@ static void do_fill(void) {
 static int tables_ready(void) {
   (void)pthread_once(&g_fill_once, do_fill);
   return g_fill_ok;
+}
+
+void *haskoki_served_list_240(void) {
+  return tables_ready() ? &g_list_240 : NULL;
 }
 
 /* ---------- exported 3.x discovery ---------- */

@@ -161,7 +161,7 @@ openManualInstance slots = do
   usdtRetain <- newIORef Map.empty
   newStablePtr (StdInstance env be cursors Nothing Map.empty Map.empty
     serving dirty hub (pure ()) (closeBackend be) table Nothing views bindings
-    notify invokeNativeNotify Nothing usdtRetain mempty)
+    notify invokeNativeNotify Nothing usdtRetain mempty Nothing)
   where
     seatOne env slot = do
       eSeat <- seatToken env slot
@@ -571,9 +571,8 @@ caseSqliteWriteProtected = withPrivateDir $ \dir -> do
     assertEqual "read/write session" 0xE2 rvRw
     h <- roSession inst
     objs <- findAll inst h
-    assertEqual "the stored object is served" 1 (length objs)
-    rvDestroy <- haskokiStdDestroyObject inst h (head objs)
-    assertEqual "destroy" 0xE2 rvDestroy
+    rvDestroy <- mapM (haskokiStdDestroyObject inst h) objs
+    assertEqual "the stored object is served and stays" [0xE2] rvDestroy
     _ <- createObject inst h (frame 0)
     rvDetach <- BS.useAsCString (BC8.pack "C_Digest") $ \name -> alloca $ \pId ->
       haskokiStdAsyncGetId inst h (castPtr name) pId

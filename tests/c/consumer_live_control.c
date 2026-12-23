@@ -1,0 +1,414 @@
+/* consumer_live_control.c - one client process, one loaded module, and a
+ * control file that changes under it (docs/live-control.md).
+ *
+ * Every effect is driven the way a client test would drive it: the
+ * module stays loaded, sessions stay open, and only the file changes.
+ * Nothing here measures time: a delayed call is only expected to be
+ * served.
+ *
+ * Usage: consumer_live_control /path/to/libhaskoki.so
+ */
+#define _GNU_SOURCE
+#define CK_PTR *
+#define CK_DECLARE_FUNCTION(returnType, name) returnType name
+#define CK_DECLARE_FUNCTION_POINTER(returnType, name) returnType (*name)
+#define CK_CALLBACK_FUNCTION(returnType, name) returnType (*name)
+#include "pkcs11.h"
+
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int g_failures = 0;
+
+#define CHECK(cond, ...)                              \
+  do {                                                \
+    if (!(cond)) {                                    \
+      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);   \
+      g_failures++;                                   \
+    } else {                                          \
+      printf("ok: ");                                 \
+    }                                                 \
+    printf(__VA_ARGS__);                              \
+    printf("\n");                                     \
+  } while (0)
+
+static CK_FUNCTION_LIST_3_2 *g_api;
+static CK_FUNCTION_LIST *g_api240;
+static char g_dir[64], g_cfg[128], g_live[128], g_tmp[128], g_trace[128];
+
+static void die(const char *what) {
+  fprintf(stderr, "live control setup failed: %s\n", what);
+  exit(2);
+}
+
+static void write_file(const char *path, const char *text) {
+  FILE *f = fopen(path, "w");
+  if (!f || fputs(text, f) < 0 || fclose(f) != 0) die(path);
+}
+
+/* The way the file is meant to be changed: a new file, renamed over. */
+static void live(const char *text) {
+  write_file(g_tmp, text);
+  if (rename(g_tmp, g_live) != 0) die("rename");
+}
+
+static void setup(void) {
+  char text[640];
+  char pattern[] = "/tmp/haskoki-live-XXXXXX";
+  if (!mkdtemp(pattern)) die("mkdtemp");
+  snprintf(g_dir, sizeof(g_dir), "%s", pattern);
+  snprintf(g_cfg, sizeof(g_cfg), "%s/haskoki.toml", g_dir);
+  snprintf(g_live, sizeof(g_live), "%s/live.toml", g_dir);
+  snprintf(g_tmp, sizeof(g_tmp), "%s/live.new", g_dir);
+  snprintf(g_trace, sizeof(g_trace), "%s/trace.jsonl", g_dir);
+  snprintf(text, sizeof(text),
+           "schema_version = 1\n"
+           "[control]\nfile = \"%s\"\n"
+           "[trace]\nenabled = true\npath = \"%s\"\n",
+           g_live, g_trace);
+  write_file(g_cfg, text);
+  if (setenv("HASKOKI_CONFIG", g_cfg, 1) != 0) die("setenv");
+}
+
+static int trace_has(const char *text) {
+  static char buf[1 << 16];
+  size_t n;
+  FILE *f = fopen(g_trace, "r");
+  if (!f) return 0;
+  n = fread(buf, 1, sizeof(buf) - 1, f);
+  fclose(f);
+  buf[n] = 0;
+  return strstr(buf, text) != NULL;
+}
+
+/* ---------- small client helpers ---------- */
+
+static CK_RV open_session(CK_FLAGS flags, CK_SESSION_HANDLE *ph) {
+  *ph = 0;
+  return g_api->C_OpenSession(0, CKF_SERIAL_SESSION | flags, NULL_PTR, NULL_PTR, ph);
+}
+
+static CK_RV session_alive(CK_SESSION_HANDLE h) {
+  CK_SESSION_INFO info;
+  return g_api->C_GetSessionInfo(h, &info);
+}
+
+static CK_RV token_flags(CK_FLAGS *flags) {
+  CK_TOKEN_INFO info;
+  CK_RV rv = g_api->C_GetTokenInfo(0, &info);
+  *flags = rv == CKR_OK ? info.flags : 0;
+  return rv;
+}
+
+static CK_ULONG slots(CK_BBOOL present) {
+  CK_ULONG n = 99;
+  return g_api->C_GetSlotList(present, NULL_PTR, &n) == CKR_OK ? n : 99;
+}
+
+static CK_RV create_data(CK_SESSION_HANDLE h, CK_BBOOL token, CK_OBJECT_HANDLE *ph) {
+  CK_OBJECT_CLASS klass = CKO_DATA;
+  CK_BBOOL no = CK_FALSE;
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &klass, sizeof(klass)},
+                      {CKA_TOKEN, &token, sizeof(token)},
+                      {CKA_PRIVATE, &no, sizeof(no)}};
+  return g_api->C_CreateObject(h, t, 3, ph);
+}
+
+static CK_RV create_mac_key(CK_SESSION_HANDLE h, CK_OBJECT_HANDLE *ph) {
+  CK_OBJECT_CLASS klass = CKO_SECRET_KEY;
+  CK_KEY_TYPE type = CKK_GENERIC_SECRET;
+  CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+  CK_BYTE value[32];
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &klass, sizeof(klass)},
+                      {CKA_KEY_TYPE, &type, sizeof(type)},
+                      {CKA_TOKEN, &no, sizeof(no)},
+                      {CKA_PRIVATE, &no, sizeof(no)},
+                      {CKA_SIGN, &yes, sizeof(yes)},
+                      {CKA_VALUE, value, sizeof(value)}};
+  memset(value, 0x6b, sizeof(value));
+  return g_api->C_CreateObject(h, t, 6, ph);
+}
+
+static CK_RV sign_init(CK_SESSION_HANDLE h, CK_OBJECT_HANDLE key) {
+  CK_MECHANISM m = {CKM_SHA256_HMAC, NULL_PTR, 0};
+  return g_api->C_SignInit(h, &m, key);
+}
+
+static CK_RV sign(CK_SESSION_HANDLE h) {
+  CK_BYTE data[] = "abc", mac[32];
+  CK_ULONG n = sizeof(mac);
+  return g_api->C_Sign(h, data, 3, mac, &n);
+}
+
+/* ---------- the effects ---------- */
+
+/* A configured file that does not exist changes nothing. */
+static void no_file(void) {
+  CK_SESSION_HANDLE h;
+  CK_OBJECT_HANDLE key = 0;
+  CK_FLAGS flags;
+  CHECK(slots(CK_TRUE) == 1, "no file: the token is there");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_WRITE_PROTECTED) == 0,
+        "no file: not write-protected");
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK, "no file: read/write session");
+  CHECK(create_mac_key(h, &key) == CKR_OK && sign_init(h, key) == CKR_OK &&
+            sign(h) == CKR_OK,
+        "no file: signing works");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "no file: close");
+}
+
+static void failures(void) {
+  CK_SESSION_HANDLE h;
+  CK_OBJECT_HANDLE key = 0;
+  CK_BYTE r[8];
+  CK_ULONG n = 0;
+  CK_INFO info;
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK && create_mac_key(h, &key) == CKR_OK,
+        "fail: client is set up");
+  live("fail = [\"C_Sign:2:CKR_DEVICE_ERROR\", \"C_GetSlotList:*:CKR_GENERAL_ERROR\"]\n");
+  CHECK(sign_init(h, key) == CKR_OK && sign(h) == CKR_OK, "fail: call 1 is served");
+  CHECK(sign_init(h, key) == CKR_OK, "fail: next operation starts");
+  CHECK(sign(h) == CKR_DEVICE_ERROR, "fail: call 2 fails with the named code");
+  CHECK(sign(h) == CKR_OK, "fail: the operation is still active, call 3 is served");
+  CHECK(g_api->C_GetSlotList(CK_FALSE, NULL_PTR, &n) == CKR_GENERAL_ERROR &&
+            g_api240->C_GetSlotList(CK_FALSE, NULL_PTR, &n) == CKR_GENERAL_ERROR,
+        "fail: * hits every call, through every function list");
+
+  /* A new version of the file counts from the start again. */
+  live("fail = [\"C_GenerateRandom:1:CKR_FUNCTION_FAILED\"] # again\n");
+  CHECK(g_api->C_GenerateRandom(h, r, 8) == CKR_FUNCTION_FAILED &&
+            g_api->C_GenerateRandom(h, r, 8) == CKR_OK,
+        "fail: first call only");
+  live("fail = [\"C_GenerateRandom:1:CKR_FUNCTION_FAILED\"]\n");
+  CHECK(g_api->C_GenerateRandom(h, r, 8) == CKR_FUNCTION_FAILED,
+        "fail: a new version starts a new count");
+
+  /* Entries of each layout, implemented or not. */
+  live("fail = [\"C_GetInfo:*:CKR_HOST_MEMORY\", \"C_CancelFunction:*:CKR_HOST_MEMORY\","
+       " \"C_SessionCancel:*:CKR_HOST_MEMORY\", \"C_VerifySignatureFinal:*:CKR_HOST_MEMORY\","
+       " \"C_AsyncGetID:*:CKR_VENDOR_DEFINED\"]\n");
+  CHECK(g_api->C_GetInfo(&info) == CKR_HOST_MEMORY &&
+            g_api240->C_GetInfo(&info) == CKR_HOST_MEMORY,
+        "fail: C_GetInfo");
+  CHECK(g_api->C_CancelFunction(h) == CKR_HOST_MEMORY, "fail: C_CancelFunction");
+  CHECK(g_api->C_SessionCancel(h, 0) == CKR_HOST_MEMORY, "fail: C_SessionCancel");
+  CHECK(g_api->C_VerifySignatureFinal(h) == CKR_HOST_MEMORY,
+        "fail: C_VerifySignatureFinal");
+  CHECK(g_api->C_AsyncGetID(h, (CK_UTF8CHAR *)"C_Digest", &n) == CKR_VENDOR_DEFINED,
+        "fail: C_AsyncGetID");
+
+  if (unlink(g_live) != 0) die("unlink");
+  CHECK(g_api->C_GetInfo(&info) == CKR_OK && slots(CK_FALSE) == 1,
+        "fail: no file, no failures");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "fail: close");
+}
+
+static void *delayed_call(void *arg) {
+  return session_alive(*(CK_SESSION_HANDLE *)arg) == CKR_OK ? arg : NULL;
+}
+
+static void delay(void) {
+  CK_SESSION_HANDLE h;
+  CK_BYTE r[8];
+  pthread_t t;
+  void *served = NULL;
+  CHECK(open_session(0, &h) == CKR_OK, "delay: session");
+  live("delay_ms = [\"C_GetSessionInfo:300\"]\n");
+  if (pthread_create(&t, NULL, delayed_call, &h) != 0) die("thread");
+  CHECK(g_api->C_GenerateRandom(h, r, 8) == CKR_OK, "delay: other calls go on");
+  pthread_join(t, &served);
+  CHECK(served != NULL, "delay: the delayed call is served");
+  live("");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "delay: close");
+}
+
+static void write_protection(void) {
+  CK_SESSION_HANDLE rw, ro, h;
+  CK_OBJECT_HANDLE obj = 0, key = 0, other = 0;
+  CK_FLAGS flags;
+  CK_UTF8CHAR label[32];
+  CK_BBOOL yes = CK_TRUE;
+  CK_ATTRIBUTE to_token = {CKA_TOKEN, &yes, sizeof(yes)};
+  memset(label, ' ', sizeof(label));
+  memcpy(label, "haskoki-demo", 12);
+  CHECK(open_session(CKF_RW_SESSION, &rw) == CKR_OK && open_session(0, &ro) == CKR_OK &&
+            create_data(rw, CK_TRUE, &obj) == CKR_OK,
+        "protected: a token object from before");
+  live("write_protected = true\n");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_WRITE_PROTECTED) != 0,
+        "protected: CKF_WRITE_PROTECTED");
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_TOKEN_WRITE_PROTECTED,
+        "protected: no new read/write session");
+  CHECK(open_session(0, &h) == CKR_OK && g_api->C_CloseSession(h) == CKR_OK,
+        "protected: read-only sessions open");
+  CHECK(create_data(rw, CK_TRUE, &other) == CKR_TOKEN_WRITE_PROTECTED,
+        "protected: C_CreateObject on a session from before");
+  CHECK(create_data(ro, CK_TRUE, &other) == CKR_TOKEN_WRITE_PROTECTED,
+        "protected: wins over CKR_SESSION_READ_ONLY");
+  CHECK(g_api->C_CopyObject(rw, obj, &to_token, 1, &other) == CKR_TOKEN_WRITE_PROTECTED,
+        "protected: C_CopyObject");
+  CHECK(g_api->C_DestroyObject(rw, obj) == CKR_TOKEN_WRITE_PROTECTED,
+        "protected: C_DestroyObject");
+  CHECK(g_api->C_SetPIN(rw, (CK_UTF8CHAR *)"wrong", 5, (CK_UTF8CHAR *)"4321", 4) ==
+            CKR_TOKEN_WRITE_PROTECTED,
+        "protected: C_SetPIN, before the PIN is looked at");
+  CHECK(create_data(rw, CK_FALSE, &other) == CKR_OK &&
+            g_api->C_DestroyObject(rw, other) == CKR_OK,
+        "protected: session objects");
+  CHECK(g_api->C_Login(rw, CKU_USER, (CK_UTF8CHAR *)"1234", 4) == CKR_OK &&
+            create_mac_key(rw, &key) == CKR_OK && sign_init(rw, key) == CKR_OK &&
+            sign(rw) == CKR_OK,
+        "protected: login and signing");
+
+  /* A file that cannot be used changes nothing and says why. */
+  live("write_protected = perhaps\n");
+  CHECK(g_api->C_DestroyObject(rw, obj) == CKR_TOKEN_WRITE_PROTECTED,
+        "bad file: the previous state stays");
+  CHECK(trace_has("control file ignored"), "bad file: reported in the trace");
+  live("fail = [\"C_Sing:1:CKR_DEVICE_ERROR\"]\n");
+  CHECK(g_api->C_DestroyObject(rw, obj) == CKR_TOKEN_WRITE_PROTECTED &&
+            trace_has("C_Sing"),
+        "bad file: a misspelled function is an error");
+
+  live("write_protected = false\n");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_WRITE_PROTECTED) == 0 &&
+            g_api->C_DestroyObject(rw, obj) == CKR_OK,
+        "protected: off again, same session");
+  CHECK(g_api->C_CloseAllSessions(0) == CKR_OK, "protected: close");
+  live("write_protected = true\n");
+  CHECK(g_api->C_InitToken(0, (CK_UTF8CHAR *)"5678", 4, label) ==
+            CKR_TOKEN_WRITE_PROTECTED,
+        "protected: C_InitToken");
+  live("");
+}
+
+static void dropped_sessions(void) {
+  CK_SESSION_HANDLE a, b;
+  CHECK(open_session(0, &a) == CKR_OK && open_session(CKF_RW_SESSION, &b) == CKR_OK,
+        "drop: two sessions");
+  live("drop_sessions = 1\n");
+  CHECK(session_alive(a) == CKR_SESSION_HANDLE_INVALID &&
+            session_alive(b) == CKR_SESSION_HANDLE_INVALID,
+        "drop: both handles are gone");
+  CHECK(open_session(0, &a) == CKR_OK && session_alive(a) == CKR_OK,
+        "drop: a new session works");
+  live("drop_sessions = 1\ndelay_ms = []\n");
+  CHECK(session_alive(a) == CKR_OK, "drop: the same value drops once");
+  live("drop_sessions = 2\n");
+  CHECK(session_alive(a) == CKR_SESSION_HANDLE_INVALID, "drop: a new value drops again");
+  live("");
+}
+
+struct wait {
+  CK_RV rv;
+  CK_SLOT_ID slot;
+};
+
+static void *wait_for_event(void *arg) {
+  struct wait *w = arg;
+  w->rv = g_api->C_WaitForSlotEvent(0, &w->slot, NULL_PTR);
+  return NULL;
+}
+
+static void removed_token(void) {
+  CK_SESSION_HANDLE h;
+  CK_SLOT_ID slot = 77;
+  CK_SLOT_INFO info;
+  CK_FLAGS flags;
+  struct wait w = {CKR_GENERAL_ERROR, 77};
+  pthread_t t;
+  CHECK(open_session(0, &h) == CKR_OK, "removed: session");
+  CHECK(g_api->C_WaitForSlotEvent(CKF_DONT_BLOCK, &slot, NULL_PTR) == CKR_NO_EVENT,
+        "removed: no event yet");
+  /* Nobody else calls the module: the waiting call itself must see the
+   * change. */
+  if (pthread_create(&t, NULL, wait_for_event, &w) != 0) die("thread");
+  live("token_present = false\n");
+  pthread_join(t, NULL);
+  CHECK(w.rv == CKR_OK && w.slot == 0, "removed: the waiting call reports the slot");
+  CHECK(slots(CK_TRUE) == 0 && slots(CK_FALSE) == 1, "removed: slot without token");
+  CHECK(g_api->C_GetSlotInfo(0, &info) == CKR_OK &&
+            (info.flags & CKF_TOKEN_PRESENT) == 0 &&
+            (info.flags & CKF_REMOVABLE_DEVICE) != 0,
+        "removed: slot flags");
+  CHECK(token_flags(&flags) == CKR_TOKEN_NOT_PRESENT, "removed: C_GetTokenInfo");
+  CHECK(session_alive(h) == CKR_SESSION_HANDLE_INVALID, "removed: the session is gone");
+  CHECK(open_session(0, &h) == CKR_TOKEN_NOT_PRESENT, "removed: C_OpenSession");
+  live("token_present = true\n");
+  CHECK(slots(CK_TRUE) == 1 && open_session(0, &h) == CKR_OK, "removed: back again");
+  CHECK(g_api->C_WaitForSlotEvent(CKF_DONT_BLOCK, &slot, NULL_PTR) == CKR_OK && slot == 0,
+        "removed: insertion is an event too");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "removed: close");
+}
+
+/* C_Finalize always works and ends a waiting call; C_Initialize can
+ * fail, and discovery cannot. */
+static void intervals(void) {
+  struct wait w = {CKR_OK, 77};
+  pthread_t t;
+  CK_FUNCTION_LIST *list = NULL;
+  CK_INTERFACE *iface = NULL;
+  CK_FLAGS flags;
+  if (pthread_create(&t, NULL, wait_for_event, &w) != 0) die("thread");
+  /* Give the thread time to enter the wait; either order must end it. */
+  usleep(200000);
+  live("fail = [\"C_Initialize:*:CKR_DEVICE_ERROR\"]\nwrite_protected = true\n");
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "intervals: C_Finalize");
+  pthread_join(t, NULL);
+  CHECK(w.rv == CKR_CRYPTOKI_NOT_INITIALIZED, "intervals: the waiting call ends");
+  CHECK(g_api->C_Initialize(NULL_PTR) == CKR_DEVICE_ERROR, "intervals: C_Initialize fails");
+  CHECK(token_flags(&flags) == CKR_CRYPTOKI_NOT_INITIALIZED,
+        "intervals: and nothing is initialized");
+  CHECK(g_api->C_GetFunctionList(&list) == CKR_OK && list == g_api240 &&
+            g_api->C_GetInterface(NULL_PTR, NULL_PTR, &iface, 0) == CKR_OK,
+        "intervals: discovery works");
+  live("write_protected = true\n");
+  CHECK(g_api->C_Initialize(NULL_PTR) == CKR_OK, "intervals: C_Initialize");
+  CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_WRITE_PROTECTED) != 0,
+        "intervals: the file counts from the first call on");
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "intervals: C_Finalize again");
+  live("token_present = false\n");
+  CHECK(g_api->C_Initialize(NULL_PTR) == CKR_OK && slots(CK_FALSE) == 1 &&
+            slots(CK_TRUE) == 0,
+        "intervals: a start without the token");
+  live("token_present = true\n");
+  CHECK(slots(CK_TRUE) == 1, "intervals: the token comes later");
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "intervals: C_Finalize, last");
+}
+
+int main(int argc, char **argv) {
+  void *so;
+  CK_C_GetInterface get_interface;
+  CK_C_GetFunctionList get_list;
+  CK_INTERFACE *iface = NULL;
+  CK_VERSION v = {3, 2};
+  if (argc != 2) die("usage");
+  alarm(300); /* hang guard */
+  setup();
+  so = dlopen(argv[1], RTLD_NOW);
+  if (!so) die(dlerror());
+  *(void **)&get_interface = dlsym(so, "C_GetInterface");
+  *(void **)&get_list = dlsym(so, "C_GetFunctionList");
+  if (!get_interface || !get_list) die("dlsym");
+  if (get_interface((CK_UTF8CHAR *)"PKCS 11", &v, &iface, 0) != CKR_OK ||
+      get_list(&g_api240) != CKR_OK) die("discovery");
+  g_api = (CK_FUNCTION_LIST_3_2 *)iface->pFunctionList;
+
+  CHECK(g_api->C_Initialize(NULL_PTR) == CKR_OK, "C_Initialize");
+  no_file();
+  failures();
+  delay();
+  write_protection();
+  dropped_sessions();
+  removed_token();
+  intervals();
+
+  printf(g_failures ? "consumer_live_control: %d FAILURES\n"
+                    : "consumer_live_control: all passing (%d failures)\n",
+         g_failures);
+  return g_failures ? 1 : 0;
+}

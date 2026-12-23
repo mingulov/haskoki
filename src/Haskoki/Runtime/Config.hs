@@ -30,6 +30,9 @@ module Haskoki.Runtime.Config
   , TomlKey
   , configKeyCatalog
   , defaultConfig
+  , TomlVal (..)
+  , parseToml
+  , slotsRemovable
   , parseConfig
   , parseConfigWithProvenance
   , loadConfigFile
@@ -55,6 +58,7 @@ import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, nub)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
+import Data.Maybe (isJust)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import System.Environment (lookupEnv)
@@ -139,6 +143,8 @@ data ControlCfg = ControlCfg
   , ccMaxRequestBytes :: !Int
   , ccResponseBudgetBytes :: !Int
   , ccTestEnabled :: !Bool
+  , ccFile :: !(Maybe FilePath)
+    -- ^ The live control file ("Haskoki.Runtime.Live").
   } deriving (Eq, Show)
 
 -- | @[fixtures]@ section.
@@ -337,7 +343,7 @@ defaultConfig = Config
   , cfgEngine = EngineCfg EngineSynthetic False True
   , cfgAsync = AsyncCfg "logical" True 2 False
   , cfgTrace = TraceCfg False "./haskoki-{pid}.jsonl" True 4096
-  , cfgControl = ControlCfg True 1048576 65536 False
+  , cfgControl = ControlCfg True 1048576 65536 False Nothing
   , cfgFixtures = FixturesCfg "minimal-demo" "new-store-only"
   , cfgLimits = Limits 16 1024 100000 67108864 67108864 268435456 4096 8 1024 1024
   , cfgSim = SimCfg False [] [] 0 0 []
@@ -349,6 +355,12 @@ defaultConfig = Config
 -- ---------------------------------------------------------------------------
 -- Minimal TOML reader
 -- ---------------------------------------------------------------------------
+
+-- | Whether tokens can leave their slots in this instance: through a
+-- control request or through the live control file.
+slotsRemovable :: Config -> Bool
+slotsRemovable cfg = ccTestEnabled ctl || isJust (ccFile ctl)
+  where ctl = cfgControl cfg
 
 -- | Parsed scalar values of the supported subset.
 data TomlVal
@@ -402,6 +414,7 @@ configKeyCatalog =
   , (("control", "max_request_bytes"), Enforced)
   , (("control", "response_budget_bytes"), Enforced)
   , (("control", "test_enabled"), Enforced)
+  , (("control", "file"), Enforced)
   , (("fixtures", "set"), Refused)
   , (("fixtures", "apply"), Refused)
   , (("limits", "slots"), Enforced)
@@ -729,6 +742,10 @@ build kvs = do
     then Left (CfgInvalid "control.response_budget_bytes is fixed at 65536 by the section 5.1 protocol")
     else pure ()
   testOn <- getBool kvs ("control", "test_enabled") False
+  ctlFile <- getMaybeStr kvs ("control", "file")
+  if ctlFile == Just ""
+    then Left (CfgInvalid "control.file must not be empty (leave it out for no live control)")
+    else pure ()
   fixSet <- getStr kvs ("fixtures", "set") (fcSet df)
   -- Config honesty: nothing reads the fixture selectors, so only the
   -- documented placeholders are accepted.
@@ -782,7 +799,7 @@ build kvs = do
     , cfgEngine = EngineCfg engineKind allowFallback privCtx
     , cfgAsync = AsyncCfg executor asyncOn pendingPolls persistDet
     , cfgTrace = TraceCfg traceOn tracePath redact traceQ
-    , cfgControl = ControlCfg ctlOn maxReq respBudget testOn
+    , cfgControl = ControlCfg ctlOn maxReq respBudget testOn ctlFile
     , cfgFixtures = FixturesCfg fixSet fixApply
     , cfgLimits = lims
     , cfgSim = SimCfg simOn delaySched tokenScript fwStart fwTicks ckrOverrides

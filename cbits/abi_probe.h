@@ -54,4 +54,15 @@ size_t haskoki_legacy_fns(haskoki_fn_t *out, size_t n);
  * fork-child guard). Implemented by cbits/function_tables.c. */
 int haskoki_live_interval(void);
 
+/* The 2.40 list C_GetFunctionList serves (a CK_FUNCTION_LIST, opaque
+ * here), or NULL when the tables cannot be built. */
+void *haskoki_served_list_240(void);
+
+/* Live control (cbits/exports.c). Start: called by C_Initialize with the
+ * new serving instance; reads the control file, if one is configured, and
+ * returns the code C_Initialize must fail with, or 0. Stop: the calls go
+ * straight to their implementation again. */
+unsigned long haskoki_live_start(void *std);
+void haskoki_live_stop(void);
+
 #endif /* HASKOKI_ABI_PROBE_H */

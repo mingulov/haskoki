@@ -12,7 +12,7 @@ The file is read strictly as bytes and decoded explicitly as UTF-8
 regardless of the process locale; undecodable bytes answer
 `CfgInvalid`, never an exception.
 
-## Accepted settings (51 keys)
+## Accepted settings (52 keys)
 
 `E` = ENFORCED, `R` = REFUSED (non-default/misleading values),
 `D` = CONFIG-NOT-POLICY (reserved, disclosed).
@@ -48,6 +48,7 @@ regardless of the process locale; undecodable bytes answer
 | `control.max_request_bytes` | E | oversize refuses `request_too_large` | `ConfigHonestySpec` max-request | oversize refuses request_too_large, no range check (native control plane; dispatch gate) |
 | `control.response_budget_bytes` | E | fixed 65536-byte response budget | `ConfigHonestySpec` budget refusal | 65536 only, enforced by constant (native control plane; config value pinned) |
 | `control.test_enabled` | E | gates mutations; serving slots fixed when false, permanently removable within the interval when true | `ControlSpec` + `SimBridgeSpec` private gates; `NotificationsEngineSpec` serving configuration | gates presence/scenario/scheduler mutations (both; control plane and sim verbs) |
+| `control.file` | E | absent (default) = no live control and no cost; else the file the module looks at on every call, see [live control](live-control.md); an empty path is refused | `LiveSpec` parser and watch; `consumer_live_control` effects | path, need not exist (native calls; the scenario runner never reads it) |
 | `fixtures.set` | R | reserved placeholder: only `"minimal-demo"` | `ConfigHonestySpec` set refusal | "minimal-demo" only, read by nothing (config loader; both) |
 | `fixtures.apply` | R | reserved placeholder: only `"new-store-only"` | `ConfigHonestySpec` apply refusal | "new-store-only" only, read by nothing (config loader; both) |
 | `limits.slots` | E | `rulesFromConfig` → token admission | `AdmissionSpec` tracking | default 16, at least 1, serving catalog admission (native; runner models one slot) |
