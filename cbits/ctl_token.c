@@ -621,7 +621,7 @@ static int make_aes(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tk_report *r,
   return 0;
 }
 
-int hsk_tk_create(hsk_tk *tk, const char *module, int slot,
+int hsk_tk_create(hsk_tk *tk, const char *module,
                   const char *user_pin, int seed_aes, char *report,
                   size_t reportlen, char *err, size_t errlen) {
   tk_report r = {report, reportlen, 0};
@@ -644,12 +644,12 @@ int hsk_tk_create(hsk_tk *tk, const char *module, int slot,
   CALL("C_Initialize", f->C_Initialize(NULL_PTR));
   initialised = 1;
   CALL("C_GetSlotList", f->C_GetSlotList(CK_TRUE, slots, &count));
-  if (count <= (CK_ULONG)slot) {
-    say(err, errlen, "the module shows %lu tokens", (unsigned long)count);
+  if (count == 0) {
+    say(err, errlen, "the module shows no token");
     goto fail;
   }
   CALL("C_OpenSession",
-       f->C_OpenSession(slots[slot], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+       f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
                         NULL_PTR, NULL_PTR, &s));
   CALL("C_Login", f->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR)user_pin,
                              (CK_ULONG)strlen(user_pin)));

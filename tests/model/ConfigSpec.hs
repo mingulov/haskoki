@@ -44,7 +44,7 @@ spec = testGroup "Config"
   , testCase "tokens catalog parses" caseTokensParse
   , testCase "ragged token arrays rejected" caseTokensRagged
   , testCase "duplicate token labels rejected" caseTokensDuplicate
-  , testCase "non-demo slot 0 rejected" caseTokensSlotZero
+  , testCase "slot 0 takes any label" caseTokensSlotZero
   , testCase "over-16 catalog rejected" caseTokensOver16
   , testCase "overlong token label rejected" caseTokensLongLabel
   , testCase "bad tokens key rejected by name" caseTokensBadKey
@@ -371,20 +371,20 @@ caseTokensDuplicate = do
     Left (CfgInvalid _) -> pure ()
     other -> assertFailure ("duplicate labels must be CfgInvalid, got: " ++ show other)
 
--- | Slot 0 must be haskoki-demo (the stability anchor for
--- every existing single-slot pin).
+-- | Slot 0 takes any valid label.
 caseTokensSlotZero :: IO ()
 caseTokensSlotZero = do
-  let bad = unlines
+  let good = unlines
         [ "schema_version = 1"
         , "[tokens]"
-        , "labels = [\"haskoki-ops\", \"haskoki-demo\"]"
+        , "labels = [\"ci\", \"haskoki-demo\"]"
         , "so_pins = [\"6789\", \"5678\"]"
         , "user_pins = [\"2345\", \"1234\"]"
         ]
-  case parseConfig bad of
-    Left (CfgInvalid _) -> pure ()
-    other -> assertFailure ("non-demo slot 0 must be CfgInvalid, got: " ++ show other)
+  case parseConfig good of
+    Right cfg -> assertEqual "labels in slot order" ["ci", "haskoki-demo"]
+      [label | (label, _, _) <- tcEntries (cfgTokens cfg)]
+    Left err -> assertFailure ("any label may head the catalog: " ++ show err)
 
 -- | More than 16 entries are refused loudly (the seating
 -- bound), never truncated silently.

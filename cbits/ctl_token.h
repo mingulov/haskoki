@@ -24,9 +24,9 @@ int hsk_tk_add_pem(hsk_tk *tk, const char *path, const char *label,
 int hsk_tk_link(hsk_tk *tk, char *err, size_t errlen);
 
 /* Open the module's store and put the objects (and an AES key when seed_aes)
- * on the token in slot number `slot`. report gets one "kind|type|label|id-hex"
+ * on the token in the first slot. report gets one "kind|type|label|id-hex"
  * line per object. */
-int hsk_tk_create(hsk_tk *tk, const char *module, int slot,
+int hsk_tk_create(hsk_tk *tk, const char *module,
                   const char *user_pin, int seed_aes, char *report,
                   size_t reportlen, char *err, size_t errlen);
 
