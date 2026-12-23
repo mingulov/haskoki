@@ -19,7 +19,7 @@ author:             haskoki contributors
 maintainer:         haskoki contributors
 category:           Security, Cryptography
 build-type:         Simple
--- Supported compiler: GHC 9.10.3 (OS package or ghcup vanilla;
+-- Supported compiler: GHC 9.10.3 (the official binary distribution;
 -- see docs/toolchain.md).
 tested-with:       GHC == 9.10.3
 extra-doc-files:
@@ -39,6 +39,7 @@ extra-doc-files:
 extra-source-files:
   cbits/*.h
   cbits/*.inc
+  cbits/*.map
   spec/*.json
   spec/*.txt
   spec/*.sql
@@ -584,6 +585,7 @@ foreign-library haskoki
   -- directory containing libhaskoki.so, so consumers need no
   -- LD_LIBRARY_PATH (dlopen honors this object's own RUNPATH).
   ld-options:       -Wl,-z,nodelete -Wl,-z,origin -pthread -Wl,-rpath,$ORIGIN
+                    -Wl,--version-script=cbits/haskoki.map
   default-language: GHC2024
 
 -- Offline / owned-instance operator tool.
@@ -594,10 +596,9 @@ executable haskoki-ctl
     base     >= 4.14 && < 5,
     haskoki:haskoki-internal
   ghc-options:      -Wall -threaded
-  -- NOTE: no ld-options here by design. This exe links fully static
-  -- (Haskell libs + libcrypto.a inside; only system libc/libm/libgmp/
-  -- libffi/libnuma NEEDED), so it needs no RUNPATH and no
-  -- LD_LIBRARY_PATH anywhere it runs.
+  -- The Haskell libraries and libcrypto.a are linked in; the release
+  -- bundle has libgmp in lib/ next to bin/.
+  ld-options:       -Wl,-rpath,$ORIGIN/../lib
   default-language: GHC2024
 
 -- Stale-handle injection probe (subprocess-isolated: every
