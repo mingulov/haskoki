@@ -100,7 +100,9 @@ import Haskoki.Recipe.Ecdh
   , ecdhSecretWidth
   )
 import Haskoki.Recipe.Kdf
-  ( KdfRecipe (..)
+  ( kdfCodeDigest
+  , kdfDigestWidth
+  , KdfRecipe (..)
   , kdfParamsValid
   , kdfRecipeFor
   , kdfShaWidth
@@ -506,7 +508,7 @@ planDerive rules model st mech baseH blob
         "malformed derive arguments")
       Just (ikeBlob, tmpls) -> case resolveBase model st mech baseH of
         Left deny -> KeyDenied deny
-        Right (ost, _)
+        Right (ost, mat)
           -- IKE rows derive from generic-secret or HMAC bases;
           -- the key-type contradiction outranks parameter shape
           -- (the Init-matrix ordering, shared with the TLS-KDF
@@ -522,11 +524,11 @@ planDerive rules model st mech baseH blob
                 "IKE frame rejected after validation")
               Just (prf, _, _, auxN, extra, _)
                 -- IKEv1 extended without aux key or extra data
-                -- truncates the base (raw base bytes out, the PRF
-                -- never runs): a sealed base refuses with the
-                -- EXTRACT code, before the PRF-validity check.
-                | ikKind r == Ike1Extended && auxN == 0 && BS.null extra
-                  && payloadSealed (effectiveAttrs (osAttrs ost)) ->
+                -- truncates the base when one PRF output is enough
+                -- (raw base bytes out, the PRF never runs): a sealed
+                -- base refuses with the EXTRACT code, before the
+                -- PRF-validity check.
+                | truncates && payloadSealed (effectiveAttrs (osAttrs ost)) ->
                     KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
                       "IKEv1-extended truncation on a sealed base")
                 -- The reserved code marks an unmapped PRF
@@ -546,11 +548,23 @@ planDerive rules model st mech baseH blob
                         -- this same model.
                         Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                           "IKE aux lost after resolution")
-                        Just mAuxAttrs -> finish (osAttrs ost) mAuxAttrs tmpls ceilingN
+                        Just mAuxAttrs -> finishMerged
+                          (Right . stampDerived (osAttrs ost) mAuxAttrs) tmpls
+                          (if truncates then BS.length mat else ceilingN)
                           "derived total exceeds the IKE ceiling"
                           (FxDerive mech (Just (osId ost)) mAux ikeBlob BS.empty)
-                          Nothing
+                          -- The single-shot rows give one PRF output.
+                          (if ikKind r == IkePrf || ikKind r == Ike1Prf
+                            then FixedLenDefault ceilingN else NoLenDefault)
                           CKR_KEY_SIZE_RANGE
+                          Nothing
+                where
+                  truncates = ikKind r == Ike1Extended && auxN == 0 && BS.null extra
+                    && not (any (longerThan prfWidth) tmpls)
+                  prfWidth = maybe 0 id (kdfCodeDigest (fromIntegral prf) >>= kdfDigestWidth)
+                  longerThan n tmpl = case lookup AttrValueLen tmpl of
+                    Just (ValULong want) -> toInteger want > toInteger n
+                    _ -> False
   | Just r <- byteOpsRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -1021,6 +1035,7 @@ planDerive rules model st mech baseH blob
             | targetGeneric tmpl -> stampLen attrs n
             | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
                 "variable-length target needs CKA_VALUE_LEN")
+          FixedLenDefault n -> stampLen attrs n
           SpecLenDefault n genericToo
             | typeAbsent || (genericToo && targetGeneric tmpl) -> stampLen attrs n
             | Right (DomainLengths [d]) <- derivedObjectDomain attrs -> stampLen attrs d

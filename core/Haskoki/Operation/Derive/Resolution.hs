@@ -70,6 +70,9 @@ data LenDefault
     -- the byte-op rows' pinned default for an explicit generic
     -- type (hash KDF: an explicit generic secret has no defined
     -- length, so it stays INCOMPLETE)
+  | FixedLenDefault !Int
+    -- ^ the mechanism has one natural output length, whatever the
+    -- target type
 
 -- | Resolve the base key: known handle, session-visible, derive
 -- mark set, the derive mechanism in the allowed mechanisms,

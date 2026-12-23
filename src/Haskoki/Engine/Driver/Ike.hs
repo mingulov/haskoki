@@ -143,9 +143,11 @@ runIke env ex key mAux outLen = case key of
       | otherwise = Right Nothing
     auxOf (Just (KeyBytes ab)) = Right (Just ab)
     auxOf (Just _) = Left (CryptoBadKey "driver" "IKE aux key is not byte material")
-    -- | The truncation rule admits the request: without aux
-    -- input the output must fit the base.
-    extTruncOk Nothing extra kbLen wantLen = not (BS.null extra) || wantLen <= kbLen
+    -- | The truncation rule admits the request: without any input,
+    -- an output of up to one PRF block must fit the base.
+    extTruncOk Nothing extra kbLen wantLen =
+      not (BS.null extra) || wantLen <= kbLen
+        || maybe False (wantLen >) (digestOutLen (ieAlg ex))
     extTruncOk (Just _) _ _ _ = True
 
 -- | IKEv2 prf+ (RFC 4306 section 2.8): @T(i) = PRF(K, T(i-1) |
@@ -176,18 +178,21 @@ ikePrfPlusExpand env alg kb seed outLen = case digestOutLen alg of
 -- | IKEv1 extended expansion: @T(i) = PRF(K, T(i-1) |
 -- keygxy | extra)@ with the first message the bare seed
 -- (@\\x00@ when both inputs are empty); with neither
--- input and a short output, the base truncates (the
--- oracle reference rule).
+-- input and an output of at most one PRF block, the base
+-- truncates (RFC 2409 appendix B).
 ikeExtExpand :: CryptoBackend b => BackendEnv b -> DigestAlg -> ByteString -> Maybe ByteString -> ByteString -> Int -> IO (EngineResult ByteString)
 ikeExtExpand env alg kb mGx extra outLen
   | outLen < 1 = pure (EngineFail (BackendBadParam "ikeExtExpand"
       "IKE extended length out of range"))
   | otherwise = case (mGx, BS.null extra) of
       (Nothing, True)
+        | maybe False (outLen >) (digestOutLen alg) -> expand
         | outLen <= BS.length kb -> pure (EngineOk (BS.take outLen kb))
         | otherwise -> pure (EngineFail (BackendBadParam "ikeExtExpand"
             "IKE extended truncation exceeds the base length"))
-      _ -> case digestOutLen alg of
+      _ -> expand
+  where
+    expand = case digestOutLen alg of
         Nothing -> pure (EngineFail (BackendBadParam "ikeExtExpand"
           "IKE extended needs a fixed-width HMAC"))
         Just h ->

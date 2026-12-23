@@ -142,6 +142,60 @@ static void tls_master(void) {
            "tls master without version pointer");
 }
 
+/* IKE: one PRF output is the implicit length, and the IKEv1 expansion
+ * without inputs starts with prf(K, 0x00). */
+static void ike(void) {
+  /* HMAC-SHA256 with 32 bytes of 'k': k1 = prf(00), k2 = prf(k1). */
+  static const CK_BYTE want[48] = {
+      0xaa, 0x4c, 0xfc, 0x79, 0x44, 0xe2, 0x86, 0xad,
+      0x35, 0xd9, 0xa6, 0x80, 0x69, 0x09, 0x23, 0xf0,
+      0x92, 0x14, 0x74, 0xf4, 0x13, 0x86, 0x0e, 0x3a,
+      0x74, 0x92, 0x27, 0x63, 0xdf, 0x82, 0x84, 0x1a,
+      0x65, 0x39, 0x73, 0xd1, 0xeb, 0x09, 0xea, 0x24,
+      0xcf, 0x8d, 0x4d, 0x57, 0x59, 0x9d, 0xe9, 0xc7};
+  CK_BYTE key[32], ni[8], out[64];
+  CK_IKE_PRF_DERIVE_PARAMS prf = {CKM_SHA256_HMAC, CK_TRUE, CK_FALSE, ni, 8,
+                                  ni, 8, 0};
+  CK_IKE1_PRF_DERIVE_PARAMS prf1 = {CKM_SHA256_HMAC, CK_FALSE, 0, 0, ni, 8,
+                                    ni, 8, 0};
+  CK_IKE1_EXTENDED_DERIVE_PARAMS ext = {CKM_SHA256_HMAC, CK_FALSE, 0, NULL, 0};
+  CK_MECHANISM mPrf = {CKM_IKE_PRF_DERIVE, &prf, sizeof(prf)};
+  CK_MECHANISM mPrf1 = {CKM_IKE1_PRF_DERIVE, &prf1, sizeof(prf1)};
+  CK_MECHANISM mExt = {CKM_IKE1_EXTENDED_DERIVE, &ext, sizeof(ext)};
+  CK_KEY_TYPE hmac = CKK_SHA256_HMAC;
+  CK_ULONG len = 48;
+  CK_ATTRIBUTE t[] = {{CKA_SENSITIVE, &bFalse, sizeof(bFalse)},
+                      {CKA_EXTRACTABLE, &bTrue, sizeof(bTrue)},
+                      {CKA_CLASS, &secret, sizeof(secret)},
+                      {CKA_KEY_TYPE, &hmac, sizeof(hmac)}};
+  CK_ATTRIBUTE te[] = {{CKA_SENSITIVE, &bFalse, sizeof(bFalse)},
+                       {CKA_EXTRACTABLE, &bTrue, sizeof(bTrue)},
+                       {CKA_VALUE_LEN, &len, sizeof(len)}};
+  CK_OBJECT_HANDLE base, h;
+
+  memset(key, 'k', sizeof(key));
+  memset(ni, 1, sizeof(ni));
+  base = import_key(CKK_GENERIC_SECRET, key, sizeof(key));
+  prf1.hKeygxy = base;
+  CHECK_RV(f->C_DeriveKey(s, &mPrf, base, t, 2, &h), CKR_OK, "ike prf");
+  CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 32, "ike prf length");
+  CHECK_RV(f->C_DeriveKey(s, &mPrf1, base, t, COUNT(t), &h), CKR_OK,
+           "ike1 prf to an HMAC key");
+  CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 32, "ike1 prf length");
+  CHECK_RV(f->C_DeriveKey(s, &mExt, base, te, COUNT(te), &h), CKR_OK,
+           "ike1 expansion");
+  CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 48 &&
+            memcmp(out, want, sizeof(want)) == 0,
+        "ike1 expansion: wrong key");
+  /* Up to one PRF output the result is the truncated base key. */
+  len = 20;
+  CHECK_RV(f->C_DeriveKey(s, &mExt, base, te, COUNT(te), &h), CKR_OK,
+           "ike1 truncation");
+  CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 20 &&
+            memcmp(out, key, 20) == 0,
+        "ike1 truncation: wrong key");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -168,6 +222,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   tls_master();
+  ike();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);
