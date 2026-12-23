@@ -23,9 +23,8 @@
  * publishes completion version 0, and returns CKR_OK after successful
  * Join binding installation. Private proof exports retain context/job-token
  * ownership, version 1, pending Join and their query/short-buffer dialogue.
- * C_VerifySignature* route there in the 3.2 table. The remaining generated
- * entries retain lifecycle-aware stubs. Message and async routing leave
- * mechanism advertising unchanged.
+ * Every other post-2.40 entry routes there too. Message and async routing
+ * leave mechanism advertising unchanged.
  *
  * Discovery data (interface array, tables) is static and needs no Haskell
  * entry. Tables are filled once via pthread_once on first 3.x discovery.
@@ -54,8 +53,6 @@
 #include "notify_guard.h"
 #include "async_trampoline.h"
 #include "crypto_trampoline.h"
-
-/* ---------- stub policy ---------- */
 
 /* Routed post-2.40 definitions (exact pinned prototypes; the fill
  * macros in abi_stubs.inc wire these table slots to them). */
@@ -116,16 +113,9 @@ extern CK_RV std_VerifySignatureUpdate(CK_SESSION_HANDLE hSession,
                                        CK_BYTE_PTR pPart, CK_ULONG ulPartLen);
 extern CK_RV std_VerifySignatureFinal(CK_SESSION_HANDLE hSession);
 
-/* Lifecycle-aware stub result: state first (matches the contract
- * order), arguments are never inspected by stubs. Fork children observe no
- * live interval via haskoki_live_interval(). */
-static CK_RV x_live_check(void) {
-  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
-  if (!haskoki_live_interval()) {
-    return CKR_CRYPTOKI_NOT_INITIALIZED;
-  }
-  return CKR_FUNCTION_NOT_SUPPORTED;
-}
+extern CK_RV std_GetSessionValidationFlags(
+    CK_SESSION_HANDLE hSession, CK_SESSION_VALIDATION_FLAGS_TYPE type,
+    CK_FLAGS_PTR pFlags);
 
 extern CK_RV std_MessageEncryptInit(CK_SESSION_HANDLE hSession,
     CK_MECHANISM *pMechanism, CK_OBJECT_HANDLE hKey);
@@ -184,7 +174,7 @@ extern CK_RV std_VerifyMessageNext(CK_SESSION_HANDLE hSession,
     CK_BYTE *pSignature, CK_ULONG ulSignatureLen);
 extern CK_RV std_MessageVerifyFinal(CK_SESSION_HANDLE hSession);
 
-/* Generated post-2.40 stubs (exact pinned prototypes) + fill macros. */
+/* Generated fill macros of the post-2.40 slots. */
 #include "abi_stubs.inc"
 
 /* ---------- live control ---------- */

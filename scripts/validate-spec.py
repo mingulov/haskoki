@@ -239,17 +239,10 @@ def main():
             if field not in i:
                 err("ISSUES-VALID", f"issue {i.get('id')}: missing field '{field}'")
 
-    # ---- GENERATED-HEADER: generated C header + stubs ----
-    # Stub counts shrink as functions gain routed implementations.
-    # The FILL-macro wiring counts below stay put (tables reference
-    # routed impls, not stubs).
+    # ---- GENERATED-HEADER: generated C header + fill macros ----
     GEN_INC = PKG / "cbits" / "abi_stubs.inc"
     if GEN_INC.is_file():
         inc = GEN_INC.read_text(encoding="utf-8")
-        if inc.count("static CK_DECLARE_FUNCTION(CK_RV, x30_") != 0:
-            err("GENERATED-HEADER", "abi_stubs.inc does not define any x30_ stub")
-        if inc.count("static CK_DECLARE_FUNCTION(CK_RV, x32_") != 1:
-            err("GENERATED-HEADER", "abi_stubs.inc does not define exactly 1 x32_ stub")
         m = re.search(r"#define HASKOKI_FILL_300_NEW.*?\} while \(0\)",
                       inc, re.DOTALL)
         if not m or m.group(0).count("(T)->C_") != 24:

@@ -769,21 +769,12 @@ int main(int argc, char **argv) {
   rv = legacy->C_CloseSession(lsess);
   CHECK(rv == CKR_OK, "login session closes");
 
-  /* T-06 refusal pins: 3.2-only x32_ stubs plus the stub_probe /
-   * stub_parallel handlers. Garbage args, stub code wins, same
-   * contract as above (x_live_check / stub_probe ->
-   * CKR_FUNCTION_NOT_SUPPORTED when live; stub_parallel ->
-   * CKR_FUNCTION_NOT_PARALLEL). The routed auth-wrap pair pins
-   * the routed precedence instead (liveness -> args -> behavior:
-   * garbage args answer CKR_ARGUMENTS_BAD, never the stub code).
-   * Direct-only: module contract, out of the parity transcript. */
+  /* Garbage arguments to routed entries: liveness, then arguments, then
+   * behavior. Direct-only: module contract, out of the parity
+   * transcript. */
   if (!isProxy) {
-    CK_FLAGS vflags = 0;
     CK_ULONG outlen = 0;
     CK_OBJECT_HANDLE hkey = 0xFFFFFFFFUL;
-    rv = g_t32->C_GetSessionValidationFlags(0xFFFFFFFFUL, 0, &vflags);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub session-validation-flags (3.2)");
     rv = g_t32->C_WrapKeyAuthenticated(0xFFFFFFFFUL, NULL_PTR,
                                        0xFFFFFFFFUL, 0xFFFFFFFFUL, NULL_PTR,
                                        0, NULL_PTR, &outlen);
