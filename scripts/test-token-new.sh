@@ -139,7 +139,7 @@ mkdir empty
 refused "C_CreateObject" --dir empty --import small.key
 [ -d empty ] && [ -z "$(ls -A empty)" ] || fail "the given empty directory changed"
 
-# --- token show --------------------------------------------------------------
+# --- token show and reset ----------------------------------------------------
 "$CTL" token show --dir full > show.out || fail "token show"
 cat show.out
 for want in 'slot 0: token "ci"' 'private key +RSA 2048 +label "seed-rsa" +id 01 +private +decrypt,sign,unwrap' \
@@ -154,6 +154,22 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["token
   show.json 2>/dev/null || grep -q '"objects":\[{' show.json || fail "token show --json"
 (. "$WORK/full/env.sh" && "$CTL" token show) > show.env || fail "token show with HASKOKI_CONFIG"
 cmp -s show.out show.env || fail "token show differs with HASKOKI_CONFIG"
+if command -v pkcs11-tool > /dev/null 2>&1; then
+  (
+    . "$WORK/full/env.sh"
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label ci --login \
+      --pin "$HASKOKI_USER_PIN" --delete-object --type privkey --label seed-rsa > /dev/null 2>&1
+  ) || fail "pkcs11-tool cannot delete a key"
+  "$CTL" token show --dir full > show.changed || fail "token show after the delete"
+  cmp -s show.out show.changed && fail "the delete did not reach the store"
+  "$CTL" token reset --dir full || fail "token reset"
+  "$CTL" token show --dir full > show.reset || fail "token show after reset"
+  cmp -s show.out show.reset || fail "reset does not give the new token back"
+  echo "token reset: ok"
+else
+  "$CTL" token reset --dir full || fail "token reset"
+fi
+
 # --- real clients ------------------------------------------------------------
 . "$WORK/full/env.sh"
 if command -v pkcs11-tool > /dev/null 2>&1; then

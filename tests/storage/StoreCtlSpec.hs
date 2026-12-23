@@ -27,7 +27,7 @@ import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (nullPtr)
 import Foreign.StablePtr (castStablePtrToPtr)
 import Foreign.Storable (poke)
-import System.Directory (createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameFile)
+import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameFile)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -60,6 +60,8 @@ spec mkScope = testGroup "Store commands"
   [ testCase "inspect reads an offline store" caseInspect
   , testCase "reset refuses a live store" caseResetLive
   , testCase "token show lists a token in use, without key values" caseTokenShow
+  , testCase "token reset puts the new token back" caseTokenReset
+  , testCase "token reset refuses a store in use" caseTokenResetLive
   , testCase "reset removes a leftover lock file too" caseResetLeftoverLock
   , testCase "reset: a replaced database fails and keeps the sidecar" caseResetDbReplacedKeepsSidecar
   , testCase "reset: a denied database removal fails and keeps the sidecar" caseResetDbRemoveDeniedKeepsSidecar
@@ -189,8 +191,8 @@ caseInspect = withStoreFile $ \dir -> do
   assertEqual "inspect exits 0" 0 (ceCode r)
   assertBool "reports offline" ("offline" `elem` words (ceOut r))
 
--- | A token directory like the one of @token new@: a config, a store
--- with one private AES key.
+-- | A token directory as @token new@ leaves it: a config, a store
+-- with one private AES key, and the copy that reset puts back.
 seedTokenDir :: FilePath -> IO ()
 seedTokenDir dir = do
   let db = dir </> "token.sqlite"
@@ -203,6 +205,7 @@ seedTokenDir dir = do
     }
   storeClose st
   assertEqual "seed commit" Committed r
+  copyFile db (db ++ ".pristine")
 
 aesKey :: Int -> String -> ObjectRecord
 aesKey oid label = ObjectRecord
@@ -239,6 +242,36 @@ caseTokenShow = withScratch "ctl-token" $ \dir -> do
   assertBool ("json object: " ++ ceOut j)
     ("{\"class\":\"secret key\",\"keyType\":\"AES\",\"bits\":256,\"label\":\"kept\",\"id\":\"ab01\",\"private\":true,\"usage\":[\"encrypt\",\"decrypt\"]}" `isInfixOf` ceOut j)
   assertBool "no key value" (not (any (\o -> "SSSS" `isInfixOf` o || "U1NT" `isInfixOf` o) [ceOut r, ceOut j]))
+
+caseTokenReset :: IO ()
+caseTokenReset = withScratch "ctl-token" $ \dir -> do
+  seedTokenDir dir
+  st <- openSQLiteStore (dir </> "token.sqlite") >>= either (assertFailure . show) pure
+  addKey st
+  storeClose st
+  r <- runCtl ["token", "reset", "--dir", dir]
+  assertEqual ("reset exits 0: " ++ ceErr r) 0 (ceCode r)
+  s <- runCtl ["token", "show", "--dir", dir]
+  assertBool "the new key is gone" (not ("\"added\"" `isInfixOf` ceOut s))
+  assertBool "the first key is back" ("\"kept\"" `isInfixOf` ceOut s)
+  again <- runCtl ["token", "reset", "--dir", dir]
+  assertEqual "reset works again" 0 (ceCode again)
+  removeFile (dir </> "token.sqlite.pristine")
+  none <- runCtl ["token", "reset", "--dir", dir]
+  assertEqual "no copy, no reset" 1 (ceCode none)
+  assertBool "says so" ("token.sqlite.pristine" `isInfixOf` ceErr none)
+
+caseTokenResetLive :: IO ()
+caseTokenResetLive = withScratch "ctl-token" $ \dir -> do
+  seedTokenDir dir
+  st <- openSQLiteStore (dir </> "token.sqlite") >>= either (assertFailure . show) pure
+  addKey st
+  r <- runCtl ["token", "reset", "--dir", dir]
+  s <- runCtl ["token", "show", "--dir", dir]
+  storeClose st
+  assertEqual "refused" 1 (ceCode r)
+  assertBool ("says why: " ++ ceErr r) ("in use" `isInfixOf` ceErr r)
+  assertBool "untouched" ("\"added\"" `isInfixOf` ceOut s)
 
 caseResetLive :: IO ()
 caseResetLive = withStoreFile $ \dir -> do

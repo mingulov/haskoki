@@ -1,4 +1,5 @@
-{- | @haskoki-ctl token show@: what a token holds.
+{- | @haskoki-ctl token show@ and @token reset@: what a token holds, and
+putting a token made by @token new@ back as it was.
 
 @show@ is an offline reader: it reads the store file itself, so it lists
 private objects without a PIN, and it takes no lock beyond the one any
@@ -7,9 +8,11 @@ prints key values.
 -}
 module Haskoki.Ctl.Look
   ( tokenShowCommand
+  , tokenResetCommand
+  , pristinePath
   ) where
 
-import Control.Exception (SomeException, bracket, try)
+import Control.Exception (IOException, SomeException, bracket, onException, try)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
@@ -21,7 +24,7 @@ import qualified Data.Text.Encoding as TE
 import Data.Text.Encoding.Error (lenientDecode)
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
-import System.Directory (doesFileExist)
+import System.Directory (copyFile, doesFileExist, removeFile, renameFile)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import Text.Printf (printf)
@@ -31,11 +34,15 @@ import Haskoki.Attribute.Generated (classNameById, keyTypeNameById)
 import Haskoki.Ctl.Init (isOption)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), loadConfigFile)
 import Haskoki.Runtime.Control (Json (..), renderJson)
-import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError, TokenRecord (..))
-import Haskoki.Runtime.Storage.SQLite (resolveStoreSpelling)
+import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..))
+import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (loadTokens)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
 import Haskoki.Types (SlotId (..))
+
+-- | The copy of the store that @token new@ keeps for @token reset@.
+pristinePath :: FilePath -> FilePath
+pristinePath = (++ ".pristine")
 
 type Result = (Int, String, String)
 
@@ -44,6 +51,45 @@ usage what = pure (2, "", what ++ "\n")
 
 refused :: String -> String -> IO Result
 refused tag why = pure (1, "", tag ++ ": " ++ why ++ "\n")
+
+-- ---------------------------------------------------------------------------
+-- reset
+-- ---------------------------------------------------------------------------
+
+tokenResetCommand :: [String] -> IO Result
+tokenResetCommand args = case args of
+  ["--dir", dir] | not (null dir), not (isOption dir) -> do
+    let store = dir </> "token.sqlite"
+        copy = pristinePath store
+    there <- doesFileExist copy
+    if not there
+      then refused "token-reset-refused"
+        ("no " ++ copy ++ ": only a directory made by token new of this version can be reset")
+      else do
+        r <- try (withOwnedStoreFile store (restore store copy))
+        case r of
+          Left e -> refused "token-reset-failed" (show (e :: IOException))
+          Right (Left (StoreSecondWriter why)) -> refused "token-reset-refused" why
+          Right (Left (StoreIO why)) -> refused "token-reset-refused" why
+          Right (Left err) -> refused "token-reset-refused" (show err)
+          Right (Right out) -> pure out
+  _ -> usage "usage: haskoki-ctl token reset --dir DIR"
+  where
+    -- Under the exclusive lock. The new file takes the old name in one
+    -- step; a process that opens meanwhile notices and opens again.
+    restore store copy owned = do
+      same <- ownedDbMatches owned
+      if not same
+        then refused "token-reset-failed" (store ++ " was replaced during the reset")
+        else do
+          -- An interrupted write of the old contents must not be
+          -- rolled back into the new ones.
+          journal <- doesFileExist (store ++ "-journal")
+          if journal then removeFile (store ++ "-journal") else pure ()
+          let temp = store ++ ".reset"
+          copyFile copy temp
+          renameFile temp store `onException` removeFile temp
+          pure (0, "token reset: " ++ store ++ " is as token new left it\n", "")
 
 -- ---------------------------------------------------------------------------
 -- show

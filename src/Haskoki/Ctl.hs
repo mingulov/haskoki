@@ -62,7 +62,7 @@ import System.Posix.Files (fileExist, removeLink)
 import Haskoki.Ctl.Doctor (doctorCommand)
 import Haskoki.Ctl.Init (initCommand, isOption)
 import Haskoki.Ctl.Live (liveCommand)
-import Haskoki.Ctl.Look (tokenShowCommand)
+import Haskoki.Ctl.Look (tokenResetCommand, tokenShowCommand)
 import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
 import Haskoki.Ctl.Token (tokenNewCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
@@ -129,6 +129,7 @@ ctlHelp = unlines
   , "  haskoki-ctl token new --dir DIR [--label NAME] [--user-pin PIN] [--so-pin PIN]"
   , "                        [--slots N] [--seed-keys] [--import FILE.pem ...]"
   , "  haskoki-ctl token show [--dir DIR | --config FILE] [--json]"
+  , "  haskoki-ctl token reset --dir DIR"
   , "  haskoki-ctl capabilities --config FILE [--json]"
   , "  haskoki-ctl doctor SYMPTOM"
   , "  haskoki-ctl scenario run --config FILE --scenario FILE"
@@ -141,7 +142,7 @@ ctlHelp = unlines
   , ""
   , "Model: capabilities and scenario run own their module instance;"
   , "token show reads the store file, also while a client uses it, and"
-  , "prints no key value."
+  , "prints no key value; token reset needs every client stopped."
   , "store commands are offline: check writes no database bytes (WAL sidecars"
   , "excepted); inspect may replay or checkpoint under query_only; reset,"
   , "unlock and migrate need the store owner stopped, and migrate writes a verified"
@@ -176,6 +177,7 @@ runCtl ("config" : "check" : rest) = do
 runCtl ("config" : "init" : rest) = toCtlExit <$> initCommand rest
 runCtl ("token" : "new" : rest) = toCtlExit <$> tokenNewCommand rest
 runCtl ("token" : "show" : rest) = toCtlExit <$> tokenShowCommand rest
+runCtl ("token" : "reset" : rest) = toCtlExit <$> tokenResetCommand rest
 runCtl ("capabilities" : rest) = do
   case flag "--config" rest of
     Nothing -> pure (CtlExit 2 "" "capabilities needs --config FILE\n")

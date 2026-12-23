@@ -68,3 +68,14 @@ It lists every stored object of every token, the private ones too, without a
 PIN: the store is not encrypted. It prints no key values. `--json` gives the
 same as JSON. It reads the store file, so it works while your client runs.
 Session objects live only in the client's process and are not listed.
+
+## Start again from the new token
+
+```sh
+haskoki-ctl token reset --dir /tmp/token
+```
+
+Puts the store back as `token new` left it: same keys, certificates, label and
+PINs, and no locked PIN. Stop every program that uses the token first; reset
+refuses while one does. `token new` keeps the copy it needs as
+`token.sqlite.pristine`.
