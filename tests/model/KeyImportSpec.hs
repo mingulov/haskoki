@@ -11,6 +11,7 @@ assembly, not self-agreement.
 {-# LANGUAGE OverloadedStrings #-}
 module KeyImportSpec (spec) where
 
+import Control.Applicative ((<|>))
 import Data.Bits (complement)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -28,7 +29,7 @@ import Haskoki.Attribute
   (AttributeResult (..), AttributeType (..), AttributeValue (..),
    PartialReads (..), decodeValue, encodeValue, getAttributes)
 import Haskoki.Attribute.Generated (keyTypeNameById)
-import Haskoki.Der (curveCoordLen, curveOidOfParams, curveOrderLen, curveOrderOfOid, curveTable, derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecPrivateDer, ecPublicDer, eddsaPkcs8Fields, eddsaPrivateDer, eddsaPublicDer, eddsaSpkiFields, edwardsNameOfOid, edwardsOidOfParams, edwardsTable, edwardsWidthsOfParams, mldsaOidOfCkp, montgomeryNameOfOid, montgomeryOidOfParams, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomeryPublicDer, montgomerySpkiFields, montgomeryTable, montgomeryWidthOfParams, mldsaPkcs8Fields, mldsaPrivateDer, mldsaPublicDer, mldsaSpkiFields, mldsaTable, mldsaWidthsOfOid, mlkemEkWellFormed, mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPrivateDer, mlkemPublicDer, mlkemSpkiFields, mlkemTable, mlkemWidthsOfOid, parseDsaParams, slhdsaCkpOfOid, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint, unwrapEcPoint, unwrapEdwardsPoint, unwrapMontgomeryPoint)
+import Haskoki.Der (curveCoordLen, curveNameOf, curveOidOfParams, curveOrderLen, curveOrderOfOid, curveTable, derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecPrivateDer, ecPublicDer, eddsaPkcs8Fields, eddsaPrivateDer, eddsaPublicDer, eddsaSpkiFields, edwardsNameOfOid, edwardsOidOfParams, edwardsTable, edwardsWidthsOfParams, mldsaOidOfCkp, montgomeryNameOfOid, montgomeryOidOfParams, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomeryPublicDer, montgomerySpkiFields, montgomeryTable, montgomeryWidthOfParams, mldsaPkcs8Fields, mldsaPrivateDer, mldsaPublicDer, mldsaSpkiFields, mldsaTable, mldsaWidthsOfOid, mlkemEkWellFormed, mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPrivateDer, mlkemPublicDer, mlkemSpkiFields, mlkemTable, mlkemWidthsOfOid, parseDsaParams, slhdsaCkpOfOid, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint, unwrapEcPoint, unwrapEdwardsPoint, unwrapMontgomeryPoint)
 import Haskoki.Engine.Backend
   (CryptoBackend (..), DhSpec (..), DigestAlg (..), EcSpec (..),
    EngineResult (..), KemSpec (..), KeyMaterial (..), PqcKemAlg (..), PqcSigAlg (..), SigSpec (..))
@@ -97,7 +98,7 @@ spec = testGroup "key import"
   , testCase "XDH assembly matches openssl goldens" caseMontgomeryDerGoldens
   , testCase "XDH DER readers parse openssl goldens" caseMontgomeryDerReaders
   , testCase "Montgomery OID table agrees with the FFI" caseMontgomeryTableAgreement
-  , testCase "Montgomery curveName parameters" caseCurveNameParams
+  , testCase "Edwards and Montgomery curveName parameters" caseCurveNameParams
   , testCase "partial RSA import is incomplete" casePartialRsa
   , testCase "partial DSA import is incomplete" casePartialDsa
   , testCase "empty DSA component refuses inconsistent" caseBadDsaValue
@@ -1594,18 +1595,27 @@ caseBadEddsaValue = do
   expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
     (eddsaPubTmpl ++ [(AttrValue, ValBytes "x")]))
 
--- | The curveName form (a PrintableString) names the same Montgomery
--- curves as the OIDs; other strings, the Edwards names too, pass
--- through for the planner to refuse.
+-- | The curveName form (a PrintableString) names the same curves as
+-- the OIDs and passes the wire unchanged, both ways; other strings name
+-- no curve.
 caseCurveNameParams :: IO ()
 caseCurveNameParams = do
   let printable t = BS.pack [0x13, fromIntegral (length t)] <> BS8.pack t
-  mapM_ (\(curveName, name) -> assertEqual curveName (BS8.pack name)
-          (ecParamsFromWire (printable curveName)))
-    [("curve25519", "X25519"), ("curve448", "X448")]
-  mapM_ (\other -> assertEqual "passes through" other (ecParamsFromWire other))
-    [ printable "edwards25519", printable "edwards448"
-    , printable "prime256v1", printable "curve25519x", BS8.pack "curve25519"
+      oidOf p = edwardsOidOfParams p <|> montgomeryOidOfParams p
+  mapM_ (\(curveName, name) -> do
+      let form = printable curveName
+      assertEqual (curveName ++ " in") form (ecParamsFromWire form)
+      assertEqual (curveName ++ " out") form (ecParamsToWire form)
+      assertEqual curveName (Just (BS8.pack name)) (curveNameOf form)
+      assertBool (curveName ++ " has an OID") (isJust (oidOf form))
+      assertEqual (curveName ++ " as OID") (oidOf (BS8.pack name)) (oidOf form))
+    [ ("edwards25519", "Ed25519"), ("edwards448", "Ed448")
+    , ("curve25519", "X25519"), ("curve448", "X448")
+    ]
+  mapM_ (\other -> do
+      assertEqual "passes through" other (ecParamsFromWire other)
+      assertEqual "names no curve" Nothing (oidOf other))
+    [ printable "prime256v1", printable "curve25519x", BS8.pack "curve25519"
     , BS.pack [0x13, 0x0b] <> BS8.pack "curve25519" ]
 
 caseEdwardsTableAgreement :: IO ()

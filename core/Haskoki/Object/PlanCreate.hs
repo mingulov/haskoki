@@ -28,7 +28,7 @@ import Haskoki.Attribute.Generated
   ( classNameById)
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der.Primitives (derSeq, derSmallInt, seqTop, whole)
-import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dsaPkcs8Fields, ecParamsNameOfOid, ecPkcs8Fields, eddsaPkcs8Fields, mldsaPkcs8Fields, mlkemPkcs8Fields, montgomeryPkcs8Fields, parseRsaPrivate, pkcs8Bare, sec1Scalar, slhdsaPkcs8Fields)
+import Haskoki.Der (RsaCrt (..), curveNameOf, derOctet, dhPkcs8Fields, dsaPkcs8Fields, ecParamsNameOfOid, ecPkcs8Fields, eddsaPkcs8Fields, mldsaPkcs8Fields, mlkemPkcs8Fields, montgomeryPkcs8Fields, parseRsaPrivate, pkcs8Bare, sec1Scalar, slhdsaPkcs8Fields)
 import Haskoki.Der
   ( curveCoordLen, curveOidOfParams, curveOrderOfOid, dhPrivateDer, dhPrivateDerQ, dhPublicDer, dhPublicDerQ, dsaPrivateDer, dsaPublicDer,
    ecPrivateDer, ecPublicDer, eddsaPrivateDer, eddsaPublicDer,
@@ -240,7 +240,8 @@ exportPrivateKeyInfo attrs mat = fromMaybe mat $
 
 -- | Complete the attributes of an unwrapped private key from its
 -- PKCS#8 @PrivateKeyInfo@: the key parts join the template (a part
--- that the template names with another value is a contradiction),
+-- that the template names with another value is a contradiction; a
+-- curveName stays, because PKCS#8 has only the OID),
 -- then the key takes the path of an imported key.
 importPrivateKeyInfo
   :: Map AttributeType AttributeValue -> ByteString
@@ -256,6 +257,8 @@ importPrivateKeyInfo tmpl der = case Map.lookup AttrKeyType tmpl of
     "unwrapped bytes are not a private key of the template's type")
   where
     merge attrs (t, v) = case Map.lookup t attrs of
+      Just (ValBytes form) | t == AttrEcParams, Just name <- curveNameOf form
+        , v == ValBytes name -> Right attrs
       Just v' | minimal v' /= minimal v -> Left (CKR_TEMPLATE_INCONSISTENT,
         "template differs from the wrapped key: " ++ show t)
       _ -> Right (Map.insert t v attrs)

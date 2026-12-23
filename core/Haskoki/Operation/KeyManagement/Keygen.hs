@@ -20,7 +20,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   )
 import Haskoki.Der
-  (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsTable, montgomeryTable, namesCurve)
+  (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsNameOfOid, edwardsOidOfParams, montgomeryNameOfOid, montgomeryOidOfParams, namesCurve)
 import Haskoki.Model (liveRules, Model (..), SessionState (..))
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement.Codec
@@ -233,8 +233,9 @@ ecCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
 
 -- | The served Edwards curve for a pair: the public template's
 -- @AttrEcParams@ (an 'edwardsTable' engine name - the wire codec
--- maps caller OIDs to names), which the private template inherits
--- when absent and must agree with when present. Unknown curves
+-- maps caller OIDs to names - or a curveName), which the private
+-- template inherits when absent and must agree with, form included,
+-- when present. Unknown curves
 -- (including Weierstrass names - a caller mixing
 -- @CKM_EC_KEY_PAIR_GEN@ parameters into the Edwards mechanism)
 -- refuse ('curveRefusal').
@@ -242,16 +243,16 @@ edwardsCurveOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
 edwardsCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
-  Just (ValBytes curve)
-    | curve `elem` [n | (n, _, _, _) <- edwardsTable] -> case Map.lookup AttrEcParams privA of
+  Just (ValBytes params)
+    | Just curve <- edwardsOidOfParams params >>= edwardsNameOfOid -> case Map.lookup AttrEcParams privA of
         Nothing -> Right curve
-        Just (ValBytes curve')
-          | curve' == curve -> Right curve
+        Just (ValBytes params')
+          | params' == params -> Right curve
           | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "keypair templates disagree on the curve")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private EC params are malformed")
-    | otherwise -> Left (curveRefusal curve)
+    | otherwise -> Left (curveRefusal params)
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public EC params are malformed")
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
@@ -259,8 +260,9 @@ edwardsCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
 
 -- | The served Montgomery curve for a pair: the public template's
 -- @AttrEcParams@ (a 'montgomeryTable' engine name - the wire codec
--- maps caller OIDs to names), which the private template inherits
--- when absent and must agree with when present. Unknown curves
+-- maps caller OIDs to names - or a curveName), which the private
+-- template inherits when absent and must agree with, form included,
+-- when present. Unknown curves
 -- (including Weierstrass and Edwards names - a caller mixing
 -- another mechanism's parameters into the Montgomery mechanism)
 -- refuse ('curveRefusal').
@@ -268,16 +270,16 @@ montgomeryCurveOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
 montgomeryCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
-  Just (ValBytes curve)
-    | curve `elem` [n | (n, _, _) <- montgomeryTable] -> case Map.lookup AttrEcParams privA of
+  Just (ValBytes params)
+    | Just curve <- montgomeryOidOfParams params >>= montgomeryNameOfOid -> case Map.lookup AttrEcParams privA of
         Nothing -> Right curve
-        Just (ValBytes curve')
-          | curve' == curve -> Right curve
+        Just (ValBytes params')
+          | params' == params -> Right curve
           | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "keypair templates disagree on the curve")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private EC params are malformed")
-    | otherwise -> Left (curveRefusal curve)
+    | otherwise -> Left (curveRefusal params)
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public EC params are malformed")
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE

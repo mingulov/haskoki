@@ -36,7 +36,7 @@ import Haskoki.Attribute
   , encodeValue
   )
 import Haskoki.Bytes (bitsOf)
-import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, edwardsNameOfOid, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryNameOfOid, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
+import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
 import Haskoki.Model (Model (..), SessionState (..), nextObjectIds, pinExpired)
 import Haskoki.Object (importPrivateKeyInfo, mergedIsPrivate)
 import Haskoki.Operation.Effect
@@ -548,11 +548,11 @@ storeDerivedMaterial mat po
 -- ('ecCurveOf') refuses them before generation, and equal values
 -- pass through.
 -- An Edwards pair stamps the raw @CKA_EC_POINT@ on the public
--- half and the agreed engine curve name as @CKA_EC_PARAMS@ on
--- the private half (whose template lacks it); disagreeing or
--- opaque halves pass through unstamped.
+-- half and copies @CKA_EC_PARAMS@ to the private half (whose
+-- template lacks it); disagreeing or opaque halves pass through
+-- unstamped.
 -- A Montgomery pair stamps the same way (the raw u-coordinate
--- point, the agreed curve name).
+-- point).
 -- An ML-DSA pair stamps the @CKA_SEED@ on the private half
 -- (parsed from the PKCS#8 half, whose seed the planner
 -- cannot know; the set rides both halves from the planner
@@ -614,31 +614,23 @@ stampPairComponents pub priv pubM privM
   | Map.lookup AttrKeyType (poAttrs pub) == Just (ValULong ckkEcEdwards) =
       case (eddsaSpkiFields pubM, eddsaPkcs8Fields privM) of
         (Just (pubOid, pubPoint), Just (privOid, _seed))
-          | pubOid == privOid
-          , Just curve <- edwardsNameOfOid pubOid ->
-              let pubA = Map.insert AttrEcPoint (ValBytes pubPoint) (poAttrs pub)
-                  privA = Map.insert AttrEcParams (ValBytes curve) (poAttrs priv)
-              in Just (pub { poAttrs = pubA }, priv { poAttrs = privA })
+          | pubOid == privOid ->
+              Just (pub { poAttrs = Map.insert AttrEcPoint (ValBytes pubPoint) (poAttrs pub) }
+                   , withPubParams)
         _ -> Just (pub, priv)
   | Map.lookup AttrKeyType (poAttrs pub) == Just (ValULong ckkEcMontgomery) =
       case (montgomerySpkiFields pubM, montgomeryPkcs8Fields privM) of
         (Just (pubOid, pubPoint), Just (privOid, _scalar))
-          | pubOid == privOid
-          , Just curve <- montgomeryNameOfOid pubOid ->
-              let pubA = Map.insert AttrEcPoint (ValBytes pubPoint) (poAttrs pub)
-                  privA = Map.insert AttrEcParams (ValBytes curve) (poAttrs priv)
-              in Just (pub { poAttrs = pubA }, priv { poAttrs = privA })
+          | pubOid == privOid ->
+              Just (pub { poAttrs = Map.insert AttrEcPoint (ValBytes pubPoint) (poAttrs pub) }
+                   , withPubParams)
         _ -> Just (pub, priv)
   | Map.lookup AttrKeyType (poAttrs pub) == Just (ValULong ckkEc) =
       let pub' = case spkiPoint pubM of
             Just pt | BS.take 1 pt == BS.singleton 0x04 ->
               pub { poAttrs = Map.insert AttrEcPoint (ValBytes (derOctet pt)) (poAttrs pub) }
             _ -> pub
-          priv' = case Map.lookup AttrEcParams (poAttrs pub) of
-            Just p | Map.notMember AttrEcParams (poAttrs priv) ->
-              priv { poAttrs = Map.insert AttrEcParams p (poAttrs priv) }
-            _ -> priv
-      in Just (pub', priv')
+      in Just (pub', withPubParams)
   | Map.lookup AttrKeyType (poAttrs pub) /= Just (ValULong ckkRsa) =
       Just (pub, priv)
   | otherwise = do
@@ -658,6 +650,11 @@ stampPairComponents pub priv pubM privM
             (Map.insert AttrCoefficient (ValBytes (crtQinv crt))
               (poAttrs priv))))))))
       Just (pub { poAttrs = pubA }, priv { poAttrs = privA })
+  where
+    withPubParams = case Map.lookup AttrEcParams (poAttrs pub) of
+      Just p | Map.notMember AttrEcParams (poAttrs priv) ->
+        priv { poAttrs = Map.insert AttrEcParams p (poAttrs priv) }
+      _ -> priv
 
 -- | Stamp domain-parameter components back onto a pending
 -- single object. A @CKO_DOMAIN_PARAMETERS@ pending object carries
