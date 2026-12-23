@@ -97,6 +97,7 @@ spec = testGroup "key import"
   , testCase "XDH assembly matches openssl goldens" caseMontgomeryDerGoldens
   , testCase "XDH DER readers parse openssl goldens" caseMontgomeryDerReaders
   , testCase "Montgomery OID table agrees with the FFI" caseMontgomeryTableAgreement
+  , testCase "Edwards and Montgomery curveName parameters" caseCurveNameParams
   , testCase "partial RSA import is incomplete" casePartialRsa
   , testCase "partial DSA import is incomplete" casePartialDsa
   , testCase "empty DSA component refuses inconsistent" caseBadDsaValue
@@ -1592,6 +1593,20 @@ caseBadEddsaValue = do
   -- An explicit value next to public components contradicts.
   expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
     (eddsaPubTmpl ++ [(AttrValue, ValBytes "x")]))
+
+-- | The curveName form (a PrintableString) names the same curves as
+-- the OIDs; other strings pass through for the planner to refuse.
+caseCurveNameParams :: IO ()
+caseCurveNameParams = do
+  let printable t = BS.pack [0x13, fromIntegral (length t)] <> BS8.pack t
+  mapM_ (\(curveName, name) -> assertEqual curveName (BS8.pack name)
+          (ecParamsFromWire (printable curveName)))
+    [ ("edwards25519", "Ed25519"), ("edwards448", "Ed448")
+    , ("curve25519", "X25519"), ("curve448", "X448")
+    ]
+  mapM_ (\other -> assertEqual "passes through" other (ecParamsFromWire other))
+    [ printable "prime256v1", printable "curve25519x", BS8.pack "curve25519"
+    , BS.pack [0x13, 0x0b] <> BS8.pack "curve25519" ]
 
 caseEdwardsTableAgreement :: IO ()
 caseEdwardsTableAgreement = do
