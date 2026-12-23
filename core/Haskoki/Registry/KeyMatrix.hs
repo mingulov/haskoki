@@ -15,9 +15,9 @@ Coverage (classic Init path only): HMAC sign\/verify wants
 RSA v1.5\/PSS sign\/verify, raw v1.5 encrypt\/decrypt and RSA-OAEP
 encrypt\/decrypt want @CKK_RSA@; ECDSA sign\/verify wants @CKK_EC@;
 block-cipher encrypt\/decrypt wants the recipe row's key type;
-CMAC sign\/verify wants @CKK_AES@ (@CKK_DES3@ for the DES3 rows);
-3DES-MAC sign\/verify wants @CKK_DES3@; CBC-MAC sign\/verify
-wants the row's cipher key type (@CKK_AES@\/@CKK_ARIA@\/
+CMAC sign\/verify wants @CKK_AES@ (@CKK_DES3@ or @CKK_DES2@ for the
+DES3 rows); 3DES-MAC sign\/verify wants the same two; CBC-MAC
+sign\/verify wants the row's cipher key type (@CKK_AES@\/@CKK_ARIA@\/
 @CKK_CAMELLIA@); XCBC-MAC and GMAC sign\/verify want @CKK_AES@;
 HOTP sign\/verify wants @CKK_HOTP@.
 Derive, wrap\/unwrap, KEM, and message-family framing have their
@@ -26,6 +26,7 @@ own planners and gates and are not matrix rows; digest is unkeyed.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Registry.KeyMatrix
   ( matrixKeyTypes
+  , cipherKeyTypes
   ) where
 
 import Data.Map.Strict (Map)
@@ -53,12 +54,21 @@ import Haskoki.Recipe.RsaX931 (RsaX931Recipe (..), rsaX931Recipes)
 import Haskoki.Recipe.XcbcMac (XcbcRecipe (..), xcbcRecipes)
 import Haskoki.Registry (Operation (..))
 import Haskoki.Registry.Generated (mustGeneratedId)
+import Haskoki.Registry.Types (MechanismName)
 import Haskoki.Registry.Types (MechanismId (..))
 
 -- | Permitted @CKK_*@ key types for one @(mechanism, operation)@
 -- pair, or 'Nothing' when the pair is outside the reviewed matrix.
 matrixKeyTypes :: MechanismId -> Operation -> Maybe [Word64]
 matrixKeyTypes mid op = Map.lookup (mid, op) matrixTable
+
+-- | The key types that serve a cipher whose key type is the given one.
+-- The Triple-DES mechanisms take double-length keys too; the engine
+-- runs them as K1, K2, K1.
+cipherKeyTypes :: MechanismName -> [Word64]
+cipherKeyTypes t
+  | t == "CKK_DES3" = [mustKeyTypeId t, mustKeyTypeId "CKK_DES2"]
+  | otherwise = [mustKeyTypeId t]
 
 -- | The reviewed table, derived from the recipe rows. One entry per
 -- (recipe row, covered operation); pairs outside the table look up
@@ -75,7 +85,7 @@ matrixTable = Map.fromList (concat
   , [ ((midOf (rx931Name r), o), [ckkRsa]) | r <- rsaX931Recipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf (polyName r), o), [ckkPoly1305]) | r <- poly1305Recipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf (reName r), o), [ckkEc]) | r <- ecdsaRecipes, o <- [OpSign, OpVerify] ]
-  , [ ((midOf (crName r), o), [mustKeyTypeId (crKeyType r)])
+  , [ ((midOf (crName r), o), cipherKeyTypes (crKeyType r))
     | r <- cipherRecipes, o <- [OpEncrypt, OpDecrypt] ]
   , [ ((midOf (gcmName r), o), [ckkAes])
     | r <- gcmRecipes, o <- [OpEncrypt, OpDecrypt] ]
@@ -83,9 +93,9 @@ matrixTable = Map.fromList (concat
     | r <- ccmRecipes, o <- [OpEncrypt, OpDecrypt] ]
   , [ ((midOf (chachaName r), o), [ckkChacha20])
     | r <- chachaRecipes, o <- [OpEncrypt, OpDecrypt] ]
-  , [ ((midOf (rcName r), o), [if rcDes3 r then ckkDes3 else ckkAes])
+  , [ ((midOf (rcName r), o), if rcDes3 r then tripleDes else [ckkAes])
     | r <- cmacRecipes, o <- [OpSign, OpVerify] ]
-  , [ ((midOf (rdmName r), o), [ckkDes3])
+  , [ ((midOf (rdmName r), o), tripleDes)
     | r <- des3macRecipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf (cbmName r), o), [cbmKeyType r])
     | r <- cbcmacRecipes, o <- [OpSign, OpVerify] ]
@@ -102,7 +112,7 @@ matrixTable = Map.fromList (concat
     ckkRsa = mustKeyTypeId "CKK_RSA"
     ckkEc = mustKeyTypeId "CKK_EC"
     ckkAes = mustKeyTypeId "CKK_AES"
-    ckkDes3 = mustKeyTypeId "CKK_DES3"
+    tripleDes = cipherKeyTypes "CKK_DES3"
     ckkAria = mustKeyTypeId "CKK_ARIA"
     ckkCamellia = mustKeyTypeId "CKK_CAMELLIA"
     ckkChacha20 = mustKeyTypeId "CKK_CHACHA20"
