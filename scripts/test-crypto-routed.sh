@@ -1,10 +1,11 @@
 #!/bin/sh
-# scripts/test-crypto-routed.sh - A1 routed-crypto C proof driver.
+# scripts/test-crypto-routed.sh - routed-crypto C proof driver.
 #
 # Builds nothing: expects `cabal build all` to have produced the shared
 # module (run inside the Docker toolchain image via bind mount).
 # Compiles tests/c/crypto_routed.c as an independent non-Haskell
-# executable and runs it against the built .so.
+# executable and runs it against the built .so; then the dual-operation
+# and sign/verify-recover consumers on every interface version.
 #
 #   Run (from haskoki/):
 #     docker run --rm -v "$PWD:/work" -w /work \
@@ -48,5 +49,13 @@ cc -std=c11 -O2 -g -Wall -Wextra -Werror -o "$BIN" tests/c/crypto_routed.c -ldl 
 echo "harness compiled: $BIN"
 
 "$BIN" "$SO" || fail "C proof harness reported failures"
+
+for c in dual_routed recover_routed; do
+  cc -std=c11 -O2 -g -Wall -Wextra -Werror -o "$BIN-$c" "tests/c/$c.c" -ldl \
+    || fail "$c did not compile"
+  for v in 2.40 3.0 3.1 3.2; do
+    "$BIN-$c" "$SO" --version "$v" --legs all || fail "$c failed on $v"
+  done
+done
 
 echo "PASS: test-crypto-routed.sh"

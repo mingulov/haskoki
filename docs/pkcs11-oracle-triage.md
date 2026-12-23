@@ -22,27 +22,27 @@ in [the upstream register](pkcs11-check-upstream-issues.md).
 
 The easiest route is the image's `check` command in
 [Try Haskoki](try-it.md#check-the-token). For a native reproduction, first
-install the bundle in the [developer environment](toolchain.md). Install
-the checker using the **Checkout framework** and `uv sync` steps in
-[CI](../.github/workflows/ci.yml), whose default framework ref is `3d75c264569f195e2b90417dd8b792ffdac012a3`.
-Then run from the repository root with that environment:
+install the bundle in the [developer environment](toolchain.md), with `uv`
+on the path. Then run from the repository root:
 
 ```sh
+git clone https://github.com/mingulov/pkcs11-check.git .pkcs11-check
+git -C .pkcs11-check checkout "$(cat spec/pkcs11-check/PIN)"
+export PKCS11_CHECK_DIR="$PWD/.pkcs11-check"
 # Adjust the path to your extracted bundle.
-export PKCS11_CHECK='uv run --project pkcs11-check pkcs11-check'
 scripts/ci-pkcs11-lane.sh fast "$PWD/haskoki-<version>" fast-results.json
 
-# Optional larger-vector run; fetching needs network access and disk space.
+# Optional larger-vector run. It downloads the vectors into an empty
+# directory, which needs network access and disk space.
 mkdir -p vectors
-uv run --project pkcs11-check pkcs11-check fetch-data all --data-dir "$PWD/vectors"
 PKCS11_CHECK_DATA_DIR="$PWD/vectors" \
   scripts/ci-pkcs11-lane.sh kat "$PWD/haskoki-<version>" kat-results.json
 ```
 
 Use a directory owned by this vector download: fetching replaces its
 per-source subdirectories. Check the corpus and collected counts so missing
-data does not turn the run into mostly skips. CI's fast/vector framework
-default and the image checker both resolve to `3d75c264` (checker 0.3.2).
+data does not turn the run into mostly skips. The image contains the same
+checker version.
 Demo full uses the CI fast marker verbatim, so those two counters are
 comparable; smoke adds a category match filter and the vector lane uses
 its own selection over fetched data — compare counters within each mode.

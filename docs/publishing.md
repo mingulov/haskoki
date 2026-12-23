@@ -28,10 +28,10 @@ a rebuild:
 
 ## When a release run fails
 
-If `publish` fails before the last step there is no release yet: use
-**Re-run failed jobs**. It pushes the same tested image and files again. When
-the release exists, fix the problem and publish a new version; published
-versions are never replaced.
+The GitHub release is created last. If `publish` fails before that, use
+**Re-run failed jobs**: it pushes the same tested image and files again. Once
+the release exists, a problem needs a new version; published versions are
+never replaced.
 
 ## Verify a download
 

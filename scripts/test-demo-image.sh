@@ -69,6 +69,11 @@ compare() {
   local run; run=$(ls -dt "$OUT"/compare-*/ | head -1)
   leg classify 0 'compare-classify: ok' example compare-classify/compare-classify "/out/$(basename "$run")" || return 1
   cat "$OUT/classify.log"
+  # Fewer known lines means a fix, or a run that lost its tests: update the
+  # lists on purpose (examples/release/compare-classify/frozen-*).
+  if grep -q '^known but not seen any more' "$OUT/classify.log"; then
+    echo "compare: known lines are gone"; return 1
+  fi
 }
 
 case ${1:-} in

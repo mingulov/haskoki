@@ -532,7 +532,7 @@ ARTIFACT_SHA=$(cd "$OUT" && find lib bin smoke licenses -type f | sort | xargs s
   echo "cc: $(cc --version 2>/dev/null | head -1)"
   echo "builder glibc: $(ldd --version 2>/dev/null | head -1)"
   echo "freeze: cabal.project.freeze sha256 $FREEZE_SHA"
-  echo "toolchain.lock sha256 $LOCK_SHA (build-time snapshot; the release manifest carries the packaging-time snapshot)"
+  echo "toolchain.lock sha256 $LOCK_SHA"
   echo "engine builds:"
   echo "  openssl4 prefix: /opt/openssl-4.1.0"
   /opt/openssl-4.1.0/bin/openssl version 2>/dev/null | sed 's/^/  pinned openssl: /' || echo "  pinned openssl: CLI unavailable"

@@ -42,8 +42,7 @@ present-but-disabled case pins byte-identical output).
 Every input that can arm the overrides. Anything not listed here
 cannot arm them: the maps ride explicit runner fields (never
 ambient state), and the only configuration selector outside the CLI
-flags is `HASKOKI_CONFIG` (the pinned product reads in
-`spec/env-inventory.txt` name no other config selector).
+flags is `HASKOKI_CONFIG`.
 
 | Input | Kind | Arms when | Default | Evidence |
 |---|---|---|---|---|

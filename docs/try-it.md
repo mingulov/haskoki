@@ -23,8 +23,7 @@ have an older copy cached, `docker pull "$HASKOKI_IMAGE"` refreshes it
 first. To run a particular release instead, substitute its versioned tag
 for `latest`.
 Each [release](https://github.com/mingulov/haskoki/releases) names its tag,
-source, and image digest, and ships a release manifest recording the exact
-source and digest. Trying an unpublished branch instead? See
+source, and image digest. Trying an unpublished branch instead? See
 [Contributor builds](#contributor-builds).
 
 ## Run the demo and keep its output
@@ -169,13 +168,12 @@ as the pre-publication candidate). The published **v0.4.0.0** image
 `image-record.txt`). The published **v0.5.0.0** image (October 19, 2026,
 source `091a222`) is **113.79 MiB compressed** and **347.97 MiB unpacked**
 (364,869,133 bytes in the release `image-record.txt`). Those are different measurements,
-not extra amounts to add together. Each build records its size in the
-GitHub `demo-image-build` job. Actual disk use also depends on shared
+not extra amounts to add together. Actual disk use also depends on shared
 Docker layers and retained reports.
 
 Everything needed above is included. Larger vector-test collections are
 optional downloads; see [results](release-results.md#vector-data-runs).
-The release manifest records the published image digest. To inspect the
+The release notes name the published image digest. To inspect the
 selected image locally (a loaded candidate has no registry digest):
 
 ```sh
@@ -185,17 +183,16 @@ docker image inspect "$HASKOKI_IMAGE" --format '{{.Size}} bytes; {{json .RepoDig
 ## Contributor builds
 
 A source branch preparing a release does not create its GHCR tag. To
-try an unpublished candidate, get the **demo-image-tested** artifact
+try an unpublished candidate, get the **demo-image** artifact
 from a successful [CI and Release run](https://github.com/mingulov/haskoki/actions/workflows/ci.yml)
 on that branch. Download and extract the ZIP, then run in that directory:
 
 ```sh
 docker load -i demo-image.tar.gz
-# Use the tag docker load prints:
-HASKOKI_IMAGE=haskoki-demo:X.Y.Z.W
+HASKOKI_IMAGE=haskoki-demo:candidate
 ```
 
-Use the tested artifact, which is available after the demo checks finish.
+The artifact appears before the image tests finish: check that the run is green.
 Downloading Actions artifacts requires a GitHub login.
 
 ## When something fails
