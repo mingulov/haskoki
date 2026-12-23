@@ -226,7 +226,7 @@ casePbePlans = do
     , (pbeSha1Rc2_40Mech, ckkRc2, 5, True)
     , (pbeMd5DesMech, ckkDes, 8, True)
     , (pbeMd5CastMech, ckkCast, 5, True)
-    , (pbeMd5Cast3Mech, ckkCast3, 10, True)
+    , (pbeMd5Cast3Mech, ckkCast3, 8, True)
     , (pbeMd5Cast128Mech, ckkCast128, 16, True)
     ]
   -- A present length must match the fixed width.
@@ -357,10 +357,10 @@ caseRealPbeMd5Vector = withRealEnv $ \env -> do
   assertEqual "md5-cast iv" (hex "a44b7bf3a2adee8f") iv2
   k2 <- keyOf m2 "MD5-CAST"
   assertEqual "md5-cast key" (hex "ffd54e05ee") k2
-  (m3, iv3) <- gen pbeMd5Cast3Mech (pbeTmpl ckkCast3 ++ [(AttrValueLen, ValULong 10)])
-  assertEqual "md5-cast3 iv" (hex "adee8fa98e6769fb") iv3
+  (m3, iv3) <- gen pbeMd5Cast3Mech (pbeTmpl ckkCast3 ++ [(AttrValueLen, ValULong 8)])
+  assertEqual "md5-cast3 iv" (hex "f3a2adee8fa98e67") iv3
   k3 <- keyOf m3 "MD5-CAST3"
-  assertEqual "md5-cast3 key" (hex "ffd54e05eea44b7bf3a2") k3
+  assertEqual "md5-cast3 key" (hex "ffd54e05eea44b7b") k3
   (m4, iv4) <- gen pbeMd5Cast128Mech (pbeTmpl ckkCast128 ++ [(AttrValueLen, ValULong 16)])
   assertEqual "md5-cast128 iv" (hex "69fba8ad294fa220") iv4
   k4 <- keyOf m4 "MD5-CAST128"

@@ -5779,13 +5779,13 @@ int main(int argc, char **argv) {
           CK_BYTE md5DesIv[] = { 0xf3, 0xa2, 0xad, 0xee, 0x8f, 0xa9, 0x8e, 0x67 };
           CK_BYTE md5CastKey[] = { 0xff, 0xd5, 0x4e, 0x05, 0xee };
           CK_BYTE md5CastIv[] = { 0xa4, 0x4b, 0x7b, 0xf3, 0xa2, 0xad, 0xee, 0x8f };
-          CK_BYTE md5Cast3Key[] = { 0xff, 0xd5, 0x4e, 0x05, 0xee, 0xa4, 0x4b, 0x7b, 0xf3, 0xa2 };
-          CK_BYTE md5Cast3Iv[] = { 0xad, 0xee, 0x8f, 0xa9, 0x8e, 0x67, 0x69, 0xfb };
+          CK_BYTE md5Cast3Key[] = { 0xff, 0xd5, 0x4e, 0x05, 0xee, 0xa4, 0x4b, 0x7b };
+          CK_BYTE md5Cast3Iv[] = { 0xf3, 0xa2, 0xad, 0xee, 0x8f, 0xa9, 0x8e, 0x67 };
           CK_BYTE md5C128Key[] = { 0xff, 0xd5, 0x4e, 0x05, 0xee, 0xa4, 0x4b, 0x7b,
                                    0xf3, 0xa2, 0xad, 0xee, 0x8f, 0xa9, 0x8e, 0x67 };
           CK_BYTE md5C128Iv[] = { 0x69, 0xfb, 0xa8, 0xad, 0x29, 0x4f, 0xa2, 0x20 };
           CK_KEY_TYPE dkt = CKK_DES, ckt = CKK_CAST, c3kt = CKK_CAST3, c8kt = CKK_CAST128;
-          CK_ULONG len5b = 5, len10 = 10, len16 = 16;
+          CK_ULONG len5b = 5, len8 = 8, len16 = 16;
           CK_ATTRIBUTE td[] = {
             { CKA_CLASS, &ckcls, sizeof(ckcls) },
             { CKA_KEY_TYPE, &dkt, sizeof(dkt) },
@@ -5802,7 +5802,7 @@ int main(int argc, char **argv) {
           CK_ATTRIBUTE t3[] = {
             { CKA_CLASS, &ckcls, sizeof(ckcls) },
             { CKA_KEY_TYPE, &c3kt, sizeof(c3kt) },
-            { CKA_VALUE_LEN, &len10, sizeof(len10) },
+            { CKA_VALUE_LEN, &len8, sizeof(len8) },
             { CKA_TOKEN, &bFalse, sizeof(bFalse) },
             { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
           };
@@ -5851,8 +5851,8 @@ int main(int argc, char **argv) {
           pbeGet[0].pValue = pbeGot;
           pbeGet[0].ulValueLen = sizeof(pbeGot);
           rv = f->C_GetAttributeValue(wsess, k3c, pbeGet, 1);
-          CHECKC(rv == CKR_OK && pbeGet[0].ulValueLen == 10 &&
-                 memcmp(pbeGot, md5Cast3Key, 10) == 0, "PBE-MD5-CAST3 key matches KAT");
+          CHECKC(rv == CKR_OK && pbeGet[0].ulValueLen == 8 &&
+                 memcmp(pbeGot, md5Cast3Key, 8) == 0, "PBE-MD5-CAST3 key matches KAT");
           gpbe.mechanism = CKM_PBE_MD5_CAST128_CBC;
           memset(pbeIv, 0, sizeof(pbeIv));
           rv = f->C_GenerateKey(wsess, &gpbe, t8, 5, &k8);
@@ -8091,9 +8091,10 @@ int main(int argc, char **argv) {
             { CKA_DECRYPT, &qyes, sizeof(qyes) },
             { CKA_VALUE, qc40K, sizeof(qc40K) }
           };
+          /* The 80-bit RFC 2144 key: too long for CAST3. */
           CK_ATTRIBUTE qc80T[] = {
             { CKA_CLASS, &qckcls, sizeof(qckcls) },
-            { CKA_KEY_TYPE, &qc80, sizeof(qc80) },
+            { CKA_KEY_TYPE, &qcast, sizeof(qcast) },
             { CKA_TOKEN, &qno, sizeof(qno) },
             { CKA_ENCRYPT, &qyes, sizeof(qyes) },
             { CKA_DECRYPT, &qyes, sizeof(qyes) },
@@ -8136,7 +8137,7 @@ int main(int argc, char **argv) {
           rv = f->C_CreateObject(sess, qc40T, 6, &qc40k);
           CHECKC(rv == CKR_OK && qc40k != 0, "cast key imports");
           rv = f->C_CreateObject(sess, qc80T, 6, &qc80k);
-          CHECKC(rv == CKR_OK && qc80k != 0, "cast3 key imports");
+          CHECKC(rv == CKR_OK && qc80k != 0, "80-bit cast128 key imports");
           rv = f->C_CreateObject(sess, qideaT, 6, &qideak);
           CHECKC(rv == CKR_OK && qideak != 0, "idea key imports");
           rv = f->C_CreateObject(sess, qseedT, 6, &qseedk);
@@ -8329,29 +8330,28 @@ int main(int argc, char **argv) {
           rv = f->C_Encrypt(sess, qc40CbcP, sizeof(qc40CbcP), qout, &qlen);
           CHECKC(rv == CKR_OK && qlen == 16 && memcmp(qout, qc40CbcC, 16) == 0,
                  "cast-cbc provider KAT");
-          qm.mechanism = CKM_CAST3_ECB;
+          qm.mechanism = CKM_CAST128_ECB;
           qm.pParameter = NULL_PTR;
           qm.ulParameterLen = 0;
           rv = f->C_EncryptInit(sess, &qm, qc80k);
-          CHECKC(rv == CKR_OK, "cast3-ecb init ok");
+          CHECKC(rv == CKR_OK, "cast128-ecb-80 init ok");
           qlen = sizeof(qout);
           rv = f->C_Encrypt(sess, qc40EcbP, sizeof(qc40EcbP), qout, &qlen);
           CHECKC(rv == CKR_OK && qlen == 8 && memcmp(qout, qc80EcbC, 8) == 0,
-                 "cast3-ecb RFC 2144 KAT");
-          qm.mechanism = CKM_CAST3_CBC;
+                 "cast128-ecb-80 RFC 2144 KAT");
+          qm.mechanism = CKM_CAST128_CBC;
           qm.pParameter = qc40I;
           qm.ulParameterLen = sizeof(qc40I);
           rv = f->C_EncryptInit(sess, &qm, qc80k);
-          CHECKC(rv == CKR_OK, "cast3-cbc init ok");
+          CHECKC(rv == CKR_OK, "cast128-cbc-80 init ok");
           qlen = sizeof(qout);
           rv = f->C_Encrypt(sess, qc40CbcP, sizeof(qc40CbcP), qout, &qlen);
           CHECKC(rv == CKR_OK && qlen == 16 && memcmp(qout, qc80CbcC, 16) == 0,
-                 "cast3-cbc provider KAT");
+                 "cast128-cbc-80 provider KAT");
           {
             /* The standard's key range: a generated 8-byte key
-             * serves both families; CAST3 also takes the 10-byte
-             * keys its PBE mechanism makes; other lengths are
-             * refused at init. */
+             * serves both families, a 1-byte one too; other lengths
+             * are refused at init. */
             static const struct {
               CK_MECHANISM_TYPE gen, cbc;
               CK_ULONG len;

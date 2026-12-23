@@ -240,17 +240,19 @@ caseLegacyKats = withBackend $ \env -> do
   assertEqual "cast128 1-byte key inverts" castEcbPt ptCast1
   -- CAST/CAST3: the RFC 2144 short-key rows (fixed key lengths).
   katEcb env "cast-ecb-40" C_CAST_ECB castKey40 castEcbPt castEcb40Ct
-  katEcb env "cast3-ecb-80" C_CAST3_ECB castKey80 castEcbPt castEcb80Ct
+  katEcb env "cast128-ecb-80" C_CAST128_ECB castKey80 castEcbPt castEcb80Ct
   rtCast40 <- expectOk "cast 5-byte key encrypt" =<<
     cipherEncrypt env C_CAST_CBC (KeyBytes castKey40) castIv castCbcPt
   ptCast40 <- expectOk "cast 5-byte key decrypt" =<<
     cipherDecrypt env C_CAST_CBC (KeyBytes castKey40) castIv rtCast40
   assertEqual "cast 5-byte key inverts" castCbcPt ptCast40
-  rtCast80 <- expectOk "cast3 10-byte key encrypt" =<<
+  rtCast3 <- expectOk "cast3 8-byte key encrypt" =<<
+    cipherEncrypt env C_CAST3_CBC (KeyBytes castKey8) castIv castCbcPt
+  ptCast3 <- expectOk "cast3 8-byte key decrypt" =<<
+    cipherDecrypt env C_CAST3_CBC (KeyBytes castKey8) castIv rtCast3
+  assertEqual "cast3 8-byte key inverts" castCbcPt ptCast3
+  expectBadParam "cast3 rejects a 10-byte key" =<<
     cipherEncrypt env C_CAST3_CBC (KeyBytes castKey80) castIv castCbcPt
-  ptCast80 <- expectOk "cast3 10-byte key decrypt" =<<
-    cipherDecrypt env C_CAST3_CBC (KeyBytes castKey80) castIv rtCast80
-  assertEqual "cast3 10-byte key inverts" castCbcPt ptCast80
   -- Blowfish: oracle zero row; all-zero keys share one schedule.
   katCbc env "blowfish-cbc" C_BLOWFISH_CBC bfKey8z bfIv8z bfPt8z bfCt8z
   ct16z <- expectOk "blowfish 16-byte zero key" =<<
