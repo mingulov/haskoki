@@ -14,13 +14,15 @@ Bug-fix release. Detail in
 ### Changed
 
 - `CKA_VALUE` of asymmetric keys is the raw value, not DER (#73, #69).
-- Keys have the attributes with a default in the standard (#79).
+- Keys have `CKA_ALWAYS_AUTHENTICATE`, `CKA_START_DATE` and other
+  attributes with a default in the standard (#79).
 - Encapsulated keys are extractable by default (#68).
 - `C_SessionCancel` without flags changes nothing; the `CKF_MESSAGE_*`
   flags work (#67). Init with a NULL mechanism cancels the operation (#77).
 - ChaCha20-Poly1305 nonce length in bits (#71), SSL3 MAC length in
   bytes (#72), key generator sizes in standard units (#78).
-- Return values follow the list of each function (#81).
+- Return values of wrap, unwrap, KEM and EC key generation name the bad
+  input (#81). `C_UnwrapKey` checks `CKA_VALUE_LEN`.
 
 ### Fixed
 
@@ -30,6 +32,7 @@ Bug-fix release. Detail in
   format (#76), raw RSA-PSS (#64).
 - Use of freed OpenSSL memory by threads that outlive `C_Finalize` (#61).
 - Digest contexts leaked by refused digest calls.
+- `C_Initialize` failed while a forked child of the program still ran.
 
 ### CI
 
