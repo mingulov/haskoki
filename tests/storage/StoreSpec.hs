@@ -95,6 +95,7 @@ spec mkScope = testGroup "store contract"
       , testCase "async store open seeds the home credential and reopens" testAsyncOpenSeedsHomeCredential
       , testCase "corrupt records diagnosed" testCorruptDiagnosed
       , testCase "raw columns contain no pointers or handles" testRawColumnsClean
+      , testCase "a destroyed object leaves no bytes in the file" testDestroyedBytesGone
       , testCase "live schema matches spec/storage-schema.sql" testSchemaShape
       , testCase "stale lock takeable; masked proc and held flock refuse" (withEnvGate mkScope (testOwnershipGuards mkScope))
       , testCase "ppid-0 liveness mapping" testLivenessMapping

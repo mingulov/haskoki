@@ -4,6 +4,7 @@
 module Store.Files
   ( testAsyncOpenSeedsHomeCredential
   , testCorruptDiagnosed
+  , testDestroyedBytesGone
   , testFutureVersionRejected
   , testGarbageRejected
   , testHeldFdsCloexec
@@ -52,6 +53,7 @@ import StoreFixtures
 import Haskoki.FFI.Standard
   ( StdStoreError (..)
   )
+import Haskoki.Runtime.Storage.Records (ObjectRecord (..))
 import Haskoki.Runtime.Catalog (homeCatalogEntry)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Session (tokenAuthNew)
@@ -481,3 +483,20 @@ testSchemaShape = do
   case mOut of
     Just () -> pure ()
     Nothing -> assertFailure "schema-shape wedged (120s timeout)"
+
+-- | A destroyed object's key bytes do not stay behind in free
+-- pages of the database file.
+testDestroyedBytesGone :: IO ()
+testDestroyedBytesGone =
+  bracket (makeTempDir "haskoki-storage-erase") removeDirectoryRecursive $ \dir -> do
+    let path = dir </> "store.db"
+        marker = BC8.pack "seed-bytes-a"
+    s <- either (assertFailure . show) pure =<< openSQLiteStore path
+    (_, recs) <- seedStore s
+    before <- BS.readFile path
+    assertBool "control: the key bytes are on disk" (marker `BS.isInfixOf` before)
+    r <- storeCommit s emptyDelta { sdDropObjects = map orId recs }
+    assertEqual "drop" Committed r
+    storeClose s
+    after <- BS.readFile path
+    assertBool "the key bytes are gone" (not (marker `BS.isInfixOf` after))
