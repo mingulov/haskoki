@@ -6,17 +6,6 @@
  * implementation) into the versioned tables.
  * Included only by cbits/exports.c, after x_live_check().
  */
-static CK_DECLARE_FUNCTION(CK_RV, x30_C_LoginUser)
-(CK_SESSION_HANDLE p0, CK_USER_TYPE p1, CK_UTF8CHAR * p2, CK_ULONG p3, CK_UTF8CHAR * p4, CK_ULONG p5) {
-  (void)p0;
-  (void)p1;
-  (void)p2;
-  (void)p3;
-  (void)p4;
-  (void)p5;
-  return x_live_check();
-}
-
 static CK_DECLARE_FUNCTION(CK_RV, x32_C_GetSessionValidationFlags)
 (CK_SESSION_HANDLE p0, CK_SESSION_VALIDATION_FLAGS_TYPE p1, CK_FLAGS * p2) {
   (void)p0;
@@ -30,7 +19,7 @@ static CK_DECLARE_FUNCTION(CK_RV, x32_C_GetSessionValidationFlags)
   do { \
     (T)->C_GetInterfaceList = C_GetInterfaceList; \
     (T)->C_GetInterface = C_GetInterface; \
-    (T)->C_LoginUser = x30_C_LoginUser; \
+    (T)->C_LoginUser = std_LoginUser; \
     (T)->C_SessionCancel = std_SessionCancel; \
     (T)->C_MessageEncryptInit = std_MessageEncryptInit; \
     (T)->C_EncryptMessage = std_EncryptMessage; \

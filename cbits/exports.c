@@ -102,6 +102,9 @@ extern CK_RV std_UnwrapKeyAuthenticated(CK_SESSION_HANDLE hSession,
                                         CK_ULONG ulAssociatedDataLen,
                                         CK_OBJECT_HANDLE_PTR phKey);
 
+extern CK_RV std_LoginUser(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType,
+                           CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen,
+                           CK_UTF8CHAR_PTR pUsername, CK_ULONG ulUsernameLen);
 extern CK_RV std_VerifySignatureInit(CK_SESSION_HANDLE hSession,
                                      CK_MECHANISM_PTR pMechanism,
                                      CK_OBJECT_HANDLE hKey,

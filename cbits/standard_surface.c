@@ -134,9 +134,10 @@ extern uint64_t haskoki_std_find(void *instance, uint64_t h_session,
                                  uint64_t max_count, uint64_t *p_handles,
                                  uint64_t *p_count);
 extern uint64_t haskoki_std_find_final(void *instance, uint64_t h_session);
-extern uint64_t haskoki_std_login(void *instance, uint64_t h_session,
-                                  uint64_t user_type, uint8_t *p_pin,
-                                  uint64_t pin_len);
+extern uint64_t haskoki_std_login_user(void *instance, uint64_t h_session,
+                                       uint64_t user_type, uint8_t *p_pin,
+                                       uint64_t pin_len, uint8_t *p_name,
+                                       uint64_t name_len);
 extern uint64_t haskoki_std_logout(void *instance, uint64_t h_session);
 extern uint64_t haskoki_std_init_token(void *instance, uint64_t slot,
                                        uint8_t *p_pin, uint64_t pin_len,
@@ -1538,8 +1539,9 @@ CK_RV std_FindObjectsFinal(CK_SESSION_HANDLE hSession) {
 
 /* ---------- routed bodies: login/logout ---------- */
 
-CK_RV std_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType,
-                CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen) {
+CK_RV std_LoginUser(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType,
+                    CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen,
+                    CK_UTF8CHAR_PTR pUsername, CK_ULONG ulUsernameLen) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   void *inst = 0;
   /* Fast-path precedence peek (the resolve under the state lock
@@ -1549,7 +1551,8 @@ CK_RV std_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType,
   }
   CK_RV lr = 0;
   CK_RV rv = 0;
-  if (ulPinLen > 0 && pPin == NULL_PTR) {
+  if ((ulPinLen > 0 && pPin == NULL_PTR) ||
+      (ulUsernameLen > 0 && pUsername == NULL_PTR)) {
     return CKR_ARGUMENTS_BAD;
   }
   lr = haskoki_state_lock();
@@ -1561,10 +1564,16 @@ CK_RV std_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType,
     (void)haskoki_state_unlock();
     return CKR_CRYPTOKI_NOT_INITIALIZED;
   }
-  rv = (CK_RV)haskoki_std_login(inst, (uint64_t)hSession, (uint64_t)userType,
-                                (uint8_t *)pPin, (uint64_t)ulPinLen);
+  rv = (CK_RV)haskoki_std_login_user(
+      inst, (uint64_t)hSession, (uint64_t)userType, (uint8_t *)pPin,
+      (uint64_t)ulPinLen, (uint8_t *)pUsername, (uint64_t)ulUsernameLen);
   (void)haskoki_state_unlock();
   return rv;
+}
+
+CK_RV std_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType,
+                CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen) {
+  return std_LoginUser(hSession, userType, pPin, ulPinLen, NULL_PTR, 0);
 }
 
 CK_RV std_Logout(CK_SESSION_HANDLE hSession) {

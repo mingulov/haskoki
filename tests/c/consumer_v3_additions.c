@@ -8,6 +8,10 @@
  * do not mix, a NULL mechanism and C_SessionCancel end the operation, the
  * operation state is not saveable.
  *
+ * C_LoginUser (section 5.6.9): C_Login with a user name. The token has one
+ * SO and one user, named "so" and "user"; no name means either. Another
+ * name is a failed login attempt.
+ *
  * Standalone C consumer (non-Haskell executable) of the built module; it
  * includes only the pinned vendor headers (enforced by the driver script).
  *
@@ -348,6 +352,83 @@ static void combined(CK_SESSION_HANDLE s) {
   EXPECT(F->C_VerifySignatureFinal(s), CKR_OK, T, "verifies");
 }
 
+/* ---------- C_LoginUser ---------- */
+
+static CK_RV login_user(CK_SESSION_HANDLE s, CK_USER_TYPE type,
+                        const char *pin, const char *name) {
+  return F->C_LoginUser(s, type, (CK_UTF8CHAR_PTR)pin, strlen(pin),
+                        (CK_UTF8CHAR_PTR)name, name ? strlen(name) : 0);
+}
+
+static CK_FLAGS pin_flags(void) {
+  CK_TOKEN_INFO ti;
+  memset(&ti, 0, sizeof(ti));
+  EXPECT(F->C_GetTokenInfo(g_slot, &ti), CKR_OK, "login", "token info");
+  return ti.flags & (CKF_USER_PIN_COUNT_LOW | CKF_SO_PIN_COUNT_LOW);
+}
+
+static void logins(CK_SESSION_HANDLE s) {
+  const char *T = "login";
+  CK_MECHANISM m = {CKM_SHA256_HMAC, NULL_PTR, 0};
+  CK_OBJECT_HANDLE k;
+  CK_ULONG n = sizeof(g_sig);
+
+  EXPECT(login_user(0xFFFFFF, CKU_USER, "1234", "user"),
+         CKR_SESSION_HANDLE_INVALID, T, "unknown session");
+  EXPECT(login_user(s, 7, "1234", "user"), CKR_USER_TYPE_INVALID, T,
+         "unknown user type");
+  EXPECT(F->C_LoginUser(s, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4, NULL_PTR, 4),
+         CKR_ARGUMENTS_BAD, T, "NULL name with a length");
+  EXPECT(F->C_LoginUser(s, CKU_USER, NULL_PTR, 4, (CK_UTF8CHAR_PTR) "user", 4),
+         CKR_ARGUMENTS_BAD, T, "NULL PIN with a length");
+  CHECK(pin_flags() == 0, "%s: none of these was an attempt", T);
+
+  EXPECT(login_user(s, CKU_USER, "9999", "user"), CKR_PIN_INCORRECT, T,
+         "wrong PIN");
+  EXPECT(login_user(s, CKU_USER, "1234", "user"), CKR_OK, T, "user");
+  CHECK(pin_flags() == 0, "%s: success clears the count", T);
+  EXPECT(login_user(s, CKU_USER, "1234", "user"), CKR_USER_ALREADY_LOGGED_IN,
+         T, "again");
+  EXPECT(login_user(s, CKU_SO, "5678", "so"),
+         CKR_USER_ANOTHER_ALREADY_LOGGED_IN, T, "SO beside the user");
+  EXPECT(F->C_Logout(s), CKR_OK, T, "C_Logout");
+
+  EXPECT(login_user(s, CKU_USER, "1234", "nobody"), CKR_PIN_INCORRECT, T,
+         "unknown name");
+  CHECK(pin_flags() == CKF_USER_PIN_COUNT_LOW, "%s: it counts", T);
+  EXPECT(login_user(s, CKU_USER, "1234", "so"), CKR_PIN_INCORRECT, T,
+         "name of the other role");
+  EXPECT(login_user(s, CKU_USER, "1234", NULL), CKR_OK, T, "no name");
+  EXPECT(F->C_Logout(s), CKR_OK, T, "C_Logout");
+  EXPECT(login_user(s, CKU_SO, "5678", "user"), CKR_PIN_INCORRECT, T,
+         "SO with the user's name");
+  EXPECT(login_user(s, CKU_SO, "5678", "so"), CKR_OK, T, "SO");
+  EXPECT(F->C_Logout(s), CKR_OK, T, "C_Logout");
+
+  /* A context-specific login works like C_Login's. */
+  EXPECT(login_user(s, CKU_USER, "1234", "user"), CKR_OK, T, "user");
+  k = hmac_key(s, CK_TRUE, CK_TRUE);
+  EXPECT(login_user(s, CKU_CONTEXT_SPECIFIC, "1234", "user"),
+         CKR_OPERATION_NOT_INITIALIZED, T, "context without an operation");
+  EXPECT(F->C_SignInit(s, &m, k), CKR_OK, T, "SignInit");
+  EXPECT(login_user(s, CKU_CONTEXT_SPECIFIC, "1234", "so"), CKR_PIN_INCORRECT,
+         T, "context with another name");
+  EXPECT(login_user(s, CKU_CONTEXT_SPECIFIC, "1234", "user"), CKR_OK, T,
+         "context");
+  EXPECT(F->C_Sign(s, g_msg, sizeof(g_msg), g_sig, &n), CKR_OK, T,
+         "marked key signs");
+  /* The verify calls ask for the same login. */
+  EXPECT(F->C_VerifySignatureInit(s, &m, k, g_sig, n), CKR_OK, T, "init");
+  EXPECT(login_user(s, CKU_CONTEXT_SPECIFIC, "1234", "user"), CKR_OK, T,
+         "context");
+  EXPECT(F->C_VerifySignature(s, g_msg, sizeof(g_msg)), CKR_OK, T,
+         "marked key verifies");
+  EXPECT(F->C_VerifySignatureInit(s, &m, k, g_sig, n), CKR_OK, T, "init");
+  EXPECT(F->C_VerifySignature(s, g_msg, sizeof(g_msg)),
+         CKR_USER_NOT_LOGGED_IN, T, "not without the login");
+  EXPECT(F->C_Logout(s), CKR_OK, T, "C_Logout");
+}
+
 int main(int argc, char **argv) {
   CK_C_GetInterface getInterface;
   CK_INTERFACE_PTR iface = NULL_PTR;
@@ -377,6 +458,7 @@ int main(int argc, char **argv) {
   EXPECT(F->C_GetSlotList(CK_TRUE, slots, &nslots), CKR_OK, "init", "slots");
   g_slot = slots[0];
   s = open_session();
+  logins(s);
   EXPECT(F->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4), CKR_OK, "init",
          "C_Login");
   families(s);

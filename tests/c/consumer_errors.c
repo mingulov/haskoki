@@ -36,10 +36,7 @@
  *     first - direct-only: the proxy shim interposes its own
  *     forwarding behavior, so these pins assert our module's
  *     contract and stay out of the parity transcript (crypto: /
- *     invent: scoped, isProxy-gated); the remaining stubs keep
- *     stub-beats-args precedence (NULL/garbage args to stubs
- *     yield the stub code on every table, incl. 3.0-only
- *     C_LoginUser).
+ *     invent: scoped, isProxy-gated)
  *   - C_OpenSession accepts a non-NULL Notify (no
  *     callback-refusal code exists in the spec return list);
  *     the session is usable and the callback never fires
@@ -771,17 +768,6 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK, "logout ok");
   rv = legacy->C_CloseSession(lsess);
   CHECK(rv == CKR_OK, "login session closes");
-
-  /* 3.x-only stub (C_LoginUser), garbage args, stub code
-   * wins. Direct-only, invent:-scoped like the 3.1 lines: the shim
-   * interposes its own behavior, so this asserts our module's
-   * contract and stays out of the parity transcript. */
-  if (!isProxy) {
-    rv = g_t30->C_LoginUser(0xFFFFFFFFUL, 0xFF, NULL_PTR, 0xFFFFFFFFUL,
-                            NULL_PTR, 0xFFFFFFFFUL);
-    CHECKM(rv == CKR_FUNCTION_NOT_SUPPORTED,
-           "stub-beats-args login-user (3.0)");
-  }
 
   /* T-06 refusal pins: 3.2-only x32_ stubs plus the stub_probe /
    * stub_parallel handlers. Garbage args, stub code wins, same

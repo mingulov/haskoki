@@ -246,8 +246,8 @@ def main():
     GEN_INC = PKG / "cbits" / "abi_stubs.inc"
     if GEN_INC.is_file():
         inc = GEN_INC.read_text(encoding="utf-8")
-        if inc.count("static CK_DECLARE_FUNCTION(CK_RV, x30_") != 1:
-            err("GENERATED-HEADER", "abi_stubs.inc does not define exactly 1 x30_ stub")
+        if inc.count("static CK_DECLARE_FUNCTION(CK_RV, x30_") != 0:
+            err("GENERATED-HEADER", "abi_stubs.inc does not define any x30_ stub")
         if inc.count("static CK_DECLARE_FUNCTION(CK_RV, x32_") != 1:
             err("GENERATED-HEADER", "abi_stubs.inc does not define exactly 1 x32_ stub")
         m = re.search(r"#define HASKOKI_FILL_300_NEW.*?\} while \(0\)",

@@ -160,6 +160,7 @@ module Haskoki.FFI.Standard
   , haskokiStdFindFinal
     -- * login/logout
   , haskokiStdLogin
+  , haskokiStdLoginUser
   , haskokiStdLogout
     -- * provisioning (init-token/init-pin/set-pin)
   , haskokiStdInitToken
@@ -3968,9 +3969,9 @@ haskokiStdFindFinal ctx h =
 -- login/logout
 -- ---------------------------------------------------------------------------
 
-foreign export ccall "haskoki_std_login" haskokiStdLogin
+foreign export ccall "haskoki_std_login_user" haskokiStdLoginUser
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
-  -> IO CULong
+  -> Ptr Word8 -> CULong -> IO CULong
 foreign export ccall "haskoki_std_logout" haskokiStdLogout
   :: StablePtr StdInstance -> CULong -> IO CULong
 
@@ -4001,23 +4002,45 @@ maxPinBytes = 65536
 haskokiStdLogin
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
   -> IO CULong
-haskokiStdLogin ctx (CULong h) (CULong userType) pPin (CULong pinLen) =
+haskokiStdLogin ctx h userType pPin pinLen =
+  haskokiStdLoginUser ctx h userType pPin pinLen nullPtr 0
+
+-- | 'haskokiStdLogin' with a user name. A token has one SO and one
+-- user, so the names are fixed: "so" for the SO, "user" for the user
+-- (also in a context-specific login). No name is 'haskokiStdLogin'.
+-- Any other name fails like a wrong PIN and counts like one: the
+-- return list (section 5.6.9) has no code for a wrong name.
+haskokiStdLoginUser
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
+  -> Ptr Word8 -> CULong -> IO CULong
+haskokiStdLoginUser ctx (CULong h) (CULong userType) pPin (CULong pinLen)
+    pName (CULong nameLen) =
   withStdCtx ctx $ \inst -> do
     usdtRv <- case userType of
-      0 -> loginAs inst "so" (Just . scSoPin)
-      1 -> loginAs inst "user" scUserPin
-      2 -> loginAs inst "context" scUserPin
+      0 -> loginAs inst "so" "so" (Just . scSoPin)
+      1 -> loginAs inst "user" "user" scUserPin
+      2 -> loginAs inst "context" "user" scUserPin
       _ -> pure ckrUserTypeInvalid
     usdtPolicyOnly F_Login usdtRv
   where
-    loginAs :: StdInstance -> ByteString -> (ServingCredential -> Maybe ByteString) -> IO CULong
-    loginAs inst who pick
+    -- The length decides first, so no unbounded name is read.
+    nameMatches :: ByteString -> IO Bool
+    nameMatches name
+      | nameLen == 0 = pure True
+      | nameLen /= fromIntegral (BS.length name) = pure False
+      | otherwise = (== name) <$> BS.packCStringLen (castPtr pName, BS.length name)
+    loginAs
+      :: StdInstance -> ByteString -> ByteString
+      -> (ServingCredential -> Maybe ByteString) -> IO CULong
+    loginAs inst who name pick
       | pPin == nullPtr && pinLen /= 0 = pure ckrArgsBad
+      | pName == nullPtr && nameLen /= 0 = pure ckrArgsBad
       | pinLen > maxPinBytes = pure ckrArgsBad
       | otherwise = do
           pin <- if pinLen == 0
             then pure BS.empty
             else BS.packCStringLen (castPtr pPin, fromIntegral pinLen)
+          nameOk <- nameMatches name
           m0 <- snapshotModel (siEnv inst)
           mExpected <- case lookupSession m0 (SessionId (fromIntegral h)) of
             -- Unknown session: the plan refuses below, so the
@@ -4042,7 +4065,7 @@ haskokiStdLogin ctx (CULong h) (CULong userType) pPin (CULong pinLen) =
             Right Nothing -> pure ckrUserPinNotInitialized
             Right (Just expected) -> do
               let verdict
-                    | pinsMatch pin expected = "ok"
+                    | pinsMatch pin expected && nameOk = "ok"
                     | otherwise = "bad"
                   req = Request Pkcs11_3_2 F_Login
                     (Just (SessionId (fromIntegral h))) Nothing
