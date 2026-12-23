@@ -79,10 +79,8 @@ WORKDIR /home/$USERNAME
 COPY --from=openssl-build /opt/openssl-4.1.0 /opt/openssl-4.1.0
 ENV OPENSSL4_PREFIX=/opt/openssl-4.1.0
 
-# Project layer: copy the package, fetch Hackage index, build + test so the
-# image carries compiled deps and works offline on the next machine.
-# Dependencies only: the source is mounted at run time, so a source edit
-# never invalidates this image.
+# Compiled dependencies, so builds are quick and work offline. The source is
+# mounted at run time, so a source edit never invalidates this image.
 WORKDIR /tmp/deps
 COPY --chown=$UID:$GID haskoki.cabal cabal.project cabal.project.freeze ./
 COPY --chown=$UID:$GID client/haskoki-client.cabal client/

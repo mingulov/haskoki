@@ -285,7 +285,9 @@ jobs:
           subject-name: ghcr.io/mingulov/haskoki-demo
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
-      - name: Create the release, then move latest
+      # The release comes last: until it exists, re-running this job repairs
+      # any step that failed.
+      - name: Move latest, then create the release
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
@@ -296,7 +298,7 @@ jobs:
             printf '\n---\nImage: `%s@%s`\n\n' "$IMAGE" "$DIGEST"
             printf 'Check where a download was built: `gh attestation verify FILE -R %s`\n' "$GITHUB_REPOSITORY"
           } > notes.md
-          gh release create "v$VERSION" assets/* --target "$GITHUB_SHA" \
-            --title "haskoki v$VERSION" --notes-file notes.md
           docker tag "$IMAGE:v$VERSION" "$IMAGE:latest"
           docker push "$IMAGE:latest"
+          gh release create "v$VERSION" assets/* --target "$GITHUB_SHA" \
+            --title "haskoki v$VERSION" --notes-file notes.md

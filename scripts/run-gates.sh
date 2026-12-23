@@ -46,8 +46,11 @@ git -C "$CHECKER" rev-parse --quiet --verify "$PIN^{commit}" >/dev/null || git -
 [ "$(git -C "$CHECKER" rev-parse HEAD)" = "$PIN" ] || { echo "$CHECKER is not at $PIN"; exit 1; }
 docker run --rm --network host -v "$PWD:/work" -v "$(realpath "$CHECKER"):/checker:ro" -w /work \
   -e PKCS11_CHECK_DIR=/checker ubuntu:26.04 bash -c "
+    set -e
     bash scripts/ci-setup-checker.sh
-    bash scripts/ci-pkcs11-lane.sh fast dist-release/haskoki-$VER out/fast/results.json
-    chown -R $(id -u):$(id -g) out"
+    rc=0
+    bash scripts/ci-pkcs11-lane.sh fast dist-release/haskoki-$VER out/fast/results.json || rc=\$?
+    chown -R $(id -u):$(id -g) out
+    exit \$rc"
 python3 scripts/check-pkcs11-baseline.py spec/pkcs11-check/fast.json out/fast/results.json
 echo "GATES: all passing"

@@ -89,7 +89,7 @@ isolated static prefix through a git-ignored `cabal.project.local`.
 
 Download `haskoki-<version>.tar.gz` from
 [GitHub Releases](https://github.com/mingulov/haskoki/releases), with its
-manifest and checksums. The archive contains the main package and seven test
+checksums. The archive contains the main package and seven test
 suites; the separate test client ships its own source archive (below).
 With the native prerequisites above, or a prepared developer image:
 

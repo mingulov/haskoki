@@ -199,8 +199,7 @@ the restart, was not a proxy issue: it was the Haskoki `CKA_PRIVATE`
 defect described above, now fixed.
 
 All four are recorded in `proxy_owned_divergences` of the
-[findings ledger](../spec/findings-ledger.json), whose gate checks that
-each introducing commit is an ancestor of the checked-out tree.
+[findings ledger](../spec/findings-ledger.json).
 
 ## Ledger rows
 
