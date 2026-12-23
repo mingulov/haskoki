@@ -764,7 +764,7 @@ caseKeygen = do
   assertBool "rsa deterministic across same-seed backends"
     (rpriv == rprivB && rpub == rpubB)
   assertBool "rsa halves differ" (rpriv /= rpub)
-  expectBadParam "rsa-1024 refused" =<< generateKey envF (GenRSA 1024 65537)
+  expectBadParam "rsa-1023 refused" =<< generateKey envF (GenRSA 1023 65537)
   expectBadParam "rsa even exponent refused" =<< generateKey envF (GenRSA 2048 4)
   mapM_ closeBackend [envA, envB, envC, envD, envE, envF, envG]
 

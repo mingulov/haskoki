@@ -487,11 +487,11 @@ instance CryptoBackend Synthetic where
         | otherwise -> pure (B.EngineFail
             (BackendUnsupported "generateKey" ("not in synthetic set: " ++ show spec)))
       GenRSA bits e
-        | bits `elem` [2048, 3072, 4096]
+        | bits >= 1024, bits <= 4096, even bits
         , e >= 3, odd e, e < 256 ^ (8 :: Int) ->
             pure (B.EngineOk (genRsaPair seed ctr bits e))
         | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
-            ("RSA keygen needs 2048/3072/4096 bits and an odd exponent 3..2^64-1: "
+            ("RSA keygen needs 1024 to 4096 bits and an odd exponent 3..2^64-1: "
               ++ show spec)))
       GenDSAParams p q ->
         pure (B.EngineOk (KeyDer (synthDsaParams seed ctr p q), Nothing))
@@ -666,7 +666,7 @@ synthCapsBuild () = forceCaps BackendCaps
        , ("RSA-OAEP", "deterministic labeled modulus-wide envelope; 8-byte tag; label free")
        , ("ECDH", "deterministic test agreement; 72-byte max-width secrets")
        , ("ECDH-COFACTOR", "deterministic test agreement; cofactor bit in domain")
-       , ("keygen", "GenSym AES 16/24/32 bytes; GenSym DES3 16/24 bytes; GenSym HOTP 16-64 bytes; GenSym GENERIC 1-255 bytes; GenSym BLAKE2B-512-HMAC 1-255 bytes; GenSym sweep labels per symKeygenBounds; GenEC pairs on all 22 covered curves; GenRSA 2048/3072/4096-bit pairs (odd exponent 3..2^64-1); GenDSAParams approved (L,N) pairs; GenDSAKeypair opaque pairs; GenDHKeypair opaque pairs; GenEdDSAKeypair opaque pairs; GenXDHKeypair opaque pairs; GenMLDSA opaque pairs; GenSLHDSA opaque pairs; GenMLKEM pairs")
+       , ("keygen", "GenSym AES 16/24/32 bytes; GenSym DES3 16/24 bytes; GenSym HOTP 16-64 bytes; GenSym GENERIC 1-255 bytes; GenSym BLAKE2B-512-HMAC 1-255 bytes; GenSym sweep labels per symKeygenBounds; GenEC pairs on all 22 covered curves; GenRSA 1024 to 4096-bit pairs (odd exponent 3..2^64-1); GenDSAParams approved (L,N) pairs; GenDSAKeypair opaque pairs; GenDHKeypair opaque pairs; GenEdDSAKeypair opaque pairs; GenXDHKeypair opaque pairs; GenMLDSA opaque pairs; GenSLHDSA opaque pairs; GenMLKEM pairs")
        , ("KEM", "deterministic test construction; standard ct lengths, 32-byte secrets")
        ])
   }

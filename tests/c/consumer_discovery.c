@@ -539,7 +539,7 @@ int main(int argc, char **argv) {
      * standard names (bytes for most secret keys; bits for RSA
      * moduli, EC fields, generic secrets, RC2 and RC4). */
     static const struct { CK_MECHANISM_TYPE mech; CK_ULONG lo, hi; } gens[] = {
-      { CKM_RSA_PKCS_KEY_PAIR_GEN, 2048, 4096 },
+      { CKM_RSA_PKCS_KEY_PAIR_GEN, 1024, 4096 },
       { CKM_EC_KEY_PAIR_GEN, 160, 571 },
       { CKM_EC_KEY_PAIR_GEN_W_EXTRA_BITS, 160, 571 },
       { CKM_AES_KEY_GEN, 16, 32 },

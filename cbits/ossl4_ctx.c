@@ -1878,7 +1878,8 @@ int hsk_ossl4_rsa_gen_keypair(OSSL_LIB_CTX *ctx, int bits,
         propq == NULL || priv_der == NULL || priv_len == NULL ||
         pub_der == NULL || pub_len == NULL)
         return HSK_OSSL4_ERR_BADPARAM;
-    if (bits != 2048 && bits != 3072 && bits != 4096)
+    /* An odd size from 2048 up would be rounded down silently. */
+    if (bits < 1024 || bits > 4096 || bits % 2 != 0)
         return HSK_OSSL4_ERR_BADPARAM;
     if ((e_be[e_len - 1] & 1) == 0)
         return HSK_OSSL4_ERR_BADPARAM;

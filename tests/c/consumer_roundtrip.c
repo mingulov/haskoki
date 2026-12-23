@@ -1590,11 +1590,11 @@ int main(int argc, char **argv) {
       CHECKC(rv == CKR_ATTRIBUTE_TYPE_INVALID &&
                  get[0].ulValueLen == CK_UNAVAILABLE_INFORMATION,
              "RSA private modulus bits invalid");
-      bits = 1024;
+      bits = 512;
       pub = 0;
       priv = 0;
       rv = f->C_GenerateKeyPair(ksess, &kgm, pubT, 4, privT, 3, &pub, &priv);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "RSA-1024 refused");
+      CHECKC(rv == CKR_KEY_SIZE_RANGE, "RSA-512 refused");
       CHECKC(pub == 0 && priv == 0, "refused pairgen writes no handles");
     }
     /* EC P-256 pairgen is real (spec real: tested): the pair
