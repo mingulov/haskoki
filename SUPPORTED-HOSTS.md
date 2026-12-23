@@ -193,9 +193,10 @@ exits via `_exit`, parent unaffected) runs in every
   the same records in process memory only. Session objects are
   never stored; handles are minted by the live model on reload.
   The store path is explicit in config (SQLite without a path
-  refuses the open) and single-writer (a second concurrent open
-  refuses `C_Initialize`). The store database and its `.lock` file
-  are created mode 0600; a trace file takes the umask default.
+  refuses the open). Several processes can use one store at the same
+  time, on a local file system; NFS is not supported (see
+  docs/operations-notes.md, Several processes on one token). The store
+  database is created mode 0600; a trace file takes the umask default.
   Stores from v0.4 and earlier need one `haskoki-ctl store migrate`
   (schema 3); see docs/operations-notes.md, Upgrade, backup and
   recovery.

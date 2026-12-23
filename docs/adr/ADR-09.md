@@ -1,6 +1,6 @@
 # ADR-09 — Memory and one SQLite file
 
-Status: Accepted
+Status: Accepted; "one active writer" replaced by ADR-25
 
 Source: the upstream Haskell PKCS#11 design archive, decisions-and-risks chapter (imported verbatim; the archive is not kept in git).
 
