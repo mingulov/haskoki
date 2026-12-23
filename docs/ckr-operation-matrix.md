@@ -177,7 +177,7 @@ tree, not carried-over figures.
 
 | Recipe spec | Covers | Codes cited | Refusal hits |
 | --- | --- | --- | --- |
-| `RecipeByteOpsSpec.hs` | Byte-op recipe pins (slice 11k). | `CKR_ARGUMENTS_BAD` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_TEMPLATE_INCOMPLETE` | 39 |
+| `RecipeByteOpsSpec.hs` | Byte-op recipe pins (slice 11k). | `CKR_ARGUMENTS_BAD` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_TEMPLATE_INCOMPLETE` | 38 |
 | `RecipeCbcMacSpec.hs` | CBC-MAC recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 12 |
 | `RecipeCcmSpec.hs` | AES-CCM AEAD recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 20 |
 | `RecipeChacha20Spec.hs` | ChaCha20 stream + ChaCha20-Poly1305 AEAD recipe tests. | `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 51 |
@@ -206,7 +206,7 @@ tree, not carried-over figures.
 | `RecipeRsaSpec.hs` | RSA PKCS#1 v1.5 recipe tests. | `CKR_ARGUMENTS_BAD` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` | 36 |
 | `RecipeRsaX931Spec.hs` | RSA-X9.31 recipe tests (slice 11o, stage 1). | — | 9 |
 | `RecipeSlhDsaSpec.hs` | SLH-DSA recipe tests. | `CKR_BUFFER_TOO_SMALL` `CKR_DATA_LEN_RANGE` `CKR_KEY_HANDLE_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_NOT_INITIALIZED` | 66 |
-| `RecipeSp800108Spec.hs` | SP 800-108 recipe tests. | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_SIZE_RANGE` | 44 |
+| `RecipeSp800108Spec.hs` | SP 800-108 recipe tests. | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_PARAM_INVALID` | 48 |
 | `RecipeSsl3Spec.hs` | SSL3 recipe pins (slice 11n, stage 1: codec/table/validation). | — | 11 |
 | `RecipeTlsKdfSpec.hs` | TLS-KDF recipe pins (slice 11i). | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` | 30 |
 | `RecipeTlsKeyMatSpec.hs` | TLS key-material recipe pins (slice 11l). | `CKR_ARGUMENTS_BAD` `CKR_KEY_TYPE_INCONSISTENT` `CKR_TEMPLATE_INCONSISTENT` | 29 |
@@ -243,7 +243,7 @@ as negatives).
 | `CKR_SIGNATURE_LEN_RANGE` | 2 |
 | `CKR_USER_NOT_LOGGED_IN` | 7 |
 
-Key-management specs: 352 non-OK literal occurrences across 13
+Key-management specs: 353 non-OK literal occurrences across 13
 files (per-file code sets cited, `CKR_OK` excluded).
 
 | Spec file | Non-OK occurrences | Codes cited |
@@ -259,7 +259,7 @@ files (per-file code sets cited, `CKR_OK` excluded).
 | `tests/model/KeyManagement/Part4.hs` | 23 | `CKR_ARGUMENTS_BAD` `CKR_ENCRYPTED_DATA_INVALID` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_UNEXTRACTABLE` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_USER_NOT_LOGGED_IN` `CKR_WRAPPED_KEY_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
 | `tests/model/KeyManagement/Part5.hs` | 103 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_FUNCTION_FAILED` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` |
 | `tests/model/KeyManagement/Part6.hs` | 7 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCONSISTENT` |
-| `tests/model/KeyManagement/Premaster.hs` | 164 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_LEN_RANGE` `CKR_DOMAIN_PARAMS_INVALID` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
+| `tests/model/KeyManagement/Premaster.hs` | 165 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_LEN_RANGE` `CKR_DOMAIN_PARAMS_INVALID` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
 | `tests/model/KeyManagement/TC03f.hs` | 2 | `CKR_ATTRIBUTE_READ_ONLY` |
 
 ## Serving-code inventory
@@ -293,8 +293,8 @@ call sites above); the rest serve the code at the edge.
 | Occurrence | Role | Line |
 | --- | --- | --- |
 | `core/Haskoki/Operation/Cipher.hs:49` | export | `, interpretError` |
-| `core/Haskoki/Operation/Cipher.hs:644` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
-| `core/Haskoki/Operation/Cipher.hs:714` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Cipher.hs:636` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
+| `core/Haskoki/Operation/Cipher.hs:706` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Digest.hs:37` | export | `, interpretError` |
 | `core/Haskoki/Operation/Digest.hs:294` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Digest.hs:323` | call site (serving) | `, denyOutcomeR (mkDeny (interpretError fid (TyCrypto err)) ("digest feed failed: " ++ show err))` |
@@ -354,15 +354,15 @@ them. Shapes mined live, per file:
 | `core/Haskoki/Operation/Signature.hs` | 49 | `CKR_ARGUMENTS_BAD` `CKR_DATA_INVALID` `CKR_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_MECHANISM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_SIGNATURE_LEN_RANGE` |
 | `core/Haskoki/Operation.hs` | 59 | `CKR_ARGUMENTS_BAD` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_USER_NOT_LOGGED_IN` |
 
-#### `KeyDeny` literals (361 sites)
+#### `KeyDeny` literals (362 sites)
 
 | File | Sites | Codes |
 | --- | --- | --- |
 | `core/Haskoki/Operation/Derive/Resolution.hs` | 14 | `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_TYPE_INCONSISTENT` |
-| `core/Haskoki/Operation/Derive.hs` | 107 | `CKR_ARGUMENTS_BAD` `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
+| `core/Haskoki/Operation/Derive.hs` | 108 | `CKR_ARGUMENTS_BAD` `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
 | `core/Haskoki/Operation/Kem.hs` | 20 | `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_TYPE_INCONSISTENT` `CKR_MECHANISM_INVALID` `CKR_TEMPLATE_INCONSISTENT` `CKR_UNWRAPPING_KEY_HANDLE_INVALID` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_WRAPPED_KEY_LEN_RANGE` |
 | `core/Haskoki/Operation/KeyManagement/Currency.hs` | 3 | `CKR_ATTRIBUTE_READ_ONLY` `CKR_TEMPLATE_INCOMPLETE` |
-| `core/Haskoki/Operation/KeyManagement/Keygen.hs` | 106 | `CKR_CURVE_NOT_SUPPORTED` `CKR_DOMAIN_PARAMS_INVALID` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
+| `core/Haskoki/Operation/KeyManagement/Keygen.hs` | 106 | `CKR_CURVE_NOT_SUPPORTED` `CKR_DOMAIN_PARAMS_INVALID` `CKR_KEY_SIZE_RANGE` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
 | `core/Haskoki/Operation/KeyManagement/Template.hs` | 38 | `CKR_KEY_TYPE_INCONSISTENT` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` |
 | `core/Haskoki/Operation/KeyManagement/Wrap.hs` | 34 | `CKR_ARGUMENTS_BAD` `CKR_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_UNEXTRACTABLE` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_WRAPPED_KEY_LEN_RANGE` |
 | `core/Haskoki/Operation/KeyManagement/WrapComp.hs` | 37 | `CKR_ARGUMENTS_BAD` `CKR_DATA_LEN_RANGE` `CKR_GENERAL_ERROR` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_TEMPLATE_INCOMPLETE` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
@@ -378,11 +378,11 @@ them. Shapes mined live, per file:
 | `core/Haskoki/Operation/Signature.hs` | 9 | `CKR_BUFFER_TOO_SMALL` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` |
 | `core/Haskoki/Operation.hs` | 1 | `CKR_BUFFER_TOO_SMALL` |
 
-Grand per-code histogram across all four denial shapes (661):
+Grand per-code histogram across all four denial shapes (662):
 
 | Code | Occurrences |
 | --- | --- | --- |
-| `CKR_ARGUMENTS_BAD` | 100 |
+| `CKR_ARGUMENTS_BAD` | 99 |
 | `CKR_ATTRIBUTE_READ_ONLY` | 2 |
 | `CKR_BUFFER_TOO_SMALL` | 13 |
 | `CKR_CURVE_NOT_SUPPORTED` | 1 |
@@ -396,11 +396,11 @@ Grand per-code histogram across all four denial shapes (661):
 | `CKR_KEY_FUNCTION_NOT_PERMITTED` | 21 |
 | `CKR_KEY_HANDLE_INVALID` | 12 |
 | `CKR_KEY_NOT_WRAPPABLE` | 1 |
-| `CKR_KEY_SIZE_RANGE` | 5 |
-| `CKR_KEY_TYPE_INCONSISTENT` | 24 |
+| `CKR_KEY_SIZE_RANGE` | 7 |
+| `CKR_KEY_TYPE_INCONSISTENT` | 25 |
 | `CKR_KEY_UNEXTRACTABLE` | 1 |
 | `CKR_MECHANISM_INVALID` | 30 |
-| `CKR_MECHANISM_PARAM_INVALID` | 48 |
+| `CKR_MECHANISM_PARAM_INVALID` | 49 |
 | `CKR_OBJECT_HANDLE_INVALID` | 1 |
 | `CKR_OPERATION_ACTIVE` | 20 |
 | `CKR_OPERATION_NOT_INITIALIZED` | 42 |
@@ -410,7 +410,7 @@ Grand per-code histogram across all four denial shapes (661):
 | `CKR_SIGNATURE_INVALID` | 8 |
 | `CKR_SIGNATURE_LEN_RANGE` | 2 |
 | `CKR_TEMPLATE_INCOMPLETE` | 37 |
-| `CKR_TEMPLATE_INCONSISTENT` | 131 |
+| `CKR_TEMPLATE_INCONSISTENT` | 129 |
 | `CKR_TOKEN_NOT_PRESENT` | 5 |
 | `CKR_UNWRAPPING_KEY_HANDLE_INVALID` | 2 |
 | `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` | 2 |
