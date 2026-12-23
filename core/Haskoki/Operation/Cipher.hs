@@ -204,10 +204,9 @@ encryptInput mech spec buf
 -- unit buffers to the final.
 -- Framed block ciphers
 -- stream every block the padding rules release: unpadded modes
--- emit all full blocks both directions; padded encrypt holds back
--- the trailing partial block (or one full block when aligned, the
--- pad companion being undecided); padded decrypt always holds the
--- last block (it carries the pad). The streaming width is the
+-- emit all full blocks both directions, and so does padded encrypt
+-- (the pad block follows even an aligned input); padded decrypt
+-- always holds the last block (it carries the pad). The width is the
 -- recipe block width (never the unit stream shape: CTR updates
 -- stream whole counter blocks and retain the partial tail, since
 -- a counter-block chain cannot name a mid-block offset; the tail
@@ -225,18 +224,11 @@ cipherUpdateSplit mech spec dir total
   | isXtsMech mech = (0, total)
   | isRc4Mech mech = (0, total)
   | isEcb = (total - total `mod` block, total `mod` block)
-  | csPad spec = case dir of
-      DirEncrypt
-        | total < block -> (0, total)
-        | r == 0 -> (total - block, block)
-        | otherwise -> (total - r, r)
-      DirDecrypt
-        | total < 2 * block -> (0, total)
-        | otherwise -> (total - hold, hold)
+  | csPad spec, DirDecrypt <- dir =
+      if total < 2 * block then (0, total) else (total - hold, hold)
   | otherwise = (total - total `mod` block, total `mod` block)
   where
     block = streamBlock mech spec
-    r = total `mod` block
     hold = block + (total - block) `mod` block
     isEcb = maybe False ((== 0) . crIvBytes) (cipherRecipeFor mech)
 

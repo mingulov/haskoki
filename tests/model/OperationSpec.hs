@@ -1189,11 +1189,11 @@ caseUpdateSplitTable = do
       assertEqual ("cbc dec " ++ show total) want
         (cipherUpdateSplit cbc plain DirDecrypt total)
     ) [(0, (0, 0)), (15, (0, 15)), (16, (16, 0)), (31, (16, 15)), (32, (32, 0))]
-  -- Padded encrypt holds the trailing partial block (or one full
-  -- block when aligned: the pad companion is undecided).
+  -- Padded encrypt gives out every full block at once: the pad
+  -- block follows them whether or not the input ends aligned.
   mapM_ (\(total, want) -> assertEqual ("pad enc " ++ show total) want
     (cipherUpdateSplit cbc padded DirEncrypt total)
-    ) [(0, (0, 0)), (15, (0, 15)), (16, (0, 16)), (31, (16, 15)), (32, (16, 16)), (33, (32, 1))]
+    ) [(0, (0, 0)), (15, (0, 15)), (16, (16, 0)), (31, (16, 15)), (32, (32, 0)), (33, (32, 1))]
   -- Padded decrypt always holds the last block (it carries the pad).
   mapM_ (\(total, want) -> assertEqual ("pad dec " ++ show total) want
     (cipherUpdateSplit cbc padded DirDecrypt total)
