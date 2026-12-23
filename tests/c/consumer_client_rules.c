@@ -440,6 +440,33 @@ static void check_value(void) {
   }
 }
 
+/* Every object has its own CKA_UNIQUE_ID, assigned by the token
+ * (4.4.1). A search by it finds exactly that object. */
+static void unique_id(void) {
+  static const CK_BYTE value[16] = {3};
+  CK_OBJECT_HANDLE a = import_key(CKK_AES, value, sizeof(value));
+  CK_OBJECT_HANDLE b = import_key(CKK_AES, value, sizeof(value));
+  CK_OBJECT_HANDLE copy = 0, found[4];
+  CK_BYTE ia[64], ib[64], ic[64];
+  CK_ULONG na = read_attr(a, CKA_UNIQUE_ID, ia, sizeof(ia));
+  CK_ULONG nb = read_attr(b, CKA_UNIQUE_ID, ib, sizeof(ib)), n = 0;
+  CK_ATTRIBUTE q = {CKA_UNIQUE_ID, ia, na};
+  CHECK(na > 0 && nb > 0 && (na != nb || memcmp(ia, ib, na) != 0),
+        "unique id: missing or shared");
+  CHECK_RV(f->C_FindObjectsInit(s, &q, 1), CKR_OK, "unique id: find init");
+  CHECK_RV(f->C_FindObjects(s, found, COUNT(found), &n), CKR_OK,
+           "unique id: find");
+  CHECK(n == 1 && found[0] == a, "unique id: found %lu objects", n);
+  CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "unique id: find final");
+  CHECK_RV(f->C_CopyObject(s, a, NULL, 0, &copy), CKR_OK, "unique id: copy");
+  n = read_attr(copy, CKA_UNIQUE_ID, ic, sizeof(ic));
+  CHECK(n > 0 && (n != na || memcmp(ia, ic, n) != 0), "unique id: copied");
+  CHECK_RV(f->C_CopyObject(s, a, &q, 1, &copy), CKR_ATTRIBUTE_READ_ONLY,
+           "unique id: in a copy template");
+  CHECK_RV(f->C_SetAttributeValue(s, a, &q, 1), CKR_ATTRIBUTE_READ_ONLY,
+           "unique id: set");
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -474,6 +501,7 @@ int main(int argc, char **argv) {
   des2_key();
   ctr_bits();
   check_value();
+  unique_id();
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);

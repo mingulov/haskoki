@@ -1622,8 +1622,8 @@ maxTemplateAttrs = fromIntegral maxTemplateEntries
 
 -- | Template-frame faults: truncation (short header, short record,
 -- value overrun, trailing bytes), count past 'maxTemplateAttrs',
--- an unknown attribute-type id, or a value that misses its owning
--- type's shape. Callers map truncation to @CKR_ARGUMENTS_BAD@,
+-- an unknown attribute-type id, a value that misses its owning
+-- type's shape, or an attribute that only the token assigns. Callers map truncation to @CKR_ARGUMENTS_BAD@,
 -- unknown types to @CKR_ATTRIBUTE_TYPE_INVALID@, and bad values to
 -- @CKR_TEMPLATE_INCONSISTENT@ (a wrongly shaped value contradicts
 -- its type).
@@ -1632,6 +1632,7 @@ data FrameError
   | FrameTooManyAttrs
   | FrameUnknownType !Word64
   | FrameBadValue !AttributeType
+  | FrameReadOnly !AttributeType
   deriving (Eq, Show)
 
 -- | Parse one template frame: @count:u64le@ then @count@ records of
@@ -1674,9 +1675,15 @@ parseCreationFrame = parseTemplateFrameWith decodeCreationRecords
 
 -- | Decode the records of a template that creates an object. A token
 -- without @CKA_CHECK_VALUE@ support ignores it there (PKCS#11 v3.2
--- section 4.11).
+-- section 4.11). The token assigns @CKA_UNIQUE_ID@ itself (section
+-- 4.4.1).
 decodeCreationRecords :: [(Word64, ByteString)] -> Either FrameError [(AttributeType, AttributeValue)]
-decodeCreationRecords = decodeFrameRecords . filter ((/= Just "CKA_CHECK_VALUE") . attributeNameById . fst)
+decodeCreationRecords recs = do
+  entries <- decodeFrameRecords
+    (filter ((/= Just "CKA_CHECK_VALUE") . attributeNameById . fst) recs)
+  if any ((== AttrUniqueId) . fst) entries
+    then Left (FrameReadOnly AttrUniqueId)
+    else Right entries
 
 -- | Decode raw template records (native type id, value bytes) in
 -- order: the one value decoder for every caller template, shared
@@ -3380,6 +3387,7 @@ frameErrorRV FrameTruncated = ckrArgsBad
 frameErrorRV FrameTooManyAttrs = ckrArgsBad
 frameErrorRV (FrameUnknownType _) = ckrAttrTypeInvalid
 frameErrorRV (FrameBadValue _) = ckrTemplateInconsistent
+frameErrorRV (FrameReadOnly _) = stdRvOf CKR_ATTRIBUTE_READ_ONLY
 
 -- | Decode one 8-byte big-endian word (engine handle/length
 -- outputs); anything else fails closed.

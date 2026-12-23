@@ -82,6 +82,7 @@ attrName t = case t of
   AttrNeverExtractable -> "never_extractable"
   AttrLocal -> "local"
   AttrKeyGenMechanism -> "key_gen_mechanism"
+  AttrUniqueId -> "unique_id"
 
 -- | Name back to type; unknown names fail.
 nameAttr :: String -> Maybe AttributeType
@@ -147,6 +148,7 @@ nameAttr s = case s of
   "never_extractable" -> Just AttrNeverExtractable
   "local" -> Just AttrLocal
   "key_gen_mechanism" -> Just AttrKeyGenMechanism
+  "unique_id" -> Just AttrUniqueId
   _ -> Nothing
 
 -- | Encode one attribute value: bools as JSON booleans, unsigned
@@ -223,6 +225,7 @@ decodeAttrValue t j = case t of
   AttrNeverExtractable -> boolOf j
   AttrLocal -> boolOf j
   AttrKeyGenMechanism -> ulongOf j
+  AttrUniqueId -> bytesOf j
   where
     boolOf (JBool b) = Just (ValBool b)
     boolOf _ = Nothing
