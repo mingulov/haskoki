@@ -511,6 +511,30 @@ int main(int argc, char **argv) {
                          CKF_MESSAGE_DECRYPT),
         "AES_CBC_PAD info: 16..32, encrypt/decrypt, message encrypt/decrypt");
   {
+    /* EC mechanisms: the field sizes of the curves they serve. */
+    static const struct { CK_MECHANISM_TYPE mech; CK_ULONG lo, hi; } ec[] = {
+      { CKM_ECDSA, 160, 571 }, { CKM_ECDSA_SHA1, 160, 571 },
+      { CKM_ECDSA_SHA224, 160, 571 }, { CKM_ECDSA_SHA256, 160, 571 },
+      { CKM_ECDSA_SHA384, 160, 571 }, { CKM_ECDSA_SHA512, 160, 571 },
+      { CKM_ECDSA_SHA3_224, 160, 571 }, { CKM_ECDSA_SHA3_256, 160, 571 },
+      { CKM_ECDSA_SHA3_384, 160, 571 }, { CKM_ECDSA_SHA3_512, 160, 571 },
+      { CKM_ECDH1_DERIVE, 160, 571 },
+      { CKM_ECDH1_COFACTOR_DERIVE, 160, 571 },
+      { CKM_ECDH_AES_KEY_WRAP, 160, 571 },
+      { CKM_ECDH_COF_AES_KEY_WRAP, 160, 571 },
+      { CKM_ECDH_X_AES_KEY_WRAP, 255, 448 },
+      { CKM_EDDSA, 255, 448 },
+    };
+    size_t i;
+    for (i = 0; i < sizeof(ec) / sizeof(ec[0]); i++) {
+      rv = tbl32->C_GetMechanismInfo(slotsL[0], ec[i].mech, &mi);
+      CHECK(rv == CKR_OK && mi.ulMinKeySize == ec[i].lo &&
+                 mi.ulMaxKeySize == ec[i].hi,
+             "EC info 0x%lx: %lu..%lu", ec[i].mech, mi.ulMinKeySize,
+             mi.ulMaxKeySize);
+    }
+  }
+  {
     /* Key generators: each in the unit its own section of the
      * standard names (bytes for most secret keys; bits for RSA
      * moduli, EC fields, generic secrets, RC2 and RC4). */
