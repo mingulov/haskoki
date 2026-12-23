@@ -1791,8 +1791,12 @@ caseDsaStamp = do
         (Map.lookup AttrPrimeBits (poAttrs po'))
       assertEqual "subprime bits" (Just (ValULong 160))
         (Map.lookup AttrSubprimeBits (poAttrs po'))
+      assertEqual "generated on the token" (Just (ValBool True))
+        (Map.lookup AttrLocal (poAttrs po'))
     Nothing -> assertFailure "DER params must stamp"
-  assertEqual "opaque params pass through" (Just params)
+  -- Opaque material has no components to stamp, only the origin.
+  assertEqual "opaque params keep their attributes"
+    (Just params { poAttrs = Map.insert AttrLocal (ValBool True) (poAttrs params) })
     (stampParamsObject params "HKS1params")
   -- Non-params classes pass through untouched.
   let secret = pendingFromAttrs st (Map.fromList

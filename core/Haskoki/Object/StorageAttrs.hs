@@ -113,6 +113,33 @@ isPublicKeyClass attrs = case Map.lookup AttrClass attrs of
   Just (ValULong c) -> c == ckoPublicKey
   _ -> False
 
+-- | Defaults every key class shares: an empty identifier and no
+-- validity dates.
+commonKeyDefaults :: [(AttributeType, AttributeValue)]
+commonKeyDefaults =
+  [ (AttrId, ValBytes BS.empty)
+  , (AttrStartDate, ValBytes BS.empty)
+  , (AttrEndDate, ValBytes BS.empty)
+  ]
+
+-- | The attributes only one key class owns. An absent usage flag is
+-- enforced as false ('policyFromObject'), so false is what it
+-- reports.
+privateOnlyDefaults, secretOnlyDefaults, publicOnlyDefaults
+  :: [(AttributeType, AttributeValue)]
+privateOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
+  [ AttrAlwaysAuthenticate, AttrDecrypt, AttrSign, AttrSignRecover
+  , AttrUnwrap, AttrDecapsulate ]
+secretOnlyDefaults = falseFlags
+  [ AttrTrusted, AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
+  , AttrWrap, AttrUnwrap ]
+publicOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
+  [ AttrTrusted, AttrEncrypt, AttrVerify, AttrVerifyRecover
+  , AttrWrap, AttrEncapsulate ]
+
+falseFlags :: [AttributeType] -> [(AttributeType, AttributeValue)]
+falseFlags ts = [(t, ValBool False) | t <- ts]
+
 -- | The reported key attributes a private or secret key object
 -- lacks: non-sensitive, unextractable, not derivable, with the
 -- weakest history/origin claim (no false never-extracted
@@ -160,23 +187,29 @@ publicKeyDefaults =
 -- @CKA_LABEL@ with the PKCS#11 empty default. Key objects
 -- additionally own the key attributes and gain 'keyDefaults' for
 -- the ones they lack; public keys gain 'publicKeyDefaults'
--- instead. Stored values always win. The view is computed per call
+-- instead; each class adds its own attributes. Domain parameters
+-- without a stored @CKA_LOCAL@ came from outside the token. Stored
+-- values always win. The view is computed per call
 -- and never stored, so stored records and their durable bytes are
 -- unchanged. @CKA_UNIQUE_ID@ is not modeled and stays unreported.
 -- Non-storage objects pass through unchanged.
 effectiveAttrs :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 effectiveAttrs attrs
-  | isPublicKeyClass attrs =
-      Map.union attrs (Map.union storageDefaults publicKeyDefaultMap)
-  | isKeyClass attrs = Map.union attrs (Map.union storageDefaults keyDefaultMap)
+  | isPublicKeyClass attrs = attrs `Map.union` storageDefaults `Map.union` publicKeyDefaultMap
+  | hasClass ckoPrivateKey = attrs `Map.union` storageDefaults `Map.union` privateKeyDefaultMap
+  | hasClass ckoSecretKey = attrs `Map.union` storageDefaults `Map.union` secretKeyDefaultMap
+  | hasClass (mustClassId "CKO_DOMAIN_PARAMETERS") =
+      attrs `Map.union` storageDefaults `Map.union` Map.singleton AttrLocal (ValBool False)
   | isStorageObject attrs = Map.union attrs storageDefaults
   | otherwise = attrs
   where
     storageDefaults = Map.fromList
       ((AttrLabel, ValBytes BS.empty)
         : [(t, ValBool d) | (t, d) <- storageFlagDefaults])
-    keyDefaultMap = Map.fromList keyDefaults
-    publicKeyDefaultMap = Map.fromList publicKeyDefaults
+    hasClass c = Map.lookup AttrClass attrs == Just (ValULong c)
+    privateKeyDefaultMap = Map.fromList (keyDefaults ++ commonKeyDefaults ++ privateOnlyDefaults)
+    secretKeyDefaultMap = Map.fromList (keyDefaults ++ commonKeyDefaults ++ secretOnlyDefaults)
+    publicKeyDefaultMap = Map.fromList (publicKeyDefaults ++ commonKeyDefaults ++ publicOnlyDefaults)
 
 -- | Effective protection flags for enforcement: the stored value,
 -- else the class default from 'effectiveAttrs' (public keys report

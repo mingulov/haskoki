@@ -145,6 +145,7 @@ spec = testGroup "objects and attributes"
   , testCase "key defaults: data objects unchanged" caseDataUnchanged
   , testCase "key defaults: public keys stay readable" casePublicKeysStayReadable
   , testCase "key defaults: CKA_DERIVE reads false where absent" caseDeriveDefaultReadFalse
+  , testCase "key defaults: standard attributes read on every key" caseStandardAttributeDefaults
   , testCase "key defaults: sealed private components never match" caseRsaPrivateFindWithholds
   , testCase "key defaults: public enforcement follows reported" casePublicEnforcementFollowsReported
   , testCase "key defaults: sealed value find stands alone" caseSealedValueFindStandsAlone
@@ -1654,6 +1655,61 @@ caseDeriveDefaultReadFalse = do
       assertEqual (tag ++ " derive read code") CKR_OK (pcCode pc)
       assertEqual (tag ++ " derive reads false")
         [encodeValue (ValBool False)] [outBytes o | o <- pcOutputs pc]
+
+-- | Attributes with a standard default read on keys that do not
+-- store them, a find on the default matches, and each class reports
+-- only its own attributes. Supplied values win.
+caseStandardAttributeDefaults :: IO ()
+caseStandardAttributeDefaults = do
+  (sid, m0) <- openSession seeded
+  (pcS, m1) <- runCommit m0 (createReq sid (secretAes (BS.replicate 16 7)))
+  hSec <- commitHandle pcS
+  (pcP, m2) <- runCommit m1 (createReq sid privateRsaLegacy)
+  hPriv <- commitHandle pcP
+  (pcU, m3) <- runCommit m2 (createReq sid publicRsa)
+  hPub <- commitHandle pcU
+  (pcD, m4) <- runCommit m3 (createReq sid
+    [(AttrClass, ValULong (mustClassId "CKO_DOMAIN_PARAMETERS")), (AttrKeyType, ValULong 1)])
+  hDom <- commitHandle pcD
+  (pcO, m5) <- runCommit m4 (createReq sid [classData, label "plain"])
+  hData <- commitHandle pcO
+  let empty = ValBytes BS.empty
+      no = ValBool False
+      common = [(AttrId, empty), (AttrStartDate, empty), (AttrEndDate, empty)]
+      private = (AttrSubject, empty) : [ (t, no) | t <-
+        [ AttrAlwaysAuthenticate, AttrDecrypt, AttrSign, AttrSignRecover
+        , AttrUnwrap, AttrDecapsulate ] ]
+      public = (AttrSubject, empty) : [ (t, no) | t <-
+        [ AttrTrusted, AttrEncrypt, AttrVerify, AttrVerifyRecover
+        , AttrWrap, AttrEncapsulate ] ]
+      secret = [ (t, no) | t <-
+        [ AttrTrusted, AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
+        , AttrWrap, AttrUnwrap ] ]
+      rows =
+        [ ("secret", hSec, common ++ secret)
+        , ("private", hPriv, common ++ private)
+        , ("public", hPub, common ++ public)
+        , ("domain parameters", hDom, [(AttrLocal, no)])
+        , ("data", hData, [])
+        ]
+      everything = map fst (common ++ private ++ public ++ secret) ++ [AttrLocal]
+  mapM_ (\(tag, h, owned) -> do
+    Just stored <- pure (osAttrs <$> resolveHandle m5 h)
+    mapM_ (\(t, v) -> if Map.member t stored then pure () else do
+      (pc, _) <- runCommit m5 (getReq sid h [t])
+      assertEqual (tag ++ " reads " ++ show t) [encodeValue v] [outBytes o | o <- pcOutputs pc]
+      (pcF, _) <- runCommit m5 (findReq sid [(t, v)])
+      found <- findHandles pcF
+      assertBool (tag ++ " found by " ++ show t) (h `elem` found)) owned
+    mapM_ (\t -> if Map.member t stored || t `elem` (AttrLocal : map fst owned) then pure () else do
+      (code, _) <- runReject m5 (getReq sid h [t])
+      assertEqual (tag ++ " lacks " ++ show t) CKR_ATTRIBUTE_TYPE_INVALID code) everything) rows
+  let given = [ (AttrAlwaysAuthenticate, ValBool True), (AttrStartDate, ValBytes "20260102")
+              , (AttrId, ValBytes "k1"), (AttrSignRecover, ValBool True) ]
+  (pcG, m6) <- runCommit m5 (createReq sid (privateRsaLegacy ++ given))
+  hG <- commitHandle pcG
+  (pcR, _) <- runCommit m6 (getReq sid hG (map fst given))
+  assertEqual "supplied values win" (map (encodeValue . snd) given) [outBytes o | o <- pcOutputs pcR]
 
 -- | A sealed RSA private key withholds every private component in
 -- find, not only the value: a guessed private exponent, prime,
