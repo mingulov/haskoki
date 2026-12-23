@@ -529,7 +529,7 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 
 ## Function contracts
 
-104 function contracts from spec/function-contracts.json 2 not-applicable, 84 planned-with-behavior, 18 unsupported-with-reason. The contract scope is planner/in-process reachability, NOT C-table routing, so the planner and C columns can differ.
+104 function contracts from spec/function-contracts.json 2 not-applicable, 86 planned-with-behavior, 16 unsupported-with-reason. The contract scope is planner/in-process reachability, NOT C-table routing, so the planner and C columns can differ.
 
 ### C hard refusals
 
@@ -553,8 +553,8 @@ The behavior column's unsupported/not-applicable rows, with their recorded reaso
 | C_CloseSession | 14 | served | planned-with-behavior |  |
 | C_CloseAllSessions | 15 | served | unsupported-with-reason | no close-all planning (single-session close only; served above the planner by the routed entry) |
 | C_GetSessionInfo | 16 | served | planned-with-behavior |  |
-| C_GetOperationState | 17 | hard refusal (C routing) | unsupported-with-reason | no C_GetOperationState framing; engine snapshot machinery is tested but unwired to this entry |
-| C_SetOperationState | 18 | hard refusal (C routing) | unsupported-with-reason | no C_SetOperationState framing; engine snapshot machinery is tested but unwired to this entry |
+| C_GetOperationState | 17 | hard refusal (C routing) | planned-with-behavior |  |
+| C_SetOperationState | 18 | hard refusal (C routing) | planned-with-behavior |  |
 | C_Login | 19 | served | planned-with-behavior |  |
 | C_Logout | 20 | served | planned-with-behavior |  |
 | C_CreateObject | 21 | served | planned-with-behavior |  |

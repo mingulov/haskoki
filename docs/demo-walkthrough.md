@@ -211,8 +211,10 @@ operation per session
 ([consumer_streaming](../tests/c/consumer_streaming.c)). The state holds no
 key bytes, so keyed operations need their key handle again. A live digest is
 saved through the backend's serialized hash state, which exists for SHA-2 and
-SHA-3 only. `CKR_STATE_UNSAVEABLE` answers other live digests, a digest that
-absorbed a key through `C_DigestKey`, and two independent operations at once.
+SHA-3 only. `CKR_STATE_UNSAVEABLE` answers other live digests and a digest that
+absorbed a key through `C_DigestKey`. A session with two independent operations
+active, such as a digest and an encryption, cannot be saved and also answers
+`CKR_STATE_UNSAVEABLE`.
 
 Sign/verify remain **STAY BUFFERED**: `sign`/`verify` take the full message,
 as do `macSign`/`macVerify` in [Backend.hs](../src/Haskoki/Engine/Backend.hs).
