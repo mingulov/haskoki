@@ -1930,7 +1930,7 @@ caseX931MessageInput = do
         args { iaOp = OpVerify }
   assertEqual "sign init" CKR_OK (ioCode iS)
   assertEqual "verify init" CKR_OK (ioCode iV)
-  mapM_ (\(label, input, code) -> do
+  mapM_ (\(label, input, code, nextCode) -> do
       let (_, _, signed) = planMessageOneShot opsS testSession MsgSign "s"
             (MsgOneShotSign BS.empty input)
           (_, _, verified) = planMessageOneShot opsV testSession MsgVerify "v"
@@ -1939,10 +1939,16 @@ caseX931MessageInput = do
             (MsgBegin BS.empty BS.empty)
           (_, _, ended) = planMessageNext opsB stB MsgSign
             (MsgNextSign BS.empty input True)
+          (opsW, stW, _) = planMessageBegin opsV testSession MsgVerify
+            (MsgBegin BS.empty BS.empty)
+          (_, _, checked) = planMessageNext opsW stW MsgVerify
+            (MsgNextVerify BS.empty input (Just "signature"))
       assertEqual (label ++ " one-shot sign") code (soCode signed)
       assertEqual (label ++ " one-shot verify") code (soCode verified)
-      assertEqual (label ++ " multipart sign") code (soCode ended))
-    [ ("digest", digest, CKR_OK)
-    , ("too long", long, CKR_DATA_LEN_RANGE)
-    , ("wrong identifier", wrongId, CKR_DATA_INVALID)
+      assertEqual (label ++ " multipart sign") nextCode (soCode ended)
+      assertEqual (label ++ " multipart verify") nextCode (soCode checked))
+    [ ("digest", digest, CKR_OK, CKR_OK)
+    , ("too long", long, CKR_DATA_LEN_RANGE, CKR_DATA_LEN_RANGE)
+    -- The Next calls do not list CKR_DATA_INVALID.
+    , ("wrong identifier", wrongId, CKR_DATA_INVALID, CKR_DATA_LEN_RANGE)
     ]

@@ -25,6 +25,7 @@ module Haskoki.Operation.Signature
   , retrySignFinal
   , isGenericPrehashMech
   , x931InputDeny
+  , x931MultiDeny
   , planVerifyUpdate
   , planVerifyOneShot
   , planVerifyFinal
@@ -38,6 +39,7 @@ module Haskoki.Operation.Signature
   , finishVerifyRecover
   ) where
 
+import Control.Applicative ((<|>))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Word (Word64)
@@ -157,6 +159,13 @@ x931InputDeny sc input = case rsaX931RawRefusal (commonMech sc) input of
   Just X931BadHashId -> Just (mkDeny CKR_DATA_INVALID
     "raw RSA X9.31 input carries another hash's identifier")
   Nothing -> Nothing
+
+-- | The same refusal from a call that ends a multipart operation or
+-- message: those do not list CKR_DATA_INVALID.
+x931MultiDeny :: SlotCommon -> ByteString -> Maybe StepDeny
+x931MultiDeny sc input = mkDeny CKR_DATA_LEN_RANGE
+  "raw RSA X9.31 input is not a digest for this call"
+    <$ rsaX931RawRefusal (commonMech sc) input
 
 -- | Generic pre-hash digest-length denial (spec Tables
 -- 283/293): the generic row signs a caller-hashed @PH(M)@ of
@@ -380,7 +389,8 @@ planSignFinal ops st _name = case withPlainSlot ops SlotSign of
         Nothing -> case gateDataCall st sc of
           GateDeny d ->
             (removeSingle SlotSign ops, st, denyOutcome d)
-          GateOk st' sc' -> case signLenDeny sc' (bufferedOf sc') of
+          GateOk st' sc' -> case x931MultiDeny sc' (bufferedOf sc')
+              <|> signLenDeny sc' (bufferedOf sc') of
             Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
             Nothing ->
               ( insertOp (mkActiveSign sc') ops
@@ -566,7 +576,8 @@ verifyFinal ops st sc sig
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
               (removeSingle SlotVerify ops, st, denyOutcome d)
-            GateOk st' sc' -> case rawFloorDeny sc' (bufferedOf sc') of
+            GateOk st' sc' -> case x931MultiDeny sc' (bufferedOf sc')
+                <|> rawFloorDeny sc' (bufferedOf sc') of
               Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
               Nothing ->
                 ( insertOp (mkActiveVerify sc') ops

@@ -86,7 +86,8 @@ import Haskoki.Operation
   , validateOperationIn
   )
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
-import Haskoki.Operation.Signature (isGenericPrehashMech, x931InputDeny)
+import Haskoki.Operation.Signature
+  (isGenericPrehashMech, x931InputDeny, x931MultiDeny)
 import Haskoki.Output (OutputPlan (..), planOneShot, verdictPlan)
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
 import Haskoki.Recipe.MlDsa
@@ -595,7 +596,7 @@ runSignNext ops st fam params part end = case withMessageSlot ops fam of
               Left d -> ( storeMessage o (abortMessage ms')
                         , s
                         , denyOutcome d)
-              Right buf' | end, Just d <- x931InputDeny sc buf' ->
+              Right buf' | end, Just d <- x931MultiDeny sc buf' ->
                 ( storeMessage o (abortMessage ms'), s, denyOutcome d)
               Right buf' ->
                 ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
@@ -653,7 +654,7 @@ runVerifyNext ops st fam params part witness = case withMessageSlot ops fam of
                         ["buffered " ++ show (BS.length part)
                           ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
                     )
-                  Just _ | Just d <- x931InputDeny sc buf' ->
+                  Just _ | Just d <- x931MultiDeny sc buf' ->
                     ( storeMessage o (abortMessage ms'), s, denyOutcome d)
                   Just wit ->
                     ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
