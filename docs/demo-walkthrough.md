@@ -23,7 +23,7 @@ export HASKOKI_MODULE="$HASKOKI_BUNDLE/lib/libhaskoki.so"
 ```
 
 Create a configuration for a disposable persistent token. Replace this
-store with a new path to start over; keep it single-writer.
+store with a new path to start over.
 
 ```sh
 cat > backend.toml <<EOF
@@ -106,10 +106,10 @@ and attempt/lockout state; session objects are transient, and a reopened
 session is always public: the login itself is never restored, so a second
 process observes the same lockout through its own `C_Login` return codes
 but never inherits an authenticated session. Both store types use
-unencrypted key material. The store database and its `.lock` file are
-created mode 0600; a trace file takes the umask default. Stop clients
-before removing or replacing a store. SQLite refuses a second
-concurrent owner.
+unencrypted key material. The store database is
+created mode 0600; a trace file takes the umask default. Several
+processes can use one SQLite store at the same time. Stop clients
+before removing or replacing a store.
 
 Recovery: a locked-out user recovers through the SO — an SO login plus
 `C_InitPIN` sets a fresh user PIN, clears the lock, and resets the counter.

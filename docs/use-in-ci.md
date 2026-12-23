@@ -49,6 +49,3 @@ In a shell, `. /tmp/token/env.sh` sets the same variables. Every client needs
 An imported object is labelled with its file name without the extension, and
 its `CKA_ID` is that label. A certificate gets the label and ID of the key it
 belongs to. `pkcs11-tool` selects a signing key by `--id`, not by `--label`.
-
-One process at a time can have the token open: a second one gets an error from
-`C_Initialize` until the first has finished.

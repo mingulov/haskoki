@@ -139,15 +139,13 @@ is its own process.
 | `opensc-decrypt` | `decrypt-staged ... -- pkcs11-tool --module $MODULE --login --pin 1234 --decrypt ...` over the staged ciphertext | exit 0; `JOURNEY-DECRYPT staged`; decrypted bytes equal the message | pass P+I |
 | `opensc-refuse-wrong-pin` | `--login --pin 0000 --list-objects` | exit 1; `CKR_PIN_INCORRECT` | pass P+I |
 | `opensc-enumerate-after-refusal` | `--login --pin 1234 --list-objects` after the wrong PIN | exit 0 | pass P+I |
-| `opensc-refuse-init-token-store-owned` | `store-owned-refusal ... -- pkcs11-tool --module $MODULE --init-token ...` while a holder process owns the store | exit 0; `JOURNEY-STORE-OWNED-REFUSED`; refusal pins `C_Initialize failed` / `CKR_GENERAL_ERROR`; store bytes unchanged | pass P+I |
+| `opensc-refuse-init-token-store-owned` | `store-owned-refusal ... -- pkcs11-tool --module $MODULE --init-token ...` while another process has a session on the token | exit 0; `JOURNEY-STORE-OWNED-REFUSED`; refusal pins `C_InitToken failed` / `CKR_SESSION_EXISTS`; store bytes unchanged | pass P+I |
 | `opensc-connect-after-owner` | `--list-slots` after the holder exits | exit 0 | pass P+I |
 
-The retired single busy leg (`opensc-refuse-init-token-busy`,
-which expected `CKR_SESSION_EXISTS` across processes) is replaced
-by `opensc-refuse-init-token-store-owned` above plus
-`native-init-token-session-exists` below: cross-process ownership
-refuses at initialization with `CKR_GENERAL_ERROR`, while the
-same-instance busy case answers `CKR_SESSION_EXISTS`.
+`opensc-refuse-init-token-store-owned` above and
+`native-init-token-session-exists` below both get
+`CKR_SESSION_EXISTS`: it does not matter whether the open session
+belongs to another process or to the caller.
 
 RSA note: the token deliberately does not offer `CKM_RSA_PKCS` for
 `C_Encrypt` or `C_Decrypt` (v1.5 stays sign/verify and wrap/unwrap);
@@ -296,11 +294,10 @@ Distinct sessions may proceed within one initialized provider under
 the supported locking modes (OS locking by default; the host
 contract's application-mutex mode where the caller supplies the
 mutex callbacks). Native work serializes; the token does not promise
-parallel throughput. Only one process may own a SQLite store at a
-time. Independent processes must never share one store file
-directly; cross-process reach uses only the documented remoting
-examples within their stated scope (loopback proxy example, local
-p11-kit example).
+parallel throughput. Several processes can use one SQLite store on a
+local file system; other machines reach it through the documented
+remoting examples within their stated scope (loopback proxy example,
+local p11-kit example).
 
 ## Evidence record format
 
