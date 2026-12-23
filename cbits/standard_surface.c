@@ -1537,8 +1537,8 @@ CK_RV std_FindObjectsFinal(CK_SESSION_HANDLE hSession) {
 }
 
 /* The token claims no validation (it has no CKO_VALIDATION object), so no
- * flag is ever set. The return list has no CKR_ARGUMENTS_BAD: an unknown
- * type or a NULL output is CKR_FUNCTION_FAILED. */
+ * flag of any type is ever set. The return list has no CKR_ARGUMENTS_BAD:
+ * a NULL output is CKR_FUNCTION_FAILED. */
 CK_RV std_GetSessionValidationFlags(CK_SESSION_HANDLE hSession,
                                     CK_SESSION_VALIDATION_FLAGS_TYPE type,
                                     CK_FLAGS_PTR pFlags) {
@@ -1547,7 +1547,8 @@ CK_RV std_GetSessionValidationFlags(CK_SESSION_HANDLE hSession,
   if (rv != CKR_OK) {
     return rv;
   }
-  if (type != CKS_LAST_VALIDATION_OK || pFlags == NULL_PTR) {
+  (void)type;
+  if (pFlags == NULL_PTR) {
     return CKR_FUNCTION_FAILED;
   }
   *pFlags = 0;
