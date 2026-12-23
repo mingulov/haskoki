@@ -59,8 +59,8 @@ haskoki-ctl token show --dir /tmp/token      # or --config FILE, or HASKOKI_CONF
 ```
 store: /tmp/token/token.sqlite
 slot 0: token "ci"
-  private key  RSA 2048        label "seed-rsa"  id 01  private  decrypt,sign,unwrap
-  public key   RSA 2048        label "seed-rsa"  id 01  public   encrypt,verify,wrap
+  private key  RSA 2048        label "seed-rsa"  id 01  private  decrypt,sign,sign-recover,unwrap
+  public key   RSA 2048        label "seed-rsa"  id 01  public   encrypt,verify,verify-recover,wrap
   certificate  X.509           label "seed-rsa"  id 01  public
 ```
 
