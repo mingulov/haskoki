@@ -112,8 +112,8 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
         | dualBufferedMode o sc -> runBuffered o s sc p
         | otherwise -> runStreamed o s sc p
     runStreamed o s sc p = case gateDataCall s sc of
-      GateDeny d term ->
-        (if term then removeSingle SlotDigest o else o, s, denyOutcome d)
+      GateDeny d ->
+        (removeSingle SlotDigest o, s, denyOutcome d)
       GateOk s' sc' -> case streamOf sc' of
         Nothing -> (removeSingle SlotDigest o, s', denyOutcome
           (mkDeny CKR_GENERAL_ERROR "digest stream is not allocated"))
@@ -135,10 +135,8 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
     -- the allocated context. Activity records even for empty parts,
     -- so a zero-output dual update closes the one-shot window.
     runBuffered o s sc p = case gateDataCall s sc of
-      GateDeny d term
-        | term -> ( removeSingle SlotDigest o, s
-                  , denyOutcomeR d (streamRelease sc))
-        | otherwise -> (o, s, denyOutcome d)
+      GateDeny d -> ( removeSingle SlotDigest o, s
+                    , denyOutcomeR d (streamRelease sc))
       GateOk s' sc' -> case appendBuffered sc' p of
         Left d -> ( removeSingle SlotDigest o, s'
                   , denyOutcomeR d (streamRelease sc'))
@@ -174,8 +172,8 @@ planDigestOneShot ops st _name input = case lookupSingle ops SlotDigest of
             (removeSingle SlotDigest o, s, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
               "multipart input already fed; re-init to continue"))
         | otherwise -> case gateDataCall s sc of
-            GateDeny d term ->
-              (if term then removeSingle SlotDigest o else o, s, denyOutcome d)
+            GateDeny d ->
+              (removeSingle SlotDigest o, s, denyOutcome d)
             GateOk s' sc' -> case appendBuffered sc' bytes of
               Left d -> (removeSingle SlotDigest o, s', denyOutcome d)
               Right sc'' ->
@@ -209,8 +207,8 @@ planDigestFinal ops st _name = case lookupSingle ops SlotDigest of
       Just _ -> (o, s, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
         "digest is finalized; retry the staged output instead"))
       Nothing -> case gateDataCall s sc of
-        GateDeny d term ->
-          (if term then removeSingle SlotDigest o else o, s, denyOutcome d)
+        GateDeny d ->
+          (removeSingle SlotDigest o, s, denyOutcome d)
         GateOk s' sc' -> case streamOf sc' of
           Nothing -> (removeSingle SlotDigest o, s', denyOutcome
             (mkDeny CKR_GENERAL_ERROR "digest stream is not allocated"))

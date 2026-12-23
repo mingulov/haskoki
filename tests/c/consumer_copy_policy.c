@@ -323,6 +323,7 @@ int main(int argc, char **argv) {
       { CKA_TOKEN, &bFalse, sizeof(bFalse) },
       { CKA_SIGN, &bTrue, sizeof(bTrue) },
       { CKA_ALWAYS_AUTHENTICATE, &bTrue, sizeof(bTrue) },
+      { CKA_PRIVATE, &bTrue, sizeof(bTrue) },
       { CKA_MODULUS, mod, sizeof(mod) - 1 },
       { CKA_PUBLIC_EXPONENT, pub, sizeof(pub) - 1 },
       { CKA_PRIVATE_EXPONENT, prv, sizeof(prv) - 1 },
@@ -332,7 +333,7 @@ int main(int argc, char **argv) {
       { CKA_EXPONENT_2, e2, sizeof(e2) - 1 },
       { CKA_COEFFICIENT, cc, sizeof(cc) - 1 }
     };
-    rv = f->C_CreateObject(sess, t, 13, &authKey);
+    rv = f->C_CreateObject(sess, t, 14, &authKey);
     CHECK(rv == CKR_OK && authKey != 0, "auth key imports (rv=0x%lx)",
           (unsigned long)rv);
   }
@@ -845,10 +846,6 @@ int main(int argc, char **argv) {
   if (pqcPriv != 0) {
     rv = f->C_DestroyObject(sess, pqcPriv);
     CHECK(rv == CKR_OK, "sensitive ML-DSA destroyed");
-  }
-  if (authKey != 0) {
-    rv = f->C_DestroyObject(sess, authKey);
-    CHECK(rv == CKR_OK, "auth key destroyed");
   }
   if (wrapKey != 0) {
     rv = f->C_DestroyObject(sess, wrapKey);

@@ -184,7 +184,7 @@ spec = testGroup "operation lifecycles"
   , testCase "digest one-shot after update is rejected" caseOneShotAfterUpdate
   , testCase "digest final short buffer keeps the slot" caseDigestShortRetry
   , testCase "digest failure terminates the slot" caseDigestFailureTerminates
-  , testCase "premature grant use fails and consumes nothing" casePremature
+  , testCase "a held grant passes unmarked operations by" casePremature
   , testCase "pending-auth presence gates context admission" caseHasAuthPendingOp
   , testCase "cancel dropping a pending op kills the grant" caseCancelDropsPendingAuth
   , testCase "grant for one key never authorizes the next" caseGrantTwoKey
@@ -729,27 +729,23 @@ caseGate = do
     GateOk st' sc' -> do
       assertEqual "grant consumed" LoginUser (ssLogin st')
       assertEqual "slot satisfied" AuthSatisfied (commonAuth sc')
-    GateDeny d _ -> assertFailure ("expected consume, got " ++ show d)
+    GateDeny d -> assertFailure ("expected consume, got " ++ show d)
   -- Pending without a grant: denied AND the slot must terminate, so a
   -- late grant finds nothing to spend on.
   case gateDataCall testSession pending of
-    GateDeny d term -> do
+    GateDeny d ->
       assertEqual "late/missing grant code" CKR_USER_NOT_LOGGED_IN (sdCode d)
-      assertBool "pending slot terminates" term
     GateOk _ _ -> assertFailure "expected deny without a grant"
-  -- Premature: a grant presented to a non-pending slot fails and the
-  -- grant survives unconsumed (checked at the planner level).
+  -- A held grant passes unmarked slots by, unconsumed.
   case gateDataCall granted plainCommon of
-    GateDeny d term -> do
-      assertEqual "premature code" CKR_USER_NOT_LOGGED_IN (sdCode d)
-      assertBool "plain slot survives" (not term)
-    GateOk _ _ -> assertFailure "expected premature-use deny"
+    GateOk st' _ -> assertEqual "grant held" LoginContextUser (ssLogin st')
+    GateDeny d -> assertFailure ("expected pass, got " ++ show d)
   -- Satisfied slots proceed under a plain user login.
   let satisfied = setCommonAuth AuthSatisfied plainCommon
       logged = testSession { ssLogin = LoginUser }
   case gateDataCall logged satisfied of
     GateOk _ sc' -> assertEqual "stays satisfied" AuthSatisfied (commonAuth sc')
-    GateDeny d _ -> assertFailure ("expected proceed, got " ++ show d)
+    GateDeny d -> assertFailure ("expected proceed, got " ++ show d)
 
 -- | Context-grant eligibility over live slots: only an
 -- always-authenticate slot still awaiting its first data call
@@ -874,20 +870,18 @@ caseGrantTwoKey = do
       assertEqual "grant consumed" LoginUser (ssLogin st')
       assertEqual "slot satisfied" AuthSatisfied (commonAuth sc')
       pure (st', sc')
-    GateDeny d _ -> assertFailure ("expected consume, got " ++ show d)
+    GateDeny d -> assertFailure ("expected consume, got " ++ show d)
   assertEqual "consumed common stays satisfied" AuthSatisfied (commonAuth sc1)
   -- The next pending key on the same session denies grantless and
   -- must terminate, so no later grant can revive it.
   case gateDataCall st1 (pendingFor (ObjectId 10)) of
-    GateDeny d term -> do
+    GateDeny d ->
       assertEqual "next key code" CKR_USER_NOT_LOGGED_IN (sdCode d)
-      assertBool "next slot terminates" term
     GateOk _ _ -> assertFailure "spent grant authorized the next key"
   -- Another session never observes this session's grant.
   case gateDataCall otherSession (pendingFor (ObjectId 9)) of
-    GateDeny d term -> do
+    GateDeny d ->
       assertEqual "other session code" CKR_USER_NOT_LOGGED_IN (sdCode d)
-      assertBool "other slot terminates" term
     GateOk _ _ -> assertFailure "grant crossed sessions"
 
 -- ---------------------------------------------------------------------------
@@ -1010,11 +1004,11 @@ casePremature :: IO ()
 casePremature = do
   let (ops0, _) = initOperation testEnv emptySessionOps testSession digestArgs
       granted = testSession { ssLogin = LoginContextUser }
-      (ops1, granted', upd) = planDigestUpdate ops0 granted "data"
-  assertEqual "premature grant use fails" CKR_USER_NOT_LOGGED_IN (soCode upd)
+      (ops1, granted', upd) =
+        planDigestUpdate (withDigestStream ops0) granted "data"
+  assertEqual "unmarked update proceeds" CKR_OK (soCode upd)
   assertEqual "grant not consumed" LoginContextUser (ssLogin granted')
-  assertEqual "slot survives premature use" [SlotDigest] (activeSlots ops1)
-  assertEqual "nothing buffered" (Just 0) (bufferedLength ops1 SlotDigest)
+  assertEqual "slot stays active" [SlotDigest] (activeSlots ops1)
 
 -- ---------------------------------------------------------------------------
 -- Part B: cipher lifecycle

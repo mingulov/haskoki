@@ -15,6 +15,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   , shapeMatches
   )
+import Haskoki.Attribute.Generated (mustClassId)
 
 -- | Why a template was rejected: two entries for one type with
 -- different values, a value with the wrong shape for its type, or
@@ -54,7 +55,10 @@ wrongShape ((t, v) : rest)
 -- required attribute in this inventory; class-specific required
 -- sets arrive with the generated inventory). Malformedness
 -- outranks incompleteness: contradictions and wrong shapes refuse
--- before the class check runs.
+-- before the class check runs. A true @CKA_ALWAYS_AUTHENTICATE@
+-- contradicts a public key, and any template that does not also
+-- set @CKA_PRIVATE@: the context login presupposes a private
+-- object.
 validateTemplate
   :: [(AttributeType, AttributeValue)]
   -> Either TemplateError (Map AttributeType AttributeValue)
@@ -63,5 +67,11 @@ validateTemplate entries = case checkDuplicates entries of
   Right m -> case wrongShape (Map.toList m) of
     Just t -> Left (TemplateWrongType t)
     Nothing
-      | Map.member AttrClass m -> Right m
-      | otherwise -> Left TemplateIncomplete
+      | not (Map.member AttrClass m) -> Left TemplateIncomplete
+      | marked m
+      , Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_PUBLIC_KEY"))
+          || Map.lookup AttrPrivate m /= Just (ValBool True) ->
+          Left (TemplateContradiction AttrAlwaysAuthenticate)
+      | otherwise -> Right m
+  where
+    marked m = Map.lookup AttrAlwaysAuthenticate m == Just (ValBool True)

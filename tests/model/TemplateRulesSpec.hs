@@ -112,6 +112,7 @@ spec = testGroup "Template rules"
   , testCase "pair disagreements are inconsistent" casePairDisagree
   , testCase "HOTP keygen without VALUE_LEN is incomplete" caseHotpMissingLen
   , testCase "validateTemplate refuses wrong shapes" caseWrongShape
+  , testCase "per-use authentication needs a private key object" caseAlwaysAuthNeedsPrivate
   , testCase "mistyped class is inconsistent at keygen" caseMistypedClassKeygen
   , testCase "mistyped class is inconsistent at creation" caseMistypedClassCreate
   , testCase "classless AES keygen defaults the class" caseClasslessAesKeygen
@@ -468,6 +469,27 @@ caseWrongShape = do
   case validateTemplate [(AttrClass, ValULong ckoSecretKey), (AttrToken, ValBool True)] of
     Right _ -> pure ()
     other -> assertFailure ("well-typed must pass, got: " ++ show other)
+
+caseAlwaysAuthNeedsPrivate :: IO ()
+caseAlwaysAuthNeedsPrivate = do
+  let tmpl c extra =
+        (AttrClass, ValULong c) : (AttrAlwaysAuthenticate, ValBool True) : extra
+      refused = Left (TemplateContradiction AttrAlwaysAuthenticate)
+      private = (AttrPrivate, ValBool True)
+  assertEqual "without CKA_PRIVATE" refused
+    (validateTemplate (tmpl ckoPrivateKey []))
+  assertEqual "with CKA_PRIVATE false" refused
+    (validateTemplate (tmpl ckoPrivateKey [(AttrPrivate, ValBool False)]))
+  assertEqual "on a public key" refused
+    (validateTemplate (tmpl ckoPublicKey [private]))
+  case validateTemplate (tmpl ckoPrivateKey [private]) of
+    Right _ -> pure ()
+    other -> assertFailure ("private key must pass, got: " ++ show other)
+  -- A false mark constrains nothing.
+  case validateTemplate
+      [(AttrClass, ValULong ckoPublicKey), (AttrAlwaysAuthenticate, ValBool False)] of
+    Right _ -> pure ()
+    other -> assertFailure ("false mark must pass, got: " ++ show other)
 
 caseMistypedClassKeygen :: IO ()
 caseMistypedClassKeygen = do

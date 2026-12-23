@@ -368,8 +368,8 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
           then (ops, st, denyOutcome (mkDeny CKR_BUFFER_TOO_SMALL
             ("update output needs " ++ show streamable ++ " bytes")))
           else case gateDataCall st sc of
-            GateDeny d term ->
-              (if term then removeSingle kind ops else ops, st, denyOutcome d)
+            GateDeny d ->
+              (removeSingle kind ops, st, denyOutcome d)
             GateOk st' sc'
               -- The gate spends auth only; the buffer is unchanged,
               -- so the preflighted bytes store directly (the old
@@ -438,8 +438,8 @@ planCipherOneShot ops st kind _name input = case withCipherSlot ops kind of
           (removeSingle kind ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
             "multipart input already buffered or streamed; re-init to continue"))
       | otherwise -> case gateDataCall st sc of
-          GateDeny d term ->
-            (if term then removeSingle kind ops else ops, st, denyOutcome d)
+          GateDeny d ->
+            (removeSingle kind ops, st, denyOutcome d)
           GateOk st' sc' -> case dir of
             DirEncrypt -> case encryptInput (commonMech sc') spec input of
               Left d -> (removeSingle kind ops, st', denyOutcome d)
@@ -492,8 +492,8 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
               "ctr counter exhausted: no counter value left for the retained input")
           )
       | otherwise -> case gateDataCall st sc of
-      GateDeny d term ->
-        (if term then removeSingle kind ops else ops, st, denyOutcome d)
+      GateDeny d ->
+        (removeSingle kind ops, st, denyOutcome d)
       GateOk st' sc' -> case dir of
         DirEncrypt -> case encryptInput (commonMech sc') spec (bufferedOf sc') of
           Left d -> (removeSingle kind ops, st', denyOutcome d)

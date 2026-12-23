@@ -103,8 +103,8 @@ planDualUpdate ops st part = case dualOf ops of
     Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "dual is finalized; retry the staged outputs instead"))
     Nothing -> case gateDataCall st (duCipher du) of
-      GateDeny d term ->
-        (if term then freeDual ops else ops, st, denyOutcome d)
+      GateDeny d ->
+        (freeDual ops, st, denyOutcome d)
       GateOk st' cipher' ->
         case (appendBuffered (duDigest du) part, appendBuffered cipher' part) of
           (Right digest'', Right cipher'') ->
@@ -132,8 +132,8 @@ planDualFinal ops st = case dualOf ops of
     Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "dual is finalized; retry the staged outputs instead"))
     Nothing -> case gateDataCall st (duCipher du) of
-      GateDeny d term ->
-        (if term then freeDual ops else ops, st, denyOutcome d)
+      GateDeny d ->
+        (freeDual ops, st, denyOutcome d)
       GateOk st' cipher' ->
         let du' = du { duCipher = cipher' }
             dCom = duDigest du'
