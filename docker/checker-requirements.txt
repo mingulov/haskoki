@@ -1,22 +1,9 @@
-# Hash lock for the demo-image checker venv (FINAL-34). All 33
-# distributions pinned with every published artifact hash (pip hash
-# checking is per downloaded file, so the lock is platform- and
-# Python-independent). Compiled from docker/checker-requirements.in
-# with: pip-compile --generate-hashes --no-header --no-annotate
-#   --output-file=docker/checker-requirements.txt
-#   docker/checker-requirements.in
-# (pip-tools 7.6.1, 2026-11-24). Re-compile after any reviewed
-# requalification of the checker pin; the Dockerfile checker stage
-# installs with `pip install --require-hashes --only-binary=:all: -r`
-# and fails closed on any float or hash mismatch — --only-binary
-# additionally refuses sdist-only resolution, whose isolated-build
-# deps (--require-hashes does not cover them) would otherwise run
-# unbound. Qualified checker: 0.3.2.
-# 2026-12-02: the checker entry alone moved 0.3.1 -> 0.3.2 (hashes
-# below are the published PyPI wheel + sdist artifacts); every
-# transitive pin is byte-identical because 0.3.2's runtime
-# dependency set equals 0.3.1's (compared from both wheels'
-# METADATA), so no re-resolve was needed.
+# Hash lock for the demo image's checker environment, compiled from
+# docker/checker-requirements.in with:
+#   pip-compile --generate-hashes --no-header --no-annotate \
+#     --output-file=docker/checker-requirements.txt docker/checker-requirements.in
+# docker/Dockerfile.demo installs it with --require-hashes and
+# --only-binary=:all:, because build dependencies of an sdist have no hashes.
 annotated-doc==0.0.5 \
     --hash=sha256:117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101 \
     --hash=sha256:c7e58ce09192557605d8bbd92836d7e1d520ac9580096042c0bfd197efacf1bb
@@ -288,9 +275,9 @@ mdurl==0.1.2 \
 packaging==26.3 \
     --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
-pkcs11-check==0.3.2 \
-    --hash=sha256:1f3703ed3a2f4eccf4928a6851e0f0c1200eec6228d8c6a6dcfead0b2cb3af41 \
-    --hash=sha256:554728a8cfb0bf31da24c73da01945f3a8070df5f3d41a7fe4ecd5042f981b24
+pkcs11-check==0.3.5 \
+    --hash=sha256:003dad16c4bde35077b7f9c3baab4dec4451e30d496b9f7af3df977c63caca55 \
+    --hash=sha256:b0e4aedd121c3e1810720d5d5595b67fbf8222337ec95bc48d74fb013bfde463
 pluggy==1.6.0 \
     --hash=sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3 \
     --hash=sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746
