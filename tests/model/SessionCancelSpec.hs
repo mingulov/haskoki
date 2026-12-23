@@ -90,7 +90,7 @@ spec = testGroup "session cancel"
   , testCase "cancel-all clears an encrypt single" caseCancelAllEncrypt
   , testCase "empty input refuses (strict flags)" caseCancelEmptyRefuses
   , testCase "selective cancel keeps unselected slots" caseSelective
-  , testCase "recover bits select their shared slot" caseRecoverBits
+  , testCase "each flag selects only its own operation" caseOwnFlagOnly
   , testCase "cancel-all clears a dual plus singles" caseCancelDual
   , testCase "cancel releases a live digest stream" caseCancelReleasesStream
   , testCase "cancel on an idle session is a no-op OK" caseCancelIdle
@@ -326,18 +326,33 @@ caseSelective = do
   ops2 <- publishedOps model pc2
   assertEqual "only encrypt remains" [SlotEncrypt] (activeSlots ops2)
 
-caseRecoverBits :: IO ()
-caseRecoverBits = do
-  let signModel = opsModel (mustInit emptySessionOps [signArgs])
-  pc <- expectImmediate "sign-recover bit"
-    (planCancel signModel (encodeCancelInput ckfSignRecover))
-  ops' <- publishedOps signModel pc
-  assertEqual "sign slot cleared by recover bit" emptySessionOps ops'
-  let verifyModel = opsModel (mustInit emptySessionOps [verifyArgs])
-  pc2 <- expectImmediate "verify-recover bit"
-    (planCancel verifyModel (encodeCancelInput ckfVerifyRecover))
-  ops2 <- publishedOps verifyModel pc2
-  assertEqual "verify slot cleared by recover bit" emptySessionOps ops2
+-- | A flag whose operation is not the one active in a slot is ignored:
+-- the classic and message forms, and sign and sign-recover, share one.
+caseOwnFlagOnly :: IO ()
+caseOwnFlagOnly = do
+  let env = cancelEnv (opsModel emptySessionOps)
+      message family args = do
+        let (ops, outcome) =
+              initMessageOperation family env emptySessionOps testSession args
+        assertEqual (show family ++ " init") CKR_OK (ioCode outcome)
+        pure ops
+      untouched label ops bit = do
+        pc <- expectImmediate label
+          (planCancel (opsModel ops) (encodeCancelInput bit))
+        assertEqual label (StateDelta []) (pcDelta pc)
+  msgEncrypt <- message MsgEncrypt encryptArgs
+  untouched "CKF_ENCRYPT leaves a message encryption" msgEncrypt ckfEncrypt
+  msgSign <- message MsgSign signArgs
+  untouched "CKF_SIGN leaves a message signature" msgSign ckfSign
+  let signing = mustInit emptySessionOps [signArgs]
+      verifying = mustInit emptySessionOps [verifyArgs]
+  untouched "CKF_SIGN_RECOVER leaves a signature" signing ckfSignRecover
+  untouched "CKF_VERIFY_RECOVER leaves a verification" verifying ckfVerifyRecover
+  mapM_ (\(ops, bit) -> do
+      pc <- expectImmediate "own flag" (planCancel (opsModel ops) (encodeCancelInput bit))
+      left <- publishedOps (opsModel ops) pc
+      assertEqual "own flag cancels" emptySessionOps left)
+    [ (signing, ckfSign), (verifying, ckfVerify) ]
 
 caseCancelDual :: IO ()
 caseCancelDual = do
