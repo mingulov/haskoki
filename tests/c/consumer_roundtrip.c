@@ -7445,6 +7445,20 @@ int main(int argc, char **argv) {
           rv = f->C_Verify(sess, odig, sizeof(odig), osig, osiglen);
           CHECKC(rv == CKR_SIGNATURE_INVALID, "x931 tampered fails");
           osig[0] ^= 0x01;
+          {
+            /* The standard's input: digest plus hash identifier. */
+            CK_BYTE otrail[33];
+            CK_BYTE osig2[512];
+            CK_ULONG osig2len = sizeof(osig2);
+            memcpy(otrail, odig, sizeof(odig));
+            otrail[32] = 0x34;
+            rv = f->C_SignInit(sess, &omm, opriv);
+            CHECKC(rv == CKR_OK, "x931 trailer init ok");
+            rv = f->C_Sign(sess, otrail, sizeof(otrail), osig2, &osig2len);
+            CHECKC(rv == CKR_OK && osig2len == osiglen &&
+                   memcmp(osig, osig2, osiglen) == 0,
+                   "x931 trailer form signs like the bare digest");
+          }
           rv = f->C_SignInit(sess, &omm, opriv);
           CHECKC(rv == CKR_OK, "x931 28-byte init ok");
           osiglen = sizeof(osig);

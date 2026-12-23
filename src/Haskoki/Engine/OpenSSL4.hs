@@ -106,6 +106,7 @@ import Haskoki.Engine.OpenSSL4.Pqc (mldsaContext, mldsaNativeAlg, osslMldsaNotes
 import Haskoki.Recipe.Dh (dhPrimeWidthOfDer)
 import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhPeerWidth, xdhSecretWidth)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
+import Haskoki.Recipe.RsaX931 (rsaX931BareDigest)
 import Haskoki.Types (EngineResourceId (..))
 
 -- | Backend tag for the OpenSSL 4 engine.
@@ -568,14 +569,15 @@ instance CryptoBackend OpenSSL4 where
                 Right sig -> pure (EngineOk sig)
             _ -> pure (EngineFail (BackendUnsupported "sign"
               ("no fetch name: " ++ show spec)))
-        SigRSA_X931 mdigest -> case x931NativeDigest mdigest msg of
+        SigRSA_X931 mdigest -> let bare = maybe (rsaX931BareDigest msg) (const msg) mdigest
+          in case x931NativeDigest mdigest bare of
           -- Unreachable post-guard for covered rows (the driver
           -- admits the raw row and SHA-1 only); typed, never a crash.
           Nothing -> pure (EngineFail (BackendUnsupported "sign"
             ("no X9.31 hash id: " ++ show spec)))
           Just (mdname, prehash) -> do
             r <- withForeignPtr (osslEnv env) $ \_ ->
-              Raw.rsaX931Sign (osslCtx env) mdname (osslPropQ env) kb msg prehash
+              Raw.rsaX931Sign (osslCtx env) mdname (osslPropQ env) kb bare prehash
             case r of
               Left code
                 | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
@@ -685,12 +687,13 @@ instance CryptoBackend OpenSSL4 where
               verifyRc "verify" "malformed RSA signature" rc
             _ -> pure (EngineFail (BackendUnsupported "verify"
               ("no fetch name: " ++ show spec)))
-        SigRSA_X931 mdigest -> case x931NativeDigest mdigest msg of
+        SigRSA_X931 mdigest -> let bare = maybe (rsaX931BareDigest msg) (const msg) mdigest
+          in case x931NativeDigest mdigest bare of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no X9.31 hash id: " ++ show spec)))
           Just (mdname, prehash) -> do
             rc <- withForeignPtr (osslEnv env) $ \_ ->
-              Raw.rsaX931Verify (osslCtx env) mdname (osslPropQ env) kb msg sig prehash
+              Raw.rsaX931Verify (osslCtx env) mdname (osslPropQ env) kb bare sig prehash
             verifyRc "verify" "malformed RSA signature" rc
 
   cipherEncrypt be spec key iv input =
