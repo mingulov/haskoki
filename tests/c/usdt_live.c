@@ -400,7 +400,8 @@ static int phase_sign_pss(void) {
   CK_RSA_PKCS_PSS_PARAMS pss;
   CK_BYTE sig[512];
   CK_ULONG sigLen;
-  CK_BYTE vmsg[] = "hello-usdt-pss";
+  /* Generic PSS signs a ready digest of the named hash. */
+  CK_BYTE vmsg[48 + 1] = "hello-usdt-pss";
   PHASE("sign-pss");
   pss.hashAlg = CKM_SHA384;
   pss.mgf = CKG_MGF1_SHA384;

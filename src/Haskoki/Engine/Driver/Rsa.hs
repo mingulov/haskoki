@@ -51,6 +51,7 @@ import Haskoki.Recipe.RsaPkcs1
 import Haskoki.Recipe.RsaPss
   ( decodePssParams
   , rsaPssParamsValid
+  , RsaPssRecipe (..)
   , rsaPssRecipeFor
   )
 import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
@@ -111,7 +112,8 @@ rsaPssSpecFor mech params = do
   (d, m, salt) <- decodePssParams params
   hashAlg <- rsaDigest d
   mgfAlg <- rsaDigest m
-  pure (SigRSA_PSS (PssParams hashAlg mgfAlg salt))
+  let pss = PssParams hashAlg mgfAlg salt
+  pure (maybe (SigRSA_PSS_Raw pss) (const (SigRSA_PSS pss)) (rpDigestStem r))
 
 -- | A PSS mechanism regardless of parameter validity (drives the
 -- parameter-refusal branch: malformed PSS params are

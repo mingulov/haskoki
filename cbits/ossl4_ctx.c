@@ -5267,6 +5267,145 @@ end:
     return rc;
 }
 
+/* A PKEY context set up for PSS over a ready digest; NULL with *rc
+ * typed on failure. */
+static EVP_PKEY_CTX *hsk_ossl4_pss_digest_ctx(
+    OSSL_LIB_CTX *ctx, EVP_PKEY *pkey, const char *mdname,
+    const char *mgfname, int saltlen, const char *propq, size_t dgstlen,
+    int sign, int *rc)
+{
+    EVP_PKEY_CTX *pctx = NULL;
+    EVP_MD *md = NULL;
+    int size;
+
+    *rc = HSK_OSSL4_ERR_NATIVE;
+    md = EVP_MD_fetch(ctx, mdname, propq);
+    if (md == NULL)
+        goto fail;
+    size = EVP_MD_get_size(md);
+    if (size <= 0 || dgstlen != (size_t)size) {
+        *rc = HSK_OSSL4_ERR_BADPARAM;
+        goto fail;
+    }
+    pctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
+    if (pctx == NULL ||
+        (sign ? EVP_PKEY_sign_init(pctx) : EVP_PKEY_verify_init(pctx)) <= 0)
+        goto fail;
+    if (EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PSS_PADDING) <= 0 ||
+        EVP_PKEY_CTX_set_signature_md(pctx, md) <= 0 ||
+        !hsk_ossl4_pss_params(ctx, &pctx, mgfname, saltlen, propq)) {
+        *rc = HSK_OSSL4_ERR_BADPARAM;
+        goto fail;
+    }
+    EVP_MD_free(md);
+    return pctx;
+
+fail:
+    EVP_MD_free(md);
+    EVP_PKEY_CTX_free(pctx);
+    return NULL;
+}
+
+long hsk_ossl4_rsa_pss_sign_digest(OSSL_LIB_CTX *ctx, const char *mdname,
+                                   const char *mgfname, int saltlen,
+                                   const char *propq,
+                                   const unsigned char *priv_der,
+                                   size_t priv_len, const unsigned char *dgst,
+                                   size_t dgstlen, unsigned char **out)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_PKEY *pkey = NULL;
+    EVP_PKEY_CTX *pctx = NULL;
+    unsigned char *buf = NULL;
+    size_t buflen = 0;
+    size_t alloc = 0;
+    int setup = HSK_OSSL4_ERR_NATIVE;
+    long rc = HSK_OSSL4_ERR_NATIVE;
+
+    if (ctx == NULL || mdname == NULL || mgfname == NULL || propq == NULL ||
+        out == NULL || dgst == NULL)
+        return HSK_OSSL4_ERR_BADPARAM;
+
+    pkey = hsk_ossl4_load_priv(ctx, propq, priv_der, priv_len);
+    if (pkey == NULL)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (!(EVP_PKEY_is_a(pkey, "RSA") || EVP_PKEY_is_a(pkey, "RSA-PSS"))) {
+        EVP_PKEY_free(pkey);
+        return HSK_OSSL4_ERR_BADKEY;
+    }
+    pctx = hsk_ossl4_pss_digest_ctx(ctx, pkey, mdname, mgfname, saltlen,
+                                    propq, dgstlen, 1, &setup);
+    if (pctx == NULL) {
+        rc = setup;
+        goto end;
+    }
+    if (EVP_PKEY_sign(pctx, NULL, &buflen, dgst, dgstlen) <= 0)
+        goto end;
+    alloc = buflen;
+    buf = OPENSSL_malloc(alloc);
+    if (buf == NULL) {
+        rc = HSK_OSSL4_ERR_NOMEM;
+        goto end;
+    }
+    HSK_SEAM_NOTE(HSK_OSSL4_SEAM_PKEY_SIGN, buf, alloc);
+    if (HSK_PKEY_SIGN_OUT(pctx, buf, &buflen, dgst, dgstlen) <= 0) {
+        OPENSSL_clear_free(buf, alloc);
+        buf = NULL;
+        goto end;
+    }
+    *out = buf;
+    rc = (long)buflen;
+
+end:
+    EVP_PKEY_CTX_free(pctx);
+    EVP_PKEY_free(pkey);
+    return rc;
+}
+
+int hsk_ossl4_rsa_pss_verify_digest(OSSL_LIB_CTX *ctx, const char *mdname,
+                                    const char *mgfname, int saltlen,
+                                    const char *propq,
+                                    const unsigned char *pub_der,
+                                    size_t pub_len, const unsigned char *dgst,
+                                    size_t dgstlen, const unsigned char *sig,
+                                    size_t siglen)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_PKEY *pkey = NULL;
+    EVP_PKEY_CTX *pctx = NULL;
+    int ksize;
+    int rc = HSK_OSSL4_ERR_NATIVE;
+
+    if (ctx == NULL || mdname == NULL || mgfname == NULL || propq == NULL ||
+        sig == NULL || dgst == NULL)
+        return HSK_OSSL4_ERR_BADPARAM;
+
+    pkey = hsk_ossl4_load_pub(ctx, propq, pub_der, pub_len);
+    if (pkey == NULL)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (!(EVP_PKEY_is_a(pkey, "RSA") || EVP_PKEY_is_a(pkey, "RSA-PSS"))) {
+        EVP_PKEY_free(pkey);
+        return HSK_OSSL4_ERR_BADKEY;
+    }
+    ksize = EVP_PKEY_get_size(pkey);
+    if (ksize <= 0 || siglen != (size_t)ksize) {
+        EVP_PKEY_free(pkey);
+        return ksize <= 0 ? HSK_OSSL4_ERR_BADPARAM : HSK_OSSL4_ERR_SIGLEN;
+    }
+    pctx = hsk_ossl4_pss_digest_ctx(ctx, pkey, mdname, mgfname, saltlen,
+                                    propq, dgstlen, 0, &rc);
+    if (pctx != NULL) {
+        rc = EVP_PKEY_verify(pctx, sig, siglen, dgst, dgstlen);
+        if (rc < 0)
+            rc = HSK_OSSL4_ERR_NATIVE;
+        else
+            ERR_clear_error(); /* 1 valid, 0 bad signature */
+    }
+    EVP_PKEY_CTX_free(pctx);
+    EVP_PKEY_free(pkey);
+    return rc;
+}
+
 /* --- RSA-X9.31 sign/verify --------------------------------------- */
 
 /* X9.31 needs the digest set before the pad mode (the provider

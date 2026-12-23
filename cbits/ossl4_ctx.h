@@ -711,6 +711,22 @@ int hsk_ossl4_rsa_pss_verify(OSSL_LIB_CTX *ctx, const char *mdname,
                              size_t msglen, const unsigned char *sig,
                              size_t siglen);
 
+/* The same two operations over a caller-computed digest: dgstlen
+ * must be the width of mdname. */
+long hsk_ossl4_rsa_pss_sign_digest(OSSL_LIB_CTX *ctx, const char *mdname,
+                                   const char *mgfname, int saltlen,
+                                   const char *propq,
+                                   const unsigned char *priv_der,
+                                   size_t priv_len, const unsigned char *dgst,
+                                   size_t dgstlen, unsigned char **out);
+int hsk_ossl4_rsa_pss_verify_digest(OSSL_LIB_CTX *ctx, const char *mdname,
+                                    const char *mgfname, int saltlen,
+                                    const char *propq,
+                                    const unsigned char *pub_der,
+                                    size_t pub_len, const unsigned char *dgst,
+                                    size_t dgstlen, const unsigned char *sig,
+                                    size_t siglen);
+
 /* --- RSA-X9.31 sign/verify -------------------------------------- */
 
 /* prehash: 1 = sign the caller digest directly (mdname selects the

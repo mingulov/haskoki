@@ -344,6 +344,7 @@ rsaSigCap _ = Nothing
 -- the salt is in @0..64@ (the recipe bound, covering every
 -- digest-length salt). 'Nothing' means the spec is never servable.
 rsaPssCap :: SigSpec -> Maybe String
+rsaPssCap (SigRSA_PSS_Raw p) = rsaPssCap (SigRSA_PSS p)
 rsaPssCap (SigRSA_PSS (PssParams h m s))
   | Just _ <- digestMacStem h
   , Just _ <- digestMacStem m
@@ -805,6 +806,9 @@ data SigSpec
     -- ^ Raw RSA (CKM_RSA_X_509): short inputs left-pad with zero
     -- bytes to the modulus width, no padding, no hashing.
   | SigRSA_PSS { sigPss :: !PssParams }
+  | SigRSA_PSS_Raw { sigPss :: !PssParams }
+    -- ^ PSS over a caller-computed digest (CKM_RSA_PKCS_PSS); the
+    -- input is exactly the hash width.
   | SigRSA_X931 { sigX931Digest :: !(Maybe DigestAlg) }
     -- ^ X9.31 padding (ANSI X9.31): Nothing = raw (caller hashed;
     -- the input length selects the hash id - 20/32/48/64 bytes map
