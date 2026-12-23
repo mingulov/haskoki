@@ -649,7 +649,9 @@ static void ec_flags(CK_SLOT_ID slot) {
     CK_FLAGS want;
   } rows[] = {{CKM_EC_KEY_PAIR_GEN, ec},
               {CKM_ECDSA, ec},
-              {CKM_ECDH1_DERIVE, ec},
+              {CKM_ECDH1_DERIVE, ec | CKF_EC_COMPRESS},
+              {CKM_EC_MONTGOMERY_KEY_PAIR_GEN,
+               CKF_EC_F_P | CKF_EC_OID | CKF_EC_CURVENAME},
               {CKM_EDDSA, CKF_EC_F_P | CKF_EC_OID},
               {CKM_RSA_PKCS, 0}};
   for (size_t i = 0; i < COUNT(rows); i++) {

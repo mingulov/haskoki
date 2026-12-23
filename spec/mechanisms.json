@@ -27081,7 +27081,8 @@
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
-          "CKF_EC_UNCOMPRESS"
+          "CKF_EC_UNCOMPRESS",
+          "CKF_EC_COMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -27165,7 +27166,8 @@
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
-          "CKF_EC_UNCOMPRESS"
+          "CKF_EC_UNCOMPRESS",
+          "CKF_EC_COMPRESS"
         ],
         "key_size_unit": "bits",
         "max_key_size": 571,
@@ -27467,7 +27469,8 @@
         "flags": [
           "CKF_GENERATE_KEY_PAIR",
           "CKF_EC_F_P",
-          "CKF_EC_OID"
+          "CKF_EC_OID",
+          "CKF_EC_CURVENAME"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,
@@ -27538,7 +27541,8 @@
         "flags": [
           "CKF_GENERATE_KEY_PAIR",
           "CKF_EC_F_P",
-          "CKF_EC_OID"
+          "CKF_EC_OID",
+          "CKF_EC_CURVENAME"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,
