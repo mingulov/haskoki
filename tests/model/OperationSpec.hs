@@ -228,6 +228,7 @@ spec = testGroup "operation lifecycles"
   , testCase "EdDSA init admits NULL as pure, refuses rest" caseEddsaParams
   , testCase "SSL3 MAC init takes byte lengths 4 to 8" caseSsl3MacParams
   , testCase "X9.31 init takes empty params only" caseX931InitParams
+  , testCase "raw X9.31 final refuses with a listed code" caseX931FinalInput
   , testCase "Poly1305 init takes empty params only" casePoly1305InitParams
   , testCase "ML-DSA init admits empty, refuses bad hedge/overlong" caseMldsaParams
   , testCase "recover roundtrip" caseRecoverRoundtrip
@@ -1960,6 +1961,20 @@ caseX931InitParams = do
   let (_, i3) = initOperation x931SignEnv emptySessionOps testSession
         (InitArgs OpVerify x931Sha1Mech (BS.pack [0]) (Just signKey) Nothing Nothing)
   assertEqual "x931 sha1 verify params refused" CKR_MECHANISM_PARAM_INVALID (ioCode i3)
+
+-- | C_SignFinal and C_VerifyFinal do not list CKR_DATA_INVALID, so a
+-- wrong hash identifier is a length refusal there.
+caseX931FinalInput :: IO ()
+caseX931FinalInput = do
+  let wrongId = BS.snoc (BS.replicate 32 0x42) 0x33
+      start op = fst (initOperation x931SignEnv emptySessionOps testSession
+        (InitArgs op x931Mech BS.empty (Just signKey) Nothing Nothing))
+      (signing, _, _) = planSignUpdate (start OpSign) testSession wrongId
+      (_, _, signed) = planSignFinal signing testSession "signature"
+      (verifying, _, _) = planVerifyUpdate (start OpVerify) testSession wrongId
+      (_, _, checked) = planVerifyFinal verifying testSession "verify" "witness"
+  assertEqual "sign final" CKR_DATA_LEN_RANGE (soCode signed)
+  assertEqual "verify final" CKR_DATA_LEN_RANGE (soCode checked)
 
 poly1305SignEnv :: OpEnv
 poly1305SignEnv = testEnv
