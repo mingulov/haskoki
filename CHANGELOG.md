@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.7.1.0] - DATE
+
+Bug-fix release. Detail in
+[docs/release-notes-0.7.1.0.md](docs/release-notes-0.7.1.0.md).
+
+### Added
+
+- `C_GetOperationState` and `C_SetOperationState` for digests (SHA-2,
+  SHA-3), ciphers and MACs.
+- ML-KEM and ML-DSA private key import from the seed alone.
+
+### Changed
+
+- `CKA_VALUE` of asymmetric keys is the raw value, not DER (#73, #69).
+- Keys have the attributes with a default in the standard (#79).
+- Encapsulated keys are extractable by default (#68).
+- `C_SessionCancel` without flags changes nothing; the `CKF_MESSAGE_*`
+  flags work (#67). Init with a NULL mechanism cancels the operation (#77).
+- ChaCha20-Poly1305 nonce length in bits (#71), SSL3 MAC length in
+  bytes (#72), key generator sizes in standard units (#78).
+- Return values follow the list of each function (#81).
+
+### Fixed
+
+- Seeds that do not match the key (#70) and invalid templates (#80) are
+  refused.
+- RC2 multi-part (#75), CAST/CAST3 key lengths (#74), RSA X9.31 input
+  format (#76), raw RSA-PSS (#64).
+- Use of freed OpenSSL memory by threads that outlive `C_Finalize` (#61).
+- Digest contexts leaked by refused digest calls.
+
+### CI
+
+- One small set of scripts for local runs and CI; pkcs11-check with test
+  vectors is a gate; release evidence is replaced by GitHub attestations.
+- The demo image contains `pkcs11-check` 0.3.5.
+
 ## [0.7.0.0] - 2026-12-18
 
 Breadth and hardening release: PQC pre-hash mechanisms, the RSA
