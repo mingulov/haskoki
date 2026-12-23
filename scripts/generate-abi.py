@@ -447,6 +447,7 @@ def main():
     # the fill macro wires the table slot to its implementation; the
     # implementation TU owns the exact pinned prototype.
     routed300 = {
+        "C_LoginUser": "std_LoginUser",
         "C_SessionCancel": "std_SessionCancel",
         "C_MessageEncryptInit": "std_MessageEncryptInit",
         "C_EncryptMessage": "std_EncryptMessage",
