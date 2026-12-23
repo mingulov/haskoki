@@ -1127,7 +1127,7 @@ compareKeyTable doc =
 caseKeyTableMatches :: IO ()
 caseKeyTableMatches = do
   doc <- honestyCatalog
-  assertEqual "51 catalog keys" 51 (length configKeyCatalog)
+  assertEqual "52 catalog keys" 52 (length configKeyCatalog)
   assertEqual "doc table vs parser catalog" [] (compareKeyTable doc)
 
 dropRow :: String -> String -> String

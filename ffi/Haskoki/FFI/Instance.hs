@@ -64,6 +64,7 @@ import Haskoki.Runtime.Config
   , Limits (..)
   , newConfigCell
   , resolveOnce
+  , slotsRemovable
   )
 import Haskoki.Runtime.Control
   ( ControlState
@@ -216,7 +217,7 @@ buildInstance cfg = mask_ $ do
   when (Map.size catalog > limSlots limits) $
     ioError (userError "serving catalog exceeds limits.slots")
   slots <- newSlotEvents (limEvents limits)
-    [SlotDefinition slot (ccTestEnabled (cfgControl cfg)) | slot <- Map.keys catalog]
+    [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure
   (do
     -- These remain private scenario/proof services; serving presence never

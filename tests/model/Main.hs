@@ -28,6 +28,7 @@ import qualified LeaseScopeSpec
 import qualified KeyImportSpec
 import qualified KeyManagementSpec
 import qualified LifecycleSpec
+import qualified LiveSpec
 import qualified MechanismExhaustivenessSpec
 import qualified MessageFlagBatterySpec
 import qualified MessageSpec
@@ -112,6 +113,7 @@ tests = testGroup "haskoki model + lifecycle"
   , SessionCancelSpec.spec
   , SessionSpec.spec
   , LifecycleSpec.spec
+  , LiveSpec.spec
   , MessageSpec.spec
   , MultiSessionSpec.spec
   , MultiTokenSpec.spec
