@@ -146,6 +146,7 @@ extern uint64_t haskoki_std_init_pin(void *instance, uint64_t h_session,
 extern uint64_t haskoki_std_set_pin(void *instance, uint64_t h_session,
                                     uint8_t *p_old, uint64_t old_len,
                                     uint8_t *p_new, uint64_t new_len);
+extern uint64_t haskoki_std_write_protected(void *instance, uint64_t *out);
 extern uint64_t haskoki_std_token_user_init(void *instance, uint64_t slot,
                                             uint64_t *p_init);
 extern uint64_t haskoki_std_digest_init(void *instance, uint64_t h_session,
@@ -640,7 +641,7 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
   CK_RV rv = 0;
   uint64_t nSess = 0, nRw = 0, uLock = 0, sLock = 0, uRem = 0, sRem = 0;
   uint64_t provMax = 0, tokMax = 0, rwMax = 0, pinMin = 0, pinMax = 0,
-           attempts = 0, uInit = 1;
+           attempts = 0, uInit = 1, uProtected = 0;
   uint8_t label32[32];
   uint8_t serial16[16];
   lr = haskoki_state_lock();
@@ -676,6 +677,11 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
     (void)haskoki_state_unlock();
     return rv;
   }
+  rv = (CK_RV)haskoki_std_write_protected(inst, &uProtected);
+  if (rv != CKR_OK) {
+    (void)haskoki_state_unlock();
+    return rv;
+  }
   rv = (CK_RV)haskoki_std_token_serial(inst, (uint64_t)slotID, serial16);
   if (rv != CKR_OK) {
     (void)haskoki_state_unlock();
@@ -698,6 +704,9 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
                          CKF_ASYNC_SESSION_SUPPORTED);
   if (uInit == 0) {
     tmp.flags &= (CK_FLAGS)~CKF_USER_PIN_INITIALIZED;
+  }
+  if (uProtected != 0) {
+    tmp.flags |= CKF_WRITE_PROTECTED;
   }
   if (uLock != 0) {
     tmp.flags |= CKF_USER_PIN_LOCKED;

@@ -6,10 +6,11 @@ shell only.
 -}
 module Haskoki.Transition.InitPin
   ( planInitPin
+  , writeProtected
   ) where
 
 import Haskoki.Model
-  ( Model
+  ( Model (..)
   , SessionState (..)
   , lookupTokenAuth
   )
@@ -21,8 +22,11 @@ import Haskoki.Outcome
   , StateDelta (..)
   )
 import Haskoki.Session
-  ( SessionLogin (..)
+  ( AdmitDeny
+  , SessionLogin (..)
   , TokenAuth (..)
+  , admitCode
+  , admitWritable
   )
 import Haskoki.Types
   ( ReturnCode (..)
@@ -54,6 +58,8 @@ planInitPin model st =
       , rejCause = Nothing
       }
     Just auth
+      | Left deny <- admitWritable (mWriteProtected model) False True ->
+          Reject (writeProtected deny)
       | ssReadOnly st || ssLogin st /= LoginSO -> Reject Rejection
           { rejCode = CKR_USER_NOT_LOGGED_IN
           , rejOutputs = []
@@ -73,3 +79,15 @@ planInitPin model st =
             , pcReleases = []
             , pcReasons = ["user PIN initialized"]
             }
+
+-- | The refusal of a call that would change the token's PINs or the
+-- token itself while it is write-protected.
+writeProtected :: AdmitDeny -> Rejection
+writeProtected deny = Rejection
+  { rejCode = admitCode deny
+  , rejOutputs = []
+  , rejDelta = StateDelta []
+  , rejReleases = []
+  , rejReasons = ["the token is write-protected"]
+  , rejCause = Nothing
+  }

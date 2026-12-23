@@ -128,6 +128,7 @@ detailFor code why = case code of
   CKR_SESSION_COUNT -> DenyOpState why
   CKR_SESSION_READ_ONLY_EXISTS -> DenyOpState why
   CKR_SESSION_READ_ONLY -> DenyOpState why
+  CKR_TOKEN_WRITE_PROTECTED -> DenyOpState why
   CKR_TOKEN_NOT_PRESENT -> DenyOpState why
   CKR_CRYPTOKI_NOT_INITIALIZED -> DenyOpState why
   CKR_CRYPTOKI_ALREADY_INITIALIZED -> DenyOpState why

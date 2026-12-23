@@ -26,6 +26,7 @@ module Haskoki.Operation.KeyManagement.Currency
 import Control.Monad (guard)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Maybe (isNothing)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Haskoki.Attribute
@@ -107,29 +108,29 @@ pendingWantsTrusted pw = any isTrusted (pendingObjects pw)
 -- | Writability over the objects a key plan will create: read-only
 -- sessions admit session objects and deny token objects
 -- (PKCS #11 Base v3.0 section 5.7.1-5.7.3, via 'admitWritable').
+-- A write-protected token denies them from any session.
 -- Length queries and wrap paths create nothing and always admit.
-admitPending :: SessionState -> PendingWork -> Either KeyDeny ()
-admitPending st pw =
+admitPending :: Model -> SessionState -> PendingWork -> Either KeyDeny ()
+admitPending model st pw =
   case admitPrivate (ssLogin st) wantsPrivate of
     Left deny -> Left (KeyDeny (admitCode deny)
       "only the normal user may create private objects")
-    Right () -> case admitWritable (ssReadOnly st) wantsToken of
+    Right () -> case admitWritable (mWriteProtected model) (ssReadOnly st) (pendingWantsToken pw) of
       Left deny -> Left (KeyDeny (admitCode deny)
-        "read-only session cannot create token objects")
+        "cannot create token objects here: read-only session or write-protected token")
       Right ()
         | wantsTrusted
         , ssLogin st /= LoginSO -> Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
             "only the security officer may create TRUSTED=true objects")
         | otherwise -> Right ()
   where
-    pos = pendingObjects pw
-    wantsToken = any isToken pos
-    isToken po = case poOwner po of
-      Nothing -> True
-      Just _ -> False
-    wantsPrivate = any isPrivate pos
+    wantsPrivate = any isPrivate (pendingObjects pw)
     isPrivate po = mergedIsPrivate (poAttrs po)
     wantsTrusted = pendingWantsTrusted pw
+
+-- | Whether any pending object would live on the token.
+pendingWantsToken :: PendingWork -> Bool
+pendingWantsToken = any (isNothing . poOwner) . pendingObjects
 
 -- | Objects a pending work item will create (queries and pure
 -- bytes-out work create none).
@@ -242,6 +243,9 @@ finishWork model st pw res
   | pendingWantsTrusted pw
   , ssLogin st /= LoginSO = rejectOf (KeyDeny CKR_ATTRIBUTE_READ_ONLY
       "only the security officer may complete TRUSTED=true objects")
+  -- The token may have become write-protected while a job ran.
+  | Left deny <- admitWritable (mWriteProtected model) False (pendingWantsToken pw) =
+      rejectOf (KeyDeny (admitCode deny) "the token is write-protected")
   | otherwise = case (pw, res) of
   (PwGeneratePair pub priv, GotBytes bs) -> case decodeKeyPair bs of
     Just (privM, Just pubM) ->

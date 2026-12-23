@@ -186,6 +186,7 @@ import Haskoki.Session
   , admitCode
   , admitObjects
   , admitSession
+  , admitWritable
   , closeSessionAuth
   , denyCode
   , effectivePolicy
@@ -587,7 +588,11 @@ planOpenSession rules model req =
     Just (slot, readOnly) ->
       let mAuth = lookupTokenAuth model slot
           openCount = Map.size (mSessions model)
-      in case admitSession rules mAuth openCount readOnly of
+          -- Presence first, then write protection ("only read-only
+          -- sessions may be opened", section 5.6.1).
+          admitted = admitSession rules mAuth openCount readOnly
+            *> admitWritable (mWriteProtected model) False (not readOnly)
+      in case admitted of
         Left deny -> Reject Rejection
           { rejCode = admitCode deny
           , rejOutputs = []
@@ -895,6 +900,10 @@ planInitToken rules model req =
         , rejReasons = ["no token in slot"]
         , rejCause = Nothing
         }
+      -- Before the PIN: a refused call must not cost an attempt.
+      Just _
+        | Left deny <- admitWritable (mWriteProtected model) False True ->
+            Reject (writeProtected deny)
       Just auth -> case verdict of
         Just PinIncorrect
           | taSoLocked auth -> Reject Rejection
@@ -1012,16 +1021,16 @@ planSetPin rules model req st =
                 (roleLocked, roleAttempts) = case kind of
                   LoginAsSO -> (taSoLocked auth, taSoAttempts auth)
                   _ -> (taUserLocked auth, taUserAttempts auth)
-            in if ssReadOnly st
-              then Reject Rejection
-                { rejCode = CKR_SESSION_READ_ONLY
+            in case admitWritable (mWriteProtected model) (ssReadOnly st) True of
+              Left deny -> Reject Rejection
+                { rejCode = admitCode deny
                 , rejOutputs = []
                 , rejDelta = StateDelta []
                 , rejReleases = []
-                , rejReasons = ["set-pin needs a read/write session"]
+                , rejReasons = ["set-pin denied: " ++ show deny]
                 , rejCause = Nothing
                 }
-              else if kindIsSO /= (ssLogin st == LoginSO)
+              Right () -> if kindIsSO /= (ssLogin st == LoginSO)
                 then badArgs "set-pin role contradicts the session login"
                 else if roleLocked
                   then Reject Rejection

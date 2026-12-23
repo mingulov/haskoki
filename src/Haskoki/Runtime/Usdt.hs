@@ -652,6 +652,7 @@ policyTable =
   , (CKR_CURVE_NOT_SUPPORTED, ReasonUsage)
   , (CKR_ACTION_PROHIBITED, ReasonUsage)
   , (CKR_SESSION_READ_ONLY, ReasonReadonly)
+  , (CKR_TOKEN_WRITE_PROTECTED, ReasonReadonly)
   , (CKR_SESSION_READ_ONLY_EXISTS, ReasonReadonly)
   , (CKR_TEMPLATE_INCOMPLETE, ReasonTemplate)
   , (CKR_TEMPLATE_INCONSISTENT, ReasonTemplate)

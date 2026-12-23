@@ -272,6 +272,8 @@ data Config = Config
     -- @TokenId (n+1)@). 'Just' = the pinned ids, validated
     -- rectangular with the entries, unique, and home-anchored
     -- (slot 0 carries @TokenId 1@); see 'parseTokenIds'.
+  , cfgWriteProtected :: !Bool
+    -- ^ Serve every token write-protected.
   } deriving (Eq)
 
 -- | 'Show' renders every section; the token catalog renders
@@ -292,7 +294,8 @@ instance Show Config where
     ++ ", cfgLimits = " ++ show (cfgLimits c)
     ++ ", cfgSim = " ++ show (cfgSim c)
     ++ ", cfgTokens = " ++ show (cfgTokens c)
-    ++ ", cfgTokenIds = " ++ show (cfgTokenIds c) ++ "}"
+    ++ ", cfgTokenIds = " ++ show (cfgTokenIds c)
+    ++ ", cfgWriteProtected = " ++ show (cfgWriteProtected c) ++ "}"
 
 -- | Why configuration failed.
 data ConfigError
@@ -340,6 +343,7 @@ defaultConfig = Config
   , cfgSim = SimCfg False [] [] 0 0 []
   , cfgTokens = TokensCfg []
   , cfgTokenIds = Nothing
+  , cfgWriteProtected = False
   }
 
 -- ---------------------------------------------------------------------------
@@ -372,6 +376,7 @@ configKeyCatalog =
   , (("", "profile"), Reserved)
   , (("", "interfaces"), Reserved)
   , (("", "seed"), Refused)
+  , (("", "write_protected"), Enforced)
   , (("storage", "kind"), Enforced)
   , (("storage", "path"), EnforcedRefused)
   , (("storage", "busy_timeout_ms"), Refused)
@@ -646,6 +651,7 @@ build kvs = do
   if seed /= 1234
     then Left (CfgInvalid "seed is reserved (no determinism seeding reads it yet): the only accepted value is 1234")
     else pure ()
+  writeProtected <- getBool kvs ("", "write_protected") False
   storageKindName <- getStr kvs ("storage", "kind") "memory"
   storageKind <- case storageKindName of
     "memory" -> Right StorageMemory
@@ -782,6 +788,7 @@ build kvs = do
     , cfgSim = SimCfg simOn delaySched tokenScript fwStart fwTicks ckrOverrides
     , cfgTokens = TokensCfg tokEntries
     , cfgTokenIds = tokIds
+    , cfgWriteProtected = writeProtected
     }
 
 -- | Parse one @NAME:TICKS@ delay-schedule entry: a non-empty
