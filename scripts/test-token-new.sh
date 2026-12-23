@@ -1,0 +1,212 @@
+#!/bin/sh
+# scripts/test-token-new.sh -- `haskoki-ctl token new`, then the token it made
+# in the hands of real clients (pkcs11-tool, ssh-keygen, p11-kit and
+# pkcs11-provider, each when the image has it), verified with openssl against
+# the original public keys.
+#
+# Run (from haskoki/), inside the Docker toolchain image:
+#   docker run --rm -v "$PWD:/work" -w /work haskoki-dev:ghc-9.10.3 \
+#     scripts/test-token-new.sh
+set -u
+
+cd "$(dirname "$0")/.." || exit 1
+
+fail() {
+  echo "FAIL: $1"
+  exit 1
+}
+
+if [ "${HASKOKI_DRIVER_SKIP_BUILD:-0}" = "1" ]; then
+  echo "build skipped by coordinator (HASKOKI_DRIVER_SKIP_BUILD=1)"
+else
+  cabal build all || fail "cabal build all failed"
+fi
+
+CTL=$(find dist-newstyle -path '*haskoki-ctl/haskoki-ctl' -type f | sort | head -1)
+[ -n "$CTL" ] || fail "haskoki-ctl binary not found (run: cabal build all)"
+CTL="$PWD/$CTL"
+OSSL=$(command -v openssl || echo /opt/openssl-4.1.0/bin/openssl)
+[ -x "$OSSL" ] || fail "no openssl command"
+unset HASKOKI_CONFIG HASKOKI_MODULE HASKOKI_TRACE
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/token-new.XXXXXX") || exit 1
+cd "$WORK" || exit 1
+echo "scratch: $WORK"
+
+# A refusal: exit 1, the reason on stderr, and no token directory left behind.
+refused() { # reason-substring args...
+  WANT=$1; shift
+  "$CTL" token new "$@" > refused.out 2> refused.err
+  RC=$?
+  [ "$RC" -eq 1 ] || { cat refused.err; fail "want exit 1, got $RC for: $*"; }
+  grep -qF -- "$WANT" refused.err || { cat refused.err; fail "refusal does not say '$WANT'"; }
+  echo "refused: $WANT"
+}
+
+# --- the plain token -------------------------------------------------------
+# A space in the path: CI workspaces have them.
+"$CTL" token new --dir "a token" > new.out || fail "token new refused"
+cat new.out
+T="$WORK/a token"
+for f in haskoki.toml token.sqlite env.sh haskoki.module openssl.cnf; do
+  [ -f "$T/$f" ] || fail "missing $f"
+done
+grep -qF "path = \"$T/token.sqlite\"" "$T/haskoki.toml" || fail "store path is not absolute"
+grep -qF ". '$T/env.sh'" new.out || fail "the line to paste is missing"
+(
+  . "$T/env.sh"
+  [ "$HASKOKI_CONFIG" = "$T/haskoki.toml" ] || exit 1
+  [ -f "$HASKOKI_MODULE" ] || exit 1
+  [ "$HASKOKI_USER_PIN" = 1234 ] && [ "$HASKOKI_SO_PIN" = 5678 ] || exit 1
+) || fail "env.sh does not describe the token"
+
+# --- refusals --------------------------------------------------------------
+refused "not empty" --dir "a token"
+"$OSSL" genpkey -algorithm ED25519 -out ok.pem 2>/dev/null || fail "genpkey"
+printf 'not a PEM file\n' > junk.pem
+"$OSSL" genpkey -algorithm ED25519 -aes-256-cbc -pass pass:secret -out locked.pem 2>/dev/null \
+  || fail "genpkey (encrypted)"
+refused "junk.pem" --dir r1 --import junk.pem
+refused "absent.pem" --dir r2 --import ok.pem absent.pem
+refused "encrypted" --dir r3 --import locked.pem
+refused "label" --dir r4 --label 123456789012345678901234567890123
+refused "label" --dir r5 --label ""
+refused "label" --dir r6 --label 1234567890123456789012345678901 --slots 2
+refused "PIN" --dir r7 --user-pin 12
+refused "slots" --dir r8 --slots 17
+for d in r1 r2 r3 r4 r5 r6 r7 r8; do
+  [ ! -e "$d" ] || fail "refusal left $d behind"
+done
+
+# --- seeded and imported keys ----------------------------------------------
+# Keys as users have them: PKCS#8 and the traditional RSA and EC forms, a
+# certificate named after its key and one that is not.
+q() { "$OSSL" "$@" > /dev/null 2>&1 || fail "openssl $*"; }
+# The pinned openssl command has no config file of its own.
+printf '[req]\ndistinguished_name = dn\n[dn]\n' > req.cnf
+q genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out app.pem
+q req -config req.cnf -x509 -new -key app.pem -subj /CN=app -days 2 -out app.crt
+q genrsa -traditional -out legacy.key 3072
+q ecparam -name secp384r1 -genkey -out ec.key
+q req -config req.cnf -x509 -new -key ec.key -subj /CN=server -days 2 -out server-cert.pem
+q genpkey -algorithm ED25519 -out ed.pem
+"$CTL" token new --dir full --label ci --user-pin "it's 9 long" --seed-keys \
+  --import app.pem app.crt legacy.key --import ec.key server-cert.pem ed.pem \
+  > full.out || fail "token new with keys refused"
+cat full.out
+grep -q 'slot 1 "ci"' full.out || fail "the named token is not reported in slot 1"
+for want in "private key +RSA +seed-rsa +01" "certificate +X.509 +seed-rsa +01" \
+    "private key +EC +seed-ec +02" "certificate +X.509 +seed-ec +02" \
+    "private key +Ed25519 +seed-ed25519 +03" "secret key +AES +seed-aes +04" \
+    "private key +RSA +app +617070" "certificate +X.509 +app +617070" \
+    "private key +RSA +legacy +6c6567616379" "private key +EC +ec +6563" \
+    "certificate +X.509 +ec +6563" "private key +Ed25519 +ed +6564"; do
+  grep -Eq "$want" full.out || fail "no object: $want"
+done
+
+# A certificate that does not fit the key of its name, and two keys with one
+# label: refused.
+cp app.crt legacy.crt
+refused "does not belong" --dir r9 --import legacy.key legacy.crt
+mkdir other && cp ed.pem other/ed.pem
+refused "label \"ed\"" --dir r10 --import ed.pem other/ed.pem
+cp ec.key seed-ec.key
+refused "seed-ec" --dir r11 --seed-keys --import seed-ec.key
+for d in r9 r10 r11; do
+  [ ! -e "$d" ] || fail "refusal left $d behind"
+done
+# Refused by the module, after the store exists: nothing is left either.
+q ecparam -name secp112r1 -genkey -noout -out small.key
+refused "C_CreateObject" --dir r12 --import small.key
+[ ! -e r12 ] || fail "refusal left r12 behind"
+mkdir empty
+refused "C_CreateObject" --dir empty --import small.key
+[ -d empty ] && [ -z "$(ls -A empty)" ] || fail "the given empty directory changed"
+
+# --- real clients ------------------------------------------------------------
+. "$WORK/full/env.sh"
+if command -v pkcs11-tool > /dev/null 2>&1; then
+  p11() {
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label ci --login \
+      --pin "$HASKOKI_USER_PIN" "$@"
+  }
+  p11 --list-objects > objects.out || fail "pkcs11-tool cannot list"
+  for l in seed-rsa seed-ec seed-ed25519 seed-aes app legacy ec ed; do
+    grep -Eq "label: +$l\$" objects.out || fail "pkcs11-tool does not see $l"
+  done
+  printf 'signed by a test token' > msg
+  # CKA_ID (pkcs11-tool picks a key by it), mechanism, public key to check
+  check_sig() {
+    case "$2" in
+      EDDSA)
+        p11 --sign -m EDDSA --id "$1" -i msg -o sig > /dev/null || fail "sign $1"
+        q pkeyutl -verify -pubin -inkey "$3" -rawin -in msg -sigfile sig ;;
+      ECDSA-*)
+        p11 --sign -m "$2" --signature-format openssl --id "$1" -i msg -o sig \
+          > /dev/null || fail "sign $1"
+        q dgst -sha256 -verify "$3" -signature sig msg ;;
+      *)
+        p11 --sign -m "$2" --id "$1" -i msg -o sig > /dev/null || fail "sign $1"
+        q dgst -sha256 -verify "$3" -signature sig msg ;;
+    esac
+    echo "verified: $1"
+  }
+  # Imports: against the files that went in.
+  for k in app.pem legacy.key ec.key ed.pem; do q pkey -in "$k" -pubout -out "${k%.*}.pub"; done
+  check_sig 617070 SHA256-RSA-PKCS app.pub
+  check_sig 6c6567616379 SHA256-RSA-PKCS legacy.pub
+  check_sig 6563 ECDSA-SHA256 ec.pub
+  check_sig 6564 EDDSA ed.pub
+  # Seeds: against the certificates the token holds.
+  for k in seed-rsa seed-ec; do
+    p11 --read-object --type cert --label "$k" -o "$k.der" > /dev/null || fail "read $k"
+    "$OSSL" x509 -inform DER -in "$k.der" -pubkey -noout > "$k.pub" || fail "pubkey $k"
+    q verify -check_ss_sig -CAfile "$k.der" "$k.der"
+  done
+  check_sig 01 SHA256-RSA-PKCS seed-rsa.pub
+  check_sig 02 ECDSA-SHA256 seed-ec.pub
+  p11 --sign -m EDDSA --id 03 -i msg -o sig > /dev/null || fail "sign seed-ed25519"
+  p11 --verify -m EDDSA --id 03 -i msg --signature-file sig \
+    | grep -q "Signature is valid" || fail "verify seed-ed25519"
+  IV=000102030405060708090a0b0c0d0e0f
+  p11 --encrypt -m AES-CBC-PAD --iv "$IV" --id 04 -i msg -o enc > /dev/null \
+    || fail "AES encrypt"
+  p11 --decrypt -m AES-CBC-PAD --iv "$IV" --id 04 -i enc -o dec > /dev/null \
+    || fail "AES decrypt"
+  cmp -s msg dec || fail "AES round trip"
+  echo "pkcs11-tool: ok"
+else
+  echo "NOT RUN: pkcs11-tool legs (no pkcs11-tool)"
+fi
+
+if command -v ssh-keygen > /dev/null 2>&1; then
+  ssh-keygen -D "$HASKOKI_MODULE" > ssh.out || fail "ssh-keygen -D"
+  grep -q '^ssh-rsa ' ssh.out && grep -q '^ecdsa-sha2-' ssh.out \
+    || fail "ssh-keygen -D lists no RSA and ECDSA keys"
+  echo "ssh-keygen -D: ok"
+else
+  echo "NOT RUN: ssh-keygen leg (no ssh-keygen)"
+fi
+
+if command -v p11-kit > /dev/null 2>&1; then
+  mkdir -p xdg/pkcs11/modules && cp full/haskoki.module xdg/pkcs11/modules/
+  XDG_CONFIG_HOME="$WORK/xdg" p11-kit list-modules > p11kit.out || fail "p11-kit"
+  grep -Eq 'token: +ci$' p11kit.out || fail "p11-kit does not show the token"
+  echo "p11-kit: ok"
+else
+  echo "NOT RUN: p11-kit leg (no p11-kit)"
+fi
+
+PROVIDER=/usr/lib/x86_64-linux-gnu/ossl-modules/pkcs11.so
+if [ -f "$PROVIDER" ] && [ -x /usr/bin/openssl ] && [ -f seed-ec.pub ]; then
+  printf 'signed through the provider' > msg2
+  OPENSSL_CONF="$WORK/full/openssl.cnf" /usr/bin/openssl dgst -sha256 \
+    -sign 'pkcs11:token=ci;object=seed-ec;type=private' -out sig2 msg2 \
+    || fail "pkcs11-provider sign"
+  q dgst -sha256 -verify seed-ec.pub -signature sig2 msg2
+  echo "pkcs11-provider: ok"
+else
+  echo "NOT RUN: pkcs11-provider leg (no pkcs11-provider)"
+fi
+
+echo "PASS: test-token-new.sh"

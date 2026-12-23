@@ -1,0 +1,383 @@
+{- | @haskoki-ctl token new@: one command from an unpacked bundle to a
+token a client can use. It writes the config, the client files
+(@env.sh@, a p11-kit module file, an OpenSSL provider config) and fills
+the token through the built module's own PKCS#11 entry points
+(@cbits/ctl_token.c@), so the objects are the ones a client would have
+made and the module is known to load.
+
+Everything that can be refused from the arguments and the input files
+is refused before the directory is touched; a later failure removes
+what this command wrote.
+-}
+{-# LANGUAGE ForeignFunctionInterface #-}
+module Haskoki.Ctl.Token
+  ( tokenNewCommand
+  ) where
+
+import Control.Exception (IOException, finally, try)
+import Control.Monad (unless, when)
+import Data.Char (isControl)
+import Data.List (stripPrefix)
+import Foreign (Ptr, allocaBytes, nullPtr)
+import Foreign.C (CChar, CInt (..), CSize (..), CString, peekCString, withCString)
+import GHC.IO.Encoding (getFileSystemEncoding)
+import System.Directory
+  ( createDirectoryIfMissing
+  , doesDirectoryExist
+  , doesFileExist
+  , doesPathExist
+  , listDirectory
+  , makeAbsolute
+  , removeDirectoryRecursive
+  , removePathForcibly
+  )
+import System.Environment (getExecutablePath, lookupEnv, setEnv)
+import System.FilePath
+  ( dropTrailingPathSeparator
+  , normalise
+  , takeBaseName
+  , takeDirectory
+  , (</>)
+  )
+import System.IO (IOMode (WriteMode), hPutStr, hSetEncoding, withFile)
+import System.Posix.Files (setFileMode)
+import Text.Read (readMaybe)
+
+import Haskoki.Ctl.Init (isOption)
+import Haskoki.Rules (defaultRules)
+import Haskoki.Runtime.Catalog (homeCatalogEntry)
+import Haskoki.Session (checkPinLength, effectivePolicy)
+
+data Tk
+
+foreign import ccall unsafe "ctl_token.h hsk_tk_new"
+  tkNew :: IO (Ptr Tk)
+foreign import ccall unsafe "ctl_token.h hsk_tk_free"
+  tkFree :: Ptr Tk -> IO ()
+foreign import ccall safe "ctl_token.h hsk_tk_seed_keys"
+  tkSeedKeys :: Ptr Tk -> Ptr CChar -> CSize -> IO CInt
+foreign import ccall safe "ctl_token.h hsk_tk_add_pem"
+  tkAddPem :: Ptr Tk -> CString -> CString -> Ptr CChar -> CSize -> IO CInt
+foreign import ccall safe "ctl_token.h hsk_tk_link"
+  tkLink :: Ptr Tk -> Ptr CChar -> CSize -> IO CInt
+foreign import ccall safe "ctl_token.h hsk_tk_create"
+  tkCreate
+    :: Ptr Tk -> CString -> CInt -> CString -> CInt
+    -> Ptr CChar -> CSize -> Ptr CChar -> CSize -> IO CInt
+
+data Args = Args
+  { aDir :: Maybe FilePath
+  , aLabel :: Maybe String
+  , aUserPin :: Maybe String
+  , aSoPin :: Maybe String
+  , aSlots :: Maybe String
+  , aModule :: Maybe FilePath
+  , aSeed :: Bool
+  , aImports :: [FilePath]
+  }
+
+parseArgs :: [String] -> Either String Args
+parseArgs = go (Args Nothing Nothing Nothing Nothing Nothing Nothing False [])
+  where
+    go a [] = Right a
+    go a ("--seed-keys" : rest) = go a { aSeed = True } rest
+    go a ("--import" : rest) = case break isOption rest of
+      ([], _) -> Left "--import needs at least one FILE.pem"
+      (files, rest') -> go a { aImports = aImports a ++ files } rest'
+    go a (name : rest)
+      | name `elem` ["--dir", "--label", "--user-pin", "--so-pin", "--slots", "--module"] =
+          case rest of
+            (v : rest') | not (isOption v) -> set name v a >>= \a' -> go a' rest'
+            _ -> Left (name ++ " needs a value")
+      | otherwise = Left ("unknown argument " ++ name)
+    set name v a = case name of
+      "--dir" -> once aDir a { aDir = Just v }
+      "--label" -> once aLabel a { aLabel = Just v }
+      "--user-pin" -> once aUserPin a { aUserPin = Just v }
+      "--so-pin" -> once aSoPin a { aSoPin = Just v }
+      "--slots" -> once aSlots a { aSlots = Just v }
+      _ -> once aModule a { aModule = Just v }
+      where
+        once field a' = case field a of
+          Nothing -> Right a'
+          Just _ -> Left (name ++ " given twice")
+
+-- | What to make, checked.
+data Plan = Plan
+  { pDir :: FilePath
+  , pLabels :: [String] -- ^ every token, slot 0 first
+  , pNamed :: String -- ^ the token that gets the objects
+  , pUserPin :: String
+  , pSoPin :: String
+  , pSeed :: Bool
+  , pImports :: [FilePath]
+  }
+
+plan :: Args -> FilePath -> Either String Plan
+plan a dir = do
+  slots <- case aSlots a of
+    Nothing -> Right 1
+    Just s -> case readMaybe s :: Maybe Int of
+      Just n | n >= 1, n <= 16 -> Right n
+      _ -> Left ("--slots must be 1..16, not " ++ s)
+  let label = maybe homeLabel id (aLabel a)
+      -- Slot 0 is always haskoki-demo (C_InitToken and the config both
+      -- hold it there), so a token with another name goes after it.
+      named = label : [label ++ "-" ++ show n | n <- [2 .. slots]]
+      labels = [homeLabel | label /= homeLabel] ++ named
+  when (length labels > 16) $
+    Left "--slots: 16 tokens at most, haskoki-demo in slot 0 included"
+  unless (not (null label) && all printable label && all ((<= 32) . length) named) $
+    Left ("the token label must be 1..32 printable ASCII characters"
+          ++ (if slots > 1 then ", with room for the -N suffix of --slots" else ""))
+  userPin <- pin "--user-pin" (maybe "1234" id (aUserPin a))
+  soPin <- pin "--so-pin" (maybe "5678" id (aSoPin a))
+  when (any isControl dir) $ Left "the directory name has control characters"
+  pure (Plan dir labels label userPin soPin (aSeed a) (aImports a))
+  where
+    printable c = c >= ' ' && c <= '~'
+    pin name p = case checkPinLength (effectivePolicy defaultRules) (length p) of
+      Nothing | all printable p -> Right p
+      _ -> Left (name ++ ": a PIN is 4..32 printable ASCII characters")
+
+homeLabel :: String
+homeLabel = let (l, _, _) = homeCatalogEntry in l
+
+-- | The slot of the token that gets the objects.
+namedSlot :: Plan -> Int
+namedSlot p = if pNamed p == homeLabel then 0 else 1
+
+usage :: String
+usage = "usage: haskoki-ctl token new --dir DIR [--label NAME] [--user-pin PIN] "
+  ++ "[--so-pin PIN] [--slots N] [--seed-keys] [--import FILE.pem ...] "
+  ++ "[--module libhaskoki.so]\n"
+
+-- | Run @token new@ over its argument tail: @(exit, stdout, stderr)@.
+tokenNewCommand :: [String] -> IO (Int, String, String)
+tokenNewCommand args = case parseArgs args of
+  Left err -> pure (2, "", "token new: " ++ err ++ "\n" ++ usage)
+  Right a -> case aDir a of
+    Nothing -> pure (2, "", "token new needs --dir DIR\n" ++ usage)
+    Just "" -> pure (2, "", "token new needs --dir DIR\n" ++ usage)
+    Just dir -> do
+      absDir <- dropTrailingPathSeparator . normalise <$> makeAbsolute dir
+      case plan a absDir of
+        Left err -> refuse err
+        Right p -> do
+          r <- try (run (aModule a) p) :: IO (Either IOException (Either String String))
+          case r of
+            Left e -> refuse (show e)
+            Right (Left err) -> refuse err
+            Right (Right out) -> pure (0, out, "")
+  where
+    refuse err = pure (1, "", "token-refused: " ++ err ++ "\n")
+
+run :: Maybe FilePath -> Plan -> IO (Either String String)
+run moduleFlag p = do
+  tk <- tkNew
+  if tk == nullPtr
+    then pure (Left "out of memory")
+    else (`finally` tkFree tk) $ do
+      loaded <- loadObjects tk p
+      free <- dirIsFree (pDir p)
+      found <- findModule moduleFlag
+      case (loaded, free, found) of
+        (Left err, _, _) -> pure (Left err)
+        (_, Left err, _) -> pure (Left err)
+        (_, _, Left err) -> pure (Left err)
+        (Right (), Right existed, Right modulePath) -> do
+          made <- try (make tk p modulePath existed)
+          case made of
+            Right (Right out) -> pure (Right out)
+            Right (Left err) -> discard existed >> pure (Left err)
+            Left e -> discard existed >> pure (Left (show (e :: IOException)))
+  where
+    -- The directory was absent or empty, so all of it is ours.
+    discard existed
+      | existed = listDirectory (pDir p) >>= mapM_ (removePathForcibly . (pDir p </>))
+      | otherwise = do
+          there <- doesDirectoryExist (pDir p)
+          when there (removeDirectoryRecursive (pDir p))
+
+-- | Seed keys and PEM files, in memory only.
+loadObjects :: Ptr Tk -> Plan -> IO (Either String ())
+loadObjects tk p = seed `andThen` imports (pImports p) `andThen` native (tkLink tk)
+  where
+    seed
+      | pSeed p = native (tkSeedKeys tk)
+      | otherwise = pure (Right ())
+    imports [] = pure (Right ())
+    imports (f : fs) = do
+      exists <- doesFileExist f
+      if not exists
+        then pure (Left (f ++ ": no such file"))
+        else withCString f (\cf -> withCString (takeBaseName f) (\cl ->
+               native (tkAddPem tk cf cl))) `andThen` imports fs
+    andThen act next = act >>= either (pure . Left) (const next)
+
+-- | Run a native step that reports into an error buffer.
+native :: (Ptr CChar -> CSize -> IO CInt) -> IO (Either String ())
+native act = allocaBytes errLen $ \err -> do
+  rc <- act err (fromIntegral errLen)
+  if rc == 0 then pure (Right ()) else Left <$> peekCString err
+  where errLen = 1024
+
+-- | 'True' when the directory exists (and is empty), 'False' when
+-- nothing is there.
+dirIsFree :: FilePath -> IO (Either String Bool)
+dirIsFree dir = do
+  there <- doesPathExist dir
+  isDir <- doesDirectoryExist dir
+  if not there
+    then pure (Right False)
+    else if not isDir
+      then pure (Left (dir ++ " exists and is not a directory"))
+      else do
+        entries <- listDirectory dir
+        pure (if null entries
+                then Right True
+                else Left (dir ++ " is not empty"))
+
+-- | @--module@, else the module of the bundle or image this binary is
+-- in, else @HASKOKI_MODULE@, else the module of the same build tree.
+findModule :: Maybe FilePath -> IO (Either String FilePath)
+findModule (Just m) = do
+  there <- doesFileExist m
+  if there then Right <$> makeAbsolute m else pure (Left (m ++ ": no such module"))
+findModule Nothing = do
+  exe <- getExecutablePath
+  let bin = takeDirectory exe
+      bundled = takeDirectory bin </> "lib" </> "libhaskoki.so"
+      -- <pkg>/x/haskoki-ctl/build/haskoki-ctl/haskoki-ctl
+      pkg = iterate takeDirectory bin !! 4
+      built = pkg </> "f" </> "haskoki" </> "build" </> "haskoki" </> "libhaskoki.so"
+  env <- lookupEnv "HASKOKI_MODULE"
+  let candidates = [bundled] ++ [m | Just m <- [env], not (null m)] ++ [built]
+      first [] = pure (Left
+        ("cannot find libhaskoki.so (tried " ++ unwords candidates ++ "); pass --module"))
+      first (c : cs) = do
+        there <- doesFileExist c
+        if there then Right <$> makeAbsolute c else first cs
+  first candidates
+
+make :: Ptr Tk -> Plan -> FilePath -> Bool -> IO (Either String String)
+make tk p modulePath existed = do
+  createDirectoryIfMissing True (pDir p)
+  unless existed (setFileMode (pDir p) 0o700)
+  let config = pDir p </> "haskoki.toml"
+  writePrivate config (configText p)
+  setEnv "HASKOKI_CONFIG" config
+  report <- createToken tk p modulePath
+  case report of
+    Left err -> pure (Left err)
+    Right objects -> do
+      writePrivate (pDir p </> "env.sh") (envText p config modulePath)
+      writePrivate (pDir p </> "haskoki.module") (p11KitText config modulePath)
+      writePrivate (pDir p </> "openssl.cnf") (opensslText p modulePath)
+      pure (Right (summary p modulePath objects))
+
+createToken :: Ptr Tk -> Plan -> FilePath -> IO (Either String String)
+createToken tk p modulePath =
+  withCString modulePath $ \cmod ->
+  withCString (pUserPin p) $ \cuser ->
+  allocaBytes reportLen $ \report -> do
+    r <- native (tkCreate tk cmod (fromIntegral (namedSlot p)) cuser
+                  (if pSeed p then 1 else 0) report (fromIntegral reportLen))
+    either (pure . Left) (\() -> Right <$> peekCString report) r
+  where reportLen = 65536
+
+-- | Owner-only, bytes of paths passed through unchanged.
+writePrivate :: FilePath -> String -> IO ()
+writePrivate path text = do
+  enc <- getFileSystemEncoding
+  withFile path WriteMode $ \h -> do
+    setFileMode path 0o600
+    hSetEncoding h enc
+    hPutStr h text
+
+configText :: Plan -> String
+configText p = unlines
+  [ "# A test token made by `haskoki-ctl token new`. Never put real keys in it."
+  , "schema_version = 1"
+  , "profile = \"real-crypto\""
+  , ""
+  , "[storage]"
+  , "kind = \"sqlite\""
+  , "path = " ++ quoted (pDir p </> "token.sqlite")
+  , ""
+  , "[engine]"
+  , "kind = \"openssl\""
+  , ""
+  , "[tokens]"
+  , "labels = " ++ list (pLabels p)
+  , "so_pins = " ++ list (replicate slots (pSoPin p))
+  , "user_pins = " ++ list (replicate slots (pUserPin p))
+  ]
+  where
+    slots = length (pLabels p)
+    list xs = "[" ++ foldr1 (\x acc -> x ++ ", " ++ acc) (map quoted xs) ++ "]"
+    quoted s = "\"" ++ concatMap (\c -> if c `elem` "\"\\" then ['\\', c] else [c]) s ++ "\""
+
+shellQuote :: String -> String
+shellQuote s = "'" ++ concatMap (\c -> if c == '\'' then "'\\''" else [c]) s ++ "'"
+
+envText :: Plan -> FilePath -> FilePath -> String
+envText p config modulePath = unlines
+  [ "# A test token: . this file, then point a PKCS#11 client at $HASKOKI_MODULE."
+  , "export HASKOKI_CONFIG=" ++ shellQuote config
+  , "export HASKOKI_MODULE=" ++ shellQuote modulePath
+  , "export HASKOKI_USER_PIN=" ++ shellQuote (pUserPin p)
+  , "export HASKOKI_SO_PIN=" ++ shellQuote (pSoPin p)
+  ]
+
+p11KitText :: FilePath -> FilePath -> String
+p11KitText config modulePath = unlines
+  [ "# p11-kit module file: copy to ~/.config/pkcs11/modules/ and export"
+  , "# HASKOKI_CONFIG=" ++ config
+  , "module: " ++ modulePath
+  ]
+
+opensslText :: Plan -> FilePath -> String
+opensslText p modulePath = unlines
+  [ "# OpenSSL 3 with pkcs11-provider: export OPENSSL_CONF=<this file> and"
+  , "# HASKOKI_CONFIG, then use pkcs11: URIs."
+  , "openssl_conf = openssl_init"
+  , "[openssl_init]"
+  , "providers = provider_sect"
+  , "[provider_sect]"
+  , "default = default_sect"
+  , "pkcs11 = pkcs11_sect"
+  , "[default_sect]"
+  , "activate = 1"
+  , "[pkcs11_sect]"
+  , "pkcs11-module-path = " ++ conf modulePath
+  , "pkcs11-module-token-pin = " ++ conf (pUserPin p)
+  , "activate = 1"
+  ]
+  where conf = concatMap (\c -> if c `elem` "\\$#\"'" then ['\\', c] else [c])
+
+summary :: Plan -> FilePath -> String -> String
+summary p modulePath report = unlines $
+  [ "token-new: " ++ pDir p
+  , "  module:   " ++ modulePath
+  , "  tokens:   " ++ unwords
+      ["slot " ++ show n ++ " \"" ++ l ++ "\"" | (n, l) <- zip [0 :: Int ..] (pLabels p)]
+  , "  user PIN: " ++ pUserPin p ++ "   SO PIN: " ++ pSoPin p
+  ] ++ objectLines ++
+  [ ""
+  , "A test token: do not put real keys in it. To use it:"
+  , "  . " ++ shellQuote (pDir p </> "env.sh")
+  , "  pkcs11-tool --module \"$HASKOKI_MODULE\" --token-label " ++ shellQuote (pNamed p)
+    ++ " --login --pin \"$HASKOKI_USER_PIN\" --list-objects"
+  ]
+  where
+    objectLines = case lines report of
+      [] -> ["  objects:  none (see --seed-keys and --import)"]
+      ls -> ("  objects on \"" ++ pNamed p ++ "\" (type, label, CKA_ID):") : map (("    " ++) . object) ls
+    object line = case splitBar line of
+      [kind, ty, label, hex] ->
+        pad 12 kind ++ pad 8 ty ++ pad 16 label ++ " " ++ hex
+      _ -> line
+    pad n s = s ++ replicate (max 1 (n - length s)) ' '
+    splitBar s = case break (== '|') s of
+      (a, rest) -> a : maybe [] splitBar (stripPrefix "|" rest)
