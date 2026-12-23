@@ -692,6 +692,7 @@ static CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   }
   /* Pure static metadata: callable before C_Initialize and after
    * C_Finalize, without entering Haskell. */
+  memset(&tmp, 0, sizeof(tmp)); /* also the gaps between the fields */
   /* Cryptoki-version ruling (spec-verified, kept at {2,40} on every table):
    * PKCS #11 Base v3.0 section 5.4.3/CK_INFO says "For libraries
    * written to this document, the value of cryptokiVersion should
