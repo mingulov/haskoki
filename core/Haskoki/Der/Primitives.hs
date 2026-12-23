@@ -20,6 +20,7 @@ module Haskoki.Der.Primitives
   , derInt
   , whole
   , pkcs8KeyOctets
+  , pkcs8Bare
   ) where
 
 
@@ -169,6 +170,20 @@ whole tag el = do
   (t, content, rest) <- tlv el
   case (t, BS.null rest) of
     (tag', True) | tag' == tag -> Just content
+    _ -> Nothing
+
+-- | A PKCS#8 structure without its optional attributes and public
+-- key, as version 0: the one form that the per-algorithm readers
+-- accept. Keys from another token may carry the optional parts.
+pkcs8Bare :: ByteString -> Maybe ByteString
+pkcs8Bare der = do
+  parts <- whole 0x30 der >>= seqTop
+  case parts of
+    (ver : algId : oct : _) -> do
+      _ <- derInt ver
+      _ <- whole 0x30 algId
+      _ <- whole 0x04 oct
+      pure (derSeq [derSmallInt 0, algId, oct])
     _ -> Nothing
 
 -- | The private-key octets of a PKCS#8 structure: SEQ of [version,

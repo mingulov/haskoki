@@ -10,6 +10,7 @@ module Haskoki.Operation.KeyManagement.Template
   ( ensureTemplateClass
   , checkKeyTemplate
   , checkKeyTemplateAny
+  , checkUnwrapTemplate
   , defaultUsage
   , applyRules
   , DerivedDomain (..)
@@ -180,6 +181,21 @@ checkKeyTemplateAny wantClass defaultKey tmpl
           Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
             "template key type is malformed")
     _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
+
+-- | Check an unwrap template: a secret key, or a private key when the
+-- template says so. The key type must fit the class.
+checkUnwrapTemplate
+  :: [(AttributeType, AttributeValue)]
+  -> Either KeyDeny (Map AttributeType AttributeValue)
+checkUnwrapTemplate tmpl
+  | lookup AttrClass tmpl /= Just (ValULong ckoPrivateKey) =
+      checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl
+  | otherwise = do
+      attrs <- checkKeyTemplateAny ckoPrivateKey ckkRsa tmpl
+      case Map.lookup AttrKeyType attrs of
+        Just (ValULong k) | isAsymmetricKeyType k -> Right attrs
+        _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+          "symmetric key type on a private-key template")
 
 -- | Generation-time usage defaults: absent operation flags
 -- default TRUE on the strict key-template path (single/pair
@@ -432,7 +448,6 @@ stampGenerated cls mech attrs
 -- (non-sensitive, extractable) plus import history. Unwrapped
 -- material was exposed outside the token, so history and origin
 -- read false. Runs after validation, before 'pendingFromAttrs'.
--- Unwrap mints secret keys only (the template class gate).
 stampUnwrapped :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 stampUnwrapped attrs =
   Map.insert AttrKeyGenMechanism (ValULong maxBound)

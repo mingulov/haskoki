@@ -36,6 +36,7 @@ import Haskoki.Der (RsaCrt (..), parseRsaPrivate, parseRsaPublic)
 import Haskoki.Model (Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object
   ( effectiveAttrs
+  , exportPrivateKeyInfo
   , objectVisible
   , resolveHandle
   )
@@ -213,7 +214,8 @@ withEcCompWrappingKey model st usage label dMech r h =
       | otherwise = (ckoPrivateKey, CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT)
 
 -- | Resolve a wrap target: the handle resolves to a visible
--- extractable object carrying stored material.
+-- extractable object carrying stored material. A private key wraps
+-- as PKCS#8.
 withWrapTarget
   :: Model -> SessionState -> ExternalHandle
   -> Either KeyDeny ByteString
@@ -227,7 +229,7 @@ withWrapTarget model st h = case resolveHandle model h of
         /= Just (ValBool True) ->
         Left (KeyDeny CKR_KEY_UNEXTRACTABLE "target is not extractable")
     | otherwise -> case keyBytesOf ost of
-        Just mat -> Right mat
+        Just mat -> Right (exportPrivateKeyInfo (osAttrs ost) mat)
         Nothing -> Left (KeyDeny CKR_KEY_NOT_WRAPPABLE
           "target carries no key material")
 
@@ -338,7 +340,7 @@ planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
             | not (any ((== AttrKeyType) . fst) tmpl) ->
                 Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
                   "unwrap template must name the key type")
-            | otherwise -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
+            | otherwise -> case checkUnwrapTemplate tmpl of
                 Left deny -> Left deny
                 Right attrs
                   | mech == rsaX509Mech -> case Map.lookup AttrValueLen attrs of
@@ -452,7 +454,7 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
             "unwrap template must name the key type")
       | otherwise = case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
           Left deny -> Left deny
-          Right (wrapOid, _) -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
+          Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
               ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs)) WrapOrdinary
@@ -491,7 +493,7 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
             "unwrap template must name the key type")
       | otherwise = case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
           Left deny -> Left deny
-          Right (wrapOid, _) -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
+          Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
               ( PwUnwrapRaw (pendingFromAttrs st (stampUnwrapped attrs))
