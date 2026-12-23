@@ -77,6 +77,12 @@ static CK_ULONG read_attr(CK_OBJECT_HANDLE h, CK_ATTRIBUTE_TYPE type,
   return f->C_GetAttributeValue(s, h, &a, 1) == CKR_OK ? a.ulValueLen : 0;
 }
 
+/* The module is the proxy's shim, not Haskoki itself. */
+static int proxied(void) {
+  const char *t = getenv("HASKOKI_CONSUMER_TOPOLOGY");
+  return t != NULL && strcmp(t, "proxy") == 0;
+}
+
 /* The pre-master key carries the version the client asked for; the
  * derive call returns it, and the key length is implicit. */
 static void tls_master(void) {
@@ -120,7 +126,13 @@ static void tls_master(void) {
     v.major = v.minor = 9;
     CHECK_RV(f->C_DeriveKey(s, &rows[i].m, base, t, COUNT(t), &h), CKR_OK,
              rows[i].name);
-    if (rows[i].returnsVersion) {
+    if (proxied() &&
+        rows[i].m.mechanism == CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE) {
+      /* pkcs11-proxy-ng 0.3.1 does not hand this version back. */
+      CHECK(v.major == 9 && v.minor == 9, "%s: the proxy returns the version",
+            rows[i].name);
+      printf("topology: extended master: version not returned\n");
+    } else if (rows[i].returnsVersion) {
       CHECK(v.major == 3 && v.minor == 2, "%s: version %d.%d, want 3.2",
             rows[i].name, v.major, v.minor);
     } else {
@@ -690,7 +702,10 @@ int main(int argc, char **argv) {
   gcm_iv();
   ec_flags(slots[0]);
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
-  store_limits();
+  if (proxied()) /* The daemon keeps its own store and configuration. */
+    printf("topology: store limits: direct only\n");
+  else
+    store_limits();
   if (g_failures != 0) {
     printf("consumer_client_rules: %d FAILURES\n", g_failures);
     return 1;
