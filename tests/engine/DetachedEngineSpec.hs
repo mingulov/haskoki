@@ -1326,7 +1326,7 @@ caseAsyncJoinBoundary envLock = do
       (_, attached) <- surfaceView inst target
       asyncLiveHandles attached >>= assertEqual "one attached handle" 1
       -- Source cancel and close after revocation cannot resolve the new job.
-      surfaceRV "source cancel after detach" CKR_OK (haskokiStdSessionCancel ctx source 0)
+      surfaceRV "source cancel after detach" CKR_OK (haskokiStdSessionCancel ctx source 0x7f40)
       surfaceRV "source close after detach" CKR_OK (haskokiStdCloseSession ctx source)
       surfaceCanary old 64
       surfaceRV "joined cancel" CKR_OK (haskokiStdSessionCancel ctx target 0x400)
@@ -1348,7 +1348,7 @@ caseAsyncJoinBoundary envLock = do
       surfaceEmpty inst target
       tableStats (siAsyncTable inst) >>= assertEqual "refusal does not allocate" (8,0,9)
       first <- case hs of h:_ -> pure h; [] -> assertFailure "eight sessions required"
-      surfaceRV "free one" CKR_OK (haskokiStdSessionCancel ctx first 0)
+      surfaceRV "free one" CKR_OK (haskokiStdSessionCancel ctx first 0x7f40)
       surfaceRV "capacity refusal preserves retry" CKR_OK (surfaceJoin ctx target pid out 32)
 
   -- Store failure must reach the worker, and preserve the idle record.
@@ -1414,7 +1414,7 @@ caseAsyncReadyJoinCapacity envLock = do
         surfaceRV "first ready barrier" CKR_PENDING (haskokiAsyncPoll view (sabHandle binding) 2)
         surfaceRV "second ready barrier" CKR_OK (haskokiAsyncPoll view (sabHandle binding) 2)
       pid <- surfaceDetach ctx inst source
-      surfaceRV "post-detach cancel" CKR_OK (haskokiStdSessionCancel ctx source 0)
+      surfaceRV "post-detach cancel" CKR_OK (haskokiStdSessionCancel ctx source 0x7f40)
       surfaceRV "post-detach close" CKR_OK (haskokiStdCloseSession ctx source)
       inspectAttachment dc (fromIntegral pid) >>= assertEqual "idle record survives source cleanup" (Just AvIdle)
       target <- surfaceOpen ctx 0 True
@@ -1443,7 +1443,7 @@ caseAsyncReadyJoinCapacity envLock = do
       surfaceCanary (out `plusPtr` 32) 32
       surfaceCanary old 64
       deliveredCount (siAsyncTable inst) >>= assertEqual "joined delivered exactly once" 1
-      surfaceRV "cancel after successful completion" CKR_OK (haskokiStdSessionCancel ctx target 0)
+      surfaceRV "cancel after successful completion" CKR_OK (haskokiStdSessionCancel ctx target 0x7f40)
       surfaceRV "delivered cannot rejoin" CKR_ARGUMENTS_BAD (surfaceJoin ctx target pid out need)
       peekArray 32 out >>= assertEqual "cancel cannot undo joined bytes" (BS.unpack sha256Abc)
 

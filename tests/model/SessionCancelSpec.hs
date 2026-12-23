@@ -293,7 +293,10 @@ caseCancelAllEncrypt = do
   let ops = mustInit emptySessionOps [encryptArgs]
       model = opsModel ops
   assertBool "encrypt active before cancel" (opsActive ops)
-  pc <- expectImmediate "cancel-all" (planCancel model (encodeCancelInput 0))
+  noop <- expectImmediate "no flags" (planCancel model (encodeCancelInput 0))
+  assertEqual "no flags code" CKR_OK (pcCode noop)
+  assertEqual "no flags changes nothing" (StateDelta []) (pcDelta noop)
+  pc <- expectImmediate "cancel-all" (planCancel model (encodeCancelInput allOpFlags))
   assertEqual "cancel code" CKR_OK (pcCode pc)
   ops' <- publishedOps model pc
   assertEqual "ops cleared" emptySessionOps ops'
@@ -352,7 +355,7 @@ caseCancelReleasesStream :: IO ()
 caseCancelReleasesStream = do
   let model = opsModel (withDigestStream (mustInit emptySessionOps [digestArgs]))
   pc <- expectImmediate "cancel with live stream"
-    (planCancel model (encodeCancelInput 0))
+    (planCancel model (encodeCancelInput allOpFlags))
   assertEqual "stream released" [ReleaseEngineResource streamRid] (pcReleases pc)
   -- A selective cancel that spares the digest slot releases nothing.
   let model2 = opsModel

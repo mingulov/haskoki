@@ -541,14 +541,9 @@ slotCancelBits kind = case kind of
   SlotSign -> 0x800 .|. 0x1000
   SlotVerify -> 0x2000 .|. 0x4000
 
--- | The slots a cancel mask selects. A zero mask selects every
--- slot: with no class selected the whole session operation set is
--- cancelled (the recovery semantic - a caller passing no selection
--- wants a clean session, not a no-op). Unknown bits select
--- nothing: teardown stays lenient so a future flag cannot strand a
--- session behind an un-clearable operation.
+-- | The slots a cancel mask selects. Only set bits select, so a
+-- zero mask leaves the session alone. Unknown bits select nothing.
 cancelSlots :: Word32 -> [SlotKind]
-cancelSlots 0 = [minBound .. maxBound]
 cancelSlots flags =
   [ kind | kind <- [minBound .. maxBound], flags .&. slotCancelBits kind /= 0 ]
 

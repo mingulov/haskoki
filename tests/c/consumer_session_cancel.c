@@ -10,7 +10,7 @@
  *   - C_SessionCancel(CKF_ENCRYPT) OK; digest still active
  *     (second init still CKR_OPERATION_ACTIVE)
  *   - C_SessionCancel(CKF_DIGEST) OK; C_DigestInit OK again
- *   - C_SessionCancel(0) with an active op OK; C_DigestInit OK again
+ *   - C_SessionCancel(0) with an active op OK; digest still active
  *   - C_SessionCancel(0) idle OK (idempotent no-op)
  *   - C_SessionCancel(unknown session) is CKR_SESSION_HANDLE_INVALID
  *
@@ -41,6 +41,7 @@
 #include "pkcs11.h"
 
 #include <dlfcn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -189,11 +190,19 @@ static void run_cancel_scenario(const char *tag, fn_open_session pOpen,
   rv = pDigestInit(sess, &mech);
   CHECKC(rv == CKR_OK, "%s: digest re-inits after cancel", tag);
 
-  /* Zero mask cancels everything (recovery semantic). */
+  /* No flags set: the session stays as it was. */
   rv = pCancel(sess, 0);
   CHECKC(rv == CKR_OK, "%s: zero-mask cancel ok", tag);
   rv = pDigestInit(sess, &mech);
-  CHECKC(rv == CKR_OK, "%s: digest re-inits after zero-mask", tag);
+  CHECKC(rv == CKR_OPERATION_ACTIVE, "%s: digest survives zero mask", tag);
+
+  /* A flag above bit 31 is unknown: it must not shrink to another mask. */
+  if (sizeof(CK_FLAGS) > 4) {
+    rv = pCancel(sess, (CK_FLAGS)((uint64_t)1 << 32));
+    CHECKC(rv == CKR_OK, "%s: high-bit cancel ok", tag);
+    rv = pDigestInit(sess, &mech);
+    CHECKC(rv == CKR_OPERATION_ACTIVE, "%s: digest survives high bit", tag);
+  }
 
   /* Idle cancel is a no-op OK: conclude the digest, then cancel. */
   digestLen = sizeof(digest);
