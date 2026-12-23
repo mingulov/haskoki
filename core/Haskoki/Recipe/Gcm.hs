@@ -3,7 +3,7 @@
 Canonical @gcm-params/1@ image: tag length (u64be), IV length
 (u64be), IV, AAD (the remainder). Tag lengths are the NIST
 SP 800-38D approved widths (32, 64, 96, 104, 112, 120, 128
-bits); the IV is caller-supplied, 1..64 bytes (the generated-IV
+bits); the IV is caller-supplied, 1..128 bytes (the generated-IV
 convention never translates: it passes through and is refused
 downstream). Encoding is total; validation is strict.
 -}
@@ -54,10 +54,9 @@ gcmRecipeFor (MechanismId m)
 gcmTagLens :: [Int]
 gcmTagLens = [4, 8, 12, 13, 14, 15, 16]
 
--- | Maximum caller IV in bytes (96-bit nonces and every sane
--- explicit IV; absurd lengths refuse).
+-- | Maximum caller IV in bytes: the limit of libcrypto.
 gcmIvMax :: Int
-gcmIvMax = 64
+gcmIvMax = 128
 
 -- | Encode one 8-byte big-endian word.
 encodeWord64 :: Int -> ByteString

@@ -842,7 +842,7 @@ aeadRun be op enc spec key iv aad input tag =
   where
     nonceBounds
       | isCcmAlg (aeadAlg spec) = (7, 13)
-      | otherwise = (1, 64)
+      | otherwise = (1, 128)
 
 -- | AEAD support: the three AES-GCM widths, the three
 -- AES-CCM widths, and ChaCha20-Poly1305, with sane nonce/tag lengths.

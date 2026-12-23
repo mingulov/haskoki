@@ -1,6 +1,6 @@
 {- | AES-GCM AEAD recipe tests.
 
-The single-row GCM group: caller-supplied IV (1..64 bytes),
+The single-row GCM group: caller-supplied IV (1..128 bytes),
 NIST SP 800-38D tag widths, AAD bound at seal ('gcm-params/1':
 tag length, IV length, IV, AAD). 'Haskoki.Recipe.Gcm' owns the
 canonical codec and parameter validation; these tests pin the
@@ -116,15 +116,15 @@ caseParams = do
   -- Unapproved widths refuse.
   mapM_ (\t -> assertBool ("tag refused " ++ show t)
     (not (gcmParamsValid gcm (good t iv12)))) [0, 1, 7, 11, 17, 32]
-  -- IV bounds: 1..64 bytes.
+  -- IV bounds: 1..128 bytes.
   assertBool "iv 1 valid"
     (gcmParamsValid gcm (good 16 "x"))
-  assertBool "iv 64 valid"
-    (gcmParamsValid gcm (good 16 (BS.replicate 64 0)))
+  assertBool "iv 128 valid"
+    (gcmParamsValid gcm (good 16 (BS.replicate 128 0)))
   assertBool "iv empty refused"
     (not (gcmParamsValid gcm (good 16 BS.empty)))
-  assertBool "iv 65 refused"
-    (not (gcmParamsValid gcm (good 16 (BS.replicate 65 0))))
+  assertBool "iv 129 refused"
+    (not (gcmParamsValid gcm (good 16 (BS.replicate 129 0))))
   -- AAD is free-form (including empty); garbage never validates.
   assertBool "empty aad valid"
     (gcmParamsValid gcm (encodeGcmParams iv12 BS.empty 16))
