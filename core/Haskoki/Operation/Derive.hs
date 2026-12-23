@@ -573,13 +573,12 @@ planDerive rules model st mech baseH blob
       Just (boBlob, tmpls) -> case resolveBase model st mech baseH of
         Left deny -> KeyDenied deny
         Right (ost, mat)
-          -- Byte-op rows derive from generic-secret bases only;
-          -- the key-type contradiction outranks parameter shape
-          -- (the Init-matrix ordering, shared with the TLS-KDF
-          -- arm).
-          | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
+          -- Byte-op rows derive from any secret key; a wrong base
+          -- outranks parameter shape (the Init-matrix ordering,
+          -- shared with the TLS-KDF arm).
+          | not (byteOpsBaseOkState ost) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-                "byte-op base key is not a generic secret")
+                "byte-op base key is not a secret key")
           | not (byteOpsParamsValid r boBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
               "byte-op mechanism parameters rejected by the recipe")
           | otherwise -> case decodeByteOpsParams boBlob of

@@ -19,6 +19,7 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (ByteOpsExec (..), byteOpsParamsFor)
 import Haskoki.FFI.NativeParams
@@ -149,8 +150,9 @@ caseParams = do
 
 caseBaseTypes :: IO ()
 caseBaseTypes = do
-  assertBool "generic ok" (byteOpsBaseKeyOk ckkGenericSecret)
-  assertBool "ec refused" (not (byteOpsBaseKeyOk ckkEc))
+  assertBool "secret key ok" (byteOpsBaseClassOk (mustClassId "CKO_SECRET_KEY"))
+  assertBool "private key refused"
+    (not (byteOpsBaseClassOk (mustClassId "CKO_PRIVATE_KEY")))
 
 baseOid :: ObjectId
 baseOid = ObjectId 44
@@ -324,9 +326,19 @@ casePlan = do
   expectDeny "extract overrun" CKR_ARGUMENTS_BAD
     (planDerive defaultRules m testSession extractMech baseHandle
       (encodeDeriveParams (encodeByteOpsParams 0 248 BS.empty) [derivedTmpl 16]))
-  -- A wrong-typed base refuses typed.
-  expectDeny "ec base" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive defaultRules (mkByteOpsModel ckkEc True) testSession concatDataMech baseHandle
+  -- Any secret key serves as the base; a private key does not.
+  case planDerive defaultRules (mkByteOpsModel (mustKeyTypeId "CKK_AES") True)
+      testSession concatDataMech baseHandle
+      (encodeDeriveParams concatDataFrame [derivedTmpl 16]) of
+    KeyEffect _ _ -> pure ()
+    other -> assertFailure ("aes base must plan: " ++ show other)
+  let private o = o { osAttrs = Map.insert AttrClass
+                        (ValULong (mustClassId "CKO_PRIVATE_KEY")) (osAttrs o) }
+      ecModel = mkByteOpsModel ckkEc True
+  expectDeny "private ec base" CKR_KEY_TYPE_INCONSISTENT
+    (planDerive defaultRules
+      ecModel { mObjects = Map.map private (mObjects ecModel) }
+      testSession concatDataMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 16]))
   -- An unknown second handle refuses typed.
   expectDeny "unknown aux" CKR_KEY_HANDLE_INVALID

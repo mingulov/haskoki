@@ -28,7 +28,7 @@ module Haskoki.Recipe.ByteOps
   , encodeByteOpsParams
   , decodeByteOpsParams
   , byteOpsParamsValid
-  , byteOpsBaseKeyOk
+  , byteOpsBaseClassOk
   , maxByteOpsOutput
   , maxByteOpsMaterial
   ) where
@@ -37,7 +37,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
-import Haskoki.Attribute.Generated (mustKeyTypeId)
+import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -114,11 +114,10 @@ byteOpsParamsValid r bs = case decodeByteOpsParams bs of
     XorBaseAndData -> aux == 0 && off == 0
     ExtractKeyFromKey -> aux == 0 && BS.null blob
 
--- | Base\/aux key types: generic-secret only (the byte ops
--- manipulate secret values; the oracle probes generic
--- bases exclusively).
-byteOpsBaseKeyOk :: Word64 -> Bool
-byteOpsBaseKeyOk kty = kty == mustKeyTypeId "CKK_GENERIC_SECRET"
+-- | Base\/aux object class: any secret key. The byte ops work on
+-- secret values whatever their key type (PKCS#11 v3.2 6.43).
+byteOpsBaseClassOk :: Word64 -> Bool
+byteOpsBaseClassOk cls = cls == mustClassId "CKO_SECRET_KEY"
 
 -- | The five covered mechanisms.
 byteOpsRecipes :: [ByteOpsRecipe]
