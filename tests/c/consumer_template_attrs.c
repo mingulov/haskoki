@@ -114,6 +114,39 @@ static CK_ULONG attr_len(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   return q.ulValueLen;
 }
 
+/* One boolean attribute; CK_FALSE and rv on failure. */
+static CK_BBOOL attr_bool(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                          CK_OBJECT_HANDLE obj, CK_ATTRIBUTE_TYPE type,
+                          CK_RV *rv) {
+  CK_BBOOL b = CK_FALSE;
+  CK_ATTRIBUTE q = {type, &b, sizeof(b)};
+  *rv = f->C_GetAttributeValue(sess, obj, &q, 1);
+  return b;
+}
+
+/* Attributes a pair template leaves out still read. */
+static void check_pair_defaults(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                                const char *name, CK_OBJECT_HANDLE pub,
+                                CK_OBJECT_HANDLE priv) {
+  CK_OBJECT_HANDLE both[2];
+  CK_RV rv;
+  size_t i;
+  both[0] = pub;
+  both[1] = priv;
+  for (i = 0; i < 2; i++) {
+    CHECK(attr_len(f, sess, both[i], CKA_START_DATE, &rv) == 0 && rv == CKR_OK,
+          "%s start date reads empty", name);
+    CHECK(attr_len(f, sess, both[i], CKA_END_DATE, &rv) == 0 && rv == CKR_OK,
+          "%s end date reads empty", name);
+  }
+  CHECK(!attr_bool(f, sess, priv, CKA_ALWAYS_AUTHENTICATE, &rv) && rv == CKR_OK,
+        "%s always-authenticate reads false", name);
+  CHECK(!attr_bool(f, sess, priv, CKA_SIGN_RECOVER, &rv) && rv == CKR_OK,
+        "%s sign-recover reads false", name);
+  CHECK(!attr_bool(f, sess, pub, CKA_VERIFY_RECOVER, &rv) && rv == CKR_OK,
+        "%s verify-recover reads false", name);
+}
+
 /* One generated pair: the private value has priv_len bytes, the public
  * value pub_len bytes, or is absent when pub_len is 0. */
 static void check_pair_values(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
@@ -148,6 +181,7 @@ static void check_pair_values(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   else
     CHECK(rv == CKR_OK && n == pub_len, "%s public value is raw (%lu bytes)",
           name, (unsigned long)n);
+  check_pair_defaults(f, sess, name, pub, priv);
   f->C_DestroyObject(sess, pub);
   f->C_DestroyObject(sess, priv);
 }

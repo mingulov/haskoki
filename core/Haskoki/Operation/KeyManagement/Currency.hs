@@ -651,8 +651,9 @@ stampPairComponents pub priv pubM privM
 -- the finisher parses the material and stamps @CKA_PRIME@\/
 -- @CKA_SUBPRIME@\/@CKA_BASE@ plus the true bit widths as
 -- @CKA_PRIME_BITS@\/@CKA_SUBPRIME_BITS@. Opaque material
--- (synthetic test doubles, not DER) passes through unstamped
--- rather than rejecting, mirroring the EC pair arm. Other
+-- (synthetic test doubles, not DER) gets no components rather than
+-- rejecting, mirroring the EC pair arm. Both report @CKA_LOCAL@
+-- true: the parameters were generated on the token. Other
 -- classes pass through untouched.
 stampParamsObject :: PendingObject -> ByteString -> Maybe PendingObject
 stampParamsObject po mat
@@ -666,9 +667,11 @@ stampParamsObject po mat
                   (Map.insert AttrBase (ValBytes g)
                   (Map.insert AttrPrimeBits (ValULong (fromIntegral (bitsOf p)))
                   (Map.insert AttrSubprimeBits (ValULong (fromIntegral (bitsOf q)))
-                    (poAttrs po)))))
+                    local))))
             in Just (po { poAttrs = stamped })
-      _ -> Just po
+      _ -> Just (po { poAttrs = local })
+  where
+    local = Map.insert AttrLocal (ValBool True) (poAttrs po)
 
 -- | The committed reason for a finished single-key job: domain
 -- parameters name themselves, everything else is a key.

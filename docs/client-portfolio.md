@@ -154,13 +154,9 @@ RSA note: the token deliberately does not offer `CKM_RSA_PKCS` for
 use `CKM_RSA_PKCS_OAEP` for encryption. The RSA legs above use OAEP
 with SHA-256 throughout.
 
-Attribute warnings are known and stay explicit: OpenSC may report
-`CKR_ATTRIBUTE_TYPE_INVALID` while inspecting `VERIFY_RECOVER`,
-`SIGN_RECOVER`, or `ALWAYS_AUTHENTICATE` (also listed in
-[try-it.md](try-it.md#when-something-fails)). `LOCAL`,
-`EXTRACTABLE`, `NEVER_EXTRACTABLE` and `DERIVE` now read. Key
-creation and signature checks must still succeed; the warnings
-never become a silent skip.
+Attributes with a standard default, such as `SIGN_RECOVER`,
+`VERIFY_RECOVER` and `ALWAYS_AUTHENTICATE`, read on every key that
+owns them, including keys made by earlier releases.
 
 ## Provisioning journey
 
