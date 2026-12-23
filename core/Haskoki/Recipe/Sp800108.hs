@@ -51,14 +51,18 @@ module Haskoki.Recipe.Sp800108
   , maxSp800Total
   , maxSp800Fixed
   , sp800PrfCodeFor
+  , sp800CmacPrf
+  , sp800BaseKeyOk
+  , sp800AnyBaseKeyOk
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Word (Word8)
+import Data.Word (Word64, Word8)
 
+import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Bytes (takeU64be, u64be)
-import Haskoki.Recipe.Hmac (HmacRecipe (..), hmacRecipeFor)
+import Haskoki.Recipe.Hmac (HmacRecipe (..), hmacRecipeFor, hmacRecipes)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -125,10 +129,12 @@ decodeSp800Params bs = do
   (prf, r1) <- BS.uncons bs
   (rw, r2) <- BS.uncons r1
   (lw, r3) <- BS.uncons r2
-  _ <- kdfCodeDigest (fromIntegral prf)
+  if prf == sp800CmacPrf
+    then pure ()
+    else () <$ kdfCodeDigest (fromIntegral prf)
   let r = fromIntegral rw
       l = fromIntegral lw
-  if r `notElem` sp800Widths || l `notElem` sp800Widths
+  if r `notElem` sp800Widths || (l /= 0 && l `notElem` sp800Widths)
     then Nothing
     else do
       (il, r4) <- decodeWord64 r3
@@ -177,12 +183,36 @@ sp800RecipeFor mid =
 -- rows, which name the same PRF - the tag length is not a KDF
 -- input, so GENERAL rows map too).
 sp800PrfCodeFor :: MechanismId -> Maybe Word8
-sp800PrfCodeFor mid = do
-  r <- hmacRecipeFor mid
-  let n = hrName r
-      match code = case kdfCodeDigest (fromIntegral code) of
-        Just stem
-          | n == "CKM_" <> stem <> "_HMAC"
-          || n == "CKM_" <> stem <> "_HMAC_GENERAL" -> Just code
-        _ -> Nothing
-  foldr (\c acc -> case match c of Just k -> Just k; Nothing -> acc) Nothing [1 .. 13]
+sp800PrfCodeFor mid
+  | mid == MechanismId (mustGeneratedId "CKM_AES_CMAC") = Just sp800CmacPrf
+  | otherwise = do
+    r <- hmacRecipeFor mid
+    let n = hrName r
+        match code = case kdfCodeDigest (fromIntegral code) of
+          Just stem
+            | n == "CKM_" <> stem <> "_HMAC"
+            || n == "CKM_" <> stem <> "_HMAC_GENERAL" -> Just code
+          _ -> Nothing
+    foldr (\c acc -> case match c of Just k -> Just k; Nothing -> acc) Nothing [1 .. 13]
+
+-- | The frame code of the AES-CMAC PRF (the HMAC PRFs carry their
+-- 'kdfCodeDigest' codes).
+sp800CmacPrf :: Word8
+sp800CmacPrf = 14
+
+-- | Does the base key type fit the PRF? AES-CMAC takes an AES
+-- key; an HMAC PRF takes a generic secret or the key type of its
+-- own HMAC.
+sp800BaseKeyOk :: Word8 -> Word64 -> Bool
+sp800BaseKeyOk prf kty
+  | prf == sp800CmacPrf = kty == mustKeyTypeId "CKK_AES"
+  | otherwise = kty == mustKeyTypeId "CKK_GENERIC_SECRET"
+      || kty `elem`
+           [ mustKeyTypeId (hrKeyType r)
+           | r <- hmacRecipes
+           , sp800PrfCodeFor (MechanismId (mustGeneratedId (hrName r))) == Just prf
+           ]
+
+-- | A key type some served PRF takes (checked before the frame).
+sp800AnyBaseKeyOk :: Word64 -> Bool
+sp800AnyBaseKeyOk kty = any (`sp800BaseKeyOk` kty) (sp800CmacPrf : [1 .. 13])

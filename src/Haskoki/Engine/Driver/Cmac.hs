@@ -6,6 +6,7 @@ module Haskoki.Engine.Driver.Cmac
   , isCmacMech
   , runCmacSign
   , runCmacVerify
+  , cmacTag
   ) where
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)

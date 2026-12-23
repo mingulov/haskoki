@@ -33,8 +33,9 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Engine.Backend (DigestAlg (..))
-import Haskoki.Engine.Driver (Sp800Exec (..), sp800ParamsFor)
+import Haskoki.Engine.Driver (Sp800Exec (..), Sp800Prf (..), sp800ParamsFor)
 import Haskoki.FFI.NativeParams (Sp800DataParam (..), sp800StructToCanonical)
 import Haskoki.Model
   ( HandleBinding (..)
@@ -71,6 +72,7 @@ import Haskoki.Recipe.Sp800108
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated
   ( mustGeneratedId
+  , ckm_AES_CMAC
   , ckm_BLAKE2B_256_HMAC
   , ckm_MD2_HMAC
   , ckm_MD5_HMAC
@@ -154,12 +156,12 @@ caseParams = do
   assertEqual "iv round-trip"
     (Just (Sp800Params 4 32 32 iv oracleFixed))
     (decodeSp800Params (encodeSp800Params 4 32 32 iv oracleFixed))
-  -- PRF codes are the kdfCodeDigest space (1..13); 0 and 14+
-  -- refuse.
+  -- PRF codes are the kdfCodeDigest space (1..13) plus AES-CMAC
+  -- (14); 0 and 15+ refuse.
   assertEqual "prf 0 refuses" Nothing
     (decodeSp800Params (encodeSp800Params 0 32 32 BS.empty oracleFixed))
-  assertEqual "prf 14 refuses" Nothing
-    (decodeSp800Params (encodeSp800Params 14 32 32 BS.empty oracleFixed))
+  assertEqual "prf 15 refuses" Nothing
+    (decodeSp800Params (encodeSp800Params 15 32 32 BS.empty oracleFixed))
   -- Widths are one of 8/16/24/32 bits.
   mapM_ (\w -> assertEqual ("r width " ++ show w ++ " decodes") True $
     case decodeSp800Params (encodeSp800Params 4 w 32 BS.empty oracleFixed) of
@@ -239,6 +241,15 @@ caseStruct = do
     (Just (encodeSp800Params 4 16 24 BS.empty BS.empty))
     (sp800StructToCanonical Sp800Counter ckm_SHA256_HMAC
       [Sp800Iter False 16, Sp800DkmLen 1 False 24] BS.empty 0)
+  -- The DKM length is optional; the frame records width 0.
+  assertEqual "no dkm length"
+    (Just (encodeSp800Params 4 32 0 BS.empty oracleFixed))
+    (sp800StructToCanonical Sp800Counter ckm_SHA256_HMAC
+      (init oracleDataParams) BS.empty 0)
+  assertEqual "aes-cmac prf"
+    (Just (encodeSp800Params 14 32 32 BS.empty oracleFixed))
+    (sp800StructToCanonical Sp800Counter ckm_AES_CMAC
+      oracleDataParams BS.empty 0)
   -- Off-profile shapes refuse.
   let bad label ps iv' add prf =
         assertEqual label Nothing
@@ -316,6 +327,14 @@ mkBaseModel mat canDerive = emptyModel
       , osSlot = SlotId 7
       }
 
+-- | The base model with its key type replaced.
+mkTypedModel :: T.Text -> Model
+mkTypedModel kty =
+  let m = mkBaseModel "secret-secret-se" True
+      retype o = o { osAttrs = Map.insert AttrKeyType
+                       (ValULong (mustKeyTypeId kty)) (osAttrs o) }
+  in m { mObjects = Map.map retype (mObjects m) }
+
 derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
 derivedTmpl n =
   [ (AttrClass, ValULong ckoSecretKey)
@@ -335,7 +354,7 @@ expectDeny label code plan = case plan of
 caseDriverMap :: IO ()
 caseDriverMap = do
   assertEqual "covered pair decodes"
-    (Just (Sp800Exec Sp800Counter D_SHA256 32 32 32 BS.empty oracleFixed))
+    (Just (Sp800Exec Sp800Counter (Sp800Hmac D_SHA256) 32 32 32 BS.empty oracleFixed))
     (sp800ParamsFor counterMech oracleFrame)
   assertEqual "junk refuses" Nothing (sp800ParamsFor counterMech "junk")
   assertEqual "other mechanism uncovered" Nothing
@@ -357,7 +376,7 @@ casePlan = do
       assertEqual "total" 16 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
-  expectDeny "junk params" CKR_ARGUMENTS_BAD
+  expectDeny "junk params" CKR_MECHANISM_PARAM_INVALID
     (planDerive defaultRules m testSession counterMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 16]))
   -- Output past the ceiling refuses typed.
@@ -377,6 +396,23 @@ casePlan = do
   expectDeny "counter does not fit" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession counterMech baseHandle
       (encodeDeriveParams short [derivedTmpl 8192]))
+  -- The base key fits the PRF: an HMAC key type goes with its own
+  -- HMAC, and AES-CMAC takes an AES key.
+  let cmacFrame = encodeSp800Params 14 32 32 BS.empty oracleFixed
+      planWith kty frame =
+        planDerive defaultRules (mkTypedModel kty) testSession counterMech
+          baseHandle (encodeDeriveParams frame [derivedTmpl 16])
+      accepts label plan = case plan of
+        KeyEffect _ _ -> pure ()
+        other -> assertFailure (label ++ ": " ++ show other)
+  accepts "sha256 hmac key" (planWith "CKK_SHA256_HMAC" oracleFrame)
+  accepts "aes key with cmac" (planWith "CKK_AES" cmacFrame)
+  expectDeny "other hmac key type" CKR_KEY_TYPE_INCONSISTENT
+    (planWith "CKK_SHA512_HMAC" oracleFrame)
+  expectDeny "aes key with hmac" CKR_KEY_TYPE_INCONSISTENT
+    (planWith "CKK_AES" oracleFrame)
+  expectDeny "generic key with cmac" CKR_KEY_TYPE_INCONSISTENT
+    (planWith "CKK_GENERIC_SECRET" cmacFrame)
   -- A non-derivable base refuses at the key check.
   expectDeny "no derive flag" CKR_KEY_FUNCTION_NOT_PERMITTED
     (planDerive defaultRules (mkBaseModel "secret" False) testSession

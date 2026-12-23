@@ -3,6 +3,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Engine.Driver.Sp800
   ( Sp800Exec (..)
+  , Sp800Prf (..)
   , sp800ParamsFor
   , isSp800Mech
   , runSp800
@@ -14,6 +15,7 @@ import Control.Monad (guard)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , BackendError (..)
+  , CipherSpec (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , digestOutLen
@@ -21,6 +23,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
+import Haskoki.Engine.Driver.Cmac (cmacTag)
 import Haskoki.Engine.Driver.Common (rsaDigest)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
@@ -31,18 +34,23 @@ import Haskoki.Recipe.Sp800108
   , Sp800Recipe (..)
   , decodeSp800Params
   , maxSp800Total
+  , sp800CmacPrf
   , sp800ParamsValid
   , sp800RecipeFor
   )
 import Haskoki.Registry (MechanismId (..))
 
 
--- | SP 800-108 execution tuple: the mode, the HMAC digest plus
+-- | The PRF of one expansion.
+data Sp800Prf = Sp800Hmac !DigestAlg | Sp800Cmac
+  deriving (Eq, Show)
+
+-- | SP 800-108 execution tuple: the mode, the PRF plus
 -- its width, the counter and length widths, the IV, and the
 -- flattened fixed input.
 data Sp800Exec = Sp800Exec
   { seMode :: !Sp800Mode
-  , seAlg :: !DigestAlg
+  , sePrf :: !Sp800Prf
   , seHashLen :: !Int
   , seCounterBits :: !Int
   , seLengthBits :: !Int
@@ -59,10 +67,13 @@ sp800ParamsFor mech params = do
   r <- sp800RecipeFor mech
   guard (sp800ParamsValid r params)
   p <- decodeSp800Params params
-  stem <- kdfCodeDigest (fromIntegral (spPrf p))
-  alg <- rsaDigest stem
-  hashLen <- digestOutLen alg
-  pure (Sp800Exec (rsMode r) alg hashLen
+  (prf, hashLen) <- if spPrf p == sp800CmacPrf
+    then Just (Sp800Cmac, 16)
+    else do
+      stem <- kdfCodeDigest (fromIntegral (spPrf p))
+      alg <- rsaDigest stem
+      (,) (Sp800Hmac alg) <$> digestOutLen alg
+  pure (Sp800Exec (rsMode r) prf hashLen
     (spCounterBits p) (spLengthBits p) (spIv p) (spFixed p))
 
 -- | An SP 800-108 mechanism (drives the parameter-refusal
@@ -81,7 +92,7 @@ runSp800 :: CryptoBackend b => BackendEnv b -> Sp800Exec -> KeyMaterial -> Int -
 runSp800 env ex key outLen = case key of
   KeyBytes kb
     | outLen >= 1 && outLen <= maxSp800Total
-    , toInteger outLen * 8 < 2 ^ seLengthBits ex
+    , seLengthBits ex == 0 || toInteger outLen * 8 < 2 ^ seLengthBits ex
     , seMode ex /= Sp800Counter
       || toInteger ((outLen + seHashLen ex - 1) `div` seHashLen ex)
          <= 2 ^ seCounterBits ex - 1 -> do
@@ -112,8 +123,14 @@ sp800Expand env ex kb outLen
       Sp800Feedback -> goFeedback n (seIv ex) []
       Sp800DoublePipeline -> goPipeline n suffix []
   where
-    spec = MacHMAC (seAlg ex) Nothing
     key = KeyBytes kb
+    prf msg = case sePrf ex of
+      Sp800Hmac alg -> macSign env (MacHMAC alg Nothing) key msg
+      Sp800Cmac -> case lookup (BS.length kb)
+          [(16, C_AES128_ECB), (24, C_AES192_ECB), (32, C_AES256_ECB)] of
+        Just spec -> cmacTag env spec key msg
+        Nothing -> pure (EngineFail (BackendBadKey "sp800Expand"
+          "AES-CMAC needs a 16, 24 or 32 byte key"))
     h = seHashLen ex
     n = (outLen + h - 1) `div` h
     suffix = seFixed ex <> encodeW (seLengthBits ex `div` 8) (outLen * 8)
@@ -122,23 +139,23 @@ sp800Expand env ex kb outLen
     goCounter i acc
       | i > n = pure (EngineOk (BS.take outLen (BS.concat (reverse acc))))
       | otherwise = do
-          t <- macSign env spec key (encodeW rBytes i <> suffix)
+          t <- prf (encodeW rBytes i <> suffix)
           case t of
             EngineFail err -> pure (EngineFail err)
             EngineOk blk -> goCounter (i + 1) (blk : acc)
     goFeedback 0 _ acc = pure (EngineOk (BS.take outLen (BS.concat (reverse acc))))
     goFeedback k prev acc = do
-      t <- macSign env spec key (prev <> suffix)
+      t <- prf (prev <> suffix)
       case t of
         EngineFail err -> pure (EngineFail err)
         EngineOk blk -> goFeedback (k - 1) blk (blk : acc)
     goPipeline 0 _ acc = pure (EngineOk (BS.take outLen (BS.concat (reverse acc))))
     goPipeline k aPrev acc = do
-      aNext <- macSign env spec key aPrev
+      aNext <- prf aPrev
       case aNext of
         EngineFail err -> pure (EngineFail err)
         EngineOk a -> do
-          p <- macSign env spec key (a <> suffix)
+          p <- prf (a <> suffix)
           case p of
             EngineFail err -> pure (EngineFail err)
             EngineOk blk -> goPipeline (k - 1) a (blk : acc)

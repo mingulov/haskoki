@@ -1015,11 +1015,11 @@ data Sp800DataParam
 -- mechanism id, the chased data parameters, the chased IV, and
 -- the additional-keys count onto the canonical
 -- @sp800-params\/1@ image. Only the canonical profile
--- translates: an HMAC PRF with a frame code, the iteration
+-- translates: an HMAC or AES-CMAC PRF with a frame code, the iteration
 -- variable first (big-endian, width 8\/16\/24\/32 - or the
 -- NULL\/0 placeholder outside counter mode, which records
 -- width 32), byte arrays in the middle (flattened in order),
--- the DKM length last (@SUM_OF_KEYS@, big-endian, width
+-- an optional DKM length last (@SUM_OF_KEYS@, big-endian, width
 -- 8\/16\/24\/32), an empty IV unless feedback mode, and zero
 -- additional keys. Anything else refuses ('Nothing'), which
 -- passes through raw so the recipe refusal (and its @CKR@) is
@@ -1041,8 +1041,8 @@ sp800StructToCanonicalProfile mode prf params iv = do
 
 -- | The canonical data-parameter profile: the iteration
 -- variable leads (big-endian, width 8\/16\/24\/32), byte
--- arrays fill the middle (flattened in order), and the DKM
--- length trails (@SUM_OF_KEYS@, big-endian, width
+-- arrays fill the middle (flattened in order), and an optional
+-- DKM length trails (@SUM_OF_KEYS@, big-endian, width
 -- 8\/16\/24\/32). Outside counter mode the lead may be the
 -- NULL\/0 placeholder (those modes have no counter); the frame
 -- records width 32, inert downstream (planner and driver read
@@ -1056,9 +1056,13 @@ sp800ProfileSegments mode (lead : rest) = do
     Sp800Iter False w | w `elem` [8, 16, 24, 32] -> Just (fromIntegral w)
     Sp800IterAbsent | mode /= Sp800Counter -> Just 32
     _ -> Nothing
-  (mid, Sp800DkmLen m False l) <- splitSp800Last rest
-  guard (m == 1)
-  guard (l `elem` [8, 16, 24, 32])
+  -- The DKM length is optional; width 0 records its absence.
+  guard (not (null rest))
+  (mid, l) <- case splitSp800Last rest of
+    Just (segments, Sp800DkmLen m False l) -> do
+      guard (m == 1 && l `elem` [8, 16, 24, 32])
+      pure (segments, l)
+    _ -> pure (rest, 0)
   segs <- traverse sp800SegBytes mid
   Just (r, fromIntegral l, BS.concat segs)
 sp800ProfileSegments _ _ = Nothing
