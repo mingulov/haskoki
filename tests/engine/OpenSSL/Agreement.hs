@@ -29,7 +29,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , SigSpec (..)
   )
-import Haskoki.Der (dhParamsDer, dhParamsDerQ, dhPkcs8Fields, dhSpkiFields, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomerySpkiFields)
+import Haskoki.Der (dhParamsDer, dhParamsDerQ, dhPkcs8Fields, dhSpkiFields, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomerySpkiFields, spkiPoint)
 import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
@@ -86,6 +86,25 @@ caseEcdhVectors = withBackend $ \env -> do
   sDEcof <- expectOk "derive t283k1 cofactor" =<< ecdhDerive env EcdhCofactor pD qE
   assertEqual "KAT t283k1 cofactor" ecdhSecretDEcof sDEcof
   assertBool "cofactor differs (h=2)" (sDEcof /= ecdhSecretDE)
+  -- The peer also comes compressed, and either point form also as
+  -- the DER OCTET STRING that CKA_EC_POINT reads back.
+  pointB <- maybe (assertFailure "no point in the P-256 SPKI") pure (spkiPoint ecdhPubB)
+  let x = BS.take 32 (BS.drop 1 pointB)
+      compressed = BS.cons (if even (BS.last pointB) then 0x02 else 0x03) x
+      wrapped p = BS.pack [0x04, fromIntegral (BS.length p)] <> p
+  mapM_ (\(label, peer) -> do
+      s <- expectOk label =<< ecdhDerive env EcdhPlain pA (KeyDer peer)
+      assertEqual label ecdhSecretAB s
+    ) [ ("raw point peer", pointB), ("compressed peer", compressed)
+      , ("wrapped point peer", wrapped pointB)
+      , ("wrapped compressed peer", wrapped compressed)
+      ]
+  mapM_ (\(label, peer) ->
+      expectMechParamInvalid label =<< ecdhDerive env EcdhPlain pA (KeyDer peer)
+    ) [ ("short compressed peer refused", BS.take 32 compressed)
+      , ("twice-wrapped peer refused", wrapped (wrapped pointB))
+      , ("wrapped garbage refused", wrapped (BS.replicate 65 0x11))
+      ]
   expectBadKey "garbage priv refused" =<< ecdhDerive env EcdhPlain (KeyDer "bogus") qB
   expectMechParamInvalid "garbage peer refused" =<< ecdhDerive env EcdhPlain pA (KeyDer "bogus")
   expectBadKey "off-curve priv refused" =<< ecdhDerive env EcdhPlain (KeyDer ecBp160Priv) qB

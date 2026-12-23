@@ -104,7 +104,7 @@ import Haskoki.Der (coveredCurveNames, edwardsCurveNames, integerToBE, montgomer
 import Haskoki.Engine.Backend
 import Haskoki.Engine.OpenSSL4.Pqc (mldsaContext, mldsaNativeAlg, osslMldsaNotes, osslMldsaSpecNames, prehashSignMessage, prehashVerifyMessage, slhdsaContext, slhdsaNativeAlg, osslSlhdsaNotes, osslSlhdsaSpecNames, t16MldsaLevels, t16SlhdsaSets)
 import Haskoki.Recipe.Dh (dhPrimeWidthOfDer)
-import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhPeerWidth, xdhSecretWidth)
+import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhBarePoint, ecdhPeerWidth, xdhSecretWidth)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
 import Haskoki.Recipe.RsaX931 (rsaX931BareDigest)
 import Haskoki.Types (EngineResourceId (..))
@@ -1069,23 +1069,26 @@ instance CryptoBackend OpenSSL4 where
             -- base stays a bad key) while the peer rides in the
             -- mechanism parameters (any peer fault answers
             -- mechanism-param-invalid at the edge).
-            Nothing -> case (ecdsaCurveOfDer privB >>= curveWidthOfName, ecdhPeerWidth peerB) of
-              (Just w, Just pw)
-                | w == pw -> do
-                    r <- withForeignPtr (osslEnv env) $ \_ ->
-                      Raw.ecdhDerive (osslCtx env) (osslPropQ env) privB peerB (spec == EcdhCofactor)
-                    case r of
-                      Left code
-                        | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "ecdhDerive" "ECDH base key rejected"))
-                        | code == Raw.errBadPeer -> pure (EngineFail (BackendMechParamInvalid "ecdhDerive" "ECDH peer rejected"))
-                        | otherwise -> nativeFail "ecdhDerive" code
-                      Right secret -> pure (EngineOk secret)
-                | otherwise -> pure (EngineFail (BackendMechParamInvalid "ecdhDerive"
-                    "base/peer curve mismatch"))
-              (Nothing, _) -> pure (EngineFail (BackendBadKey "ecdhDerive"
-                "ECDH base key is not on a covered curve"))
-              _ -> pure (EngineFail (BackendMechParamInvalid "ecdhDerive"
-                "ECDH peer is not on a covered curve"))
+            Nothing -> do
+              let baseWidth = ecdsaCurveOfDer privB >>= curveWidthOfName
+                  peerPoint = maybe peerB (`ecdhBarePoint` peerB) baseWidth
+              case (baseWidth, ecdhPeerWidth peerPoint) of
+                (Just w, Just pw)
+                  | w == pw -> do
+                      r <- withForeignPtr (osslEnv env) $ \_ ->
+                        Raw.ecdhDerive (osslCtx env) (osslPropQ env) privB peerPoint (spec == EcdhCofactor)
+                      case r of
+                        Left code
+                          | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "ecdhDerive" "ECDH base key rejected"))
+                          | code == Raw.errBadPeer -> pure (EngineFail (BackendMechParamInvalid "ecdhDerive" "ECDH peer rejected"))
+                          | otherwise -> nativeFail "ecdhDerive" code
+                        Right secret -> pure (EngineOk secret)
+                  | otherwise -> pure (EngineFail (BackendMechParamInvalid "ecdhDerive"
+                      "base/peer curve mismatch"))
+                (Nothing, _) -> pure (EngineFail (BackendBadKey "ecdhDerive"
+                  "ECDH base key is not on a covered curve"))
+                _ -> pure (EngineFail (BackendMechParamInvalid "ecdhDerive"
+                  "ECDH peer is not on a covered curve"))
 
   dhDerive be _ priv peer = runGuarded be "dhDerive" (dhSupported be DhPlain) $ \env -> do
     mpriv <- resolveKeyBytes env priv

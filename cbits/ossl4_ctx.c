@@ -2011,7 +2011,7 @@ static EVP_PKEY *hsk_ossl4_load_pub(OSSL_LIB_CTX *ctx, const char *propq,
 /* Raw SEC1 peer fallback for ECDH: PKCS#11 carries the peer as a
  * bare point (0x04 || X || Y), not SPKI. Build the peer key from
  * the private key's group plus the point octets (fromdata checks
- * on-curve membership). Uncompressed form only; anything else is
+ * on-curve membership). Uncompressed or compressed form; anything else is
  * NULL. Group name buffer fits every named curve. */
 static EVP_PKEY *hsk_ossl4_load_raw_point(OSSL_LIB_CTX *ctx, const char *propq,
                                           EVP_PKEY *priv,
@@ -2023,7 +2023,7 @@ static EVP_PKEY *hsk_ossl4_load_raw_point(OSSL_LIB_CTX *ctx, const char *propq,
     EVP_PKEY_CTX *pctx = NULL;
     EVP_PKEY *peer = NULL;
 
-    if (pt == NULL || len < 3 || pt[0] != 0x04)
+    if (pt == NULL || len < 3 || (pt[0] != 0x02 && pt[0] != 0x03 && pt[0] != 0x04))
         return NULL;
     if (!EVP_PKEY_get_utf8_string_param(priv, OSSL_PKEY_PARAM_GROUP_NAME,
                                         group, sizeof(group), &grouplen))

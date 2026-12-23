@@ -249,8 +249,11 @@ casePeerWidth = do
   mapM_ (\(_, _, w, _) ->
     assertEqual ("bare width " ++ show w) (Just w) (ecdhPeerWidth (point w))
     ) curveTable
-  assertEqual "compressed refuses" Nothing
-    (ecdhPeerWidth (BS.cons 0x02 (BS.replicate 64 0x11)))
+  mapM_ (\form -> assertEqual "compressed resolves" (Just 32)
+    (ecdhPeerWidth (BS.cons form (BS.replicate 32 0x11)))
+    ) [0x02, 0x03]
+  assertEqual "compressed off-width refuses" Nothing
+    (ecdhPeerWidth (BS.cons 0x02 (BS.replicate 61 0x11)))
   assertEqual "off-width refuses" Nothing
     (ecdhPeerWidth (BS.cons 0x04 (BS.replicate 61 0x11)))
   assertEqual "unknown even width refuses" Nothing
