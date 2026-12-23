@@ -51,7 +51,7 @@ echo "harness compiled: $BIN"
 "$BIN" "$SO" || fail "C proof harness reported failures"
 
 for c in dual_routed recover_routed; do
-  cc -std=c11 -O2 -g -Wall -Wextra -Werror -o "$BIN-$c" "tests/c/$c.c" -ldl \
+  cc -std=c11 -O2 -g -Wall -Wextra -Werror -Ispec/vendor -o "$BIN-$c" "tests/c/$c.c" -ldl \
     || fail "$c did not compile"
   for v in 2.40 3.0 3.1 3.2; do
     "$BIN-$c" "$SO" --version "$v" --legs all || fail "$c failed on $v"
