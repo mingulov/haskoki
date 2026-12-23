@@ -313,16 +313,14 @@ caseRealDhPkcsParamgen = withRealEnv $ \env -> do
     (Map.lookup AttrClass (osAttrs ost))
   assertEqual "params key type" (Just (ValULong ckkDh))
     (Map.lookup AttrKeyType (osAttrs ost))
-  case (Map.lookup AttrPrime (osAttrs ost), Map.lookup AttrSubprime (osAttrs ost),
-      Map.lookup AttrBase (osAttrs ost)) of
-    (Just (ValBytes p), Just (ValBytes q), Just (ValBytes g)) -> do
+  -- PKCS #3 parameters: prime and base, no subprime to copy.
+  assertEqual "no subprime" Nothing (Map.lookup AttrSubprime (osAttrs ost))
+  case (Map.lookup AttrPrime (osAttrs ost), Map.lookup AttrBase (osAttrs ost)) of
+    (Just (ValBytes p), Just (ValBytes g)) -> do
       assertEqual "prime width" 128 (BS.length p)
-      assertEqual "subprime width" 20 (BS.length q)
-      assertDomainGenerator p q g
+      assertBool "base in range" (not (BS.null g) && BS.length g <= BS.length p && g /= p)
       assertEqual "prime bits" (Just (ValULong 1024))
         (Map.lookup AttrPrimeBits (osAttrs ost))
-      assertEqual "subprime bits" (Just (ValULong 160))
-        (Map.lookup AttrSubprimeBits (osAttrs ost))
     other -> assertFailure ("real params lack components: " ++ show other)
 
 caseRealDsaParamgen :: IO ()

@@ -1815,6 +1815,14 @@ caseDsaStamp = do
       assertEqual "generated on the token" (Just (ValBool True))
         (Map.lookup AttrLocal (poAttrs po'))
     Nothing -> assertFailure "DER params must stamp"
+  -- PKCS #3 domain parameters are prime and base: no subprime, which
+  -- callers copy into a key pair template that must refuse it.
+  case stampParamsObject (pendingFromAttrs st (Map.fromList (dhPkcsParamsTmpl 1024 160))) mat of
+    Just po' -> do
+      assertEqual "dh prime" (Just (ValBytes dsaP)) (Map.lookup AttrPrime (poAttrs po'))
+      assertEqual "dh base" (Just (ValBytes dsaG)) (Map.lookup AttrBase (poAttrs po'))
+      assertEqual "dh has no subprime" Nothing (Map.lookup AttrSubprime (poAttrs po'))
+    Nothing -> assertFailure "DH params must stamp"
   -- Opaque material has no components to stamp, only the origin.
   assertEqual "opaque params keep their attributes"
     (Just params { poAttrs = Map.insert AttrLocal (ValBool True) (poAttrs params) })
