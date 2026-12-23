@@ -1,0 +1,61 @@
+# A test token in CI
+
+`haskoki-ctl token new` makes a token with known PINs and keys, ready for a
+PKCS#11 client. **It is a test token: do not put real keys or secrets in it.**
+The PINs are public defaults and the store is not encrypted.
+
+The bundle needs glibc 2.43 or newer ([host requirements](../SUPPORTED-HOSTS.md)),
+so this GitHub Actions job runs in an `ubuntu:26.04` container:
+
+```yaml
+jobs:
+  pkcs11:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      HASKOKI: 0.8.0.0
+    steps:
+      - name: Get Haskoki and make a token
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl \
+            libgmp10 libffi8 libnuma1 opensc
+          curl -fsSLO "https://github.com/mingulov/haskoki/releases/download/v$HASKOKI/haskoki-$HASKOKI-linux-x86_64.tar.gz"
+          tar xzf "haskoki-$HASKOKI-linux-x86_64.tar.gz" -C /opt
+          /opt/haskoki-$HASKOKI/bin/haskoki-ctl token new --dir /tmp/token --label ci --seed-keys
+          # HASKOKI_CONFIG, HASKOKI_MODULE and the PINs, for the later steps
+          sed -n "s/^export \([A-Z_]*\)='\(.*\)'$/\1=\2/p" /tmp/token/env.sh >> "$GITHUB_ENV"
+      - name: Use it
+        run: |
+          pkcs11-tool --module "$HASKOKI_MODULE" --token-label ci --login \
+            --pin "$HASKOKI_USER_PIN" --list-objects
+```
+
+In a shell, `. /tmp/token/env.sh` sets the same variables. Every client needs
+`HASKOKI_CONFIG` in its environment besides the module path.
+
+## What you get
+
+`--dir` must be absent or empty. It receives the config, the SQLite store,
+`env.sh`, `haskoki.module` (for p11-kit: copy it to
+`~/.config/pkcs11/modules/`, or `/etc/pkcs11/modules/` when running as root, as
+in the job above) and `openssl.cnf` (for pkcs11-provider: set
+`OPENSSL_CONF`, then use `pkcs11:` URIs). The files hold absolute paths.
+
+| Option | Effect |
+| --- | --- |
+| `--label NAME` | Name of the token with the objects (default `haskoki-demo`). |
+| `--user-pin`, `--so-pin` | PINs, 4 to 32 characters (default `1234`, `5678`). |
+| `--seed-keys` | New keys: `seed-rsa` (ID `01`, RSA 2048), `seed-ec` (`02`, P-256), `seed-ed25519` (`03`), `seed-aes` (`04`, AES-256); certificates for the first two. |
+| `--import FILE.pem ...` | Unencrypted RSA, EC, EdDSA or XDH private keys and X.509 certificates, one of each per file at most. |
+| `--slots N` | N tokens: `NAME`, `NAME-2`, and so on. |
+
+An imported object is labelled with its file name without the extension, and
+its `CKA_ID` is that label. A certificate gets the label and ID of the key it
+belongs to. `pkcs11-tool` selects a signing key by `--id`, not by `--label`.
+
+Slot 0 is always named `haskoki-demo`. With another `--label`, that token is
+in slot 1 and slot 0 stays empty, so select the token by label.
+
+One process at a time can have the token open: a second one gets an error from
+`C_Initialize` until the first has finished.
