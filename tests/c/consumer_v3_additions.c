@@ -12,6 +12,9 @@
  * SO and one user, named "so" and "user"; no name means either. Another
  * name is a failed login attempt.
  *
+ * C_GetSessionValidationFlags (section 5.6.11): the token claims no
+ * validation, so the last operation was never a validated one.
+ *
  * Standalone C consumer (non-Haskell executable) of the built module; it
  * includes only the pinned vendor headers (enforced by the driver script).
  *
@@ -429,6 +432,25 @@ static void logins(CK_SESSION_HANDLE s) {
   EXPECT(F->C_Logout(s), CKR_OK, T, "C_Logout");
 }
 
+/* ---------- C_GetSessionValidationFlags ---------- */
+
+static void validation_flags(CK_SESSION_HANDLE s) {
+  const char *T = "validation";
+  CK_FLAGS flags = ~0UL;
+  EXPECT(F->C_GetSessionValidationFlags(s, CKS_LAST_VALIDATION_OK, &flags),
+         CKR_OK, T, "last operation");
+  CHECK(flags == 0, "%s: no validation claimed", T);
+  flags = 5;
+  EXPECT(F->C_GetSessionValidationFlags(s, 2, &flags), CKR_FUNCTION_FAILED, T,
+         "unknown type");
+  EXPECT(F->C_GetSessionValidationFlags(0xFFFFFF, CKS_LAST_VALIDATION_OK,
+                                        &flags),
+         CKR_SESSION_HANDLE_INVALID, T, "unknown session");
+  CHECK(flags == 5, "%s: a refusal writes nothing", T);
+  EXPECT(F->C_GetSessionValidationFlags(s, CKS_LAST_VALIDATION_OK, NULL_PTR),
+         CKR_FUNCTION_FAILED, T, "NULL output");
+}
+
 int main(int argc, char **argv) {
   CK_C_GetInterface getInterface;
   CK_INTERFACE_PTR iface = NULL_PTR;
@@ -458,6 +480,7 @@ int main(int argc, char **argv) {
   EXPECT(F->C_GetSlotList(CK_TRUE, slots, &nslots), CKR_OK, "init", "slots");
   g_slot = slots[0];
   s = open_session();
+  validation_flags(s);
   logins(s);
   EXPECT(F->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4), CKR_OK, "init",
          "C_Login");
