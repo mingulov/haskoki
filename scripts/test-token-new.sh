@@ -142,7 +142,7 @@ refused "C_CreateObject" --dir empty --import small.key
 # --- token show and reset ----------------------------------------------------
 "$CTL" token show --dir full > show.out || fail "token show"
 cat show.out
-for want in 'slot 0: token "ci"' 'private key +RSA 2048 +label "seed-rsa" +id 01 +private +decrypt,sign,unwrap' \
+for want in 'slot 0: token "ci"' 'private key +RSA 2048 +label "seed-rsa" +id 01 +private +decrypt,sign,sign-recover,unwrap' \
     'public key +EC P-256 +label "seed-ec" +id 02 +public +verify' \
     'certificate +X.509 +label "app" +id 617070' 'secret key +AES 256 +label "seed-aes" +id 04 +private' \
     'private key +RSA 3072 +label "legacy"'; do
