@@ -321,6 +321,7 @@ data AdmitDeny
   | AdmitObjectsFull
   | AdmitTokensFull
   | AdmitReadOnly
+  | AdmitWriteProtected
   | AdmitLoginRequired
   deriving (Eq, Show)
 
@@ -336,6 +337,7 @@ admitCode d = case d of
   AdmitObjectsFull -> CKR_HOST_MEMORY
   AdmitTokensFull -> CKR_HOST_MEMORY
   AdmitReadOnly -> CKR_SESSION_READ_ONLY
+  AdmitWriteProtected -> CKR_TOKEN_WRITE_PROTECTED
   AdmitLoginRequired -> CKR_USER_NOT_LOGGED_IN
 
 -- | Admit a session open: the slot must hold a token, the session
@@ -370,8 +372,15 @@ admitToken rules seatedCount
   | seatedCount >= rulesMaxTokens rules = Left AdmitTokensFull
   | otherwise = Right ()
 
--- | Admit a mutation against the session's read-only flag and the
--- target object's owner: the ONE pure writability decision.
+-- | Admit a mutation against the token's write protection, the
+-- session's read-only flag and whether the target lives on the
+-- token: the ONE pure writability decision. Whatever changes the
+-- token itself (a read/write session, a PIN, a reinitialization)
+-- asks with a token target.
+-- A write-protected token denies every token target with
+-- 'AdmitWriteProtected', and that wins over the session mode
+-- (PKCS #11 v3.2 section 5.1.6: CKR_TOKEN_WRITE_PROTECTED "has higher
+-- priority than CKR_SESSION_READ_ONLY"). Otherwise:
 -- Read/write sessions admit everything; read-only sessions admit
 -- session objects and deny token objects with 'AdmitReadOnly'
 -- (PKCS #11 Base v3.0 section 5.7.1-5.7.3: "only session objects
@@ -389,8 +398,9 @@ admitToken rules seatedCount
 -- and usage guide 2.6.3-2.6.4) restricts only private
 -- creation/destruction to the normal user and token changes to
 -- read/write sessions, so no universal login check belongs here.
-admitWritable :: Bool -> Bool -> Either AdmitDeny ()
-admitWritable readOnly isToken
+admitWritable :: Bool -> Bool -> Bool -> Either AdmitDeny ()
+admitWritable protected readOnly isToken
+  | protected && isToken = Left AdmitWriteProtected
   | readOnly && isToken = Left AdmitReadOnly
   | otherwise = Right ()
 

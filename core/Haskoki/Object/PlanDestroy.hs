@@ -39,9 +39,9 @@ planDestroyObject model st h = case resolveHandle model h of
     | not (objectDestroyable ost) ->
         templateReject CKR_ACTION_PROHIBITED
           "object is not destroyable (CKA_DESTROYABLE=false)"
-    | Left deny <- admitWritable (ssReadOnly st) (objectToken ost) ->
+    | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st) (objectToken ost) ->
         templateReject (admitCode deny)
-          "read-only session cannot destroy token objects"
+          "cannot destroy token objects here: read-only session or write-protected token"
     | otherwise -> Immediate PreparedCommit
         { pcCode = CKR_OK
         , pcDelta = StateDelta [DeltaDestroyObject (osId ost)]

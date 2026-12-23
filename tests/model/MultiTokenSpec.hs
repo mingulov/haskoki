@@ -44,6 +44,7 @@ import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Notify (invokeNativeNotify)
 import Haskoki.FFI.Standard
   ( StdInstance (..)
+  , haskokiStdAsyncGetId
   , haskokiStdClose
   , haskokiStdCloseAllSessions
   , haskokiStdCloseSession
@@ -59,6 +60,7 @@ import Haskoki.FFI.Standard
   , haskokiStdLogin
   , haskokiStdLogout
   , haskokiStdOpenSession
+  , haskokiStdSetPin
   , haskokiStdSlotPresent
   , haskokiStdTokenLabel
   , haskokiStdTokenLive
@@ -109,6 +111,7 @@ spec = testGroup "Multi-token"
   , testCase "default config serves home only" caseDefaultByteIdentical
   , testCase "over-bound catalog refuses the open" caseSeatBoundRefuses
   , testCase "sqlite store round-trips three tokens" caseSqliteRoundTrip
+  , testCase "sqlite store stays the same while write-protected" caseSqliteWriteProtected
   , testCase "store reload restores three tokens" caseRestoreThree
   , testCase "per-slot token ids unique" caseTokenIdsUnique
   , testCase "memory serials follow pinned token ids" caseMemorySerialPinned
@@ -541,6 +544,58 @@ caseSqliteRoundTrip = withPrivateDir $ \dir -> do
       assertEqual "reopen three slots" 3 nQuery
     l1 <- readLabel inst (CULong 1)
     assertEqual "reopen slot-1 label" (padded "haskoki-ops") l1
+
+-- | A provisioned store served with @write_protected = true@: refused
+-- changes, session objects, a login and counted wrong PINs all leave
+-- the file byte for byte as it was, up to and including the close.
+-- The attempts count in memory only, so the next open starts afresh.
+caseSqliteWriteProtected :: IO ()
+caseSqliteWriteProtected = withPrivateDir $ \dir -> do
+  let dbPath = dir </> "protected.sqlite"
+      open = defaultConfig
+        { cfgStorage = StorageCfg StorageSQLite (Just dbPath) 5000 True False }
+      protected = open { cfgWriteProtected = True }
+      frame onToken = buildFrame
+        [(0, le64 0), (1, BS.singleton onToken), (2, BS.singleton 0), (3, BC8.pack "kept")]
+      roSession inst = alloca $ \(ph :: Ptr CULong) -> do
+        rv <- haskokiStdOpenSession inst 0 1 ph
+        assertEqual "read-only session" 0 rv
+        peek ph
+  withConfigInstance open $ \inst -> do
+    h <- openSession inst 0
+    _ <- createObject inst h (frame 1)
+    pure ()
+  before <- BS.readFile dbPath
+  withConfigInstance protected $ \inst -> do
+    rvRw <- alloca $ \ph -> haskokiStdOpenSession inst 0 0 ph
+    assertEqual "read/write session" 0xE2 rvRw
+    h <- roSession inst
+    objs <- findAll inst h
+    assertEqual "the stored object is served" 1 (length objs)
+    rvDestroy <- haskokiStdDestroyObject inst h (head objs)
+    assertEqual "destroy" 0xE2 rvDestroy
+    _ <- createObject inst h (frame 0)
+    rvDetach <- BS.useAsCString (BC8.pack "C_Digest") $ \name -> alloca $ \pId ->
+      haskokiStdAsyncGetId inst h (castPtr name) pId
+    assertEqual "a detached job would be stored" 0xE2 rvDetach
+    rvPin <- withPin "wrong" $ \pOld nOld -> withPin "9876" $ haskokiStdSetPin inst h pOld nOld
+    assertEqual "set PIN" 0xE2 rvPin
+    rvInit <- withPin "0000" $ \p n -> BS.useAsCString (BC8.replicate 32 'x') $ \label ->
+      haskokiStdInitToken inst 0 p n (castPtr label)
+    assertBool "reinitialization is refused" (rvInit /= 0)
+    rvBad <- loginAs inst h 1 "wrong"
+    assertEqual "wrong login PIN" 0xA0 rvBad
+    rvOk <- loginAs inst h 1 "1234"
+    assertEqual "login" 0 rvOk
+    rvOut <- haskokiStdLogout inst h
+    assertEqual "logout" 0 rvOut
+    rvBad2 <- loginAs inst h 1 "wrong"
+    assertEqual "wrong login PIN again" 0xA0 rvBad2
+  after <- BS.readFile dbPath
+  assertBool "the store file is unchanged" (before == after)
+  where
+    withPin s act = BS.useAsCStringLen (BC8.pack s) $ \(p, n) ->
+      act (castPtr p) (fromIntegral n)
 
 -- | A 3-token store reopened under a home-only
 -- config must NOT serve the stale extra slots with home-fallback

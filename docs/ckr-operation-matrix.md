@@ -72,14 +72,14 @@ these cells, so the matrix shows a gap marker instead of a code.
 
 | Gap | Cell | Serving arm |
 | --- | --- | --- |
-| `GAP-1` | `F_DigestUpdate.CryptoBadKey` | `core/Haskoki/Operation/Effect.hs:273` (`badKeyCode` arm) |
-| `GAP-2` | `F_DigestUpdate.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:370` (`badParamCode` arm) |
-| `GAP-3` | `F_DigestFinal.CryptoBadKey` | `core/Haskoki/Operation/Effect.hs:274` (`badKeyCode` arm) |
-| `GAP-4` | `F_DigestFinal.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:371` (`badParamCode` arm) |
-| `GAP-5` | `F_GenerateKey.CryptoResourceGone` | `core/Haskoki/Operation/Effect.hs:510` (`resourceGoneCode` arm) |
-| `GAP-6` | `F_GenerateKeyPair.CryptoResourceGone` | `core/Haskoki/Operation/Effect.hs:511` (`resourceGoneCode` arm) |
-| `GAP-7` | `F_DeriveKey.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:419` (`badParamCode` arm) |
-| `GAP-8` | `F_EncapsulateKey.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:424` (`badParamCode` arm) |
+| `GAP-1` | `F_DigestUpdate.CryptoBadKey` | `core/Haskoki/Operation/Effect.hs:274` (`badKeyCode` arm) |
+| `GAP-2` | `F_DigestUpdate.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:371` (`badParamCode` arm) |
+| `GAP-3` | `F_DigestFinal.CryptoBadKey` | `core/Haskoki/Operation/Effect.hs:275` (`badKeyCode` arm) |
+| `GAP-4` | `F_DigestFinal.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:372` (`badParamCode` arm) |
+| `GAP-5` | `F_GenerateKey.CryptoResourceGone` | `core/Haskoki/Operation/Effect.hs:511` (`resourceGoneCode` arm) |
+| `GAP-6` | `F_GenerateKeyPair.CryptoResourceGone` | `core/Haskoki/Operation/Effect.hs:512` (`resourceGoneCode` arm) |
+| `GAP-7` | `F_DeriveKey.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:420` (`badParamCode` arm) |
+| `GAP-8` | `F_EncapsulateKey.CryptoBadParam` | `core/Haskoki/Operation/Effect.hs:425` (`badParamCode` arm) |
 
 ### Auth-delta gaps (6)
 
@@ -90,12 +90,12 @@ arms, so each one is a gap with pins elsewhere.
 
 | Gap | Cell | Interpreter-spec row | Code-table arm |
 | --- | --- | --- | --- |
-| `GAP-AUTH-1` | `F_WrapKeyAuthenticated.CryptoBadKey` | `tests/model/ErrorInterpSpec.hs:155` | `core/Haskoki/Operation/Effect.hs:325` |
-| `GAP-AUTH-2` | `F_WrapKeyAuthenticated.CryptoBadParam` | `tests/model/ErrorInterpSpec.hs:190` | `core/Haskoki/Operation/Effect.hs:422` |
-| `GAP-AUTH-3` | `F_WrapKeyAuthenticated.CryptoResourceGone` | `tests/model/ErrorInterpSpec.hs:238` | `core/Haskoki/Operation/Effect.hs:515` |
-| `GAP-AUTH-4` | `F_UnwrapKeyAuthenticated.CryptoBadKey` | `tests/model/ErrorInterpSpec.hs:156` | `core/Haskoki/Operation/Effect.hs:326` |
-| `GAP-AUTH-5` | `F_UnwrapKeyAuthenticated.CryptoBadParam` | `tests/model/ErrorInterpSpec.hs:197` | `core/Haskoki/Operation/Effect.hs:423` |
-| `GAP-AUTH-6` | `F_UnwrapKeyAuthenticated.CryptoResourceGone` | `tests/model/ErrorInterpSpec.hs:239` | `core/Haskoki/Operation/Effect.hs:516` |
+| `GAP-AUTH-1` | `F_WrapKeyAuthenticated.CryptoBadKey` | `tests/model/ErrorInterpSpec.hs:155` | `core/Haskoki/Operation/Effect.hs:326` |
+| `GAP-AUTH-2` | `F_WrapKeyAuthenticated.CryptoBadParam` | `tests/model/ErrorInterpSpec.hs:190` | `core/Haskoki/Operation/Effect.hs:423` |
+| `GAP-AUTH-3` | `F_WrapKeyAuthenticated.CryptoResourceGone` | `tests/model/ErrorInterpSpec.hs:238` | `core/Haskoki/Operation/Effect.hs:516` |
+| `GAP-AUTH-4` | `F_UnwrapKeyAuthenticated.CryptoBadKey` | `tests/model/ErrorInterpSpec.hs:156` | `core/Haskoki/Operation/Effect.hs:327` |
+| `GAP-AUTH-5` | `F_UnwrapKeyAuthenticated.CryptoBadParam` | `tests/model/ErrorInterpSpec.hs:197` | `core/Haskoki/Operation/Effect.hs:424` |
+| `GAP-AUTH-6` | `F_UnwrapKeyAuthenticated.CryptoResourceGone` | `tests/model/ErrorInterpSpec.hs:239` | `core/Haskoki/Operation/Effect.hs:517` |
 
 ### Out-of-scope classes
 
@@ -110,13 +110,13 @@ per function, so the arm value is not restated here.
 
 | Tag | `interpretError` arm |
 | --- | --- |
-| `CryptoFailed` | `core/Haskoki/Operation/Effect.hs:237` |
-| `CryptoUnsupported` | `core/Haskoki/Operation/Effect.hs:238` |
-| `CryptoMechParamInvalid` | `core/Haskoki/Operation/Effect.hs:241` |
-| `CryptoAuthFailed` | `core/Haskoki/Operation/Effect.hs:242` |
-| `CryptoSigLenRange` | `core/Haskoki/Operation/Effect.hs:243` |
-| `CryptoInvalidState` | `core/Haskoki/Operation/Effect.hs:244` |
-| `CryptoNative` | `core/Haskoki/Operation/Effect.hs:245` |
+| `CryptoFailed` | `core/Haskoki/Operation/Effect.hs:238` |
+| `CryptoUnsupported` | `core/Haskoki/Operation/Effect.hs:239` |
+| `CryptoMechParamInvalid` | `core/Haskoki/Operation/Effect.hs:242` |
+| `CryptoAuthFailed` | `core/Haskoki/Operation/Effect.hs:243` |
+| `CryptoSigLenRange` | `core/Haskoki/Operation/Effect.hs:244` |
+| `CryptoInvalidState` | `core/Haskoki/Operation/Effect.hs:245` |
+| `CryptoNative` | `core/Haskoki/Operation/Effect.hs:246` |
 
 ## Snapshot companions
 
@@ -160,8 +160,8 @@ per-function cases in `tests/model/ErrorInterpSpec.hs`).
 
 ## 63 tally
 
-spec names (71) == Generated ctors (71) == mapping arms (71)
-== served asserts (71); header numerics agree on 71 of 71.
+spec names (72) == Generated ctors (72) == mapping arms (72)
+== served asserts (72); header numerics agree on 72 of 72.
 Numerics flow from `spec/vendor/pkcs11.h`; the equation reuses the
 readers of `scripts/check-rv-generated.py`, and that gate stays
 the authority (re-run it). The generator refuses to render on a
@@ -305,10 +305,10 @@ call sites above); the rest serve the code at the edge.
 | `core/Haskoki/Operation/Effect.hs:30` | export | `, interpretError` |
 | `core/Haskoki/Operation/Effect.hs:66` | comment | `-- the single edge interpreter ('interpretError'). The 'FunctionId'` |
 | `core/Haskoki/Operation/Effect.hs:70` | call site (delegate) | `cryptoCode _fid e = interpretError _fid (TyCrypto e)` |
-| `core/Haskoki/Operation/Effect.hs:233` | signature | `interpretError :: FunctionId -> TypedError -> ReturnCode` |
-| `core/Haskoki/Operation/Effect.hs:234` | definition | `interpretError fid terr = case terr of` |
-| `core/Haskoki/Operation/KeyManagement/Currency.hs:44` | export | `, interpretError` |
-| `core/Haskoki/Operation/KeyManagement/Currency.hs:401` | call site (serving) | `let code = interpretError (workFunction w) (TyCrypto e)` |
+| `core/Haskoki/Operation/Effect.hs:234` | signature | `interpretError :: FunctionId -> TypedError -> ReturnCode` |
+| `core/Haskoki/Operation/Effect.hs:235` | definition | `interpretError fid terr = case terr of` |
+| `core/Haskoki/Operation/KeyManagement/Currency.hs:45` | export | `, interpretError` |
+| `core/Haskoki/Operation/KeyManagement/Currency.hs:405` | call site (serving) | `let code = interpretError (workFunction w) (TyCrypto e)` |
 | `core/Haskoki/Operation/Message.hs:64` | export | `, interpretError` |
 | `core/Haskoki/Operation/Message.hs:917` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
 | `core/Haskoki/Operation/Message.hs:980` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |
@@ -378,7 +378,7 @@ them. Shapes mined live, per file:
 | `core/Haskoki/Operation/Signature.hs` | 9 | `CKR_BUFFER_TOO_SMALL` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` |
 | `core/Haskoki/Operation.hs` | 1 | `CKR_BUFFER_TOO_SMALL` |
 
-Grand per-code histogram across all four denial shapes (662):
+Grand per-code histogram across all four denial shapes (661):
 
 | Code | Occurrences |
 | --- | --- | --- |
@@ -406,7 +406,6 @@ Grand per-code histogram across all four denial shapes (662):
 | `CKR_OPERATION_NOT_INITIALIZED` | 42 |
 | `CKR_PIN_LOCKED` | 2 |
 | `CKR_SESSION_HANDLE_INVALID` | 1 |
-| `CKR_SESSION_READ_ONLY` | 1 |
 | `CKR_SIGNATURE_INVALID` | 8 |
 | `CKR_SIGNATURE_LEN_RANGE` | 2 |
 | `CKR_TEMPLATE_INCOMPLETE` | 37 |
@@ -419,7 +418,7 @@ Grand per-code histogram across all four denial shapes (662):
 | `CKR_WRAPPED_KEY_LEN_RANGE` | 9 |
 | `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` | 1 |
 
-### `rejCode` (31 literals + 15 pass-throughs)
+### `rejCode` (30 literals + 17 pass-throughs)
 
 Pass-through assignments (`rejCode = <name>`) carry a code decided
 upstream; literals decide here.
@@ -428,35 +427,34 @@ upstream; literals decide here.
 | --- | --- |
 | `core/Haskoki/Object/PlanReject.hs:37` | `CKR_OBJECT_HANDLE_INVALID` |
 | `core/Haskoki/Operation/Kem.hs:204` | `CKR_BUFFER_TOO_SMALL` |
-| `core/Haskoki/Operation/KeyManagement/Currency.hs:298` | `CKR_WRAPPED_KEY_INVALID` |
-| `core/Haskoki/Operation/KeyManagement/Currency.hs:315` | `CKR_WRAPPED_KEY_INVALID` |
-| `core/Haskoki/Operation/KeyManagement/Currency.hs:478` | `CKR_WRAPPED_KEY_LEN_RANGE` |
+| `core/Haskoki/Operation/KeyManagement/Currency.hs:302` | `CKR_WRAPPED_KEY_INVALID` |
+| `core/Haskoki/Operation/KeyManagement/Currency.hs:319` | `CKR_WRAPPED_KEY_INVALID` |
+| `core/Haskoki/Operation/KeyManagement/Currency.hs:482` | `CKR_WRAPPED_KEY_LEN_RANGE` |
 | `core/Haskoki/Operation/KeyManagement/Template.hs:671` | `CKR_GENERAL_ERROR` |
 | `core/Haskoki/Operation/KeyManagement/Wrap.hs:407` | `CKR_BUFFER_TOO_SMALL` |
 | `core/Haskoki/Operation/KeyManagement/WrapComp.hs:366` | `CKR_BUFFER_TOO_SMALL` |
-| `core/Haskoki/Transition/InitPin.hs:49` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition/InitPin.hs:58` | `CKR_USER_NOT_LOGGED_IN` |
-| `core/Haskoki/Transition.hs:385` | `CKR_SESSION_HANDLE_INVALID` |
-| `core/Haskoki/Transition.hs:397` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:429` | `CKR_FUNCTION_FAILED` |
-| `core/Haskoki/Transition.hs:480` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:529` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:716` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:789` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:798` | `CKR_USER_NOT_LOGGED_IN` |
-| `core/Haskoki/Transition.hs:891` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:901` | `CKR_PIN_LOCKED` |
-| `core/Haskoki/Transition.hs:1000` | `CKR_TOKEN_NOT_PRESENT` |
-| `core/Haskoki/Transition.hs:1017` | `CKR_SESSION_READ_ONLY` |
-| `core/Haskoki/Transition.hs:1028` | `CKR_PIN_LOCKED` |
-| `core/Haskoki/Transition.hs:1121` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:1245` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1280` | `CKR_ARGUMENTS_BAD` |
-| `core/Haskoki/Transition.hs:1297` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1344` | `CKR_MECHANISM_INVALID` |
-| `core/Haskoki/Transition.hs:1422` | `CKR_GENERAL_ERROR` |
-| `core/Haskoki/Transition.hs:1457` | `CKR_GENERAL_ERROR` |
-| `ffi/Haskoki/FFI/Standard.hs:3475` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition/InitPin.hs:53` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition/InitPin.hs:64` | `CKR_USER_NOT_LOGGED_IN` |
+| `core/Haskoki/Transition.hs:386` | `CKR_SESSION_HANDLE_INVALID` |
+| `core/Haskoki/Transition.hs:398` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:430` | `CKR_FUNCTION_FAILED` |
+| `core/Haskoki/Transition.hs:481` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:530` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:721` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:794` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:803` | `CKR_USER_NOT_LOGGED_IN` |
+| `core/Haskoki/Transition.hs:896` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:910` | `CKR_PIN_LOCKED` |
+| `core/Haskoki/Transition.hs:1009` | `CKR_TOKEN_NOT_PRESENT` |
+| `core/Haskoki/Transition.hs:1037` | `CKR_PIN_LOCKED` |
+| `core/Haskoki/Transition.hs:1130` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:1254` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1289` | `CKR_ARGUMENTS_BAD` |
+| `core/Haskoki/Transition.hs:1306` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1353` | `CKR_MECHANISM_INVALID` |
+| `core/Haskoki/Transition.hs:1431` | `CKR_GENERAL_ERROR` |
+| `core/Haskoki/Transition.hs:1466` | `CKR_GENERAL_ERROR` |
+| `ffi/Haskoki/FFI/Standard.hs:3523` | `CKR_GENERAL_ERROR` |
 
 ### Remap tables
 
@@ -466,59 +464,59 @@ at generation time; a dead pointer fails the generator by name.
 
 | Remap | Definitions | Mentions |
 | --- | --- | --- |
-| `toCryptoError` | `core/Haskoki/Transition.hs:1540`, `core/Haskoki/Transition.hs:1541`, `src/Haskoki/Engine/Driver/Result.hs:88`, `src/Haskoki/Engine/Driver/Result.hs:89` | 86 |
-| `toCrypto` | `core/Haskoki/Transition.hs:1529`, `core/Haskoki/Transition.hs:1530` | 16 |
+| `toCryptoError` | `core/Haskoki/Transition.hs:1549`, `core/Haskoki/Transition.hs:1550`, `src/Haskoki/Engine/Driver/Result.hs:88`, `src/Haskoki/Engine/Driver/Result.hs:89` | 86 |
+| `toCrypto` | `core/Haskoki/Transition.hs:1538`, `core/Haskoki/Transition.hs:1539` | 16 |
 | `cryptoToCore` | `src/Haskoki/Engine/Driver/Result.hs:133`, `src/Haskoki/Engine/Driver/Result.hs:134` | 7 |
 | `encodeResult` | `src/Haskoki/Engine/Driver/Result.hs:153`, `src/Haskoki/Engine/Driver/Result.hs:154`, `src/Haskoki/Engine/Driver/Result.hs:155`, `src/Haskoki/Engine/Driver/Result.hs:156`, `src/Haskoki/Engine/Driver/Result.hs:157`, `src/Haskoki/Engine/Driver/Result.hs:158` | 24 |
-| `interpretError` | `core/Haskoki/Operation/Effect.hs:233`, `core/Haskoki/Operation/Effect.hs:234` | 31 |
+| `interpretError` | `core/Haskoki/Operation/Effect.hs:234`, `core/Haskoki/Operation/Effect.hs:235` | 31 |
 | `cryptoCode` | `core/Haskoki/Operation/Effect.hs:69`, `core/Haskoki/Operation/Effect.hs:70` | 4 |
 | `denyCode` | `core/Haskoki/Operation.hs:794`, `core/Haskoki/Operation.hs:795`, `core/Haskoki/Session.hs:187`, `core/Haskoki/Session.hs:188`, `src/Haskoki/Runtime/Detached/Join.hs:162`, `src/Haskoki/Runtime/Detached/Join.hs:163`, `src/Haskoki/Runtime/Detached/Join.hs:164`, `src/Haskoki/Runtime/Detached/Join.hs:165`, `src/Haskoki/Runtime/Detached/Join.hs:166`, `ffi/Haskoki/FFI/Async.hs:1805`, `ffi/Haskoki/FFI/Async.hs:1806`, `ffi/Haskoki/FFI/Async.hs:1807`, `ffi/Haskoki/FFI/Async.hs:1808`, `ffi/Haskoki/FFI/Async.hs:1809` | 21 |
 | `denyOutcome` | `core/Haskoki/Operation.hs:799`, `core/Haskoki/Operation.hs:800` | 246 |
 | `denyOutcomeR` | `core/Haskoki/Operation.hs:806`, `core/Haskoki/Operation.hs:807` | 13 |
 | `mkDeny` | `core/Haskoki/Operation/Effect.hs:90`, `core/Haskoki/Operation/Effect.hs:91` | 280 |
 | `rejectDeny` | `core/Haskoki/Operation.hs:686`, `core/Haskoki/Operation.hs:722`, `core/Haskoki/Operation.hs:760` | 11 |
-| `admitCode` | `core/Haskoki/Session.hs:331`, `core/Haskoki/Session.hs:332` | 37 |
+| `admitCode` | `core/Haskoki/Session.hs:332`, `core/Haskoki/Session.hs:333` | 41 |
 | `saveCode` | `core/Haskoki/Snapshot.hs:290`, `core/Haskoki/Snapshot.hs:291` | 5 |
 | `restoreCode` | `core/Haskoki/Snapshot.hs:398`, `core/Haskoki/Snapshot.hs:399` | 5 |
 | `detachCode` | `src/Haskoki/Runtime/Detached/Detach.hs:76`, `src/Haskoki/Runtime/Detached/Detach.hs:77` | 6 |
 | `termCode` | `src/Haskoki/Runtime/Detached/Detach.hs:88`, `src/Haskoki/Runtime/Detached/Detach.hs:89`, `src/Haskoki/Runtime/Detached/Detach.hs:90`, `src/Haskoki/Runtime/Detached/Detach.hs:91`, `ffi/Haskoki/FFI/Async.hs:892`, `ffi/Haskoki/FFI/Async.hs:893`, `ffi/Haskoki/FFI/Async.hs:894`, `ffi/Haskoki/FFI/Async.hs:895` | 12 |
 | `joinCode` | `src/Haskoki/Runtime/Detached/Join.hs:135`, `src/Haskoki/Runtime/Detached/Join.hs:136` | 6 |
 | `terminalJoinCode` | `src/Haskoki/Runtime/Detached/Join.hs:154`, `src/Haskoki/Runtime/Detached/Join.hs:155`, `src/Haskoki/Runtime/Detached/Join.hs:156`, `src/Haskoki/Runtime/Detached/Join.hs:157`, `src/Haskoki/Runtime/Detached/Join.hs:158`, `src/Haskoki/Runtime/Detached/Join.hs:159` | 7 |
-| `initDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:174`, `src/Haskoki/Runtime/Lifecycle.hs:175` | 4 |
-| `finalizeDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:204`, `src/Haskoki/Runtime/Lifecycle.hs:205` | 4 |
+| `initDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:176`, `src/Haskoki/Runtime/Lifecycle.hs:177` | 4 |
+| `finalizeDenyCode` | `src/Haskoki/Runtime/Lifecycle.hs:206`, `src/Haskoki/Runtime/Lifecycle.hs:207` | 4 |
 | `waitCode` | `src/Haskoki/Runtime/Events.hs:145`, `src/Haskoki/Runtime/Events.hs:146`, `src/Haskoki/Runtime/Events.hs:147`, `src/Haskoki/Runtime/Events.hs:148` | 5 |
 | `controlFailureRV` | `src/Haskoki/Runtime/Control.hs:414`, `src/Haskoki/Runtime/Control.hs:415` | 4 |
 | `outcomeRV` | `src/Haskoki/Runtime/Control.hs:443`, `src/Haskoki/Runtime/Control.hs:444`, `src/Haskoki/Runtime/Control.hs:445` | 4 |
-| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3414`, `ffi/Haskoki/FFI/Standard.hs:3415`, `ffi/Haskoki/FFI/Standard.hs:3416`, `ffi/Haskoki/FFI/Standard.hs:3417`, `ffi/Haskoki/FFI/Standard.hs:3418`, `ffi/Haskoki/FFI/Standard.hs:3419` | 22 |
-| `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:85`, `core/Haskoki/ReturnCode/Generated.hs:86` | 73 |
+| `frameErrorRV` | `ffi/Haskoki/FFI/Standard.hs:3462`, `ffi/Haskoki/FFI/Standard.hs:3463`, `ffi/Haskoki/FFI/Standard.hs:3464`, `ffi/Haskoki/FFI/Standard.hs:3465`, `ffi/Haskoki/FFI/Standard.hs:3466`, `ffi/Haskoki/FFI/Standard.hs:3467` | 22 |
+| `returnCodeToRV` | `core/Haskoki/ReturnCode/Generated.hs:86`, `core/Haskoki/ReturnCode/Generated.hs:87` | 73 |
 | `rvOf` | `ffi/Haskoki/FFI/Async.hs:389`, `ffi/Haskoki/FFI/Async.hs:390`, `ffi/Haskoki/FFI/Exports.hs:156`, `ffi/Haskoki/FFI/Exports.hs:157`, `ffi/Haskoki/FFI/Instance.hs:88`, `ffi/Haskoki/FFI/Instance.hs:89` | 88 |
-| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:814`, `ffi/Haskoki/FFI/Standard.hs:815` | 121 |
+| `stdRvOf` | `ffi/Haskoki/FFI/Standard.hs:815`, `ffi/Haskoki/FFI/Standard.hs:816` | 122 |
 | `jobFunctionToFid` | `src/Haskoki/Runtime/Async/Jobs.hs:69`, `src/Haskoki/Runtime/Async/Jobs.hs:70` | 3 |
-| `workFunction` | `core/Haskoki/Operation/KeyManagement/Currency.hs:78`, `core/Haskoki/Operation/KeyManagement/Currency.hs:79` | 12 |
+| `workFunction` | `core/Haskoki/Operation/KeyManagement/Currency.hs:79`, `core/Haskoki/Operation/KeyManagement/Currency.hs:80` | 12 |
 
 ### Numeric edge
 
 `ReturnCode` reaches the wire only through `returnCodeToRV` (see
 the 63 tally); `rvOf`/`stdRvOf` wrap it as `CULong`.
-Literal-code uses mined live: `stdRvOf` 62, `rvOf` 59,
+Literal-code uses mined live: `stdRvOf` 63, `rvOf` 59,
 `returnCodeToRV` 48; every other use passes a decided code.
 
 Boundary aliases (`ckr* = stdRvOf <code>`):
 
 | Alias | Code | Occurrence |
 | --- | --- | --- |
-| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2616` |
-| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2620` |
-| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2624` |
-| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2628` |
-| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2632` |
-| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2636` |
-| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2640` |
-| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2644` |
-| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2648` |
-| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2652` |
-| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2656` |
-| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2660` |
+| `ckrSlotIdInvalid` | `CKR_SLOT_ID_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2652` |
+| `ckrArgsBad` | `CKR_ARGUMENTS_BAD` | `ffi/Haskoki/FFI/Standard.hs:2656` |
+| `ckrBufferTooSmall` | `CKR_BUFFER_TOO_SMALL` | `ffi/Haskoki/FFI/Standard.hs:2660` |
+| `ckrGeneralError` | `CKR_GENERAL_ERROR` | `ffi/Haskoki/FFI/Standard.hs:2664` |
+| `ckrOk` | `CKR_OK` | `ffi/Haskoki/FFI/Standard.hs:2668` |
+| `ckrTemplateInconsistent` | `CKR_TEMPLATE_INCONSISTENT` | `ffi/Haskoki/FFI/Standard.hs:2672` |
+| `ckrAttrTypeInvalid` | `CKR_ATTRIBUTE_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2676` |
+| `ckrAttrSensitive` | `CKR_ATTRIBUTE_SENSITIVE` | `ffi/Haskoki/FFI/Standard.hs:2680` |
+| `ckrUserTypeInvalid` | `CKR_USER_TYPE_INVALID` | `ffi/Haskoki/FFI/Standard.hs:2684` |
+| `ckrSessionExists` | `CKR_SESSION_EXISTS` | `ffi/Haskoki/FFI/Standard.hs:2688` |
+| `ckrPinLenRange` | `CKR_PIN_LEN_RANGE` | `ffi/Haskoki/FFI/Standard.hs:2692` |
+| `ckrUserPinNotInitialized` | `CKR_USER_PIN_NOT_INITIALIZED` | `ffi/Haskoki/FFI/Standard.hs:2696` |
 
 C-side `CKR_` mining (`cbits/`; numerics come from the generated
 `.inc` parity files, see the tally):
@@ -530,12 +528,12 @@ C-side `CKR_` mining (`cbits/`; numerics come from the generated
 | `cbits/function_tables.c` | 43 | `CKR_ARGUMENTS_BAD` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` |
 | `cbits/notify_guard.c` | 1 | `CKR_OK` |
 | `cbits/ossl4_ctx.c` | 1 | `CKR_ENCRYPTED_DATA_INVALID` |
-| `cbits/standard_surface.c` | 520 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OK` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` |
+| `cbits/standard_surface.c` | 521 | `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_OK` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` |
 | `cbits/async_trampoline.h` | 2 | `CKR_OK` `CKR_PENDING` |
 | `cbits/crypto_trampoline.h` | 1 | `CKR_SESSION_HANDLE_INVALID` |
 | `cbits/haskoki_control.h` | 4 | `CKR_ARGUMENTS_BAD` `CKR_BUFFER_TOO_SMALL` `CKR_OK` |
 | `cbits/ossl4_ctx.h` | 2 | `CKR_DATA_LEN_RANGE` `CKR_SIGNATURE_LEN_RANGE` |
-| `cbits/rv_served.inc` | 142 | `CKR_ACTION_PROHIBITED` `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_READ_ONLY` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_ATTRIBUTE_VALUE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CANT_LOCK` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_INVALID` `CKR_DATA_LEN_RANGE` `CKR_DEVICE_ERROR` `CKR_DEVICE_MEMORY` `CKR_DOMAIN_PARAMS_INVALID` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_FUNCTION_CANCELED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_HOST_MEMORY` `CKR_KEY_CHANGED` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_NEEDED` `CKR_KEY_NOT_NEEDED` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_NEED_TO_CREATE_THREADS` `CKR_NO_EVENT` `CKR_OBJECT_HANDLE_INVALID` `CKR_OK` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_PENDING` `CKR_PIN_INCORRECT` `CKR_PIN_LEN_RANGE` `CKR_PIN_LOCKED` `CKR_SAVED_STATE_INVALID` `CKR_SESSION_ASYNC_NOT_SUPPORTED` `CKR_SESSION_COUNT` `CKR_SESSION_EXISTS` `CKR_SESSION_HANDLE_INVALID` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` `CKR_SESSION_READ_ONLY` `CKR_SESSION_READ_ONLY_EXISTS` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` `CKR_SLOT_ID_INVALID` `CKR_STATE_UNSAVEABLE` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_TOKEN_NOT_PRESENT` `CKR_UNWRAPPING_KEY_HANDLE_INVALID` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_USER_ALREADY_LOGGED_IN` `CKR_USER_ANOTHER_ALREADY_LOGGED_IN` `CKR_USER_NOT_LOGGED_IN` `CKR_USER_PIN_NOT_INITIALIZED` `CKR_USER_TYPE_INVALID` `CKR_WRAPPED_KEY_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_HANDLE_INVALID` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
+| `cbits/rv_served.inc` | 144 | `CKR_ACTION_PROHIBITED` `CKR_ARGUMENTS_BAD` `CKR_ATTRIBUTE_READ_ONLY` `CKR_ATTRIBUTE_SENSITIVE` `CKR_ATTRIBUTE_TYPE_INVALID` `CKR_ATTRIBUTE_VALUE_INVALID` `CKR_BUFFER_TOO_SMALL` `CKR_CANT_LOCK` `CKR_CRYPTOKI_ALREADY_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CURVE_NOT_SUPPORTED` `CKR_DATA_INVALID` `CKR_DATA_LEN_RANGE` `CKR_DEVICE_ERROR` `CKR_DEVICE_MEMORY` `CKR_DOMAIN_PARAMS_INVALID` `CKR_ENCRYPTED_DATA_INVALID` `CKR_ENCRYPTED_DATA_LEN_RANGE` `CKR_FUNCTION_CANCELED` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_NOT_PARALLEL` `CKR_FUNCTION_NOT_SUPPORTED` `CKR_GENERAL_ERROR` `CKR_HOST_MEMORY` `CKR_KEY_CHANGED` `CKR_KEY_FUNCTION_NOT_PERMITTED` `CKR_KEY_HANDLE_INVALID` `CKR_KEY_NEEDED` `CKR_KEY_NOT_NEEDED` `CKR_KEY_NOT_WRAPPABLE` `CKR_KEY_SIZE_RANGE` `CKR_KEY_TYPE_INCONSISTENT` `CKR_KEY_UNEXTRACTABLE` `CKR_MECHANISM_INVALID` `CKR_MECHANISM_PARAM_INVALID` `CKR_NEED_TO_CREATE_THREADS` `CKR_NO_EVENT` `CKR_OBJECT_HANDLE_INVALID` `CKR_OK` `CKR_OPERATION_ACTIVE` `CKR_OPERATION_NOT_INITIALIZED` `CKR_PENDING` `CKR_PIN_INCORRECT` `CKR_PIN_LEN_RANGE` `CKR_PIN_LOCKED` `CKR_SAVED_STATE_INVALID` `CKR_SESSION_ASYNC_NOT_SUPPORTED` `CKR_SESSION_COUNT` `CKR_SESSION_EXISTS` `CKR_SESSION_HANDLE_INVALID` `CKR_SESSION_PARALLEL_NOT_SUPPORTED` `CKR_SESSION_READ_ONLY` `CKR_SESSION_READ_ONLY_EXISTS` `CKR_SIGNATURE_INVALID` `CKR_SIGNATURE_LEN_RANGE` `CKR_SLOT_ID_INVALID` `CKR_STATE_UNSAVEABLE` `CKR_TEMPLATE_INCOMPLETE` `CKR_TEMPLATE_INCONSISTENT` `CKR_TOKEN_NOT_PRESENT` `CKR_TOKEN_WRITE_PROTECTED` `CKR_UNWRAPPING_KEY_HANDLE_INVALID` `CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT` `CKR_USER_ALREADY_LOGGED_IN` `CKR_USER_ANOTHER_ALREADY_LOGGED_IN` `CKR_USER_NOT_LOGGED_IN` `CKR_USER_PIN_NOT_INITIALIZED` `CKR_USER_TYPE_INVALID` `CKR_WRAPPED_KEY_INVALID` `CKR_WRAPPED_KEY_LEN_RANGE` `CKR_WRAPPING_KEY_HANDLE_INVALID` `CKR_WRAPPING_KEY_TYPE_INCONSISTENT` |
 | `cbits/rv_values.inc` | 13 | `CKR_ARGUMENTS_BAD` `CKR_ARGUMENTS_BAD_INSTANCE` `CKR_CANT_LOCK` `CKR_CRYPTOKI_NOT_INITIALIZED` `CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE` `CKR_FUNCTION_FAILED` `CKR_FUNCTION_FAILED_INSTANCE` `CKR_FUNCTION_NOT_PARALLEL` `CKR_GENERAL_ERROR` `CKR_GENERAL_ERROR_INSTANCE` `CKR_NEED_TO_CREATE_THREADS` `CKR_OK` `CKR_OK_INSTANCE` |
 
 Regenerate with `python3 scripts/generate-ckr-matrix.py`;

@@ -216,10 +216,10 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                 (mergedIsPrivate (Map.union over (osAttrs src))) ->
                 templateReject (admitCode deny)
                   "only the normal user may copy to private objects"
-            | Left deny <- admitWritable (ssReadOnly st)
+            | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st)
                 (mergedIsToken (Map.union over (osAttrs src))) ->
                 templateReject (admitCode deny)
-                  "read-only session cannot copy to token objects"
+                  "cannot copy to token objects here: read-only session or write-protected token"
             | otherwise ->
                 let merged = deriveCopyAttrs (osAttrs src) over
                 in if Map.member AttrClass merged
@@ -365,10 +365,10 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
     | Left deny <- admitPrivate (ssLogin st) (tmplWantsPrivate tmpl) ->
         templateReject (admitCode deny)
           "only the normal user may mark objects private"
-    | Left deny <- admitWritable (ssReadOnly st)
+    | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st)
         (objectToken ost || tmplWantsToken tmpl) ->
         templateReject (admitCode deny)
-          "read-only session cannot modify token objects"
+          "cannot modify token objects here: read-only session or write-protected token"
     | otherwise -> case checkDuplicates tmpl of
         Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
           ("contradictory attribute: " ++ show t)

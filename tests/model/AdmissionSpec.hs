@@ -24,10 +24,15 @@ import Haskoki.Model
   , lookupSession
   )
 import Haskoki.Object (decodeHandle, encodeTemplate)
+import Haskoki.Operation.Effect (CryptoResult (GotBytes))
 import Haskoki.Operation.Derive (encodeDeriveParams, encodeHkdfInfo, hkdfDeriveMech, planDerive)
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , KeyPlan (..)
+  , PendingObject (..)
+  , PendingWork (..)
+  , WrapIdentity (..)
+  , admitPending
   , aesKeyGenMech
   , ckkAes
   , ckkEc
@@ -36,6 +41,8 @@ import Haskoki.Operation.KeyManagement
   , ckoPublicKey
   , ckoSecretKey
   , ecKeyPairGenMech
+  , encodeKeyPair
+  , finishWork
   , planGenerateKey
   , planGenerateKeyPair
   , planUnwrapKey
@@ -45,6 +52,7 @@ import Haskoki.Outcome
   , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
+  , StateDelta (..)
   )
 import Haskoki.Request (FunctionId (..), Request (..))
 import Haskoki.Rules (Rules (..), defaultRules)
@@ -94,6 +102,9 @@ spec = testGroup "admission bounds"
   , testCase "rulesFromConfig: small limits track enforcement" caseTracksConfig
   , testCase "rulesFromConfig defaultConfig == defaultRules" caseDefaultEquality
   , testCase "defaults mirror the [limits] section-3 values" caseDefaultPins
+  , testCase "write protection: every call that changes the token refuses" caseProtectedRefuses
+  , testCase "write protection: session objects, login and reads go on" caseProtectedAdmits
+  , testCase "write protection: key work refuses for token objects only" caseProtectedKeyWork
   ]
 
 -- ---------------------------------------------------------------------------
@@ -427,6 +438,138 @@ caseDefaultPins = do
   assertEqual "default objects" 100000 (rulesMaxObjects defaultRules)
   assertEqual "default tokens" 16 (rulesMaxTokens defaultRules)
   assertEqual "default sessions" 1024 (rulesMaxSessions defaultRules)
+
+-- ---------------------------------------------------------------------------
+-- Write protection
+-- ---------------------------------------------------------------------------
+
+protect :: Model -> Model
+protect m = m { mWriteProtected = True }
+
+-- | The planner's answer: the code and whether it would change state.
+answer :: Model -> Request -> (ReturnCode, Bool)
+answer m req = case planCall defaultRules m req of
+  Reject rej -> (rejCode rej, rejDelta rej /= StateDelta [])
+  Immediate pc -> (pcCode pc, True)
+  Execute _ _ -> (CKR_OK, True)
+
+onToken :: Bool -> [(AttributeType, AttributeValue)]
+onToken flag = tmpl ++ [(AttrToken, ValBool flag)]
+
+-- | A public read/write session, a read-only one, and one public
+-- token object plus one session object, before protection starts.
+protectFixture :: IO (Model, SessionId, SessionId, ExternalHandle, ExternalHandle)
+protectFixture = do
+  (rw, m1) <- openSession defaultRules seeded
+  (ro, m2) <- commit m1 (mkRequest F_OpenSession Nothing) { reqInput = "slot=0,ro" }
+    (SessionId (mNextSession m1))
+  (hTok, m3) <- create m2 rw True
+  (hSess, m4) <- create m3 rw False
+  pure (m4, rw, ro, hTok, hSess)
+  where
+    commit m req out = case planCall defaultRules m req of
+      Immediate pc -> case publishDelta m (pcDelta pc) of
+        Left fault -> assertFailure ("fixture delta fault: " ++ show fault)
+        Right m' -> pure (out, m')
+      other -> assertFailure ("fixture call failed: " ++ show other)
+    create m sid flag = do
+      let req = (mkRequest F_CreateObject (Just sid))
+            { reqInput = encodeTemplate (onToken flag) }
+      case planCall defaultRules m req of
+        Immediate pc -> do
+          h <- commitHandle pc
+          commit m req h
+        other -> assertFailure ("fixture create failed: " ++ show other)
+
+-- | Every planner entry that would change token objects, a PIN or the
+-- token, on sessions that were open before: the protected code, no
+-- state change (so no PIN attempt is counted), and the same code on a
+-- read-only session.
+caseProtectedRefuses :: IO ()
+caseProtectedRefuses = do
+  (m, rw, ro, hTok, hSess) <- protectFixture
+  let on fun sid h input = (mkRequest fun sid) { reqHandle = h, reqInput = input }
+      calls sid =
+        [ ("CreateObject", on F_CreateObject sid Nothing (encodeTemplate (onToken True)))
+        , ("CopyObject of a token object", on F_CopyObject sid (Just hTok) (encodeTemplate []))
+        , ("CopyObject to the token", on F_CopyObject sid (Just hSess)
+            (encodeTemplate [(AttrToken, ValBool True)]))
+        , ("SetAttributeValue", on F_SetAttributeValue sid (Just hTok)
+            (encodeTemplate [(AttrLabel, ValBytes "b")]))
+        , ("DestroyObject", on F_DestroyObject sid (Just hTok) BS.empty)
+        , ("InitPIN", on F_InitPIN sid Nothing BS.empty)
+        , ("SetPIN, right PIN", on F_SetPIN sid Nothing "user:ok")
+        , ("SetPIN, wrong PIN", on F_SetPIN sid Nothing "user:bad")
+        ]
+      whole =
+        [ ("OpenSession read/write", on F_OpenSession Nothing Nothing "slot=0,rw")
+        , ("InitToken, right PIN", on F_InitToken Nothing Nothing "slot=0,so:ok")
+        , ("InitToken, wrong PIN", on F_InitToken Nothing Nothing "slot=0,so:bad")
+        ]
+      refused (label, req) = assertEqual label
+        (CKR_TOKEN_WRITE_PROTECTED, False) (answer (protect m) req)
+  mapM_ refused (calls (Just rw))
+  mapM_ refused (calls (Just ro))
+  mapM_ refused whole
+
+caseProtectedAdmits :: IO ()
+caseProtectedAdmits = do
+  (m0, rw, ro, hTok, hSess) <- protectFixture
+  let m = protect m0
+      ok label req = assertEqual label CKR_OK (fst (answer m req))
+      on fun sid h input = (mkRequest fun (Just sid)) { reqHandle = h, reqInput = input }
+  ok "OpenSession read-only" (mkRequest F_OpenSession Nothing) { reqInput = "slot=0,ro" }
+  mapM_ (\sid -> do
+    ok "create a session object" (on F_CreateObject sid Nothing (encodeTemplate (onToken False)))
+    ok "copy a token object into the session" (on F_CopyObject sid (Just hTok)
+      (encodeTemplate [(AttrToken, ValBool False)]))
+    ok "change a session object" (on F_SetAttributeValue sid (Just hSess)
+      (encodeTemplate [(AttrLabel, ValBytes "b")]))
+    ok "destroy a session object" (on F_DestroyObject sid (Just hSess) BS.empty)
+    ok "login" (on F_Login sid Nothing "user:ok")) [rw, ro]
+  assertEqual "a wrong login PIN still counts" (CKR_PIN_INCORRECT, True)
+    (answer m (on F_Login rw Nothing "user:bad"))
+
+-- | Generate, unwrap, derive, encapsulate and decapsulate share one
+-- gate over the objects they are about to create, asked before the
+-- work and again when it completes.
+caseProtectedKeyWork :: IO ()
+caseProtectedKeyWork = do
+  (m, rw, ro, _, _) <- protectFixture
+  stRw <- sessionOf m rw
+  stRo <- sessionOf m ro
+  let pending owner = PendingObject
+        { poAttrs = Map.fromList [(AttrClass, ValULong ckoSecretKey)]
+        , poOwner = owner
+        , poSlot = slot0
+        }
+      work a b =
+        [ ("generate", PwGenerateKey a)
+        , ("generate with IV", PwGenerateKeyIv a 16)
+        , ("generate pair, public", PwGeneratePair a b)
+        , ("generate pair, private", PwGeneratePair b a)
+        , ("unwrap", PwUnwrap a WrapOrdinary)
+        , ("derive", PwDerive [b, a] [16, 16])
+        , ("encapsulate", PwEncaps a 32 32)
+        , ("decapsulate", PwDecaps a)
+        ]
+      token = pending Nothing
+      session = pending (Just rw)
+      code = either kdCode (const CKR_OK)
+  mapM_ (\(label, pw) -> do
+    assertEqual (label ++ " on read/write") CKR_TOKEN_WRITE_PROTECTED
+      (code (admitPending (protect m) stRw pw))
+    assertEqual (label ++ " on read-only") CKR_TOKEN_WRITE_PROTECTED
+      (code (admitPending (protect m) stRo pw))
+    assertEqual (label ++ " unprotected") CKR_OK (code (admitPending m stRw pw)))
+    (work token session)
+  mapM_ (\(label, pw) -> assertEqual (label ++ " into the session") CKR_OK
+    (code (admitPending (protect m) stRw pw))) (work session session)
+  let made = GotBytes (encodeKeyPair (BS.replicate 16 0x5a) Nothing)
+  case finishWork (protect m) stRw (PwGenerateKey token) made of
+    Reject rej -> assertEqual "protected before completion"
+      CKR_TOKEN_WRITE_PROTECTED (rejCode rej)
+    other -> assertFailure ("completed on a protected token: " ++ show other)
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (key templates mirror KeyManagementSpec)

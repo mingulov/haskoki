@@ -52,6 +52,7 @@ module Haskoki.Runtime.Lifecycle
   , withGate
   , gateBusy
   , publish
+  , setWriteProtected
   , withHeldModel
   , publishPresence
   , invalidateSession
@@ -76,6 +77,7 @@ import Control.Concurrent.MVar (MVar, newMVar, takeMVar, putMVar, tryTakeMVar)
 import Control.Concurrent.STM
   ( TVar
   , atomically
+  , modifyTVar'
   , newTVarIO
   , readTVar
   , readTVarIO
@@ -458,6 +460,13 @@ publish env delta = withGate (envGate env) $
     case publishDelta m delta of
       Left fault -> pure (Left fault)
       Right m' -> writeTVar (envModel env) m' >> pure (Right ())
+
+-- | Turn the token write protection on or off (the switch
+-- 'Haskoki.Session.admitWritable' reads). Sessions, objects and
+-- logins stay as they are.
+setWriteProtected :: Env -> Bool -> IO ()
+setWriteProtected env on = withGate (envGate env) $ atomically $
+  modifyTVar' (envModel env) (\m -> m { mWriteProtected = on })
 
 -- | Run a durable-publication action holding the mutation gate.
 -- The action receives the current model; a @Just m'@ result is

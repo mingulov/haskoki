@@ -124,9 +124,9 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
               | Left deny <- admitPrivate (ssLogin st) (mergedIsPrivate stored) ->
                   templateReject (admitCode deny)
                     "only the normal user may create private objects"
-              | Left deny <- admitWritable (ssReadOnly st) (mergedIsToken stored) ->
+              | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st) (mergedIsToken stored) ->
                   templateReject (admitCode deny)
-                    "read-only session cannot create token objects"
+                    "cannot create token objects here: read-only session or write-protected token"
               | Map.lookup AttrTrusted stored == Just (ValBool True)
               , ssLogin st /= LoginSO ->
                   templateReject CKR_ATTRIBUTE_READ_ONLY

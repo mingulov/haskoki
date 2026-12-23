@@ -712,10 +712,14 @@ caseInitFunctionMaps = do
 -- 'CKR_SESSION_READ_ONLY'.
 casePureAdmission :: IO ()
 casePureAdmission = do
-  assertEqual "writable admits session" (Right ()) (admitWritable False False)
-  assertEqual "writable admits token" (Right ()) (admitWritable False True)
-  assertEqual "read-only admits session" (Right ()) (admitWritable True False)
-  assertEqual "read-only denies token" (Left AdmitReadOnly) (admitWritable True True)
+  assertEqual "writable admits session" (Right ()) (admitWritable False False False)
+  assertEqual "writable admits token" (Right ()) (admitWritable False False True)
+  assertEqual "read-only admits session" (Right ()) (admitWritable False True False)
+  assertEqual "read-only denies token" (Left AdmitReadOnly) (admitWritable False True True)
+  assertEqual "protected admits session" (Right ()) (admitWritable True False False)
+  assertEqual "protected denies token" (Left AdmitWriteProtected) (admitWritable True False True)
+  assertEqual "protected wins over read-only" (Left AdmitWriteProtected) (admitWritable True True True)
+  assertEqual "protected denial code" CKR_TOKEN_WRITE_PROTECTED (admitCode AdmitWriteProtected)
   assertEqual "denial code" CKR_SESSION_READ_ONLY (admitCode AdmitReadOnly)
   assertEqual "public creating private denies"
     (Left AdmitLoginRequired) (admitPrivate LoginPublic True)

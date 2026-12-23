@@ -88,6 +88,9 @@ data Model = Model
   , mNextHandle :: !Int
   , mNextRevision :: !Int
   , mObjectRevHW :: !Int
+  , mWriteProtected :: !Bool
+    -- ^ The write-protect switch of the tokens (every slot): what it
+    -- refuses is decided by 'Haskoki.Session.admitWritable'.
   } deriving (Eq, Show)
 
 -- | The empty model: no sessions, no objects, no handles, no tokens,
@@ -104,6 +107,7 @@ emptyModel = Model
   , mNextHandle = 1
   , mNextRevision = 1
   , mObjectRevHW = 1
+  , mWriteProtected = False
   }
 
 -- | Seat a fresh token in a slot. Seating an already-seated slot

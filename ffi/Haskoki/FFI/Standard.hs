@@ -529,6 +529,7 @@ import Haskoki.Runtime.Lifecycle
   , restoreStoreState
   , rulesFromConfig
   , seatToken
+  , setWriteProtected
   , setEnvTracer
   , snapshotModel
   , snapshotPresence
@@ -1001,14 +1002,15 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
 assembleStdInstance
   :: Env -> BackendEnv OpenSSL4 -> Maybe StdStore -> Config -> SlotEvents
   -> IO () -> IO () -> NotifyInvoker -> IO StdInstance
-assembleStdInstance env be mStore cfg slots unbind release invoker = do
+assembleStdInstance env be opened cfg slots unbind release invoker = do
+  let mStore = protectStore env <$> opened
   cursors <- newIORef mempty
   table <- newAsyncTable 8
   detach <- case mStore of
     Nothing -> pure Nothing
     Just ss -> do
-      opened <- openDetached (stdStore ss) (stdToken ss)
-      case opened of
+      eDetach <- openDetached (stdStore ss) (stdToken ss)
+      case eDetach of
         Left deny -> ioError (userError ("standard detached context: " ++ show deny))
         Right dc -> pure (Just dc)
   (serving, unbacked) <- newServingView mStore cfg
@@ -1020,9 +1022,30 @@ assembleStdInstance env be mStore cfg slots unbind release invoker = do
   secret <- randomBytes be 32 >>= \case
     EngineOk bytes -> pure bytes
     EngineFail err -> ioError (userError ("saved state secret: " ++ show err))
+  setWriteProtected env (cfgWriteProtected cfg)
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
     serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret)
+
+-- | The serving view of the store: no write goes through while the
+-- token is write-protected, whichever path asks. The planners refuse
+-- first with their own code; this also covers what has no caller to
+-- answer to (the close-time counters, the end state of a joined job).
+protectStore :: Env -> StdStore -> StdStore
+protectStore env ss = ss { stdStore = store
+  { storeCommit = \delta -> orRefuse NotCommitted (storeCommit store delta)
+  , storeResetToken = \tid gen rec ->
+      orRefuse NotCommitted (storeResetToken store tid gen rec)
+  , storeReserveJobId = orRefuse Left (storeReserveJobId store)
+  } }
+  where
+    store = stdStore ss
+    orRefuse :: (StoreError -> a) -> IO a -> IO a
+    orRefuse refuse write = do
+      m <- snapshotModel env
+      if mWriteProtected m
+        then pure (refuse (StoreIO "the token is write-protected"))
+        else write
 
 -- | The instance's slot-to-identity layout: the reconciled store
 -- layout where a store is open (restored slots plus seeds), else
@@ -1941,10 +1964,19 @@ haskokiStdAsyncComplete ctx h name result =
           else if completed == stdRvOf CKR_PENDING then pure completed
           else terminal completed
 
+-- | Detaching and joining a job keep its record in the token's store,
+-- so a write-protected stored token refuses both.
+jobRecordWritable :: StdInstance -> IO CULong -> IO CULong
+jobRecordWritable inst action = do
+  m <- snapshotModel (siEnv inst)
+  if mWriteProtected m && isJust (siStore inst)
+    then pure (stdRvOf CKR_TOKEN_WRITE_PROTECTED)
+    else action
+
 haskokiStdAsyncGetId
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdAsyncGetId ctx h name pId =
-  withStdAsyncFunction ctx h name $ \inst sid function ->
+  withStdAsyncFunction ctx h name $ \inst sid function -> jobRecordWritable inst $
     withStdAsyncBinding inst sid function $ \view binding -> mask_ $
       -- Supported ABI is LP64; never silently narrow a persistent scalar id.
       if sizeOf (undefined :: CULong) /= sizeOf (undefined :: Word64)
@@ -1959,7 +1991,7 @@ haskokiStdAsyncJoin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong
   -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdAsyncJoin ctx h name pid output capacity =
-  withStdAsyncFunction ctx h name $ \inst sid function -> mask_ $ do
+  withStdAsyncFunction ctx h name $ \inst sid function -> jobRecordWritable inst $ mask_ $ do
     bindings <- readIORef (siAsyncBindings inst)
     case lookupStdAsyncBinding sid function bindings of
       Just _ -> pure (stdRvOf CKR_OPERATION_ACTIVE)
@@ -2318,7 +2350,11 @@ publishStdWithCred inst mCred delta = case siStore inst of
     r <- withHeldModel (siEnv inst)
       (\m -> case publishDelta m delta of
         Left fault -> emit EvProjectFault >> pure (Left fault)
-        Right m' -> do
+        Right m'
+         -- Only session state and the PIN attempt counters still move
+         -- on a write-protected token, and those stay in memory.
+         | mWriteProtected m -> emit EvBypass >> pure (Right (Just m'))
+         | otherwise -> do
           emit EvProjectOk
           let proj = buildObjectProjection ids m m' delta
           eAuthPuts <- authPutsOf store ids m m'
@@ -3325,6 +3361,18 @@ haskokiStdSlotPresent ctx slot =
     slots <- snapshotSlots (siSlots inst)
     pure (either id (const ckrOk) (tokenSlot slots slot))
 
+foreign export ccall "haskoki_std_write_protected" haskokiStdWriteProtected
+  :: StablePtr StdInstance -> Ptr CULong -> IO CULong
+
+-- | Whether the tokens are write-protected right now (1 or 0), for
+-- the @CKF_WRITE_PROTECTED@ token flag.
+haskokiStdWriteProtected :: StablePtr StdInstance -> Ptr CULong -> IO CULong
+haskokiStdWriteProtected ctx pOut = withLiveStdCtx ctx $ \inst ->
+  if pOut == nullPtr then pure ckrArgsBad else do
+    m <- snapshotModel (siEnv inst)
+    poke pOut (if mWriteProtected m then 1 else 0)
+    pure ckrOk
+
 foreign export ccall "haskoki_std_token_user_init" haskokiStdTokenUserInit
   :: StablePtr StdInstance -> CULong -> Ptr CULong -> IO CULong
 
@@ -4307,13 +4355,13 @@ haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
               mRole <- case lookupSession m0 sid of
                 -- Unknown or read-only session: the plan
                 -- refuses below, so the verdict is moot;
-                -- compare against home (read-only refuses
-                -- before the kind check, so any kind
-                -- agrees here).
+                -- compare against home (read-only and
+                -- write-protected refuse before the kind
+                -- check, so any kind agrees here).
                 Nothing ->
                   pure (Right (Just ("user", fromMaybe BS.empty (scUserPin homeServing))))
                 Just st
-                  | ssReadOnly st ->
+                  | ssReadOnly st || mWriteProtected m0 ->
                       pure (Right (Just ("user", fromMaybe BS.empty (scUserPin homeServing))))
                   | otherwise -> do
                       -- The view re-reads after the refresh (a
@@ -5446,7 +5494,7 @@ runKeyPlan inst m st kp = case kp of
   -- runs (same GENERAL_ERROR class as 'finishWork' internals).
   KeyEffect pw fx
     | not (keyPairCompatible pw fx) -> pure (Left (stdRvOf CKR_GENERAL_ERROR))
-    | Left deny <- admitPending st pw -> pure (Left (stdRvOf (kdCode deny)))
+    | Left deny <- admitPending m st pw -> pure (Left (stdRvOf (kdCode deny)))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     m2 <- snapshotModel (siEnv inst)
@@ -5470,7 +5518,7 @@ runKeyPlanFull inst m st kp = case kp of
   KeyImmediate pr -> publishKeyResultFull inst pr
   KeyEffect pw fx
     | not (keyPairCompatible pw fx) -> pure (Left (stdRvOf CKR_GENERAL_ERROR))
-    | Left deny <- admitPending st pw -> pure (Left (stdRvOf (kdCode deny)))
+    | Left deny <- admitPending m st pw -> pure (Left (stdRvOf (kdCode deny)))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     m2 <- snapshotModel (siEnv inst)
@@ -6791,7 +6839,7 @@ runEncapsPlan inst m st kp pOut pLen phKey = case kp of
   -- Finisher-incoherent pairs refuse BEFORE any effect runs.
   KeyEffect pw fx
     | not (keyPairCompatible pw fx) -> pure (stdRvOf CKR_GENERAL_ERROR)
-    | Left deny <- admitPending st pw -> pure (stdRvOf (kdCode deny))
+    | Left deny <- admitPending m st pw -> pure (stdRvOf (kdCode deny))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     m2 <- snapshotModel (siEnv inst)

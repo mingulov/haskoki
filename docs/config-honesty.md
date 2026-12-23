@@ -12,7 +12,7 @@ The file is read strictly as bytes and decoded explicitly as UTF-8
 regardless of the process locale; undecodable bytes answer
 `CfgInvalid`, never an exception.
 
-## Accepted settings (50 keys)
+## Accepted settings (51 keys)
 
 `E` = ENFORCED, `R` = REFUSED (non-default/misleading values),
 `D` = CONFIG-NOT-POLICY (reserved, disclosed).
@@ -23,6 +23,7 @@ regardless of the process locale; undecodable bytes answer
 | `profile` | D | reserved: 4 names validated + reported; only the `restricted` value selects behavior (demo-PIN seed/freeze refusal) | `ConfigHonestySpec` class + `reserved-profile` line | label only, validated plus reported (config-not-policy except `restricted`; Ctl reporting reads it for the label plus the demo-maximal target mark) |
 | `interfaces` | D | reserved: subset validated + reported; gates nothing (scope note below) | `ConfigHonestySpec` bad/empty/reported + `reserved-interfaces` line | declared set, gates nothing (config-not-policy; C_GetInterface and C_GetInterfaceList serve 3.2, 3.1 and 3.0 regardless; 2.40 is served via C_GetFunctionList) |
 | `seed` | R | reserved placeholder: only 1234; does not seed native crypto | `ConfigHonestySpec` seed refusal | 1234 only, read by nothing (config loader; both) |
+| `write_protected` | E | default false; true serves every token write-protected: `CKF_WRITE_PROTECTED`, and changes to token objects, PINs or the token answer `CKR_TOKEN_WRITE_PROTECTED` | `MultiTokenSpec` write-protected store + `AdmissionSpec` write protection | on/off for all tokens (native open; the scenario runner never reads it) |
 | `storage.kind` | E | routes the store (`openStdStore`) | `FfiAsyncSpec` success/bad-sqlite | memory or sqlite, routes the store (native open) |
 | `storage.path` | E/R | sqlite opens it; memory+path refused (ignored otherwise) | `FfiAsyncSpec` + `ConfigHonestySpec` memory-path refusal | sqlite opens it; memory plus path refuses (native open) |
 | `storage.busy_timeout_ms` | R | pinned 5000 at open; only 5000 accepted | `ConfigHonestySpec` busy refusal | 5000 only (native sqlite open; pinned busy timeout) |

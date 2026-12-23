@@ -21,6 +21,7 @@ import Haskoki.Attribute
 import Haskoki.Model
   ( Model (..)
   , SessionState
+  , emptyModel
   )
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Operation.KeyManagement
@@ -65,12 +66,12 @@ plainObject :: PendingObject
 plainObject = trustedPending []
 
 expectTrustedRefused :: String -> SessionState -> PendingWork -> IO ()
-expectTrustedRefused label st pw = case admitPending st pw of
+expectTrustedRefused label st pw = case admitPending emptyModel st pw of
   Left deny -> assertEqual (label ++ " code") CKR_ATTRIBUTE_READ_ONLY (kdCode deny)
   Right () -> assertFailure (label ++ " admitted TRUSTED=true")
 
 expectAdmitted :: String -> SessionState -> PendingWork -> IO ()
-expectAdmitted label st pw = case admitPending st pw of
+expectAdmitted label st pw = case admitPending emptyModel st pw of
   Left deny -> assertFailure (label ++ " refused: " ++ show deny)
   Right () -> pure ()
 
