@@ -11,6 +11,7 @@ module Haskoki.Transition.Publish
 
 import qualified Data.Map.Strict as Map
 
+import Data.Maybe (isJust)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -109,9 +110,14 @@ applyOp m op = case op of
             , osOwner = owner
             , osSlot = slot
             }
+          ownNumbers = isJust owner && isJust (mNextSessionObject m1)
       in Right m1
         { mObjects = Map.insert oid ost (mObjects m1)
-        , mNextObject = max (mNextObject m1) (unObjectId oid + 1)
+        , mNextObject = if ownNumbers then mNextObject m1
+            else max (mNextObject m1) (unObjectId oid + 1)
+        , mNextSessionObject = if ownNumbers
+            then max (unObjectId oid + 1) <$> mNextSessionObject m1
+            else mNextSessionObject m1
         , mObjectRevHW = max (mObjectRevHW m1) (r + 1)
         }
   DeltaSetAttributes oid over -> case Map.lookup oid (mObjects m) of

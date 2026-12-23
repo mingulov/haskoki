@@ -310,7 +310,7 @@ call sites above); the rest serve the code at the edge.
 | `core/Haskoki/Operation/Effect.hs:70` | call site (delegate) | `cryptoCode _fid e = interpretError _fid (TyCrypto e)` |
 | `core/Haskoki/Operation/Effect.hs:234` | signature | `interpretError :: FunctionId -> TypedError -> ReturnCode` |
 | `core/Haskoki/Operation/Effect.hs:235` | definition | `interpretError fid terr = case terr of` |
-| `core/Haskoki/Operation/KeyManagement/Currency.hs:45` | export | `, interpretError` |
+| `core/Haskoki/Operation/KeyManagement/Currency.hs:46` | export | `, interpretError` |
 | `core/Haskoki/Operation/KeyManagement/Currency.hs:405` | call site (serving) | `let code = interpretError (workFunction w) (TyCrypto e)` |
 | `core/Haskoki/Operation/Message.hs:64` | export | `, interpretError` |
 | `core/Haskoki/Operation/Message.hs:918` | call site (serving) | `, denyOutcome (mkDeny (interpretError fid (TyCrypto err))` |

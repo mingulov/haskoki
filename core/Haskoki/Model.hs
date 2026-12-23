@@ -17,8 +17,11 @@ module Haskoki.Model
   , lookupTokenAuth
   , sessionsOnSlot
   , nextRevision
+  , nextObjectIds
+  , firstSessionObjectId
   ) where
 
+import Data.List (mapAccumL)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 
@@ -28,7 +31,7 @@ import Haskoki.Session (SessionLogin (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Types
   ( ExternalHandle
   , Generation (..)
-  , ObjectId
+  , ObjectId (..)
   , Revision (..)
   , SessionId
   , SlotId
@@ -85,6 +88,9 @@ data Model = Model
   , mTokenAuth :: !(Map SlotId TokenAuth)
   , mNextSession :: !Int
   , mNextObject :: !Int
+  , mNextSessionObject :: !(Maybe Int)
+    -- ^ Where session objects take their ids from when other processes
+    -- share the token objects ('nextObjectIds').
   , mNextHandle :: !Int
   , mNextRevision :: !Int
   , mObjectRevHW :: !Int
@@ -104,6 +110,7 @@ emptyModel = Model
   , mTokenAuth = Map.empty
   , mNextSession = 1
   , mNextObject = 1
+  , mNextSessionObject = Nothing
   , mNextHandle = 1
   , mNextRevision = 1
   , mObjectRevHW = 1
@@ -146,3 +153,20 @@ nextRevision :: Model -> (Revision, Model)
 nextRevision m =
   let r = mNextRevision m
   in (Revision r, m { mNextRevision = r + 1 })
+
+-- | The ids for new objects with these owners, in order. All objects
+-- count together, except when other processes use the same token: the
+-- token objects then follow the counter of the store, and session
+-- objects, which the others cannot see, have numbers of their own
+-- ('mNextSessionObject').
+nextObjectIds :: Model -> [Maybe SessionId] -> [ObjectId]
+nextObjectIds m = map ObjectId . snd . mapAccumL step (mNextObject m, mNextSessionObject m)
+  where
+    step (token, Just session) (Just _) = ((token, Just (session + 1)), session)
+    step (token, session) _ = ((token + 1, session), token)
+
+-- | Ids from here on are taken by session objects. One that became a
+-- token object keeps its id, so a store can hold such ids too; they say
+-- nothing about the next free id.
+firstSessionObjectId :: Int
+firstSessionObjectId = 2 ^ (62 :: Int)

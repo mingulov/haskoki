@@ -53,6 +53,7 @@ module Haskoki.Operation.KeyManagement
   , stampPairComponents
   , stampParamsObject
   , keyPairCompatible
+  , pendingWantsToken
     -- * Object reading
   , keyBytesOf
   , policyFromObject

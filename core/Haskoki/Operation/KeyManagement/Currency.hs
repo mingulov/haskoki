@@ -8,6 +8,7 @@ via the shell.
 module Haskoki.Operation.KeyManagement.Currency
   ( workFunction
   , pendingWantsTrusted
+  , pendingWantsToken
   , admitPending
   , pendingObjects
   , publishPending
@@ -36,7 +37,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, edwardsNameOfOid, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryNameOfOid, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
-import Haskoki.Model (Model (..), SessionState (..))
+import Haskoki.Model (Model (..), SessionState (..), nextObjectIds)
 import Haskoki.Object (importPrivateKeyInfo, mergedIsPrivate)
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
@@ -63,7 +64,6 @@ import Haskoki.Request (FunctionId (..), OutputIntent (..), OutputRegion (..))
 import Haskoki.Session (SessionLogin (LoginSO), admitCode, admitPrivate, admitWritable)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , ObjectId (..)
   , ReturnCode (..)
   )
 
@@ -158,7 +158,7 @@ publishPending
   :: Model -> SessionState -> [PendingObject] -> Either KeyDeny (StateDelta, [ExternalHandle])
 publishPending model _st pos = do
   mapM_ validPending pos
-  let oids = [ObjectId (mNextObject model + i) | i <- [0 .. length pos - 1]]
+  let oids = nextObjectIds model (map poOwner pos)
       hs = [ExternalHandle (mNextHandle model + i) | i <- [0 .. length pos - 1]]
       ops = concat
         [ [ DeltaCreateObjectFull oid (poAttrs po) (poOwner po) (poSlot po)
