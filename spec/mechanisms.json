@@ -16350,9 +16350,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 10
+        "max_key_size": 8
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..10 byte CKK_CAST3 keys (10 is what CKM_PBE_MD5_CAST3_CBC makes) over the legacy provider (CAST5-ECB fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..8 byte CKK_CAST3 keys over the legacy provider (CAST5-ECB fetch, set_key_length 8, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000311",
       "routes": [
         {
@@ -16472,9 +16472,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 10
+        "max_key_size": 8
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..10 byte CKK_CAST3 keys (10 is what CKM_PBE_MD5_CAST3_CBC makes) over the legacy provider (CAST5-CBC fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..8 byte CKK_CAST3 keys over the legacy provider (CAST5-CBC fetch, set_key_length 8, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000312",
       "routes": [
         {
@@ -16650,9 +16650,9 @@
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
-        "max_key_size": 10
+        "max_key_size": 8
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..10 byte CKK_CAST3 keys (10 is what CKM_PBE_MD5_CAST3_CBC makes) over the legacy provider (CAST5-CBC fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..8 byte CKK_CAST3 keys over the legacy provider (CAST5-CBC fetch, set_key_length 8, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000315",
       "routes": [
         {
@@ -20502,10 +20502,10 @@
           "CKF_GENERATE"
         ],
         "key_size_unit": "bits",
-        "min_key_size": 80,
-        "max_key_size": 80
+        "min_key_size": 64,
+        "max_key_size": 64
       },
-      "notes": "PBE keygen (CK_PBE_PARAMS: password+salt chase, iteration count; 8-byte IV written back into pInitVector on success): the MD5 D-chain over provider one-shot digests \u2014 D1 = MD5^c(P||S) is the provider-PBKDF1 root byte-exact, D_{i+1} = MD5^c(Di||P||S) extends past the 16-byte PBKDF1 cap (required here: 10-byte key + 8-byte IV = 18 bytes); key = stream[0:10] raw bytes, IV = stream[10:18]. Fixed key type and length with a DES3-keygen-style default when CKA_VALUE_LEN is absent. Real execution pinned by KeyManagementSpec caseRealPbeMd5Vector and RoutingE2ESpec caseDriverPbe (lane fixtures password/salt/1024; chain rule verified against openssl enc -P at count 1). Synthetic execution is deterministic around the synthetic digest stream.",
+      "notes": "PBE keygen (CK_PBE_PARAMS: password+salt chase, iteration count; 8-byte IV written back into pInitVector on success): the MD5 D-chain over provider one-shot digests \u2014 D1 = MD5^c(P||S) is the provider-PBKDF1 root byte-exact, D_{i+1} = MD5^c(Di||P||S) extends past the 16-byte PBKDF1 cap (not needed here: 8-byte key + 8-byte IV are the 16 PBKDF1 bytes); key = stream[0:8] raw bytes, IV = stream[8:16]. Fixed key type and length with a DES3-keygen-style default when CKA_VALUE_LEN is absent. Real execution pinned by KeyManagementSpec caseRealPbeMd5Vector and RoutingE2ESpec caseDriverPbe (lane fixtures password/salt/1024; chain rule verified against openssl enc -P at count 1). Synthetic execution is deterministic around the synthetic digest stream.",
       "numeric_id": "0x000003a3",
       "routes": [
         {
@@ -20515,7 +20515,7 @@
             "A39"
           ],
           "key_constraints": [
-            "value-len-10-bytes"
+            "value-len-8-bytes"
           ],
           "operation": "generate-key",
           "output_rule": "pbe/v1",

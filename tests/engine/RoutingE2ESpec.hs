@@ -2426,12 +2426,12 @@ caseDriverPbe = withBackend $ \env -> do
         assertEqual "md5-cast iv" (hex "a44b7bf3a2adee8f") iv
       other -> assertFailure ("gen misframed, got: " ++ show other)
     other -> assertFailure ("expected key bytes, got: " ++ show other)
-  kg3c <- gen (MechanismId 0x3a3) frame 10
+  kg3c <- gen (MechanismId 0x3a3) frame 8
   case kg3c of
     GotBytes bs -> case decodeKeyPair bs of
       Just (mat, Just iv) -> do
-        assertEqual "md5-cast3 key" (hex "ffd54e05eea44b7bf3a2") mat
-        assertEqual "md5-cast3 iv" (hex "adee8fa98e6769fb") iv
+        assertEqual "md5-cast3 key" (hex "ffd54e05eea44b7b") mat
+        assertEqual "md5-cast3 iv" (hex "f3a2adee8fa98e67") iv
       other -> assertFailure ("gen misframed, got: " ++ show other)
     other -> assertFailure ("expected key bytes, got: " ++ show other)
   kgc128 <- gen (MechanismId 0x3a4) frame 16

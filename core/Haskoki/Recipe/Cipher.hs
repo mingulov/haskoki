@@ -46,7 +46,7 @@ provider-absent cipher (RC5, CDMF, SKIPJACK, BATON,
 JUNIPER, GOST, KASUMI, TWOFISH, SALSA20 - see mechanisms.json
 honesty notes and the pinned-provider probe record). Single
 DES, RC2, RC4, CAST-128 (haskoki maps its CAST and CAST3 rows
-onto the legacy CAST5-* fetch at 1..8 and 1..10 byte keys; the bare CAST name aliases CAST5-CBC), IDEA, SEED and
+onto the legacy CAST5-* fetch at 1..8 byte keys; the bare CAST name aliases CAST5-CBC), IDEA, SEED and
 Blowfish ride the @legacy@ provider (loaded alongside
 @default@ since 11p).
 -}
@@ -415,14 +415,13 @@ cipherRecipes =
   , BlockCipherRecipe "CKM_CAST128_CBC_PAD" 8 [1 .. 16] 8 True "CKK_CAST128"
   -- CAST/CAST3: the CAST-128 identity with short keys (RFC 2144
   -- short-key schedules); same geometry, keytypes CKK_CAST and
-  -- CKK_CAST3. The standard's keys are 1..8 bytes; CAST3 also
-  -- takes the 10-byte keys its PBE mechanism makes.
+  -- CKK_CAST3, keys of 1..8 bytes as the standard has them.
   , BlockCipherRecipe "CKM_CAST_ECB" 8 [1 .. 8] 0 False "CKK_CAST"
   , BlockCipherRecipe "CKM_CAST_CBC" 8 [1 .. 8] 8 False "CKK_CAST"
   , BlockCipherRecipe "CKM_CAST_CBC_PAD" 8 [1 .. 8] 8 True "CKK_CAST"
-  , BlockCipherRecipe "CKM_CAST3_ECB" 8 [1 .. 10] 0 False "CKK_CAST3"
-  , BlockCipherRecipe "CKM_CAST3_CBC" 8 [1 .. 10] 8 False "CKK_CAST3"
-  , BlockCipherRecipe "CKM_CAST3_CBC_PAD" 8 [1 .. 10] 8 True "CKK_CAST3"
+  , BlockCipherRecipe "CKM_CAST3_ECB" 8 [1 .. 8] 0 False "CKK_CAST3"
+  , BlockCipherRecipe "CKM_CAST3_CBC" 8 [1 .. 8] 8 False "CKK_CAST3"
+  , BlockCipherRecipe "CKM_CAST3_CBC_PAD" 8 [1 .. 8] 8 True "CKK_CAST3"
   -- IDEA: fixed 16-byte keys; plain ECB/CBC geometry.
   , BlockCipherRecipe "CKM_IDEA_ECB" 8 [16] 0 False "CKK_IDEA"
   , BlockCipherRecipe "CKM_IDEA_CBC" 8 [16] 8 False "CKK_IDEA"

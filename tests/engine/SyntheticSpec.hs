@@ -1475,8 +1475,8 @@ caseLegacyCipherSpecs = withSynth "11" $ \env -> do
     cipherEncrypt env C_CAST128_ECB (KeyBytes (BS.replicate 17 0x4b)) BS.empty plain
   expectBadParam "cast rejects 9-byte key" =<<
     cipherEncrypt env C_CAST_ECB (KeyBytes "123456789") BS.empty plain
-  expectBadParam "cast80 rejects 11-byte key" =<<
-    cipherEncrypt env C_CAST3_CBC (KeyBytes "12345678901") iv8 plain
+  expectBadParam "cast3 rejects 9-byte key" =<<
+    cipherEncrypt env C_CAST3_CBC (KeyBytes "123456789") iv8 plain
   expectBadParam "bf rejects 3-byte key" =<<
     cipherEncrypt env C_BLOWFISH_CBC (KeyBytes "key") iv8 plain
   expectBadParam "bf rejects 57-byte key" =<<
@@ -1536,7 +1536,7 @@ caseLegacyCipherSpecs = withSynth "11" $ \env -> do
       , (C_DES_OFB64, [8]), (C_DES_CFB64, [8]), (C_DES_CFB8, [8])
       , (C_CAST128_ECB, [1, 8, 16]), (C_CAST128_CBC, [1, 8, 16])
       , (C_CAST_ECB, [5]), (C_CAST_CBC, [5])
-      , (C_CAST3_ECB, [10]), (C_CAST3_CBC, [10])
+      , (C_CAST3_ECB, [8]), (C_CAST3_CBC, [8])
       , (C_IDEA_ECB, [16]), (C_IDEA_CBC, [16])
       , (C_SEED_ECB, [16]), (C_SEED_CBC, [16])
       , (C_BLOWFISH_CBC, [4, 16, 56])
@@ -3146,8 +3146,8 @@ casePbe = withSynth "14" $ \env -> do
   (kc, vc) <- pairOf "md5-cast" (FxGenerateKey (MechanismId 0x3a2) f (encodeGenArgs (GenPbe 5)))
   assertEqual "md5-cast key width" 5 (BS.length kc)
   assertEqual "md5-cast iv width" 8 (BS.length vc)
-  (k33, v33) <- pairOf "md5-cast3" (FxGenerateKey (MechanismId 0x3a3) f (encodeGenArgs (GenPbe 10)))
-  assertEqual "md5-cast3 key width" 10 (BS.length k33)
+  (k33, v33) <- pairOf "md5-cast3" (FxGenerateKey (MechanismId 0x3a3) f (encodeGenArgs (GenPbe 8)))
+  assertEqual "md5-cast3 key width" 8 (BS.length k33)
   assertEqual "md5-cast3 iv width" 8 (BS.length v33)
   (kc128, vc128) <- pairOf "md5-cast128" (FxGenerateKey (MechanismId 0x3a4) f (encodeGenArgs (GenPbe 16)))
   assertEqual "md5-cast128 key width" 16 (BS.length kc128)

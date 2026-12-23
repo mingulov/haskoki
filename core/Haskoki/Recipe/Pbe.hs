@@ -28,7 +28,7 @@ past the 16-byte PBKDF1 cap):
   (parity-adjusted) plus 8-byte IV;
 * @CKM_PBE_MD5_CAST_CBC@ (0x3a2): 5-byte @CKK_CAST@ key
   plus 8-byte IV;
-* @CKM_PBE_MD5_CAST3_CBC@ (0x3a3): 10-byte @CKK_CAST3@ key
+* @CKM_PBE_MD5_CAST3_CBC@ (0x3a3): 8-byte @CKK_CAST3@ key
   plus 8-byte IV;
 * @CKM_PBE_MD5_CAST128_CBC@ (0x3a4): 16-byte @CKK_CAST128@
   key plus 8-byte IV.
@@ -138,7 +138,7 @@ pbeKeyLen PbeSha1Rc2_128 = 16
 pbeKeyLen PbeSha1Rc2_40 = 5
 pbeKeyLen PbeMd5Des = 8
 pbeKeyLen PbeMd5Cast = 5
-pbeKeyLen PbeMd5Cast3 = 10
+pbeKeyLen PbeMd5Cast3 = 8
 pbeKeyLen PbeMd5Cast128 = 16
 
 -- | The IV is one block (8 bytes) for the CBC rows; the RC4

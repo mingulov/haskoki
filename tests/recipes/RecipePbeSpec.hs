@@ -33,7 +33,7 @@ root @ffd54e05...@, @D2 = 69fba8ad...@):
 
 * 0x3a1 DES key (parity-adjusted): fed54f04efa44a7a, IV f3a2adee8fa98e67
 * 0x3a2 CAST key: ffd54e05ee, IV a44b7bf3a2adee8f
-* 0x3a3 CAST3 key: ffd54e05eea44b7bf3a2, IV adee8fa98e6769fb
+* 0x3a3 CAST3 key: ffd54e05eea44b7b, IV f3a2adee8fa98e67
 * 0x3a4 CAST128 key: ffd54e05eea44b7bf3a2adee8fa98e67, IV 69fba8ad294fa220
 -}
 {-# LANGUAGE OverloadedStrings #-}
@@ -127,7 +127,7 @@ spec = testGroup "RecipePbeSpec"
       assertEqual "rc2-40 raw" False (pbeNeedsParity PbeSha1Rc2_40)
       assertEqual "md5-des key" 8 (pbeKeyLen PbeMd5Des)
       assertEqual "md5-cast key" 5 (pbeKeyLen PbeMd5Cast)
-      assertEqual "md5-cast3 key" 10 (pbeKeyLen PbeMd5Cast3)
+      assertEqual "md5-cast3 key" 8 (pbeKeyLen PbeMd5Cast3)
       assertEqual "md5-cast128 key" 16 (pbeKeyLen PbeMd5Cast128)
       assertEqual "md5-des iv" 8 (pbeIvLen PbeMd5Des)
       assertEqual "md5-cast iv" 8 (pbeIvLen PbeMd5Cast)
