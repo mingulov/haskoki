@@ -247,12 +247,12 @@ groupShape =
   , ("CAST128_ECB", 8, [1 .. 16], 0, False)
   , ("CAST128_CBC", 8, [1 .. 16], 8, False)
   , ("CAST128_CBC_PAD", 8, [1 .. 16], 8, True)
-  , ("CAST_ECB", 8, [5], 0, False)
-  , ("CAST_CBC", 8, [5], 8, False)
-  , ("CAST_CBC_PAD", 8, [5], 8, True)
-  , ("CAST3_ECB", 8, [10], 0, False)
-  , ("CAST3_CBC", 8, [10], 8, False)
-  , ("CAST3_CBC_PAD", 8, [10], 8, True)
+  , ("CAST_ECB", 8, [1 .. 8], 0, False)
+  , ("CAST_CBC", 8, [1 .. 8], 8, False)
+  , ("CAST_CBC_PAD", 8, [1 .. 8], 8, True)
+  , ("CAST3_ECB", 8, [1 .. 10], 0, False)
+  , ("CAST3_CBC", 8, [1 .. 10], 8, False)
+  , ("CAST3_CBC_PAD", 8, [1 .. 10], 8, True)
   , ("IDEA_ECB", 8, [16], 0, False)
   , ("IDEA_CBC", 8, [16], 8, False)
   , ("IDEA_CBC_PAD", 8, [16], 8, True)
@@ -566,14 +566,14 @@ caseKeyLens = do
     (not (cipherKeyLenValid c5 n))) [0, 17]
   let c40 = recipeOf "CKM_CAST_CBC"
   mapM_ (\n -> assertBool ("cast key " ++ show n) (cipherKeyLenValid c40 n))
-    [5]
+    [1, 5, 8]
   mapM_ (\n -> assertBool ("cast key refused " ++ show n)
-    (not (cipherKeyLenValid c40 n))) [0, 4, 6, 10, 16]
+    (not (cipherKeyLenValid c40 n))) [0, 9, 10, 16]
   let c80 = recipeOf "CKM_CAST3_CBC"
   mapM_ (\n -> assertBool ("cast3 key " ++ show n) (cipherKeyLenValid c80 n))
-    [10]
+    [1, 5, 8, 10]
   mapM_ (\n -> assertBool ("cast3 key refused " ++ show n)
-    (not (cipherKeyLenValid c80 n))) [0, 5, 9, 11, 16]
+    (not (cipherKeyLenValid c80 n))) [0, 11, 16]
   mapM_ (\(suffix, _, keys, _, _) -> do
     let r = recipeOf (mechName suffix)
     mapM_ (\n -> assertBool ("key ok " ++ T.unpack suffix ++ "/" ++ show n)
@@ -916,8 +916,8 @@ caseDriverMap = do
     (cipherSpecFor (legacy "CKM_CAST3_CBC") 10 iv8)
   assertEqual "cast3-pad shares CBC" (Just C_CAST3_CBC)
     (cipherSpecFor (legacy "CKM_CAST3_CBC_PAD") 10 iv8)
-  assertEqual "cast3 rejects 5-byte key" Nothing
-    (cipherSpecFor (legacy "CKM_CAST3_CBC") 5 iv8)
+  assertEqual "cast3 rejects 16-byte key" Nothing
+    (cipherSpecFor (legacy "CKM_CAST3_CBC") 16 iv8)
   assertEqual "idea-cbc" (Just C_IDEA_CBC)
     (cipherSpecFor (legacy "CKM_IDEA_CBC") 16 iv8)
   assertEqual "idea-ecb" (Just C_IDEA_ECB)

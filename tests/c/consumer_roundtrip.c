@@ -7859,6 +7859,71 @@ int main(int argc, char **argv) {
           rv = f->C_Encrypt(sess, qc40CbcP, sizeof(qc40CbcP), qout, &qlen);
           CHECKC(rv == CKR_OK && qlen == 16 && memcmp(qout, qc80CbcC, 16) == 0,
                  "cast3-cbc provider KAT");
+          {
+            /* The standard's key range: a generated 8-byte key
+             * serves both families; CAST3 also takes the 10-byte
+             * keys its PBE mechanism makes; other lengths are
+             * refused at init. */
+            static const struct {
+              CK_MECHANISM_TYPE gen, cbc;
+              CK_ULONG len;
+            } legs[] = { { CKM_CAST_KEY_GEN, CKM_CAST_CBC, 8 },
+                         { CKM_CAST3_KEY_GEN, CKM_CAST3_CBC, 8 },
+                         { CKM_CAST3_KEY_GEN, CKM_CAST3_CBC, 1 } };
+            CK_BYTE wide[16] = { 0 };
+            CK_OBJECT_HANDLE qwide = 0;
+            CK_ATTRIBUTE wideT[] = {
+              { CKA_CLASS, &qckcls, sizeof(qckcls) },
+              { CKA_KEY_TYPE, &qc80, sizeof(qc80) },
+              { CKA_TOKEN, &qno, sizeof(qno) },
+              { CKA_VALUE, wide, sizeof(wide) },
+              { CKA_ENCRYPT, &qyes, sizeof(qyes) },
+              { CKA_DECRYPT, &qyes, sizeof(qyes) },
+            };
+            size_t li;
+            qm.pParameter = qc40I;
+            qm.ulParameterLen = sizeof(qc40I);
+            for (li = 0; li < sizeof(legs) / sizeof(legs[0]); li++) {
+              CK_OBJECT_HANDLE qg = 0;
+              CK_ULONG glen = legs[li].len;
+              CK_BYTE back[16];
+              CK_ULONG backLen = sizeof(back);
+              CK_ATTRIBUTE genT[] = {
+                { CKA_VALUE_LEN, &glen, sizeof(glen) },
+                { CKA_TOKEN, &qno, sizeof(qno) },
+                { CKA_ENCRYPT, &qyes, sizeof(qyes) },
+                { CKA_DECRYPT, &qyes, sizeof(qyes) },
+              };
+              qm.mechanism = legs[li].gen;
+              qm.pParameter = NULL_PTR;
+              qm.ulParameterLen = 0;
+              rv = f->C_GenerateKey(sess, &qm, genT, 4, &qg);
+              CHECKC(rv == CKR_OK && qg != 0, "cast keygen in range");
+              qm.mechanism = legs[li].cbc;
+              qm.pParameter = qc40I;
+              qm.ulParameterLen = sizeof(qc40I);
+              rv = f->C_EncryptInit(sess, &qm, qg);
+              CHECKC(rv == CKR_OK, "cast generated key init");
+              qlen = sizeof(qout);
+              rv = f->C_Encrypt(sess, qc40CbcP, sizeof(qc40CbcP), qout, &qlen);
+              CHECKC(rv == CKR_OK && qlen == 16, "cast generated key encrypts");
+              rv = f->C_DecryptInit(sess, &qm, qg);
+              CHECKC(rv == CKR_OK, "cast generated key decrypt init");
+              rv = f->C_Decrypt(sess, qout, qlen, back, &backLen);
+              CHECKC(rv == CKR_OK && backLen == 16 &&
+                     memcmp(back, qc40CbcP, 16) == 0,
+                     "cast generated key roundtrips");
+              f->C_DestroyObject(sess, qg);
+            }
+            rv = f->C_CreateObject(sess, wideT, 6, &qwide);
+            CHECKC(rv == CKR_OK && qwide != 0, "16-byte cast3 key imports");
+            qm.mechanism = CKM_CAST3_CBC;
+            rv = f->C_EncryptInit(sess, &qm, qwide);
+            CHECKC(rv == CKR_KEY_SIZE_RANGE, "cast3 16-byte encrypt refused");
+            rv = f->C_DecryptInit(sess, &qm, qwide);
+            CHECKC(rv == CKR_KEY_SIZE_RANGE, "cast3 16-byte decrypt refused");
+            f->C_DestroyObject(sess, qwide);
+          }
           qm.mechanism = CKM_IDEA_CBC_PAD;
           qm.pParameter = qideaI;
           qm.ulParameterLen = sizeof(qideaI);

@@ -285,8 +285,8 @@ caseLegacyKats = withBackend $ \env -> do
     cipherEncrypt env C_CAST128_ECB (KeyBytes BS.empty) BS.empty castEcbPt
   expectBadParam "cast40 rejects 16-byte key" =<<
     cipherEncrypt env C_CAST_ECB (KeyBytes castKey) BS.empty castEcbPt
-  expectBadParam "cast80 rejects 5-byte key" =<<
-    cipherEncrypt env C_CAST3_ECB (KeyBytes castKey40) BS.empty castEcbPt
+  expectBadParam "cast80 rejects 11-byte key" =<<
+    cipherEncrypt env C_CAST3_ECB (KeyBytes (BS.replicate 11 1)) BS.empty castEcbPt
   expectBadParam "bf rejects 3-byte key" =<<
     cipherEncrypt env C_BLOWFISH_CBC (KeyBytes "key") bfIv8z bfPt8z
   expectBadParam "bf rejects 57-byte key" =<<

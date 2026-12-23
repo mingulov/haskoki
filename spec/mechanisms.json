@@ -15854,10 +15854,10 @@
           "CKF_MESSAGE_DECRYPT"
         ],
         "key_size_unit": "bytes",
-        "min_key_size": 5,
-        "max_key_size": 5
+        "min_key_size": 1,
+        "max_key_size": 8
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at fixed 5-byte CKK_CAST keys over the legacy provider (CAST5-ECB fetch, set_key_length 5, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..8 byte CKK_CAST keys over the legacy provider (CAST5-ECB fetch, set_key_length 5, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000301",
       "routes": [
         {
@@ -15976,10 +15976,10 @@
           "CKF_MESSAGE_DECRYPT"
         ],
         "key_size_unit": "bytes",
-        "min_key_size": 5,
-        "max_key_size": 5
+        "min_key_size": 1,
+        "max_key_size": 8
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at fixed 5-byte CKK_CAST keys over the legacy provider (CAST5-CBC fetch, set_key_length 5, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..8 byte CKK_CAST keys over the legacy provider (CAST5-CBC fetch, set_key_length 5, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000302",
       "routes": [
         {
@@ -16154,10 +16154,10 @@
           "CKF_MESSAGE_DECRYPT"
         ],
         "key_size_unit": "bytes",
-        "min_key_size": 5,
-        "max_key_size": 5
+        "min_key_size": 1,
+        "max_key_size": 8
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at fixed 5-byte CKK_CAST keys over the legacy provider (CAST5-CBC fetch, set_key_length 5, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..8 byte CKK_CAST keys over the legacy provider (CAST5-CBC fetch, set_key_length 5, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000305",
       "routes": [
         {
@@ -16349,10 +16349,10 @@
           "CKF_MESSAGE_DECRYPT"
         ],
         "key_size_unit": "bytes",
-        "min_key_size": 10,
+        "min_key_size": 1,
         "max_key_size": 10
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at fixed 10-byte CKK_CAST3 keys over the legacy provider (CAST5-ECB fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..10 byte CKK_CAST3 keys (10 is what CKM_PBE_MD5_CAST3_CBC makes) over the legacy provider (CAST5-ECB fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000311",
       "routes": [
         {
@@ -16471,10 +16471,10 @@
           "CKF_MESSAGE_DECRYPT"
         ],
         "key_size_unit": "bytes",
-        "min_key_size": 10,
+        "min_key_size": 1,
         "max_key_size": 10
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at fixed 10-byte CKK_CAST3 keys over the legacy provider (CAST5-CBC fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..10 byte CKK_CAST3 keys (10 is what CKM_PBE_MD5_CAST3_CBC makes) over the legacy provider (CAST5-CBC fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000312",
       "routes": [
         {
@@ -16649,10 +16649,10 @@
           "CKF_MESSAGE_DECRYPT"
         ],
         "key_size_unit": "bytes",
-        "min_key_size": 10,
+        "min_key_size": 1,
         "max_key_size": 10
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at fixed 10-byte CKK_CAST3 keys over the legacy provider (CAST5-CBC fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): the CAST-128 identity at 1..10 byte CKK_CAST3 keys (10 is what CKM_PBE_MD5_CAST3_CBC makes) over the legacy provider (CAST5-CBC fetch, set_key_length 10, RFC 2144 12-round short-key schedule). Real execution pinned (OpenSSLSpec caseLegacyKats: RFC 2144 Appendix B vectors; CBC inversion round-trips); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
       "numeric_id": "0x00000315",
       "routes": [
         {
