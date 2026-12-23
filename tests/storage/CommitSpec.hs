@@ -67,6 +67,7 @@ import Control.Exception
   )
 import Control.Monad (when)
 import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
@@ -115,7 +116,9 @@ import Haskoki.Runtime.Storage
   , deltaClasses
   , emptyDelta
   , encodeHexWord64
+  , encodeAttrsDoc
   , encodeObjectRecord
+  , objectRecordBytes
   , encodeTokenRecord
   , jobIdCounterKey
   , nextJobReservation
@@ -177,6 +180,7 @@ spec = testGroup "commit protocol"
   [ testGroup "decisions"
       [ testCase "publication advice follows classification" testAdvice
       , testCase "reload reconciliation compares full records" testReconcile
+      , testCase "object size from part lengths is the document size" testObjectRecordBytes
       , testCase "reservation step reconciles without lowering" testNextJobReservation
       , testCase "durable delta classification names every list" testDeltaClasses
       , testCase "auth codec persists counters, never the session" testAuthCodec
@@ -1299,6 +1303,23 @@ testLimitRecord openWith = do
   ok <- storeCommit sRoomy sdelta
   assertEqual "exact size commits" Committed ok
   storeClose sRoomy
+
+-- | The size computed from the part lengths is the size of the
+-- document, for every shape of an object.
+testObjectRecordBytes :: IO ()
+testObjectRecordBytes = sequence_
+  [ assertEqual (show (kty, BS.length <$> mat, Map.size attrs))
+      (length (encodeObjectRecord rec))
+      (objectRecordBytes (kty /= Nothing) (length (encodeAttrsDoc attrs))
+        (length enc) (BS.length <$> mat))
+  | kty <- [Nothing, Just 31]
+  , (enc, mat) <- ("none", Nothing) : [("raw", Just (BS.replicate n 7)) | n <- [0 .. 4]]
+  , attrs <- [Map.empty, Map.fromList [(AttrLabel, ValBytes "k\"1"), (AttrToken, ValBool True)]]
+  , let rec = ObjectRecord
+          { orId = ObjectId 7, orToken = TokenId 1, orClass = 4, orKeyType = kty
+          , orAttrs = attrs, orMaterialEncoding = enc, orMaterial = mat
+          , orRevision = Revision 3 }
+  ]
 
 -- | Total-bytes limit: one byte over the projected total refuses;
 -- the exact total commits.

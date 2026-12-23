@@ -8,6 +8,8 @@ module Haskoki.Runtime.Storage.SQLite.Records
   , coverDeletedMeta
   , allTokenIds
   , loadTokens
+  , loadTokenRecords
+  , loadObjectSizes
   , decodeObjectRow
   , note
   , loadJobs
@@ -50,6 +52,7 @@ import Haskoki.Runtime.Storage
   , execStateName
   , jobIdCounterKey
   , knownMaterialEncodings
+  , objectRecordBytes
   )
 import Haskoki.Runtime.Storage.SQLite.Statements
 import Haskoki.Runtime.Storage.Stats
@@ -152,6 +155,35 @@ loadTokens db = do
           Left err -> pure (Left err)
           Right orows -> pure (mapM decodeObjectRow orows >>= \objs -> Right (tok, objs))
     loadOne _ = pure (Left (StoreCorrupt "corrupt token row shape"))
+
+-- | Load every token without its objects.
+loadTokenRecords :: S.Database -> IO (Either StoreError [TokenRecord])
+loadTokenRecords db = do
+  eRows <- queryRows db "SELECT record_json FROM tokens" []
+  pure (eRows >>= mapM decodeRow)
+  where
+    decodeRow [S.SQLText doc] =
+      maybe (Left (StoreCorrupt "corrupt token record")) Right (decodeTokenRecord (T.unpack doc))
+    decodeRow _ = Left (StoreCorrupt "corrupt token row shape")
+
+-- | Every object's id, home token and document size, from the column
+-- lengths alone: SQLite does not read the values for them.
+loadObjectSizes :: S.Database -> IO (Either StoreError [(ObjectId, TokenId, Int)])
+loadObjectSizes db = do
+  eRows <- queryRows db
+    "SELECT object_id, token_id, key_type_key IS NOT NULL, octet_length(attributes_json), octet_length(material_encoding), octet_length(material_blob) FROM objects" []
+  pure (eRows >>= mapM sizeOf)
+  where
+    sizeOf [S.SQLText oid, S.SQLText tid, S.SQLInteger kty, S.SQLInteger attrs, S.SQLInteger enc, mat] = do
+      o <- note "object_id" (decodeHex16 (T.unpack oid))
+      t <- note "token_id" (decodeHex16 (T.unpack tid))
+      m <- case mat of
+        S.SQLNull -> Right Nothing
+        S.SQLInteger n -> Right (Just (fromIntegral n))
+        _ -> Left (StoreCorrupt "corrupt material_blob shape")
+      Right (ObjectId o, TokenId t,
+        objectRecordBytes (kty /= 0) (fromIntegral attrs) (fromIntegral enc) m)
+    sizeOf _ = Left (StoreCorrupt "corrupt object row shape")
 
 -- | Decode one object row; every quantity range-checks (no blind
 -- casts from the SQLite domain into 'Int').
