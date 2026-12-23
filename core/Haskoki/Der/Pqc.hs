@@ -170,10 +170,8 @@ mlkemEkWellFormed oid ek = case mlkemWidthsOfOid oid of
 
 -- | PKCS#8 for an ML-DSA private key from the DER algorithm OID
 -- and the raw expanded key (NOT the Edwards nested-seed shape:
--- haskoki's import path requires the flat expanded key -- the
--- provider documents seed expansion, but haskoki never supplies
--- seed-only PKCS#8; expanded-key import proven by probe against
--- a wycheproof vector, sign+verify roundtrip).
+-- this is the flat expanded key; expanded-key import proven by
+-- probe against a wycheproof vector, sign+verify roundtrip).
 mldsaPrivateDer :: ByteString -> ByteString -> ByteString
 mldsaPrivateDer oid raw =
   derSeq [derSmallInt 0, derSeq [oid], derOctet raw]

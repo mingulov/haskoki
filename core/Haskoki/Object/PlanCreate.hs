@@ -162,7 +162,8 @@ data ImportCheck = ImportCheck
 
 -- | The engine check a creation template needs, if any. An ML-DSA
 -- or ML-KEM seed must expand to the private value next to it, or the
--- token would hold two different keys in one object. Templates the
+-- token would hold two different keys in one object; without a value
+-- the expanded key becomes the value. Templates the
 -- planner refuses anyway answer 'Nothing', so its codes stand.
 importCheck :: [(AttributeType, AttributeValue)] -> Maybe ImportCheck
 importCheck tmpl = case validateTemplate tmpl of
@@ -174,9 +175,8 @@ importCheck tmpl = case validateTemplate tmpl of
     _ -> Nothing
   where
     seeded attrs oidOf seedLen = case
-      ( Map.lookup AttrParameterSet attrs, Map.lookup AttrSeed attrs
-      , Map.lookup AttrValue attrs) of
-      (Just (ValULong set), Just (ValBytes seed), Just (ValBytes value)) -> do
+      (Map.lookup AttrParameterSet attrs, Map.lookup AttrSeed attrs) of
+      (Just (ValULong set), Just (ValBytes seed)) -> do
         oid <- oidOf (fromIntegral set)
         guard (BS.length seed == seedLen)
         Just ImportCheck
@@ -185,10 +185,12 @@ importCheck tmpl = case validateTemplate tmpl of
           , icResume = \enc -> case enc >>= pkcs8KeyOctets >>= pqcExpandedKey of
               Nothing -> Left (templateRejection CKR_ATTRIBUTE_VALUE_INVALID
                 "the engine refused the private key seed")
-              Just expanded
-                | expanded == value -> Right tmpl
-                | otherwise -> Left (templateRejection CKR_TEMPLATE_INCONSISTENT
-                    "CKA_SEED does not expand to CKA_VALUE")
+              Just expanded -> case Map.lookup AttrValue attrs of
+                Nothing -> Right (tmpl ++ [(AttrValue, ValBytes expanded)])
+                Just v
+                  | v == ValBytes expanded -> Right tmpl
+                  | otherwise -> Left (templateRejection CKR_TEMPLATE_INCONSISTENT
+                      "CKA_SEED does not expand to CKA_VALUE")
           }
       _ -> Nothing
 
@@ -212,10 +214,8 @@ mlkemSeedLen = 64
 -- assembly. Malformed parts refuse as inconsistent; foreign curves
 -- refuse as 'CKR_CURVE_NOT_SUPPORTED'. ML-DSA halves assemble
 -- from the parameter set plus the raw key value (the public
--- value, the private expanded key); a seed-only private
--- template refuses -- haskoki requires the expanded value (the
--- provider documents seed expansion, but the template gate
--- rejects before the provider is reached). DH halves assemble
+-- value, the private expanded key); a seed-only private template
+-- arrives here with the value 'importCheck' expanded. DH halves assemble
 -- from prime/base plus the raw value
 -- (the public y, the private x); X9.42 additionally requires
 -- the subprime while a PKCS#3 template carrying one refuses
@@ -404,20 +404,10 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     mldsaPrivate = do
       (oid, _, privW, _) <- needMldsaSet
       _ <- checkSeed mldsaSeedLen
-      expanded <- case Map.lookup AttrValue attrs of
-        Just (ValBytes bs)
-          | not (BS.null bs) -> orReject (CKR_TEMPLATE_INCONSISTENT,
-              "ML-DSA private value length does not match the parameter set")
-              (checkExact privW bs)
-          | otherwise -> Left (CKR_TEMPLATE_INCONSISTENT,
-              "empty component: AttrValue")
-        Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
-          "wrong shape for component: AttrValue")
-        Nothing
-          | Map.member AttrSeed attrs -> Left (CKR_TEMPLATE_INCONSISTENT,
-              "seed-only ML-DSA import is unsupported: supply CKA_VALUE (the expanded private key)")
-          | otherwise -> Left (CKR_TEMPLATE_INCOMPLETE,
-              "missing component: AttrValue")
+      value <- need AttrValue
+      expanded <- orReject (CKR_TEMPLATE_INCONSISTENT,
+          "ML-DSA private value length does not match the parameter set")
+        (checkExact privW value)
       pure (Map.insert AttrValue
         (ValBytes (mldsaPrivateDer oid expanded)) attrs)
     mldsaPublic = do
