@@ -110,19 +110,22 @@ resolveBase model st dMech baseH = case resolveHandle model baseH of
         Just mat -> Right (ost, mat)
 
 -- | Resolve the base key ignoring CKA_DERIVE: known handle,
--- session-visible, stored material present. The pub-from-priv
+-- session-visible, mechanism allowed, stored material present.
+-- The pub-from-priv
 -- row is the only derive allowed to skip the mark (same
 -- denials otherwise, one implementation shape with
 -- 'resolveBase').
 resolveBaseAnyMark
-  :: Model -> SessionState -> ExternalHandle
+  :: Model -> SessionState -> MechanismId -> ExternalHandle
   -> Either KeyDeny (ObjectState, ByteString)
-resolveBaseAnyMark model st baseH = case resolveHandle model baseH of
+resolveBaseAnyMark model st dMech baseH = case resolveHandle model baseH of
   Nothing -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
     "unknown or destroyed base-key handle")
   Just ost
     | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
         "base key not visible in this session")
+    | not (mechAllowed dMech ost) -> Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
+        "mechanism is not in the key's allowed list")
     | otherwise -> case keyBytesOf ost of
         Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
           "base key lacks material")

@@ -764,6 +764,11 @@ casePubPrivRefusals = withSynth $ \_answer -> do
   -- Unknown handles refuse.
   c10 <- denyCode m5 (ExternalHandle 99999) blob0
   assertEqual "handle code" CKR_KEY_HANDLE_INVALID c10
+  -- The base's allowed list binds here too.
+  (m6, pinnedH) <- plantKey m5 st
+    (rsaBase ++ [(AttrAllowedMechanisms, ValBytes BS.empty)]) "opaque-rsa-pinned"
+  c11 <- denyCode m6 pinnedH blob0
+  assertEqual "allowed-list code" CKR_KEY_FUNCTION_NOT_PERMITTED c11
 
 caseFinishWorkCause :: IO ()
 caseFinishWorkCause = do
