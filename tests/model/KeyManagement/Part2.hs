@@ -120,16 +120,16 @@ caseBlake2b512Keygen = withSynth $ \answer -> do
   case keyBytesOf ost3 of
     Just mat3 -> assertEqual "BLAKE2B-512 minimal material" 1 (BS.length mat3)
     Nothing -> assertFailure "generated key lacks material"
-  (m4, h4) <- genBlake2b512Key answer m3 st (blake2b512Tmpl 255)
+  (m4, h4) <- genBlake2b512Key answer m3 st (blake2b512Tmpl 1024)
   Just ost4 <- pure (resolveHandle m4 h4)
   case keyBytesOf ost4 of
-    Just mat4 -> assertEqual "BLAKE2B-512 maximal material" 255 (BS.length mat4)
+    Just mat4 -> assertEqual "BLAKE2B-512 maximal material" 1024 (BS.length mat4)
     Nothing -> assertFailure "generated key lacks material"
   case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 0) of
     KeyDenied deny -> assertEqual "empty length code"
       CKR_TEMPLATE_INCONSISTENT (kdCode deny)
     other -> assertFailure ("0-byte BLAKE2B-512 must refuse: " ++ show other)
-  case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 256) of
+  case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 1025) of
     KeyDenied deny -> assertEqual "over-frame length code"
       CKR_TEMPLATE_INCONSISTENT (kdCode deny)
     other -> assertFailure ("256-byte BLAKE2B-512 must refuse: " ++ show other)

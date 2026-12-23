@@ -144,13 +144,13 @@ dDES3KeyGen = promotedDesc "CKM_DES3_KEY_GEN" allBaselines FamilyKeyGen
 
 -- | @CKM_BLAKE2B_512_KEY_GEN@: mechanism parameters are NULL;
 -- the length arrives via the @CKA_VALUE_LEN@ template attribute
--- (1-255 bytes: HMAC keygens take a VALUE_LEN-sized key per the
+-- (1-1024 bytes: HMAC keygens take a VALUE_LEN-sized key per the
 -- standard, not the digest width). Arrived in 3.0.
 dBlake2b512KeyGen :: Descriptor
 dBlake2b512KeyGen = promotedDesc "CKM_BLAKE2B_512_KEY_GEN"
   [Pkcs11_3_0, Pkcs11_3_1, Pkcs11_3_2] FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_BLAKE2B_512_KEY_GEN"]
-  KeyBytes 1 255
+  KeyBytes 1 1024
 
 -- | @CKM_CHACHA20_KEY_GEN@: mechanism parameters are NULL; the
 -- length arrives via the @CKA_VALUE_LEN@ template attribute
@@ -206,21 +206,21 @@ keygenSweepDescs = map mkSweep keygenSweepRows
       , ("CKM_RC5_KEY_GEN", allBaselines, KeyBytes, 1, 255)
       , ("CKM_BLOWFISH_KEY_GEN", allBaselines, KeyBytes, 4, 56)
       , ("CKM_HKDF_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA_1_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA224_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA256_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA384_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA512_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA512_224_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA512_256_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA512_T_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA3_224_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA3_256_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA3_384_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_SHA3_512_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_BLAKE2B_160_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_BLAKE2B_256_KEY_GEN", v3, KeyBytes, 1, 255)
-      , ("CKM_BLAKE2B_384_KEY_GEN", v3, KeyBytes, 1, 255)
+      , ("CKM_SHA_1_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA224_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA256_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA384_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA512_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA512_224_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA512_256_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA512_T_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA3_224_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA3_256_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA3_384_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_SHA3_512_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_BLAKE2B_160_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_BLAKE2B_256_KEY_GEN", v3, KeyBytes, 1, 1024)
+      , ("CKM_BLAKE2B_384_KEY_GEN", v3, KeyBytes, 1, 1024)
       ]
 
 -- | The pre-master keygens (slice 11a, phase 2): unlike the
