@@ -16,7 +16,7 @@
  *     parameters (CKA_EC_PARAMS equal on both halves)
  *   - find-by-ID returns exactly the three linked handles;
  *     find-by-absent-ID returns none; VALUE and SUBJECT read back
- *     the stored bytes; the untyped CKA_HASH_OF_CERTIFICATE reads
+ *     the stored bytes; CKA_HASH_OF_CERTIFICATE (a trust attribute) reads
  *     refused with CKR_ATTRIBUTE_TYPE_INVALID, an unavailable
  *     length, and the caller's buffer untouched
  *   - the linked key signs an application message and the linked
@@ -533,7 +533,7 @@ int main(int argc, char **argv) {
         { CKA_HASH_OF_CERTIFICATE, &one, sizeof(one) }
       };
       rv = f->C_GetAttributeValue(sess, cert, rd, 1);
-      CHECKC(rv == CKR_ATTRIBUTE_TYPE_INVALID, "untyped hash refused");
+      CHECKC(rv == CKR_ATTRIBUTE_TYPE_INVALID, "trust attribute of a certificate refused");
       CHECKC(rd[0].ulValueLen == CK_UNAVAILABLE_INFORMATION,
              "refused attribute reports unavailable length");
       CHECKC(one == 0xA5, "refused attribute leaves the buffer untouched");

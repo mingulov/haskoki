@@ -6,8 +6,11 @@ objects. This is object storage, not certificate-chain validation.
 ## Creation and readback
 
 An X.509 object requires `CKA_CERTIFICATE_TYPE`, `CKA_VALUE`, and the
-presence of `CKA_SUBJECT`. SUBJECT may be empty. Other certificate subtype
-values use the generic CLASS/TYPE path; they do not gain X.509 semantics.
+presence of `CKA_SUBJECT`. SUBJECT may be empty. `CKA_VALUE` may be empty only
+when `CKA_URL` is given together with `CKA_HASH_OF_SUBJECT_PUBLIC_KEY` and
+`CKA_HASH_OF_ISSUER_PUBLIC_KEY`. A WTLS certificate follows the same rules, and
+an attribute certificate (`CKC_X_509_ATTR_CERT`) requires `CKA_VALUE` and
+`CKA_OWNER`. Other certificate types need only the class and the type.
 
 `CKA_START_DATE` and `CKA_END_DATE`, when supplied, must be eight ASCII
 digits, or empty for no date. The token does not check calendar validity or enforce a validity
@@ -25,6 +28,10 @@ when the required fields and attribute shapes are present.
 in `caseSuppliedOpaque` and `caseNoCoherenceGate`. Applications needing DER
 parsing, trust decisions, or chain validation must perform those separately.
 
+`CKA_CHECK_VALUE` is the exception: it is computed from `CKA_VALUE` (the first
+three bytes of its SHA-1 hash), and a template with another value is refused with
+`CKR_ATTRIBUTE_VALUE_INVALID`.
+
 ## Mutation and trust
 
 Copies inherit immutable certificate fields. Copy or set of any
@@ -35,15 +42,23 @@ for the same value. Setting immutable fields returns
 `CKR_ATTRIBUTE_READ_ONLY`, with two TRUSTED exceptions: any login may set
 `false`; only the security officer may set `true`. The
 `caseCertImmutableMatrix` and `caseTrustedBoundary` tests cover these rules.
+The issuer and the serial number of an X.509 certificate can be changed, as the
+standard says. A certificate with `CKA_TRUSTED` true cannot be modified at all;
+set `CKA_TRUSTED` to false first.
 
 DATA objects have a separate policy: their CLASS and VALUE remain read-only
 after creation ([ObjectSpec](../tests/model/ObjectSpec.hs),
 `caseSetAttrRatchets`).
 
-The numeric `CKO_TRUST` and `CKO_VALIDATION` classes can use generic
-attributes, but `CKA_TRUST_*`, `CKA_HASH_OF_CERTIFICATE`, and
-`CKA_VALIDATION_*` have no typed implementation. Unsupported numeric
-attributes return `CKR_ATTRIBUTE_TYPE_INVALID`, an unavailable length, and
+A `CKO_TRUST` object requires `CKA_ISSUER` and `CKA_SERIAL_NUMBER`. The seven
+`CKA_TRUST_*` attributes take the values `CKT_TRUST_UNKNOWN` (the default),
+`CKT_TRUSTED`, `CKT_TRUST_ANCHOR`, `CKT_NOT_TRUSTED` and
+`CKT_TRUST_MUST_VERIFY_TRUST`. An object that trusts something also requires
+`CKA_HASH_OF_CERTIFICATE` and `CKA_NAME_HASH_ALGORITHM`. NSS keeps its trust
+settings in such objects. Haskoki stores them and does not act on them.
+
+The numeric `CKO_VALIDATION` class can use generic attributes, but
+`CKA_VALIDATION_*` has no implementation. Unsupported numeric attributes return `CKR_ATTRIBUTE_TYPE_INVALID`, an unavailable length, and
 leave the value buffer untouched. `C_GetObjectSize` is routed:
 it reports the stored-only canonical size
 ([ObjectSpec](../tests/model/ObjectSpec.hs),

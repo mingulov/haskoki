@@ -209,8 +209,9 @@ The proxy imposes its own separate request limit.
   and only common key types. Its owner could read it byte by byte otherwise.
 - `CKM_CHACHA20` and `CKM_CHACHA20_POLY1305`: a 32-bit counter and a 96-bit
   nonce only, no 64-bit ones.
-- `CKA_CHECK_VALUE`: ignored in a template that creates a key, never checked
-  or served.
+- `CKA_CHECK_VALUE` is answered for secret keys and certificates only. A block
+  cipher key encrypts a block of zeros; for every other secret key it is the start
+  of the SHA-1 hash of the value.
 
 ## Random and seed semantics
 

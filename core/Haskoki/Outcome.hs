@@ -192,6 +192,7 @@ data ModelFault
   | FaultUnknownSlot !SlotId
   | FaultGenerationMismatch !SessionId !Generation !Generation
   | FaultStoreFull !String
+  | FaultAttributeValue !String
   | FaultInternal !String
   deriving (Eq, Show)
 

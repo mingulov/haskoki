@@ -21,7 +21,7 @@ belong to the key — nothing here asserts correspondence:
   parameters (`CKA_EC_PARAMS` equal on both halves).
 - Find-by-ID returns exactly the three linked handles;
   find-by-absent-ID returns none; `VALUE` and `SUBJECT` read back
-  the stored bytes; the untyped `CKA_HASH_OF_CERTIFICATE` read
+  the stored bytes; reading `CKA_HASH_OF_CERTIFICATE`, an attribute of trust objects,
   refuses with `CKR_ATTRIBUTE_TYPE_INVALID`, an unavailable
   length, and the caller buffer untouched.
 - The linked key signs an application message and the linked

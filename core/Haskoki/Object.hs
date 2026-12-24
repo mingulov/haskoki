@@ -13,6 +13,7 @@ tiny documented codecs ('encodeTemplate'/'parseTemplate',
 module Haskoki.Object
   ( TemplateError (..)
   , validateTemplate
+  , ownsCheckValue
   , TemplateRule (..)
   , RuleDeny (..)
   , findRule

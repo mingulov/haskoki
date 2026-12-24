@@ -8,7 +8,9 @@ module Haskoki.Object.PlanCerts
   , ckoData
   , checkCertificateTemplate
   , checkCertificateDates
+  , checkTrustChange
   , certImmutable
+  , certModifiable
   , ckoPrivateKey
   , ckoPublicKey
   , ckoSecretKey
@@ -72,21 +74,27 @@ isAsymmetricKeyType k = k `elem`
 ckoCertificate :: Word64
 ckoCertificate = mustClassId "CKO_CERTIFICATE"
 
+ckoTrust :: Word64
+ckoTrust = mustClassId "CKO_TRUST"
+
 ckoData :: Word64
 ckoData = mustClassId "CKO_DATA"
 
--- | CKC_X_509 per the pinned header (spec/vendor/pkcs11.h:300);
--- there is no model inventory of certificate types.
-ckcX509 :: Word64
+-- | Certificate types of the pinned header; there is no model
+-- inventory of them.
+ckcX509, ckcX509AttrCert, ckcWtls :: Word64
 ckcX509 = 0
+ckcX509AttrCert = 1
+ckcWtls = 2
 
--- | X.509 creation requirements over an already shape-validated
--- template: the type itself must be present; X.509 additionally
--- requires VALUE and SUBJECT (presence only: empty-DER-Name
--- SUBJECT is accepted for SAN-only certificates). Non-X.509
--- subtype values keep the generic CLASS+TYPE-only path. Only
--- TemplateIncomplete is ever produced here; shapes were pinned
--- by validateTemplate before this runs.
+-- | What a certificate or trust template must carry (PKCS#11 v3.2
+-- tables 21 to 25), over an already shape-validated template. An
+-- X.509 or WTLS certificate names its value and subject; the value
+-- may be empty when a URL and both key hashes stand in for it. An
+-- empty X.509 subject is accepted (SAN-only certificates). A trust
+-- object names its certificate, and also the hash of it as soon as
+-- it grants any trust. Other certificate types need only their type.
+-- Only TemplateIncomplete is ever produced here.
 checkCertificateTemplate
   :: Map AttributeType AttributeValue -> Either TemplateError ()
 checkCertificateTemplate attrs = case Map.lookup AttrClass attrs of
@@ -94,13 +102,45 @@ checkCertificateTemplate attrs = case Map.lookup AttrClass attrs of
     | c == ckoCertificate -> case Map.lookup AttrCertificateType attrs of
         Nothing -> Left TemplateIncomplete
         Just (ValULong t)
-          | t == ckcX509 ->
-              if Map.member AttrValue attrs && Map.member AttrSubject attrs
-                then Right ()
-                else Left TemplateIncomplete
-          | otherwise -> Right ()
+          | t == ckcX509 -> need (all given [AttrValue, AttrSubject] && valueOrUrl)
+          | t == ckcWtls -> need (all given [AttrValue, AttrSubject] && valueOrUrl
+              && (filled AttrSubject || not (filled AttrValue)))
+          | t == ckcX509AttrCert -> need (all given [AttrValue, AttrOwner])
         _ -> Right ()
+    | c == ckoTrust -> need (all given [AttrIssuer, AttrSerialNumber]
+        && (not (any grants trustAttrs)
+          || all given [AttrHashOfCertificate, AttrNameHashAlgorithm]))
   _ -> Right ()
+  where
+    need ok = if ok then Right () else Left TemplateIncomplete
+    given t = Map.member t attrs
+    filled t = maybe False (/= ValBytes BS.empty) (Map.lookup t attrs)
+    valueOrUrl
+      | filled AttrUrl = filled AttrHashOfSubjectPublicKey && filled AttrHashOfIssuerPublicKey
+      | otherwise = filled AttrValue
+    -- CKT_TRUST_UNKNOWN and CKT_NOT_TRUSTED grant nothing.
+    grants t = maybe False (`notElem` [ValULong 0, ValULong 3]) (Map.lookup t attrs)
+
+-- | A changed trust object must still name the hash of a certificate
+-- that it trusts.
+checkTrustChange :: Map AttributeType AttributeValue -> Bool
+checkTrustChange attrs =
+  Map.lookup AttrClass attrs /= Just (ValULong ckoTrust)
+    || checkCertificateTemplate attrs == Right ()
+
+-- | The attributes that may change after the creation of this
+-- certificate or trust object, next to the common ones.
+certModifiable :: Map AttributeType AttributeValue -> [AttributeType]
+certModifiable attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrCertificateType attrs) of
+  (Just (ValULong c), Just (ValULong t)) | c == ckoCertificate -> certs t
+  (Just (ValULong c), _) | c == ckoTrust -> AttrHashOfCertificate : AttrNameHashAlgorithm : trustAttrs
+  _ -> []
+  where
+    certs t
+      | t == ckcX509 = [AttrIssuer, AttrSerialNumber]
+      | t == ckcX509AttrCert = [AttrAcIssuer, AttrSerialNumber, AttrAttrTypes]
+      | t == ckcWtls = [AttrIssuer]
+      | otherwise = []
 
 -- | Certificate date format over an already shape-validated
 -- template: present START_DATE/END_DATE values must be empty (no
@@ -128,7 +168,7 @@ checkCertificateDates attrs = do
 -- The copy guard scopes this set to certificate sources only.
 certImmutable :: [AttributeType]
 certImmutable =
-  [ AttrClass, AttrCertificateType, AttrValue, AttrSubject, AttrIssuer, AttrSerialNumber
+  [ AttrClass, AttrCertificateType, AttrValue, AttrSubject, AttrOwner, AttrUrl
   , AttrPublicKeyInfo, AttrHashOfSubjectPublicKey, AttrHashOfIssuerPublicKey
   , AttrNameHashAlgorithm
   , AttrTrusted, AttrCertificateCategory, AttrStartDate, AttrEndDate

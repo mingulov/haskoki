@@ -70,7 +70,8 @@ spec = testGroup "Certificates"
   [ testGroup "T-C01"
     [ testCase "caseCertRequiresTypeValueSubject" caseCertRequiresTypeValueSubject
     , testCase "caseCertEmptySubjectAccepted" caseCertEmptySubjectAccepted
-    , testCase "caseCertNonX509Generic" caseCertNonX509Generic
+    , testCase "caseCertUrl" caseCertUrl
+    , testCase "caseAttributeCert" caseAttributeCert
     , testCase "caseCertPrecedenceTyped" caseCertPrecedenceTyped
     , testCase "caseCertPrecedenceCodec" caseCertPrecedenceCodec
     , testCase "caseCertNoPartial" caseCertNoPartial
@@ -93,7 +94,8 @@ spec = testGroup "Certificates"
     , testCase "caseNoCoherenceGate" caseNoCoherenceGate
     ]
   , testGroup "T-C06"
-    [ testCase "caseTrustGenericPinned" caseTrustGenericPinned
+    [ testCase "caseTrustObject" caseTrustObject
+    , testCase "caseTrustedUnmodifiable" caseTrustedUnmodifiable
     , testCase "caseValidationGenericPinned" caseValidationGenericPinned
     ]
   ]
@@ -158,19 +160,53 @@ caseCertEmptySubjectAccepted = do
     Just ost -> assertEqual "subject stored verbatim"
       (Just (ValBytes "")) (Map.lookup AttrSubject (osAttrs ost))
 
--- | Non-X.509 subtype values keep the generic CLASS+TYPE-only
--- path: VALUE/SUBJECT omitted still commits.
-caseCertNonX509Generic :: IO ()
-caseCertNonX509Generic = mapM_ check [1, 2]
+-- | A URL can stand in for the value of an X.509 or WTLS certificate,
+-- with the hashes of both keys; one of value and URL must be there.
+caseCertUrl :: IO ()
+caseCertUrl = mapM_ check [ckcX509, 2]
   where
-    check :: Word64 -> IO ()
     check t = do
       (sid, m0) <- openSession seeded
-      (pc, _) <- runCommit m0 (createReq sid
-        [ (AttrClass, ValULong certClass)
-        , (AttrCertificateType, ValULong t)
-        ])
-      assertEqual ("non-x509 type " ++ show t) CKR_OK (pcCode pc)
+      let base = [clsCert, (AttrCertificateType, ValULong t), subjCn]
+          noValue = (AttrValue, ValBytes "")
+          url = (AttrUrl, ValBytes "http://localhost/c")
+          hashes = [ (AttrHashOfSubjectPublicKey, ValBytes "h1")
+                   , (AttrHashOfIssuerPublicKey, ValBytes "h2") ]
+          refused name tmpl = do
+            (code, _) <- runReject m0 (createReq sid (base ++ tmpl))
+            assertEqual name CKR_TEMPLATE_INCOMPLETE code
+      refused "no value, no URL" [noValue]
+      refused "URL without the hashes" [noValue, url]
+      refused "URL without one hash" (noValue : url : take 1 hashes)
+      (pc, m1) <- runCommit m0 (createReq sid (base ++ noValue : url : hashes))
+      h <- commitHandle pc
+      (pcG, _) <- runCommit m1 (getReq sid h [AttrUrl, AttrValue])
+      assertEqual "URL reads" [encodeValue (snd url), encodeValue (snd noValue)]
+        [outBytes o | o <- pcOutputs pcG]
+      (pcP, m2) <- runCommit m0 (createReq sid (base ++ [valDer]))
+      hP <- commitHandle pcP
+      (pcD, _) <- runCommit m2 (getReq sid hP [AttrUrl])
+      assertEqual "URL defaults to empty" [""] [outBytes o | o <- pcOutputs pcD]
+
+-- | An attribute certificate has its own names (table 24).
+caseAttributeCert :: IO ()
+caseAttributeCert = do
+  (sid, m0) <- openSession seeded
+  let base = [clsCert, (AttrCertificateType, ValULong 1)]
+      owner = (AttrOwner, ValBytes "owner")
+  (codeO, _) <- runReject m0 (createReq sid (valDer : base))
+  assertEqual "missing OWNER" CKR_TEMPLATE_INCOMPLETE codeO
+  (codeV, _) <- runReject m0 (createReq sid (owner : base))
+  assertEqual "missing VALUE" CKR_TEMPLATE_INCOMPLETE codeV
+  (pc, m1) <- runCommit m0 (createReq sid (owner : valDer : base))
+  h <- commitHandle pc
+  (pcG, _) <- runCommit m1 (getReq sid h [AttrOwner, AttrAcIssuer, AttrAttrTypes, AttrSerialNumber])
+  assertEqual "values and defaults" ["owner", "", "", ""] [outBytes o | o <- pcOutputs pcG]
+  (pcS, _) <- runCommit m1 (setReq sid h
+    [(AttrAcIssuer, ValBytes "i"), (AttrSerialNumber, ValBytes "s"), (AttrAttrTypes, ValBytes "t")])
+  assertEqual "modifiable" CKR_OK (pcCode pcS)
+  (codeW, _) <- runReject m1 (setReq sid h [(AttrOwner, ValBytes "other")])
+  assertEqual "the owner is fixed" CKR_ATTRIBUTE_READ_ONLY codeW
 
 -- | At the typed seam a contradictory duplicate plus a missing
 -- SUBJECT refuses INCONSISTENT, and a wrong-shape VALUE plus a
@@ -542,8 +578,7 @@ caseCertImmutableMatrix = do
         , (AttrCertificateType, ValULong 1)
         , (AttrValue, ValBytes "other")
         , (AttrSubject, ValBytes "other-subject")
-        , (AttrIssuer, ValBytes "other-issuer")
-        , (AttrSerialNumber, ValBytes "other-serial")
+        , (AttrUrl, ValBytes "other-url")
         , (AttrPublicKeyInfo, ValBytes "other-pki")
         , (AttrHashOfSubjectPublicKey, ValBytes "other-h1")
         , (AttrHashOfIssuerPublicKey, ValBytes "other-h2")
@@ -612,8 +647,14 @@ caseCertImmutableMatrix = do
   (pcSA, m7) <- runCommit m6
     (setReq sid h [(AttrApplication, ValBytes "set-app")])
   assertEqual "application set" CKR_OK (pcCode pcSA)
-  (pcSI, _) <- runCommit m7 (setReq sid h [(AttrId, ValBytes "set-id")])
+  (pcSI, m8) <- runCommit m7 (setReq sid h [(AttrId, ValBytes "set-id")])
   assertEqual "id set" CKR_OK (pcCode pcSI)
+  -- So are the issuer and the serial number (section 4.6.3).
+  let names = [(AttrIssuer, ValBytes "other-issuer"), (AttrSerialNumber, ValBytes "other-serial")]
+  (pcSN, m9) <- runCommit m8 (setReq sid h names)
+  assertEqual "issuer and serial set" CKR_OK (pcCode pcSN)
+  (pcCN, _) <- runCommit m9 (copyReq sid h [(AttrIssuer, ValBytes "copy-issuer")])
+  assertEqual "issuer copy-override" CKR_OK (pcCode pcCN)
 
 -- | The certificate copy guard never fires off-class: non-certificate
 -- VALUE-override copies still merge. Class overrides refuse
@@ -848,42 +889,50 @@ trustClass, validationClass :: Word64
 trustClass = mustClassId "CKO_TRUST"
 validationClass = mustClassId "CKO_VALIDATION"
 
--- | CKO_TRUST creates through the generic path with generic
--- attributes only: CLASS/LABEL/ISSUER/SERIAL commits, the stored
--- attributes read back, and a typed F_GetAttributeValue read over
--- [AttributeType] returns the generic values. There are no
--- CKA_TRUST_* typed constructors to name, so the read cannot
--- express raw numeric ids. This pins absence; it must NOT be
--- "fixed" into service.
-caseTrustGenericPinned :: IO ()
-caseTrustGenericPinned = do
+-- | A trust object (table 25): what it needs, what it answers for the
+-- attributes it lacks, and that its trust can change.
+caseTrustObject :: IO ()
+caseTrustObject = do
   (sid, m0) <- openSession seeded
-  let labelT = (AttrLabel, ValBytes "trust-generic")
+  let clsT = (AttrClass, ValULong trustClass)
       issT = (AttrIssuer, ValBytes "trust-issuer")
       serT = (AttrSerialNumber, ValBytes "trust-serial")
-      tmpl = [(AttrClass, ValULong trustClass), labelT, issT, serT]
-  (pc, m1) <- runCommit m0 (createReq sid tmpl)
-  assertEqual "trust generic create" CKR_OK (pcCode pc)
+      hashes = [(AttrHashOfCertificate, ValBytes "hash"), (AttrNameHashAlgorithm, ValULong 0x250)]
+      server v = (AttrTrustServerAuth, ValULong v)
+      refused name want tmpl = do
+        (code, _) <- runReject m0 (createReq sid tmpl)
+        assertEqual name want code
+  refused "no serial number" CKR_TEMPLATE_INCOMPLETE [clsT, issT]
+  refused "no issuer" CKR_TEMPLATE_INCOMPLETE [clsT, serT]
+  refused "trust without a hash" CKR_TEMPLATE_INCOMPLETE [clsT, issT, serT, server 2]
+  refused "no such trust" CKR_ATTRIBUTE_VALUE_INVALID ([clsT, issT, serT, server 5] ++ hashes)
+  (pcN, m1) <- runCommit m0 (createReq sid [clsT, issT, serT, server 3])
+  hN <- commitHandle pcN
+  (pc, m2) <- runCommit m1 (createReq sid ([clsT, issT, serT, server 2] ++ hashes))
   h <- commitHandle pc
-  case resolveHandle m1 h of
-    Nothing -> assertFailure "trust handle lost"
-    Just ost -> do
-      assertEqual "CLASS stored"
-        (Just (ValULong trustClass)) (Map.lookup AttrClass (osAttrs ost))
-      assertEqual "LABEL stored"
-        (Just (ValBytes "trust-generic")) (Map.lookup AttrLabel (osAttrs ost))
-      assertEqual "ISSUER stored"
-        (Just (ValBytes "trust-issuer")) (Map.lookup AttrIssuer (osAttrs ost))
-      assertEqual "SERIAL stored"
-        (Just (ValBytes "trust-serial")) (Map.lookup AttrSerialNumber (osAttrs ost))
-  (pcG, _) <- runCommit m1 (getReq sid h [AttrLabel, AttrIssuer, AttrSerialNumber])
-  assertEqual "trust generic read" CKR_OK (pcCode pcG)
-  assertEqual "generic values read back"
-    [ encodeValue (ValBytes "trust-generic")
-    , encodeValue (ValBytes "trust-issuer")
-    , encodeValue (ValBytes "trust-serial")
-    ]
+  (pcG, _) <- runCommit m2 (getReq sid h [AttrTrustServerAuth, AttrTrustOcspSigning, AttrHashOfCertificate])
+  assertEqual "values and the default" (map encodeValue [ValULong 2, ValULong 0, ValBytes "hash"])
     [outBytes o | o <- pcOutputs pcG]
+  (pcF, _) <- runCommit m2 (findReq sid [clsT, issT, serT, server 2])
+  found <- findHandles pcF
+  assertEqual "found by its certificate" [h] found
+  (pcS, _) <- runCommit m2 (setReq sid h [server 3])
+  assertEqual "trust changes" CKR_OK (pcCode pcS)
+  (codeS, _) <- runReject m2 (setReq sid hN [server 2])
+  assertEqual "trust added without a hash" CKR_TEMPLATE_INCONSISTENT codeS
+
+-- | The security officer's trusted certificate stays as it is.
+caseTrustedUnmodifiable :: IO ()
+caseTrustedUnmodifiable = do
+  (sid, m0) <- openSession seeded
+  m1 <- loginAsSO m0 sid
+  (pc, m2) <- runCommit m1 (createReq sid (certAttrs ++ [trustedTrue]))
+  h <- commitHandle pc
+  (code, _) <- runReject m2 (setReq sid h [(AttrLabel, ValBytes "x")])
+  assertEqual "trusted" CKR_ATTRIBUTE_READ_ONLY code
+  (_, m3) <- runCommit m2 (setReq sid h [trustedFalse])
+  (pcL, _) <- runCommit m3 (setReq sid h [(AttrLabel, ValBytes "x")])
+  assertEqual "no longer trusted" CKR_OK (pcCode pcL)
 
 -- | CKO_VALIDATION creates through the generic path with generic
 -- attributes only: CLASS/LABEL/APPLICATION/ID commits and the

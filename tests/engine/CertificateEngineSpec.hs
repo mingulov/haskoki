@@ -177,7 +177,7 @@ spec envLock = testGroup "Certificates"
     , testCase "caseRealSignature" (caseRealSignature envLock)
     ]
   , testGroup "T-C06"
-    [ testCase "caseTrustNumericPinned" (caseTrustNumericPinned envLock)
+    [ testCase "caseTrustReadback" (caseTrustReadback envLock)
     , testCase "caseValidationNumericPinned" (caseValidationNumericPinned envLock)
     ]
   , testGroup "storage defaults"
@@ -997,11 +997,6 @@ ckaSerialNumber = 0x82
 rvAttrTypeInvalid :: CULong
 rvAttrTypeInvalid = CULong 0x12
 
--- | Unmodeled trust numerics: CKA_TRUST_* 0x62c-0x632 plus
--- CKA_HASH_OF_CERTIFICATE 0x635 (pinned header).
-trustNumerics :: [Word64]
-trustNumerics = [0x62c .. 0x632] ++ [0x635]
-
 -- | Unmodeled validation numerics: CKA_OBJECT_VALIDATION_FLAGS
 -- 0x61e plus CKA_VALIDATION_* 0x61f-0x629 (pinned header).
 validationNumerics :: [Word64]
@@ -1038,13 +1033,10 @@ assertNumericPinned ctx h obj cka = do
     canaryLen = 64
     canary = replicate canaryLen 0xA5
 
--- | CKO_TRUST numeric pins: a trust object created through the
--- generic FFI path carries generic attributes only (LABEL reads
--- back); every unmodeled trust numeric id refuses with the
--- deferral triple. This pins absence; it must NOT be "fixed" into
--- service.
-caseTrustNumericPinned :: MVar () -> IO ()
-caseTrustNumericPinned envLock = do
+-- | A trust object answers all CKA_TRUST_* attributes and the hash of
+-- the certificate: the given value, or the default.
+caseTrustReadback :: MVar () -> IO ()
+caseTrustReadback envLock = do
   dbPath <- certDbPath "trust-numeric"
   probe <- newCertProbe
   withCertInstance envLock dbPath probe $ \ctx _inst -> do
@@ -1055,11 +1047,15 @@ caseTrustNumericPinned envLock = do
           , (ckaLabel, "tc06-trust-numeric")
           , (ckaIssuer, "tc06-trust-issuer")
           , (ckaSerialNumber, "tc06-trust-serial")
+          , (0x62d, le64 3)
           ]
     obj <- createObject ctx h frame
     back <- getAttrOk ctx h obj ckaLabel
     assertEqual "LABEL readback" "tc06-trust-numeric" back
-    forM_ trustNumerics (assertNumericPinned ctx h obj)
+    forM_ [0x62c .. 0x632] $ \cka -> do
+      v <- getAttrOk ctx h obj cka
+      assertEqual ("trust " ++ show cka) (le64 (if cka == 0x62d then 3 else 0)) v
+    getAttrOk ctx h obj 0x635 >>= assertEqual "hash of the certificate" BS.empty
 
 -- | CKO_VALIDATION numeric pins: a validation object created
 -- through the generic FFI path carries generic attributes only

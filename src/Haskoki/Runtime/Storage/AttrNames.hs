@@ -88,6 +88,20 @@ attrName t = case t of
   AttrLocal -> "local"
   AttrKeyGenMechanism -> "key_gen_mechanism"
   AttrUniqueId -> "unique_id"
+  AttrObjectId -> "object_id"
+  AttrUrl -> "url"
+  AttrCheckValue -> "check_value"
+  AttrHashOfCertificate -> "hash_of_certificate"
+  AttrTrustServerAuth -> "trust_server_auth"
+  AttrTrustClientAuth -> "trust_client_auth"
+  AttrTrustCodeSigning -> "trust_code_signing"
+  AttrTrustEmailProtection -> "trust_email_protection"
+  AttrTrustIpsecIke -> "trust_ipsec_ike"
+  AttrTrustTimeStamping -> "trust_time_stamping"
+  AttrTrustOcspSigning -> "trust_ocsp_signing"
+  AttrOwner -> "owner"
+  AttrAcIssuer -> "ac_issuer"
+  AttrAttrTypes -> "attr_types"
 
 -- | Name back to type; unknown names fail.
 nameAttr :: String -> Maybe AttributeType
@@ -155,6 +169,20 @@ nameAttr s = case s of
   "local" -> Just AttrLocal
   "key_gen_mechanism" -> Just AttrKeyGenMechanism
   "unique_id" -> Just AttrUniqueId
+  "object_id" -> Just AttrObjectId
+  "url" -> Just AttrUrl
+  "check_value" -> Just AttrCheckValue
+  "hash_of_certificate" -> Just AttrHashOfCertificate
+  "trust_server_auth" -> Just AttrTrustServerAuth
+  "trust_client_auth" -> Just AttrTrustClientAuth
+  "trust_code_signing" -> Just AttrTrustCodeSigning
+  "trust_email_protection" -> Just AttrTrustEmailProtection
+  "trust_ipsec_ike" -> Just AttrTrustIpsecIke
+  "trust_time_stamping" -> Just AttrTrustTimeStamping
+  "trust_ocsp_signing" -> Just AttrTrustOcspSigning
+  "owner" -> Just AttrOwner
+  "ac_issuer" -> Just AttrAcIssuer
+  "attr_types" -> Just AttrAttrTypes
   _ -> Nothing
 
 -- | Encode one attribute value: bools as JSON booleans, unsigned
@@ -235,6 +263,20 @@ decodeAttrValue t j = case t of
   AttrLocal -> boolOf j
   AttrKeyGenMechanism -> ulongOf j
   AttrUniqueId -> bytesOf j
+  AttrObjectId -> bytesOf j
+  AttrUrl -> bytesOf j
+  AttrCheckValue -> bytesOf j
+  AttrHashOfCertificate -> bytesOf j
+  AttrTrustServerAuth -> ulongOf j
+  AttrTrustClientAuth -> ulongOf j
+  AttrTrustCodeSigning -> ulongOf j
+  AttrTrustEmailProtection -> ulongOf j
+  AttrTrustIpsecIke -> ulongOf j
+  AttrTrustTimeStamping -> ulongOf j
+  AttrTrustOcspSigning -> ulongOf j
+  AttrOwner -> bytesOf j
+  AttrAcIssuer -> bytesOf j
+  AttrAttrTypes -> bytesOf j
   where
     boolOf (JBool b) = Just (ValBool b)
     boolOf _ = Nothing

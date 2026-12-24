@@ -7,6 +7,8 @@ module Haskoki.Object.TemplateValidation
   , wrongShape
   , validateTemplate
   , dropUnkept
+  , ownsCheckValue
+  , trustAttrs
   ) where
 
 import Data.Map.Strict (Map)
@@ -50,8 +52,18 @@ checkDuplicates = go Map.empty
 wrongShape :: [(AttributeType, AttributeValue)] -> Maybe AttributeType
 wrongShape [] = Nothing
 wrongShape ((t, v) : rest)
-  | shapeMatches t v = wrongShape rest
+  | shapeMatches t v && trustValue = wrongShape rest
   | otherwise = Just t
+  where
+    -- CK_TRUST has the values 0 (unknown) to 4 (must verify trust).
+    trustValue = t `notElem` trustAttrs || v `elem` map ValULong [0 .. 4]
+
+-- | The trust of a certificate for each purpose.
+trustAttrs :: [AttributeType]
+trustAttrs =
+  [ AttrTrustServerAuth, AttrTrustClientAuth, AttrTrustCodeSigning
+  , AttrTrustEmailProtection, AttrTrustIpsecIke, AttrTrustTimeStamping
+  , AttrTrustOcspSigning ]
 
 -- | Validate a creation template: no contradictions, every value
 -- carrying its type's shape, and the class present (the one
@@ -88,8 +100,8 @@ validateTemplate entries = case checkDuplicates entries of
       , Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_PUBLIC_KEY"))
           || Map.lookup AttrPrivate m == Just (ValBool False) ->
           Left (TemplateContradiction AttrAlwaysAuthenticate)
-      | marked m -> Right (dropUnkept (Map.insert AttrPrivate (ValBool True) m))
-      | otherwise -> Right (dropUnkept m)
+      | marked m -> Right (dropUnkept m (Map.insert AttrPrivate (ValBool True) m))
+      | otherwise -> Right (dropUnkept m m)
       where
         unknown nameOf t = case Map.lookup t m of
           Just (ValULong v) -> isNothing (nameOf v)
@@ -113,7 +125,17 @@ keyPairMaterial =
 
 -- | Without @CKA_WRAP_WITH_TRUSTED=false@: no object keeps it, so the
 -- class default answers and stores stay readable by releases that do
--- not know the attribute. True is left in, to be refused.
-dropUnkept :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-dropUnkept = Map.filterWithKey
-  (\t v -> (t, v) /= (AttrWrapWithTrusted, ValBool False))
+-- not know the attribute. True is left in, to be refused. An object
+-- (first argument) without a check value ignores one in a template
+-- (PKCS#11 v3.2 section 4.11).
+dropUnkept
+  :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+  -> Map AttributeType AttributeValue
+dropUnkept object = Map.filterWithKey
+  (\t v -> (t, v) /= (AttrWrapWithTrusted, ValBool False)
+    && (t /= AttrCheckValue || ownsCheckValue object))
+
+-- | Secret keys and certificates have a @CKA_CHECK_VALUE@.
+ownsCheckValue :: Map AttributeType AttributeValue -> Bool
+ownsCheckValue attrs = Map.lookup AttrClass attrs `elem`
+  map (Just . ValULong . mustClassId) ["CKO_SECRET_KEY", "CKO_CERTIFICATE"]

@@ -116,6 +116,20 @@ data AttributeType
   | AttrNameHashAlgorithm
   | AttrWrapWithTrusted
   | AttrValueBits
+  | AttrObjectId
+  | AttrUrl
+  | AttrCheckValue
+  | AttrHashOfCertificate
+  | AttrTrustServerAuth
+  | AttrTrustClientAuth
+  | AttrTrustCodeSigning
+  | AttrTrustEmailProtection
+  | AttrTrustIpsecIke
+  | AttrTrustTimeStamping
+  | AttrTrustOcspSigning
+  | AttrOwner
+  | AttrAcIssuer
+  | AttrAttrTypes
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -339,6 +353,20 @@ shapeOf t = case t of
   AttrLocal -> ShapeBool
   AttrKeyGenMechanism -> ShapeULong
   AttrUniqueId -> ShapeBytes
+  AttrObjectId -> ShapeBytes
+  AttrUrl -> ShapeBytes
+  AttrCheckValue -> ShapeBytes
+  AttrHashOfCertificate -> ShapeBytes
+  AttrTrustServerAuth -> ShapeULong
+  AttrTrustClientAuth -> ShapeULong
+  AttrTrustCodeSigning -> ShapeULong
+  AttrTrustEmailProtection -> ShapeULong
+  AttrTrustIpsecIke -> ShapeULong
+  AttrTrustTimeStamping -> ShapeULong
+  AttrTrustOcspSigning -> ShapeULong
+  AttrOwner -> ShapeBytes
+  AttrAcIssuer -> ShapeBytes
+  AttrAttrTypes -> ShapeBytes
 
 -- | Whether a value carries its type's shape. The template
 -- wrong-type gate ('Haskoki.Object.validateTemplate' refuses
@@ -477,6 +505,20 @@ attributeTypeByName name = case name of
   "CKA_LOCAL" -> Just AttrLocal
   "CKA_KEY_GEN_MECHANISM" -> Just AttrKeyGenMechanism
   "CKA_UNIQUE_ID" -> Just AttrUniqueId
+  "CKA_OBJECT_ID" -> Just AttrObjectId
+  "CKA_URL" -> Just AttrUrl
+  "CKA_CHECK_VALUE" -> Just AttrCheckValue
+  "CKA_HASH_OF_CERTIFICATE" -> Just AttrHashOfCertificate
+  "CKA_TRUST_SERVER_AUTH" -> Just AttrTrustServerAuth
+  "CKA_TRUST_CLIENT_AUTH" -> Just AttrTrustClientAuth
+  "CKA_TRUST_CODE_SIGNING" -> Just AttrTrustCodeSigning
+  "CKA_TRUST_EMAIL_PROTECTION" -> Just AttrTrustEmailProtection
+  "CKA_TRUST_IPSEC_IKE" -> Just AttrTrustIpsecIke
+  "CKA_TRUST_TIME_STAMPING" -> Just AttrTrustTimeStamping
+  "CKA_TRUST_OCSP_SIGNING" -> Just AttrTrustOcspSigning
+  "CKA_OWNER" -> Just AttrOwner
+  "CKA_AC_ISSUER" -> Just AttrAcIssuer
+  "CKA_ATTR_TYPES" -> Just AttrAttrTypes
   _ -> Nothing
 
 -- | 8-byte big-endian decoding; total over 8-byte inputs (only
