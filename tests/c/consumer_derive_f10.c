@@ -329,6 +329,15 @@ int main(int argc, char **argv) {
     }
   }
 
+  /* A mechanism that derives nothing is no mechanism of this call. */
+  {
+    CK_MECHANISM m = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+    CK_OBJECT_HANDLE none = 0;
+    rv = f->C_DeriveKey(sess, &m, 1, NULL_PTR, 0, &none);
+    CHECK(rv == CKR_MECHANISM_INVALID && none == 0,
+          "C_DeriveKey of a key generation mechanism");
+  }
+
   /* ---- row 2 (variant): DES-ECB-ENCRYPT_DATA, same class ---- */
   {
     CK_KEY_DERIVATION_STRING_DATA p;
