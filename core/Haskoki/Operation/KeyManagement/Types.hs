@@ -91,6 +91,9 @@ data PendingWork
   | PwUnwrapRaw
       { pwKey :: !PendingObject
       }
+  | PwUnwrapKw
+      { pwKey :: !PendingObject
+      }
   | PwUnwrapPad8
       { pwKey :: !PendingObject
       }

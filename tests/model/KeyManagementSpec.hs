@@ -27,10 +27,15 @@ import KeyManagement.Part5
 import KeyManagement.Part6
 import KeyManagement.TC03f
 import KeyManagement.CreationStamping
+import KeyManagement.WrapPad
 
 spec :: TestTree
 spec = testGroup "Key management, KEM and wrapping"
-  [ testCase "Setup: ML-KEM-768 keypair generation delivers two handles"
+  [ testCase "AES key wrap round-trips secrets of 9 to 40 bytes" caseKwSecretRoundTrips
+  , testCase "AES key unwrap cuts to the template length" caseKwValueLength
+  , testCase "AES key wrap round-trips private keys" caseKwPrivateRoundTrips
+  , testCase "AES key unwrap ignores zero padding after PKCS#8" caseKwPrivateTrailing
+  , testCase "Setup: ML-KEM-768 keypair generation delivers two handles"
       caseKemKeygen
   , testCase "Encaps length query creates no key" caseKemLengthQuery
   , testCase "Encaps delivers ciphertext and exactly one handle" caseKemEncaps

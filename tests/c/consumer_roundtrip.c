@@ -4778,6 +4778,71 @@ int main(int argc, char **argv) {
       rv = f->C_UnwrapKey(wsess, &lm, wrapKey, lblob, lblobLen, dst, 4, &out);
       CHECKC(rv == CKR_OK && out != 0, "matching CKA_VALUE_LEN unwraps");
     }
+    /* CKM_AES_KEY_WRAP takes keys of any length: a 20-byte secret is
+     * padded with zeros and cut again, and so is the encoding of an EC
+     * private key. */
+    {
+      CK_KEY_TYPE gkt = CKK_GENERIC_SECRET, eckt = CKK_EC;
+      CK_OBJECT_CLASS prvc = CKO_PRIVATE_KEY;
+      CK_ULONG len20 = 20;
+      CK_BYTE v20[20] = { 7, 8, 9 };
+      CK_BYTE back[20];
+      CK_BYTE curve[] = { 0x06, 0x08, 0x2a, 0x86, 0x48,
+                          0xce, 0x3d, 0x03, 0x01, 0x07 };
+      CK_ATTRIBUTE src[] = {
+        { CKA_CLASS, &ckcls, sizeof(ckcls) },
+        { CKA_KEY_TYPE, &gkt, sizeof(gkt) },
+        { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+        { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+        { CKA_VALUE, v20, sizeof(v20) }
+      };
+      CK_ATTRIBUTE dst[] = {
+        { CKA_CLASS, &ckcls, sizeof(ckcls) },
+        { CKA_KEY_TYPE, &gkt, sizeof(gkt) },
+        { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+        { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+        { CKA_VALUE_LEN, &len20, sizeof(len20) }
+      };
+      CK_ATTRIBUTE want = { CKA_VALUE, back, sizeof(back) };
+      CK_ATTRIBUTE epub[] = {
+        { CKA_EC_PARAMS, curve, sizeof(curve) },
+        { CKA_TOKEN, &bFalse, sizeof(bFalse) }
+      };
+      CK_ATTRIBUTE eprv[] = {
+        { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+        { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+      };
+      CK_ATTRIBUTE edst[] = {
+        { CKA_CLASS, &prvc, sizeof(prvc) },
+        { CKA_KEY_TYPE, &eckt, sizeof(eckt) },
+        { CKA_TOKEN, &bFalse, sizeof(bFalse) }
+      };
+      CK_MECHANISM am = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+      CK_MECHANISM eg = { CKM_EC_KEY_PAIR_GEN, NULL_PTR, 0 };
+      CK_OBJECT_HANDLE h20 = 0, out = 0, pubh = 0, prvh = 0, prvo = 0;
+      CK_BYTE ablob[256];
+      CK_ULONG ablobLen = 0;
+      rv = f->C_CreateObject(wsess, src, 5, &h20);
+      CHECKC(rv == CKR_OK && h20 != 0, "kw: 20-byte secret imports");
+      rv = f->C_WrapKey(wsess, &am, wrapKey, h20, NULL_PTR, &ablobLen);
+      CHECKC(rv == CKR_OK && ablobLen == 32, "kw: 20 bytes wrap to 32");
+      rv = f->C_WrapKey(wsess, &am, wrapKey, h20, ablob, &ablobLen);
+      CHECKC(rv == CKR_OK && ablobLen == 32, "kw: 20-byte secret wraps");
+      rv = f->C_UnwrapKey(wsess, &am, wrapKey, ablob, ablobLen, dst, 5, &out);
+      CHECKC(rv == CKR_OK && out != 0, "kw: 20-byte secret unwraps");
+      rv = f->C_GetAttributeValue(wsess, out, &want, 1);
+      CHECKC(rv == CKR_OK && want.ulValueLen == 20 &&
+                 memcmp(back, v20, 20) == 0,
+             "kw: the unwrapped secret is the wrapped one");
+      rv = f->C_GenerateKeyPair(wsess, &eg, epub, 2, eprv, 2, &pubh, &prvh);
+      CHECKC(rv == CKR_OK && prvh != 0, "kw: EC pair mints");
+      ablobLen = sizeof(ablob);
+      rv = f->C_WrapKey(wsess, &am, wrapKey, prvh, ablob, &ablobLen);
+      CHECKC(rv == CKR_OK && ablobLen % 8 == 0, "kw: EC private key wraps");
+      rv = f->C_UnwrapKey(wsess, &am, wrapKey, ablob, ablobLen, edst, 3,
+                          &prvo);
+      CHECKC(rv == CKR_OK && prvo != 0, "kw: EC private key unwraps");
+    }
     /* AES-KW-PKCS7 object path: the 16-byte target pads to 24 and
      * wraps to 32 (+8 IV) under a caller IV; unwrap under the same
      * IV mints a distinct key, under the default AIV fails closed.

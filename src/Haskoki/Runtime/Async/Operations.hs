@@ -217,6 +217,7 @@ jobFunctionCoherent JobGenKey (WorkKey _ pw _) = case pw of
   PwBlobOut _ _ -> False
   PwUnwrap _ _ -> False
   PwUnwrapRaw _ -> False
+  PwUnwrapKw _ -> False
   PwUnwrapPad8 _ -> False
   PwUnwrapTail {} -> False
   PwDerive _ _ -> False
@@ -232,6 +233,7 @@ jobFunctionCoherent JobGenKeyPair (WorkKey _ pw _) = case pw of
   PwBlobOut _ _ -> False
   PwUnwrap _ _ -> False
   PwUnwrapRaw _ -> False
+  PwUnwrapKw _ -> False
   PwUnwrapPad8 _ -> False
   PwUnwrapTail {} -> False
   PwDerive _ _ -> False
