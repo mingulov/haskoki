@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.9.0.0] - unreleased
+## [0.9.0.0] - 2026-12-25
 
 The last release with new features for a long time. Detail in
 [docs/release-notes-0.9.0.0.md](docs/release-notes-0.9.0.0.md).
