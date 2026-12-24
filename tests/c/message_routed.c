@@ -1260,7 +1260,10 @@ static void gcm_shape_legs(MessageApi *a) {
   if (result != CKR_OK) exit(1);
   memset(tag,0,sizeof(tag));
   key=make_key(a,s,CKK_AES,gcmKeyBytes,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
-  rv("gcm-shape","native-init",a->C_MessageEncryptInit(s,&mNative0,key),CKR_MECHANISM_PARAM_INVALID);
+  /* With no tag and no generator the message struct is, byte for byte, a
+   * CK_GCM_PARAMS with ulIvBits 0 and no AAD, which is served. */
+  rv("gcm-shape","native-init",a->C_MessageEncryptInit(s,&mNative0,key),CKR_OK);
+  rv("gcm-shape","native-init-final",a->C_MessageEncryptFinal(s),CKR_OK);
   rv("gcm-shape","native-decrypt-init",a->C_MessageDecryptInit(s,&mNativeTag,key),CKR_MECHANISM_PARAM_INVALID);
   rv("gcm-shape","trunc-init",a->C_MessageEncryptInit(s,&mTrunc,key),CKR_MECHANISM_PARAM_INVALID);
   rv("gcm-shape","pm-init",a->C_MessageEncryptInit(s,&mClassic,key),CKR_OK);

@@ -14,6 +14,7 @@ the consumer suite.
 module NativeParamsSpec (spec) where
 
 import qualified Data.ByteString as BS
+import Data.Foldable (for_)
 import Data.ByteString (ByteString)
 import Data.Word (Word8)
 import Foreign.C.Types (CULong (..))
@@ -202,6 +203,29 @@ spec = testGroup "native mechanism params"
       case gcmRecipeFor mid of
         Nothing -> fail "gcm recipe missing"
         Just r -> assertEqual "recipe accepts" True (gcmParamsValid r out)
+  , testCase "gcm ignores ulIvBits" $ do
+      let mid = MechanismId (mustGeneratedId "CKM_AES_GCM")
+          iv = "0123456789ab" :: ByteString
+          aad = "AD" :: ByteString
+          w = sizeOf (undefined :: CULong)
+          pw = sizeOf (undefined :: Ptr Word8)
+      for_ [0, 12, 96, 128, maxBound] $ \bits -> do
+       out <- BS.useAsCStringLen iv $ \(ivp, ivlen) ->
+         BS.useAsCStringLen aad $ \(aadp, aadlen) ->
+           allocaBytes gcmNativeSize $ \p -> do
+             pokeByteOff p 0 (castPtr ivp)
+             pokeByteOff p pw (CULong (fromIntegral ivlen))
+             pokeByteOff p (pw + w) (CULong bits)
+             pokeByteOff p (pw + 2 * w) (castPtr aadp)
+             pokeByteOff p (2 * pw + 2 * w) (CULong (fromIntegral aadlen))
+             pokeByteOff p (2 * pw + 3 * w) (CULong 128)
+             raw <- BS.packCStringLen (castPtr p, gcmNativeSize)
+             normalizeMechParams mid p (fromIntegral gcmNativeSize) raw
+       let want = encodeGcmParams iv aad 16
+       assertEqual "canonical gcm image" want out
+       case gcmRecipeFor mid of
+         Nothing -> fail "gcm recipe missing"
+         Just r -> assertEqual "recipe accepts" True (gcmParamsValid r out)
   , testCase "gmac native struct shares the gcm chase" $ do
       let mid = MechanismId (mustGeneratedId "CKM_AES_GMAC")
           iv = "0123456789ab" :: ByteString
