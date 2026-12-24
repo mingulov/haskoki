@@ -419,8 +419,7 @@ casePbkd2Keygen = withSynth $ \answer -> do
     Nothing -> assertFailure "generated key lacks material"
   -- Typed secret targets (fast r46 `test_derive_aes_key`): AES-256
   -- plans and mints 32 bytes stamped CKK_AES; off-domain AES
-  -- lengths refuse. DES3/XTS serve their fixed domains; unlisted
-  -- types refuse closed.
+  -- lengths refuse. Every type that derivation makes is a target.
   (mAes, hAes) <- genPremasterKey answer m2 st mech frame (aesTmpl 32)
   Just ostAes <- pure (resolveHandle mAes hAes)
   assertEqual "aes keytype" (Just (ValULong ckkAes))
@@ -439,9 +438,8 @@ casePbkd2Keygen = withSynth $ \answer -> do
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("XTS-64 must plan: " ++ show (voidFx other))
   case planGenerateKey defaultRules mAes st mech frame (typedTmpl ckkSha256Hmac 32) of
-    KeyDenied deny -> assertEqual "hmac code"
-      CKR_TEMPLATE_INCONSISTENT (kdCode deny)
-    other -> assertFailure ("HMAC target must refuse: " ++ show (voidFx other))
+    KeyEffect _ _ -> pure ()
+    other -> assertFailure ("HMAC target must plan: " ++ show (voidFx other))
   -- A missing length refuses; zero and over-ceiling refuse.
   case planGenerateKey defaultRules m2 st mech frame
       [a | a@(t, _) <- premasterTmpl 32, t /= AttrValueLen] of

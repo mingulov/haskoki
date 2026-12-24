@@ -582,13 +582,13 @@ planWtlsPremaster st mech params tmpl = case BS.unpack params of
 
 -- | Plan a PBKD2 keygen: the @pbkd2-params\/2@ frame (PRF code,
 -- iterations, salt, inline password) is required and validated
--- before the template; the derived length is required and checked
--- against the target key type's domain (generic-secret: 1 to the
--- shared ceiling; AES: 16\/24\/32; DES3: 24; XTS: 32\/64 - the
--- unwrap coherence table). Unlisted target types refuse closed:
--- minting an unknown fixed-length type would poison the object
--- store. The validated frame rides the effect so async replays
--- reproduce the derived material bit-for-bit.
+-- before the template. The target is any secret key type that
+-- derivation makes ('secretKeyDomain'), generic-secret when the
+-- template names none. A type with one length needs no
+-- @CKA_VALUE_LEN@; every other type needs it, inside its domain
+-- (a variable-length type up to the shared ceiling). Types without
+-- a domain refuse closed. The validated frame rides the effect so
+-- async replays reproduce the derived material bit-for-bit.
 planPbkd2Gen
   :: SessionState -> MechanismId -> ByteString
   -> [(AttributeType, AttributeValue)]
@@ -599,45 +599,34 @@ planPbkd2Gen st mech params tmpl = case decodePbkd2Params params of
   Just (_, iters, _, _)
     | iters < 1 || iters > maxPbkd2Iters -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
         ("PBKD2 iterations must be 1 to " ++ show maxPbkd2Iters ++ ": " ++ show iters))
-    | otherwise -> case targetKey of
+    | otherwise -> case target of
         Nothing -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           ("PBKD2 target key type is not served: " ++ show targetRaw))
-        Just wantKey -> case checkKeyTemplate ckoSecretKey wantKey tmpl of
+        Just (wantKey, domain) -> case checkKeyTemplate ckoSecretKey wantKey tmpl of
           Left deny -> Left deny
           Right attrs -> case Map.lookup AttrValueLen attrs of
             Just (ValULong n)
-              | pbkd2LenOk wantKey n -> Right (effect attrs (fromIntegral n))
+              | lenOk domain n -> Right (effect attrs (fromIntegral n))
               | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                  ("PBKD2 length " ++ show n ++ " is outside " ++ pbkd2LenDesc wantKey))
+                  ("PBKD2 length " ++ show n ++ " does not fit the key type"))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "PBKD2 value length is malformed")
-            Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-              "PBKD2 keygen needs CKA_VALUE_LEN")
+            Nothing -> case domain of
+              DomainLengths [d] -> Right (effect
+                (Map.insert AttrValueLen (ValULong (fromIntegral d)) attrs) d)
+              _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
+                "PBKD2 keygen needs CKA_VALUE_LEN")
   where
     targetRaw = lookup AttrKeyType tmpl
-    -- Absent defaults to generic-secret (the strict check stamps
-    -- it); listed fixed types dispatch to their own strict check
-    -- (class, generated rules, usage defaults); anything else -
-    -- including malformed shapes - refuses closed.
-    targetKey = case targetRaw of
-      Nothing -> Just ckkGenericSecret
-      Just (ValULong k)
-        | k == ckkGenericSecret -> Just ckkGenericSecret
-        | k == ckkAes -> Just ckkAes
-        | k == ckkDes3 -> Just ckkDes3
-        | k == ckkAesXts -> Just ckkAesXts
-        | otherwise -> Nothing
+    target = case targetRaw of
+      Nothing -> withDomain ckkGenericSecret
+      Just (ValULong k) -> withDomain k
       Just _ -> Nothing
-    pbkd2LenOk wantKey n
-      | wantKey == ckkAes = n `elem` [16, 24, 32]
-      | wantKey == ckkDes3 = n == 24
-      | wantKey == ckkAesXts = n `elem` [32, 64]
-      | otherwise = n >= 1 && n <= fromIntegral pbkd2KeygenMaxBytes
-    pbkd2LenDesc wantKey
-      | wantKey == ckkAes = "the AES 16/24/32 domain"
-      | wantKey == ckkDes3 = "the DES3 24-byte domain"
-      | wantKey == ckkAesXts = "the XTS 32/64 domain"
-      | otherwise = "1 to " ++ show pbkd2KeygenMaxBytes ++ " bytes"
+    withDomain k = (,) k <$> secretKeyDomain k
+    lenOk domain n = n >= 1 && case domain of
+      DomainAnyLength -> n <= fromIntegral pbkd2KeygenMaxBytes
+      DomainLengths ds -> n `elem` map fromIntegral ds
+      DomainRange lo hi -> n >= fromIntegral lo && n <= fromIntegral hi
     effect attrs n =
       ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
       , FxGenerateKey mech params (encodeGenArgs (GenPbkd2 n))
