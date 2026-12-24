@@ -149,7 +149,6 @@ extern uint64_t haskoki_std_set_pin(void *instance, uint64_t h_session,
                                     uint8_t *p_new, uint64_t new_len);
 extern uint64_t haskoki_std_write_protected(void *instance, uint64_t slot,
                                             uint64_t *out);
-extern int haskoki_live_active(void);
 extern int haskoki_std_live_hidden(void *instance, uint64_t slot,
                                    uint64_t mechanism);
 extern uint64_t haskoki_std_token_user_init(void *instance, uint64_t slot,
