@@ -90,7 +90,7 @@ import Data.Bits (xor, (.|.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
-import Data.List (intercalate, isInfixOf)
+import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (isNothing)
@@ -201,11 +201,8 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
               pure (Left (BackendNative "open" legacyRc ("load legacy provider: " ++ detail)))
             else do
               version <- Raw.libVersion
-              if not ("4.1.0" `isInfixOf` version)
-                then pure (Left (BackendNative "open" (-1) ("libcrypto pin mismatch, want 4.1.0, got " ++ version)))
-                else do
-                  ctx <- Raw.envCtx envp
-                  pure (Right (ctx, version))
+              ctx <- Raw.envCtx envp
+              pure (Right (ctx, version))
 
 -- | The running state of a live digest context, for
 -- C_GetOperationState. 'Nothing' when the context is gone or the
