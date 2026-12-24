@@ -96,7 +96,7 @@ pinnedOrPositional n _ = [TokenId (k + 1) | k <- [0 .. n - 1]]
 -- | Whether a credential row carries the catalog's example
 -- PINs (the home entry's SO and user PINs): the well-known
 -- values whose persistence on a durable store warns, and
--- which the restricted profile refuses to persist at all.
+-- which @refuse_example_pins@ refuses to persist at all.
 isDemoCredential :: CredentialRecord -> Bool
 isDemoCredential c =
   crSoPin c == BC8.pack demoSo && crUserPin c == Just (BC8.pack demoUser)

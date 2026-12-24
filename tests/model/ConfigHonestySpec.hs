@@ -335,8 +335,6 @@ caseMaxTlsUnknown =
     Left (CfgUnknownKey k) -> assertEqual "named" "max-tls" k
     other -> assertFailure ("max-tls must be rejected as unknown, got: " ++ show other)
 
--- | @native-engine@ is a Ctl REPORT line ('Ctl.hs'), not a knob: a
--- user writing it as config gets an error, never silent ignorance.
 caseNativeEngineUnknown :: IO ()
 caseNativeEngineUnknown =
   case parseConfig "schema_version = 1\nnative-engine = \"openssl\"\n" of

@@ -47,9 +47,7 @@ encodeTemplate = BS.concat . map encodeEntry
 -- ConfigSpec pins the value through the FFI alias). The C packer
 -- and the FFI frame decode enforce the same bound on native paths;
 -- the core codec enforces it here so in-process planCall paths
--- (scenario, detached) cannot bypass it. @limits.attribute_entries@
--- does NOT drive this bound (reserved key, disclosed in the
--- capabilities report).
+-- (detached jobs) cannot bypass it.
 maxTemplateEntries :: Int
 maxTemplateEntries = 64
 
