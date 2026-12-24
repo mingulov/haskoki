@@ -471,6 +471,64 @@ int main(int argc, char **argv) {
     rv = f->C_GetAttributeValue(sess, dh, g, 1);
     CHECK(rv == CKR_OK && g[0].ulValueLen == 20 &&
           memcmp(got, rfc, 20) == 0, "PBKD2 keygen vector unchanged");
+
+    /* Every secret key type that derivation makes. PBKDF2 output
+     * of a shorter length is a prefix of a longer one, so RFC
+     * 6070 c=1 checks each. A type with one length needs no
+     * CKA_VALUE_LEN. */
+    {
+      const struct {
+        CK_KEY_TYPE kt;
+        CK_ULONG len;   /* 0: not in the template */
+        CK_ULONG want;  /* bytes of the made key */
+      } rows[] = {
+        { CKK_SHA_1_HMAC, 20, 20 },
+        { CKK_SHA256_HMAC, 16, 16 },
+        { CKK_HKDF, 20, 20 },
+        { CKK_CAMELLIA, 16, 16 },
+        { CKK_CHACHA20, 0, 32 },
+        { CKK_DES3, 0, 24 },
+        { CKK_DES, 0, 8 }
+      };
+      size_t ri = 0;
+      for (ri = 0; ri < sizeof(rows) / sizeof(rows[0]); ri++) {
+        CK_KEY_TYPE kt = rows[ri].kt;
+        CK_ULONG n = rows[ri].len;
+        CK_ATTRIBUTE t[] = {
+          { CKA_KEY_TYPE, &kt, sizeof(kt) },
+          { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+          { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+          { CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+          { CKA_VALUE_LEN, &n, sizeof(n) }
+        };
+        CK_BYTE val[32];
+        CK_ATTRIBUTE gv[] = { { CKA_VALUE, val, sizeof(val) } };
+        CK_ULONG cmp = rows[ri].want < 20 ? rows[ri].want : 20;
+        CK_OBJECT_HANDLE k = 0;
+        rv = f->C_GenerateKey(sess, &m, t, n ? 5 : 4, &k);
+        CHECK(rv == CKR_OK && k != 0, "PBKD2 makes key type 0x%lx (rv=0x%lx)",
+              (unsigned long)kt, (unsigned long)rv);
+        if (rv != CKR_OK) continue;
+        rv = f->C_GetAttributeValue(sess, k, gv, 1);
+        CHECK(rv == CKR_OK && gv[0].ulValueLen == rows[ri].want,
+              "PBKD2 length of key type 0x%lx", (unsigned long)kt);
+        /* DES parity is not set by PBKDF2. */
+        CHECK(memcmp(val, rfc, cmp) == 0, "PBKD2 bytes of key type 0x%lx",
+              (unsigned long)kt);
+      }
+    }
+    {
+      CK_KEY_TYPE aes = CKK_AES, rsa = CKK_RSA;
+      CK_ATTRIBUTE ta[] = { { CKA_KEY_TYPE, &aes, sizeof(aes) },
+                            { CKA_TOKEN, &bFalse, sizeof(bFalse) } };
+      CK_ATTRIBUTE tr[] = { { CKA_KEY_TYPE, &rsa, sizeof(rsa) },
+                            { CKA_TOKEN, &bFalse, sizeof(bFalse) } };
+      CK_OBJECT_HANDLE k = 0;
+      rv = f->C_GenerateKey(sess, &m, ta, 2, &k);
+      CHECK(rv == CKR_TEMPLATE_INCOMPLETE, "PBKD2 AES needs a length");
+      rv = f->C_GenerateKey(sess, &m, tr, 2, &k);
+      CHECK(rv == CKR_TEMPLATE_INCONSISTENT, "PBKD2 makes no RSA key");
+    }
   }
 
   rv = f->C_CloseSession(sess);
