@@ -27,6 +27,7 @@ module Haskoki.Der.Classical
   , eddsaSpkiFields
   , eddsaPkcs8Fields
   , unwrapEcPoint
+  , otherEcPointForm
   , unwrapEdwardsPoint
   , edwardsPointOnCurve
   , unwrapMontgomeryPoint
@@ -365,6 +366,15 @@ unwrapEcPoint coordLen bs = case BS.uncons bs of
             _ -> Nothing
         | otherwise -> Nothing
       Nothing -> Nothing
+
+-- | Whether a @CKA_EC_POINT@ is a whole point of the curve's width in
+-- a form that we do not serve: compressed (02, 03) or hybrid (06, 07).
+otherEcPointForm :: Int -> ByteString -> Bool
+otherEcPointForm coordLen bs = case whole 0x04 bs >>= BS.uncons of
+  Just (form, rest)
+    | form == 0x02 || form == 0x03 -> BS.length rest == coordLen
+    | form == 0x06 || form == 0x07 -> BS.length rest == 2 * coordLen
+  _ -> False
 
 -- | Unwrap a @CKA_EC_POINT@ value for a @CKK_EC_EDWARDS@ key
 -- against the expected seed width. Raw RFC 8032 bytes

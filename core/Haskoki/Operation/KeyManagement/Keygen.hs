@@ -303,24 +303,24 @@ rsaExponentOf pubA privA = case Map.lookup AttrPublicExponent pubA of
             | bytesToInteger bs' == Just e -> Right e
             | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
                 "keypair templates disagree on the public exponent")
-          Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+          Just _ -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             "private public exponent is malformed")
-      | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
           "public exponent must be odd and >= 3")
-    Nothing -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+    Nothing -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
       "public exponent is malformed")
-  Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+  Just _ -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
     "public exponent is malformed")
   Nothing -> case Map.lookup AttrPublicExponent privA of
     Nothing -> Right 65537
     Just (ValBytes bs) -> case bytesToInteger bs of
       Just e
         | e >= 3 && odd e -> Right e
-        | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             "public exponent must be odd and >= 3")
-      Nothing -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      Nothing -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
         "public exponent is malformed")
-    Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+    Just _ -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
       "public exponent is malformed")
 
 -- | Big-endian bytes to an integer; empty input decodes to 0.
@@ -381,15 +381,15 @@ dsaDomainOf pubA privA = do
       Nothing -> Right ()
       Just (ValULong n)
         | n `elem` served -> Right ()
-        | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             ("DSA size out of range: " ++ show t ++ "=" ++ show n))
       Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
         ("DSA size attribute is malformed: " ++ show t))
     component t pub priv = case Map.lookup t pub of
       Just (ValBytes bs)
-        | BS.null bs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | BS.null bs -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             ("DSA domain parameter is empty: " ++ show t))
-        | BS.length bs > bound t -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | BS.length bs > bound t -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             ("DSA domain parameter oversized: " ++ show t))
         | otherwise -> case Map.lookup t priv of
             Nothing -> Right bs
@@ -456,13 +456,13 @@ dhDomainOf wantQ pubA privA = do
   p <- component AttrPrime pubA privA
   g <- component AttrBase pubA privA
   case dhStructural p g of
-    Just msg -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT msg)
+    Just msg -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID msg)
     Nothing -> pure ()
   case (wantQ, Map.lookup AttrSubprime pubA) of
     (True, _) -> do
       q <- component AttrSubprime pubA privA
       case dhSubprime p q of
-        Just msg -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT msg)
+        Just msg -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID msg)
         Nothing -> pure (dhParamsDerQ p g q)
     (False, Nothing) -> pure (dhParamsDer p g)
     (False, Just _) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
@@ -501,15 +501,15 @@ dhDomainOf wantQ pubA privA = do
       Nothing -> Right ()
       Just (ValULong n)
         | n `elem` served -> Right ()
-        | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             ("DH size out of range: " ++ show t ++ "=" ++ show n))
       Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
         ("DH size attribute is malformed: " ++ show t))
     component t pub priv = case Map.lookup t pub of
       Just (ValBytes bs)
-        | BS.null bs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | BS.null bs -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             ("DH domain parameter is empty: " ++ show t))
-        | BS.length bs > bound t -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | BS.length bs > bound t -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             ("DH domain parameter oversized: " ++ show t))
         | otherwise -> case Map.lookup t priv of
             Nothing -> Right bs
@@ -580,7 +580,7 @@ planPbkd2Gen st mech params tmpl = case decodePbkd2Params params of
           Right attrs -> case Map.lookup AttrValueLen attrs of
             Just (ValULong n)
               | inDomain domain n -> Right (effect attrs (fromIntegral n))
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
                   ("PBKD2 length " ++ show n ++ " does not fit the key type"))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "PBKD2 value length is malformed")
@@ -864,7 +864,7 @@ planGenerateKey rules model st mech params tmpl =
                   ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
                   , FxGenerateKey mech BS.empty (encodeGenArgs (GenAes (fromIntegral n)))
                   )
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
                   ("AES length must be 16, 24 or 32 bytes: " ++ show n))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "AES value length is malformed")
@@ -878,7 +878,7 @@ planGenerateKey rules model st mech params tmpl =
                   ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
                   , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes (fromIntegral n)))
                   )
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
                   ("DES3 length must be 16 or 24 bytes: " ++ show n))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "DES3 value length is malformed")
@@ -898,7 +898,7 @@ planGenerateKey rules model st mech params tmpl =
                   ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
                   , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes (fromIntegral n)))
                   )
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
                   ("HOTP length must be " ++ show hotpKeygenMinBytes ++ " to "
                     ++ show hotpKeygenMaxBytes ++ " bytes: " ++ show n))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
@@ -928,7 +928,7 @@ planGenerateKey rules model st mech params tmpl =
                   ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
                   , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes 32))
                   )
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
                   ("ChaCha20 length must be 32 bytes: " ++ show n))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "ChaCha20 value length is malformed")
@@ -980,11 +980,13 @@ fips186ParamSizes label requireSub attrs = case Map.lookup AttrPrimeBits attrs o
         Just (ValULong n)
           | (fromIntegral l, fromIntegral n) `elem` served ->
               Right (fromIntegral l, fromIntegral n)
-          | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+          | otherwise -> Left (KeyDeny
+              (if n `elem` map (fromIntegral . snd) served
+                then CKR_TEMPLATE_INCONSISTENT else CKR_ATTRIBUTE_VALUE_INVALID)
               (label ++ " (L, N) pair out of range: " ++ show (l, n)))
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           (label ++ " subprime bits are malformed"))
-    | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+    | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
         (label ++ " prime size out of range: " ++ show l))
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     (label ++ " prime bits are malformed"))

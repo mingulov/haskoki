@@ -209,7 +209,7 @@ runSweepRow answer st m (label, mech, kt, lens, parity) = do
       mintGood m'' ns
     refuseBad m' n = case planGenerateKey defaultRules m' st mech BS.empty (sweepTmpl kt n) of
       KeyDenied deny -> assertEqual (label ++ " bad length code " ++ show n)
-        CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+        CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
       other -> assertFailure (label ++ " length " ++ show n ++ " must refuse: " ++ show other)
     missingLen m' n (Just d) = do
       (m'', h) <- genSweepKey answer m' st mech (dropValueLen (sweepTmpl kt n))

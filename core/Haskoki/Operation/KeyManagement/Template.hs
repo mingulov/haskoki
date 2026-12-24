@@ -707,7 +707,7 @@ planSweepKeygen st mech label kt lens parity tmpl =
       Just (ValULong n)
         | lenOk lens (fromIntegral n) ->
             Right (effect attrs (fromIntegral n))
-        | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             (label ++ " length must be " ++ lenDesc lens ++ ": " ++ show n))
       Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
         (label ++ " value length is malformed"))

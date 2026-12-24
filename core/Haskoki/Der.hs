@@ -72,6 +72,7 @@ module Haskoki.Der
   , slhdsaCkpOfOid
   , slhdsaOidOfCkp
   , unwrapEcPoint
+  , otherEcPointForm
   , unwrapEdwardsPoint
   , edwardsPointOnCurve
   , unwrapMontgomeryPoint
