@@ -530,6 +530,45 @@ static void x509_range(void) {
   CHECK_RV(f->C_Sign(s, in, sizeof(in), out, &n), CKR_OK, "x509: below n");
 }
 
+/* An unwrapped key knows its length without CKA_VALUE_LEN in the template;
+ * Java reads it before it uses a key. DES keys do not have the attribute. */
+static void unwrapped_length(void) {
+  static const CK_BYTE value[32] = {3};
+  CK_MECHANISM kw = {CKM_AES_KEY_WRAP, NULL, 0};
+  struct {
+    CK_KEY_TYPE type;
+    CK_ULONG len, want;
+  } rows[] = {{CKK_AES, 16, 16}, {CKK_AES, 32, 32}, {CKK_GENERIC_SECRET, 24, 24},
+              {CKK_DES3, 24, 0}};
+  CK_OBJECT_HANDLE kek = import_key(CKK_AES, value, 16);
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    CK_OBJECT_HANDLE h = 0, copy = 0;
+    CK_BYTE blob[64];
+    CK_ULONG n = sizeof(blob), len = 0, found = 0;
+    CK_ATTRIBUTE t[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                        {CKA_KEY_TYPE, &rows[i].type, sizeof(rows[i].type)},
+                        {CKA_LABEL, "unwrapped", 9},
+                        {CKA_SENSITIVE, &bTrue, sizeof(bTrue)}};
+    CK_ATTRIBUTE q[] = {{CKA_KEY_TYPE, &rows[i].type, sizeof(rows[i].type)},
+                        {CKA_LABEL, "unwrapped", 9},
+                        {CKA_VALUE_LEN, &rows[i].len, sizeof(rows[i].len)}};
+    CHECK_RV(f->C_WrapKey(s, &kw, kek, import_key(rows[i].type, value, rows[i].len),
+                          blob, &n), CKR_OK, "unwrapped length: wrap");
+    CHECK_RV(f->C_UnwrapKey(s, &kw, kek, blob, n, t, COUNT(t), &h), CKR_OK,
+             "unwrapped length: unwrap");
+    read_attr(h, CKA_VALUE_LEN, &len, sizeof(len));
+    CHECK(len == rows[i].want, "unwrapped length: row %zu: %lu", i, len);
+    len = 0;
+    CHECK_RV(f->C_CopyObject(s, h, NULL, 0, &copy), CKR_OK, "unwrapped length: copy");
+    read_attr(copy, CKA_VALUE_LEN, &len, sizeof(len));
+    CHECK(len == rows[i].want, "unwrapped length: copy of row %zu: %lu", i, len);
+    CHECK_RV(f->C_FindObjectsInit(s, q, 3), CKR_OK, "unwrapped length: find init");
+    CHECK_RV(f->C_FindObjects(s, &copy, 1, &found), CKR_OK, "unwrapped length: find");
+    CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "unwrapped length: find final");
+    CHECK(found == (rows[i].want != 0), "unwrapped length: row %zu: %lu found", i, found);
+  }
+}
+
 /* A MAC of a wrong length is a length error, a wrong MAC of the right
  * length is not (5.1.6). */
 static void mac_length(void) {
@@ -748,6 +787,7 @@ int main(int argc, char **argv) {
   empty_date();
   set_token();
   x509_range();
+  unwrapped_length();
   mac_length();
   hmac_length_parameter();
   gcm_iv();
