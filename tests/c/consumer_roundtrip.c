@@ -644,8 +644,7 @@ static void ctrLimitChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess) {
     rv = update(sess, in, 1, out, &n);
     CHECKC(rv == over, "ctr update past the maximum refuses");
 
-    /* one byte over, met across two updates: refused by the final
-     * at the latest */
+    /* one byte over, met across two updates */
     rv = init(sess, &m, key);
     n = sizeof(out);
     if (rv == CKR_OK)
@@ -653,10 +652,7 @@ static void ctrLimitChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess) {
     n = sizeof(out);
     if (rv == CKR_OK)
       rv = update(sess, in, 17, out, &n);
-    CHECKC(rv == CKR_OK && n == 16, "ctr update keeps the partial tail");
-    n = sizeof(out);
-    rv = final(sess, out, &n);
-    CHECKC(rv == over, "ctr final refuses the tail past the maximum");
+    CHECKC(rv == over, "ctr update refuses a tail past the maximum");
 
     rv = init(sess, &m, key);
     done = sizeof(out);
@@ -669,7 +665,7 @@ static void ctrLimitChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess) {
     n = sizeof(out) - done;
     if (rv == CKR_OK)
       rv = final(sess, out + done, &n);
-    CHECKC(rv == CKR_OK && done + n == 20,
+    CHECKC(rv == CKR_OK && done == 20 && n == 0,
            "ctr multi-part partial block in range");
   }
 }

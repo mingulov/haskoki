@@ -102,6 +102,8 @@ module Haskoki.Operation.State
   , setSignature
   , bufferedOf
   , setBuffered
+  , openBytesOf
+  , setOpenBytes
   , chainIvOf
   , setChainIv
   , hasStreamed
@@ -292,6 +294,12 @@ data SlotCommon = SlotCommon
   , scParams :: !ByteString
   , scAuth :: !OpAuth
   , scBuffered :: !ByteString
+  -- | How many of the buffered bytes a running stream-cipher update
+  -- runs again although an earlier update gave them out already. Set
+  -- when the update is planned and read when it finishes. Never
+  -- serialized: between calls all bytes that a stream cipher buffers
+  -- are given out.
+  , scOpenBytes :: !Int
   , scPhase :: !SlotPhase
   , scChainIv :: !(Maybe ByteString)
   -- | The decrypt-dual peer link: @Just peer@ on a decrypt slot
@@ -789,6 +797,7 @@ mkSlotCommon mech op key params auth = SlotCommon
   , scParams = params
   , scAuth = auth
   , scBuffered = BS.empty
+  , scOpenBytes = 0
   , scPhase = PhaseBuffered
   , scChainIv = Nothing
   , scDualLink = Nothing
@@ -936,6 +945,15 @@ bufferedOf = scBuffered
 -- | Replace the buffered multipart bytes of shared slot state.
 setBuffered :: ByteString -> SlotCommon -> SlotCommon
 setBuffered buf sc = sc { scBuffered = buf }
+
+-- | The buffered bytes a running stream-cipher update does not give
+-- out again.
+openBytesOf :: SlotCommon -> Int
+openBytesOf = scOpenBytes
+
+-- | Record the open bytes of a stream-cipher update.
+setOpenBytes :: Int -> SlotCommon -> SlotCommon
+setOpenBytes n sc = sc { scOpenBytes = n }
 
 -- | The running CBC chaining value once a cipher slot has streamed
 -- an update ('Nothing' before the first streamed chunk, when the

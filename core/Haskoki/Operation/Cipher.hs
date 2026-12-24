@@ -2,8 +2,9 @@
 
 Multipart sequencing over one encrypt or decrypt slot: updates
 stream every block the padding rules release through one
-'FxCipher' effect and retain the suffix (framed block ciphers
-only; AEAD and OAEP/X.509 asymmetric updates still buffer, while
+'FxCipher' effect and retain the suffix (framed block ciphers);
+stream ciphers ('StreamMode') give out every byte at once;
+AEAD and OAEP/X.509 asymmetric updates still buffer, while
 raw PKCS#1 v1.5 updates refuse outright - that row is
 single-part only); the final plans a single 'FxCipher' effect
 over the retained bytes, chained from the running IV. A short
@@ -16,6 +17,7 @@ input, single-part multipart entries) terminates the slot -
 spec: every error other than BUFFER_TOO_SMALL terminates - as do
 a corrupt pad and a ragged driver answer at finish time.
 -}
+{-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Operation.Cipher
   ( planCipherUpdate
   , planCipherOneShot
@@ -24,13 +26,16 @@ module Haskoki.Operation.Cipher
   , finishCipher
   , finishCipherUpdate
   , cipherUpdateSplit
+  , cipherUpdateLength
   , validateCipherIn
   , pkcs7Pad
   , pkcs7Unpad
   ) where
 
+import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 
 import Haskoki.Bytes (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Model (SessionState)
@@ -54,7 +59,6 @@ import Haskoki.Operation
   , isCtsMech
   , isKwpMech
   , isKwPkcs7Mech
-  , isOfbMech
   , isRc4Mech
   , isRsaPkcsCipherMech
   , isUnframedCipher
@@ -78,6 +82,8 @@ import Haskoki.Operation
   , commonParams
   , mkActiveCipher
   , setBuffered
+  , openBytesOf
+  , setOpenBytes
   , retryStaged
   , validateOperationIn
   )
@@ -85,7 +91,8 @@ import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Output (OutputPlan (..), planOneShot)
 import Haskoki.Registry (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrDataConsumesLast, ctrNextImage, ctrRecipeFor, rc2RecipeFor)
+import Haskoki.Recipe.Chacha20 (Chacha20Recipe (..), chachaNextImage, chachaRecipeFor)
+import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrDataConsumesLast, ctrNextImage, ctrRecipeFor, desOfbName, desStreamNames, ofbName, rc2RecipeFor, streamNames)
 import Haskoki.Types (Consumption (..), OpState (..))
 import Haskoki.Types (ReturnCode (..))
 
@@ -186,7 +193,34 @@ encryptInput mech spec buf
 -- Planners
 -- ---------------------------------------------------------------------------
 
--- | Plan one cipher update: buffer the part. No crypto is planned.
+-- | How a stream cipher names a later position of its key stream as
+-- effect parameters.
+data StreamMode
+  = StreamCtr | StreamChacha -- ^ the counter moves on
+  | StreamOfb -- ^ the last block of key stream
+  | StreamCfb -- ^ the last block of ciphertext
+
+-- | The stream ciphers that can start again at a later position, with
+-- the width that such a position is a multiple of. An update runs from
+-- the last such position ('chainIvOf'), the bytes since then
+-- ('bufferedOf') going in a second time and their output being
+-- dropped: so every update gives out all its bytes, the state is plain
+-- data that C_GetOperationState can save, and at most one block runs
+-- twice. RC4 has no such position.
+streamModeOf :: MechanismId -> Maybe (StreamMode, Int)
+streamModeOf mech
+  | isJust (ctrRecipeFor mech) = Just (StreamCtr, 16)
+  | Just r <- chachaRecipeFor mech, chachaName r == "CKM_CHACHA20" =
+      Just (StreamChacha, 64)
+  | Just r <- cipherRecipeFor mech = case crName r of
+      n | n `elem` [ofbName, desOfbName] -> Just (StreamOfb, crBlockBytes r)
+        | n `elem` ["CKM_AES_CFB8", "CKM_AES_CFB1", "CKM_DES_CFB8"] ->
+            Just (StreamCfb, 1)
+        | n `elem` streamNames || n `elem` desStreamNames ->
+            Just (StreamCfb, crBlockBytes r)
+      _ -> Nothing
+  | otherwise = Nothing
+
 -- | Split one update's total input (already-buffered plus the new
 -- part) into the streamable prefix and the retained suffix, in
 -- bytes. Unframed ciphers (AEAD, asymmetric) never stream: AEAD
@@ -194,10 +228,7 @@ encryptInput mech spec buf
 -- and asymmetric multipart is degenerate. CTS buffers its whole
 -- input by haskoki's choice (CBC-CS1 could stream the prefix as
 -- ordinary CBC): only the final (which sees the whole buffer)
--- runs the effect. OFB
--- never streams either: its register evolves through the block
--- cipher, underivable from the answer tail. Wraps never stream
--- either: one-shot integrity covers the whole buffer (KW-PKCS7
+-- runs the effect. Wraps never stream either: one-shot integrity covers the whole buffer (KW-PKCS7
 -- joins them despite its padded shape). XTS never
 -- streams either: within-call tweak evolution is GF doubling per
 -- block, unadvanceable from the answer tail, so the whole data
@@ -206,19 +237,15 @@ encryptInput mech spec buf
 -- stream every block the padding rules release: unpadded modes
 -- emit all full blocks both directions, and so does padded encrypt
 -- (the pad block follows even an aligned input); padded decrypt
--- always holds the last block (it carries the pad). The width is the
--- recipe block width (never the unit stream shape: CTR updates
--- stream whole counter blocks and retain the partial tail, since
--- a counter-block chain cannot name a mid-block offset; the tail
--- flushes at final). Exported for the FFI short-buffer length
--- dialogue, which re-derives the same split.
+-- always holds the last block (it carries the pad). Stream ciphers
+-- stream everything ('streamModeOf').
 cipherUpdateSplit
   :: MechanismId -> CipherSpec -> CipherDir -> Int -> (Int, Int)
 cipherUpdateSplit mech spec dir total
   | csBlock spec <= 0 = (0, total)
+  | isJust (streamModeOf mech) = (total, 0)
   | isUnframedCipher mech = (0, total)
   | isCtsMech mech = (0, total)
-  | isOfbMech mech = (0, total)
   | isAesWrapMech mech = (0, total)
   | isKwPkcs7Mech mech = (0, total)
   | isXtsMech mech = (0, total)
@@ -228,16 +255,17 @@ cipherUpdateSplit mech spec dir total
       if total < 2 * block then (0, total) else (total - hold, hold)
   | otherwise = (total - total `mod` block, total `mod` block)
   where
-    block = streamBlock mech spec
+    block = csBlock spec
     hold = block + (total - block) `mod` block
     isEcb = maybe False ((== 0) . crIvBytes) (cipherRecipeFor mech)
 
--- | Multipart streaming width: the recipe block width for cipher
--- rows (identical to the operation shape for CBC/ECB; 16 for the
--- CTR stream whose shape is unit), else the operation shape.
-streamBlock :: MechanismId -> CipherSpec -> Int
-streamBlock mech spec =
-  maybe (csBlock spec) crBlockBytes (cipherRecipeFor mech)
+-- | How many bytes an update with a part of the given length gives
+-- out. The bytes that a stream cipher buffers are given out already.
+cipherUpdateLength :: SlotCommon -> CipherSpec -> CipherDir -> Int -> Int
+cipherUpdateLength sc spec dir partLen
+  | isJust (streamModeOf (commonMech sc)) = partLen
+  | otherwise = fst (cipherUpdateSplit (commonMech sc) spec dir
+      (BS.length (bufferedOf sc) + partLen))
 
 -- | The parameters for a cipher effect: the init image until the
 -- slot has streamed, then the running chain value in its place. RC2
@@ -258,8 +286,8 @@ effectParamsFor sc = case chainIvOf sc of
 -- not a parameter image (13 bytes: 'decodeCtrParams' refuses it),
 -- not a CBC tail (16 bytes), not the ECB marker (empty), and never
 -- a valid init image (24 bytes) — and it never reaches the driver:
--- exhausted slots refuse nonempty input before planning, and an
--- empty final flushes with the init image ('finalParamsFor'). It
+-- exhausted slots refuse nonempty input before planning, and the
+-- final runs over no input with the init image ('finalParamsFor'). It
 -- serializes as an opaque chaining value, so save/restore preserves
 -- exhaustion verbatim.
 exhaustedCtrImage :: ByteString
@@ -290,9 +318,8 @@ ctrLengthCode DirEncrypt = CKR_DATA_LEN_RANGE
 ctrLengthCode DirDecrypt = CKR_ENCRYPTED_DATA_LEN_RANGE
 
 -- | The parameters for a cipher final's effect: the running chain,
--- except an exhausted slot flushes its (necessarily empty) buffer
--- with the init image — the marker is slot-local and no marker
--- byte ever reaches the driver.
+-- except an exhausted slot finishes with the init image — the marker
+-- is slot-local and no marker byte ever reaches the driver.
 finalParamsFor :: SlotCommon -> ByteString
 finalParamsFor sc
   | ctrSlotExhausted sc = commonParams sc
@@ -349,6 +376,7 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
       Right full ->
         let (streamable, _) =
               cipherUpdateSplit (commonMech sc) spec dir (BS.length full)
+            outLen = cipherUpdateLength sc spec dir (BS.length part)
             cap = case mIntent of
               Just (IntentBuffer n)
                 | n > fromIntegral (maxBound :: Int) -> maxBound
@@ -364,9 +392,9 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
             -- would keep the whole allocation alive behind a
             -- 16-byte retention price.
             lastBlock bs = BS.copy (BS.drop (max 0 (BS.length bs - block)) bs)
-        in if streamable > cap
+        in if outLen > cap
           then (ops, st, denyOutcome (mkDeny CKR_BUFFER_TOO_SMALL
-            ("update output needs " ++ show streamable ++ " bytes")))
+            ("update output needs " ++ show outLen ++ " bytes")))
           else case gateDataCall st sc of
             GateDeny d ->
               (removeSingle kind ops, st, denyOutcome d)
@@ -374,7 +402,7 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
               -- The gate spends auth only; the buffer is unchanged,
               -- so the preflighted bytes store directly (the old
               -- re-append could not fail here).
-              | streamable == 0 ->
+              | outLen == 0 ->
                   let sc'' = setBuffered full sc'
                   in ( insertOp (mkActiveCipher dir (setDualLink Nothing sc'') spec) ops
                      , st'
@@ -383,28 +411,26 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
                            ++ " bytes (" ++ show (BS.length (bufferedOf sc''))
                            ++ " total)"] [] Nothing
                      )
+              | isJust (streamModeOf (commonMech sc)) ->
+                  let sc'' = setOpenBytes (BS.length (bufferedOf sc))
+                        (setBuffered full sc')
+                  in ( insertOp (mkActiveCipher dir (setDualLink Nothing sc'') spec) ops
+                     , st'
+                     , StepOutcome CKR_OK
+                         [FxCipher dir (commonMech sc) (commonKey sc)
+                           (effectParamsFor sc) full]
+                         Nothing
+                         ["stream cipher update over " ++ show outLen
+                           ++ " bytes"] [] Nothing
+                     )
               | otherwise ->
                   let (streamBytes, retainBytes) = BS.splitAt streamable full
                       -- Independent copy per the retention rule
                       -- above (the suffix is tiny, 'full' is not).
                       scRetain = setBuffered (BS.copy retainBytes) sc'
-                      -- CTR chains the counter forward by whole
-                      -- blocks consumed (never the ciphertext tail:
-                      -- the chain stays a parameter image). A
-                      -- corrupt chain falls through to the CBC arm,
-                      -- whose non-image the recipe refuses on the
-                      -- next effect (fail closed; unreachable: init
-                      -- and every advance keep images valid).
-                      isCtr = case ctrRecipeFor (commonMech sc) of
-                        Just _ -> True
-                        Nothing -> False
-                      ctrChain = advanceCtrChain (effectParamsFor sc)
-                        (BS.length streamBytes `div` 16)
                       scAdv = case dir of
                         DirDecrypt
                           | isEcbMech -> setChainIv (Just BS.empty) scRetain
-                          | isCtr, Just img <- ctrChain ->
-                              setChainIv (Just img) scRetain
                           | otherwise -> setChainIv (Just (lastBlock streamBytes)) scRetain
                         DirEncrypt
                           | isEcbMech -> setChainIv (Just BS.empty) scRetain
@@ -479,22 +505,14 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
       , denyOutcome (mkDeny CKR_MECHANISM_INVALID
           "single-part cipher mechanism takes no multipart final")
       )
-    -- A CTR slot that consumed its last counter value refuses
-    -- a nonempty retained tail with the directional length code
-    -- (the tail needs one more counter value); an empty buffer
-    -- still finalizes. The refusal precedes the auth gate, like
-    -- the update refusal above.
-    (Nothing, False)
-      | ctrSlotExhausted sc, not (BS.null (bufferedOf sc)) ->
-          ( removeSingle kind ops
-          , st
-          , denyOutcome (mkDeny (ctrLengthCode dir)
-              "ctr counter exhausted: no counter value left for the retained input")
-          )
-      | otherwise -> case gateDataCall st sc of
+    (Nothing, False) -> case gateDataCall st sc of
       GateDeny d ->
         (removeSingle kind ops, st, denyOutcome d)
-      GateOk st' sc' -> case dir of
+      GateOk st' sc0 ->
+       let -- The updates of a stream cipher gave everything out.
+           sc' | isJust (streamModeOf (commonMech sc0)) = setBuffered BS.empty sc0
+               | otherwise = sc0
+       in case dir of
         DirEncrypt -> case encryptInput (commonMech sc') spec (bufferedOf sc') of
           Left d -> (removeSingle kind ops, st', denyOutcome d)
           Right padded ->
@@ -636,11 +654,43 @@ finishCipher fid ops kind name result intent = case withCipherSlot ops kind of
           , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
               ("cipher crypto failed: " ++ show err)))
 
+-- | Take the answer of a stream cipher update, which covers the open
+-- block again: what the caller gets, and the slot at the new position.
+-- Everything kept is a copy, never a view of the whole part.
+advanceStream
+  :: (StreamMode, Int) -> CipherDir -> SlotCommon -> ByteString
+  -> Either String (SlotCommon, ByteString)
+advanceStream (mode, width) dir sc raw
+  | BS.length raw /= BS.length input =
+      Left "stream cipher answer has another length than its input"
+  | whole == 0 = Right (keep sc, out)
+  -- Forced: an unevaluated chain would hold the whole part.
+  | Just !chain <- next = Right (keep (setChainIv (Just chain) sc), out)
+  | otherwise = Left "stream cipher position cannot move on"
+  where
+    input = bufferedOf sc
+    params = effectParamsFor sc
+    whole = BS.length input - BS.length input `mod` width
+    out = BS.drop (openBytesOf sc) raw
+    keep = setOpenBytes 0 . setBuffered (BS.copy (BS.drop whole input))
+    lastOf n = BS.takeEnd n . BS.take whole
+    next = case mode of
+      StreamCtr -> advanceCtrChain params (whole `div` width)
+      StreamChacha -> chachaNextImage params (whole `div` width)
+      StreamOfb -> Just (BS.packZipWith xor (lastOf width input) (lastOf width raw))
+      -- The register holds the last bytes of ciphertext, also where
+      -- the feedback is narrower than the register.
+      StreamCfb ->
+        let register = BS.length params
+            cipherText = if dir == DirEncrypt then raw else input
+        in Just (BS.copy (BS.takeEnd register
+             (params <> lastOf register cipherText)))
+
 -- | Finish a planned cipher update: write the streamed chunk through
 -- the output intent and advance the encrypt chaining value from
--- the answer (CBC: the ciphertext tail; CTR: the counter image
--- advanced by whole answer blocks; decrypt chaining and the ECB
--- marker advance at plan time, when their inputs are known). The
+-- the answer (CBC: the ciphertext tail; decrypt chaining and the ECB
+-- marker advance at plan time, when their inputs are known; stream
+-- ciphers: 'advanceStream'). The
 -- slot stays open with the retained suffix. Anything unexpected -
 -- a verdict, a resource, a short answer, an over-cap answer, a
 -- null intent (queries never execute) - terminates the slot
@@ -657,25 +707,10 @@ finishCipherUpdate fid ops kind name result intent = case withCipherSlot ops kin
       let block = csBlock spec
           isEcbMech =
             maybe False ((== 0) . crIvBytes) (cipherRecipeFor (commonMech sc))
-          isCtr = case ctrRecipeFor (commonMech sc) of
-            Just _ -> True
-            Nothing -> False
-          advance = case dir of
-            DirDecrypt -> const (Right sc)
-            DirEncrypt
-              | isEcbMech -> const (Right sc)
-              | otherwise -> advanceEncrypt
-          -- CTR advances the counter image by whole answer
-          -- blocks (updates always stream multiples of 16; a
-          -- ragged answer is a driver violation and fails
-          -- closed). CBC keeps the ciphertext-tail chaining.
-          advanceEncrypt raw
-            | isCtr, BS.length raw `mod` 16 == 0
-            , Just img <- advanceCtrChain (effectParamsFor sc)
-                (BS.length raw `div` 16) =
-                Right (setChainIv (Just img) sc)
-            | isCtr =
-                Left "cipher update answer is not a whole CTR block run"
+          advance raw
+            | Just mode <- streamModeOf (commonMech sc) =
+                advanceStream mode dir sc raw
+            | dir == DirDecrypt || isEcbMech = Right (sc, raw)
             | BS.length raw < block || block <= 0 =
                 Left "cipher update answer shorter than one block"
             -- The CBC tail is 16 bytes of a potentially 16 MiB
@@ -685,18 +720,18 @@ finishCipherUpdate fid ops kind name result intent = case withCipherSlot ops kin
             -- snapshots pin slot state). Same retention rule as
             -- the plan-time 'lastBlock' copy above.
             | otherwise = Right (setChainIv
-                (Just (BS.copy (BS.drop (BS.length raw - block) raw))) sc)
+                (Just (BS.copy (BS.drop (BS.length raw - block) raw))) sc, raw)
       in case result of
         GotBytes raw -> case advance raw of
           Left why ->
             (removeSingle kind ops, denyOutcome (mkDeny CKR_GENERAL_ERROR why))
-          Right scAdv ->
-            let (_, plan) = planOneShot (OpLive (Consumption 0)) name raw intent
+          Right (scAdv, out) ->
+            let (_, plan) = planOneShot (OpLive (Consumption 0)) name out intent
             in case opCode plan of
               CKR_OK ->
                 ( insertOp (mkActiveCipher dir scAdv spec) ops
                 , StepOutcome CKR_OK [] (Just plan)
-                    ["cipher update streamed " ++ show (BS.length raw)
+                    ["cipher update streamed " ++ show (BS.length out)
                       ++ " bytes"] [] Nothing
                 )
               _ -> (removeSingle kind ops, denyOutcome (mkDeny CKR_GENERAL_ERROR

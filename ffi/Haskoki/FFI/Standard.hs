@@ -416,8 +416,6 @@ import Haskoki.Operation
   , activeCipher
   , activeDigest
   , activeSlots
-  , bufferedOf
-  , commonMech
   , commonOf
   , dualLinkOf
   , emptySessionOps
@@ -435,7 +433,7 @@ import Haskoki.Operation
   , stagedOf
   , streamOf
   )
-import Haskoki.Operation.Cipher (cipherUpdateSplit)
+import Haskoki.Operation.Cipher (cipherUpdateLength)
 import Haskoki.Operation.Codec (decodeInitInput, decodeMsgNext, encodeCancelInput, encodeVerifyInput)
 import Haskoki.Operation.Message (MsgNext (..), endOpenMessage, lookupMessage)
 import Haskoki.Operation.Derive
@@ -6608,15 +6606,16 @@ reportUpdateShortLength
   :: StdInstance -> SessionId -> SlotKind -> ByteString -> Ptr CULong -> IO CULong
 reportUpdateShortLength inst sid kind part pLen = do
   m <- snapshotModel (siEnv inst)
-  case lookupSession m sid >>= \st -> lookupSingle (ssOps st) kind of
-    Just active -> case activeCipher active of
-      Just (dir, sc, spec) -> do
-        let total = BS.length (bufferedOf sc) + BS.length part
-            (streamable, _) = cipherUpdateSplit (commonMech sc) spec dir total
-        _ <- encodeLength pLen (fromIntegral streamable)
-        pure ckrBufferTooSmall
-      Nothing -> pure ckrGeneralError
+  case updateLength m sid kind part of
+    Just n -> encodeLength pLen (fromIntegral n) >> pure ckrBufferTooSmall
     Nothing -> pure ckrGeneralError
+
+-- | What an update with this part gives out from the live slot.
+updateLength :: Model -> SessionId -> SlotKind -> ByteString -> Maybe Int
+updateLength m sid kind part = do
+  st <- lookupSession m sid
+  (dir, sc, spec) <- lookupSingle (ssOps st) kind >>= activeCipher
+  pure (cipherUpdateLength sc spec dir (BS.length part))
 
 -- | Update size-query dialogue: dry-run the planner and report the
 -- streamable length WITHOUT committing or executing anything (no
@@ -6636,11 +6635,9 @@ runCryptoUpdateQuery inst sid kind func input regionName pLen = do
     Immediate _ -> do
       _ <- encodeLength pLen 0
       pure ckrOk
-    Execute _ (EffectCrypto fx) -> case fx of
-      FxCipher _ _ _ _ effectInput -> do
-        _ <- encodeLength pLen (fromIntegral (BS.length effectInput))
-        pure ckrOk
-      _ -> pure ckrGeneralError
+    Execute _ (EffectCrypto _) -> case updateLength m sid kind input of
+      Just n -> encodeLength pLen (fromIntegral n) >> pure ckrOk
+      Nothing -> pure ckrGeneralError
 
 -- | Initialize an encrypt operation over one key.
 haskokiStdEncryptInit
