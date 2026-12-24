@@ -62,9 +62,6 @@ B-blowfish	passed skipped test_operation_termination.py::test_c_encrypt_terminat
 B-blowfish	passed skipped test_operation_termination.py::test_c_encrypt_terminates_after_multipart[BLOWFISH_CBC_PAD]
 C-tls12	passed skipped test_tls12.py::TestTLS10PreMasterKeyGen::test_tls_key_and_mac_derive
 C-tls12	passed skipped test_tls12.py::TestTLS10PreMasterKeyGen::test_tls_key_and_mac_rejects_template_protection_conflict
-D-wtls	passed skipped test_wtls.py::TestWTLSPreMasterKeyGen::test_generate_pre_master_key
-D-wtls	passed skipped test_wtls.py::TestWTLSPreMasterKeyGen::test_generate_yields_non_zero_material
-D-wtls	passed skipped test_wtls.py::TestWTLSPreMasterKeyGen::test_two_generated_keys_differ
 G-destroyed-handle	passed skipped ckr/test_ckr_kem.py::TestDecapsulateKeyErrors::test_decapsulation_key_handle_invalid[destroyed]
 G-destroyed-handle	passed skipped ckr/test_ckr_wrap.py::TestUnwrapKeyErrors::test_unwrapping_key_handle_invalid[destroyed]
 G-destroyed-handle	passed skipped ckr/test_ckr_wrap.py::TestWrapKeyErrors::test_wrapping_key_handle_invalid

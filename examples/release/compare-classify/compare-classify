@@ -28,7 +28,6 @@ REASONS = {
     "A-msg-init-0x71": "the proxy refuses this message parameter shape (0x71)",
     "B-blowfish": "the proxy lists Blowfish but does not forward it",
     "C-tls12": "the proxy does not forward CKM_TLS_KEY_AND_MAC_DERIVE",
-    "D-wtls": "the proxy does not forward CKM_WTLS_PRE_MASTER_KEY_GEN",
     "E-boundary": "the proxy checks arguments in a different order",
     "F-collection": "the test only applies to one of the two setups",
     "G-destroyed-handle": "the proxy answers for a destroyed key itself, with a general code",
