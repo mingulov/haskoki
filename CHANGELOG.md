@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.8.0.0] - 2026-12-24
+
+A token for your own tests. Detail in
+[docs/release-notes-0.8.0.0.md](docs/release-notes-0.8.0.0.md).
+
+### Added
+
+- Bundles for x86-64 and aarch64 from glibc 2.34 on, and a demo image for both.
+- Live control of a loaded token: failing and slow calls, lost sessions, a pulled
+  or write-protected token, limits, PIN states (`haskoki-ctl live`).
+- `haskoki-ctl token new`, `token show` and `token reset`.
+- Several processes on one SQLite store.
+- `C_VerifySignature*`, `C_LoginUser`, `C_GetSessionValidationFlags`.
+- EdDSA with context and prehash, Edwards curves by name, HKDF extract alone,
+  the segment length and optional counter of SP 800-108.
+- `pin_tries`; any label for slot 0.
+- Pages about clients, pre-fork servers, p11scope and CI.
+
+### Changed
+
+- Usage attributes that a template leaves out are true where the key type has a
+  mechanism for them, for imported, unwrapped and derived keys too.
+- A key with `CKA_ALWAYS_AUTHENTICATE` is private by default, and never public.
+- CAST3 keys are 1 to 8 bytes.
+- Several return values and the PIN flags, see the notes.
+- Processes of 0.7 and 0.8 cannot share a store.
+
+### Fixed
+
+- Combined calls with `CKA_ALWAYS_AUTHENTICATE` keys, `CKA_ALLOWED_MECHANISMS`
+  for `CKM_PUB_KEY_FROM_PRIV_KEY`.
+- The PRF input of SP 800-108 follows the order of the caller.
+- Destroyed objects are erased from the database file.
+
+### Removed
+
+- The generated CKR matrix, proxy matrix and function contract pages.
+
 ## [0.7.2.0] - 2026-12-24
 
 Bug-fix release. Detail in

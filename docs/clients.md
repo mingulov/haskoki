@@ -34,7 +34,8 @@ standard allows it, but `openssl enc` through pkcs11-provider fails with
 
 These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
 
-- EdDSA with a context or prehash (Ed25519ctx, Ed25519ph, Ed448ph).
+- EdDSA with a context or prehash for a key whose `CKA_EC_PARAMS` is the OID; the
+  standard gives these to keys made with the curve name.
 - ECDH with a key derivation function other than `CKD_NULL` (`openssl cms` with
   EC keys).
 - `C_MessageEncryptInit` and `C_MessageDecryptInit` with AES-GCM or
@@ -48,8 +49,8 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
 - Three wrong PINs lock the user PIN. `pin_tries = 0` in the configuration never
   locks it.
 - `C_CreateObject` makes a secret or private key that is not extractable, unless
-  the template says so. A key derived from it by concatenation, XOR or extraction
-  cannot be extractable either.
+  the template says so. `CKM_EXTRACT_KEY_FROM_KEY` refuses such a key, and a key
+  derived from it by concatenation or XOR is not shorter and not extractable.
 - A key made without `CKA_SIGN`, `CKA_ENCRYPT` and so on can do what its type
   allows. An AES key can sign, because AES-CMAC exists.
 - `C_InitToken` cannot rename the token in slot 0 (`CKR_ARGUMENTS_BAD`). Give the
