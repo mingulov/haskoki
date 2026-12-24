@@ -198,11 +198,41 @@ A check belongs here when its failure means that a user of the module, the
 bundle or the image would see something wrong. Checks of documents, of other
 checks, or of the release process itself do not.
 
-Changing OpenSSL, compiler, or frozen dependencies requires rebuilding and
-qualifying the artifacts under a new release identity. Release files include
-toolchain records and component notices (`licenses/NOTICES.md` in the bundle).
+Release files include toolchain records and component notices
+(`licenses/NOTICES.md` in the bundle).
 
 If Cabal reports a missing C library `crypto`, check the OpenSSL prefix. If
 the release builder finds multiple `libhaskoki*.so` files, use a clean tree
-with one compiler. Update the freeze and run the required checks before
-committing a toolchain change.
+with one compiler.
+
+## Updating a dependency
+
+| What | Where to look | What to change |
+| --- | --- | --- |
+| OpenSSL | [releases](https://github.com/openssl/openssl/releases); the sum is in the `.sha256` file of the release | `Dockerfile`: `OPENSSL_VERSION`, `OPENSSL_SHA256` |
+| SQLite | [download page](https://sqlite.org/download.html), which gives the SHA3-256 | `Dockerfile`: `SQLITE_VERSION`, `SQLITE_YEAR`, `SQLITE_SHA3_256` |
+| GHC | [GHC releases](https://www.haskell.org/ghc/download.html); sums in `SHA256SUMS` beside the downloads | `Dockerfile`: `GHC_VERSION`, two sums |
+| cabal | [cabal-install downloads](https://downloads.haskell.org/~cabal/); sums in `SHA256SUMS` | `Dockerfile`: `CABAL_VERSION`, two sums |
+| Haskell packages | [Hackage](https://hackage.haskell.org) | `cabal.project.freeze`: the versions and `index-state` |
+| pkcs11-proxy-ng of the demo image | its releases | `docker/Dockerfile.demo`: commit and `Cargo.lock` sum |
+| pkcs11-check | its releases | `spec/pkcs11-check/PIN` and `docker/checker-requirements.txt` |
+| GitHub actions | Dependabot opens the pull request | merge it |
+| `almalinux:9`, `ubuntu:26.04`, `rust:1-trixie` | the tags move by themselves | nothing until a base is out of support |
+
+Nothing announces the first four: watch the releases of `openssl/openssl` and
+`sqlite/sqlite` on GitHub and subscribe to the GHC announcements.
+
+A new patch release of these needs only the lines above. A new line (OpenSSL
+4.2, GHC 9.16) can need more: the pages and comments that say "OpenSSL 4.1",
+`tested-with` and the version bounds in `haskoki.cabal`, and code.
+
+## A release with new dependencies
+
+1. Change the lines of the table.
+2. Build the image (`docker build -t haskoki-dev .`), remove `dist-newstyle`
+   and `dist-bundle`, and run `bash scripts/run-gates.sh`.
+3. `scripts/set-version.sh X.Y.Z.W`, then write the `CHANGELOG.md` section and
+   `docs/release-notes-X.Y.Z.W.md`. Check the sentence in
+   `docs/release-results.md`, and run `bash scripts/run-gates.sh static`.
+4. Open a pull request. After the merge publish as the
+   [publishing guide](publishing.md) says.
