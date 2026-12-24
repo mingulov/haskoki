@@ -1,4 +1,4 @@
-# frozen parity subset (0.3.0 re-freeze): <family>	<exact diff line> — 67 lines, diff.txt order
+# frozen parity subset (0.3.0 re-freeze): <family>	<exact diff line> — 70 lines, diff.txt order
 E-boundary	passed skipped ckr/test_ckr_derive.py::TestDeriveKeyErrors::test_key_type_inconsistent
 F-collection	passed skipped ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_empty_selector
 F-collection	passed skipped ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_no_operation
@@ -51,10 +51,13 @@ B-blowfish	passed skipped test_mech_negative.py::TestMissingPermission::test_reg
 B-blowfish	passed skipped test_mech_negative.py::TestMissingPermission::test_registry_decrypt_without_flag[BLOWFISH_CBC_PAD]
 B-blowfish	passed skipped test_mech_negative.py::TestMissingPermission::test_registry_encrypt_without_flag[BLOWFISH_CBC]
 B-blowfish	passed skipped test_mech_negative.py::TestMissingPermission::test_registry_encrypt_without_flag[BLOWFISH_CBC_PAD]
+B-blowfish	passed skipped test_mech_negative.py::TestMissingPermission::test_registry_unwrap_without_flag[BLOWFISH_CBC_PAD]
 B-blowfish	passed skipped test_mech_negative.py::TestWrongKeyType::test_registry_decrypt_wrong_key_type[BLOWFISH_CBC]
 B-blowfish	passed skipped test_mech_negative.py::TestWrongKeyType::test_registry_decrypt_wrong_key_type[BLOWFISH_CBC_PAD]
 B-blowfish	passed skipped test_mech_negative.py::TestWrongKeyType::test_registry_encrypt_wrong_key_type[BLOWFISH_CBC]
 B-blowfish	passed skipped test_mech_negative.py::TestWrongKeyType::test_registry_encrypt_wrong_key_type[BLOWFISH_CBC_PAD]
+B-blowfish	passed skipped test_mech_negative.py::TestWrongKeyType::test_registry_wrap_wrong_key_type[BLOWFISH_CBC_PAD]
+B-blowfish	passed skipped test_mech_wrap.py::TestMechWrapRoundtrip::test_wrap_unwrap_aes_key[BLOWFISH_CBC_PAD]
 B-blowfish	passed skipped test_operation_termination.py::test_c_encrypt_terminates_after_multipart[BLOWFISH_CBC]
 B-blowfish	passed skipped test_operation_termination.py::test_c_encrypt_terminates_after_multipart[BLOWFISH_CBC_PAD]
 C-tls12	passed skipped test_tls12.py::TestTLS10PreMasterKeyGen::test_tls_key_and_mac_derive
