@@ -43,7 +43,8 @@ import Haskoki.Model
 import Haskoki.Operation.Derive (encodeDeriveParams, encodeHkdfInfo, planDerive)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement
-  ( KeyDeny (..)
+  ( ckkAes
+  , KeyDeny (..)
   , KeyPlan (..)
   , PendingObject (..)
   , PendingWork (..)
@@ -203,11 +204,16 @@ caseParams = do
     (ecdhParamsValid r (encodeEcdhParams 0 "shared" p256Pub))
   assertBool "cofactor row takes the same params"
     (ecdhParamsValid (recipeOf "CKM_ECDH1_COFACTOR_DERIVE") good)
-  -- Every nonzero KDF selector names a deferred dimension: refused.
+  -- The X9.63 selectors (CKD_SHA*_KDF) are served, with shared
+  -- info; every other selector is refused.
+  mapM_ (\k ->
+    assertBool ("kdf served: " ++ show k)
+      (ecdhParamsValid r (encodeEcdhParams k "shared" p256Pub))
+    ) [2, 5, 6, 7, 8, 10, 11, 12, 13]
   mapM_ (\k ->
     assertBool ("kdf refused: " ++ show k)
       (not (ecdhParamsValid r (encodeEcdhParams k BS.empty p256Pub)))
-    ) [1, 2, 3, 9, 0x7fffffff]
+    ) [1, 3, 4, 9, 14, 23, 0x7fffffff]
   -- Framing faults refuse.
   assertBool "empty refused" (not (ecdhParamsValid r BS.empty))
   assertBool "truncated refused"
@@ -318,6 +324,11 @@ ecdhMech, ecdhCofMech :: MechanismId
 ecdhMech = MechanismId ckm_ECDH1_DERIVE
 ecdhCofMech = MechanismId ckm_ECDH1_COFACTOR_DERIVE
 
+expectLens :: String -> [Int] -> KeyPlan -> IO ()
+expectLens label want plan = case plan of
+  KeyEffect (PwDerive _ lens) _ -> assertEqual label want lens
+  other -> assertFailure (label ++ ": " ++ show other)
+
 expectDeny :: String -> ReturnCode -> KeyPlan -> IO ()
 expectDeny label code plan = case plan of
   KeyDenied (KeyDeny c _) -> assertEqual ("deny " ++ label) code c
@@ -361,6 +372,15 @@ casePlan = do
     (planDerive defaultRules m testSession ecdhMech baseHandle (blob p384Pub [derivedTmpl 32]))
   -- KDF selectors deny as bad mechanism parameters; malformed
   -- blobs deny at the frame.
+  -- A KDF has no natural output width: it gives what the
+  -- template asks for, past the secret width too; a generic
+  -- secret without a length takes the digest width.
+  let kdfBlob tmpls = encodeDeriveParams (encodeEcdhParams 6 "info" p256Pub) tmpls
+      planKdf tmpls = planDerive defaultRules m testSession ecdhMech baseHandle (kdfBlob tmpls)
+  expectLens "kdf long generic" [100] (planKdf [derivedTmpl 100])
+  expectLens "kdf default width" [32] (planKdf [derivedTmplNoLen])
+  expectDeny "kdf AES needs a length" CKR_TEMPLATE_INCOMPLETE (planKdf
+    [[ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes) ]])
   expectDeny "kdf selector" CKR_MECHANISM_PARAM_INVALID
     (planDerive defaultRules m testSession ecdhMech baseHandle
       (encodeDeriveParams (encodeEcdhParams 1 BS.empty p256Pub) [derivedTmpl 32]))

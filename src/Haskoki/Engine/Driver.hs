@@ -256,7 +256,7 @@ import Haskoki.Engine.Driver.Des3Mac
 import Haskoki.Engine.Driver.Digest (digestAlgFor)
 import Haskoki.Engine.Driver.Dh (dhParamsFor, isDhMech, runDh)
 import Haskoki.Engine.Driver.Dsa (dsaRefusal, dsaSpecFor, isDsaMech)
-import Haskoki.Engine.Driver.Ecdh (ecdhParamsFor, isEcdhMech, runEcdh)
+import Haskoki.Engine.Driver.Ecdh (ecdhKdfFor, ecdhParamsFor, isEcdhMech, runEcdh)
 import Haskoki.Engine.Driver.Ecdsa
   ( ecCurveOfKey
   , ecdsaRefusal
@@ -1019,7 +1019,7 @@ runEffect env resolve fx = case fx of
     , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
         "driver: ECDH derive takes no info string"))
     | Just (spec, peer) <- ecdhParamsFor mech params -> withKey resolve mkey $ \key ->
-        runEcdh env spec key peer outLen
+        runEcdh env spec (ecdhKdfFor params) key peer outLen
     | isEcdhMech mech -> pure (GotCryptoError (CryptoFailed
         "driver: ECDH mechanism parameters rejected by the recipe"))
     | isDhMech mech

@@ -49,6 +49,8 @@ module Haskoki.Recipe.Ecdh
   , encodeEcdhParams
   , decodeEcdhParams
   , ecdhParamsValid
+  , ecdhKdfStem
+  , ecdhKdfServed
   , ecdhSecretWidth
   , ecdhSecretWidthMax
   , ecdhPeerWidth
@@ -61,6 +63,7 @@ module Haskoki.Recipe.Ecdh
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.List (find)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
@@ -122,13 +125,27 @@ decodeEcdhParams bs = do
         then Nothing
         else pure (kdf, shared, peer)
 
--- | ECDH parameter validation: the null-KDF selector (code 0) with
--- a non-empty peer key. Shared data is accepted and ignored under
--- the null KDF. Every nonzero KDF selector is refused (deferred
--- dimension, named in the mechanisms.json honesty notes).
+-- | The digest of an X9.63 KDF selector. The selector in the
+-- frame is the @CKD_*@ value (@CKD_SHA*_KDF@ and
+-- @CKD_SHA3_*_KDF@); code 0 is @CKD_NULL@ and has no digest.
+ecdhKdfStem :: Int -> Maybe Text
+ecdhKdfStem code = lookup code
+  [ (0x02, "SHA_1"), (0x05, "SHA224"), (0x06, "SHA256")
+  , (0x07, "SHA384"), (0x08, "SHA512"), (0x0a, "SHA3_224")
+  , (0x0b, "SHA3_256"), (0x0c, "SHA3_384"), (0x0d, "SHA3_512")
+  ]
+
+-- | Is this KDF selector served?
+ecdhKdfServed :: Int -> Bool
+ecdhKdfServed code = code == 0 || isJust (ecdhKdfStem code)
+
+-- | ECDH parameter validation: a served KDF selector with a
+-- non-empty peer key. Shared data goes into the X9.63 KDF; under
+-- the null KDF it is accepted and ignored. Every other selector is
+-- refused.
 ecdhParamsValid :: EcdhRecipe -> ByteString -> Bool
 ecdhParamsValid _ params = case decodeEcdhParams params of
-  Just (0, _, peer) -> not (BS.null peer)
+  Just (kdf, _, peer) -> ecdhKdfServed kdf && not (BS.null peer)
   _ -> False
 
 -- | Coordinate width in bytes for a covered curve name

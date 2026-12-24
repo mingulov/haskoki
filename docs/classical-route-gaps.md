@@ -81,17 +81,18 @@ records that split; the gap rows name what each hop refuses.
 
 ## ECDH
 
-Two header mechanisms share the agreement parameter shape; only the
-null-KDF selector is served. Montgomery bases agree under the plain
-mechanism only. Shared data is accepted and ignored under the null
-KDF (pinned, not a gap).
+Two header mechanisms share the agreement parameter shape; `CKD_NULL`
+and the X9.63 KDF with SHA-1, SHA-2 and SHA-3 are served. Montgomery
+bases agree under the plain mechanism only. Shared data goes into the
+KDF; it is accepted and ignored under the null KDF (pinned, not a
+gap).
 
 | Route | Recipe | Registry | Driver | Backend | Tests | Gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Plain derive (`CKM_ECDH1_DERIVE`) | `core/Haskoki/Recipe/Ecdh.hs:210` (`ecdhRecipes`, cofactor flag `False`) | `core/Haskoki/Registry/Tables.hs:850` (`ecdhDescs`) | `src/Haskoki/Engine/Driver/Ecdh.hs:38` (`ecdhParamsFor`) + `src/Haskoki/Engine/Driver.hs:1001` (`FxDerive` ECDH arm) + `src/Haskoki/Engine/Driver/Ecdh.hs:57` (`runEcdh`) | `src/Haskoki/Engine/Backend.hs:1067` (`ecdhDerive`) + `src/Haskoki/Engine/OpenSSL4.hs:894` + `tests/synthetic/Haskoki/Engine/Synthetic.hs:372` | `tests/recipes/RecipeEcdhSpec.hs:93` + `tests/engine/OpenSSL/Agreement.hs:56` (`caseEcdhVectors`) + `tests/engine/SyntheticSpec.hs:2147` (`caseEcdh`) | Served null-KDF only |
+| Plain derive (`CKM_ECDH1_DERIVE`) | `core/Haskoki/Recipe/Ecdh.hs:210` (`ecdhRecipes`, cofactor flag `False`) | `core/Haskoki/Registry/Tables.hs:850` (`ecdhDescs`) | `src/Haskoki/Engine/Driver/Ecdh.hs:38` (`ecdhParamsFor`) + `src/Haskoki/Engine/Driver.hs:1001` (`FxDerive` ECDH arm) + `src/Haskoki/Engine/Driver/Ecdh.hs:57` (`runEcdh`) | `src/Haskoki/Engine/Backend.hs:1067` (`ecdhDerive`) + `src/Haskoki/Engine/OpenSSL4.hs:894` + `tests/synthetic/Haskoki/Engine/Synthetic.hs:372` | `tests/recipes/RecipeEcdhSpec.hs:93` + `tests/engine/OpenSSL/Agreement.hs:56` (`caseEcdhVectors`) + `tests/engine/SyntheticSpec.hs:2147` (`caseEcdh`) | Served: `CKD_NULL` and X9.63 |
 | Cofactor derive (`CKM_ECDH1_COFACTOR_DERIVE`) | Same table, cofactor flag `True` (`core/Haskoki/Recipe/Ecdh.hs:210`) | Same group (`core/Haskoki/Registry/Tables.hs:850`) | Same arms; spec is `EcdhCofactor` (`src/Haskoki/Engine/Driver/Ecdh.hs:38`) | Same entries; cofactor threaded to libcrypto (`src/Haskoki/Engine/OpenSSL4.hs:894`) | Same suites as plain | Served over prime curves; Montgomery cofactor absent (ECDH-3) |
 | ECDH-1: MQV derive | `core/Haskoki/Recipe/Ecdh.hs:36` (deferred list: absent from both pinned providers) | — | — | No MQV key exchange in either pinned provider | `spec/mechanisms.json:25270` (`CKM_ECMQV_DERIVE`) `unsupported-with-reason` | absent |
-| ECDH-2: non-null KDF selectors | `core/Haskoki/Recipe/Ecdh.hs:5` (null-KDF only; every other selector names a deferred dimension) | — | Driver guards on the recipe (`src/Haskoki/Engine/Driver/Ecdh.hs:38`); malformed params refuse (`src/Haskoki/Engine/Driver.hs:1003`) | — | Recipe spec pins null-KDF mapping + refusals (`tests/recipes/RecipeEcdhSpec.hs:93`) | refused by design (deferred dimension) |
+| ECDH-2: SP 800-56A and BLAKE2b KDF selectors | `core/Haskoki/Recipe/Ecdh.hs` (`ecdhKdfStem`: X9.63 selectors only) | — | Driver guards on the recipe (`src/Haskoki/Engine/Driver/Ecdh.hs`) | — | `tests/recipes/RecipeEcdhSpec.hs` pins the refusals | refused |
 | ECDH-3: cofactor over Montgomery curves | `core/Haskoki/Recipe/Ecdh.hs:16` (named gap: clamping clears the cofactor; no PKCS#11 definition for the composed op) | — | — | Cofactor over XDH refuses typed (`src/Haskoki/Engine/OpenSSL4.hs:910`) | — | absent (plain Montgomery served; cofactor has no route) |
 
 ## EdDSA

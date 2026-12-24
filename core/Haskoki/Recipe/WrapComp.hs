@@ -82,7 +82,7 @@ import Data.Word (Word64)
 import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Der (derOctet, montgomerySpkiFields, spkiPoint, unwrapEcPoint)
-import Haskoki.Recipe.Ecdh (curveWidthOfName, xdhCurveOfDer, xdhSecretWidth)
+import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhKdfServed, xdhCurveOfDer, xdhSecretWidth)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -170,10 +170,9 @@ decodeWrapCompEcdhParams bs = do
 wrapCompAesBitsSet :: [Int]
 wrapCompAesBitsSet = [128, 192, 256]
 
--- | Parameter validation: the null-KDF selector (code 0) with a
--- served AES strength. Shared data is accepted and ignored under
--- the null KDF (the ECDH1 rule). Every nonzero KDF selector and
--- every off-set strength is refused, never silently downgraded.
+-- | Parameter validation: a served KDF selector (the ECDH1 rule)
+-- with a served AES strength. Every other selector and every
+-- off-set strength is refused, never silently downgraded.
 wrapCompEcdhParamsValid :: WrapCompEcdhRecipe -> ByteString -> Bool
 wrapCompEcdhParamsValid _ params =
   wrapCompEcdhParamsWellFormed params && wrapCompEcdhKdfServed params
@@ -188,19 +187,18 @@ wrapCompEcdhParamsWellFormed params = case decodeWrapCompEcdhParams params of
   Just (_, _, bits) -> bits `elem` wrapCompAesBitsSet
   _ -> False
 
--- | The null-KDF selector (code 0) is the only served KDF,
--- mirroring the served @CKM_ECDH1_DERIVE@ stance.
+-- | The KDF selectors of @CKM_ECDH1_DERIVE@ are served.
 wrapCompEcdhKdfServed :: ByteString -> Bool
 wrapCompEcdhKdfServed params = case decodeWrapCompEcdhParams params of
-  Just (0, _, _) -> True
+  Just (kdf, _, _) -> ecdhKdfServed kdf
   _ -> False
 
 -- | The KEK length in bytes for validated parameters ('Nothing'
 -- for anything the recipe refuses).
 wrapCompAesBytes :: ByteString -> Maybe Int
 wrapCompAesBytes params = case decodeWrapCompEcdhParams params of
-  Just (0, _, bits)
-    | bits `elem` wrapCompAesBitsSet -> Just (bits `div` 8)
+  Just (kdf, _, bits)
+    | ecdhKdfServed kdf && bits `elem` wrapCompAesBitsSet -> Just (bits `div` 8)
   _ -> Nothing
 
 -- | The row's wrapping-key type gate over a numeric @CKK_*@ id.
