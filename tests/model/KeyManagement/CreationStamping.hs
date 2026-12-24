@@ -572,7 +572,7 @@ unwrapPending :: String -> KeyPlan -> IO (Map.Map AttributeType AttributeValue)
 unwrapPending tag plan = case plan of
   KeyEffect (PwUnwrap po _) _ -> pure (poAttrs po)
   KeyEffect (PwUnwrapRaw po) _ -> pure (poAttrs po)
-  KeyEffect (PwUnwrapKw po) _ -> pure (poAttrs po)
+  KeyEffect (PwUnwrapZeros po _) _ -> pure (poAttrs po)
   KeyEffect (PwUnwrapPad8 po) _ -> pure (poAttrs po)
   KeyEffect (PwUnwrapTail po _ _) _ -> pure (poAttrs po)
   other -> assertFailure (tag ++ " unwrap plan is not an effect: " ++ show other) >> undefined
@@ -1334,7 +1334,7 @@ caseWrapWithTrustedNotKept = withSynth $ \answer -> do
         PwGeneratePair a b -> pure [poAttrs a, poAttrs b]
         PwEncaps po _ _ -> pure [poAttrs po]
         PwDecaps po -> pure [poAttrs po]
-        PwUnwrapKw po -> pure [poAttrs po]
+        PwUnwrapZeros po _ -> pure [poAttrs po]
         PwDerive pos _ -> pure (map poAttrs pos)
         PwDerivePub po _ -> pure [poAttrs po]
         other -> assertFailure (label ++ " pending: " ++ show other)

@@ -702,7 +702,7 @@ static void refusalCodeChecks(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   CK_MECHANISM kw[] = {
     { CKM_AES_KEY_WRAP, NULL_PTR, 0 },
     { CKM_AES_KEY_WRAP_KWP, NULL_PTR, 0 },
-    { CKM_AES_CBC, iv, sizeof(iv) },
+    { CKM_AES_CBC_PAD, iv, sizeof(iv) },
   };
   size_t i;
   CK_RV rv = f->C_GenerateKey(sess, &gen, kekT, 5, &kek);
@@ -4533,14 +4533,14 @@ int main(int argc, char **argv) {
     CHECKC(rv == CKR_MECHANISM_INVALID, "WrapKey PAD mech refused");
     blobLen = 0;
     rv = f->C_WrapKey(wsess, &wm, wrapKey, targetKey, NULL_PTR, &blobLen);
-    CHECKC(rv == CKR_OK && blobLen == 32, "wrap size query reports 32");
-    blobLen = 16;
+    CHECKC(rv == CKR_OK && blobLen == 16, "wrap size query reports 16");
+    blobLen = 8;
     rv = f->C_WrapKey(wsess, &wm, wrapKey, targetKey, blob, &blobLen);
-    CHECKC(rv == CKR_BUFFER_TOO_SMALL && blobLen == 32,
-           "short wrap buffer reports 32");
+    CHECKC(rv == CKR_BUFFER_TOO_SMALL && blobLen == 16,
+           "short wrap buffer reports 16");
     blobLen = sizeof(blob);
     rv = f->C_WrapKey(wsess, &wm, wrapKey, targetKey, blob, &blobLen);
-    CHECKC(rv == CKR_OK && blobLen == 32, "wrap yields 32 bytes");
+    CHECKC(rv == CKR_OK && blobLen == 16, "wrap yields 16 bytes");
     probeLen = sizeof(probe);
     rv = f->C_WrapKey(wsess, &wm, targetKey, sealedKey, probe, &probeLen);
     CHECKC(rv == CKR_KEY_FUNCTION_NOT_PERMITTED,
@@ -4657,26 +4657,14 @@ int main(int argc, char **argv) {
                    memcmp(pt, "wrap-proved", 11) == 0,
                "target decrypts unwrapped-key ciphertext");
       }
-      /* Deterministic padding tamper (flipping the last ciphertext byte
-       * randomizes the last plaintext block and leaves valid padding
-       * about 1 time in 256).  The 16-byte key wraps to 32 bytes: one
-       * data block then a full block of 16 x 0x10 padding.  In CBC
-       * P_last = D(C_last) xor C_prev, so XOR-ing 0x10 into the final
-       * byte of the previous block turns the pad byte into 0x00, never
-       * valid padding. */
-      blob[blobLen - 17] ^= 0x10;
+      /* Zero padding carries no check: only the framing can refuse. */
       {
         CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_UnwrapKey(wsess, &um, wrapKey, blob, blobLen,
+        rv = f->C_UnwrapKey(wsess, &um, wrapKey, blob, blobLen - 1,
                             dtmpl, 6, &bad);
-        CHECKC(rv == CKR_WRAPPED_KEY_INVALID, "tampered blob refused");
+        CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE, "ragged blob refused");
         CHECKC(bad == 0, "refused unwrap writes no handle");
-        if (rv != CKR_WRAPPED_KEY_INVALID) {
-          printf("crypto: diag: unwrap tamper rv=0x%lx blobLen=%lu\n",
-                 (unsigned long) rv, (unsigned long) blobLen);
-        }
       }
-      blob[blobLen - 17] ^= 0x10;
     }
     /* AES-KW wrap/unwrap: the 16-byte target wraps to 24 (+8 IV);
      * KWP agrees on block-aligned input and unwraps the same way. */

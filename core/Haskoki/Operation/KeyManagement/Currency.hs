@@ -89,7 +89,7 @@ workFunction work = case work of
   PwUnwrap _ WrapOrdinary -> F_UnwrapKey
   PwUnwrap _ WrapAuthenticated -> F_UnwrapKeyAuthenticated
   PwUnwrapRaw {} -> F_UnwrapKey
-  PwUnwrapKw {} -> F_UnwrapKey
+  PwUnwrapZeros {} -> F_UnwrapKey
   PwUnwrapPad8 {} -> F_UnwrapKey
   PwUnwrapTail {} -> F_UnwrapKey
   PwDerive {} -> F_DeriveKey
@@ -147,7 +147,7 @@ pendingObjects pw = case pw of
   PwBlobOut _ _ -> []
   PwUnwrap k _ -> [k]
   PwUnwrapRaw k -> [k]
-  PwUnwrapKw k -> [k]
+  PwUnwrapZeros k _ -> [k]
   PwUnwrapPad8 k -> [k]
   PwUnwrapTail k _ _ -> [k]
   PwDerive pos _ -> pos
@@ -223,7 +223,7 @@ keyPairCompatible (PwBlobOut _ WrapAuthenticated) (FxAuthWrap {}) = True
 keyPairCompatible (PwUnwrap _ WrapOrdinary) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrap _ WrapAuthenticated) (FxAuthUnwrap {}) = True
 keyPairCompatible (PwUnwrapRaw _) (FxUnwrap {}) = True
-keyPairCompatible (PwUnwrapKw _) (FxUnwrap {}) = True
+keyPairCompatible (PwUnwrapZeros _ _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapPad8 _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapTail {}) (FxUnwrap {}) = True
 keyPairCompatible (PwEncaps {}) (FxKemEncaps {}) = True
@@ -315,12 +315,12 @@ finishWork model st pw res
   -- is consumed by the backend): no PKCS#7 framing to strip.
   (PwUnwrapRaw po, GotBytes bs) ->
     publishUnwrap bs po
-  -- AES-KW answers the zero-padded key (PKCS#11 v3.2 section
-  -- 6.16.3).
-  (PwUnwrapKw po, GotBytes bs)
+  -- AES-KW and AES-CBC answer the zero-padded key (PKCS#11 v3.2
+  -- sections 6.16.3 and 6.10.5).
+  (PwUnwrapZeros po width, GotBytes bs)
     | Map.lookup AttrClass (poAttrs po) == Just (ValULong ckoPrivateKey) ->
-        publishUnwrap (dropKwPadding bs) po
-    | otherwise -> case cutKwSecret (poAttrs po) bs of
+        publishUnwrap (dropZeroPadding width bs) po
+    | otherwise -> case cutPaddedSecret width (poAttrs po) bs of
         Just mat -> publishUnwrap mat po
         Nothing -> Reject Rejection
           { rejCode = CKR_WRAPPED_KEY_LEN_RANGE
@@ -522,24 +522,24 @@ finishWork model st pw res
           Just (ValULong n) -> n == fromIntegral (BS.length mat)
           _ -> True
 
--- | A private key encoding without the zero padding AES-KW added: at
--- most 7 zero bytes after the outer SEQUENCE. Anything else stays
--- and fails the import.
-dropKwPadding :: ByteString -> ByteString
-dropKwPadding bs = case tlv bs of
+-- | A private key encoding without the zero padding of the wrap: at
+-- most one byte less than the block, after the outer SEQUENCE.
+-- Anything else stays and fails the import.
+dropZeroPadding :: Int -> ByteString -> ByteString
+dropZeroPadding width bs = case tlv bs of
   Just (0x30, _, rest)
-    | BS.length rest <= 7, BS.all (== 0) rest ->
+    | BS.length rest < width, BS.all (== 0) rest ->
         BS.take (BS.length bs - BS.length rest) bs
   _ -> bs
 
 -- | A secret key cut to the length that the template gives:
 -- @CKA_VALUE_LEN@, else the fixed length of the key type, else all
--- @n@ bytes. The padding is at most 7 bytes, so a length below
--- @n-7@ or above @n@ is refused, and so is a length that the key
--- type does not have.
-cutKwSecret :: Map.Map AttributeType AttributeValue -> ByteString -> Maybe ByteString
-cutKwSecret attrs bs
-  | want >= max 1 (n - 7), want <= n, maybe True (want `elem`) lengths =
+-- @n@ bytes. The padding is less than one block, so a length of
+-- @n-width@ or below, or above @n@, is refused, and so is a length
+-- that the key type does not have.
+cutPaddedSecret :: Int -> Map.Map AttributeType AttributeValue -> ByteString -> Maybe ByteString
+cutPaddedSecret width attrs bs
+  | want >= max 1 (n - toInteger width + 1), want <= n, maybe True (want `elem`) lengths =
       Just (BS.take (fromInteger want) bs)
   | otherwise = Nothing
   where

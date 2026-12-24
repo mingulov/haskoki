@@ -2569,12 +2569,12 @@ caseWrapRoundtrip = withSynth $ \answer -> do
   case planWrapKey m2 st aesCbcMech iv16 wrapH targetH IntentNull of
     KeyImmediate (Immediate c) -> do
       assertEqual "wrap query length"
-        [NativeOutput (RegionBytes "wrapped" IntentNull) (encodeValue (ValULong 32))]
+        [NativeOutput (RegionBytes "wrapped" IntentNull) (encodeValue (ValULong 16))]
         (pcOutputs c)
       assertEqual "query publishes nothing" (StateDelta []) (pcDelta c)
     other -> assertFailure ("wrap query is not an Immediate commit: " ++ show other)
   -- Wrap for real.
-  blob <- case planWrapKey m2 st aesCbcMech iv16 wrapH targetH (IntentBuffer 32) of
+  blob <- case planWrapKey m2 st aesCbcMech iv16 wrapH targetH (IntentBuffer 16) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork m2 st pw res of
@@ -2585,7 +2585,7 @@ caseWrapRoundtrip = withSynth $ \answer -> do
             o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
         other -> assertFailure ("wrap finish must commit, got: " ++ show other) >> undefined
     other -> assertFailure ("wrap plan is not an effect: " ++ show other) >> undefined
-  assertEqual "wrapped length" 32 (BS.length blob)
+  assertEqual "wrapped length" 16 (BS.length blob)
   assertBool "blob differs from plaintext" (blob /= targetMat)
   -- Unwrap under a fresh template: material back, attributes landed.
   let tmpl =
