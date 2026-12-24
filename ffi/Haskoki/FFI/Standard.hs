@@ -547,10 +547,12 @@ import Haskoki.Runtime.Live
   , Output (..)
   , Watch
   , attributeAnswer
+  , attributeFired
   , checkFile
   , countCall
   , currentSettings
   , forSlot
+  , mechanismFired
   , mechanismHidden
   , newWatch
   , noEffects
@@ -2107,13 +2109,20 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
             let code = CULong (maybe 0 fromIntegral (efFail effect))
                 (output, amount) = case efOutput effect of
                   Nothing -> (0, 0)
-                  Just (Longer n) -> (1, n)
-                  Just (Length n) -> (2, n)
-                  Just Flip -> (3, 0)
+                  Just (Longer n, _) -> (1, n)
+                  Just (Length n, _) -> (2, n)
+                  Just (Flip, _) -> (3, 0)
             pokeArray pEffect
               [ fromIntegral (efDelay effect), if efCrash effect then 1 else 0
               , maybe 0 (const 1) (efReport effect), maybe 0 fromIntegral (efReport effect)
               , output, fromIntegral amount ]
+            -- live_effect.fired: 96 bytes after the six words.
+            forM_ (efOutput effect) $ \(_, text) ->
+              pokeArray (castPtr pEffect `plusPtr` 48)
+                (map (fromIntegral . ord) (take 95 text ++ "\0") :: [Word8])
+            forM_ (efFired effect) $ \text -> liveRow inst name
+              (fromMaybe (if efCrash effect then 0 else fromMaybe 0 (efReport effect)) (efFail effect))
+              "rule" text
             when (kind == 2 && code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING]) $
               endAfterError inst (SessionId (fromIntegral handle)) name
             pure code
@@ -2167,15 +2176,34 @@ liveSettings inst slot = case siLive inst of
   Nothing -> pure noEffects
   Just (LiveControl watch _) -> currentSettings watch (unSlotId <$> slot)
 
-foreign export ccall "haskoki_std_live_hidden" haskokiStdLiveHidden
-  :: StablePtr StdInstance -> CULong -> CULong -> IO CInt
+foreign export ccall "haskoki_std_live_fired" haskokiStdLiveFired
+  :: StablePtr StdInstance -> CString -> CString -> IO ()
 
--- | Whether the control file hides a mechanism of a slot (1 or 0).
-haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> IO CInt
-haskokiStdLiveHidden ctx (CULong slot) (CULong mech) = do
+-- | The trace row of an @output@ rule, once the call has given out bytes.
+haskokiStdLiveFired :: StablePtr StdInstance -> CString -> CString -> IO ()
+haskokiStdLiveFired ctx pName pRule = do
+  r <- try $ do
+    inst <- deRefStablePtr ctx
+    name <- BC8.unpack <$> BS.packCString pName
+    text <- BC8.unpack <$> BS.packCString pRule
+    liveRow inst name 0 "rule" text
+  either (\(_ :: SomeException) -> pure ()) pure r
+
+foreign export ccall "haskoki_std_live_hidden" haskokiStdLiveHidden
+  :: StablePtr StdInstance -> CULong -> CULong -> CString -> IO CInt
+
+-- | Whether the control file hides a mechanism of a slot (1 or 0). With
+-- the name of the function that asks, the trace tells which rule did it.
+haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> CString -> IO CInt
+haskokiStdLiveHidden ctx (CULong slot) (CULong mech) pName = do
   inst <- deRefStablePtr ctx
   settings <- liveSettings inst (Just (SlotId (fromIntegral slot)))
-  pure (if mechanismHidden settings mech then 1 else 0)
+  let hides = mechanismHidden settings mech
+  when (hides && pName /= nullPtr) $ forM_ (siLive inst) $ \(LiveControl watch _) -> do
+    name <- BC8.unpack <$> BS.packCString pName
+    text <- mechanismFired watch (Just (fromIntegral slot)) name mech
+    forM_ text (liveRow inst name (if name == "C_GetMechanismInfo" then 0x70 else 0) "rule")
+  pure (if hides then 1 else 0)
 
 -- | Bring sessions, slots and switches in line with a new version of
 -- the control file, each slot with the settings that hold for it.
@@ -2213,11 +2241,15 @@ applyLive ctx inst configured old new = do
 -- | One trace row about the control file, written out at once: whoever
 -- edits the file is looking for it now.
 liveTrace :: StdInstance -> String -> IO ()
-liveTrace inst why = do
+liveTrace inst = liveRow inst "control.file" (returnCodeToRV CKR_OK) "rejected"
+
+-- | Function, return code, disposition and reason of such a row.
+liveRow :: StdInstance -> String -> Word32 -> String -> String -> IO ()
+liveRow inst name code disposition why = do
   tracer <- readTVarIO (envTracer (siEnv inst))
   forM_ tracer $ \tr -> do
     _ <- emitTrace tr TraceEvent
-      { teFunction = "control.file"
+      { teFunction = name
       , teInterface = "3.2"
       , teMechanism = Nothing
       , teSession = Nothing
@@ -2225,12 +2257,12 @@ liveTrace inst why = do
       , teJob = Nothing
       , teInputLen = 0
       , teOutputLen = 0
-      , teCkr = returnCodeToRV CKR_OK
-      , teDisposition = "rejected"
+      , teCkr = code
+      , teDisposition = disposition
       , teReason = why
       , teMode = "sync"
       , teSecret = Nothing
-      } (returnCodeToRV CKR_OK)
+      } code
     drainEnvTracer (siEnv inst)
 
 -- | Internal Haskell release-interpreter seam. Production uses the backend
@@ -3881,8 +3913,9 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
       then pure ckrArgsBad
       else do
         m0 <- snapshotModel (siEnv inst)
-        rule <- (`attributeAnswer` ckaId) <$>
-          liveSettings inst (ssSlot <$> lookupSession m0 sid)
+        let slot = ssSlot <$> lookupSession m0 sid
+        found <- (`attributeAnswer` ckaId) <$> liveSettings inst slot
+        let rule = fst <$> found
         real <- case known of
           Just t -> do
             m <- withComputed inst [t] (Just (CULong o)) m0
@@ -3891,6 +3924,12 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
             -- The object still has to be there.
             Just (AnswerValue _) -> readAttr inst m0 AttrClass
             _ -> pure (Right (Left ckrAttrTypeInvalid))
+        let changed = case (real, rule) of
+              (Right (Left _), Just (AnswerLength _)) -> False
+              (Right _, Just _) -> True
+              _ -> False
+        when changed $ forM_ ((,) <$> found <*> siLive inst) $ \((_, text), LiveControl watch _) ->
+          attributeFired watch (unSlotId <$> slot) text >>= liveRow inst "C_GetAttributeValue" 0 "rule"
         case (real, rule) of
           (Left rv, _) -> pure rv
           (Right _, Just AnswerMissing) -> unavailable ckrAttrTypeInvalid

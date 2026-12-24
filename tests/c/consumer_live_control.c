@@ -62,10 +62,13 @@ static void live(const char *text) {
   if (rename(g_tmp, g_live) != 0) die("rename");
 }
 
+static long g_trace_from; /* where the rows of this run begin */
+
 static void setup(void) {
   char text[640];
   char pattern[] = "/tmp/haskoki-live-XXXXXX";
   const char *given = getenv("HASKOKI_LIVE_DIR");
+  FILE *f;
   g_proxied = given != NULL;
   if (!given && !mkdtemp(pattern)) die("mkdtemp");
   snprintf(g_dir, sizeof(g_dir), "%s", given ? given : pattern);
@@ -81,10 +84,13 @@ static void setup(void) {
   write_file(g_cfg, text);
   unlink(g_live);
   if (setenv("HASKOKI_CONFIG", g_cfg, 1) != 0) die("setenv");
+  f = fopen(g_trace, "r"); /* a proxy daemon appends to an older one */
+  if (f && fseek(f, 0, SEEK_END) == 0) g_trace_from = ftell(f);
+  if (f) fclose(f);
 }
 
 static int trace_has(const char *text) {
-  static char buf[1 << 16];
+  static char buf[1 << 20];
   size_t n;
   FILE *f = fopen(g_trace, "r");
   if (!f) return 0;
@@ -92,6 +98,23 @@ static int trace_has(const char *text) {
   fclose(f);
   buf[n] = 0;
   return strstr(buf, text) != NULL;
+}
+
+/* Whether the trace has a row for this rule on this function. */
+static int hit(const char *function, const char *rule) {
+  char row[256];
+  FILE *f = fopen(g_trace, "r");
+  int found = 0;
+  char line[1024];
+  if (f) fseek(f, g_trace_from, SEEK_SET);
+  snprintf(row, sizeof(row), "\"disposition\":\"rule\",\"reason\":\"%s\"", rule);
+  while (f && !found && fgets(line, sizeof(line), f)) {
+    char name[128];
+    snprintf(name, sizeof(name), "\"function\":\"%s\"", function);
+    found = strstr(line, row) != NULL && strstr(line, name) != NULL;
+  }
+  if (f) fclose(f);
+  return found;
 }
 
 /* ---------- small client helpers ---------- */
@@ -246,6 +269,9 @@ static void rules(void) {
   CHECK(sign_init(h, key) == CKR_OK && sign(h) == CKR_DEVICE_ERROR && sign_init(h, key) == CKR_OK &&
             sign(h) == CKR_OK,
         "rules: C_Sign* counts C_SignInit and C_Sign together");
+  CHECK(hit("C_Sign", "fail C_Sign*:2:CKR_DEVICE_ERROR, call 2") &&
+            !hit("C_SignInit", "fail C_Sign*:2:CKR_DEVICE_ERROR, call 1"),
+        "trace: the rule that fired");
   live("fail = [\"*:*:CKR_DEVICE_REMOVED\"]\n");
   CHECK(session_alive(h) == CKR_DEVICE_REMOVED && sign_init(h, key) == CKR_DEVICE_REMOVED,
         "rules: * is every function");
@@ -257,6 +283,7 @@ static void rules(void) {
             g_api->C_FindObjects(h, &obj, 1, &count) == CKR_OK && count == 1 &&
             g_api->C_FindObjectsFinal(h) == CKR_OK,
         "report: and the object is there");
+  CHECK(hit("C_CreateObject", "report C_CreateObject:1:CKR_DEVICE_ERROR, call 1"), "trace: report");
   {
     CK_MECHANISM m = {CKM_SHA256_HMAC, NULL_PTR, 0};
     CK_BYTE wrong[32] = {0};
@@ -278,9 +305,12 @@ static void rules(void) {
   n = 31;
   CHECK(g_api->C_Sign(h, data, 3, mac, &n) == CKR_BUFFER_TOO_SMALL && n == 32 && mac[0] == 0xEE,
         "output: a buffer that is too small is refused as usual");
+  CHECK(!hit("C_Sign", "output C_Sign:flip, call 1") && !hit("C_Sign", "output C_Sign:flip, call 2"),
+        "trace: output has changed nothing yet");
   CHECK(g_api->C_Sign(h, data, 3, mac, &n) == CKR_OK && n == 32 && memcmp(mac, right, 31) == 0 &&
             mac[31] == (right[31] ^ 1) && mac[32] == 0xEE,
         "output: flip changes one bit");
+  CHECK(hit("C_Sign", "output C_Sign:flip, call 3"), "trace: output");
   live("output = [\"C_Sign:length:0\"]\n");
   n = 32;
   CHECK(sign_init(h, key) == CKR_OK && g_api->C_Sign(h, data, 3, mac, &n) == CKR_OK && n == 0,
@@ -304,6 +334,8 @@ static void rules(void) {
 
 /* A crash rule needs a process of its own: this program again, with a
  * second argument (crashing_client). */
+static char g_child_trace[64];
+
 static int child_ends(const char *so, const char *rule) {
   char config[] = "/tmp/haskoki-live-XXXXXX";
   int status = 0;
@@ -318,12 +350,20 @@ static int child_ends(const char *so, const char *rule) {
     _exit(126);
   }
   if (waitpid(pid, &status, 0) != pid) die("waitpid");
+  snprintf(g_child_trace, sizeof(g_child_trace), "%s/trace.jsonl", config);
   return status;
 }
 
 static void crashes(const char *so) {
   int status = child_ends(so, "crash = [\"C_GenerateRandom:2\"]\n");
   CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "crash: at the second call");
+  {
+    char own[sizeof(g_trace)];
+    memcpy(own, g_trace, sizeof(own));
+    snprintf(g_trace, sizeof(g_trace), "%s", g_child_trace);
+    CHECK(hit("C_GenerateRandom", "crash C_GenerateRandom:2, call 2"), "trace: crash");
+    memcpy(g_trace, own, sizeof(own));
+  }
   status = child_ends(so, "crash = [\"C_GenerateRandom:4-\"]\n");
   CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3, "crash: not before its call");
 }
@@ -680,6 +720,7 @@ static void delay(void) {
   CHECK(g_api->C_GenerateRandom(h, r, 8) == CKR_OK, "delay: other calls go on");
   pthread_join(t, &served);
   CHECK(served != NULL, "delay: the delayed call is served");
+  CHECK(hit("C_GetSessionInfo", "delay_ms C_GetSessionInfo:300, call 1"), "trace: delay");
   live("");
   CHECK(g_api->C_CloseSession(h) == CKR_OK, "delay: close");
 }
@@ -858,8 +899,9 @@ static CK_ULONG start_with(const char *settings) {
   char text[800];
   CK_SLOT_ID ids[2] = {0, 0};
   CK_ULONG n = 2;
-  snprintf(text, sizeof(text), "schema_version = 1\n%s\n[control]\nfile = \"%s\"\n",
-           settings, g_live);
+  snprintf(text, sizeof(text), "schema_version = 1\n%s\n[control]\nfile = \"%s\"\n"
+           "[trace]\nenabled = true\npath = \"%s\"\n",
+           settings, g_live, g_trace);
   write_file(g_cfg, text);
   if (g_api->C_Initialize(NULL_PTR) != CKR_OK ||
       g_api->C_GetSlotList(CK_TRUE, ids, &n) != CKR_OK) die("restart");
@@ -1060,6 +1102,7 @@ static void wrong_attributes(void) {
   CHECK(look(0, key[0], &v) == CKR_ATTRIBUTE_TYPE_INVALID && shows(&v, GONE, k, 3) &&
             v.label[0] == 0xEE && v.klass == CKO_SECRET_KEY && v.id[2] == 3,
         "attributes: missing, the others are answered");
+  CHECK(hit("C_GetAttributeValue", "attributes CKA_LABEL:missing, call 1"), "trace: attributes");
   CHECK(look(1, key[1], &v) == CKR_OK && shows(&v, 4, k, 3), "attributes: slot 1 is normal");
   CHECK(found_by_label(0, "real") == 1, "attributes: search works with the real value");
   CHECK(sign_init(g_s[0], key[0]) == CKR_OK && sign(g_s[0]) == CKR_OK,
@@ -1123,6 +1166,9 @@ static void hidden_mechanisms(void) {
   CHECK(both(g_api->C_GetMechanismInfo(0, CKM_AES_GCM, &info), CKR_MECHANISM_INVALID,
              g_api->C_GetMechanismInfo(1, CKM_AES_GCM, &info), CKR_OK),
         "mechanisms: C_GetMechanismInfo");
+  CHECK(hit("C_GetMechanismList", "hide_mechanisms CKM_SHA256_HMAC, call 1") &&
+            hit("C_GetMechanismInfo", "hide_mechanisms 0x1087, call 1"),
+        "trace: hidden mechanisms");
   CHECK(create_mac_key(g_s[0], &key) == CKR_OK && sign_init(g_s[0], key) == CKR_OK &&
             sign(g_s[0]) == CKR_OK,
         "mechanisms: a hidden one still works");
@@ -1189,6 +1235,9 @@ static void only_mechanisms(void) {
         "only: a named one works, and can be ended");
   CHECK(g_api->C_DigestInit(9999, &hmac) == CKR_SESSION_HANDLE_INVALID,
         "only: a wrong session is a wrong session");
+  CHECK(hit("C_GetMechanismInfo", "mechanisms without CKM_SHA256_HMAC, call 1") &&
+            hit("C_SignInit", "mechanisms without CKM_SHA256_HMAC, call 1"),
+        "trace: refused mechanisms");
   live("");
   CHECK(g_api->C_SignInit(s, &hmac, key) == CKR_OK && sign(s) == CKR_OK, "only: all are back");
 }

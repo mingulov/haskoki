@@ -206,8 +206,13 @@ typedef struct {
   uint64_t report;
   uint64_t output; /* what happens to the bytes given out, LIVE_... */
   uint64_t amount;
+  char fired[96]; /* the output rule, for the trace */
 } live_effect;
 enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };
+
+/* One trace row: the rule hit a call of this function. */
+extern void haskoki_std_live_fired(void *std, const char *name,
+                                   const char *rule);
 
 static atomic_int g_live_on;
 /* What the C_Initialize that is running answers after its work. */
@@ -284,14 +289,19 @@ static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
 
 /* A successful call that gave out bytes, changed. Nothing is written but
  * the length word and the bytes that the call itself wrote. */
-static CK_RV live_output(const live_effect *e, CK_RV rv, CK_BYTE *out,
+static CK_RV live_output(const char *name, const live_effect *e, CK_RV rv, CK_BYTE *out,
                          CK_ULONG *len) {
   if (rv != CKR_OK || out == NULL || len == NULL || *len == 0) return rv;
   switch (e->output) {
     case LIVE_LONGER: *len += (CK_ULONG)e->amount; break;
     case LIVE_LENGTH: *len = (CK_ULONG)e->amount; break;
     case LIVE_FLIP: out[*len - 1] ^= 1; break;
-    default: break;
+    default: return rv;
+  }
+  if (haskoki_live_interval() && haskoki_state_lock() == CKR_OK) {
+    void *std = haskoki_live_interval() ? haskoki_std_get() : NULL;
+    if (std != NULL) haskoki_std_live_fired(std, name, e->fired);
+    (void)haskoki_state_unlock();
   }
   return rv;
 }

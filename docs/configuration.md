@@ -35,7 +35,7 @@ the file, so a directory with the file and the store can be moved or mounted.
 | `limits.sessions` | 1024 | Most open sessions, then `CKR_SESSION_COUNT`. |
 | `limits.objects` | 100000 | Most objects, then `CKR_DEVICE_MEMORY`. |
 | `control.file` | none | File for [live control](live-control.md). It need not exist. The slots are then removable. |
-| `trace.enabled` | false | Append a JSON line for what a return value does not tell: why `C_Initialize` failed, the cause of a `CKR_GENERAL_ERROR`, a mistake in the control file. Each line has the time and the process number. No PIN or key bytes. |
+| `trace.enabled` | false | Append a JSON line for what a return value does not tell: why `C_Initialize` failed, the cause of a `CKR_GENERAL_ERROR`, a mistake in the control file, and each [rule](live-control.md#did-my-rule-fire) of it that fired. Each line has the time and the process number. No PIN or key bytes. |
 | `trace.path` | `"haskoki-{pid}.jsonl"` | That file. `HASKOKI_TRACE=FILE` turns the trace on and replaces the path. |
 
 A complete file, with two tokens that stay:

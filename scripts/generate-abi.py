@@ -461,7 +461,7 @@ def main():
             if len(outs) != 1:
                 fail(f"{name}: more than one output buffer")
             outputs.append(name)
-            call = f"live_output(&e, {call}, p{outs[0]}, p{outs[0] + 1})"
+            call = f"live_output(\"{name}\", &e, {call}, p{outs[0]}, p{outs[0] + 1})"
         live.append(f"static CK_DECLARE_FUNCTION(CK_RV, live_{name})\n"
                     f"{sig} {{\n"
                     f"  live_effect e;\n"

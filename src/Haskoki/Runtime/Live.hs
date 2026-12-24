@@ -31,6 +31,8 @@ module Haskoki.Runtime.Live
   , attributeAnswer
   , mechanismHidden
   , mechanismRefused
+  , attributeFired
+  , mechanismFired
     -- * Watching the file
   , Watch
   , newWatch
@@ -67,7 +69,7 @@ import System.Posix.Files
   )
 
 import Haskoki.Attribute.Generated (attributeIdByName)
-import Haskoki.Registry.Generated (generatedIdByName)
+import Haskoki.Registry.Generated (generatedIdByName, generatedInventory)
 import Haskoki.ReturnCode.Generated (standardReturnCodes)
 import Haskoki.Runtime.Live.Functions
   ( liveFunctions
@@ -114,7 +116,8 @@ data AttrAnswer
   | AnswerValue !ByteString
   deriving (Eq, Show)
 
--- | @"CKA_LABEL:missing"@: the attribute as written, and its number.
+-- | @"CKA_LABEL:missing"@: the rule as written, and the number of the
+-- attribute.
 data AttrRule = AttrRule !String !Word64 !AttrAnswer
   deriving (Eq, Show)
 
@@ -196,17 +199,10 @@ liveKeys =
   , LiveKey "protected_auth" AnyTable Flag lsProtectedAuth (\v s -> s { lsProtectedAuth = v })
   , LiveKey "max_sessions" TopOnly (Number 1) lsMaxSessions (\v s -> s { lsMaxSessions = v })
   , LiveKey "max_objects" TopOnly (Number 1) lsMaxObjects (\v s -> s { lsMaxObjects = v })
-  , LiveKey "attributes" AnyTable (Entries attrRule showAttr) lsAttributes (\v s -> s { lsAttributes = v })
+  , LiveKey "attributes" AnyTable (Entries attrRule (\(AttrRule text _ _) -> text)) lsAttributes (\v s -> s { lsAttributes = v })
   , LiveKey "mechanisms" AnyTable (Entries (mechanism "mechanisms") fst) lsMechanisms (\v s -> s { lsMechanisms = v })
   , LiveKey "hide_mechanisms" AnyTable (Entries (mechanism "hide_mechanisms") fst) lsHideMechanisms (\v s -> s { lsHideMechanisms = v })
   ]
-  where
-    showAttr (AttrRule a _ r) = a ++ ":" ++ (case r of
-      AnswerMissing -> "missing"
-      AnswerStop -> "stop"
-      AnswerLength n -> "length:" ++ show n
-      AnswerValue v -> "value:" ++ concatMap byte (BS.unpack v))
-    byte w = (if w < 16 then "0" else "") ++ showHex w ""
 
 keyName :: LiveKey -> String
 keyName (LiveKey name _ _ _ _) = name
@@ -398,7 +394,7 @@ attrRule entry = case splitColon entry of
       ["value", digits] -> maybe (bad "the value must be pairs of hexadecimal digits")
         (bytes code . AnswerValue) (unhex digits)
       _ -> bad "expected ATTRIBUTE:missing, :stop, :length:N or :value:HEX"
-    Right (AttrRule name code answer)
+    Right (AttrRule entry code answer)
   [] -> bad "empty"
   where
     bad :: String -> Either String a
@@ -495,42 +491,65 @@ data Effect = Effect
   { efDelay :: !Int -- ^ Milliseconds before the call starts.
   , efCrash :: !Bool
   , efFail :: !(Maybe Word32) -- ^ No work, this code.
-  , efOutput :: !(Maybe Output) -- ^ For a call that gives out bytes.
+  , efOutput :: !(Maybe (Output, String))
+    -- ^ For a call that gives out bytes; the text is for the trace, once
+    -- it has.
   , efReport :: !(Maybe Word32) -- ^ This code after the work.
+  , efFired :: ![String] -- ^ For the trace: the rules that this call hit.
   } deriving (Eq, Show)
 
 noEffect :: Effect
-noEffect = Effect 0 False Nothing Nothing Nothing
+noEffect = Effect 0 False Nothing Nothing Nothing []
+
+-- | A rule that fired, for the trace: its list, the rule as written, and
+-- the number of the call as the rule counts.
+fired :: String -> String -> Int -> String
+fired key text n = key ++ " " ++ text ++ ", call " ++ show n
 
 -- | The effect on a call of a function, from the settings that hold for it
--- and the number that the call has for a rule of each list. The first rule
--- of a list that fits counts, here and below.
+-- and the number that the call has for a function part in a list. The first
+-- rule of a list that fits counts, here and below.
 effectOf
-  :: LiveSettings -> (forall a. (LiveSettings -> Maybe [Rule a]) -> Rule a -> Int)
+  :: LiveSettings -> (forall a. (LiveSettings -> Maybe a) -> String -> Int)
   -> String -> Maybe Word64 -> Effect
 effectOf s numberOf name mech = Effect
-  { efDelay = maybe 0 ruleDoes (first lsDelay (\_ _ -> True))
-  , efCrash = crash
-  , efFail = failure <|> (if refused then Just (fromMaybe ckrMechanismInvalid report) else Nothing)
-  , efOutput = if works && name `elem` outputFunctions
-      then ruleDoes <$> first lsOutput (\_ _ -> True) else Nothing
-  , efReport = report
+  { efDelay = maybe 0 fst delay
+  , efCrash = isJust crash
+  , efFail = (snd . fst <$> failure) <|> (maybe ckrMechanismInvalid (snd . fst) report <$ refused)
+  , efOutput = if works && isNothing refused && name `elem` outputFunctions
+      then first "output" lsOutput always else Nothing
+  , efReport = snd . fst <$> report
+  , efFired = concat [text delay, text crash, text failure, maybe [] pure refused, text report]
   }
   where
-    crash = isJust (first lsCrash hits)
-    failure = if crash then Nothing else snd . ruleDoes <$> first lsFail (hits . fst)
-    works = not crash && isNothing failure
+    always _ _ = True
+    -- No row for a rule that only takes a function out of a wider one.
+    delay = first "delay_ms" lsDelay always >>= \d -> if fst d == 0 then Nothing else Just d
+    crash = first "crash" lsCrash hits
+    failure = if isJust crash then Nothing else first "fail" lsFail (hits . fst)
+    works = isNothing crash && isNothing failure
     -- The answer of a token without the mechanism, before any work.
-    refused = works && maybe False (mechanismRefused s) mech
-    report = if works then snd . ruleDoes <$> first lsReport (hits . fst) else Nothing
-    ckrMechanismInvalid = 0x70
-    first :: (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (Rule a)
-    first get fits = listToMaybe
-      [r | r <- fromMaybe [] (get s), names (ruleFunctions r) name, fits (ruleDoes r) (numberOf get r)]
+    refused = case mech of
+      Just w | works, mechanismRefused s w -> Just (refusal w (numberOf lsMechanisms name))
+      _ -> Nothing
+    report = if works then first "report" lsReport (hits . fst) else Nothing
+    text = maybe [] (pure . snd)
+    first :: String -> (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (a, String)
+    first key get fits = listToMaybe
+      [ (ruleDoes r, fired key (ruleText r) n)
+      | r <- fromMaybe [] (get s), names (ruleFunctions r) name
+      , let n = numberOf get (ruleFunctions r), fits (ruleDoes r) n ]
     hits (Calls low high) n = n >= low && maybe True (n <=) high
+    ckrMechanismInvalid = 0x70
 
-attributeAnswer :: LiveSettings -> Word64 -> Maybe AttrAnswer
-attributeAnswer s code = (\(AttrRule _ _ a) -> a)
+-- | The text for a mechanism that is not in @mechanisms@.
+refusal :: Word64 -> Int -> String
+refusal w = fired "mechanisms" ("without " ++ maybe ("0x" ++ showHex w "") T.unpack (mechanismName w))
+  where mechanismName v = listToMaybe [name | (code, name, _) <- generatedInventory, code == v]
+
+-- | What to report for an attribute, and the rule as written.
+attributeAnswer :: LiveSettings -> Word64 -> Maybe (AttrAnswer, String)
+attributeAnswer s code = (\(AttrRule text _ a) -> (a, text))
   <$> (find (\(AttrRule _ w _) -> w == code) =<< lsAttributes s)
 
 -- | Whether a mechanism is missing from the list of the token.
@@ -622,14 +641,35 @@ checkFile (Watch path slots ref) = do
 countCall :: Watch -> Maybe Int -> String -> Maybe Word64 -> IO Effect
 countCall (Watch _ _ ref) slot name mech = atomicModifyIORef' ref $ \seen ->
   let settings = seenSettings seen
-      own = slot >>= (`Map.lookup` lsSlots settings)
-      calls = foldr (\who -> Map.insertWith (+) (who, name) 1) (seenCalls seen)
-        (Nothing : [slot | isJust slot])
-      numberOf :: (LiveSettings -> Maybe [Rule a]) -> Rule a -> Int
-      numberOf get r = sum
-        [ n | ((who, f), n) <- Map.toList calls
-        , who == (if isJust (own >>= get) then slot else Nothing), names (ruleFunctions r) f ]
-  in (seen { seenCalls = calls }, effectOf (forSlot slot settings) numberOf name mech)
+      now = seen { seenCalls = foldr (\who -> Map.insertWith (+) (who, name) 1) (seenCalls seen)
+        (Nothing : [slot | isJust slot]) }
+  in (now, effectOf (forSlot slot settings) (callsSoFar now slot) name mech)
+
+-- | The calls of these functions so far, as a setting counts them: those
+-- to the slot if its table has the setting, else all.
+callsSoFar :: Seen -> Maybe Int -> (LiveSettings -> Maybe a) -> String -> Int
+callsSoFar seen slot get functions = sum
+  [n | ((who, f), n) <- Map.toList (seenCalls seen), who == counted, names functions f]
+  where counted = if isJust (slot >>= (`Map.lookup` lsSlots (seenSettings seen)) >>= get) then slot else Nothing
+
+-- | For the trace: a rule of @attributes@ that changed the answer.
+attributeFired :: Watch -> Maybe Int -> String -> IO String
+attributeFired (Watch _ _ ref) slot text = do
+  seen <- readIORef ref
+  pure (fired "attributes" text (callsSoFar seen slot lsAttributes "C_GetAttributeValue"))
+
+-- | For the trace: why the function denies this mechanism. A list that is
+-- shorter because of @mechanisms@ gives nothing, one text for each missing
+-- mechanism would be hundreds.
+mechanismFired :: Watch -> Maybe Int -> String -> Word64 -> IO (Maybe String)
+mechanismFired (Watch _ _ ref) slot name code = do
+  seen <- readIORef ref
+  let s = forSlot slot (seenSettings seen)
+  pure $ if mechanismRefused s code
+    then if name == "C_GetMechanismList" then Nothing
+      else Just (refusal code (callsSoFar seen slot lsMechanisms name))
+    else (\(text, _) -> fired "hide_mechanisms" text (callsSoFar seen slot lsHideMechanisms name))
+      <$> (find ((== code) . snd) =<< lsHideMechanisms s)
 
 -- | The names of all keys, for the help of @haskoki-ctl live@.
 liveKeyNames :: [String]
