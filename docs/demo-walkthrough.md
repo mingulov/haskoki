@@ -15,8 +15,7 @@ glibc 2.34 or newer (RHEL 9, Ubuntu 22.04, Debian 12 and later; see
 Extract the whole bundle so the module can find its runtime libraries.
 
 ```sh
-# Example uses 0.5.0.0; substitute any published release.
-HASKOKI_VERSION=0.5.0.0
+HASKOKI_VERSION=0.8.0.0
 tar -xzf "haskoki-$HASKOKI_VERSION-linux-x86_64.tar.gz"
 HASKOKI_BUNDLE="$PWD/haskoki-$HASKOKI_VERSION"
 "$HASKOKI_BUNDLE/bin/haskoki-ctl" --version
@@ -54,8 +53,8 @@ show two ways to move it to another process.
 ### Upgrading a v0.4 token store
 
 A store written by v0.4 or earlier needs one migration to schema 3 before
-v0.5 serves it. The `store check` and `store migrate` commands below need
-the v0.5 bundle installed above (the v0.4.0.0 bundle has `store inspect`
+v0.5 or later serves it. The `store check` and `store migrate` commands below
+are in the bundle installed above (the v0.4.0.0 bundle has `store inspect`
 and `store reset` only). Rehearse on a copy first (see
 Upgrade, backup and recovery in
 [operations-notes.md](operations-notes.md#upgrade-backup-and-recovery)):

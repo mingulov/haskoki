@@ -19,13 +19,22 @@ haskoki-0.8.0.0/bin/haskoki-ctl token new --dir /tmp/hsk --seed-keys
 printf 'hello' > /tmp/hsk/message.txt
 ```
 
+Haskoki builds its function tables when it starts, where p11scope cannot find
+them by itself: without a manifest it shows only `C_GetInterface`. Make the
+manifest once for each version of the module, without root.
+`p11scope-discover` is a separate download of the p11scope release:
+
+```sh
+p11scope-discover --module "$HASKOKI_MODULE" -o /tmp/hsk/manifest.json
+```
+
 Run one signature under observation. `run` starts the program after the probes
-are in place, so no call is missed, and under `sudo` the program runs as you
-again:
+are in place, and under `sudo` the program runs as you again:
 
 ```sh
 sudo --preserve-env=HASKOKI_CONFIG p11scope run \
-  --module "$HASKOKI_MODULE" -o /tmp/hsk/report.json -- \
+  --module "$HASKOKI_MODULE" --manifest /tmp/hsk/manifest.json \
+  -o /tmp/hsk/report.json -- \
   pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234 \
     --sign --mechanism ECDSA-SHA256 --id 02 \
     --input-file /tmp/hsk/message.txt --output-file /tmp/hsk/signature.bin
@@ -33,7 +42,8 @@ sudo --preserve-env=HASKOKI_CONFIG p11scope run \
 
 The terminal summary lists the functions called, how often, their results and
 their times; `report.json` has the full record. To watch a program that is
-already running, use `sudo p11scope profile --pid <PID> --duration 60s`.
+already running, use `sudo p11scope profile --pid <PID> --duration 60s`, with
+the same `--module` and `--manifest`.
 
 Read the completeness notes of a capture (`PARTIAL`, gaps) before drawing
 conclusions from a missing call. Haskoki in a container is observed from the
