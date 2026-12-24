@@ -5,7 +5,7 @@
 # the original public keys.
 #
 # Run (from haskoki/), inside the Docker toolchain image:
-#   docker run --rm -v "$PWD:/work" -w /work haskoki-dev:ghc-9.10.3 \
+#   docker run --rm -v "$PWD:/work" -w /work haskoki-dev \
 #     scripts/test-token-new.sh
 set -u
 
@@ -25,7 +25,7 @@ fi
 CTL=$(find dist-newstyle -path '*haskoki-ctl/haskoki-ctl' -type f | sort | head -1)
 [ -n "$CTL" ] || fail "haskoki-ctl binary not found (run: cabal build all)"
 CTL="$PWD/$CTL"
-OSSL=$(command -v openssl || echo /opt/openssl-4.1.0/bin/openssl)
+OSSL=$(command -v openssl || echo /opt/openssl/bin/openssl)
 [ -x "$OSSL" ] || fail "no openssl command"
 unset HASKOKI_CONFIG HASKOKI_MODULE HASKOKI_TRACE
 
@@ -149,7 +149,7 @@ for d in r9 r10 r11; do
 done
 # Refused by the module, after the store exists: nothing is left either.
 # (The system openssl may not have this curve.)
-/opt/openssl-4.1.0/bin/openssl ecparam -name secp112r1 -genkey -noout \
+/opt/openssl/bin/openssl ecparam -name secp112r1 -genkey -noout \
   -out small.key || fail "openssl ecparam"
 refused "C_CreateObject" --dir r12 --import small.key
 [ ! -e r12 ] || fail "refusal left r12 behind"

@@ -14,7 +14,7 @@
 #
 # Run inside the Docker toolchain image via bind mount:
 #   docker run --rm -v "$PWD:/work" -w /work \
-#     haskoki-dev:ghc-9.10.3 scripts/test-c-mutexes.sh
+#     haskoki-dev scripts/test-c-mutexes.sh
 #
 # Exit status: 0 iff the canary passes.
 set -u

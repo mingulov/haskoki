@@ -67,9 +67,9 @@ import Haskoki.Types (ObjectId (..))
 -- ---------------------------------------------------------------------------
 
 -- | The pinned external oracle (brief anchor: OpenSSL 4.x at
--- /opt/openssl-4.1.0); used when @OPENSSL4_BIN@ is unset.
+-- /opt/openssl); used when @OPENSSL4_BIN@ is unset.
 defaultCliPath :: FilePath
-defaultCliPath = "/opt/openssl-4.1.0/bin/openssl"
+defaultCliPath = "/opt/openssl/bin/openssl"
 
 -- | Environment override for the oracle CLI path.
 oracleBinEnv :: String

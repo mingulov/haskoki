@@ -19,9 +19,9 @@ author:             haskoki contributors
 maintainer:         haskoki contributors
 category:           Security, Cryptography
 build-type:         Simple
--- Supported compiler: GHC 9.10.3 (the official binary distribution;
--- see docs/toolchain.md).
-tested-with:       GHC == 9.10.3
+-- Supported compiler: GHC 9.10 (the official binary distribution; the
+-- exact release is in the Dockerfile, see docs/toolchain.md).
+tested-with:       GHC == 9.10.*
 extra-doc-files:
   README.md
   CHANGELOG.md
@@ -98,7 +98,7 @@ flag usdt
 
 -- Omission classes are fatal in the pinned validation
 -- configuration. Spellings confirmed by compiling probes on the pinned
--- GHC 9.10.3; flag names must come from compiled probes, never copied
+-- GHC 9.10; flag names must come from compiled probes, never copied
 -- from upstream docs alone. Scope: the library + test suites (what
 -- run-gates.sh + forced builds validate).
 common fatal-omissions
@@ -359,7 +359,7 @@ library haskoki-internal
     Haskoki.FFI.OpenSSL4.Raw
     Haskoki.Runtime.Attach
   -- Narrow ossl4 shim, linked against the pinned static libcrypto
-  -- at $OPENSSL4_PREFIX (/opt/openssl-4.1.0 in the image; bind-mount the
+  -- at $OPENSSL4_PREFIX (/opt/openssl in the image; bind-mount the
   -- staged prefix there when building outside the rebuilt image).
   c-sources:
     cbits/ossl4_ctx.c
@@ -370,9 +370,9 @@ library haskoki-internal
   include-dirs:
     cbits
     spec/vendor
-    /opt/openssl-4.1.0/include
+    /opt/openssl/include
   extra-lib-dirs:
-    /opt/openssl-4.1.0/lib
+    /opt/openssl/lib
   -- Exact-archive match: force the STATIC libcrypto.a even where the
   -- prefix also ships libcrypto.so (host lib64/). GNU ld -l:filename
   -- bypasses .so/.a search preference; both the container lib/ and
@@ -546,12 +546,12 @@ foreign-library haskoki
   -- for cbits/exports.c and ffi/Haskoki/FFI/Types.hsc. The mirror TU
   -- (function_tables.c) does not include them.
   -- Plus the pinned OpenSSL 4 headers; the module links the pinned
-  -- static libcrypto ($OPENSSL4_PREFIX=/opt/openssl-4.1.0 in the image).
+  -- static libcrypto ($OPENSSL4_PREFIX=/opt/openssl in the image).
   include-dirs:
     spec/vendor
-    /opt/openssl-4.1.0/include
+    /opt/openssl/include
   extra-lib-dirs:
-    /opt/openssl-4.1.0/lib
+    /opt/openssl/lib
   -- Exact-archive match: force the STATIC libcrypto.a even where the
   -- prefix also ships libcrypto.so (host lib64/). GNU ld -l:filename
   -- bypasses .so/.a search preference; both the container lib/ and

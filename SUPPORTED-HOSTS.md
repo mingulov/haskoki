@@ -41,8 +41,8 @@ ends with `SMOKE-OK`.
   the bundle). `bin/haskoki-ctl` statically links its Haskell libraries
   and finds libgmp in `../lib`. Keep `bin/` and `lib/` as unpacked.
   There is no `ldconfig` or setuid component.
-- libcrypto is STATICALLY linked from the pinned OpenSSL 4.1.0
-  build (`/opt/openssl-4.1.0`, `libcrypto.a`); no system libcrypto
+- libcrypto is STATICALLY linked from the pinned OpenSSL 4.1
+  build (`/opt/openssl`, `libcrypto.a`); no system libcrypto
   is used, required, or interposable. `ldd` shows no
   `libcrypto`/`libssl` (gated in `make-release.sh`). The bundle
   also carries OpenSSL's legacy provider

@@ -5,9 +5,9 @@ empty ELF). Drives the real script through --check-hooks-only.
 
 STDLIB ONLY. Run: python3 scripts/test-release-nm-gate.py
 Direct host runs need cc, nm and strip. The real-shim leg compiles
-against the pinned OpenSSL 4 headers at /opt/openssl-4.1.0/include
+against the pinned OpenSSL 4 headers at /opt/openssl/include
 when present, else inside the selected builder image (HASKOKI_IMAGE,
-default haskoki-dev:ghc-9.10.3) via docker; it fails closed when
+default haskoki-dev) via docker; it fails closed when
 neither is available.
 """
 import os
@@ -19,8 +19,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "make-release.sh"
-OSSL_INC = Path("/opt/openssl-4.1.0/include")
-BUILDER_IMAGE = "haskoki-dev:ghc-9.10.3"
+OSSL_INC = Path("/opt/openssl/include")
+BUILDER_IMAGE = "haskoki-dev"
 DOCKER_TIMEOUT = 600
 
 PROBE_SO_C = "int nm_gate_probe_anchor;\n"
@@ -95,7 +95,7 @@ class NmGateTests(unittest.TestCase):
 
         The Docker-route contributor has no host OpenSSL install: the
         header-dependent compile falls back to the selected builder
-        image (HASKOKI_IMAGE, default haskoki-dev:ghc-9.10.3). Fails
+        image (HASKOKI_IMAGE, default haskoki-dev). Fails
         closed when neither is available; never skips.
         """
         flags = ["-std=c11", "-Icbits", f"-I{inc}"]
@@ -251,7 +251,7 @@ class NmGateTests(unittest.TestCase):
                 finally:
                     self.restore_env("PATH", old_path)
                     self.restore_env("HASKOKI_IMAGE", old_image)
-                self.assertIn("haskoki-dev:ghc-9.10.3", cmd)
+                self.assertIn("haskoki-dev", cmd)
 
     def test_builder_probe_cmd_uses_selected_image(self):
         for image, want in (("custom-builder:test", "custom-builder:test"),
@@ -308,7 +308,7 @@ class NmGateTests(unittest.TestCase):
         lines = probe_log.read_text().splitlines()
         self.assertEqual(len(lines), 2, lines)
         self.assertIn("test -r", lines[0])
-        self.assertIn("/opt/openssl-4.1.0/include/openssl/evp.h", lines[0])
+        self.assertIn("/opt/openssl/include/openssl/evp.h", lines[0])
         self.assertIn("cc -std=c11", lines[1])
         self.assertIn("custom-builder:test", lines[0])
         self.assertIn("custom-builder:test", lines[1])

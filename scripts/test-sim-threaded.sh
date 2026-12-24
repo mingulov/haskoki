@@ -21,7 +21,7 @@
 #
 # Run (from haskoki/), inside the Docker toolchain image via bind mount:
 #   docker run --rm -v "$PWD:/work" -w /work \
-#     haskoki-dev:ghc-9.10.3 scripts/test-sim-threaded.sh
+#     haskoki-dev scripts/test-sim-threaded.sh
 #
 # Exit status: 0 iff the threaded probe passes.
 set -u

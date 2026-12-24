@@ -130,7 +130,7 @@
 # Run (from haskoki/), inside the Docker toolchain image via bind mount:
 #   docker run --rm -v "$PWD:/work" -w /work \
 #     -v <proxy-dir>:/opt/pkcs11-proxy-ng:ro \
-#     haskoki-dev:ghc-9.10.3 scripts/test-proxy-parity.sh
+#     haskoki-dev scripts/test-proxy-parity.sh
 #
 # Exit status: 0 iff every scenario passes in BOTH topologies and all
 # forwarded-call transcripts are identical.

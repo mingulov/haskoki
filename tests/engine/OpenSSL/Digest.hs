@@ -147,7 +147,7 @@ caseHmacKat = withBackend $ \env -> do
 -- are pinned against the CPython hashlib reference (computed
 -- 2026-09-21) and independently cross-checked against the container
 -- openssl CLI (3.5.5 mac); the suite itself executes them against
--- the pinned 4.1.0 libcrypto.
+-- the pinned 4.1 libcrypto.
 hmacKats :: [(DigestAlg, String, ByteString)]
 hmacKats =
   [ (D_MD5, "hashlib", hex "5ccec34ea9656392457fa1ac27f08fbc")

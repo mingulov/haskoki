@@ -17,7 +17,7 @@
 #
 # Run (from haskoki/), inside the Docker toolchain image via bind mount:
 #   docker run --rm -v "$PWD:/work" -w /work \
-#     haskoki-dev:ghc-9.10.3 scripts/test-c-abi.sh
+#     haskoki-dev scripts/test-c-abi.sh
 #
 # Exit status: 0 iff every probe passes (or, with --negative, iff the
 # mutated probe is caught at compile time or run time).

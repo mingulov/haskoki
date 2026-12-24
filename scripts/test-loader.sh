@@ -19,7 +19,7 @@
 #
 #   Run (from haskoki/):
 #     docker run --rm -v "$PWD:/work" -w /work \
-#       haskoki-dev:ghc-9.10.3 scripts/test-loader.sh
+#       haskoki-dev scripts/test-loader.sh
 #
 # Exit status: 0 iff the loader harness passes AND all static checks hold.
 set -u

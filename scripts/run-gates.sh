@@ -9,7 +9,7 @@
 # first (CI always builds clean).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-IMAGE=${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}
+IMAGE=${HASKOKI_IMAGE:-haskoki-dev}
 FLAGS="--enable-tests --enable-benchmarks"
 PROXY=${HASKOKI_PROXY_DIR:-/opt/pkcs11-proxy-ng}
 mount=(); [ -d "$PROXY" ] && mount=(-v "$PROXY:/opt/pkcs11-proxy-ng:ro")

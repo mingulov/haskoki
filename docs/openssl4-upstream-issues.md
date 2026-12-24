@@ -1,7 +1,7 @@
-# OpenSSL 4.1.0 limitations
+# OpenSSL 4.1 limitations
 
-Haskoki uses the pinned OpenSSL 4.1.0 build described in
-[toolchain.lock](../toolchain.lock). These are implementation constraints
+Haskoki uses the pinned OpenSSL 4.1 build described in
+the [Dockerfile](../Dockerfile). These are implementation constraints
 and downstream choices, not a list of filed upstream bugs.
 
 ## DSA parameter generation
