@@ -8,12 +8,10 @@
  *                   here - see spec/source-issues.json SRC-05)
  *   interface 3.2 -> CK_FUNCTION_LIST_3_2 instance, version {3,2}
  *
- * The 68 legacy entries of each table are the original implementations,
- * re-homed by NAME through haskoki_legacy_fns() in generated 2.40 order
- * (no cross-TU layout assumption: function_tables.c publishes designators,
- * this TU assigns designators).
- * The generated cbits/abi_stubs.inc preserves exact pinned prototypes
- * and table order. C_GetInterfaceList and C_GetInterface remain discovery
+ * The tables are initialised data, so a scanner of the file finds them with
+ * a relocation for every entry. Their entries are generated.
+ * The generated cbits/abi_stubs.inc lists the entries in the pinned order.
+ * C_GetInterfaceList and C_GetInterface remain discovery
  * globals callable before initialization. C_SessionCancel and all twenty
  * message-family entries use standard_surface.c bodies in every 3.x
  * table; C_EncapsulateKey and C_DecapsulateKey retain their existing 3.2
@@ -27,11 +25,10 @@
  * leave mechanism advertising unchanged.
  *
  * Discovery data (interface array, tables) is static and needs no Haskell
- * entry. Tables are filled once via pthread_once on first 3.x discovery.
+ * entry.
  */
 
 #include <errno.h>
-#include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -55,8 +52,7 @@
 #include "async_trampoline.h"
 #include "crypto_trampoline.h"
 
-/* Routed post-2.40 definitions (exact pinned prototypes; the fill
- * macros in abi_stubs.inc wire these table slots to them). */
+/* Routed post-2.40 definitions (exact pinned prototypes). */
 extern CK_RV std_SessionCancel(CK_SESSION_HANDLE hSession, CK_FLAGS flags);
 extern CK_RV std_AsyncComplete(CK_SESSION_HANDLE hSession,
     CK_UTF8CHAR *pFunctionName, CK_ASYNC_DATA *pResult);
@@ -175,7 +171,7 @@ extern CK_RV std_VerifyMessageNext(CK_SESSION_HANDLE hSession,
     CK_BYTE *pSignature, CK_ULONG ulSignatureLen);
 extern CK_RV std_MessageVerifyFinal(CK_SESSION_HANDLE hSession);
 
-/* Generated fill macros of the post-2.40 slots. */
+/* Generated entries of the served tables. */
 #include "abi_stubs.inc"
 
 /* ---------- live control ---------- */
@@ -222,9 +218,6 @@ int haskoki_live_active(void) { return atomic_load(&g_live_on); }
 
 /* What a call names: settings can differ per token. */
 enum { LIVE_MODULE = 0, LIVE_SLOT = 1, LIVE_SESSION = 2 };
-
-/* The implementations, by name. Written once by do_fill(). */
-static CK_FUNCTION_LIST_3_2 g_inner;
 
 static void live_sleep(uint64_t ms) {
   struct timespec left = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
@@ -320,9 +313,9 @@ static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
   if (rv != CKR_OK) return rv;
   if (!atomic_load(&g_live_on) || started == NULL ||
       (flags & CKF_DONT_BLOCK) != 0) {
-    return live_report(&e, g_inner.C_WaitForSlotEvent(flags, pSlot, pReserved));
+    return live_report(&e, on_WaitForSlotEvent(flags, pSlot, pReserved));
   }
-  rv = g_inner.C_WaitForSlotEvent(flags | CKF_DONT_BLOCK, pSlot, pReserved);
+  rv = on_WaitForSlotEvent(flags | CKF_DONT_BLOCK, pSlot, pReserved);
   while (rv == CKR_NO_EVENT) {
     live_sleep(50);
     (void)live_enter(NULL, LIVE_MODULE, 0, NULL, &ignored);
@@ -332,20 +325,6 @@ static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
 }
 
 /* ---------- versioned table instances ---------- */
-
-static CK_FUNCTION_LIST g_list_240;
-
-static CK_FUNCTION_LIST_3_0 g_list_30;
-static CK_FUNCTION_LIST_3_0 g_list_31; /* same layout, version {3,1} */
-static CK_FUNCTION_LIST_3_2 g_list_32;
-
-/* Interfaces in preference order: the default (underspecified) lookup
- * returns the newest interface. Names point at string literals in
- * library-owned memory, as the specification permits. */
-static CK_INTERFACE g_ifaces[HASKOKI_ABI_INTERFACE_COUNT];
-
-static pthread_once_t g_fill_once = PTHREAD_ONCE_INIT;
-static int g_fill_ok = 0;
 
 /* C_GetInfo answers the version of the table that it is called through
  * (PKCS#11 v3.2 section 5.4.3). */
@@ -361,88 +340,49 @@ static CK_RV info_30(CK_INFO_PTR info) { return info_of(info, HASKOKI_ABI_300_MI
 static CK_RV info_31(CK_INFO_PTR info) { return info_of(info, HASKOKI_ABI_310_MINOR); }
 static CK_RV info_32(CK_INFO_PTR info) { return info_of(info, HASKOKI_ABI_320_MINOR); }
 
-static void fill_30(CK_FUNCTION_LIST_3_0 *t, unsigned char minor,
-                    haskoki_fn_t *legacy) {
-  size_t i = 0;
-  t->version.major = HASKOKI_ABI_300_MAJOR;
-  t->version.minor = minor;
-#define M(name) t->name = (CK_##name)legacy[i++];
-  HASKOKI_FOREACH_240(M)
-#undef M
-  HASKOKI_FILL_300_NEW(t);
-  HASKOKI_LIVE_240(t);
-  HASKOKI_LIVE_300_NEW(t);
-}
+static CK_FUNCTION_LIST g_list_240 = {
+  .version = {HASKOKI_ABI_240_MAJOR, HASKOKI_ABI_240_MINOR},
+  HASKOKI_SERVED_240(live_C_GetInfo)
+};
 
-static void do_fill(void) {
-  haskoki_fn_t legacy[HASKOKI_ABI_COUNT_240];
-  size_t i = 0;
-  size_t n;
-  if (haskoki_legacy_fn_count() != HASKOKI_ABI_COUNT_240) {
-    return;
-  }
-  n = haskoki_legacy_fns(legacy, HASKOKI_ABI_COUNT_240);
-  if (n != HASKOKI_ABI_COUNT_240) {
-    return;
-  }
-  for (i = 0; i < n; i++) {
-    if (legacy[i] == 0) {
-      return; /* loader contract: real functions, never NULL */
-    }
-  }
-  fill_30(&g_list_30, HASKOKI_ABI_300_MINOR, legacy);
-  fill_30(&g_list_31, HASKOKI_ABI_310_MINOR, legacy);
-  g_list_30.C_GetInfo = info_30;
-  g_list_31.C_GetInfo = info_31;
-  g_list_240.version.major = HASKOKI_ABI_240_MAJOR;
-  g_list_240.version.minor = HASKOKI_ABI_240_MINOR;
-  i = 0;
-#define M(name) g_list_240.name = (CK_##name)legacy[i++];
-  HASKOKI_FOREACH_240(M)
-#undef M
-  HASKOKI_LIVE_240(&g_list_240);
-  g_list_32.version.major = HASKOKI_ABI_320_MAJOR;
-  g_list_32.version.minor = HASKOKI_ABI_320_MINOR;
-  i = 0;
-#define M(name) g_list_32.name = (CK_##name)legacy[i++];
-  HASKOKI_FOREACH_240(M)
-#undef M
-  HASKOKI_FILL_300_NEW(&g_list_32);
-  HASKOKI_FILL_320_NEW(&g_list_32);
-  g_inner = g_list_32;
-  HASKOKI_LIVE_240(&g_list_32);
-  HASKOKI_LIVE_300_NEW(&g_list_32);
-  HASKOKI_LIVE_320_NEW(&g_list_32);
-  g_list_32.C_GetInfo = info_32;
+static CK_FUNCTION_LIST_3_0 g_list_30 = {
+  .version = {HASKOKI_ABI_300_MAJOR, HASKOKI_ABI_300_MINOR},
+  HASKOKI_SERVED_240(info_30),
+  HASKOKI_SERVED_300_NEW
+};
 
-  g_ifaces[0].pInterfaceName = (CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;
-  g_ifaces[0].pFunctionList = &g_list_32;
-  g_ifaces[0].flags = 0; /* fork-safe NOT claimed (03 section 6) */
-  g_ifaces[1].pInterfaceName = (CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;
-  g_ifaces[1].pFunctionList = &g_list_31;
-  g_ifaces[1].flags = 0;
-  g_ifaces[2].pInterfaceName = (CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;
-  g_ifaces[2].pFunctionList = &g_list_30;
-  g_ifaces[2].flags = 0;
-  g_fill_ok = 1;
-}
+/* Same layout as 3.0, version {3,1}. */
+static CK_FUNCTION_LIST_3_0 g_list_31 = {
+  .version = {HASKOKI_ABI_310_MAJOR, HASKOKI_ABI_310_MINOR},
+  HASKOKI_SERVED_240(info_31),
+  HASKOKI_SERVED_300_NEW
+};
 
-static int tables_ready(void) {
-  (void)pthread_once(&g_fill_once, do_fill);
-  return g_fill_ok;
-}
+static CK_FUNCTION_LIST_3_2 g_list_32 = {
+  .version = {HASKOKI_ABI_320_MAJOR, HASKOKI_ABI_320_MINOR},
+  HASKOKI_SERVED_240(info_32),
+  HASKOKI_SERVED_300_NEW,
+  HASKOKI_SERVED_320_NEW
+};
+
+/* Interfaces in preference order: the default (underspecified) lookup
+ * returns the newest interface. Names point at string literals in
+ * library-owned memory, as the specification permits. No fork-safe flag
+ * (03 section 6). */
+static CK_INTERFACE g_ifaces[HASKOKI_ABI_INTERFACE_COUNT] = {
+  {(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME, &g_list_32, 0},
+  {(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME, &g_list_31, 0},
+  {(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME, &g_list_30, 0},
+};
 
 void *haskoki_served_list_240(void) {
-  return tables_ready() ? &g_list_240 : NULL;
+  return &g_list_240;
 }
 
 /* ---------- exported 3.x discovery ---------- */
 
 CK_RV C_GetInterfaceList(CK_INTERFACE_PTR pInterfacesList,
                          CK_ULONG_PTR pulCount) {
-  if (!tables_ready()) {
-    return CKR_GENERAL_ERROR;
-  }
   if (pulCount == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
@@ -462,9 +402,6 @@ CK_RV C_GetInterfaceList(CK_INTERFACE_PTR pInterfacesList,
 CK_RV C_GetInterface(CK_UTF8CHAR_PTR pInterfaceName, CK_VERSION_PTR pVersion,
                      CK_INTERFACE_PTR_PTR ppInterface, CK_FLAGS flags) {
   int i;
-  if (!tables_ready()) {
-    return CKR_GENERAL_ERROR;
-  }
   if (ppInterface == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }

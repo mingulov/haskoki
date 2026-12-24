@@ -1,4 +1,5 @@
-/* cbits/function_tables.c - legacy 2.40 function table + original slice.
+/* cbits/function_tables.c - C_GetFunctionList, lifecycle and the original
+ * slice; the served tables are in cbits/exports.c.
  *
  * Original scope: discovery (C_GetFunctionList, usable before C_Initialize
  * without entering Haskell), lifecycle (C_Initialize/C_Finalize via the
@@ -514,7 +515,7 @@ static int live_interval(void) {
 
 /* ---------- slice implementations ---------- */
 
-static CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
+CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   CK_C_INITIALIZE_ARGS_PTR a = (CK_C_INITIALIZE_ARGS_PTR)pInitArgs;
   CK_RV hv;
@@ -610,7 +611,7 @@ acquisition_ready:
   return hv;
 }
 
-static CK_RV on_Finalize(CK_VOID_PTR pReserved) {
+CK_RV on_Finalize(CK_VOID_PTR pReserved) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   CK_RV hv;
   CK_RV lr;
@@ -684,7 +685,7 @@ static CK_RV on_Finalize(CK_VOID_PTR pReserved) {
   return hv;
 }
 
-static CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
+CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   static const char kManu[] = "haskoki contributors";
   static const char kDesc[] = "haskoki PKCS#11 demo";
   CK_INFO tmp;
@@ -710,7 +711,7 @@ static CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
 
 CK_RV C_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList);
 
-static CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
+CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
                              CK_ULONG_PTR pulCount) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   CK_RV lr, rv;
@@ -813,15 +814,15 @@ static CK_RV stub_parallel(void) {
 /* Dual combined updates routed (std_DigestEncryptUpdate/
  * std_DecryptDigestUpdate/std_SignEncryptUpdate/
  * std_DecryptVerifyUpdate). */
-static CK_RV stub_GetFunctionStatus(CK_SESSION_HANDLE h) {
+CK_RV stub_GetFunctionStatus(CK_SESSION_HANDLE h) {
   (void)h;
   return stub_parallel();
 }
-static CK_RV stub_CancelFunction(CK_SESSION_HANDLE h) {
+CK_RV stub_CancelFunction(CK_SESSION_HANDLE h) {
   (void)h;
   return stub_parallel();
 }
-static CK_RV on_WaitForSlotEvent(CK_FLAGS f, CK_SLOT_ID_PTR p,
+CK_RV on_WaitForSlotEvent(CK_FLAGS f, CK_SLOT_ID_PTR p,
                                  CK_VOID_PTR r) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   if (!live_interval()) {
@@ -842,248 +843,7 @@ static CK_RV on_WaitForSlotEvent(CK_FLAGS f, CK_SLOT_ID_PTR p,
   return (CK_RV)haskoki_instance_wait_for_slot_event(f, p);
 }
 
-/* ---------- static table + exported discovery ---------- */
-
-/* Routed bodies (defined with the pinned-header spellings in
- * cbits/standard_surface.c; declared here in the mirror
- * spelling - ABI-identical: unsigned long + pointers on LP64). */
-extern CK_RV std_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo);
-extern CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo);
-extern CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
-                                 CK_MECHANISM_TYPE_PTR pMechanismList,
-                                 CK_ULONG_PTR pulCount);
-extern CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type,
-                                 CK_MECHANISM_INFO_PTR pInfo);
-extern CK_RV std_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags,
-                             CK_VOID_PTR pApplication, CK_NOTIFY Notify,
-                             CK_SESSION_HANDLE_PTR phSession);
-extern CK_RV std_CloseSession(CK_SESSION_HANDLE hSession);
-extern CK_RV std_CloseAllSessions(CK_SLOT_ID slotID);
-extern CK_RV std_GetSessionInfo(CK_SESSION_HANDLE hSession,
-                               CK_SESSION_INFO_PTR pInfo);
-extern CK_RV std_CreateObject(CK_SESSION_HANDLE hSession,
-                              CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
-                              CK_OBJECT_HANDLE_PTR phObject);
-extern CK_RV std_CopyObject(CK_SESSION_HANDLE hSession,
-                            CK_OBJECT_HANDLE hObject,
-                            CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
-                            CK_OBJECT_HANDLE_PTR phNewObject);
-extern CK_RV std_SetAttributeValue(CK_SESSION_HANDLE hSession,
-                                   CK_OBJECT_HANDLE hObject,
-                                   CK_ATTRIBUTE_PTR pTemplate,
-                                   CK_ULONG ulCount);
-extern CK_RV std_DestroyObject(CK_SESSION_HANDLE hSession,
-                               CK_OBJECT_HANDLE hObject);
-extern CK_RV std_GetObjectSize(CK_SESSION_HANDLE hSession,
-                               CK_OBJECT_HANDLE hObject,
-                               CK_ULONG_PTR pulSize);
-extern CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession,
-                                   CK_OBJECT_HANDLE hObject,
-                                   CK_ATTRIBUTE_PTR pTemplate,
-                                   CK_ULONG ulCount);
-extern CK_RV std_FindObjectsInit(CK_SESSION_HANDLE hSession,
-                                 CK_ATTRIBUTE_PTR pTemplate,
-                                 CK_ULONG ulCount);
-extern CK_RV std_FindObjects(CK_SESSION_HANDLE hSession,
-                             CK_OBJECT_HANDLE_PTR phObject,
-                             CK_ULONG ulMaxObjectCount,
-                             CK_ULONG_PTR pulObjectCount);
-extern CK_RV std_FindObjectsFinal(CK_SESSION_HANDLE hSession);
-extern CK_RV std_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType,
-                       CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen);
-extern CK_RV std_Logout(CK_SESSION_HANDLE hSession);
-extern CK_RV std_InitToken(CK_SLOT_ID slotID, CK_UTF8CHAR_PTR pPin,
-                           CK_ULONG ulPinLen, CK_UTF8CHAR_PTR pLabel);
-extern CK_RV std_InitPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pPin,
-                         CK_ULONG ulPinLen);
-extern CK_RV std_SetPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pOldPin,
-                        CK_ULONG ulOldLen, CK_UTF8CHAR_PTR pNewPin,
-                        CK_ULONG ulNewLen);
-extern CK_RV std_DigestInit(CK_SESSION_HANDLE hSession,
-                            CK_MECHANISM_PTR pMechanism);
-extern CK_RV std_Digest(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
-                        CK_ULONG ulDataLen, CK_BYTE_PTR pDigest,
-                        CK_ULONG_PTR pulDigestLen);
-extern CK_RV std_DigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart,
-                              CK_ULONG ulPartLen);
-extern CK_RV std_DigestKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey);
-extern CK_RV std_DigestFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pDigest,
-                             CK_ULONG_PTR pulDigestLen);
-extern CK_RV std_GenerateKey(CK_SESSION_HANDLE hSession,
-                             CK_MECHANISM_PTR pMechanism,
-                             CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
-                             CK_OBJECT_HANDLE_PTR phKey);
-extern CK_RV std_GenerateKeyPair(CK_SESSION_HANDLE hSession,
-                                 CK_MECHANISM_PTR pMechanism,
-                                 CK_ATTRIBUTE_PTR pPublicKeyTemplate,
-                                 CK_ULONG ulPublicKeyAttributeCount,
-                                 CK_ATTRIBUTE_PTR pPrivateKeyTemplate,
-                                 CK_ULONG ulPrivateKeyAttributeCount,
-                                 CK_OBJECT_HANDLE_PTR phPublicKey,
-                                 CK_OBJECT_HANDLE_PTR phPrivateKey);
-extern CK_RV std_GetOperationState(CK_SESSION_HANDLE hSession,
-                                   CK_BYTE_PTR pOperationState,
-                                   CK_ULONG_PTR pulOperationStateLen);
-extern CK_RV std_SetOperationState(CK_SESSION_HANDLE hSession,
-                                   CK_BYTE_PTR pOperationState,
-                                   CK_ULONG ulOperationStateLen,
-                                   CK_OBJECT_HANDLE hEncryptionKey,
-                                   CK_OBJECT_HANDLE hAuthenticationKey);
-extern CK_RV std_SignInit(CK_SESSION_HANDLE hSession,
-                          CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey);
-extern CK_RV std_Sign(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
-                      CK_ULONG ulDataLen, CK_BYTE_PTR pSignature,
-                      CK_ULONG_PTR pulSignatureLen);
-extern CK_RV std_SignUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart,
-                            CK_ULONG ulPartLen);
-extern CK_RV std_SignFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature,
-                           CK_ULONG_PTR pulSignatureLen);
-extern CK_RV std_VerifyInit(CK_SESSION_HANDLE hSession,
-                            CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey);
-extern CK_RV std_Verify(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
-                        CK_ULONG ulDataLen, CK_BYTE_PTR pSignature,
-                        CK_ULONG ulSignatureLen);
-extern CK_RV std_VerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart,
-                              CK_ULONG ulPartLen);
-extern CK_RV std_VerifyFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature,
-                             CK_ULONG ulSignatureLen);
-extern CK_RV std_SignRecoverInit(CK_SESSION_HANDLE hSession,
-                                 CK_MECHANISM_PTR pMechanism,
-                                 CK_OBJECT_HANDLE hKey);
-extern CK_RV std_SignRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
-                             CK_ULONG ulDataLen, CK_BYTE_PTR pSignature,
-                             CK_ULONG_PTR pulSignatureLen);
-extern CK_RV std_VerifyRecoverInit(CK_SESSION_HANDLE hSession,
-                                   CK_MECHANISM_PTR pMechanism,
-                                   CK_OBJECT_HANDLE hKey);
-extern CK_RV std_VerifyRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature,
-                               CK_ULONG ulSignatureLen, CK_BYTE_PTR pData,
-                               CK_ULONG_PTR pulDataLen);
-extern CK_RV std_EncryptInit(CK_SESSION_HANDLE hSession,
-                             CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey);
-extern CK_RV std_Encrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData,
-                         CK_ULONG ulDataLen, CK_BYTE_PTR pEncryptedData,
-                         CK_ULONG_PTR pulEncryptedDataLen);
-extern CK_RV std_EncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart,
-                               CK_ULONG ulPartLen, CK_BYTE_PTR pEncryptedPart,
-                               CK_ULONG_PTR pulEncryptedPartLen);
-extern CK_RV std_EncryptFinal(CK_SESSION_HANDLE hSession,
-                              CK_BYTE_PTR pLastEncryptedPart,
-                              CK_ULONG_PTR pulLastEncryptedPartLen);
-extern CK_RV std_DecryptInit(CK_SESSION_HANDLE hSession,
-                             CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hKey);
-extern CK_RV std_Decrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedData,
-                         CK_ULONG ulEncryptedDataLen, CK_BYTE_PTR pData,
-                         CK_ULONG_PTR pulDataLen);
-extern CK_RV std_DecryptUpdate(CK_SESSION_HANDLE hSession,
-                               CK_BYTE_PTR pEncryptedPart,
-                               CK_ULONG ulEncryptedPartLen, CK_BYTE_PTR pPart,
-                               CK_ULONG_PTR pulPartLen);
-extern CK_RV std_DecryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pLastPart,
-                              CK_ULONG_PTR pulLastPartLen);
-extern CK_RV std_DigestEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart,
-                                     CK_ULONG ulPartLen, CK_BYTE_PTR pEncryptedPart,
-                                     CK_ULONG_PTR pulEncryptedPartLen);
-extern CK_RV std_DecryptDigestUpdate(CK_SESSION_HANDLE hSession,
-                                     CK_BYTE_PTR pEncryptedPart,
-                                     CK_ULONG ulEncryptedPartLen, CK_BYTE_PTR pPart,
-                                     CK_ULONG_PTR pulPartLen);
-extern CK_RV std_SignEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart,
-                                   CK_ULONG ulPartLen, CK_BYTE_PTR pEncryptedPart,
-                                   CK_ULONG_PTR pulEncryptedPartLen);
-extern CK_RV std_DecryptVerifyUpdate(CK_SESSION_HANDLE hSession,
-                                     CK_BYTE_PTR pEncryptedPart,
-                                     CK_ULONG ulEncryptedPartLen, CK_BYTE_PTR pPart,
-                                     CK_ULONG_PTR pulPartLen);
-extern CK_RV std_GenerateRandom(CK_SESSION_HANDLE hSession,
-                                CK_BYTE_PTR pRandomData, CK_ULONG ulRandomLen);
-extern CK_RV std_SeedRandom(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSeed,
-                            CK_ULONG ulSeedLen);
-extern CK_RV std_WrapKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
-                         CK_OBJECT_HANDLE hWrappingKey, CK_OBJECT_HANDLE hKey,
-                         CK_BYTE_PTR pWrappedKey, CK_ULONG_PTR pulWrappedKeyLen);
-extern CK_RV std_UnwrapKey(CK_SESSION_HANDLE hSession,
-                           CK_MECHANISM_PTR pMechanism,
-                           CK_OBJECT_HANDLE hUnwrappingKey, CK_BYTE_PTR pWrappedKey,
-                           CK_ULONG ulWrappedKeyLen, CK_ATTRIBUTE_PTR pTemplate,
-                           CK_ULONG ulAttributeCount,
-                           CK_OBJECT_HANDLE_PTR phKey);
-extern CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession,
-                           CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hBaseKey,
-                           CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulAttributeCount,
-                           CK_OBJECT_HANDLE_PTR phKey);
-
-static struct CK_FUNCTION_LIST g_function_list = {
-  .version = {2, 40},
-  .C_Initialize = on_Initialize,
-  .C_Finalize = on_Finalize,
-  .C_GetInfo = on_GetInfo,
-  .C_GetFunctionList = C_GetFunctionList,
-  .C_GetSlotList = on_GetSlotList,
-  .C_GetSlotInfo = std_GetSlotInfo,
-  .C_GetTokenInfo = std_GetTokenInfo,
-  .C_GetMechanismList = std_GetMechanismList,
-  .C_GetMechanismInfo = std_GetMechanismInfo,
-  .C_InitToken = std_InitToken,
-  .C_InitPIN = std_InitPIN,
-  .C_SetPIN = std_SetPIN,
-  .C_OpenSession = std_OpenSession,
-  .C_CloseSession = std_CloseSession,
-  .C_CloseAllSessions = std_CloseAllSessions,
-  .C_GetSessionInfo = std_GetSessionInfo,
-  .C_GetOperationState = std_GetOperationState,
-  .C_SetOperationState = std_SetOperationState,
-  .C_Login = std_Login,
-  .C_Logout = std_Logout,
-  .C_CreateObject = std_CreateObject,
-  .C_CopyObject = std_CopyObject,
-  .C_DestroyObject = std_DestroyObject,
-  .C_GetObjectSize = std_GetObjectSize,
-  .C_GetAttributeValue = std_GetAttributeValue,
-  .C_SetAttributeValue = std_SetAttributeValue,
-  .C_FindObjectsInit = std_FindObjectsInit,
-  .C_FindObjects = std_FindObjects,
-  .C_FindObjectsFinal = std_FindObjectsFinal,
-  .C_EncryptInit = std_EncryptInit,
-  .C_Encrypt = std_Encrypt,
-  .C_EncryptUpdate = std_EncryptUpdate,
-  .C_EncryptFinal = std_EncryptFinal,
-  .C_DecryptInit = std_DecryptInit,
-  .C_Decrypt = std_Decrypt,
-  .C_DecryptUpdate = std_DecryptUpdate,
-  .C_DecryptFinal = std_DecryptFinal,
-  .C_DigestInit = std_DigestInit,
-  .C_Digest = std_Digest,
-  .C_DigestUpdate = std_DigestUpdate,
-  .C_DigestKey = std_DigestKey,
-  .C_DigestFinal = std_DigestFinal,
-  .C_SignInit = std_SignInit,
-  .C_Sign = std_Sign,
-  .C_SignUpdate = std_SignUpdate,
-  .C_SignFinal = std_SignFinal,
-  .C_SignRecoverInit = std_SignRecoverInit,
-  .C_SignRecover = std_SignRecover,
-  .C_VerifyInit = std_VerifyInit,
-  .C_Verify = std_Verify,
-  .C_VerifyUpdate = std_VerifyUpdate,
-  .C_VerifyFinal = std_VerifyFinal,
-  .C_VerifyRecoverInit = std_VerifyRecoverInit,
-  .C_VerifyRecover = std_VerifyRecover,
-  .C_DigestEncryptUpdate = std_DigestEncryptUpdate,
-  .C_DecryptDigestUpdate = std_DecryptDigestUpdate,
-  .C_SignEncryptUpdate = std_SignEncryptUpdate,
-  .C_DecryptVerifyUpdate = std_DecryptVerifyUpdate,
-  .C_GenerateKey = std_GenerateKey,
-  .C_GenerateKeyPair = std_GenerateKeyPair,
-  .C_WrapKey = std_WrapKey,
-  .C_UnwrapKey = std_UnwrapKey,
-  .C_DeriveKey = std_DeriveKey,
-  .C_SeedRandom = std_SeedRandom,
-  .C_GenerateRandom = std_GenerateRandom,
-  .C_GetFunctionStatus = stub_GetFunctionStatus,
-  .C_CancelFunction = stub_CancelFunction,
-  .C_WaitForSlotEvent = on_WaitForSlotEvent,
-};
+/* ---------- exported discovery ---------- */
 
 /* Exported discovery entry: the served table (cbits/exports.c) wraps the
  * implementations above for live control; no Haskell entry required,
@@ -1096,39 +856,7 @@ CK_RV C_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList) {
   return *ppFunctionList == NULL ? CKR_GENERAL_ERROR : CKR_OK;
 }
 
-/* ---------- provider-internal API (consumed by cbits/exports.c) ----------
- *
- * Publishes the legacy implementations by NAME (field designators below)
- * in generated 2.40 order, so the versioned tables re-home legacy behavior
- * without any cross-TU layout assumption. The fill runs under exports.c's
- * pthread_once (single-threaded); the cached array is write-once.
- */
-
-size_t haskoki_legacy_fn_count(void) { return HASKOKI_ABI_COUNT_240; }
-
-size_t haskoki_legacy_fns(haskoki_fn_t *out, size_t n) {
-  static haskoki_fn_t cache[HASKOKI_ABI_COUNT_240];
-  static int filled = 0;
-  size_t i, k;
-  if (out == NULL) {
-    return 0;
-  }
-  if (!filled) {
-    i = 0;
-#define M(name) cache[i++] = (haskoki_fn_t)g_function_list.name;
-    HASKOKI_FOREACH_240(M)
-#undef M
-    filled = (i == HASKOKI_ABI_COUNT_240);
-  }
-  if (!filled) {
-    return 0;
-  }
-  k = n < HASKOKI_ABI_COUNT_240 ? n : HASKOKI_ABI_COUNT_240;
-  for (i = 0; i < k; i++) {
-    out[i] = cache[i];
-  }
-  return HASKOKI_ABI_COUNT_240;
-}
+/* ---------- provider-internal API (consumed by cbits/exports.c) ---------- */
 
 int haskoki_live_interval(void) { return live_interval(); }
 
