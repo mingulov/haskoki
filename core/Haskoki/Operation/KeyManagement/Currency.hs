@@ -322,13 +322,13 @@ finishWork model st pw res
     | Map.lookup AttrClass (poAttrs po) == Just (ValULong ckoPrivateKey) ->
         publishUnwrap (dropZeroPadding width bs) po
     | otherwise -> case cutPaddedSecret width (poAttrs po) bs of
-        Just mat -> publishUnwrap mat po
-        Nothing -> Reject Rejection
-          { rejCode = CKR_WRAPPED_KEY_LEN_RANGE
+        Right mat -> publishUnwrap mat po
+        Left code -> Reject Rejection
+          { rejCode = code
           , rejOutputs = []
           , rejDelta = StateDelta []
           , rejReleases = []
-          , rejReasons = ["the template length does not fit "
+          , rejReasons = ["no key length for "
               ++ show (BS.length bs) ++ " unwrapped bytes"]
           , rejCause = Nothing
           }
@@ -533,22 +533,33 @@ dropZeroPadding width bs = case tlv bs of
         BS.take (BS.length bs - BS.length rest) bs
   _ -> bs
 
--- | A secret key cut to the length that the template gives:
--- @CKA_VALUE_LEN@, else the fixed length of the key type, else all
--- @n@ bytes. The padding is less than one block, so a length of
+-- | A secret key cut out of its zero padding. @CKA_VALUE_LEN@ gives
+-- the length; the padding is less than one block, so a length of
 -- @n-width@ or below, or above @n@, is refused, and so is a length
 -- that the key type does not have.
-cutPaddedSecret :: Int -> Map.Map AttributeType AttributeValue -> ByteString -> Maybe ByteString
-cutPaddedSecret width attrs bs
-  | want >= max 1 (n - toInteger width + 1), want <= n, maybe True (want `elem`) lengths =
-      Just (BS.take (fromInteger want) bs)
-  | otherwise = Nothing
+--
+-- Without it the CBC format (width 16) does not say where the key
+-- ends. Only a key type with exactly one length in @n-15..n@ answers;
+-- every other is @CKR_TEMPLATE_INCOMPLETE@ (PKCS#11 v3.2,
+-- @C_UnwrapKey@). AES key wrap (width 8) takes the one length of the
+-- key type, else all @n@ bytes, as before.
+cutPaddedSecret
+  :: Int -> Map.Map AttributeType AttributeValue -> ByteString
+  -> Either ReturnCode ByteString
+cutPaddedSecret width attrs bs = case Map.lookup AttrValueLen attrs of
+  Just (ValULong m) -> cut (toInteger m)
+  _ | width == 8 -> cut (case lengths of Just [d] -> d; _ -> n)
+    | Just ds <- lengths -> case filter fits ds of
+        [d] -> cut d
+        [] -> Left CKR_WRAPPED_KEY_LEN_RANGE
+        _ -> Left CKR_TEMPLATE_INCOMPLETE
+    | otherwise -> Left CKR_TEMPLATE_INCOMPLETE
   where
     n = toInteger (BS.length bs)
-    want = case Map.lookup AttrValueLen attrs of
-      Just (ValULong m) -> toInteger m
-      _ | Just [d] <- lengths -> d
-        | otherwise -> n
+    fits d = d >= max 1 (n - toInteger width + 1) && d <= n
+    cut d
+      | fits d, maybe True (d `elem`) lengths = Right (BS.take (fromInteger d) bs)
+      | otherwise = Left CKR_WRAPPED_KEY_LEN_RANGE
     lengths = case Map.lookup AttrKeyType attrs of
       Just (ValULong k)
         | Just (DomainLengths ds) <- secretKeyDomain k -> Just (map toInteger ds)
