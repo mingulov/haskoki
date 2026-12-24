@@ -1,19 +1,19 @@
 # Will my client work?
 
 The test suites of other PKCS#11 projects, run against the x86-64 bundle of
-Haskoki 0.8.0.0 with a new SQLite token on Ubuntu 26.04 (OpenSSL 3.5.5). The
+Haskoki 0.9.0.0 with a new SQLite token on Ubuntu 26.04 (OpenSSL 3.5.5). The
 numbers are the suites' own counts.
 
 | Project | Version | Passed | Failed | Skipped | Why tests fail |
 | --- | --- | --- | --- | --- | --- |
-| python-pkcs11 | 0.10.1 | 151 | 3 | 9 | [expectations](#expectations-of-the-suites), [ML-KEM](#not-served) |
-| pkcs11-provider (OpenSSL 3) | 1.3.0 | 25 | 10 | 2 | [fork](#fork), [not served](#not-served), [expectations](#expectations-of-the-suites) |
-| rust-cryptoki | 0.12.1 | 89 | 16 | 2 | [not served](#not-served), [defaults](#defaults), [expectations](#expectations-of-the-suites) |
+| python-pkcs11 | 0.10.1 | 150 | 4 | 9 | [expectations](#expectations-of-the-suites), [ML-KEM](#not-served) |
+| pkcs11-provider (OpenSSL 3) | 1.3.0 | 29 | 6 | 2 | [fork](#fork), [not served](#not-served), [expectations](#expectations-of-the-suites) |
+| rust-cryptoki | 0.12.1 | 93 | 12 | 2 | [not served](#not-served), [defaults](#defaults), [expectations](#expectations-of-the-suites) |
 | miekg/pkcs11 (Go) | 1.1.2 | 28 | 1 | 0 | [expectations](#expectations-of-the-suites) |
 | crypto11 (Go) | 2.0.4 | 622 | 1 | 1 | [PIN lock](#defaults) |
 | libp11 (engine and provider) | 0.4.21 | 48 | 4 | 1 | [fork](#fork) |
 | `pkcs11-tool --test` (OpenSC) | 0.27.0~rc1 | no errors | | | |
-| NSS (`selfserv` with `tstclnt`; needs a later Haskoki than 0.8.0.0) | 3.120 | 6 | 1 | 0 | [NSS](#nss) |
+| NSS (`selfserv` with `tstclnt`) | 3.120 | 6 | 1 | 0 | [NSS](#nss) |
 
 Java and GnuTLS: [client portfolio](client-portfolio.md) and
 [supported hosts](../SUPPORTED-HOSTS.md).
@@ -155,8 +155,8 @@ the deprecated `CKM_AES_KEY_WRAP_PAD`, which is the same as `CKM_AES_KEY_WRAP_KW
 ## Expectations of the suites
 
 Not limits of Haskoki: a test for the manufacturer name "SoftHSM", tests that want
-another return code or a call to be missing, or `C_GetInfo` of the 2.40 function
-list to say 3.x.
+another return code or a call to be missing, a test that expects a search without a
+template to find no profile objects.
 
 ## Run them yourself
 
@@ -168,7 +168,7 @@ haskoki-ctl token new --dir token --label "Test Token"   # see the table
 | Suite | Token | How to point it at Haskoki |
 | --- | --- | --- |
 | python-pkcs11 | any | `PKCS11_MODULE=$HASKOKI_MODULE`, `PKCS11_TOKEN_LABEL`, `PKCS11_TOKEN_PIN`, `PKCS11_TOKEN_SO_PIN` |
-| pkcs11-provider | made by a setup script like its `softhsm-init.sh` | add the script to `tests/setup.sh` and `tests/meson.build`; run with `--num-processes 1`; RSA 3072 in place of 3092 |
+| pkcs11-provider | made by a setup script like its `softhsm-init.sh` | add the script to `tests/setup.sh` and `tests/meson.build`; run with `--num-processes 1 -t 20` (`skey` starts `openssl` 800 times); RSA 3072 in place of 3092 |
 | rust-cryptoki | `--label "Test Token" --so-pin abcdef654321 --user-pin fedcba123456` | `TEST_PKCS11_MODULE=$HASKOKI_MODULE cargo test --no-fail-fast --tests -- --test-threads=1 --skip wait_for_slot_event` |
 | miekg/pkcs11 | default | `SOFTHSM_LIB=$HASKOKI_MODULE go test .` |
 | crypto11 | labels `haskoki-demo`, `token1`, `token2` in the configuration | `PKCS11_MODULE=$HASKOKI_MODULE PKCS11_PIN=1234 PKCS11_TOKEN_LABEL=haskoki-demo CRYPTO11_PROVISION=0 go test .` |
