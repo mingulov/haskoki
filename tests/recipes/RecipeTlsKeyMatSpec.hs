@@ -293,7 +293,7 @@ casePlan = do
   expectDeny "value len present" CKR_TEMPLATE_INCONSISTENT
     (planDerive defaultRules m testSession tls12Mech baseHandle
       (encodeDeriveParams tls12Frame
-        [keyMatTmpl ++ [(AttrValueLen, ValULong 16)]]))
+        [keyMatTmpl ++ [(AttrValueLen, ValULong 20)]]))
   -- Protection differing from the base refuses (the oracle's
   -- template-conflict leg).
   expectDeny "sensitive conflict" CKR_TEMPLATE_INCONSISTENT

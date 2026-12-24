@@ -2187,9 +2187,9 @@ caseSsl3DerivePlans = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "base code" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("AES base must deny, got: " ++ show other)
-  -- A template length on keymat refuses: lengths come from params.
+  -- A template length other than the write key length refuses.
   case planDerive defaultRules m1 st ssl3KeyMatMech baseH
-      (encodeDeriveParams fk [keyMatKid ++ [(AttrValueLen, ValULong 16)]]) of
+      (encodeDeriveParams fk [keyMatKid ++ [(AttrValueLen, ValULong 20)]]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "vlen code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("vlen must deny, got: " ++ show other)
@@ -2322,9 +2322,9 @@ caseKeyMatPlans = do
     , (keyMat12Mech, f12m, [20, 20, 16, 16], (16, 16), 104)
     , (keyMatSafeMech, f12, [16, 16], (0, 0), 32)
     ]
-  -- A template length refuses: lengths come from params.
+  -- A template length other than the write key length refuses.
   case planDerive defaultRules m1 st keyMat12Mech baseH
-      (encodeDeriveParams f12 [keyMatKid ++ [(AttrValueLen, ValULong 16)]]) of
+      (encodeDeriveParams f12 [keyMatKid ++ [(AttrValueLen, ValULong 20)]]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "vlen code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("vlen must deny, got: " ++ show other)
