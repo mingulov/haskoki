@@ -5397,6 +5397,36 @@ int main(int argc, char **argv) {
         CHECKC(rv == CKR_ARGUMENTS_BAD, "no stage selected refused");
       }
       hkdf.bExpand = CK_TRUE;
+      /* The stage that does not run takes nothing from its fields. The
+       * proxy checks them itself. */
+      if (!isProxy) {
+        CK_OBJECT_HANDLE part = 0;
+        hkdf.pInfo = infoA;
+        hkdf.ulInfoLen = sizeof(infoA);
+        hkdf.ulSaltType = 0;
+        hkdf.pSalt = NULL_PTR;
+        hkdf.ulSaltLen = 3;
+        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &part);
+        CHECKC(rv == CKR_OK && part != 0, "expand ignores the salt fields");
+        get[0].type = CKA_VALUE;
+        get[0].pValue = valE;
+        get[0].ulValueLen = sizeof(valE);
+        rv = f->C_GetAttributeValue(wsess, part, get, 1);
+        CHECKC(rv == CKR_OK && memcmp(valA, valE, 32) == 0,
+               "expand gives the same key without a salt type");
+        hkdf.bExtract = CK_TRUE;
+        hkdf.bExpand = CK_FALSE;
+        hkdf.ulSaltType = CKF_HKDF_SALT_NULL;
+        hkdf.ulSaltLen = 0;
+        hkdf.pInfo = NULL_PTR;
+        part = 0;
+        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &part);
+        CHECKC(rv == CKR_OK && part != 0, "extract ignores the info fields");
+        hkdf.pInfo = infoB;
+        hkdf.ulInfoLen = sizeof(infoB);
+        hkdf.bExpand = CK_TRUE;
+      }
+      hkdf.bExtract = CK_TRUE;
       hkdf.ulSaltType = 0x99;
       {
         CK_OBJECT_HANDLE bad = 0;

@@ -3295,31 +3295,33 @@ static hkdf_class_t hkdf_params_class(const CK_HKDF_PARAMS *hp) {
   if (hp->bExtract == CK_FALSE && hp->bExpand == CK_FALSE) {
     return HKDF_MALFORMED;
   }
-  if (hp->ulSaltType != CKF_HKDF_SALT_NULL &&
-      hp->ulSaltType != CKF_HKDF_SALT_DATA &&
-      hp->ulSaltType != CKF_HKDF_SALT_KEY) {
-    return HKDF_MALFORMED;
+  /* The salt belongs to the extract stage, the info string to the
+   * expand stage; without its stage a field is ignored. */
+  if (hp->bExtract != CK_FALSE) {
+    switch (hp->ulSaltType) {
+    case CKF_HKDF_SALT_NULL:
+      if (hp->ulSaltLen != 0) return HKDF_MALFORMED;
+      break;
+    case CKF_HKDF_SALT_DATA:
+      if (hp->ulSaltLen > 0 && hp->pSalt == NULL_PTR) return HKDF_MALFORMED;
+      break;
+    case CKF_HKDF_SALT_KEY:
+      if (hp->hSaltKey == 0) return HKDF_MALFORMED;
+      break;
+    default:
+      return HKDF_MALFORMED;
+    }
+    if (hp->ulSaltType != CKF_HKDF_SALT_KEY && hp->hSaltKey != 0) {
+      return HKDF_MALFORMED;
+    }
   }
-  if (hp->ulSaltType == CKF_HKDF_SALT_NULL && hp->ulSaltLen != 0) {
-    return HKDF_MALFORMED;
-  }
-  if (hp->ulSaltType == CKF_HKDF_SALT_DATA && hp->ulSaltLen > 0 &&
-      hp->pSalt == NULL_PTR) {
-    return HKDF_MALFORMED;
-  }
-  if (hp->ulSaltType == CKF_HKDF_SALT_KEY && hp->hSaltKey == 0) {
-    return HKDF_MALFORMED;
-  }
-  if (hp->ulSaltType != CKF_HKDF_SALT_KEY && hp->hSaltKey != 0) {
-    return HKDF_MALFORMED;
-  }
-  if (hp->ulInfoLen > 0 && hp->pInfo == NULL_PTR) {
+  if (hp->bExpand != CK_FALSE && hp->ulInfoLen > 0 && hp->pInfo == NULL_PTR) {
     return HKDF_MALFORMED;
   }
   if (hkdf_prf_code(hp->prfHashMechanism) == 0ULL) {
     return HKDF_UNSERVED;
   }
-  if (hp->ulSaltType == CKF_HKDF_SALT_KEY) {
+  if (hp->bExtract != CK_FALSE && hp->ulSaltType == CKF_HKDF_SALT_KEY) {
     return HKDF_UNSERVED;
   }
   return HKDF_SERVE;
@@ -3522,12 +3524,14 @@ CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
     uint64_t hkdfMode = (hp->bExtract == CK_FALSE ? 0ULL : 1ULL) |
                         (hp->bExpand == CK_FALSE ? 0ULL : 2ULL);
     uint64_t hkdfPrf = hkdf_prf_code(hp->prfHashMechanism);
+    int salted = hp->bExtract != CK_FALSE;
+    int informed = hp->bExpand != CK_FALSE;
     rv = (CK_RV)haskoki_std_derive_hkdf(inst, (uint64_t)hSession,
                                         (uint64_t)pMechanism->mechanism,
-                                        (uint8_t *)hp->pInfo,
-                                        (uint64_t)hp->ulInfoLen,
-                                        (uint8_t *)hp->pSalt,
-                                        (uint64_t)hp->ulSaltLen,
+                                        informed ? (uint8_t *)hp->pInfo : NULL,
+                                        informed ? (uint64_t)hp->ulInfoLen : 0,
+                                        salted ? (uint8_t *)hp->pSalt : NULL,
+                                        salted ? (uint64_t)hp->ulSaltLen : 0,
                                         hkdfMode, hkdfPrf,
                                         (uint64_t)hBaseKey, frame, frameLen,
                                         (uint64_t *)phKey);
