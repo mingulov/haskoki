@@ -7,7 +7,7 @@ numbers are the suites' own counts.
 | Project | Version | Passed | Failed | Skipped | Why tests fail |
 | --- | --- | --- | --- | --- | --- |
 | python-pkcs11 | 0.10.1 | 151 | 3 | 9 | [expectations](#expectations-of-the-suites), [ML-KEM](#not-served) |
-| pkcs11-provider (OpenSSL 3) | 1.3.0 | 25 | 10 | 2 | [fork](#fork), [stream ciphers](#stream-ciphers-in-parts), [not served](#not-served), [expectations](#expectations-of-the-suites) |
+| pkcs11-provider (OpenSSL 3) | 1.3.0 | 25 | 10 | 2 | [fork](#fork), [not served](#not-served), [expectations](#expectations-of-the-suites) |
 | rust-cryptoki | 0.12.1 | 89 | 16 | 2 | [not served](#not-served), [defaults](#defaults), [expectations](#expectations-of-the-suites) |
 | miekg/pkcs11 (Go) | 1.1.2 | 28 | 1 | 0 | [expectations](#expectations-of-the-suites) |
 | crypto11 (Go) | 2.0.4 | 622 | 1 | 1 | [PIN lock](#defaults) |
@@ -25,10 +25,9 @@ forks its workers can do: [pre-fork servers](pre-fork.md).
 
 ## Stream ciphers in parts
 
-AES-OFB gives its whole output in the final call. The standard allows it, but
-OpenSSL has room for one block there, so `openssl enc` through pkcs11-provider
-fails with "bad encrypt" for more than 16 bytes. AES-CTR and AES-CFB hold back
-only an incomplete block and work. One-part calls are fine.
+AES-CTR, AES-CFB, AES-OFB and ChaCha20 give out as many bytes as each call gets,
+so `openssl enc` through pkcs11-provider works for every length. RC4 still gives
+its whole output in the final call.
 
 ## Not served
 

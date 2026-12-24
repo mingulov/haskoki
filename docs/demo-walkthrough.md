@@ -218,9 +218,10 @@ active, such as a digest and an encryption, cannot be saved and also answers
 Sign/verify remain **STAY BUFFERED**: `sign`/`verify` take the full message,
 as do `macSign`/`macVerify` in [Backend.hs](../src/Haskoki/Engine/Backend.hs).
 The 16 MiB bound also applies to one-shot input, message inner buffering,
-and fully buffered cipher modes. Framed block modes (CBC/ECB/CFB/CTR and
-DES equivalents) emit the releasable prefix per update and retain the suffix.
-AEAD, asymmetric, CTS, OFB, key-wrap, XTS, and RC4 accumulate input instead.
+and fully buffered cipher modes. CBC and ECB updates give out the full blocks
+and keep the rest. CTR, CFB, OFB and ChaCha20 updates give out as many bytes as
+they get, and their final call gives none. AEAD, asymmetric, CTS, key-wrap, XTS,
+and RC4 accumulate input until the final call.
 The proxy imposes its own separate request limit.
 
 ## Optional parts that are not served
