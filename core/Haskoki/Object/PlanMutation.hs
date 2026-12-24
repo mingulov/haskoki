@@ -122,6 +122,11 @@ setAttributePolicy cur t v
   | t == AttrDestroyable = ratchet (flagOr destroyableDefault AttrDestroyable cur) False
       "CKA_DESTROYABLE can only change true->false"
   | t == AttrTrusted = Nothing
+  | t == AttrWrapWithTrusted
+  , Map.lookup AttrClass cur `elem`
+      map (Just . ValULong . mustClassId) ["CKO_PRIVATE_KEY", "CKO_SECRET_KEY"] =
+      ratchet (flagOr False AttrWrapWithTrusted cur) True
+        "CKA_WRAP_WITH_TRUSTED can only change false->true"
   | t `elem` certModifiable cur = Nothing
   -- The token computes it, and compares a value from outside.
   | t == AttrPublicKeyInfo, Map.lookup AttrClass cur == Just (ValULong ckoPrivateKey) =

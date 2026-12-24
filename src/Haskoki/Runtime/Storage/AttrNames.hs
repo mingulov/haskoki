@@ -76,7 +76,7 @@ attrName t = case t of
   AttrParameterSet -> "parameter_set"
   AttrSeed -> "seed"
   AttrTrusted -> "trusted"
-  -- Never stored ("Haskoki.Object.TemplateValidation.dropUnkept").
+  -- Only true is stored ("Haskoki.Object.TemplateValidation.dropUnkept").
   AttrWrapWithTrusted -> "wrap_with_trusted"
   -- Never stored: reads derive it from the key.
   AttrValueBits -> "value_bits"
@@ -103,6 +103,11 @@ attrName t = case t of
   AttrAcIssuer -> "ac_issuer"
   AttrAttrTypes -> "attr_types"
   AttrProfileId -> "profile_id"
+  AttrWrapTemplate -> "wrap_template"
+  AttrUnwrapTemplate -> "unwrap_template"
+  AttrDeriveTemplate -> "derive_template"
+  AttrEncapsulateTemplate -> "encapsulate_template"
+  AttrDecapsulateTemplate -> "decapsulate_template"
 
 -- | Name back to type; unknown names fail.
 nameAttr :: String -> Maybe AttributeType
@@ -185,6 +190,12 @@ nameAttr s = case s of
   "ac_issuer" -> Just AttrAcIssuer
   "attr_types" -> Just AttrAttrTypes
   "profile_id" -> Just AttrProfileId
+  "wrap_with_trusted" -> Just AttrWrapWithTrusted
+  "wrap_template" -> Just AttrWrapTemplate
+  "unwrap_template" -> Just AttrUnwrapTemplate
+  "derive_template" -> Just AttrDeriveTemplate
+  "encapsulate_template" -> Just AttrEncapsulateTemplate
+  "decapsulate_template" -> Just AttrDecapsulateTemplate
   _ -> Nothing
 
 -- | Encode one attribute value: bools as JSON booleans, unsigned
@@ -255,7 +266,7 @@ decodeAttrValue t j = case t of
   AttrParameterSet -> ulongOf j
   AttrSeed -> bytesOf j
   AttrTrusted -> boolOf j
-  AttrWrapWithTrusted -> Nothing
+  AttrWrapWithTrusted -> boolOf j
   AttrValueBits -> Nothing
   AttrCertificateCategory -> ulongOf j
   AttrStartDate -> bytesOf j
@@ -280,6 +291,11 @@ decodeAttrValue t j = case t of
   AttrAcIssuer -> bytesOf j
   AttrAttrTypes -> bytesOf j
   AttrProfileId -> ulongOf j
+  AttrWrapTemplate -> bytesOf j
+  AttrUnwrapTemplate -> bytesOf j
+  AttrDeriveTemplate -> bytesOf j
+  AttrEncapsulateTemplate -> bytesOf j
+  AttrDecapsulateTemplate -> bytesOf j
   where
     boolOf (JBool b) = Just (ValBool b)
     boolOf _ = Nothing

@@ -951,6 +951,183 @@ static void ec_flags(CK_SLOT_ID slot) {
   }
 }
 
+/* CKA_WRAP_TEMPLATE and its relatives (5.18.3 to 5.18.7): stored, read
+ * back by the rules of C_GetAttributeValue on each level, and obeyed. */
+static void key_templates(CK_FUNCTION_LIST_3_2_PTR f32) {
+  static const CK_BYTE v[32] = {9};
+  CK_KEY_TYPE aes = CKK_AES;
+  CK_ULONG set = CKP_ML_KEM_768, len = 32, n;
+  CK_ATTRIBUTE wt[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                       {CKA_KEY_TYPE, &aes, sizeof(aes)}};
+  CK_ATTRIBUTE ut[] = {{CKA_EXTRACTABLE, &bFalse, 1},
+                       {CKA_LABEL, (void *)"tmpl", 4}};
+  CK_ATTRIBUTE loop[] = {{CKA_WRAP_TEMPLATE, NULL, 0}};
+  CK_ATTRIBUTE many[65];
+  CK_ATTRIBUTE key[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                        {CKA_KEY_TYPE, &aes, sizeof(aes)},
+                        {CKA_VALUE, (void *)v, sizeof(v)},
+                        {CKA_DERIVE, &bTrue, 1},
+                        {CKA_WRAP_TEMPLATE, wt, sizeof(wt)},
+                        {CKA_UNWRAP_TEMPLATE, ut, sizeof(ut)},
+                        {CKA_DERIVE_TEMPLATE, ut, sizeof(ut)}};
+  CK_ATTRIBUTE child[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                          {CKA_KEY_TYPE, &aes, sizeof(aes)},
+                          {CKA_VALUE_LEN, &len, sizeof(len)},
+                          {CKA_EXTRACTABLE, &bTrue, 1}};
+  CK_MECHANISM kwp = {CKM_AES_KEY_WRAP_KWP, NULL, 0};
+  CK_MECHANISM sha = {CKM_SHA256_KEY_DERIVATION, NULL, 0};
+  CK_MECHANISM gen = {CKM_ML_KEM_KEY_PAIR_GEN, NULL, 0};
+  CK_MECHANISM kem = {CKM_ML_KEM, NULL, 0};
+  CK_OBJECT_HANDLE w = 0, h = 0, pub = 0, prv = 0, found[2];
+  CK_BYTE blob[64], label[8], ct[2048];
+  CK_BBOOL b = CK_TRUE;
+  CK_OBJECT_CLASS gotClass = 0;
+  CK_KEY_TYPE gotType = 0;
+  CK_ATTRIBUTE in[2], out = {CKA_WRAP_TEMPLATE, NULL, 0};
+  CK_OBJECT_HANDLE a = import_key(CKK_AES, v, sizeof(v));
+  CK_OBJECT_HANDLE g = import_key(CKK_GENERIC_SECRET, v, sizeof(v));
+
+  CHECK_RV(f->C_CreateObject(s, key, COUNT(key), &w), CKR_OK, "templates: key");
+  /* Reading: the size, then type and size of each attribute, then all. */
+  CHECK_RV(f->C_GetAttributeValue(s, w, &out, 1), CKR_OK, "templates: size");
+  CHECK(out.ulValueLen == sizeof(wt), "templates: size %lu",
+        (unsigned long)out.ulValueLen);
+  memset(in, 0, sizeof(in));
+  out.pValue = in;
+  CHECK_RV(f->C_GetAttributeValue(s, w, &out, 1), CKR_OK, "templates: types");
+  CHECK(in[0].type == CKA_CLASS && in[0].ulValueLen == sizeof(secret) &&
+            in[1].type == CKA_KEY_TYPE && in[1].ulValueLen == sizeof(aes),
+        "templates: types and sizes");
+  in[0].pValue = &gotClass;
+  in[1].pValue = &gotType;
+  CHECK_RV(f->C_GetAttributeValue(s, w, &out, 1), CKR_OK, "templates: values");
+  CHECK(gotClass == secret && gotType == aes, "templates: values");
+  in[0].ulValueLen = 1;
+  CHECK_RV(f->C_GetAttributeValue(s, w, &out, 1), CKR_BUFFER_TOO_SMALL,
+           "templates: short value");
+  CHECK(in[0].ulValueLen == CK_UNAVAILABLE_INFORMATION &&
+            in[1].ulValueLen == sizeof(aes),
+        "templates: short value, sizes");
+  if (!proxied()) { /* The proxy 0.3.1 answers CKR_HOST_MEMORY. */
+    out.ulValueLen = sizeof(in[0]);
+    CHECK_RV(f->C_GetAttributeValue(s, w, &out, 1), CKR_BUFFER_TOO_SMALL,
+             "templates: short array");
+    CHECK(out.ulValueLen == CK_UNAVAILABLE_INFORMATION,
+          "templates: short array, size");
+  }
+  CHECK_RV(f->C_FindObjectsInit(s, &key[4], 1), CKR_OK, "templates: init");
+  CHECK_RV(f->C_FindObjects(s, found, 2, &n), CKR_OK, "templates: find");
+  CHECK(n == 1 && found[0] == w, "templates: found %lu", (unsigned long)n);
+  CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "templates: final");
+  /* A key without one has an empty one. */
+  out.pValue = NULL;
+  CHECK_RV(f->C_GetAttributeValue(s, a, &out, 1), CKR_OK, "templates: none");
+  CHECK(out.ulValueLen == 0, "templates: none, size");
+
+  n = sizeof(blob);
+  CHECK_RV(f->C_WrapKey(s, &kwp, w, g, blob, &n), CKR_KEY_HANDLE_INVALID,
+           "templates: wrap another type");
+  CHECK_RV(f->C_WrapKey(s, &kwp, w, a, blob, &n), CKR_OK, "templates: wrap");
+  CHECK_RV(f->C_UnwrapKey(s, &kwp, w, blob, n, child, 2, &h), CKR_OK,
+           "templates: unwrap");
+  CHECK(read_attr(h, CKA_EXTRACTABLE, &b, 1) == 1 && !b &&
+            read_attr(h, CKA_LABEL, label, sizeof(label)) == 4 &&
+            memcmp(label, "tmpl", 4) == 0,
+        "templates: unwrapped key");
+  child[2] = child[3];
+  CHECK_RV(f->C_UnwrapKey(s, &kwp, w, blob, n, child, 3, &h),
+           CKR_TEMPLATE_INCONSISTENT, "templates: unwrap, conflict");
+  child[2].type = CKA_VALUE_LEN;
+  child[2].pValue = &len;
+  child[2].ulValueLen = sizeof(len);
+  b = CK_TRUE;
+  key[1].pValue = &generic;
+  CHECK_RV(f->C_CreateObject(s, key, COUNT(key), &w), CKR_OK,
+           "templates: generic secret");
+  CHECK_RV(f->C_DeriveKey(s, &sha, w, child, 3, &h), CKR_OK,
+           "templates: derive");
+  CHECK(read_attr(h, CKA_EXTRACTABLE, &b, 1) == 1 && !b,
+        "templates: derived key");
+  CHECK_RV(f->C_DeriveKey(s, &sha, w, child, 4, &h), CKR_TEMPLATE_INCONSISTENT,
+           "templates: derive, conflict");
+  /* The proxy 0.3.1 sends the pointers in these two templates as they are,
+   * and its daemon crashes. */
+  if (proxied()) return;
+  if (f32 != NULL) {
+    CK_ATTRIBUTE pt[] = {{CKA_PARAMETER_SET, &set, sizeof(set)},
+                         {CKA_ENCAPSULATE_TEMPLATE, ut, sizeof(ut)}};
+    CK_ATTRIBUTE st[] = {{CKA_DECAPSULATE_TEMPLATE, ut, sizeof(ut)}};
+    CHECK_RV(f->C_GenerateKeyPair(s, &gen, pt, 2, st, 1, &pub, &prv), CKR_OK,
+             "templates: key pair");
+    n = sizeof(ct);
+    CHECK_RV(f32->C_EncapsulateKey(s, &kem, pub, child, 4, ct, &n, &h),
+             CKR_TEMPLATE_INCONSISTENT, "templates: encapsulate, conflict");
+    CHECK_RV(f32->C_EncapsulateKey(s, &kem, pub, child, 3, ct, &n, &h), CKR_OK,
+             "templates: encapsulate");
+    b = CK_TRUE;
+    CHECK(read_attr(h, CKA_EXTRACTABLE, &b, 1) == 1 && !b,
+          "templates: encapsulated key");
+    CHECK_RV(f32->C_DecapsulateKey(s, &kem, prv, child, 4, ct, n, &h),
+             CKR_TEMPLATE_INCONSISTENT, "templates: decapsulate, conflict");
+    CHECK_RV(f32->C_DecapsulateKey(s, &kem, prv, child, 3, ct, n, &h), CKR_OK,
+             "templates: decapsulate");
+  }
+  /* What is no array of attributes, or has no end, is refused. */
+  loop[0].pValue = loop;
+  loop[0].ulValueLen = sizeof(loop);
+  key[4].pValue = loop;
+  key[4].ulValueLen = sizeof(loop);
+  CHECK_RV(f->C_CreateObject(s, key, 5, &h), CKR_ATTRIBUTE_VALUE_INVALID,
+           "templates: contains itself");
+  for (size_t i = 0; i < COUNT(many); i++) many[i] = ut[0];
+  key[4].pValue = many;
+  key[4].ulValueLen = sizeof(many);
+  CHECK_RV(f->C_CreateObject(s, key, 5, &h), CKR_ATTRIBUTE_VALUE_INVALID,
+           "templates: 65 attributes");
+  key[4].ulValueLen = sizeof(many[0]) + 1;
+  CHECK_RV(f->C_CreateObject(s, key, 5, &h), CKR_ATTRIBUTE_VALUE_INVALID,
+           "templates: odd size");
+  many[0].pValue = NULL;
+  key[4].ulValueLen = sizeof(many[0]);
+  CHECK_RV(f->C_CreateObject(s, key, 5, &h), CKR_ATTRIBUTE_VALUE_INVALID,
+           "templates: size without a value");
+}
+
+/* CKA_WRAP_WITH_TRUSTED: only a key that the SO made trusted wraps it. */
+static void wrap_with_trusted(void) {
+  static const CK_BYTE v[32] = {8};
+  CK_ATTRIBUTE on = {CKA_WRAP_WITH_TRUSTED, &bTrue, 1};
+  CK_ATTRIBUTE off = {CKA_WRAP_WITH_TRUSTED, &bFalse, 1};
+  CK_ATTRIBUTE trusted = {CKA_TRUSTED, &bTrue, 1};
+  CK_MECHANISM kwp = {CKM_AES_KEY_WRAP_KWP, NULL, 0};
+  CK_OBJECT_HANDLE w = import_key(CKK_AES, v, sizeof(v));
+  CK_OBJECT_HANDLE k = import_key(CKK_AES, v, sizeof(v)), copy = 0;
+  CK_BYTE blob[64];
+  CK_ULONG n = sizeof(blob);
+  CK_BBOOL b = CK_FALSE;
+  CHECK_RV(f->C_SetAttributeValue(s, k, &on, 1), CKR_OK, "trusted: set");
+  CHECK(read_attr(k, CKA_WRAP_WITH_TRUSTED, &b, 1) == 1 && b, "trusted: read");
+  CHECK_RV(f->C_SetAttributeValue(s, k, &off, 1), CKR_ATTRIBUTE_READ_ONLY,
+           "trusted: unset");
+  CHECK_RV(f->C_CopyObject(s, k, &off, 1, &copy), CKR_ATTRIBUTE_READ_ONLY,
+           "trusted: copy without");
+  CHECK_RV(f->C_WrapKey(s, &kwp, w, k, blob, &n), CKR_KEY_NOT_WRAPPABLE,
+           "trusted: wrap with an untrusted key");
+  CHECK_RV(f->C_SetAttributeValue(s, w, &trusted, 1), CKR_ATTRIBUTE_READ_ONLY,
+           "trusted: by the user");
+  CHECK_RV(f->C_Logout(s), CKR_OK, "trusted: logout");
+  CHECK_RV(f->C_Login(s, CKU_SO, (CK_UTF8CHAR_PTR) "5678", 4), CKR_OK,
+           "trusted: SO");
+  CHECK_RV(f->C_SetAttributeValue(s, w, &trusted, 1), CKR_OK,
+           "trusted: by the SO");
+  CHECK_RV(f->C_Logout(s), CKR_OK, "trusted: SO logout");
+  CHECK_RV(f->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4), CKR_OK,
+           "trusted: user");
+  n = sizeof(blob);
+  CHECK_RV(f->C_WrapKey(s, &kwp, w, k, blob, &n), CKR_OK,
+           "trusted: wrap with a trusted key");
+}
+
 /* The profiles that the token claims, in the order of their numbers. */
 static CK_ULONG claimed(CK_ULONG *ids, CK_ULONG cap, CK_OBJECT_HANDLE *first) {
   CK_OBJECT_CLASS profile = CKO_PROFILE;
@@ -1090,6 +1267,16 @@ int main(int argc, char **argv) {
   hmac_length_parameter();
   gcm_iv();
   ec_flags(slots[0]);
+  {
+    CK_C_GetInterface get;
+    CK_VERSION v32 = {3, 2};
+    CK_INTERFACE_PTR face = NULL;
+    *(void **)(&get) = dlsym(so, "C_GetInterface");
+    if (get == NULL || get((CK_UTF8CHAR_PTR) "PKCS 11", &v32, &face, 0) != CKR_OK)
+      face = NULL;
+    key_templates(face ? (CK_FUNCTION_LIST_3_2_PTR)face->pFunctionList : NULL);
+  }
+  wrap_with_trusted();
   profiles();
   if (!proxied()) versions(so, slots[0]);
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");

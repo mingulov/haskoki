@@ -189,6 +189,8 @@ module Haskoki.FFI.NativeParams
   , KeyMatSlots (..)
   , DerivedKeySlot (..)
   , chaseAttrRecords
+  , expandTemplates
+  , ckAttrSize
   , maxSp800AdditionalKeys
   , normalizeByteOpsConcatKeyParams
   , normalizeByteOpsStringDataParams
@@ -243,8 +245,10 @@ module Haskoki.FFI.NativeParams
   ) where
 
 import Control.Monad (guard)
+import Data.Bits (shiftR)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
@@ -255,6 +259,8 @@ import Foreign.C.Types (CULong (..))
 import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (alignment, peekByteOff, sizeOf)
 
+import Haskoki.Attribute (maxAttributeBytes)
+import Haskoki.Attribute.Generated (attributeIdByName)
 import Haskoki.FFI.Decode (maxInputBytes)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.Ccm (ccmRecipeFor, encodeCcmParams)
@@ -1438,7 +1444,7 @@ chaseAttrRecords pAttrs n
   | n > fromIntegral maxTemplateEntries = pure Nothing
   | n == 0 = pure (Just [])
   | pAttrs == nullPtr = pure Nothing
-  | otherwise = go 0 8
+  | otherwise = go 0 8 >>= maybe (pure Nothing) expandTemplates
   where
     go :: Word64 -> Word64 -> IO (Maybe [(Word64, ByteString)])
     go i total
@@ -1456,6 +1462,43 @@ chaseAttrRecords pAttrs n
                 Nothing -> pure Nothing
                 Just bs ->
                   (fmap . fmap) ((typ, bs) :) (go (i + 1) (total + 16 + vlen))
+
+-- | Follow the pointers of the attributes whose value is a template, an
+-- array of @CK_ATTRIBUTE@: each such value becomes a template frame. The
+-- templates in one call have at most 'maxTemplateEntries' attributes and
+-- 'maxAttributeBytes' in all and are nested four deep, so an array that
+-- contains itself ends. 'Nothing' when a value is no such array or
+-- passes a bound.
+expandTemplates :: [(Word64, ByteString)] -> IO (Maybe [(Word64, ByteString)])
+expandTemplates records = do
+  left <- newIORef (maxTemplateEntries, maxAttributeBytes)
+  sequence <$> mapM (expand left (4 :: Int)) records
+  where
+    expand left depth (typ, val)
+      | typ `notElem` templateIds = pure (Just (typ, val))
+      | wrong /= 0 || n > maxTemplateEntries || depth == 0 = pure Nothing
+      | otherwise = fmap ((,) typ . pack) . sequence <$>
+          mapM (\i -> entry left depth (BS.drop (i * ckAttrSize) val)) [0 .. n - 1]
+      where (n, wrong) = BS.length val `divMod` ckAttrSize
+    entry left depth image = BS.useAsCString (BS.take ckAttrSize image) $ \el -> do
+      CULong typ <- peekByteOff el 0
+      pVal <- peekByteOff el wordSize
+      CULong len <- peekByteOff el (2 * wordSize)
+      (entries, bytes) <- readIORef left
+      if entries == 0 || len > fromIntegral bytes
+        then pure Nothing
+        else do
+          writeIORef left (entries - 1, bytes - fromIntegral len)
+          chaseBytes pVal len >>=
+            maybe (pure Nothing) (\val -> expand left (depth - 1) (typ, val))
+    pack entries = BS.concat (le (length entries)
+      : concat [[leWord t, le (BS.length v), v] | (t, v) <- entries])
+    le = leWord . fromIntegral
+    leWord :: Word64 -> ByteString
+    leWord w = BS.pack [fromIntegral (w `shiftR` (8 * i)) | i <- [0 .. 7]]
+    templateIds = [w | Just w <- map attributeIdByName
+      [ "CKA_WRAP_TEMPLATE", "CKA_UNWRAP_TEMPLATE", "CKA_DERIVE_TEMPLATE"
+      , "CKA_ENCAPSULATE_TEMPLATE", "CKA_DECAPSULATE_TEMPLATE" ]]
 
 -- | The packed-frame bound of one template, mirroring the C
 -- packer's @STD_FRAME_MAX@ (an 8-byte count, 16 bytes of record
