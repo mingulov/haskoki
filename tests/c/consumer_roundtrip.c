@@ -7350,8 +7350,8 @@ int main(int argc, char **argv) {
           CHECKC(rv == CKR_OK && kph == 0, "tls10 non-NULL phKey zeroed");
           f->C_DestroyObject(sess, out10.hClientKey);
           f->C_DestroyObject(sess, out10.hServerKey);
-          /* Template VALUE_LEN refuses: lengths come from
-           * params. */
+          /* A template VALUE_LEN that is not the length of the
+           * write keys refuses. */
           {
             CK_ULONG klen = 8;
             CK_ATTRIBUTE kbad[] = {
@@ -7395,6 +7395,57 @@ int main(int argc, char **argv) {
           CHECKC(rv == CKR_OK, "tls10 client key destroyed");
           rv = f->C_DestroyObject(sess, ksk);
           CHECKC(rv == CKR_OK, "tls10 server key destroyed");
+          /* NSS says the length of the write keys in the
+           * template of each key block. */
+          {
+            static const CK_MECHANISM_TYPE nm[] = {
+              CKM_SSL3_KEY_AND_MAC_DERIVE, CKM_TLS_KEY_AND_MAC_DERIVE, CKM_TLS12_KEY_AND_MAC_DERIVE,
+              CKM_TLS12_KEY_SAFE_DERIVE };
+            static const struct { CK_KEY_TYPE type; CK_ULONG len, mac; } nk[] = {
+              { CKK_AES, 16, 0 }, { CKK_AES, 32, 20 }, { CKK_DES3, 24, 20 } };
+            size_t mi, ni;
+            for (mi = 0; mi < sizeof(nm) / sizeof(nm[0]); mi++)
+              for (ni = 0; ni < sizeof(nk) / sizeof(nk[0]); ni++) {
+                CK_KEY_TYPE ntype = nk[ni].type;
+                CK_ULONG nlen = nk[ni].len, got = 0;
+                CK_ATTRIBUTE nt[] = {
+                  { CKA_CLASS, &kseccls, sizeof(kseccls) },
+                  { CKA_KEY_TYPE, &ntype, sizeof(ntype) },
+                  { CKA_VALUE_LEN, &nlen, sizeof(nlen) },
+                  { CKA_ENCRYPT, &yes, sizeof(yes) },
+                };
+                CK_ATTRIBUTE ng = { CKA_VALUE_LEN, &got, sizeof(got) };
+                CK_TLS12_KEY_MAT_PARAMS np;
+                memset(&np, 0, sizeof(np));
+                memset(&out10, 0, sizeof(out10));
+                np.ulMacSizeInBits = nk[ni].mac * 8;
+                np.ulKeySizeInBits = nlen * 8;
+                np.RandomInfo = ri10;
+                np.pReturnedKeyMaterial = &out10;
+                np.prfHashMechanism = CKM_SHA256;
+                km.mechanism = nm[mi];
+                km.pParameter = &np;
+                km.ulParameterLen = mi < 2 ? sizeof(CK_SSL3_KEY_MAT_PARAMS) : sizeof(np);
+                rv = f->C_DeriveKey(sess, &km, kbase, nt, 4, NULL);
+                CHECKC(rv == CKR_OK, "keymat with the length of the write keys derives");
+                if (rv != CKR_OK) continue;
+                if (ntype == CKK_AES) {
+                  rv = f->C_GetAttributeValue(sess, out10.hServerKey, &ng, 1);
+                  CHECKC(rv == CKR_OK && got == nlen, "write key has the length");
+                }
+                if (nk[ni].mac) {
+                  rv = f->C_GetAttributeValue(sess, out10.hServerMacSecret, &ng, 1);
+                  CHECKC(rv == CKR_OK && got == nk[ni].mac, "mac secret keeps its own length");
+                  f->C_DestroyObject(sess, out10.hClientMacSecret);
+                  f->C_DestroyObject(sess, out10.hServerMacSecret);
+                }
+                f->C_DestroyObject(sess, out10.hClientKey);
+                f->C_DestroyObject(sess, out10.hServerKey);
+                nlen = 20;
+                rv = f->C_DeriveKey(sess, &km, kbase, nt, 4, NULL);
+                CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "keymat with the length of the mac refused");
+              }
+          }
         } else {
           /* The pinned shim models ssl3_key_mat for 0x3e1 /
            * 0x3e3 only: 0x376 has no entry (mechanism_

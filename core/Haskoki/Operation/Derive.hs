@@ -843,9 +843,9 @@ planDerive rules model st mech baseH blob
           _ -> False
     -- | Key-material admission after the frame validates: the
     -- single template applies to every output (v3.2 section 6.39.6\/
-    -- section 6.40.6). Per-output lengths come from params, so a
-    -- template @CKA_VALUE_LEN@ refuses @CKR_TEMPLATE_INCONSISTENT@
-    -- (like the @CKA_VALUE@ rule); protection attributes present
+    -- section 6.40.6). Per-output lengths come from params; a
+    -- template @CKA_VALUE_LEN@ may only repeat the length of the
+    -- write keys (NSS sends it); protection attributes present
     -- in the template must match the base key's
     -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict - the oracle's
     -- template-conflict leg). MAC outputs force
@@ -858,8 +858,8 @@ planDerive rules model st mech baseH blob
         Right attrs
           | Map.member AttrValue attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "derived template must not supply CKA_VALUE")
-          | Map.member AttrValueLen attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "key-material lengths come from params, not CKA_VALUE_LEN")
+          | contradictsKeyLen key attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              "key-material template CKA_VALUE_LEN is not the write key length")
           -- Key domain: each key output (template type, params
           -- length; MAC outputs generic) fits its domain.
           | Left deny <- mapM_ (\(outAttrs, n) -> checkDerivedTarget outAttrs n)
@@ -902,9 +902,9 @@ planDerive rules model st mech baseH blob
         isKeyRole _ = True
     -- | SSL3 key-material admission after the frame validates:
     -- the single template applies to every output (v3.2
-    -- section 6.36.3). Per-output lengths come from params, so a
-    -- template @CKA_VALUE_LEN@ refuses @CKR_TEMPLATE_INCONSISTENT@
-    -- (like the @CKA_VALUE@ rule); protection attributes present
+    -- section 6.36.3). Per-output lengths come from params; a
+    -- template @CKA_VALUE_LEN@ may only repeat the length of the
+    -- write keys (NSS sends it); protection attributes present
     -- in the template must match the base key's
     -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict - the oracle's
     -- template-conflict leg). MAC outputs force
@@ -915,8 +915,8 @@ planDerive rules model st mech baseH blob
         Right attrs
           | Map.member AttrValue attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "derived template must not supply CKA_VALUE")
-          | Map.member AttrValueLen attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "SSL3 key-material lengths come from params, not CKA_VALUE_LEN")
+          | contradictsKeyLen key attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              "SSL3 key-material template CKA_VALUE_LEN is not the write key length")
           -- Key domain: each key output (template type, params
           -- length; MAC outputs generic) fits its domain.
           | Left deny <- mapM_ (\(outAttrs, n) -> checkDerivedTarget outAttrs n)
@@ -956,6 +956,8 @@ planDerive rules model st mech baseH blob
         isKeyRole Ssl3IvClient = False
         isKeyRole Ssl3IvServer = False
         isKeyRole _ = True
+    contradictsKeyLen key attrs =
+      maybe False (/= ValULong (fromIntegral key)) (Map.lookup AttrValueLen attrs)
     protectionMismatch baseAttrs attrs =
       mismatch AttrSensitive "CKA_SENSITIVE" baseAttrs attrs
         `orElse` mismatch AttrExtractable "CKA_EXTRACTABLE" baseAttrs attrs
