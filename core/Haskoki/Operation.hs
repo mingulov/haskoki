@@ -760,8 +760,8 @@ initMessageOperation fam env ops st args
       Right vi -> allocateMessage ops args fam vi
   where
     kind = msgFamilyKind fam
-    -- Every AEAD message brings its own parameters, so the init may come
-    -- without any (6.13.2, 6.61.2).
+    -- Every AEAD message brings its own parameters, so the init has none
+    -- to keep. The C boundary checks the structure that came with it.
     checkMessageParams a
       | isMessageAead (iaMech a), BS.null (iaParams a) = Right ()
       | otherwise = checkMechParams a

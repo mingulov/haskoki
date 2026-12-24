@@ -1299,18 +1299,19 @@ static void aead_kat_legs(MessageApi *a, const AeadKat *k) {
   CK_SESSION_HANDLE s=aead_session(a);
   CK_OBJECT_HANDLE h=make_key(a,s,k->type,key.b,key.n,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
   CK_OBJECT_HANDLE unusable=make_key(a,s,k->type,key.b,key.n,CK_FALSE,CK_FALSE,CK_FALSE,CK_FALSE);
+  size=aead_params(k,&p,&nonce,tag.b,text.n);
+  m.pParameter=&p; m.ulParameterLen=size;
   bad.b[0]^=1;
   rv(k->name,"usage-encrypt",a->C_MessageEncryptInit(s,&m,unusable),CKR_KEY_FUNCTION_NOT_PERMITTED);
   rv(k->name,"usage-decrypt",a->C_MessageDecryptInit(s,&m,unusable),CKR_KEY_FUNCTION_NOT_PERMITTED);
 
-  /* The init takes the structure of the message functions or nothing. */
-  size=aead_params(k,&p,&nonce,tag.b,text.n);
-  m.pParameter=&p; m.ulParameterLen=size-1;
+  /* The init takes the structure of the message functions. */
+  m.ulParameterLen=size-1;
   rv(k->name,"init-size",a->C_MessageEncryptInit(s,&m,h),CKR_MECHANISM_PARAM_INVALID);
-  m.ulParameterLen=size;
-  rv(k->name,"init-struct",a->C_MessageEncryptInit(s,&m,h),CKR_OK);
-  rv(k->name,"init-struct-final",a->C_MessageEncryptFinal(s),CKR_OK);
   m.pParameter=NULL; m.ulParameterLen=0;
+  rv(k->name,"init-none",a->C_MessageEncryptInit(s,&m,h),CKR_MECHANISM_PARAM_INVALID);
+  rv(k->name,"init-none-decrypt",a->C_MessageDecryptInit(s,&m,h),CKR_MECHANISM_PARAM_INVALID);
+  m.pParameter=&p; m.ulParameterLen=size;
 
   /* One call. A query and a small buffer use up nothing. */
   rv(k->name,"encrypt-init",a->C_MessageEncryptInit(s,&m,h),CKR_OK);
@@ -1444,7 +1445,8 @@ static void aead_generator_legs(MessageApi *a) {
   static const struct { const char *name; CK_GENERATOR_FUNCTION g; } gens[] = {
     {"generate",CKG_GENERATE},{"counter",CKG_GENERATE_COUNTER},
     {"random",CKG_GENERATE_RANDOM},{"counter-xor",CKG_GENERATE_COUNTER_XOR}};
-  CK_MECHANISM m={CKM_AES_GCM,NULL,0};
+  CK_GCM_MESSAGE_PARAMS initial={gcmNonce,12,0,CKG_NO_GENERATE,NULL,128};
+  CK_MECHANISM m={CKM_AES_GCM,&initial,sizeof(initial)};
   CK_SESSION_HANDLE s=aead_session(a), d=aead_session(a);
   CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,gcmKeyBytes,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
   CK_BYTE ivs[4][12], tag[16];
@@ -1523,7 +1525,7 @@ static void aead_generator_legs(MessageApi *a) {
     /* The same generators make CCM nonces. */
     CK_BYTE nonce[12]={0}, text=0x35, out=0;
     CK_CCM_MESSAGE_PARAMS p={1,nonce,12,0,CKG_GENERATE_COUNTER,tag,16};
-    CK_MECHANISM ccm={CKM_AES_CCM,NULL,0};
+    CK_MECHANISM ccm={CKM_AES_CCM,&p,sizeof(p)};
     rv("generator","ccm-init",a->C_MessageEncryptInit(s,&ccm,key),CKR_OK);
     for (unsigned i=0;i<3;++i) {
       n=1;

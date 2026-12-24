@@ -506,7 +506,7 @@ static void message_aead(CK_SESSION_HANDLE s) {
       {CKA_ALWAYS_AUTHENTICATE, &yes, sizeof(yes)},
   };
   CK_GCM_MESSAGE_PARAMS p = {nonce, 12, 0, CKG_GENERATE_COUNTER, tag, 128};
-  CK_MECHANISM gcm = {CKM_AES_GCM, NULL_PTR, 0};
+  CK_MECHANISM gcm = {CKM_AES_GCM, &p, sizeof(p)};
 
   EXPECT_RV(F->C_CreateObject(s, t, 7, &k), CKR_OK, "C20: marked AES key");
   EXPECT_RV(F->C_MessageEncryptInit(s, &gcm, k), CKR_OK, "C20: init");
