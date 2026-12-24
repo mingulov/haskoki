@@ -25,10 +25,10 @@ forks its workers can do: [pre-fork servers](pre-fork.md).
 
 ## Stream ciphers in parts
 
-`C_EncryptUpdate` and `C_DecryptUpdate` with AES-CTR and AES-CFB hold back an
-incomplete block until the final call, and AES-OFB gives everything there. The
-standard allows it, but `openssl enc` through pkcs11-provider fails with
-"bad encrypt" when the length is not a multiple of 16. One-part calls are fine.
+AES-OFB gives its whole output in the final call. The standard allows it, but
+OpenSSL has room for one block there, so `openssl enc` through pkcs11-provider
+fails with "bad encrypt" for more than 16 bytes. AES-CTR and AES-CFB hold back
+only an incomplete block and work. One-part calls are fine.
 
 ## Not served
 
