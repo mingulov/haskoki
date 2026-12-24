@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.9.0.0] - unreleased
+
+The last release with new features for a long time. Detail in
+[docs/release-notes-0.9.0.0.md](docs/release-notes-0.9.0.0.md).
+
+### Added
+
+- Control file: more kinds of errors, wrong answers, a list of mechanisms, one token of
+  several; three files with the limits of real devices.
+- One line that says why the token does not open; default places for the configuration;
+  blank tokens; a setup action for GitHub workflows; the image runs any program.
+- AEAD messages, authenticated key wrap, X9.63 KDF, key templates, profile objects,
+  `CKA_PUBLIC_KEY_INFO`, `CKM_ML_DSA_EXTERNAL_MU`.
+
+### Changed
+
+- OpenSSL 4.1.1, SQLite 3.55.0, GHC 9.14.2.
+- Relative paths count from the configuration file. A setting written twice is an error.
+- `C_WrapKeyAuthenticated` uses the form of the standard; keys wrapped by 0.8 cannot be
+  unwrapped.
+- New names in the JSON output and the trace.
+
+### Removed
+
+- `haskoki-ctl doctor`, `store inspect`, `store reset`, `scenario run`; `HASKOKI_Control`;
+  settings without effect; ten key generators that no mechanism could use.
+
 ## [0.8.2.0] - 2026-12-24
 
 More bug fixes. Detail in
