@@ -394,7 +394,8 @@ isPrehashMech mech = mlPre || slhPre
 -- fail in the driver). The stored block is ignored for
 -- pre-hash rows ('planMessageBegin' refuses nonempty blocks,
 -- so it is always empty). Every other row keeps the
--- 'nextParams' merge, and a merged nonempty block on a
+-- 'nextParams' merge; a call that supplies no block at all runs on
+-- the init parameters, and a merged nonempty block on a
 -- parameterless row refuses 'CKR_ARGUMENTS_BAD' here (plan time,
 -- before the gate on the one-shots) instead of surfacing from the
 -- driver as 'CKR_GENERAL_ERROR'.
@@ -711,7 +712,7 @@ runVerifyNext ops st fam params part witness = case withMessageSlot ops fam of
         Just wit | BS.null wit ->
           ( storeMessage ops (abortMessage ms)
           , st
-          , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
+          , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing ["empty signature"] [] Nothing)
         _ -> case gateMessage ops st ms of
           Left denied -> denied
           Right (o, s, ms') ->
@@ -911,7 +912,7 @@ runVerifyOneShot ops st fam params input witness = case withMessageSlot ops fam 
         | BS.null witness ->
             ( ops
             , st
-            , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
+            , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing ["empty signature"] [] Nothing)
         | BS.length params > maxBuffered || BS.length input > maxBuffered ->
             (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
               "one-shot message exceeds the buffer bound"))

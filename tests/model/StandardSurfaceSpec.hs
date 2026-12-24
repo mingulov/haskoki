@@ -627,7 +627,7 @@ caseMessageSignals = withMessageFixture $ \ctx inst session _ mac ->
     expectMessageRv "absent witness continues" CKR_OK (haskokiStdMessageVerifyNext ctx session nullPtr 0 first firstn nullPtr 0)
     expectMessageRv "present witness ends" CKR_OK (haskokiStdMessageVerifyNext ctx session nullPtr 0 lastPart lastn witness wn)
     expectMessageRv "verify begin again" CKR_OK (haskokiStdMessageVerifyBegin ctx session nullPtr 0)
-    expectMessageRv "present empty witness ends" CKR_SIGNATURE_INVALID (haskokiStdMessageVerifyNext ctx session nullPtr 0 first firstn witness 0)
+    expectMessageRv "present empty witness ends" CKR_SIGNATURE_LEN_RANGE (haskokiStdMessageVerifyNext ctx session nullPtr 0 first firstn witness 0)
     expectMessageRv "begin after mismatch" CKR_OK (haskokiStdMessageVerifyBegin ctx session nullPtr 0)
     before <- messageState inst session SlotVerify
     expectMessageRv "absent nonempty witness refuses" CKR_ARGUMENTS_BAD (haskokiStdMessageVerifyNext ctx session nullPtr 0 first firstn nullPtr 1)

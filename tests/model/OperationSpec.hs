@@ -2168,7 +2168,7 @@ caseVerifyForms = do
         Just active -> insertOp
           (setCommon active (setSignature "" (commonOf active))) classic
         Nothing -> classic
-  ended "empty signature" CKR_SIGNATURE_INVALID
+  ended "empty signature" CKR_SIGNATURE_LEN_RANGE
     (planVerifySignature empty testSession "data")
 
 -- | No live stream on the slot: buffered operations never
@@ -2229,7 +2229,7 @@ caseVerifyEmpty :: IO ()
 caseVerifyEmpty = do
   let (ops0, _) = initOperation signEnv emptySessionOps testSession verifyArgs
   let (ops1, _, o1) = planVerifyOneShot ops0 testSession "verify" "data" BS.empty
-  assertEqual "empty sig invalid" CKR_SIGNATURE_INVALID (soCode o1)
+  assertEqual "empty sig has a wrong length" CKR_SIGNATURE_LEN_RANGE (soCode o1)
   assertEqual "empty sig plans nothing" [] (soEffects o1)
   assertEqual "empty sig frees" [] (activeSlots ops1)
 
@@ -2340,7 +2340,7 @@ caseRecoverTampered = do
   -- A block shorter than the tag alone is invalid without an effect.
   let (ops3, _) = initOperation recEnv emptySessionOps testSession verifyRecoverArgs
   let (ops4, _, o2) = planVerifyRecoverOneShot ops3 testSession "data" "tiny"
-  assertEqual "tiny block invalid" CKR_SIGNATURE_INVALID (soCode o2)
+  assertEqual "tiny block has a wrong length" CKR_SIGNATURE_LEN_RANGE (soCode o2)
   assertEqual "tiny plans nothing" [] (soEffects o2)
   assertEqual "tiny frees" [] (activeSlots ops4)
 

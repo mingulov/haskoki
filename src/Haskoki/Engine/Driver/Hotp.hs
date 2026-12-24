@@ -20,7 +20,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Engine.Driver.Common (driverCtEq)
+import Haskoki.Engine.Driver.Common (macVerdict)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Otp
@@ -81,9 +81,7 @@ runHotpVerify env mech params key input want = case key of
           pure $ case r of
             EngineFail err -> GotCryptoError (toCryptoError err)
             EngineOk mac -> case hotpTruncate mac digits of
-              Just code
-                | driverCtEq code want -> GotValid True
-                | otherwise -> GotValid False
+              Just code -> macVerdict code want
               Nothing -> shortMac
       | otherwise -> pure (GotCryptoError (CryptoFailed
           "driver: HOTP signs the counter only: input must be empty"))

@@ -981,8 +981,8 @@ static void verify_legs(MessageApi *a) {
   rv("C_VerifyMessage","one-hmac",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,witness,32),CKR_OK);
   rv("C_VerifyMessage","flipped-witness",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,badWitness,32),CKR_SIGNATURE_INVALID);
   rv("C_VerifyMessage","valid-after-invalid",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,witness,32),CKR_OK);
-  rv("C_VerifyMessage","null-empty-witness",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,NULL,0),CKR_SIGNATURE_INVALID);
-  rv("C_VerifyMessage","present-empty-witness",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,witness,0),CKR_SIGNATURE_INVALID);
+  rv("C_VerifyMessage","null-empty-witness",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,NULL,0),CKR_SIGNATURE_LEN_RANGE);
+  rv("C_VerifyMessage","present-empty-witness",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,witness,0),CKR_SIGNATURE_LEN_RANGE);
   rv("C_MessageVerifyFinal","final-idle-after-invalid",a->C_MessageVerifyFinal(f.session),CKR_OK);
   rv("C_VerifyInit","released-slot",a->C_VerifyInit(f.session,&hmac,f.mac),CKR_OK);
   rv("C_MessageVerifyInit","classic-collision",a->C_MessageVerifyInit(f.session,&hmac,f.mac),CKR_OPERATION_ACTIVE);
@@ -997,7 +997,7 @@ static void verify_legs(MessageApi *a) {
   rv("C_VerifyMessageNext","absent-nonzero-witness",a->C_VerifyMessageNext(f.session,NULL,0,textBytes+3,5,NULL,1),CKR_ARGUMENTS_BAD);
   rv("C_VerifyMessageNext","part-hmac",a->C_VerifyMessageNext(f.session,NULL,0,textBytes+3,5,witness,32),CKR_OK);
   rv("C_VerifyMessageBegin","begin-again",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
-  rv("C_VerifyMessageNext","present-zero-ends",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,8,witness,0),CKR_SIGNATURE_INVALID);
+  rv("C_VerifyMessageNext","present-zero-ends",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,8,witness,0),CKR_SIGNATURE_LEN_RANGE);
   rv("C_VerifyMessageBegin","begin-after-empty-mismatch",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
   rv("C_VerifyMessageNext","flipped-witness-ends",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,8,badWitness,32),CKR_SIGNATURE_INVALID);
   rv("C_VerifyMessageBegin","begin-after-flipped-mismatch",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);

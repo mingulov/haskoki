@@ -948,7 +948,7 @@ caseVerifyVertical = do
         (MsgBegin BS.empty BS.empty)
       (ops10, _, cEmpty) = planMessageNext ops9 st9 MsgVerify
         (MsgNextVerify BS.empty "attested" (Just BS.empty))
-  assertEqual "empty witness invalid" CKR_SIGNATURE_INVALID (soCode cEmpty)
+  assertEqual "empty witness has a wrong length" CKR_SIGNATURE_LEN_RANGE (soCode cEmpty)
   assertEqual "empty plans no effect" [] (soEffects cEmpty)
   assertEqual "message ended" (Just MsgIdle) (innerOf (lookupMessage ops10 SlotVerify))
   assertEqual "slot kept" [SlotVerify] (activeSlots ops10)
