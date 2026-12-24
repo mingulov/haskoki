@@ -93,6 +93,7 @@ refused "PIN" --dir r7 --user-pin 12
 refused "slots" --dir r8 --slots 17
 refused "--blank must be 1..15" --dir r9 --blank 16
 refused "--blank must be 1..13" --dir r9 --slots 3 --blank 14
+refused "--blank must be 1..14" --dir r9 --label a --label b --blank 15
 for d in r1 r2 r3 r4 r5 r6 r7 r8 r9; do
   [ ! -e "$d" ] || fail "refusal left $d behind"
 done
