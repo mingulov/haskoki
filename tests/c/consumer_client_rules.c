@@ -564,6 +564,54 @@ static void mac_length(void) {
   }
 }
 
+/* NSS gives the plain HMAC mechanisms the full MAC length as a parameter. The
+ * standard has no parameter there; that one value changes nothing. */
+static void hmac_length_parameter(void) {
+  static const CK_BYTE value[32] = {3};
+  static const struct {
+    CK_MECHANISM_TYPE type;
+    CK_ULONG len;
+  } rows[] = {{CKM_SHA_1_HMAC, 20}, {CKM_SHA256_HMAC, 32}, {CKM_SHA384_HMAC, 48}};
+  CK_OBJECT_HANDLE h = import_key(CKK_GENERIC_SECRET, value, sizeof(value));
+  CK_BYTE msg[40] = {7};
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    CK_ULONG len = rows[i].len, n;
+    CK_MECHANISM plain = {rows[i].type, NULL, 0}, with = {rows[i].type, &len, sizeof(len)};
+    CK_BYTE want[64], got[64];
+    n = sizeof(want);
+    CHECK_RV(f->C_SignInit(s, &plain, h), CKR_OK, "hmac parameter: plain init");
+    CHECK_RV(f->C_Sign(s, msg, sizeof(msg), want, &n), CKR_OK, "hmac parameter: plain sign");
+    CHECK_RV(f->C_SignInit(s, &with, h), CKR_OK, "hmac parameter: sign init");
+    n = 0;
+    CHECK_RV(f->C_Sign(s, msg, sizeof(msg), NULL, &n), CKR_OK, "hmac parameter: length");
+    CHECK(n == len, "hmac parameter: length %lu", n);
+    n = sizeof(got);
+    CHECK_RV(f->C_Sign(s, msg, sizeof(msg), got, &n), CKR_OK, "hmac parameter: sign");
+    CHECK(n == len && memcmp(got, want, len) == 0, "hmac parameter: other MAC");
+    memset(got, 0, sizeof(got));
+    n = sizeof(got);
+    CHECK_RV(f->C_SignInit(s, &with, h), CKR_OK, "hmac parameter: parts init");
+    CHECK_RV(f->C_SignUpdate(s, msg, 9), CKR_OK, "hmac parameter: part 1");
+    CHECK_RV(f->C_SignUpdate(s, msg + 9, sizeof(msg) - 9), CKR_OK, "hmac parameter: part 2");
+    CHECK_RV(f->C_SignFinal(s, got, &n), CKR_OK, "hmac parameter: sign final");
+    CHECK(n == len && memcmp(got, want, len) == 0, "hmac parameter: other MAC in parts");
+    CHECK_RV(f->C_VerifyInit(s, &with, h), CKR_OK, "hmac parameter: verify init");
+    CHECK_RV(f->C_Verify(s, msg, sizeof(msg), want, len), CKR_OK, "hmac parameter: verify");
+    CHECK_RV(f->C_VerifyInit(s, &with, h), CKR_OK, "hmac parameter: verify parts init");
+    CHECK_RV(f->C_VerifyUpdate(s, msg, 9), CKR_OK, "hmac parameter: verify part 1");
+    CHECK_RV(f->C_VerifyUpdate(s, msg + 9, sizeof(msg) - 9), CKR_OK, "hmac parameter: verify part 2");
+    CHECK_RV(f->C_VerifyFinal(s, want, len), CKR_OK, "hmac parameter: verify final");
+    with.ulParameterLen = 4;
+    CHECK_RV(f->C_SignInit(s, &with, h), CKR_MECHANISM_PARAM_INVALID, "hmac parameter: 4 bytes");
+    CHECK_RV(f->C_VerifyInit(s, &with, h), CKR_MECHANISM_PARAM_INVALID, "hmac parameter: 4 bytes, verify");
+    with.ulParameterLen = sizeof(len);
+    for (len = rows[i].len - 1; len <= rows[i].len + 1; len += 2) {
+      CHECK_RV(f->C_SignInit(s, &with, h), CKR_MECHANISM_PARAM_INVALID, "hmac parameter: other length");
+      CHECK_RV(f->C_VerifyInit(s, &with, h), CKR_MECHANISM_PARAM_INVALID, "hmac parameter: other length, verify");
+    }
+  }
+}
+
 /* CKM_AES_GCM and CKM_AES_GMAC take a long IV, up to the 128 bytes of
  * libcrypto. */
 static void gcm_iv(void) {
@@ -701,6 +749,7 @@ int main(int argc, char **argv) {
   set_token();
   x509_range();
   mac_length();
+  hmac_length_parameter();
   gcm_iv();
   ec_flags(slots[0]);
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
