@@ -97,7 +97,9 @@ endWriteConn conn = (`finally` tryPutMVar (sqTurn conn) ()) $ withConn conn (pur
 -- | Everything processes share, when another connection committed since
 -- the last answer. The first look is one 'pread' of the file change
 -- counter, which every commit moves (ours too); @PRAGMA data_version@
--- then tells the commits of others from ours.
+-- then tells the commits of others from ours. The counter to remember is
+-- read under the read lock: a writer killed in its commit leaves a moved
+-- counter behind, which the next lock takes back.
 newsConn :: SQLiteConn -> IO (Either StoreError (Maybe StoreNews))
 newsConn conn = do
   counter <- changeCounter (sqDbFd conn)
@@ -116,23 +118,25 @@ newsConn conn = do
             pure r
       case r of
         Left err -> pure (Left err)
-        Right (version, news) -> do
-          writeIORef (sqSeen conn) (counter, version)
+        Right (version, now, news) -> do
+          writeIORef (sqSeen conn) (now, version)
           pure (Right news)
   where
     look db seen = do
       eVersion <- dataVersion db
       case eVersion of
         Left err -> pure (Left err)
-        Right version
-          | version == seen -> pure (Right (version, Nothing))
-          | otherwise -> do
+        Right version -> do
+          now <- changeCounter (sqDbFd conn)
+          if version == seen
+            then pure (Right (version, now, Nothing))
+            else do
               eToks <- loadTokens db
               eCreds <- loadCredentials db
               eMeta <- loadMeta db
               pure (do
                 news <- StoreNews <$> eToks <*> eCreds <*> eMeta
-                Right (version, Just news))
+                Right (version, now, Just news))
 
 -- | A number that changes when another connection commits.
 dataVersion :: S.Database -> IO (Either StoreError Int64)
