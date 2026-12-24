@@ -26,6 +26,11 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.8.0.0
 - **The rest of the 3.x functions**: `C_VerifySignatureInit`, `C_VerifySignature`,
   `C_VerifySignatureUpdate`, `C_VerifySignatureFinal`, `C_LoginUser` and
   `C_GetSessionValidationFlags`.
+- **EdDSA with context and prehash.** A key made with the curve name
+  `edwards25519` or `edwards448` in `CKA_EC_PARAMS` signs with Ed25519, Ed25519ctx,
+  Ed25519ph, Ed448 or Ed448ph, as `CK_EDDSA_PARAMS` says. A key made with the OID is
+  always in pure mode, as before. `CKA_EC_PARAMS` reads back in the form that was
+  given, also for `curve25519` and `curve448`.
 - Slot 0 can have any label, and `pin_tries` sets how many wrong PINs lock.
 - Pages about [pre-fork servers](pre-fork.md) and
   [p11scope](p11scope-trace.md).

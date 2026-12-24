@@ -7,7 +7,6 @@ module Haskoki.Engine.Driver.Eddsa
   , eddsaCurveOfKey
   , eddsaRefusal
   ) where
-import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
 import Data.Maybe (fromMaybe, isJust)
@@ -20,7 +19,8 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Eddsa
-  ( eddsaCurveOfDer
+  ( decodeEddsaParams
+  , eddsaCurveOfDer
   , eddsaParamsValid
   , eddsaRecipeFor
   )
@@ -29,22 +29,24 @@ import Haskoki.Registry (MechanismId (..))
 
 -- | EdDSA dispatch: the covered (mechanism, params, key) triple
 -- to its backend spec (pinned against 'Haskoki.Recipe.Eddsa' by
--- RecipeEddsaSpec). The recipe validates pure parameters; the
+-- RecipeEddsaSpec). The parameters select the scheme (operation init
+-- has checked that the key takes them); the
 -- curve label is a dispatch hint from the DER key
 -- ('eddsaCurveOfKey'), defaulting to Ed25519 when the key is
 -- unscannable (the backends execute against the key's actual
 -- material and refuse bad keys themselves - the driver never
 -- refuses a key). 'Nothing' means uncovered (non-EdDSA mechanism)
--- or non-pure parameters (missing parameters decode to pure).
+-- or invalid parameters.
 eddsaSpecFor :: MechanismId -> ByteString -> KeyMaterial -> Maybe SigSpec
 eddsaSpecFor mech params key = do
   r <- eddsaRecipeFor mech
   guard (eddsaParamsValid r params)
   let curve = fromMaybe "Ed25519" (eddsaCurveOfKey key)
-  pure (SigEdDSA (EcSpec (T.unpack curve) "RAW") False BS.empty)
+  (prehash, context) <- decodeEddsaParams params
+  pure (SigEdDSA (EcSpec (T.unpack curve) "RAW") prehash context)
 
 -- | An EdDSA mechanism regardless of parameter validity (drives
--- the parameter-refusal branch: non-pure EdDSA params are
+-- the parameter-refusal branch: invalid EdDSA params are
 -- 'CryptoFailed', never 'CryptoUnsupported').
 isEddsaMech :: MechanismId -> Bool
 isEddsaMech mech = isJust (eddsaRecipeFor mech)
@@ -66,7 +68,7 @@ eddsaCurveOfKey (KeyBytes bs) = eddsaCurveOfDer bs
 eddsaCurveOfKey _ = Nothing
 
 -- | EdDSA dispatch refusal: 'eddsaSpecFor' only fails on
--- non-pure parameters, so the refusal is unconditionally a
+-- invalid parameters, so the refusal is unconditionally a
 -- 'CryptoFailed' parameter refusal.
 eddsaRefusal :: CryptoResult
-eddsaRefusal = GotCryptoError (CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty")
+eddsaRefusal = GotCryptoError (CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes")

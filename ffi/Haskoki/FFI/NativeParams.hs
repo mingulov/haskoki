@@ -53,7 +53,7 @@ Covered structs (caller-native layout, offsets derived from
   pointer): flags 0/1 translate (anything else passes through);
   the context chases under 'maxInputBytes' with the same null
   conventions, and the pair re-encodes with 'encodeEddsaParams'
-  (non-pure combinations refuse downstream at the recipe).
+  (the recipe decides which key takes them).
 * ML-DSA (@CK_SIGN_ADDITIONAL_CONTEXT@: hedge word, context
   pointer, context length): hedge words 0/1/2 translate
   (anything else passes through); the context chases under
@@ -934,12 +934,11 @@ rc2StructToCanonical bits iv
   | BS.length iv /= 0 && BS.length iv /= 8 = Nothing
   | otherwise = Just (encodeRc2CbcParams (fromIntegral bits) iv)
 
--- | Pure EdDSA translation: the native @CK_BBOOL@ prehash flag
+-- | EdDSA translation: the native @CK_BBOOL@ prehash flag
 -- plus the chased context bytes onto the canonical
 -- @eddsa-params/1@ image. Only flags 0/1 translate; anything
--- else refuses ('Nothing'). Non-pure combinations translate and
--- are refused downstream by the recipe (invalid parameters, not
--- a malformed struct).
+-- else refuses ('Nothing'). The recipe checks the context length and
+-- the key.
 eddsaStructToCanonical :: Word8 -> ByteString -> Maybe ByteString
 eddsaStructToCanonical flag ctx
   | flag == 0 = Just (encodeEddsaParams False ctx)

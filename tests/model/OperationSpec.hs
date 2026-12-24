@@ -1866,8 +1866,8 @@ eddsaSignEnv = testEnv
 -- mechanism (CKR_ARGUMENTS_BAD is the generic function-argument code).
 caseEddsaParams :: IO ()
 caseEddsaParams = do
-  -- NULL params admit as pure on both served curves (v3.2 Table 73
-  -- scopes Not Required to Ed25519; rc2 registry param_required=False).
+  -- The key has no curveName, so it takes pure mode only (v3.2 section
+  -- 6.3.14); RecipeEddsaSpec has the table for both forms.
   let (_, i0) = initOperation eddsaSignEnv emptySessionOps testSession
         (InitArgs OpSign eddsaMech BS.empty (Just signKey) Nothing Nothing)
   assertEqual "eddsa NULL admits" CKR_OK (ioCode i0)
@@ -1879,7 +1879,7 @@ caseEddsaParams = do
         (InitArgs OpSign eddsaMech (encodeEddsaParams False BS.empty)
           (Just signKey) Nothing Nothing)
   assertEqual "eddsa pure init ok" CKR_OK (ioCode i1)
-  -- Prehash flag refuses with the sibling recipe code.
+  -- The prehash flag refuses.
   let (_, i2) = initOperation eddsaSignEnv emptySessionOps testSession
         (InitArgs OpSign eddsaMech (encodeEddsaParams True BS.empty)
           (Just signKey) Nothing Nothing)

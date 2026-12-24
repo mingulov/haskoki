@@ -70,12 +70,12 @@ table by @CKM_*@ name; no hand-typed numerics):
   backend's call, so a covered mechanism with malformed
   parameters is a 'CryptoFailed' parameter refusal, never
   'CryptoUnsupported', and the driver never refuses a key.
-* EdDSA runs the recipe 'SigSpec' ('eddsaSpecFor'): pure EdDSA
-  only (phFlag clear, empty context - empty parameters default
-  to pure), and the curve label is a dispatch hint from the DER
+* EdDSA runs the recipe 'SigSpec' ('eddsaSpecFor'): the prehash
+  flag and the context of the parameters (none by default), and
+  the curve label is a dispatch hint from the DER
   key ('eddsaCurveOfKey'), defaulting to Ed25519 when the key is
   unscannable. Key shape is the backend's call, so a covered
-  mechanism with non-pure parameters is a 'CryptoFailed'
+  mechanism with invalid parameters is a 'CryptoFailed'
   parameter refusal, never 'CryptoUnsupported', and the driver
   never refuses a key.
 * ML-DSA runs the recipe 'SigSpec' ('mldsaSpecFor'): any hedge

@@ -1,15 +1,14 @@
 {- | EdDSA recipe: the ninth shape-group recipe.
 
-One header mechanism, @CKM_EDDSA@, with the pure-EdDSA
-parameter shape - @eddsa-params\/1@: a prehash flag plus a
-context string. The struct is optional (v3.2 Table 73:
-Ed25519 params Not Required; the rc2 oracle registry marks
-@param_required=False@): missing parameters decode to pure,
-and of the explicit combinations only pure (phFlag clear,
-empty context -- the only combination haskoki
-serves) validates.
-Non-pure combinations translate to the canonical image and
-refuse at the recipe (@CKR_MECHANISM_PARAM_INVALID@ at init);
+One header mechanism, @CKM_EDDSA@, with the parameter shape
+@eddsa-params\/1@: a prehash flag plus a context string. The key
+decides what the parameter may be (v3.2 section 6.3.14):
+
+* @CKA_EC_PARAMS@ as a curveName: an RFC 8032 key, and Table 73 maps
+  the parameter to Ed25519, Ed25519ctx, Ed25519ph, Ed448 or Ed448ph;
+* as an OID: an RFC 8410 key, "implicitly given by the curve, which is
+  EdDSA in pure mode".
+
 @CKM_XEDDSA@ is not a recipe (absent from both pinned providers --
 a named gap, see mechanisms.json honesty notes).
 
@@ -21,7 +20,7 @@ Consumers:
 * 'Haskoki.Registry' builds the group's behavior descriptors from
   'eddsaCodecFor' (never a re-typed codec literal);
 * 'Haskoki.Operation.validateInit' enforces EdDSA parameters via
-  'eddsaRecipeFor' + 'eddsaParamsValid';
+  'eddsaRecipeFor' + 'eddsaParamsValid' + 'eddsaParamsFitKey';
 * 'Haskoki.FFI.NativeParams' translates caller-native
   @CK_EDDSA_PARAMS@ images onto 'encodeEddsaParams';
 * 'Haskoki.Engine.Driver.eddsaSpecFor' maps the covered
@@ -49,6 +48,7 @@ module Haskoki.Recipe.Eddsa
   , encodeEddsaParams
   , decodeEddsaParams
   , eddsaParamsValid
+  , eddsaParamsFitKey
   , eddsaCurveOfDer
   ) where
 
@@ -59,12 +59,12 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
 import Haskoki.Bytes (takeU64be, u64be)
-import Haskoki.Der (edwardsTable)
+import Haskoki.Der (curveNameOf, edwardsTable)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
--- | One EdDSA recipe: the mechanism name (pure EdDSA binds no
--- digest - the curve implies the hash).
+-- | One EdDSA recipe: the mechanism name (the curve implies the
+-- hash, also for prehash).
 data EddsaRecipe = EddsaRecipe
   { redName :: !MechanismName
   } deriving (Eq, Show)
@@ -96,13 +96,10 @@ encodeEddsaParams ph ctx =
   encodeWord64 (if ph then 1 else 0)
     <> encodeWord64 (BS.length ctx) <> ctx
 
--- | Decode EdDSA parameters: empty decodes to pure (haskoki
--- accepts empty input for both served curves; v3.2 Table 73
--- scopes Not Required to Ed25519 -- Ed448 requires params for
--- the RFC 8032 profile, while section 6.3.14 defines the RFC 8410 OID
--- profile as implicitly pure); truncation, overrun lengths,
--- non-0/1 flag words, and trailing bytes all fail (never a
--- crash, never a partial read).
+-- | Decode EdDSA parameters: no parameter decodes to no prehash and
+-- no context ('eddsaParamsFitKey' tells the two apart); truncation,
+-- overrun lengths, non-0/1 flag words, and trailing bytes all fail
+-- (never a crash, never a partial read).
 decodeEddsaParams :: ByteString -> Maybe (Bool, ByteString)
 decodeEddsaParams bs
   | BS.null bs = Just (False, BS.empty)
@@ -119,14 +116,25 @@ decodeEddsaParams bs
             then Nothing
             else pure (ph == 1, ctx)
 
--- | EdDSA parameter validation: pure only (flag clear,
--- empty context), explicit or NULL. Prehash and context are
--- honest refusals -- haskoki serves pure only (the provider
--- documents context and prehash instances, unimplemented here).
+-- | EdDSA parameter validation without the key: a well-formed image
+-- with a context of at most 255 bytes.
 eddsaParamsValid :: EddsaRecipe -> ByteString -> Bool
 eddsaParamsValid _ params = case decodeEddsaParams params of
-  Just (False, ctx) -> BS.null ctx
-  _ -> False
+  Just (_, ctx) -> BS.length ctx <= 255
+  Nothing -> False
+
+-- | Whether a key with this @CKA_EC_PARAMS@ takes the (valid)
+-- parameters. An RFC 8032 Ed448 key needs a parameter. For Ed25519 a
+-- parameter without prehash means Ed25519ctx, which libcrypto refuses
+-- to run with an empty context (RFC 8032 section 8.3: SHOULD NOT). A
+-- key named by OID takes nothing but pure mode.
+eddsaParamsFitKey :: Maybe ByteString -> ByteString -> Bool
+eddsaParamsFitKey ecParams params = case ecParams >>= curveNameOf of
+  Just "Ed448" -> not (BS.null params)
+  Just _ -> BS.null params || not pure'
+  Nothing -> pure'
+  where
+    pure' = decodeEddsaParams params == Just (False, BS.empty)
 
 -- | The single covered mechanism.
 eddsaRecipes :: [EddsaRecipe]

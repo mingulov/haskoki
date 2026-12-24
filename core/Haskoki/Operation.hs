@@ -106,7 +106,7 @@ import Haskoki.Recipe.XcbcMac (xcbcParamsValid, xcbcRecipeFor)
 import Haskoki.Recipe.Digest (digestParamsValid)
 import Haskoki.Recipe.Ecdsa (ecdsaParamsValid, ecdsaRecipeFor)
 import Haskoki.Recipe.Dsa (dsaParamsValid, dsaRecipeFor)
-import Haskoki.Recipe.Eddsa (eddsaParamsValid, eddsaRecipeFor)
+import Haskoki.Recipe.Eddsa (eddsaParamsFitKey, eddsaParamsValid, eddsaRecipeFor)
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
 import Haskoki.Recipe.Chacha20 (chachaParamsValid, chachaRecipeFor)
 import Haskoki.Recipe.Hmac (hmacParamsValid, hmacRecipeFor)
@@ -609,6 +609,9 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (pssSaltServed (iaMech args) (iaParams args) ost) ->
           Left (mkDeny CKR_MECHANISM_PARAM_INVALID
             "RSA-PSS salt is too long for the key")
+      | not (eddsaParamsServed (iaMech args) (iaParams args) ost) ->
+          Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+            "EdDSA parameters do not fit the form of the key's CKA_EC_PARAMS")
       | not (cipherKeySizeServed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_SIZE_RANGE
             "key length is not served by this mechanism")
@@ -634,6 +637,16 @@ pssSaltServed mech params ost =
   case (rsaPssRecipeFor mech, Map.lookup AttrModulus (osAttrs ost)) of
     (Just _, Just (ValBytes n)) -> rsaPssSaltFits (fromIntegral (bitsOf n)) params
     _ -> True
+
+-- | Whether the key takes these EdDSA parameters.
+eddsaParamsServed :: MechanismId -> ByteString -> ObjectState -> Bool
+eddsaParamsServed mech params ost = case eddsaRecipeFor mech of
+  Nothing -> True
+  Just _ -> eddsaParamsFitKey ecParams params
+  where
+    ecParams = case Map.lookup AttrEcParams (osAttrs ost) of
+      Just (ValBytes bs) -> Just bs
+      _ -> Nothing
 
 -- | Whether a block or stream cipher takes a key of this length;
 -- refused here so the backend never meets one it cannot run.

@@ -1,12 +1,9 @@
 {- | EdDSA recipe tests.
 
 The EdDSA group: one header mechanism, @CKM_EDDSA@, with the
-pure-EdDSA parameter shape - @eddsa-params\/1@: a prehash flag
-plus a context string (our engine convention; empty defaults to
-pure: phFlag clear, empty context -- the only combination haskoki
-serves). Non-pure combinations (prehash set or
-non-empty context) translate to the canonical image and refuse
-at the recipe; @CKM_XEDDSA@ stays an honest named gap (no
+parameter shape @eddsa-params\/1@: a prehash flag plus a context
+string. The form of the key's @CKA_EC_PARAMS@ decides which
+parameters it takes; @CKM_XEDDSA@ stays an honest named gap (no
 provider equivalent).
 'Haskoki.Recipe.Eddsa' owns the group's canonical codec,
 parameter validation, and mechanism table; these tests pin the
@@ -52,6 +49,7 @@ import Haskoki.Recipe.Eddsa
   , decodeEddsaParams
   , eddsaCodec
   , eddsaCodecFor
+  , eddsaParamsFitKey
   , eddsaParamsValid
   , eddsaRecipeFor
   , eddsaRecipes
@@ -83,7 +81,8 @@ spec = testGroup "EdDSA recipe"
   [ testCase "recipe table covers CKM_EDDSA" caseTable
   , testCase "recipe lookup resolves by id" caseLookup
   , testCase "codec is eddsa-params/1" caseCodec
-  , testCase "params: pure only" caseParams
+  , testCase "params: well-formed, context up to 255 bytes" caseParams
+  , testCase "params fit the form of the key" caseParamsFitKey
   , testCase "init enforces EdDSA params" caseInitParams
   , testCase "driver maps the triple to its SigSpec" caseDriverMap
   , testCase "curve sniff reads the SPKI OID" caseCurveSniff
@@ -150,14 +149,13 @@ caseParams = do
   assertBool "pure image valid" (eddsaParamsValid r pureImage)
   assertBool "encoded pure valid"
     (eddsaParamsValid r (encodeEddsaParams False BS.empty))
-  assertBool "prehash refused"
-    (not (eddsaParamsValid r (encodeEddsaParams True BS.empty)))
-  assertBool "context refused"
-    (not (eddsaParamsValid r (encodeEddsaParams False "CTX")))
-  assertBool "prehash+context refused"
-    (not (eddsaParamsValid r (encodeEddsaParams True "CTX")))
-  -- Malformed sweep: validity agrees with the decoder on every
-  -- input (the two entry points cannot drift apart).
+  mapM_ (\ph -> do
+    assertBool "context valid" (eddsaParamsValid r (encodeEddsaParams ph "CTX"))
+    assertBool "longest context valid"
+      (eddsaParamsValid r (encodeEddsaParams ph (BS.replicate 255 0)))
+    assertBool "too long context refused"
+      (not (eddsaParamsValid r (encodeEddsaParams ph (BS.replicate 256 0))))
+    ) [False, True]
   let bogus =
         [ "RAW", "PEM", BS.singleton 0x00, BS.replicate 8 0x00
         , BS.replicate 15 0x00, BS.replicate 17 0x00
@@ -167,15 +165,29 @@ caseParams = do
         , encodeEddsaParams False BS.empty <> "trailing"
         , BS.replicate 64 0x41
         ]
-  mapM_ (\p -> do
-    assertBool ("bogus refused " ++ show p) (not (eddsaParamsValid r p))
-    assertEqual ("validity agrees " ++ show p)
-      (decodeEddsaParams p == Just (False, BS.empty)) (eddsaParamsValid r p)
-    ) bogus
   mapM_ (\p ->
-    assertEqual ("validity agrees " ++ show p)
-      (decodeEddsaParams p == Just (False, BS.empty)) (eddsaParamsValid r p)
-    ) [BS.empty, pureImage, encodeEddsaParams True "CTX"]
+    assertBool ("bogus refused " ++ show p) (not (eddsaParamsValid r p))
+    ) bogus
+
+-- | PKCS#11 v3.2 section 6.3.14: Table 73 for keys named by curveName,
+-- pure mode for the others (stored under the engine name).
+caseParamsFitKey :: IO ()
+caseParamsFitKey = do
+  let ed25519 = Just ("\x13\x0c" <> "edwards25519")
+      ed448 = Just ("\x13\x0a" <> "edwards448")
+      rows =
+        [ ("no parameter", BS.empty, [True, False, True])
+        , ("empty context", pureImage, [False, True, True])
+        , ("context", encodeEddsaParams False "CTX", [True, True, False])
+        , ("prehash", encodeEddsaParams True BS.empty, [True, True, False])
+        , ("prehash and context", encodeEddsaParams True "CTX", [True, True, False])
+        ]
+  mapM_ (\(what, params, want) -> do
+    assertEqual what want
+      [eddsaParamsFitKey k params | k <- [ed25519, ed448, Just "Ed25519"]]
+    assertEqual (what ++ ", Ed448 by OID and no attribute") [last want, last want]
+      [eddsaParamsFitKey k params | k <- [Just "Ed448", Nothing]]
+    ) rows
 
 eddsaMech :: MechanismId
 eddsaMech = MechanismId ckm_EDDSA
@@ -199,10 +211,10 @@ runInit args = ioCode (snd (initOperation testEnv emptySessionOps testSession ar
 
 caseInitParams :: IO ()
 caseInitParams = do
-  assertEqual "prehash refused" CKR_MECHANISM_PARAM_INVALID
-    (runInit (InitArgs OpSign eddsaMech (encodeEddsaParams True BS.empty) (Just badKey) Nothing Nothing))
-  assertEqual "context refused" CKR_MECHANISM_PARAM_INVALID
-    (runInit (InitArgs OpSign eddsaMech (encodeEddsaParams False "CTX") (Just badKey) Nothing Nothing))
+  assertEqual "too long context refused" CKR_MECHANISM_PARAM_INVALID
+    (runInit (InitArgs OpSign eddsaMech (encodeEddsaParams False (BS.replicate 256 0)) (Just badKey) Nothing Nothing))
+  assertEqual "prehash passes params" CKR_KEY_HANDLE_INVALID
+    (runInit (InitArgs OpSign eddsaMech (encodeEddsaParams True "CTX") (Just badKey) Nothing Nothing))
   assertEqual "malformed refused" CKR_MECHANISM_PARAM_INVALID
     (runInit (InitArgs OpSign eddsaMech "PEM" (Just badKey) Nothing Nothing))
   assertEqual "pure passes params" CKR_KEY_HANDLE_INVALID
@@ -244,10 +256,12 @@ caseDriverMap = do
     (eddsaSpecFor eddsa pureImage ed19Priv)
   assertEqual "empty maps to pure" (Just (SigEdDSA (EcSpec "Ed25519" "RAW") False ""))
     (eddsaSpecFor eddsa BS.empty ed19Pub)
-  assertEqual "prehash refused" Nothing
+  assertEqual "prehash"
+    (Just (SigEdDSA (EcSpec "Ed25519" "RAW") True ""))
     (eddsaSpecFor eddsa (encodeEddsaParams True BS.empty) ed19Pub)
-  assertEqual "context refused" Nothing
-    (eddsaSpecFor eddsa (encodeEddsaParams False "CTX") ed19Pub)
+  assertEqual "context"
+    (Just (SigEdDSA (EcSpec "Ed448" "RAW") False "CTX"))
+    (eddsaSpecFor eddsa (encodeEddsaParams False "CTX") ed48Pub)
   assertEqual "malformed refused" Nothing
     (eddsaSpecFor eddsa "PEM" ed19Pub)
   assertEqual "non-EdDSA uncovered" Nothing
