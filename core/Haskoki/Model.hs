@@ -11,6 +11,8 @@ module Haskoki.Model
   , Model (..)
   , Switches (..)
   , noSwitches
+  , tokenSwitches
+  , tokenProtected
   , liveRules
   , pinExpired
   , emptyModel
@@ -101,16 +103,19 @@ data Model = Model
   , mNextHandle :: !Int
   , mNextRevision :: !Int
   , mObjectRevHW :: !Int
-  , mWriteProtected :: !Bool
-    -- ^ The write-protect switch of the tokens (every slot): what it
-    -- refuses is decided by 'Haskoki.Session.admitWritable'.
   , mSwitches :: !Switches
+  , mSlotSwitches :: !(Map SlotId Switches)
+    -- ^ Slots that differ from 'mSwitches'; read both through
+    -- 'tokenSwitches'.
   } deriving (Eq, Show)
 
--- | The other settings that the configuration and the live control
--- file give the tokens (every slot).
+-- | The settings that the configuration and the live control file give
+-- a token. The two bounds count for the whole module: only
+-- 'mSwitches' is asked for them.
 data Switches = Switches
-  { swPinChangeRequired :: !Bool
+  { swWriteProtected :: !Bool
+    -- ^ What it refuses is decided by 'Haskoki.Session.admitWritable'.
+  , swPinChangeRequired :: !Bool
   , swProtectedAuth :: !Bool
   , swMaxSessions :: !(Maybe Int)
     -- ^ Replaces the configured session bound.
@@ -119,7 +124,15 @@ data Switches = Switches
   } deriving (Eq, Show)
 
 noSwitches :: Switches
-noSwitches = Switches False False Nothing Nothing
+noSwitches = Switches False False False Nothing Nothing
+
+-- | The switches of the token in a slot.
+tokenSwitches :: Model -> SlotId -> Switches
+tokenSwitches m slot = Map.findWithDefault (mSwitches m) slot (mSlotSwitches m)
+
+-- | Whether the token in a slot is write-protected.
+tokenProtected :: Model -> SlotId -> Bool
+tokenProtected m = swWriteProtected . tokenSwitches m
 
 -- | The rules with the bounds the switches replace.
 liveRules :: Model -> Rules -> Rules
@@ -133,7 +146,7 @@ liveRules m rules = rules
 -- token information flags).
 pinExpired :: Model -> SessionState -> Bool
 pinExpired m st =
-  swPinChangeRequired (mSwitches m)
+  swPinChangeRequired (tokenSwitches m (ssSlot st))
     && ssLogin st `elem` [LoginUser, LoginContextUser]
     && maybe False (not . taPinChanged) (lookupTokenAuth m (ssSlot st))
 
@@ -152,8 +165,8 @@ emptyModel = Model
   , mNextHandle = 1
   , mNextRevision = 1
   , mObjectRevHW = 1
-  , mWriteProtected = False
   , mSwitches = noSwitches
+  , mSlotSwitches = Map.empty
   }
 
 -- | Seat a fresh token in a slot. Seating an already-seated slot

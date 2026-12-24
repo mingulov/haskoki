@@ -22,6 +22,7 @@ import Haskoki.Model
   , nextObjectId
   , ObjectState (..)
   , SessionState (..)
+  , tokenProtected
   )
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -230,7 +231,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                 (mergedIsPrivate (Map.union over (osAttrs src))) ->
                 templateReject (admitCode deny)
                   "only the normal user may copy to private objects"
-            | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st)
+            | Left deny <- admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st)
                 (mergedIsToken (Map.union over (osAttrs src))) ->
                 templateReject (admitCode deny)
                   "cannot copy to token objects here: read-only session or write-protected token"
@@ -380,7 +381,7 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
     | Left deny <- admitPrivate (ssLogin st) (tmplWantsPrivate tmpl) ->
         templateReject (admitCode deny)
           "only the normal user may mark objects private"
-    | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st)
+    | Left deny <- admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st)
         (objectToken ost || tmplWantsToken tmpl) ->
         templateReject (admitCode deny)
           "cannot modify token objects here: read-only session or write-protected token"

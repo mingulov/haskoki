@@ -52,7 +52,6 @@ module Haskoki.Runtime.Lifecycle
   , withGate
   , gateBusy
   , publish
-  , setWriteProtected
   , setSwitches
   , withHeldModel
   , publishPresence
@@ -96,6 +95,7 @@ import Haskoki.Model
   , addToken
   , emptyModel
   , lookupSession
+  , tokenSwitches
   )
 import Haskoki.Outcome
   ( ModelFault (..)
@@ -456,22 +456,18 @@ publish env delta = withGate (envGate env) $
       Left fault -> pure (Left fault)
       Right m' -> writeTVar (envModel env) m' >> pure (Right ())
 
--- | Turn the token write protection on or off (the switch
--- 'Haskoki.Session.admitWritable' reads). Sessions, objects and
--- logins stay as they are.
-setWriteProtected :: Env -> Bool -> IO ()
-setWriteProtected env on = withGate (envGate env) $ atomically $
-  modifyTVar' (envModel env) (\m -> m { mWriteProtected = on })
-
--- | Set the other switches of the tokens. Asking for a PIN change
--- anew forgets earlier changes.
-setSwitches :: Env -> Switches -> IO ()
-setSwitches env sw = withGate (envGate env) $ atomically $
+-- | Set the switches of the tokens, and of the slots that differ.
+-- Sessions, objects and logins stay as they are. Asking for a PIN
+-- change anew forgets earlier changes.
+setSwitches :: Env -> Switches -> Map.Map SlotId Switches -> IO ()
+setSwitches env sw slots = withGate (envGate env) $ atomically $
   modifyTVar' (envModel env) $ \m ->
-    let anew = swPinChangeRequired sw && not (swPinChangeRequired (mSwitches m))
-        forget a = a { taPinChanged = False }
-    in m { mSwitches = sw
-         , mTokenAuth = if anew then Map.map forget (mTokenAuth m) else mTokenAuth m }
+    let m' = m { mSwitches = sw, mSlotSwitches = slots }
+        asked model = swPinChangeRequired . tokenSwitches model
+        forget slot a
+          | asked m' slot && not (asked m slot) = a { taPinChanged = False }
+          | otherwise = a
+    in m' { mTokenAuth = Map.mapWithKey forget (mTokenAuth m) }
 
 -- | Run a durable-publication action holding the mutation gate.
 -- The action receives the current model; a @Just m'@ result is

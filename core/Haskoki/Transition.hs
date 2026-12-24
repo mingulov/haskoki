@@ -45,6 +45,7 @@ import Haskoki.Model
   , liveRules
   , pinExpired
   , sessionsOnSlot
+  , tokenProtected
   )
 import Haskoki.Outcome
   ( BackendFailure (..)
@@ -603,7 +604,7 @@ planOpenSession rules model req =
           -- Presence first, then write protection ("only read-only
           -- sessions may be opened", section 5.6.1).
           admitted = admitSession rules mAuth openCount readOnly
-            *> admitWritable (mWriteProtected model) False (not readOnly)
+            *> admitWritable (tokenProtected model slot) False (not readOnly)
       in case admitted of
         Left deny -> Reject Rejection
           { rejCode = admitCode deny
@@ -914,7 +915,7 @@ planInitToken rules model req =
         }
       -- Before the PIN: a refused call must not cost an attempt.
       Just _
-        | Left deny <- admitWritable (mWriteProtected model) False True ->
+        | Left deny <- admitWritable (tokenProtected model slot) False True ->
             Reject (writeProtected deny)
       Just auth -> case verdict of
         Just PinIncorrect
@@ -1033,7 +1034,7 @@ planSetPin rules model req st =
                 (roleLocked, roleAttempts) = case kind of
                   LoginAsSO -> (taSoLocked auth, taSoAttempts auth)
                   _ -> (taUserLocked auth, taUserAttempts auth)
-            in case admitWritable (mWriteProtected model) (ssReadOnly st) True of
+            in case admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) True of
               Left deny -> Reject Rejection
                 { rejCode = admitCode deny
                 , rejOutputs = []

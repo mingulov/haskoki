@@ -32,6 +32,7 @@ module Haskoki.Runtime.Config
   , defaultConfig
   , TomlVal (..)
   , parseToml
+  , parseTomlWith
   , slotsRemovable
   , parseConfig
   , parseConfigWithProvenance
@@ -476,7 +477,11 @@ trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
 -- | Parse the file into dotted-key assignments (bare; validation later).
 parseToml :: String -> Either ConfigError (Map TomlKey TomlVal)
-parseToml body = go (zip [1 :: Int ..] (lines body)) "" Map.empty
+parseToml = parseTomlWith (`elem` knownSections)
+
+-- | 'parseToml' for a file with sections of its own.
+parseTomlWith :: (String -> Bool) -> String -> Either ConfigError (Map TomlKey TomlVal)
+parseTomlWith known body = go (zip [1 :: Int ..] (lines body)) "" Map.empty
   where
     go [] _ acc = Right acc
     go ((n, raw) : rest) section acc =
@@ -485,7 +490,7 @@ parseToml body = go (zip [1 :: Int ..] (lines body)) "" Map.empty
         line@(c : _) | c == '[' -> case parseSection line of
           Nothing -> Left (CfgParseError ("line " ++ show n ++ ": bad section: " ++ line))
           Just sec
-            | sec `elem` knownSections -> go rest sec acc
+            | known sec -> go rest sec acc
             | otherwise -> Left (CfgUnknownKey sec)
         line -> case break (== '=') line of
           (k, '=' : v) ->
