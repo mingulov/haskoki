@@ -2169,8 +2169,8 @@ caseBadMldsaValue = do
     (setT priv AttrValue (ValBytes (expanded <> BS.singleton 0))))
   expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
     (setT pub AttrValue (ValBytes (BS.take 1311 raw))))
-  -- An unknown set refuses inconsistent.
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  -- An unknown set is not supported.
+  expectReject CKR_PARAMETER_SET_NOT_SUPPORTED (planCreateObject m0 st
     (setT priv AttrParameterSet (ValULong 7)))
   -- The planner itself needs the expanded value: the engine check
   -- before it supplies the value for a seed-only template. Seed
@@ -2377,8 +2377,8 @@ caseBadMlkemValue = do
     (setT priv AttrValue (ValBytes (dk <> BS.singleton 0))))
   expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
     (setT pub AttrValue (ValBytes (BS.take 1183 ek))))
-  -- An unknown set refuses inconsistent.
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  -- An unknown set is not supported.
+  expectReject CKR_PARAMETER_SET_NOT_SUPPORTED (planCreateObject m0 st
     (setT priv AttrParameterSet (ValULong 7)))
 
 caseMlkemModulus :: IO ()

@@ -3182,8 +3182,8 @@ int main(int argc, char **argv) {
       mpubT[2].pValue = &msetBad;
       rv = f->C_GenerateKeyPair(ssess, &mkgm, mpubT, 5, mprivT, 4,
                                 &dpub, &dpriv);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT,
-             "ML-DSA keypair with unknown set is INCONSISTENT");
+      CHECKC(rv == CKR_PARAMETER_SET_NOT_SUPPORTED,
+             "ML-DSA keypair with unknown set is not supported");
       mnm.mechanism = CKM_ML_DSA;
       mnm.pParameter = NULL_PTR;
       mnm.ulParameterLen = 0;
@@ -3332,8 +3332,8 @@ int main(int argc, char **argv) {
       spubT[2].pValue = &ssetBad;
       rv = f->C_GenerateKeyPair(ssess, &skgm, spubT, 5, sprivT, 4,
                                 &dpub, &dpriv);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT,
-             "SLH-DSA keypair with unknown set is INCONSISTENT");
+      CHECKC(rv == CKR_PARAMETER_SET_NOT_SUPPORTED,
+             "SLH-DSA keypair with unknown set is not supported");
       snm.mechanism = CKM_SLH_DSA;
       snm.pParameter = NULL_PTR;
       snm.ulParameterLen = 0;

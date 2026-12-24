@@ -2830,10 +2830,10 @@ caseKemKeygenParamSet = withSynth $ \answer -> do
           (keyBytesOf pub /= keyBytesOf priv)
       other -> assertFailure ("must plan: " ++ show other))
     [(1, 512), (2, 768), (3, 1024)]
-  -- An unknown set refuses inconsistent.
+  -- An unknown set is not supported.
   case gen (setT (noAlg kemPubTmpl) 7) (noAlg kemPrivTmpl) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "unknown set code" CKR_TEMPLATE_INCONSISTENT code
+      assertEqual "unknown set code" CKR_PARAMETER_SET_NOT_SUPPORTED code
     other -> assertFailure ("must deny, got: " ++ show other)
   -- Disagreeing templates refuse inconsistent.
   case gen (setT (noAlg kemPubTmpl) 1) (setT (noAlg kemPrivTmpl) 2) of

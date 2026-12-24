@@ -552,7 +552,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       pure (Map.insert AttrValue
         (ValBytes (mldsaPublicDer oid raw')) attrs)
     needMldsaSet = case Map.lookup AttrParameterSet attrs of
-      Just (ValULong n) -> orReject (CKR_TEMPLATE_INCONSISTENT,
+      Just (ValULong n) -> orReject (CKR_PARAMETER_SET_NOT_SUPPORTED,
           "unknown ML-DSA parameter set: " ++ show n)
         (resolveMldsaSet n)
       Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
@@ -590,7 +590,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       pure (Map.insert AttrValue
         (ValBytes (slhdsaPublicDer oid raw')) attrs)
     needSlhdsaSet = case Map.lookup AttrParameterSet attrs of
-      Just (ValULong n) -> orReject (CKR_TEMPLATE_INCONSISTENT,
+      Just (ValULong n) -> orReject (CKR_PARAMETER_SET_NOT_SUPPORTED,
           "unknown SLH-DSA parameter set: " ++ show n)
         (resolveSlhdsaSet n)
       Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
@@ -639,7 +639,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
         else Left (CKR_ATTRIBUTE_VALUE_INVALID,
           "ML-KEM public value is not a canonical encapsulation key")
     needMlkemSet = case Map.lookup AttrParameterSet attrs of
-      Just (ValULong n) -> orReject (CKR_TEMPLATE_INCONSISTENT,
+      Just (ValULong n) -> orReject (CKR_PARAMETER_SET_NOT_SUPPORTED,
           "unknown ML-KEM parameter set: " ++ show n)
         (resolveMlkemSet n)
       Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,

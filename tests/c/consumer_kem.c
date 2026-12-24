@@ -9,7 +9,7 @@
  *
  * Scenario (3.2 table; encapsulate exists only there):
  *   - keygen 512/768/1024 via CKA_PARAMETER_SET mints pairs
- *   - keygen with an unknown set is CKR_TEMPLATE_INCONSISTENT
+ *   - keygen with an unknown set is CKR_PARAMETER_SET_NOT_SUPPORTED
  *   - NULL out-buffer queries the ct length (768/1088/1568), no key
  *   - short buffer is CKR_BUFFER_TOO_SMALL with the length, no key
  *   - sufficient buffer lands ct bytes plus one AES-256 secret
@@ -307,8 +307,8 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
     badT[2].pValue = &badSet;
     badT[2].ulValueLen = sizeof(badSet);
     rv = pGenPair(sess, &kgm, badT, 3, privT, 6, &tmp, &tmp);
-    CHECKC(rv == CKR_TEMPLATE_INCONSISTENT,
-           "%s: unknown keygen set is INCONSISTENT", tag);
+    CHECKC(rv == CKR_PARAMETER_SET_NOT_SUPPORTED,
+           "%s: unknown keygen set is not supported", tag);
   }
 
   /* Query/short/sufficient per set (768 exercised fully below). */
