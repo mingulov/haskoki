@@ -121,6 +121,20 @@ the configuration file; the control file overrides the first two. That a PIN
 was changed is remembered by the running process only: after a restart the
 configured `pin_change_required` asks again.
 
+## The limits of a real device
+
+[examples/devices](../examples/devices) has three control files, for Google Cloud KMS,
+AWS CloudHSM and a YubiKey. Each refuses the functions and mechanisms that the
+vendor's own page does not list, so you see early what your client will miss there:
+
+```sh
+haskoki-ctl token new --dir /tmp/token
+cp examples/devices/yubikey.toml /tmp/token/live.toml
+```
+
+They were written from the pages, not from the devices. What a control file cannot
+do, such as other PIN rules or key sizes, stands in each file.
+
 ## Did my rule fire?
 
 A rule that never fires looks like a client that handles errors well. With the
