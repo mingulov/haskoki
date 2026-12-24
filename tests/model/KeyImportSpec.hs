@@ -1714,6 +1714,8 @@ caseForeignCurve = do
     , "06092b24030302"    -- truncated OID
     , "3003020101"        -- explicit parameters
     , "13096e6f20737563686372" -- a curve name string
+    , "0603ffffff"             -- an OID whose last number does not end
+    , "06032b8001"             -- a number with a leading zero octet
     ]
 
 caseBadPoint :: IO ()

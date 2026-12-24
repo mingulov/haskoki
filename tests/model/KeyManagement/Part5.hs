@@ -786,6 +786,14 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
       KeyDenied (KeyDeny code _) ->
         assertEqual "other length" CKR_TEMPLATE_INCONSISTENT code
       other -> assertFailure ("other length must deny: " ++ show other)
+  -- Expand past 255 hash lengths.
+  forM_ [(hkdfDeriveMech, kid ckkGenericSecret), (hkdfDataMech, dat)] $
+    \(mech, tmpl) ->
+      case planDerive defaultRules m1 st mech baseH (encodeDeriveParams
+            (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [tmpl ++ len (255 * 32 + 1)]) of
+        KeyDenied (KeyDeny code _) ->
+          assertEqual "expand ceiling" CKR_KEY_SIZE_RANGE code
+        other -> assertFailure ("past the ceiling must deny: " ++ show other)
 
 caseHkdfDataPlans :: IO ()
 caseHkdfDataPlans = do
@@ -958,7 +966,7 @@ caseSp800Plans = do
   case planDerive defaultRules m1 st sp800CounterMech baseH
       (encodeDeriveParams counter [kid (fromIntegral (maxSp800Total + 1))]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "ceiling code" CKR_ARGUMENTS_BAD code
+      assertEqual "ceiling code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("over-ceiling must deny, got: " ++ show other)
   -- L must fit its width (320 bits need more than 8).
   let narrow = sp800Frame 4 32 8 BS.empty sp800Fixed
@@ -1064,7 +1072,7 @@ caseTlsKdfPlans = do
   case planDerive defaultRules m1 st tlsKdfFreeMech baseH
       (encodeDeriveParams kdf [kid (fromIntegral (maxTlsKdfOutput + 1))]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "ceiling code" CKR_ARGUMENTS_BAD code
+      assertEqual "ceiling code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("over-ceiling must deny, got: " ++ show other)
 
 caseRealTlsKdfVector :: IO ()
@@ -1333,7 +1341,7 @@ caseByteOpsPlans = do
   case planDerive defaultRules m2 st extractMech baseH
       (encodeDeriveParams (encodeByteOpsParams 0 248 BS.empty) [kid 16]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "overrun code" CKR_ARGUMENTS_BAD code
+      assertEqual "overrun code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("overrun must deny, got: " ++ show other)
   -- An unknown second handle denies typed.
   case planDerive defaultRules m2 st concatKeyMech baseH

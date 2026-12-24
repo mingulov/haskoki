@@ -268,7 +268,7 @@ casePlan = do
       assertEqual "x942 total" 64 total
     other -> assertFailure ("expected x942 effect, got " ++ show other)
   -- Over the prime width is ARGUMENTS_BAD (truncation cap).
-  expectDeny "over-width" CKR_ARGUMENTS_BAD
+  expectDeny "over-width" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession dhMech baseHandle (blob dhPeerB [derivedTmpl 257]))
   -- Bad params are PARAM_INVALID (never INVALID).
   expectDeny "bad params" CKR_MECHANISM_PARAM_INVALID

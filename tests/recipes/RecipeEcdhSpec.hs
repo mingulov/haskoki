@@ -357,14 +357,14 @@ casePlan = do
     KeyEffect _ (FxDerive mech _ _ _ _ _) -> assertEqual "mech" ecdhCofMech mech
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Width ceiling: 33 bytes from a 32-byte secret denies, zero objects.
-  expectDeny "over width" CKR_ARGUMENTS_BAD
+  expectDeny "over width" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession ecdhMech baseHandle (blob p256Pub [derivedTmpl 33]))
   -- Unscannable base (synthetic opaque bytes) plans against the max width.
   case planDerive defaultRules (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
         ecdhMech baseHandle (blob p256Pub [derivedTmpl 72]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "total" 72 total
     other -> assertFailure ("expected effect, got " ++ show other)
-  expectDeny "over max width" CKR_ARGUMENTS_BAD
+  expectDeny "over max width" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
       ecdhMech baseHandle (blob p256Pub [derivedTmpl 73]))
   -- Base/peer curve mismatch denies (both scan, curves differ).
@@ -480,7 +480,7 @@ casePlanMontgomery = do
         (Map.lookup AttrValueLen (poAttrs po))
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
   -- Width ceiling: 33 bytes from a 32-byte secret denies.
-  expectDeny "over width" CKR_ARGUMENTS_BAD
+  expectDeny "over width" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession ecdhMech baseHandle (blob x19Peer [derivedTmpl 33]))
   -- Off-width peers deny as bad mechanism parameters (the
   -- invalid-peer legs of the wycheproof XDH files).

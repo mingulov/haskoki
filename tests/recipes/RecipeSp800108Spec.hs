@@ -326,7 +326,7 @@ casePlan = do
     (planDerive defaultRules m testSession counterMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 16]))
   -- Output past the ceiling refuses typed.
-  expectDeny "over ceiling" CKR_ARGUMENTS_BAD
+  expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession counterMech baseHandle
       (encodeDeriveParams oracleFrame [derivedTmpl (maxSp800Total + 1)]))
   -- A total whose bit-length does not fit the L width refuses
