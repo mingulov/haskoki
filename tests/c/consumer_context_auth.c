@@ -948,7 +948,7 @@ int main(int argc, char **argv) {
   sign_exact(s1, kMacA, "C12 after miss then grant");
 
   other_uses(s1, kA);
-  if (!g_isProxy) message_aead(s1); /* pkcs11-proxy-ng #23 */
+  message_aead(s1);
   {
     CK_SESSION_HANDLE fresh = open_rw("C19");
     allowed_list(fresh);
