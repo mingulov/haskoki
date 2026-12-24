@@ -14,7 +14,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Text.Read (readMaybe)
 import Haskoki.Model (Model (..), ObjectState (..))
 import Haskoki.Session (TokenAuth (..))
@@ -102,7 +102,9 @@ raiseCounters meta m = do
   object <- counter "object_counter"
   let liveMaxH = maximum (0 : [n | ExternalHandle n <- Map.keys (mHandles m)])
       liveMaxR = maximum (0 : [unRevision (osRevision o) | o <- Map.elems (mObjects m)])
-      raised = reserveRestoredIds (Map.keys (mObjects m)) m
+      -- Session objects have ids of their own range.
+      shared = [o | (o, st) <- Map.toList (mObjects m), isNothing (osOwner st)]
+      raised = reserveRestoredIds shared m
   pure raised
     { mNextHandle = maximum [mNextHandle m, liveMaxH + 1, handle]
     , mNextRevision = maximum [mNextRevision m, liveMaxR + 1, revision]

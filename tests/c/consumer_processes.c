@@ -439,6 +439,13 @@ static void leg_objects(void) {
   CHECK(answer(&a) == CKR_OK, "A has the key pair (0x%lx)", a.rv);
   CALL(&b, "find %lu pair", b.s);
   CHECK(b.rv == CKR_OK && strcmp(b.text, "1") == 0, "B sees the public key only (%s): its login state is its own", b.text);
+
+  /* Session and token objects of A keep apart after a change in B. */
+  CHECK(CALL(&a, "create %lu s1 session-value-0123 session", a.s) == CKR_OK, "A has a session object (0x%lx)", a.rv);
+  CHECK(CALL(&b, "create %lu six sixth-value-0123", b.s) == CKR_OK, "B creates (0x%lx)", b.rv);
+  CHECK(CALL(&a, "create %lu seven seventh-value-01", a.s) == CKR_OK, "A creates a token object (0x%lx)", a.rv);
+  for (int i = 0; i < 3; i++)
+    CHECK(CALL(&a, "create %lu s2 session-value-0123 session", a.s) == CKR_OK, "A creates session object %d after it (0x%lx)", i, a.rv);
   finish(&a);
   finish(&b);
 }
