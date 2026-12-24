@@ -703,14 +703,17 @@ oaepStructToCanonical hashId mgfId label = do
 
 -- | Pure ECDH translation: the native KDF selector plus the chased
 -- shared-data and peer-key bytes onto the canonical
--- @ecdh-params/1@ image. Only @CKD_NULL@ translates (canonical
--- code 0); every other selector refuses ('Nothing'). An empty peer
--- key translates and is refused downstream by the recipe
--- (invalid parameters, not a malformed struct).
+-- @ecdh-params/1@ image. @CKD_NULL@ translates to canonical code
+-- 0, every other selector VERBATIM (the recipe refuses the
+-- unserved ones); the zero word is no selector and refuses
+-- ('Nothing'). An empty peer key translates and is refused
+-- downstream by the recipe (invalid parameters, not a malformed
+-- struct).
 ecdhStructToCanonical :: Word64 -> ByteString -> ByteString -> Maybe ByteString
 ecdhStructToCanonical kdf shared peer
-  | kdf /= ckdNull = Nothing
-  | otherwise = Just (encodeEcdhParams 0 shared peer)
+  | kdf == ckdNull = Just (encodeEcdhParams 0 shared peer)
+  | kdf == 0 = Nothing
+  | otherwise = Just (encodeEcdhParams (fromIntegral kdf) shared peer)
 
 -- | Pure wrap-composition ECDH translation: the native KDF word,
 -- shared data, and AES-strength word onto the canonical

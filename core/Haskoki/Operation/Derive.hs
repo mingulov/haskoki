@@ -95,6 +95,7 @@ import Haskoki.Recipe.EncryptData
 import Haskoki.Recipe.Ecdh
   ( EcdhRecipe (..)
   , decodeEcdhParams
+  , ecdhKdfStem
   , ecdhParamsValid
   , ecdhRecipeFor
   , ecdhSecretWidth
@@ -314,6 +315,17 @@ planDerive rules model st mech baseH blob
                     "ECDH base/peer curve mismatch")
                 | xdhPeerMismatched ost mat peer -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                     "ECDH Montgomery peer length mismatch")
+                -- A KDF has no natural output width: it gives what
+                -- the templates ask for, and a target with no type
+                -- and no length takes the digest width.
+                | Just (kdf, _, _) <- decodeEcdhParams ecdhBlob
+                , Just w <- ecdhKdfStem kdf >>= kdfDigestWidth ->
+                    finishMerged (Right . stampDerived (osAttrs ost) Nothing) tmpls
+                      maxDerivedTotal "derived total exceeds the derive ceiling"
+                      (FxDerive mech (Just (osId ost)) Nothing ecdhBlob BS.empty)
+                      (SpecLenDefault w True)
+                      CKR_KEY_SIZE_RANGE
+                      Nothing
                 | otherwise -> finish (osAttrs ost) Nothing tmpls (ecdhSecretWidth mat)
                     "derived total exceeds the ECDH secret width"
                     (FxDerive mech (Just (osId ost)) Nothing ecdhBlob BS.empty)

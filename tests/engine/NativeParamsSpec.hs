@@ -387,7 +387,7 @@ spec = testGroup "native mechanism params"
         (Just canon, Just r) ->
           assertEqual "recipe accepts" True (ecdhParamsValid r canon)
         _ -> fail "ecdh recipe or image missing"
-  , testCase "ecdh non-null kdf refuses" $ do
+  , testCase "ecdh kdf selector passes through" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
           peer = BS.replicate 65 0x04
@@ -399,7 +399,7 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
           pokeByteOff p (3 * w + pw) (castPtr pp)
           normalizeEcdhParams p (fromIntegral ecdhNativeSize)
-      assertEqual "refused" Nothing out
+      assertEqual "selector" (Just (encodeEcdhParams 2 BS.empty peer)) out
   , testCase "ecdh null peer with length refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
@@ -440,12 +440,12 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- allocaBytes wrapCompEcdhNativeSize $ \p -> do
         pokeByteOff p 0 (CULong 128)
-        pokeByteOff p w (CULong 0x02)
+        pokeByteOff p w (CULong 0x03)
         pokeByteOff p (2 * w) (CULong 0)
         pokeByteOff p (2 * w + pw) (nullPtr :: Ptr Word8)
         normalizeWrapCompEcdhParams p (fromIntegral wrapCompEcdhNativeSize)
       assertEqual "verbatim selector"
-        (Just (encodeWrapCompEcdhParams 2 BS.empty 128)) out
+        (Just (encodeWrapCompEcdhParams 3 BS.empty 128)) out
       case (out, wrapCompEcdhRecipeFor mid) of
         (Just canon, Just r) -> do
           assertEqual "recipe refuses" False (wrapCompEcdhParamsValid r canon)

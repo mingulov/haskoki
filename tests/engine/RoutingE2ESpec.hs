@@ -142,6 +142,7 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: mldsa pre-hash roundtrip + generic" caseDriverMldsaPrehash
   , testCase "driver: slhdsa pre-hash roundtrip + generic" caseDriverSlhdsaPrehash
   , testCase "driver: ecdh agree + truncate + refuse" caseDriverEcdh
+  , testCase "driver: ecdh X9.63 KDF known answers" caseDriverEcdhX963
   , testCase "driver: dh agree + truncate + refuse" caseDriverDh
   , testCase "driver: cmac KATs + truncate + refuse" caseDriverCmac
   , testCase "driver: 3des-mac KATs + truncate + refuse" caseDriverDes3Mac
@@ -3001,3 +3002,43 @@ caseGcmTracedOverwrites = withBackend $ \env -> do
   -- flows plus the vector; any coincidence is a failing diagnostic.
   let seals = [sealBase, sealIv, sealTag8, sealAad, seal192]
   assertEqual "all five seals differ" 5 (length (nub seals))
+
+-- | ECDH with the X9.63 KDF, known answers from Python
+-- @cryptography@ (@X963KDF@ over the P-256 agreement of two fixed
+-- scalars). The selector is the @CKD_*@ value.
+caseDriverEcdhX963 :: IO ()
+caseDriverEcdhX963 = withBackend $ \env -> do
+  let oid = ObjectId 45
+      res o
+        | o == oid = Just (KeyDer (hex "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104201111111111111111111111111111111111111111111111111111111111111111a144034200040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794"))
+        | otherwise = Nothing
+      peer = hex "04d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf350185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285"
+  mapM_
+    (\(kdf, n, info, expected) -> do
+      got <- runEffect env res
+        (FxDerive ecdhMech (Just oid) Nothing (encodeEcdhParams kdf info peer) BS.empty n)
+        >>= expectBytes
+      assertEqual ("X9.63 KDF " ++ show kdf) (hex expected) got)
+    x963Vectors
+  where
+    x963Vectors :: [(Int, Int, ByteString, String)]
+    x963Vectors =
+      [ (2, 24, "",
+          "1688d0ba0db505a385be496d886f006d7551de6d714bfbda")
+      , (6, 48, "shared info",
+          "f88f0306297ceafb491fd8dd58a9807a89da0d8a141e2a4849772574c63e65585c46b12eb6e4f1f6b882c21ba1ad990e")
+      , (8, 100, "s",
+          "c69c29c640e83d88a4bdb6365a8b4cf4daa14b499ee6b082ac6777820cb629cd40a2cc1de753dc5f9fcc2ab2e1dc37249ba9384aa06b281cb16ba50efae2d5d78553d3937370fdf2cc7e83fb73c50f45ada8dc13841a373335a2725c7d0e47af2ab2c70b")
+      , (10, 40, "s",
+          "d81f7be384de68fbf53203d433a416c27b2e8dd79b8c0c354d34019e38c4e4e3e1dd3496a1950242")
+      , (5, 32, "x",
+          "a886998b7232036756f59d4fa99d3aebfe9b33ac29524dd4ec0992bc213b33b4")
+      , (7, 16, "",
+          "588555f059e35e242bcd1dcaa72f0aca")
+      , (11, 33, "",
+          "29d13f20c3a2742b923be75ad727dd03b81db0c1c65677c6152045407054d5cfc4")
+      , (12, 33, "",
+          "f4c12242c9407b10ad58fe3ee20e8e4b018361a3d2924c65cff712f354c4a63a86")
+      , (13, 33, "",
+          "e1247e1be5012afd23a06f50ed6ff2c107108bdf2caaf1082f2a07455750608aaf")
+      ]

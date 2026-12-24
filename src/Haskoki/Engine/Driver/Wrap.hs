@@ -25,7 +25,7 @@ import Haskoki.Engine.Backend
   , RsaCipherParams (..)
   )
 import Haskoki.Engine.Driver.Cipher (runCipher)
-import Haskoki.Engine.Driver.Common (compSpec, keyBytesOf, rsaDigest)
+import Haskoki.Engine.Driver.Common (compSpec, keyBytesOf, rsaDigest, x963Kdf)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
@@ -43,10 +43,12 @@ import Haskoki.Recipe.WrapComp
   , wrapCompAgreePeer
   , wrapCompDomain
   , wrapCompPubPeer
+  , decodeWrapCompEcdhParams
   , wrapCompSplitBlob
   , wrapCompTransportLen
   , wrapCompTransportPrefix
   )
+import Haskoki.Recipe.Ecdh (ecdhKdfStem)
 import Haskoki.Recipe.WrapCompRsa
   ( WrapCompRsaRecipe
   , wrapCompRsaAesBytes
@@ -107,12 +109,13 @@ runEcdhCompWrap env r wrapKey params target = case keyBytesOf wrapKey of
                       s <- ecdhDerive env (compSpec r) (KeyDer tpriv) (KeyDer recipPub)
                       case s of
                         EngineFail err -> pure (GotCryptoError (toCryptoError err))
-                        EngineOk secret
-                          | BS.length secret < aesBytes -> pure (GotCryptoError (CryptoFailed
-                              "driver: agreement secret shorter than the KEK"))
-                          | otherwise -> do
+                        EngineOk secret -> do
+                          mKek <- compKek env params secret aesBytes
+                          case mKek of
+                            Left bad -> pure bad
+                            Right kek -> do
                               sealed <- runCipher env DirEncrypt aesKwpMech
-                                (KeyBytes (BS.take aesBytes secret)) BS.empty target
+                                (KeyBytes kek) BS.empty target
                               case sealed of
                                 GotBytes ct -> pure (GotBytes (prefix <> ct))
                                 other -> pure other
@@ -151,12 +154,33 @@ runEcdhCompUnwrap env r unwrapKey params blob = case keyBytesOf unwrapKey of
               s <- ecdhDerive env (compSpec r) unwrapKey (KeyDer peer)
               case s of
                 EngineFail err -> pure (GotCryptoError (toCryptoError err))
-                EngineOk secret
-                  | BS.length secret < aesBytes -> pure (GotCryptoError (CryptoFailed
-                      "driver: agreement secret shorter than the KEK"))
-                  | otherwise ->
+                EngineOk secret -> do
+                  mKek <- compKek env params secret aesBytes
+                  case mKek of
+                    Left bad -> pure bad
+                    Right kek ->
                       runCipher env DirDecrypt aesKwpMech
-                        (KeyBytes (BS.take aesBytes secret)) BS.empty kwpBlob
+                        (KeyBytes kek) BS.empty kwpBlob
+
+-- | The AES key of an ECDH composition from the agreement secret:
+-- its FIRST bytes under the null KDF (not the derive truncation,
+-- which drops leading bytes), else the X9.63 KDF output.
+compKek
+  :: CryptoBackend b
+  => BackendEnv b -> ByteString -> ByteString -> Int
+  -> IO (Either CryptoResult ByteString)
+compKek env params secret n =
+  case decodeWrapCompEcdhParams params of
+    Just (kdf, shared, _)
+      | Just alg <- ecdhKdfStem kdf >>= rsaDigest -> do
+          k <- x963Kdf env alg secret shared n
+          pure $ case k of
+            EngineFail err -> Left (GotCryptoError (toCryptoError err))
+            EngineOk kek -> Right kek
+    _
+      | BS.length secret < n -> pure (Left (GotCryptoError (CryptoFailed
+          "driver: agreement secret shorter than the KEK")))
+      | otherwise -> pure (Right (BS.take n secret))
 
 -- | RSA-composition wrap: mint a random temp KEK at the
 -- requested strength, OAEP-seal it under the recipient

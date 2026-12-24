@@ -86,8 +86,9 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
 - EdDSA with a context or prehash for a key whose `CKA_EC_PARAMS` is the OID; the
   standard gives these to keys made with the curve name. pkcs11-provider makes its
   keys with the OID, `pkcs11-tool --key-type EC:edwards25519` with the name.
-- ECDH with a key derivation function other than `CKD_NULL` (`openssl cms` with
-  EC keys).
+- ECDH with the `_SP800` or BLAKE2b key derivation functions. `CKD_NULL` and the
+  X9.63 functions with SHA-1, SHA-2 and SHA-3 work, so `openssl cms` and NSS
+  `cmsutil` decrypt S/MIME mail with an EC key on the token.
 - A message (`C_EncryptMessageBegin` and `Next`) with AES-GCM, AES-CCM or
   ChaCha20-Poly1305 gives all its output with the last part, for decryption
   because the tag is checked first. A buffer that holds only the last part gets

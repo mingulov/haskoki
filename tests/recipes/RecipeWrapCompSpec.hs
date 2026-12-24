@@ -112,7 +112,8 @@ caseParams = do
     (wrapCompEcdhParamsValid plainR (encodeWrapCompEcdhParams 0 "shared" 192))
   assertBool "rows share validation"
     (wrapCompEcdhParamsValid cofR good && wrapCompEcdhParamsValid xR good)
-  -- Every nonzero KDF selector is refused - but stays
+  -- The X9.63 selectors are served; every other nonzero KDF
+  -- selector is refused - but stays
   -- well-formed (open enum: unserved feature, refused as a
   -- parameter error downstream, not a malformed struct).
   mapM_ (\k ->
@@ -121,7 +122,11 @@ caseParams = do
         && wrapCompEcdhParamsWellFormed (encodeWrapCompEcdhParams k BS.empty 128)
         && not (wrapCompEcdhKdfServed (encodeWrapCompEcdhParams k BS.empty 128))
         && wrapCompAesBytes (encodeWrapCompEcdhParams k BS.empty 128) == Nothing)
-    ) [1, 2, 3, 9]
+    ) [1, 3, 4, 9]
+  mapM_ (\k ->
+    assertEqual ("kdf served: " ++ show k) (Just 16)
+      (wrapCompAesBytes (encodeWrapCompEcdhParams k "info" 128))
+    ) [2, 5, 6, 7, 8, 10, 11, 12, 13]
   assertBool "null kdf served"
     (wrapCompEcdhKdfServed (encodeWrapCompEcdhParams 0 BS.empty 128))
   assertBool "garbage not well-formed"

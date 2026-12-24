@@ -25,6 +25,7 @@ module Haskoki.Engine.Driver.Common
   , padBlock
   , chunksOf
   , zeroPad
+  , x963Kdf
   , driverCtEq
   , macVerdict
   ) where
@@ -37,6 +38,7 @@ import qualified Data.Text as T
 
 import Haskoki.Engine.Backend
   ( BackendEnv
+  , BackendError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EcdhSpec (..)
@@ -44,6 +46,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , PqcSigAlg (..)
   )
+import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoEffect, CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe, wceCofactor)
@@ -101,6 +104,25 @@ withKey _ Nothing _ = pure (GotCryptoError (CryptoBadKey "driver" "effect binds 
 withKey resolve (Just oid) k = case resolve oid of
   Nothing -> pure (GotCryptoError (CryptoBadKey "driver" ("unknown key object: " ++ show oid)))
   Just mat -> k mat
+
+-- | The ANSI X9.63 KDF: the first @n@ bytes of
+-- @H(Z || 1 || info) || H(Z || 2 || info) || ...@ with a
+-- four-byte counter.
+x963Kdf
+  :: CryptoBackend b
+  => BackendEnv b -> DigestAlg -> ByteString -> ByteString -> Int
+  -> IO (EngineResult ByteString)
+x963Kdf env alg z info n = go 1 0 []
+  where
+    go counter have blocks
+      | have >= n = pure (EngineOk (BS.take n (BS.concat (reverse blocks))))
+      | otherwise = do
+          r <- digestOneShot env alg (z <> u32be counter <> info)
+          case r of
+            EngineOk block | not (BS.null block) ->
+              go (counter + 1) (have + BS.length block) (block : blocks)
+            EngineOk _ -> pure (EngineFail (BackendInvalidState "driver" "empty KDF block"))
+            EngineFail err -> pure (EngineFail err)
 
 -- | The agreement spec for a composition row: cofactor from
 -- the row (COF over EC only; X over Montgomery is plain).
