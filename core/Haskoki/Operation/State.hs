@@ -124,6 +124,7 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Word (Word32)
 
+import Haskoki.Recipe.MessageAead (IvState)
 import Haskoki.Registry
   ( MechanismId
   , Operation (..)
@@ -355,14 +356,16 @@ data MsgInner
 
 -- | One active outer message context: the family, the shared outer
 -- state (mechanism, key, auth, staged message output), the inner
--- per-message state, the cipher shape for cipher families, and the
--- count of fully delivered messages.
+-- per-message state, the cipher shape for cipher families, the count
+-- of fully delivered messages, and the IVs made so far ('Nothing'
+-- before the first).
 data MsgState = MsgState
   { msFamily :: !MsgFamily
   , msCommon :: !SlotCommon
   , msInner :: !MsgInner
   , msCipher :: !(Maybe CipherSpec)
   , msMessages :: !Int
+  , msIv :: !(Maybe IvState)
   } deriving (Eq, Show)
 
 -- | One active dual operation: the digest side and the cipher side

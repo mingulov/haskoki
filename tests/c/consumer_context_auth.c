@@ -491,6 +491,44 @@ static void other_uses(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE kA) {
   }
 }
 
+/* ---- C20: an AEAD message with a marked key ---- */
+static void message_aead(CK_SESSION_HANDLE s) {
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_KEY_TYPE kt = CKK_AES;
+  CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+  CK_BYTE val[16] = {1}, nonce[12] = {0}, tag[16] = {0}, out[8] = {0};
+  CK_ULONG len = 0;
+  CK_OBJECT_HANDLE k = 0;
+  CK_ATTRIBUTE t[] = {
+      {CKA_CLASS, &cls, sizeof(cls)},     {CKA_KEY_TYPE, &kt, sizeof(kt)},
+      {CKA_VALUE, val, sizeof(val)},      {CKA_TOKEN, &no, sizeof(no)},
+      {CKA_PRIVATE, &yes, sizeof(yes)},   {CKA_ENCRYPT, &yes, sizeof(yes)},
+      {CKA_ALWAYS_AUTHENTICATE, &yes, sizeof(yes)},
+  };
+  CK_GCM_MESSAGE_PARAMS p = {nonce, 12, 0, CKG_GENERATE_COUNTER, tag, 128};
+  CK_MECHANISM gcm = {CKM_AES_GCM, NULL_PTR, 0};
+
+  EXPECT_RV(F->C_CreateObject(s, t, 7, &k), CKR_OK, "C20: marked AES key");
+  EXPECT_RV(F->C_MessageEncryptInit(s, &gcm, k), CKR_OK, "C20: init");
+  EXPECT_RV(F->C_EncryptMessage(s, &p, sizeof(p), NULL_PTR, 0, val, 8,
+                                NULL_PTR, &len),
+            CKR_USER_NOT_LOGGED_IN, "C20: a query needs the PIN");
+  len = sizeof(out);
+  EXPECT_RV(F->C_EncryptMessage(s, &p, sizeof(p), NULL_PTR, 0, val, 8, out,
+                                &len),
+            CKR_OPERATION_NOT_INITIALIZED, "C20: the refusal ended it");
+  EXPECT_RV(F->C_MessageEncryptInit(s, &gcm, k), CKR_OK, "C20: init again");
+  EXPECT_RV(ctx_login(s, kUserPin), CKR_OK, "C20: context PIN");
+  EXPECT_RV(F->C_EncryptMessage(s, &p, sizeof(p), NULL_PTR, 0, val, 8,
+                                NULL_PTR, &len),
+            CKR_OK, "C20: a query keeps the grant");
+  EXPECT_RV(F->C_EncryptMessage(s, &p, sizeof(p), NULL_PTR, 0, val, 8, out,
+                                &len),
+            CKR_OK, "C20: encrypts");
+  EXPECT_RV(F->C_MessageEncryptFinal(s), CKR_OK, "C20: final");
+  EXPECT_RV(F->C_DestroyObject(s, k), CKR_OK, "C20: destroy");
+}
+
 /* CKA_ALLOWED_MECHANISMS: every way of using a key refuses a mechanism
  * outside its list. */
 static void allowed_list(CK_SESSION_HANDLE s) {
@@ -910,6 +948,7 @@ int main(int argc, char **argv) {
   sign_exact(s1, kMacA, "C12 after miss then grant");
 
   other_uses(s1, kA);
+  if (!g_isProxy) message_aead(s1); /* pkcs11-proxy-ng #23 */
   {
     CK_SESSION_HANDLE fresh = open_rw("C19");
     allowed_list(fresh);

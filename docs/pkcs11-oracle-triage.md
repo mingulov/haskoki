@@ -54,8 +54,9 @@ proxy. Releases before 0.7.1.0 had 24: twenty key values that were read back as
 DER instead of the raw value, and four BLAKE2b cases where the checker itself was
 wrong.
 
-The AES-GCM and AES-GMAC message flags were withdrawn because those routes
-have no normative message-parameter shape. HOTP also advertises no message
+AES-GCM, AES-CCM and ChaCha20-Poly1305 have both message flags since 0.9.0.0,
+with the native message structures. The AES-GMAC message flags were withdrawn
+because the standard has no message parameters for it. HOTP also advertises no message
 flags (no per-message parameter shape is defined; message init refuses
 `CKR_MECHANISM_INVALID`, and classic init takes the standard `CK_OTP_PARAMS`
 with its `CK_OTP_COUNTER` entry required because Haskoki keeps no token

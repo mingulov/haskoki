@@ -59,8 +59,8 @@ An application imports or generates an AES key, passes
 `CK_AES_GCM_PARAMS` with caller IV (1..128 bytes, bit width
 agreeing), AAD, and an approved tag width, then splits the returned
 bytes into ciphertext plus trailing tag. One-shot calls buffer the
-whole input; there is no generated-IV path and no streaming AEAD
-promise. Multipart AEAD reachability is unclaimed: only the legs
+whole input; IVs are generated only by the message functions, and there
+is no streaming AEAD promise. Multipart AEAD reachability is unclaimed: only the legs
 above count as journey evidence.
 
 ## Evidence

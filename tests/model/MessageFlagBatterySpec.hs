@@ -6,18 +6,12 @@ the mechanism (@src/Haskoki/Engine/Driver.hs:625-755@, never the
 @unsupported fx@ fallthrough), and (c) 'initMessageOperation'
 returns @CKR_OK@ under full caps with valid parameters. The
 @CKF_MESSAGE_*@ flags match the routes; @CKF_MULTI_MESSAGE@ stays
-unadvertised. F-9 (FINAL-101) withdrawal: @CKM_AES_GCM@ keeps its
-cipher @message-*@ routes (classic-shaped @CK_GCM_PARAMS@ init
-plus the @gcm-params\/1@ per-message image stays served) but
-advertises neither cipher message flag (native
-@CK_GCM_MESSAGE_PARAMS@ refuses per F-GCM-SHAPE: at init as a
-mechanism parameter, @CKR_MECHANISM_PARAM_INVALID@ per PKCS#11 v3.1
-section 5.1.6; per message, @CKR_ARGUMENTS_BAD@). GMAC withdrawal
+unadvertised. GMAC withdrawal
 (v0.5): @CKM_AES_GMAC@ keeps its @message-sign@ and
 @message-verify@ routes (classic-shaped @CK_GCM_PARAMS@) but
 advertises neither message flag, because PKCS#11 v3.2 defines no
 message-API parameter shape for GMAC. The flag leg pins that exact
-withdrawn state for both rows instead of the iff.
+withdrawn state instead of the iff.
 
 Legs (each a named tasty case):
 
@@ -143,6 +137,7 @@ import Haskoki.Recipe.Eddsa (eddsaRecipeFor, encodeEddsaParams)
 import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Hmac (encodeMacGeneral, hmacRecipeFor)
+import Haskoki.Recipe.MessageAead (isMessageAead)
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
 import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams, mldsaRecipeFor)
 import Haskoki.Recipe.Otp (encodeHotpParams)
@@ -443,7 +438,7 @@ argsFor op mid params = InitArgs
 -- arm and fall through to @unsupported fx@.
 msgCipherServed :: MechanismId -> Bool
 msgCipherServed mid =
-  isJust (gcmRecipeFor mid)
+  isMessageAead mid
   || isJust (cipherRecipeFor mid)
   || isChachaStreamMech mid
   || isJust (rsaOaepRecipeFor mid)
@@ -633,8 +628,7 @@ flagFor MsgSign = "CKF_MESSAGE_SIGN"
 flagFor MsgVerify = "CKF_MESSAGE_VERIFY"
 
 -- | Withdrawn rows keep their @message-*@ routes but advertise no
--- message flag for the listed families. F-9 (FINAL-101):
--- @CKM_AES_GCM@ (@0x1087@), cipher families. GMAC (v0.5 ruling 2):
+-- message flag for the listed families. GMAC (v0.5 ruling 2):
 -- @CKM_AES_GMAC@ (@0x108e@), sign families; PKCS#11 v3.2 defines no
 -- message-API parameter shape for GMAC. The correspondence leg pins
 -- that exact state, flags absent AND routes present, so drift in
@@ -642,8 +636,7 @@ flagFor MsgVerify = "CKF_MESSAGE_VERIFY"
 -- loudly.
 withdrawnRows :: [(Word64, [MsgFamily])]
 withdrawnRows =
-  [ (0x1087, [MsgEncrypt, MsgDecrypt])
-  , (0x108e, [MsgSign, MsgVerify])
+  [ (0x108e, [MsgSign, MsgVerify])
   ]
 
 checkFlags :: [MechRow] -> Map Word64 [Text] -> [String]
@@ -721,23 +714,18 @@ caseMutation = guarded "mutation" $ do
       -- fail the correspondence check.
           mutatedFlags = Map.insert (mrId keygen) ["CKF_MESSAGE_SIGN"] flagMap
           flagHits = checkFlags mechs mutatedFlags
-          -- Flip each withdrawn flag back on: re-advertising
-          -- @CKF_MESSAGE_ENCRYPT@ on the GCM row or
+          -- Flip the withdrawn flag back on: re-advertising
           -- @CKF_MESSAGE_SIGN@ on the GMAC row must fail the pinned
           -- withdrawn-state check.
-          gcmFlags = Map.adjust ("CKF_MESSAGE_ENCRYPT" :) 0x1087 flagMap
-          gcmHits = checkFlags mechs gcmFlags
           gmacFlags = Map.adjust ("CKF_MESSAGE_SIGN" :) 0x108e flagMap
           gmacHits = checkFlags mechs gmacFlags
           -- Detection must name the flipped row: on a failing tree the
           -- re-check also reports the live catalog's own gaps.
           rowHit hits = any ("CKM_RSA_PKCS_KEY_PAIR_GEN" `isInfixOf`) hits
-          gcmHit = any ("CKM_AES_GCM " `isInfixOf`) gcmHits
           gmacHit = any ("CKM_AES_GMAC " `isInfixOf`) gmacHits
       assertNoMismatches "mutation detection"
         (["route flip undetected: battery is blind" | not (rowHit routeHits)]
          ++ ["flag flip undetected: battery is blind" | not (rowHit flagHits)]
-         ++ ["withdrawn GCM flag flip undetected: battery is blind" | not gcmHit]
          ++ ["withdrawn GMAC flag flip undetected: battery is blind" | not gmacHit])
 
 -- ---------------------------------------------------------------------------

@@ -286,6 +286,7 @@ data SaveError
   | SaveStreamLive !SlotKind
   | SaveHoldsKey !SlotKind
   | SaveHoldsSignature
+  | SaveIvCounter !SlotKind
   deriving (Eq, Show)
 
 -- | Source-defined return code for each save failure.
@@ -302,6 +303,7 @@ saveCode e = case e of
   SaveStreamLive _ -> CKR_STATE_UNSAVEABLE
   SaveHoldsKey _ -> CKR_STATE_UNSAVEABLE
   SaveHoldsSignature -> CKR_STATE_UNSAVEABLE
+  SaveIvCounter _ -> CKR_STATE_UNSAVEABLE
 
 -- | Save one slot's operation, or the dual operation, to portable bytes.
 -- The session supplies the token identity; the model resolves bound keys
@@ -614,7 +616,7 @@ buildSingle mac model st mh ds = do
       Nothing -> Left (RestoreMalformed "cipher shape missing")
     5 -> case dsMessageShape ds of
       Just (fam, inner, mspec, count) ->
-        pure (mkActiveMessage (MsgState fam sc inner mspec count))
+        pure (mkActiveMessage (MsgState fam sc inner mspec count Nothing))
       Nothing -> Left (RestoreMalformed "message shape missing")
     t -> Left (RestoreMalformed ("operation tag out of range: " ++ show t))
 
@@ -779,6 +781,9 @@ encodeActive mac model stream active
         padB = if csPad spec then 0x01 else 0x00
     pure (BS.singleton 4 <> scBs <> BS.singleton dirB
       <> putU32 (csBlock spec) <> BS.singleton padB)
+  -- Going back to a saved counter would give the same IVs again.
+  | Just ms <- activeMessage active, isJust (msIv ms) =
+    Left (SaveIvCounter (slotOfActive active))
   | Just ms <- activeMessage active = do
     scBs <- encodeCommon mac model (msCommon ms)
     inner <- encodeInner (msInner ms)

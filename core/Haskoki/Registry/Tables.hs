@@ -988,6 +988,8 @@ aeadDescs =
       (ccmCodecFor r)
       [ mechRoute OpEncrypt (ccmName r) ["A16", "A37", "A39"]
       , mechRoute OpDecrypt (ccmName r) ["A16", "A37", "A39"]
+      , mechRoute OpMessageEncrypt (ccmName r) ["A16", "A37", "A39"]
+      , mechRoute OpMessageDecrypt (ccmName r) ["A16", "A37", "A39"]
       ]
       KeyBytes 16 32
   | r <- ccmRecipes
@@ -997,6 +999,8 @@ aeadDescs =
       (chachaCodecFor r)
       [ mechRoute OpEncrypt (chachaName r) ["A16", "A37", "A39"]
       , mechRoute OpDecrypt (chachaName r) ["A16", "A37", "A39"]
+      , mechRoute OpMessageEncrypt (chachaName r) ["A16", "A37", "A39"]
+      , mechRoute OpMessageDecrypt (chachaName r) ["A16", "A37", "A39"]
       ]
       KeyBytes 32 32
   | r <- chachaRecipes, chachaName r == "CKM_CHACHA20_POLY1305"

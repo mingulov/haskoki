@@ -38,9 +38,10 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
   keys with the OID, `pkcs11-tool --key-type EC:edwards25519` with the name.
 - ECDH with a key derivation function other than `CKD_NULL` (`openssl cms` with
   EC keys).
-- `C_MessageEncryptInit` and `C_MessageDecryptInit` with AES-GCM or
-  ChaCha20-Poly1305. TLS works with a key and certificate in the token; it does
-  not when pkcs11-provider has to do every operation of the connection.
+- A message (`C_EncryptMessageBegin` and `Next`) with AES-GCM, AES-CCM or
+  ChaCha20-Poly1305 gives all its output with the last part, for decryption
+  because the tag is checked first. A buffer that holds only the last part gets
+  `CKR_BUFFER_TOO_SMALL`; the call can be repeated with a larger one.
 - An AES-GCM IV longer than 128 bytes.
 - ML-KEM into an AES-128 key (`CKR_TEMPLATE_INCONSISTENT`).
 

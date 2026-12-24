@@ -212,6 +212,7 @@ library haskoki-core
     Haskoki.Recipe.EncryptData
     Haskoki.Recipe.Gcm
     Haskoki.Recipe.Gmac
+    Haskoki.Recipe.MessageAead
     Haskoki.Recipe.XcbcMac
     Haskoki.Recipe.Chacha20
     Haskoki.Recipe.MlDsa

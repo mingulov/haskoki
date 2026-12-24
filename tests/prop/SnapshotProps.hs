@@ -660,7 +660,7 @@ caseMessage count =
             _ -> (hmacSha256Mech, Nothing)
           ms = MsgState fam
             (mkKeyedCommon mech (msgOperation fam) part)
-            inner mspec (fromIntegral (seed `mod` 5))
+            inner mspec (fromIntegral (seed `mod` 5)) Nothing
       roundtripKeyed (msgFamilyKind fam) (mkActiveMessage ms)
 
 -- ---------------------------------------------------------------------------

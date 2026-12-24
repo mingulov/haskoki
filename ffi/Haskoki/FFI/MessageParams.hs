@@ -27,19 +27,25 @@ module Haskoki.FFI.MessageParams
   , decodeMessageCipherNextFrame
   , decodeMessageSignNextFrame
   , decodeMessageVerifyNextFrame
+  , AeadCall (..)
+  , AeadUse (..)
+  , readAeadParams
   , splitTag
   , planNonceWriteback
   , planTagWriteback
   ) where
 
+import Control.Monad (guard)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 import Data.Word (Word8, Word64)
-import Foreign.C.Types (CULong)
-import Foreign.Ptr (Ptr, nullPtr)
+import Foreign.C.Types (CULong (..))
+import Foreign.Ptr (Ptr, castPtr, nullPtr)
+import Foreign.Storable (peekByteOff, sizeOf)
 
-import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes)
-import Haskoki.FFI.NativeParams (normalizeMechParams)
+import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes, maxInputBytes)
+import Haskoki.FFI.NativeParams (chachaPolyNonceBytes, normalizeMechParams)
 import Haskoki.Operation (MsgFamily (..))
 import Haskoki.Operation.Codec (encodeInitInput, encodeMsgBegin, encodeMsgOneShot, encodeMsgNext)
 import Haskoki.Operation.Message (MsgBegin (..), MsgOneShot (..), MsgNext (..), familyAad)
@@ -52,6 +58,10 @@ import Haskoki.Output
   , ResultDisposition (..)
   , planOutputs
   )
+import Haskoki.Recipe.Ccm (ccmRecipeFor)
+import Haskoki.Recipe.Chacha20 (chachaPolyTagLen)
+import Haskoki.Recipe.Gcm (gcmRecipeFor)
+import Haskoki.Recipe.MessageAead
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Request (OutputIntent, OutputRegion (..))
 import Haskoki.Types (ReturnCode (..))
@@ -103,7 +113,11 @@ bindMessage action next = action >>= either (pure . Left) next
 decodeMessageInitFrame :: MsgFamily -> CULong -> Ptr Word8 -> Word64 -> IO (Either MsgParamError ByteString)
 decodeMessageInitFrame fam mech p n = bindMessage (copyMessageBytes p n) $ \raw -> do
   let mid = MechanismId (fromIntegral mech)
-  params <- normalizeMechParams mid p n raw
+  -- An AEAD init reads nothing behind the structure: every message
+  -- brings its own parameters.
+  params <- if isMessageAead mid
+    then pure (if n == 0 || n == aeadStructSize mid then BS.empty else badAead)
+    else normalizeMechParams mid p n raw
   pure (Right (encodeInitInput mid [msgFamilyOp fam] False params))
 
 decodeMessageBeginFrame :: MsgFamily -> Ptr Word8 -> Word64 -> Ptr Word8 -> Word64 -> IO (Either MsgParamError ByteString)
@@ -149,6 +163,109 @@ decodeMessageVerifyNextFrame p pn d dn w wn =
   bindMessage (copyMessageBytes w wn) $ \bytes ->
     let witness = if w == nullPtr then Nothing else Just bytes
     in pure (Right (encodeMsgNext (MsgNextVerify (mpParams mp) part witness)))
+
+-- | What a call does with the structure of an AEAD message.
+data AeadUse = AeadUse
+  { auIv :: !Bool -- ^ the message starts, so the IV is read
+  , auMakeIv :: !Bool -- ^ the generator counts (encryption only)
+  , auTag :: !Bool -- ^ the tag is read or written
+  }
+
+-- | The structure of an AEAD message: the parameters for the planner, and
+-- where the IV and the tag of the caller are.
+data AeadCall = AeadCall
+  { acParams :: !ByteString
+  , acIv :: !(Ptr Word8)
+  , acTag :: !(Ptr Word8)
+  , acTagLen :: !Int
+  , acMakesIv :: !Bool
+  }
+
+-- | Parameters that no AEAD recipe accepts. The planner refuses them, so
+-- the order of refusals and the end of the message stay its business.
+badAead :: ByteString
+badAead = BS.singleton 0
+
+wordSize, ptrSize :: Int
+wordSize = sizeOf (0 :: CULong)
+ptrSize = sizeOf (nullPtr :: Ptr Word8)
+
+-- | The size of @CK_GCM_MESSAGE_PARAMS@, @CK_CCM_MESSAGE_PARAMS@ or
+-- @CK_SALSA20_CHACHA20_POLY1305_MSG_PARAMS@.
+aeadStructSize :: MechanismId -> Word64
+aeadStructSize mech = fromIntegral $ case () of
+  _ | isJust (gcmRecipeFor mech) -> 4 * wordSize + 2 * ptrSize
+    | isJust (ccmRecipeFor mech) -> 5 * wordSize + 2 * ptrSize
+    | otherwise -> wordSize + 2 * ptrSize
+
+-- | Read the message structure of an AEAD mechanism. The IV is read only
+-- when a message starts, and the tag is never read here. 'Nothing' if the
+-- random source fails.
+readAeadParams
+  :: (Int -> IO (Maybe ByteString)) -> AeadUse -> MechanismId
+  -> Ptr Word8 -> Word64 -> IO (Maybe AeadCall)
+readAeadParams random use mech p size
+  | size == 0 && not (auIv use || auTag use) = pure (Just (refused BS.empty))
+  | size /= aeadStructSize mech = pure (Just (refused badAead))
+  | isJust (gcmRecipeFor mech) = do
+      iv <- ptrAt 0
+      ivLen <- wordAt ptrSize
+      fixed <- wordAt (ptrSize + wordSize)
+      gen <- wordAt (ptrSize + 2 * wordSize)
+      tag <- ptrAt (ptrSize + 3 * wordSize)
+      tagBits <- wordAt (2 * ptrSize + 3 * wordSize)
+      finish iv (Just ivLen) fixed gen tag (wholeBytes tagBits) 0
+  | isJust (ccmRecipeFor mech) = do
+      dataLen <- wordAt 0
+      iv <- ptrAt wordSize
+      ivLen <- wordAt (wordSize + ptrSize)
+      fixed <- wordAt (2 * wordSize + ptrSize)
+      gen <- wordAt (3 * wordSize + ptrSize)
+      tag <- ptrAt (4 * wordSize + ptrSize)
+      tagLen <- wordAt (4 * wordSize + 2 * ptrSize)
+      finish iv (Just ivLen) fixed gen tag (Just tagLen) dataLen
+  | otherwise = do
+      iv <- ptrAt 0
+      ivLen <- wordAt ptrSize
+      tag <- ptrAt (ptrSize + wordSize)
+      finish iv (chachaPolyNonceBytes ivLen) 0 0 tag
+        (Just (fromIntegral chachaPolyTagLen)) 0
+  where
+    refused image = AeadCall image nullPtr nullPtr 0 False
+    ptrAt = peekByteOff p :: Int -> IO (Ptr Word8)
+    wordAt off = (\(CULong w) -> fromIntegral w) <$> peekByteOff p off :: IO Word64
+    wholeBytes bits = if bits `mod` 8 == 0 then Just (bits `div` 8) else Nothing
+    finish iv mIvLen fixed gen tag mTagLen dataLen =
+      case checked of
+        Nothing -> pure (Just (refused badAead))
+        Just (ivLen, tagLen, mGen) -> do
+          ivBytes <- if auIv use
+            then BS.packCStringLen (castPtr iv, ivLen)
+            else pure (BS.replicate ivLen 0)
+          mSource <- case mGen of
+            Nothing -> pure (Just IvGiven)
+            Just g
+              | needsRandom g -> fmap (IvMade g (fromIntegral fixed)) <$> random ivLen
+              | otherwise -> pure (Just (IvMade g (fromIntegral fixed) BS.empty))
+          pure $ do
+            source <- mSource
+            let msg = AeadMessage ivBytes tagLen (fromIntegral dataLen) source
+            Just (AeadCall (encodeAeadMessage mech msg) iv tag tagLen (isJust mGen))
+      where
+        -- The longest IV of any recipe has 256 bytes, the longest tag 16.
+        checked = do
+          ivLen <- mIvLen
+          tagLen <- mTagLen
+          guard (ivLen > 0 && ivLen <= 256 && tagLen <= 16)
+          guard (dataLen <= maxInputBytes)
+          guard (not (auIv use) || iv /= nullPtr)
+          guard (not (auTag use) || tag /= nullPtr)
+          mGen <- if not (auIv use && auMakeIv use) || gen == 0
+            then Just Nothing
+            else do
+              guard (fixed <= 8 * ivLen && gen <= 4)
+              Just <$> ivGeneratorFor (fromIntegral gen)
+          Just (fromIntegral ivLen, fromIntegral tagLen, mGen)
 
 -- | Split a trailing tag off a @ciphertext \|\| tag@ blob. The
 -- comparison runs in 'Integer' so a gigantic tag length rejects
