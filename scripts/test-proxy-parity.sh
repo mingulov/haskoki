@@ -242,7 +242,7 @@ fi
 # 2.40/3.0/3.1/3.2 (whole-leg and whole-basename entries keep working).
 # message_routed (R9: raw-IV init now forwards, #39 fixed - leg stays
 # for the remaining #23 defects: EncryptMessageNext IV repair /
-# supply-at-end / replace-at-end plus the GCM KAT sweep, 5 fails).
+# supply-at-end / replace-at-end; the AEAD message legs pass proxied).
 # async_routed: fixed GetID/Join refusals; Complete source cannot preserve
 # caller output bindings/capacity. Direct success is not transport parity.
 # notifications_routed (R9: a48b60b deadlocked Finalize behind a

@@ -131,7 +131,7 @@ regression.
 
 | Entry | Upstream | Re-probe result | Why it stays |
 | --- | --- | --- | --- |
-| `message_routed` | [#23](https://github.com/mingulov/pkcs11-proxy-ng/issues/23) | error (exit 1) | 11 failed checks: `C_EncryptMessageNext` IV repair, supply-at-end and replace-at-end; five GCM IV-placement shapes (supply-at-end and recover, sealed and opened); the GCM KAT sweep (sealed, opened); and `hotp-message/classic-code` (a post-R9 leg, failing identically on v0.2.2). |
+| `message_routed` | [#23](https://github.com/mingulov/pkcs11-proxy-ng/issues/23) | error (exit 1) | 4 failed checks at 3.0, where the consumer stops: `C_EncryptMessageNext` IV repair, supply-at-end and replace-at-end, and `hotp-message/classic-code`. All legs with AES-GCM, AES-CCM and ChaCha20-Poly1305 messages pass through v0.3.1. |
 | `async_routed` | [#24](https://github.com/mingulov/pkcs11-proxy-ng/issues/24) | error (exit 1) | 80 failed checks, and the table-proof child dies with signal 11 under 3.2. Async completion does not preserve the caller's output bindings. |
 | `notifications_routed` | [#25](https://github.com/mingulov/pkcs11-proxy-ng/issues/25) | error (exit 2) | All 72 matrix legs report `setup-error reason=discovery-symbols`. Callback association and provider control are not transported. |
 
