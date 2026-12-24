@@ -1488,7 +1488,7 @@ caseRsaKeygenBounds = do
           other -> error ("unexpected plan shape: " ++ show other)
   mapM_ (\bits -> assertEqual (show bits) (Right ()) (planBits bits))
     [1024, 1536, 2048, 2050, 3092, 4096]
-  mapM_ (\bits -> assertEqual (show bits) (Left CKR_KEY_SIZE_RANGE) (planBits bits))
+  mapM_ (\bits -> assertEqual (show bits) (Left CKR_ATTRIBUTE_VALUE_INVALID) (planBits bits))
     [0, 512, 1023, 1025, 2049, 4097, 8192]
 
 caseRsaExponentPlanner :: IO ()
