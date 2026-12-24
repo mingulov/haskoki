@@ -43,6 +43,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "CBC_PAD wrap round-trips secrets" caseCbcPadSecretRoundTrips
   , testCase "CBC_PAD wrap takes its own cipher's key" caseCbcPadKeyType
   , testCase "CBC_PAD wrap round-trips private keys" caseCbcPadPrivateRoundTrips
+  , testCase "AES key wrap takes an initial value" caseKwInitialValue
   , testCase "Setup: ML-KEM-768 keypair generation delivers two handles"
       caseKemKeygen
   , testCase "Encaps length query creates no key" caseKemLengthQuery
