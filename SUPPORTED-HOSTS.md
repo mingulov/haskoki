@@ -123,7 +123,7 @@ p11tool --login --list-all "pkcs11:token=haskoki-demo"
 Programs then use `pkcs11:` URIs. Do not pass the module to `p11tool
 --provider`: that loads it directly again. Each client starts its own
 Haskoki process, so use a SQLite store (`haskoki-ctl token new` makes one) to
-keep keys between commands, and one client at a time.
+keep keys between commands.
 
 ## Fork safety
 
