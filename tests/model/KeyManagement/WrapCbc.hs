@@ -1,0 +1,208 @@
+{- | CKM_AES_CBC key wrapping (PKCS#11 v3.2 6.10.5: zero padding to
+the block), against the real backend.
+-}
+{-# LANGUAGE OverloadedStrings #-}
+module KeyManagement.WrapCbc
+  ( caseCbcSecretRoundTrips
+  , caseCbcValueLength
+  , caseCbcPrivateRoundTrips
+  ) where
+
+import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
+import Data.Foldable (for_)
+import Data.Word (Word64)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
+
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Engine.Backend
+import Haskoki.Engine.Driver.Cipher (runCipher)
+import Haskoki.Engine.OpenSSL4 (OpenSSL4)
+import Haskoki.Model (Model, SessionState)
+import Haskoki.Object (resolveHandle)
+import Haskoki.Operation.Effect (CryptoResult (..))
+import Haskoki.Operation.KeyManagement
+import Haskoki.Operation.State (CipherDir (..))
+import Haskoki.Registry (MechanismId (..))
+import Haskoki.Outcome
+  ( NativeOutput (..)
+  , PlanResult (..)
+  , PreparedCommit (..)
+  , Rejection (..)
+  )
+import Haskoki.Request (OutputIntent (..), OutputRegion (..))
+import Haskoki.Rules (defaultRules)
+import Haskoki.Transition (publishDelta)
+import Haskoki.Types (ExternalHandle, ReturnCode (..))
+
+import KeyManagement.Fixtures
+
+data Ctx = Ctx
+  { cEnv :: BackendEnv OpenSSL4
+  , cModel :: Model
+  , cSt :: SessionState
+  , cKek :: ExternalHandle
+  }
+
+-- | A wrapping mechanism with its block width and wrapping key.
+data Row = Row
+  { rMech :: MechanismId
+  , rBlock :: Int
+  , rKek :: ByteString
+  }
+
+aesCbc :: Row
+aesCbc = Row aesCbcMech 16 spKey
+
+iv :: Row -> ByteString
+iv r = BS.pack (map fromIntegral [1 .. rBlock r])
+
+withKek :: Word64 -> Row -> (Ctx -> IO a) -> IO a
+withKek kekType r action = withRealEnv $ \env -> do
+  m0 <- seedModel >>= loginUser
+  st <- getSession m0
+  (m1, kek) <- plantKey m0 st
+    [ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong kekType)
+    , (AttrToken, ValBool False), (AttrWrap, ValBool True), (AttrUnwrap, ValBool True)
+    ] (rKek r)
+  action (Ctx env m1 st kek)
+
+material :: Int -> ByteString
+material n = BS.pack [ fromIntegral (i * 7 + 1) | i <- [1 .. n] ]
+
+plantSecret :: Ctx -> ByteString -> IO (Model, ExternalHandle)
+plantSecret c = plantKey (cModel c) (cSt c)
+  [ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkGenericSecret)
+  , (AttrToken, ValBool False), (AttrExtractable, ValBool True)
+  ]
+
+wrapPlan :: Ctx -> Row -> Model -> ExternalHandle -> OutputIntent -> KeyPlan
+wrapPlan c r m target = planWrapKey m (cSt c) (rMech r) (iv r) (cKek c) target
+
+wrap :: Ctx -> Row -> Model -> ExternalHandle -> IO ByteString
+wrap c r m target = case wrapPlan c r m target (IntentBuffer 4096) of
+  KeyEffect pw fx -> do
+    res <- answerReal (cEnv c) m fx
+    case finishWork m (cSt c) pw res of
+      Immediate cm -> case pcOutputs cm of
+        [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
+        o -> assertFailure ("one blob: " ++ show o) >> undefined
+      other -> assertFailure ("wrap must commit: " ++ show other) >> undefined
+  other -> assertFailure ("wrap must plan: " ++ show other) >> undefined
+
+-- | The backend alone: what another implementation that pads for
+-- itself produces and reads.
+raw :: Ctx -> Row -> MechanismId -> CipherDir -> ByteString -> IO ByteString
+raw c r mech dir bytes = do
+  res <- runCipher (cEnv c) dir mech (KeyBytes (rKek r)) (iv r) bytes
+  case res of
+    GotBytes bs -> pure bs
+    other -> assertFailure ("backend: " ++ show other) >> undefined
+
+unwrap :: Ctx -> Row -> Model -> ByteString -> [(AttributeType, AttributeValue)]
+  -> IO (Either ReturnCode (Model, ExternalHandle))
+unwrap c r m blob tmpl =
+  case planUnwrapKey defaultRules m (cSt c) (rMech r) (iv r) (cKek c) blob tmpl of
+    KeyEffect pw fx -> do
+      res <- answerReal (cEnv c) m fx
+      case finishWork m (cSt c) pw res of
+        Immediate cm -> do
+          h <- handleOf (pcOutputs cm !! 0)
+          m' <- expectRight (publishDelta m (pcDelta cm))
+          pure (Right (m', h))
+        Reject rej -> pure (Left (rejCode rej))
+        other -> assertFailure ("unwrap finish: " ++ show other) >> undefined
+    KeyDenied (KeyDeny code _) -> pure (Left code)
+    other -> assertFailure ("unwrap plan: " ++ show other) >> undefined
+
+valueOf :: Either ReturnCode (Model, ExternalHandle) -> Either ReturnCode (Maybe ByteString)
+valueOf = fmap (\(m, h) -> resolveHandle m h >>= keyBytesOf)
+
+secretT :: Word64 -> Maybe Int -> [(AttributeType, AttributeValue)]
+secretT kty len =
+  [ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong kty)
+  , (AttrToken, ValBool False) ]
+  ++ [ (AttrValueLen, ValULong (fromIntegral n)) | Just n <- [len] ]
+
+zeroPadded :: Int -> ByteString -> ByteString
+zeroPadded b bs = bs <> BS.replicate ((b - BS.length bs `mod` b) `mod` b) 0
+
+caseCbcSecretRoundTrips :: IO ()
+caseCbcSecretRoundTrips = withKek ckkAes aesCbc $ \c ->
+  for_ [1 .. 48] $ \n -> do
+    let label = show n ++ " bytes"
+        padded = zeroPadded 16 (material n)
+    (m, t) <- plantSecret c (material n)
+    case wrapPlan c aesCbc m t IntentNull of
+      KeyImmediate (Immediate cm) ->
+        assertEqual (label ++ " query")
+          [BS.pack [0, 0, 0, 0, 0, 0, 0, fromIntegral (BS.length padded)]]
+          [ bs | NativeOutput _ bs <- pcOutputs cm ]
+      other -> assertFailure (label ++ " query: " ++ show other)
+    blob <- wrap c aesCbc m t
+    same <- raw c aesCbc aesCbcMech DirEncrypt padded
+    assertEqual (label ++ " zero padding") same blob
+    cut <- unwrap c aesCbc m blob (secretT ckkGenericSecret (Just n))
+    assertEqual (label ++ " cut") (Right (Just (material n))) (valueOf cut)
+    full <- unwrap c aesCbc m blob (secretT ckkGenericSecret Nothing)
+    assertEqual (label ++ " uncut") (Right (Just padded)) (valueOf full)
+
+-- | The template length selects the key; it cannot cut a whole
+-- block or more, and the key type must be able to have it.
+caseCbcValueLength :: IO ()
+caseCbcValueLength = withKek ckkAes aesCbc $ \c -> do
+  blob <- raw c aesCbc aesCbcMech DirEncrypt (material 32)
+  let at kty len = valueOf <$> unwrap c aesCbc (cModel c) blob (secretT kty len)
+  for_ [17 .. 32] $ \n -> do
+    r <- at ckkGenericSecret (Just n)
+    assertEqual ("length " ++ show n) (Right (Just (material n))) r
+  for_ [1, 16, 33, 48] $ \n -> do
+    r <- at ckkGenericSecret (Just n)
+    assertEqual ("length " ++ show n) (Left CKR_WRAPPED_KEY_LEN_RANGE) r
+  aes <- at ckkAes Nothing
+  assertEqual "AES without a length takes all" (Right (Just (material 32))) aes
+  des3 <- at ckkDes3 Nothing
+  assertEqual "DES3 takes its 24" (Right (Just (material 24))) des3
+  des <- at ckkDes Nothing
+  assertEqual "DES cannot be cut from 32" (Left CKR_WRAPPED_KEY_LEN_RANGE) des
+
+privateT :: Word64 -> [(AttributeType, AttributeValue)]
+privateT kty =
+  [ (AttrClass, ValULong ckoPrivateKey), (AttrKeyType, ValULong kty)
+  , (AttrToken, ValBool False), (AttrPrivate, ValBool False)
+  , (AttrExtractable, ValBool True) ]
+
+-- | A generated private key, extractable.
+generated :: Ctx -> MechanismId -> Word64 -> [(AttributeType, AttributeValue)]
+  -> IO (Model, ExternalHandle)
+generated c mech kty extra = do
+  let pub = [ (AttrClass, ValULong ckoPublicKey), (AttrKeyType, ValULong kty)
+            , (AttrToken, ValBool False) ] ++ extra
+      m = cModel c
+  case planGenerateKeyPair defaultRules m (cSt c) mech pub (privateT kty ++ extra) of
+    KeyEffect pw fx -> do
+      res <- answerReal (cEnv c) m fx
+      cm <- finishCommit m (cSt c) pw res 2
+      priv <- handleOf (pcOutputs cm !! 1)
+      m' <- expectRight (publishDelta m (pcDelta cm))
+      pure (m', priv)
+    other -> assertFailure ("keypair plan: " ++ show other) >> undefined
+
+-- | Private keys wrap as their PKCS#8 encoding and come back whole.
+privateRoundTrips :: Row -> Ctx -> IO ()
+privateRoundTrips r c =
+  for_ [("EC", ckkEc, ecKeyPairGenMech, [(AttrEcParams, ValBytes "P-256")])
+       , ("RSA", ckkRsa, rsaKeyPairGenMech, [(AttrModulusBits, ValULong 2048)])] $
+    \(label, kty, gen, extra) -> do
+      (m, priv) <- generated c gen kty extra
+      blob <- wrap c r m priv
+      assertBool (label ++ " whole blocks") (BS.length blob `mod` rBlock r == 0)
+      back <- unwrap c r m blob (privateT kty)
+      case back of
+        Left code -> assertFailure (label ++ " unwrap: " ++ show code)
+        Right (m', h) -> do
+          again <- wrap c r m' h
+          assertEqual (label ++ " same key") blob again
+
+caseCbcPrivateRoundTrips :: IO ()
+caseCbcPrivateRoundTrips = withKek ckkAes aesCbc (privateRoundTrips aesCbc)

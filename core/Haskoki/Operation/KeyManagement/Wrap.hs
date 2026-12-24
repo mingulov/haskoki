@@ -287,8 +287,9 @@ planRsaWrapKey model st mech params wrapH targetH intent =
                 answerWrapLength k intent (FxWrap mech (Just wrapOid) params mat)
 
 -- | Plan one AES-CBC wrap: the wrapping key needs the wrap mark,
--- the target must be extractable. Length queries and short
--- buffers answer the padded length and plan no crypto; a
+-- the target must be extractable. The material is padded with
+-- zeros to the block (PKCS#11 v3.2 section 6.10.5). Length queries
+-- and short buffers answer the padded length and plan no crypto; a
 -- sufficient buffer plans one wrap effect over the padded
 -- material.
 planAesWrapKey
@@ -302,11 +303,9 @@ planAesWrapKey model st mech iv wrapH targetH intent
       Left deny -> KeyDenied deny
       Right (wrapOid, _) -> case withWrapTarget model st targetH of
         Left deny -> KeyDenied deny
-        Right mat -> case padPkcs7 16 mat of
-          Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
-            "wrap payload escapes the PKCS#7 range")
-          Just padded ->
-            answerWrapLength (BS.length padded) intent (FxWrap mech (Just wrapOid) iv padded)
+        Right mat ->
+          let padded = zeroPad 16 mat
+          in answerWrapLength (BS.length padded) intent (FxWrap mech (Just wrapOid) iv padded)
 
 -- | Plan one RSA unwrap: the private wrapping key needs the
 -- unwrap mark, the blob must be exactly modulus-wide, and the
@@ -386,10 +385,13 @@ planAesKwWrapKey model st mech params wrapH targetH intent
             "wrap payload escapes the key-wrap length rules")
           Just blobLen ->
             let payload
-                  | mech == aesKwMech =
-                      mat <> BS.replicate (blobLen - 8 - BS.length mat) 0
+                  | mech == aesKwMech = zeroPad 8 mat
                   | otherwise = mat
             in answerWrapLength blobLen intent (FxWrap mech (Just wrapOid) params payload)
+
+-- | Zeros on the trailing end, up to a multiple of the block.
+zeroPad :: Int -> ByteString -> ByteString
+zeroPad width bs = bs <> BS.replicate ((- BS.length bs) `mod` width) 0
 
 -- | Answer a wrap length query: size-null reports the blob length,
 -- a short buffer reports it with 'CKR_BUFFER_TOO_SMALL', otherwise
@@ -465,7 +467,7 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs)) WrapOrdinary
+              ( PwUnwrapZeros (pendingFromAttrs st (stampUnwrapped attrs)) 16
               , FxUnwrap mech (Just wrapOid) iv blob
               )
 
@@ -505,7 +507,7 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( (if mech == aesKwMech then PwUnwrapKw else PwUnwrapRaw)
+              ( (if mech == aesKwMech then (`PwUnwrapZeros` 8) else PwUnwrapRaw)
                   (pendingFromAttrs st (stampUnwrapped attrs))
               , FxUnwrap mech (Just wrapOid) params blob
               )

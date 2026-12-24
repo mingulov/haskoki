@@ -27,6 +27,7 @@ import KeyManagement.Part5
 import KeyManagement.Part6
 import KeyManagement.TC03f
 import KeyManagement.CreationStamping
+import KeyManagement.WrapCbc
 import KeyManagement.WrapPad
 
 spec :: TestTree
@@ -36,6 +37,9 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "AES key unwrap cuts to the template length" caseKwValueLength
   , testCase "AES key wrap round-trips private keys" caseKwPrivateRoundTrips
   , testCase "AES key unwrap ignores zero padding after PKCS#8" caseKwPrivateTrailing
+  , testCase "AES-CBC wrap pads secrets with zeros" caseCbcSecretRoundTrips
+  , testCase "AES-CBC unwrap cuts to the template length" caseCbcValueLength
+  , testCase "AES-CBC wrap round-trips private keys" caseCbcPrivateRoundTrips
   , testCase "Setup: ML-KEM-768 keypair generation delivers two handles"
       caseKemKeygen
   , testCase "Encaps length query creates no key" caseKemLengthQuery
