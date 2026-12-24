@@ -76,9 +76,9 @@ data ObjectState = ObjectState
 
 -- | One external-handle binding: the object it names plus the object
 -- generation observed at bind time. Resolution succeeds only while
--- the generations still match. Destroyed-object bindings are retained stale;
--- token removal deletes its bindings permanently. Allocation remains monotonic:
--- neither retirement path recycles an external handle.
+-- the generations still match. The binding goes with its object, at the
+-- logout that hides the object, and with its token: a program can make any
+-- number of handles. Allocation is monotonic, no handle is given twice.
 data HandleBinding = HandleBinding
   { hbObject :: !ObjectId
   , hbGeneration :: !Generation

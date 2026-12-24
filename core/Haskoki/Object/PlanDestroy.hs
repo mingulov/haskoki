@@ -27,7 +27,7 @@ import Haskoki.Object.StorageAttrs
 
 -- | Plan object destruction: the handle must resolve and the
 -- object must be visible to the calling session, then one combined
--- delta removes the object and stale-marks its bindings. An
+-- delta removes the object and deletes its bindings. An
 -- explicit @CKA_DESTROYABLE=false@ prohibits the destroy
 -- ('CKR_ACTION_PROHIBITED').
 planDestroyObject :: Model -> SessionState -> ExternalHandle -> PlanResult

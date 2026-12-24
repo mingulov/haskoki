@@ -57,16 +57,6 @@ publishDelta model (StateDelta ops) = go model ops
       Left fault -> Left fault
       Right m' -> go m' rest
 
--- | Stale-mark one binding when its object is destroyed: the
--- binding is retained with a bumped generation so the handle faults
--- deterministically (and can never alias a recreated object).
-staleIfTarget :: ObjectId -> HandleBinding -> HandleBinding
-staleIfTarget oid b
-  | hbObject b == oid =
-      let Generation g = hbGeneration b
-      in b { hbGeneration = Generation (g + 1) }
-  | otherwise = b
-
 -- | Apply one delta op.
 applyOp :: Model -> DeltaOp -> Either ModelFault Model
 applyOp m op = case op of
@@ -96,7 +86,7 @@ applyOp m op = case op of
     Nothing -> Left (FaultUnknownObject oid)
     Just _ -> Right m
       { mObjects = Map.delete oid (mObjects m)
-      , mHandles = Map.map (staleIfTarget oid) (mHandles m)
+      , mHandles = Map.filter ((/= oid) . hbObject) (mHandles m)
       }
   DeltaCreateObjectFull oid attrs owner slot -> case Map.lookup oid (mObjects m) of
     Just _ -> Left (FaultDuplicateObject oid)
@@ -140,7 +130,7 @@ applyOp m op = case op of
           { mHandles = Map.insert h (HandleBinding oid (osGeneration ost)) (mHandles m)
           , mNextHandle = max (mNextHandle m) (unExternalHandle h + 1)
           }
-  -- Presence retirement permanently deletes bindings, while retaining parked
+  -- Presence retirement and logout permanently delete bindings, while retaining parked
   -- token records and the monotonic allocation counter. Repeated deletion is
   -- harmless; a later object generation cannot resurrect a removed handle.
   DeltaUnbindHandle h -> Right m { mHandles = Map.delete h (mHandles m) }

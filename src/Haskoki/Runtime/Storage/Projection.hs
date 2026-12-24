@@ -16,7 +16,7 @@ import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Data.Maybe (isJust, isNothing)
 import Text.Read (readMaybe)
-import Haskoki.Model (Model (..), ObjectState (..))
+import Haskoki.Model (HandleBinding (..), Model (..), ObjectState (..))
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Types
   ( ExternalHandle (..)
@@ -121,15 +121,17 @@ raiseCounters meta m = do
 -- | Bring the token part of a model in line with what other processes
 -- committed: the token objects and the durable half of the PIN state are
 -- the stored ones. Sessions, logins, session objects and handles stay;
--- the handle of an object that is gone does not resolve any more. The
+-- the handle of an object that is gone goes too. The
 -- map is the layout this process opened with; tokens it does not know
 -- are left out.
 applyNews :: Map SlotId TokenId -> StoreNews -> Model -> Either StoreError Model
 applyNews layout news m = raiseCounters (snMeta news) m
-  { mObjects = Map.union (Map.fromList stored) (Map.filter keep (mObjects m))
+  { mObjects = objects
+  , mHandles = Map.filter ((`Map.member` objects) . hbObject) (mHandles m)
   , mTokenAuth = Map.mapWithKey auth (mTokenAuth m)
   }
   where
+    objects = Map.union (Map.fromList stored) (Map.filter keep (mObjects m))
     slots = Map.fromList [(tid, slot) | (slot, tid) <- Map.toList layout]
     known = Map.fromList
       [(slot, (t, os)) | (t, os) <- snTokens news, Just slot <- [Map.lookup (trId t) slots]]

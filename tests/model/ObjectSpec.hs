@@ -22,6 +22,7 @@ import Data.Word (Word32, Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
+import Control.Monad (foldM)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
@@ -39,8 +40,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Attribute.Generated (keyTypeNameById, mustClassId, mustKeyTypeId)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , addToken
@@ -80,7 +80,6 @@ import Haskoki.Transition (finishEffect, planCall, publishDelta)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
@@ -99,6 +98,7 @@ spec = testGroup "objects and attributes"
   , testCase "create: missing class fails without an object" caseCreateIncomplete
   , testCase "create: repeated identical value is not contradictory" caseCreateDuplicateSame
   , testCase "destroy: handle dies once, reuse faults" caseDestroyFlow
+  , testCase "destroy, close, logout: the handle table does not grow" caseHandleTableStays
   , testCase "generated: bumped binding faults while object lives" caseGenerationGuard
   , testCase "copy: inherits source, overrides template" caseCopyFlow
   , testCase "copy: unsealing overrides rejected, sealed copies stay sealed" caseCopySealRatchet
@@ -579,12 +579,43 @@ caseDestroyFlow = do
   (pcD, m3) <- runCommit m2 (destroyReq sid h)
   assertEqual "destroy code" CKR_OK (pcCode pcD)
   assertEqual "object gone" Nothing (resolveHandle m3 h)
-  case lookupHandle m3 h of
-    Nothing -> assertFailure "binding must be retained stale, not deleted"
-    Just b -> assertBool "generation bumped on destroy" (hbGeneration b /= Generation 1)
+  assertEqual "binding deleted" Nothing (lookupHandle m3 h)
   (code, m4) <- runReject m3 (destroyReq sid h)
   assertEqual "reuse faults" CKR_OBJECT_HANDLE_INVALID code
   assertEqual "still no object" Nothing (resolveHandle m4 h)
+
+-- | A handle that is dead leaves the table, however its object or its
+-- binding went: a long-running program makes any number of them, and every
+-- search walks the table. Numbers are never given twice all the same.
+caseHandleTableStays :: IO ()
+caseHandleTableStays = do
+  (sid, m1) <- openSession seeded
+  (_, m2) <- runCommit m1 (createReq sid [classData, label "stays"])
+  mU <- loginAs m2 sid
+  (_, m3) <- runCommit mU
+    (createReq sid [classData, label "private", (AttrToken, ValBool True), (AttrPrivate, ValBool True)])
+  let rounds step = foldM (\m _ -> step m) m3 [1 .. 5 :: Int]
+      destroyed m = do
+        (pc, a) <- runCommit m (createReq sid [classData, label "gone"])
+        h <- commitHandle pc
+        snd <$> runCommit a (destroyReq sid h)
+      closed m = do
+        (sid2, a) <- openSession m
+        (_, b) <- runCommit a (createReq sid2 [classData, label "gone"])
+        snd <$> runCommit b (mkRequest F_CloseSession (Just sid2))
+      loggedOut m = do
+        (_, a) <- runCommit m (logoutReq sid)
+        b <- loginAs a sid
+        snd <$> runCommit b (findReq sid [])
+      check name step = do
+        m <- rounds step
+        assertEqual (name ++ ": bindings") 2 (Map.size (mHandles m))
+        pure m
+  mD <- check "destroy" destroyed
+  assertBool "numbers go on" (mNextHandle mD > mNextHandle m3)
+  _ <- check "close session" closed
+  _ <- check "logout" loggedOut
+  pure ()
 
 -- | Direct generation-guard unit test: a live binding plus a
 -- 'DeltaBumpHandle' faults 'resolveHandle' while the object itself

@@ -789,7 +789,7 @@ planLogin rules model req st =
         && taUserLocked auth'
 
 -- | Plan Logout: clear the token login, return every session on
--- the slot to public, stale-mark every handle bound to a live
+-- the slot to public, delete every handle bound to a live
 -- private object on the slot, destroy every private session object
 -- on the slot (PKCS #11 3.2 section 5.6.10 - token objects and
 -- public session objects survive), and retire every cached
@@ -831,7 +831,7 @@ planLogout model st =
           }
 
 -- | The full logout transition for a slot from an already-cleared
--- token auth: public sessions, staled private handles, destroyed
+-- token auth: public sessions, deleted private handles, destroyed
 -- private session objects, and retired private-key operations
 -- (plus the digest-stream releases retirement strands). Shared by
 -- 'planLogout' and context-PIN lockout ('planLogin').
@@ -841,7 +841,7 @@ logoutTransition model slot auth' =
       retired s = retirePrivateKeyOps model (ssOps s)
       ops = DeltaSetTokenAuth slot auth'
         : map ((`DeltaSetSessionLogin` LoginPublic) . ssId) sessions
-        ++ map DeltaBumpHandle (privateHandlesOnSlot model slot)
+        ++ map DeltaUnbindHandle (privateHandlesOnSlot model slot)
         ++ [ DeltaSetSessionOps (ssId s) (retired s)
            | s <- sessions, retired s /= ssOps s
            ]
@@ -863,7 +863,7 @@ logoutTransition model slot auth' =
 -- fresh authentication state ('tokenAuthNew': public, epoch
 -- zero, counters zero, nothing locked) plus the destruction of
 -- every object on the slot. Handles bound to destroyed objects
--- stale-mark through 'publishDelta' automatically, so no
+-- go with them in 'publishDelta', so no
 -- invalidated handle can resurrect. The durable half (token-row
 -- replacement with the bumped generation and new label, owned
 -- job drops, the new SO credential) commits alongside this

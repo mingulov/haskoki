@@ -13,7 +13,6 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Text.Printf (printf)
@@ -99,16 +98,17 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
         hit (t, _)
           | t `elem` sealedAttrs, payloadSealed view = False
         hit (t, v) = Map.lookup t view == Just v
-    currentHandle :: ObjectId -> ObjectState -> Maybe ExternalHandle
-    currentHandle oid ost = listToMaybe
-      [ h
+    -- The lowest current handle of every object, built once per search.
+    currentHandles :: Map ObjectId ExternalHandle
+    currentHandles = Map.fromListWith min
+      [ (hbObject b, h)
       | (h, b) <- Map.toAscList (mHandles model)
-      , hbObject b == oid
+      , Just ost <- [Map.lookup (hbObject b) (mObjects model)]
       , hbGeneration b == osGeneration ost
       ]
     assign :: Int -> [(ObjectId, ObjectState)] -> ([DeltaOp], [NativeOutput])
     assign _ [] = ([], [])
-    assign next ((oid, ost) : rest) = case currentHandle oid ost of
+    assign next ((oid, _) : rest) = case Map.lookup oid currentHandles of
       Just h ->
         let (binds, outs) = assign next rest
         in (binds, NativeOutput (RegionHandle "object") (encodeHandle h) : outs)
