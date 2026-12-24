@@ -714,9 +714,9 @@ static CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   tmp.flags = 0;
   memset(tmp.libraryDescription, ' ', sizeof(tmp.libraryDescription));
   memcpy(tmp.libraryDescription, kDesc, sizeof(kDesc) - 1);
-  /* libraryVersion tracks the shipped package (0.7 for 0.7.x). */
+  /* libraryVersion tracks the shipped package (0.8 for 0.8.x). */
   tmp.libraryVersion.major = 0;
-  tmp.libraryVersion.minor = 7;
+  tmp.libraryVersion.minor = 8;
   memcpy(pInfo, &tmp, sizeof(tmp));
   return CKR_OK;
 }

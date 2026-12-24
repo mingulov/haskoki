@@ -165,13 +165,13 @@ SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
 [ -n "$SO_LIST" ] || fail "no loadable module found"
 [ "$SO_COUNT" -eq 1 ] || fail "expected exactly one libhaskoki*.so, found $SO_COUNT"
 SO="$SO_LIST"
-CTL=$(find "$BUNDLE_BUILD_DIR" -path '*haskoki-ctl/haskoki-ctl' -type f 2>/dev/null | sort | head -1)
+VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
+[ -n "$VER" ] || fail "cannot parse version from haskoki.cabal"
+CTL=$(find "$BUNDLE_BUILD_DIR" -path "*haskoki-$VER/*haskoki-ctl/haskoki-ctl" -type f 2>/dev/null | sort | head -1)
 [ -n "$CTL" ] || fail "haskoki-ctl binary not found"
 echo "module under test: $SO"
 echo "ctl binary: $CTL"
 
-VER=$(grep -m1 '^version:' haskoki.cabal | awk '{print $2}')
-[ -n "$VER" ] || fail "cannot parse version from haskoki.cabal"
 OUT="${HASKOKI_RELEASE_DIR:-dist-release}/haskoki-$VER"
 rm -rf "$OUT" || fail "cannot clear prior artifact tree $OUT"
 mkdir -p "$OUT/lib" "$OUT/bin" "$OUT/smoke/include" "$OUT/closure" \

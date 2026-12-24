@@ -2,7 +2,7 @@
 
 ## Current result
 
-Haskoki 0.7.2.0 with `pkcs11-check` 0.3.5: the smoke and full profiles report no
+Haskoki 0.8.0.0 with `pkcs11-check` 0.3.5: the smoke and full profiles report no
 findings, directly and through the proxy. CI repeats this on every pull request
 and additionally runs the Wycheproof, ACVP and CCTV vectors.
 
