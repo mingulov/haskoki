@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.8.2.0] - 2026-12-24
+
+More bug fixes. Detail in
+[docs/release-notes-0.8.2.0.md](docs/release-notes-0.8.2.0.md).
+
+### Changed
+
+- `CKM_AES_CBC` wraps keys with zeros up to a full block, as the standard says. Unwrap
+  what older versions wrapped with `CKM_AES_CBC_PAD`.
+- Seven refusals answer the code of the standard. An unknown key type and parts of a key
+  pair on a secret key are refused.
+
+### Fixed
+
+- No more crash in programs that link SQLite themselves, such as Node.js of Ubuntu.
+- `CKM_AES_CBC_PAD` and five other CBC_PAD mechanisms wrap and unwrap keys, so NSS can
+  load a .p12 file. `CKA_SUBJECT` of keys can be changed.
+- AES key wrap and Diffie-Hellman key pairs from Java, AES-GCM from PyKCS11 and GnuTLS.
+- Unwrapped secret keys answer `CKA_VALUE_LEN`; certificates and data objects answer the
+  attributes that have a default.
+- `C_InitToken` with a new label no longer makes `C_Initialize` fail for every program.
+  Slot 0 takes a new label too.
+- Closed sessions and destroyed objects leave nothing behind in long-running programs.
+- `haskoki-ctl` no longer fails on a label that the locale cannot print.
+
 ## [0.8.1.0] - 2026-12-24
 
 Bug fixes. Detail in

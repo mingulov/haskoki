@@ -14,7 +14,7 @@ says, then check the host with `sudo p11scope doctor`.
 Make a token with keys from the unpacked Haskoki bundle:
 
 ```sh
-haskoki-0.8.1.0/bin/haskoki-ctl token new --dir /tmp/hsk --seed-keys
+haskoki-0.8.2.0/bin/haskoki-ctl token new --dir /tmp/hsk --seed-keys
 . /tmp/hsk/env.sh
 printf 'hello' > /tmp/hsk/message.txt
 ```

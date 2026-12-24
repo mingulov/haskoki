@@ -15,7 +15,7 @@ glibc 2.34 or newer (RHEL 9, Ubuntu 22.04, Debian 12 and later; see
 Extract the whole bundle so the module can find its runtime libraries.
 
 ```sh
-HASKOKI_VERSION=0.8.1.0
+HASKOKI_VERSION=0.8.2.0
 tar -xzf "haskoki-$HASKOKI_VERSION-linux-x86_64.tar.gz"
 HASKOKI_BUNDLE="$PWD/haskoki-$HASKOKI_VERSION"
 "$HASKOKI_BUNDLE/bin/haskoki-ctl" --version

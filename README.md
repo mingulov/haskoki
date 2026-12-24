@@ -21,7 +21,7 @@ x86-64 or ARM: download the bundle, make a token, point the client at the
 module.
 
 ```sh
-V=0.8.1.0
+V=0.8.2.0
 curl -fsSLO "https://github.com/mingulov/haskoki/releases/download/v$V/haskoki-$V-linux-$(uname -m).tar.gz"
 tar xzf "haskoki-$V-linux-$(uname -m).tar.gz"
 "haskoki-$V/bin/haskoki-ctl" token new --dir token --seed-keys

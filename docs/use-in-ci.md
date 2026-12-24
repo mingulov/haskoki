@@ -11,7 +11,7 @@ jobs:
   pkcs11:
     runs-on: ubuntu-latest
     env:
-      HASKOKI: 0.8.1.0
+      HASKOKI: 0.8.2.0
     steps:
       - name: Get Haskoki and make a token
         run: |
