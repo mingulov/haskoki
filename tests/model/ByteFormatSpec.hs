@@ -1,6 +1,6 @@
 {- | Byte-format goldens.
 
-Exact-bytes pins proving @docs/byte-formats.md@ section 1-section 3 match the
+Exact-bytes pins proving @docs/dev/byte-formats.md@ section 1-section 3 match the
 code: every golden below is hand-derived from the documented
 layout (not copied from encoder output), so a passing run proves
 doc and code agree. Round-trip and malformed-input coverage

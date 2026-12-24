@@ -6,8 +6,8 @@ acceptance client, and GnuTLS as a bounded acceptance client. Each
 journey below names its pinned client version, its junction config,
 its exact commands, and the pass/fail evidence record the
 qualification matrix consumes. AEAD and certificate-linked legs live
-in [journey-aead.md](journey-aead.md) and
-[journey-certlink.md](journey-certlink.md).
+in [journey-aead.md](dev/journey-aead.md) and
+[journey-certlink.md](dev/journey-certlink.md).
 
 Status: the installed portfolio runner
 (`scripts/test-client-journeys.sh` over `tests/journeys/legs.json`)
@@ -210,8 +210,8 @@ clients.
 | Leg | Command | Expect | Evidence |
 | --- | --- | --- | --- |
 | `native-init-token-session-exists` | `token_fixture $MODULE init-busy` | exit 0; same-instance `C_InitToken` answers `CKR_SESSION_EXISTS`, label and object count unchanged | pass P+I |
-| `native-aead` | `consumer_aead $MODULE` | exit 0; `PASS: consumer_aead` (see [journey-aead.md](journey-aead.md)) | pass P+I |
-| `native-certlink-metadata` | `consumer_certlink $MODULE` | exit 0; `PASS: consumer_certlink` (see [journey-certlink.md](journey-certlink.md)) | pass P+I |
+| `native-aead` | `consumer_aead $MODULE` | exit 0; `PASS: consumer_aead` (see [journey-aead.md](dev/journey-aead.md)) | pass P+I |
+| `native-certlink-metadata` | `consumer_certlink $MODULE` | exit 0; `PASS: consumer_certlink` (see [journey-certlink.md](dev/journey-certlink.md)) | pass P+I |
 
 ## Java SunPKCS11 journey
 
@@ -234,7 +234,7 @@ memory store). The probe is `tests/journeys/java/JavaTokenProbe.java`
 | `java-keystore-verify-independent` | openssl CMS verification over the extracted signature block against the journey CA | exit 0; `CMS Verification successful` | pass P |
 | `java-keystore-tamper` | tamper the payload, re-verify | `JOURNEY-TAMPER-DETECTED` with `digest error`; `jar verified.` absent | pass P |
 | `java-keystore-refuse-alias` | `jarsigner` with `no-such-alias` | exit 1; `Certificate chain not found for: no-such-alias`; output jar absent | pass P |
-| `java-keystore-refuse-mismatched` | sign with the RSA-cert/EC-key entry, expect no verified signature | `JOURNEY-NO-VERIFIED-SIGNATURE stage=sign` plus jarsigner's `private key algorithm does not match algorithm of public key` cause line (`logs/java-keystore-refuse-mismatched.log:1`); the verify stage is unreachable with this fixture (see [journey-certlink.md](journey-certlink.md)) | pass P |
+| `java-keystore-refuse-mismatched` | sign with the RSA-cert/EC-key entry, expect no verified signature | `JOURNEY-NO-VERIFIED-SIGNATURE stage=sign` plus jarsigner's `private key algorithm does not match algorithm of public key` cause line (`logs/java-keystore-refuse-mismatched.log:1`); the verify stage is unreachable with this fixture (see [journey-certlink.md](dev/journey-certlink.md)) | pass P |
 | `java-keystore-generate` | `keytool -genkeypair` on the token (`EC`, `secp256r1`) | exit 0; key pair and self-signed certificate generated | pass P |
 | `java-keystore-sign-generated` | `jarsigner` signs with the generated entry | exit 0; `jar signed.` | pass P |
 
@@ -246,7 +246,7 @@ certificate-matched setup legs (`keystore-create-key`,
 `keystore-export-pubkey`, `keystore-issue-cert`,
 `keystore-write-cert`, `keystore-read-cert`, `keystore-spki-match`,
 `keystore-make-jar`, and the `keystore-mismatch-*` control legs)
-all pass in P; see [journey-certlink.md](journey-certlink.md).
+all pass in P; see [journey-certlink.md](dev/journey-certlink.md).
 
 ## GnuTLS journey
 
@@ -296,7 +296,7 @@ passes. Client-facing refusal pins beyond the per-client legs above:
   Caller-owned native async contexts are unaffected.
 - Out-of-range inputs refuse at the planner floor (for example the
   AES-GCM generated-IV shape and off-list tag widths in
-  [journey-aead.md](journey-aead.md)); tampered sealed bytes and
+  [journey-aead.md](dev/journey-aead.md)); tampered sealed bytes and
   wrong identities refuse with `CKR_ENCRYPTED_DATA_INVALID` and
   `CKR_SIGNATURE_INVALID`.
 

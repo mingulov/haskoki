@@ -5,7 +5,7 @@ list, and exercises the C ABI from Haskell. It is a test client, excluded
 from the release bundles.
 
 From the repository root, `scripts/test-client.sh` builds and exercises the
-client against Haskoki in the [developer environment](../docs/toolchain.md).
+client against Haskoki in the [developer environment](../docs/dev/toolchain.md).
 The script also runs as part of the full native gate driver.
 
 ## Commands

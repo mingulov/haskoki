@@ -472,6 +472,7 @@ export ZSP=$(printf '\302\240|\341\232\200|\342\200\200|\342\200\201|\342\200\20
 REH=$(mktemp -d /tmp/rehearsal.XXXXXX) || { echo "cannot create scratch dir; aborting rehearsal"; exit 1; }
 chmod 700 "$REH" || { echo "cannot secure scratch dir; aborting rehearsal"; exit 1; }
 CFG_PATH=$(awk 'function parseval(v,  out,i,c,nc,rest) { sub("^" sp "*", "", v); if (substr(v,1,1) != "\"") return ""; out=""; i=2; while (i <= length(v)) { c=substr(v,i,1); if (c == "\"") { rest=substr(v,i+1); if (zsp != "") gsub("(" zsp ")", " ", rest); if (rest ~ /^[[:space:]]*(#.*)?$/) { pok=1; return out }; return "" } if (c == "\\") { if (i >= length(v)) return ""; i++; nc=substr(v,i,1); if (nc == "n") out=out "\n"; else if (nc == "\"") out=out "\""; else if (nc == "\\") out=out "\\"; else out=out "\\" nc; i++ } else { out=out c; i++ } } return "" } BEGIN{zsp=ENVIRON["ZSP"]; sp=(zsp==""?"[[:space:]]":"(" zsp "|[[:space:]])"); sec="^" sp "*\\["; stor="^" sp "*\\[" sp "*storage" sp "*\\]"; key="^" sp "*path" sp "*="} $0 ~ sec{in_s=($0 ~ stor)} in_s && $0 ~ key {v=$0; sub(key,"",v); pok=0; w=parseval(v); if (pok) last=w; else bad=1} END{if (bad) exit 1; print last "x"}' "$CONFIG") || { echo "cannot parse the configured storage path; aborting rehearsal"; exit 1; }; CFG_PATH=${CFG_PATH%x}
+case "$CFG_PATH" in ""|/*|file:*|:memory:) ;; *) CFG_REAL=$(realpath "$CONFIG") || { echo "cannot resolve the config; aborting rehearsal"; exit 1; }; CFG_PATH=$(dirname "$CFG_REAL")/$CFG_PATH;; esac  # a relative storage.path counts from the config's directory
 case "$STORE" in /*) ;; *) echo "rehearsal requires absolute POSIX paths (a relative spelling can hide a file: URI); aborting"; exit 1;; esac
 case "$CFG_PATH" in /*) ;; *) echo "rehearsal requires absolute POSIX paths (a relative spelling can hide a file: URI); aborting"; exit 1;; esac
 STORE_R=$(realpath "$STORE" 2>/dev/null; printf x); STORE_R=${STORE_R%x}; STORE_R=${STORE_R%?}
@@ -519,10 +520,12 @@ may proceed (identical under every ASCII-compatible encoding),
 and anything else aborts — a silent fallback would still exit 1
 with the accepted verdict on ASCII fixtures while diverging on
 anything else.
-Both inputs must be absolute POSIX paths: a relative spelling
+`STORE` must be an absolute POSIX path: a relative spelling
 like `./file:x` would pass a prefix check yet resolve to a URI
 SQLite opens decoded, while POSIX tools copy the literal —
-absolute paths cannot hide a `file:` prefix.
+absolute paths cannot hide a `file:` prefix. A relative `storage.path`
+in the config (`token new` writes one) is taken as Haskoki takes it,
+from the directory of the config file.
 The extraction reads the value the CLI would select: its
 matchers fold NBSP and the Unicode space separators (Zs) as
 padding — exactly the non-ASCII spaces the CLI folds — keep
@@ -1145,7 +1148,7 @@ bytes; the completion verdict and terminal in-memory attachment remain.
 There is no crash-safe exactly-once guarantee across a failed durable
 mark. Fault-injection coverage in `tests/engine/DetachedEngineSpec.hs`
 is separate from the successful-store SQLite restart proof in
-`tests/c/async_routed.c`. See the [qualification reference](pkcs11-oracle-triage.md#public-async-operations)
+`tests/c/async_routed.c`. See the [qualification reference](dev/pkcs11-oracle-triage.md#public-async-operations)
 for the native and external-checker scopes.
 
 ### Detached attachment claims

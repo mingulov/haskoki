@@ -3,11 +3,11 @@
 Haskoki is tested through its model, native C consumers, and external
 PKCS#11 clients. Each covers a different boundary. The
 [evidence levels](trust-ladder.md) explain that distinction; the
-[release results](release-results.md) contain the measured counters.
+[release results](../release-results.md) contain the measured counters.
 
 ## A successful job can still contain findings
 
-The [CI checker wrapper](../scripts/ci-pkcs11-lane.sh) first requires
+The [CI checker wrapper](../../scripts/ci-pkcs11-lane.sh) first requires
 `doctor` to load the module. It then accepts a checker exit of 0 or 1:
 1 means the run completed with findings. Setup/usage errors fail the job.
 Read `results.json` and the per-case report instead of treating its success
@@ -21,7 +21,7 @@ in [the upstream register](pkcs11-check-upstream-issues.md).
 ## Reproduce a checker run
 
 The easiest route is the image's `check` command in
-[Try Haskoki](try-it.md#check-the-token). For a native reproduction, first
+[Try Haskoki](../try-it.md#check-the-token). For a native reproduction, first
 install the bundle in the [developer environment](toolchain.md), with `uv`
 on the path. Then run from the repository root:
 
@@ -72,43 +72,43 @@ runs are not current baseline findings.
 
 ### Message operations
 
-[message_routed.c](../tests/c/message_routed.c) exercises all twenty message
+[message_routed.c](../../tests/c/message_routed.c) exercises all twenty message
 entries through 3.0, 3.1, and 3.2 tables, with AES-CBC and HMAC bytes,
 output canaries, staged retries, and lifecycle/error cases. Mechanism
 parameters and advertised flags remain separate from function reachability.
 
 ### Public async operations
 
-[async_routed.c](../tests/c/async_routed.c) submits a real pending Digest
+[async_routed.c](../../tests/c/async_routed.c) submits a real pending Digest
 on an explicit async session through the 3.2 table, checks completed SHA-256
 bytes, revokes old output storage, and exercises SQLite restart/rejoin.
 Ordinary sessions and query/short-buffer recalls stay synchronous. This
 is Digest-only public async coverage, not async Sign or key generation.
-See the [output contract](operations-notes.md#public-32-async-routing).
+See the [output contract](../operations-notes.md#public-32-async-routing).
 A failed durable delivery mark cannot undo delivered bytes, so the
 successful-store restart case does not prove crash-safe exactly-once delivery.
 
 ### Notifications
 
-[notifications_routed.c](../tests/c/notifications_routed.c) exercises actual
+[notifications_routed.c](../../tests/c/notifications_routed.c) exercises actual
 slot indications, waits, finalization, removal, and Digest surrender
 callbacks. Presence changes coalesce into pending slot flags; queries do not
 consume them. Callback reentry has strict restrictions. The
-[runtime reference](operations-notes.md#session-notification-callbacks-and-reentry)
+[runtime reference](../operations-notes.md#session-notification-callbacks-and-reentry)
 describes ownership and the callback contract.
 
 ### Certificates
 
-[consumer_certificates.c](../tests/c/consumer_certificates.c) exercises
+[consumer_certificates.c](../../tests/c/consumer_certificates.c) exercises
 creation, attributes, lifecycle, persistence, and identity linkage.
 Certificate metadata remains caller-supplied opaque bytes; there is no DER
-coherence or chain-validation claim. See the [certificate policy](certificate-objects.md).
+coherence or chain-validation claim. See the [certificate policy](../certificate-objects.md).
 
 ## Direct and proxy scope
 
 The demo pins `pkcs11-proxy-ng` v0.3.1. Its qualified subset supports the
 backend's 3.1 table and ordinary certificate lifecycle calls. The
-[parity driver](../scripts/test-proxy-parity.sh) keeps these direct-only
+[parity driver](../../scripts/test-proxy-parity.sh) keeps these direct-only
 boundaries:
 
 - Message operations: [issue 23](https://github.com/mingulov/pkcs11-proxy-ng/issues/23).

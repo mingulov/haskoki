@@ -14,7 +14,7 @@
 The run fails in its first minute, and publishes nothing, if the version is
 not the Cabal version, the notes are missing, `sha` is not the selected
 commit, or the release already exists
-([release-check.sh](../scripts/release-check.sh)). It runs the same jobs as
+([release-check.sh](../../scripts/release-check.sh)). It runs the same jobs as
 every pull request, and `publish` ships the files those jobs tested, without
 a rebuild:
 

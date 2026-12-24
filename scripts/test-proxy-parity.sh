@@ -279,7 +279,7 @@ fi
 # gated; the shared-daemon attribution to #27 was wrong).
 # consumer_certificates:restart:sqlite and :restart:memory (both
 # re-probed 2026-10-16, after the storage-attribute fix; REMOVED: the
-# restart leg is gated in both storages; see docs/proxy-exclusions.md).
+# restart leg is gated in both storages; see docs/dev/proxy-exclusions.md).
 # The old sqlite failure, restart-token-refind (0 matches proxied, 1
 # direct), was a Haskoki defect, now fixed: objects created without
 # CKA_PRIVATE read CKR_ATTRIBUTE_TYPE_INVALID for it, and the proxy

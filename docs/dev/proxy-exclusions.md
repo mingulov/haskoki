@@ -1,6 +1,6 @@
 # Proxy parity exclusions
 
-The [parity driver](../scripts/test-proxy-parity.sh) runs each native
+The [parity driver](../../scripts/test-proxy-parity.sh) runs each native
 consumer twice: directly against `libhaskoki.so`, and through the pinned
 pkcs11-proxy-ng pair (daemon plus client shim). It normalizes and diffs
 the two transcripts, and any difference fails the run. A consumer, leg
@@ -200,7 +200,7 @@ the restart, was not a proxy issue: it was the Haskoki `CKA_PRIVATE`
 defect described above, now fixed.
 
 All four are recorded in `proxy_owned_divergences` of the
-[findings ledger](../spec/findings-ledger.json).
+[findings ledger](../../spec/findings-ledger.json).
 
 ## Ledger rows
 

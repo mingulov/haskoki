@@ -31,7 +31,7 @@ Haskell helped separate decisions from effects. The model decides whether
 a session may sign and what state should follow; the runtime asks OpenSSL
 to perform the signature. Those decisions can be tested without a native
 client. Distinct types also help keep handles and requests apart. The
-[design note](haskell-design.md) shows the code; concurrency and native
+[design note](dev/haskell-design.md) shows the code; concurrency and native
 resource handling still needed their own tests.
 
 ## The checker and the process boundary

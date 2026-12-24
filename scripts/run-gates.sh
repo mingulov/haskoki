@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local gates. Everything runs in the toolchain image (docs/toolchain.md).
+# Local gates. Everything runs in the toolchain image (docs/dev/toolchain.md).
 #   bash scripts/run-gates.sh static   build-free checks (seconds)
 #   bash scripts/run-gates.sh quick    static + build + Haskell suites
 #   bash scripts/run-gates.sh          quick + C drivers + release bundle +

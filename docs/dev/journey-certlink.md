@@ -31,7 +31,7 @@ belong to the key — nothing here asserts correspondence:
   across a finalize/re-initialize restart, then destroys cleanly.
 
 The link-ID bytes `{0x01, 0x01}` deliberately match the CLI
-journeys ([client-portfolio.md](client-portfolio.md)), where
+journeys ([client-portfolio.md](../client-portfolio.md)), where
 OpenSC creates the persisted key under `--id 0101` and GnuTLS
 uses it. The memory interval runs identically in direct and
 proxy topologies; the SQLite restart intervals are direct-only
@@ -63,7 +63,7 @@ Leg `native-certlink-metadata` expects exit 0 with
 `PASS: consumer_certlink` and
 `linked private key reports the curve parameters`. Evidence:
 pass P+I
-([client-journeys.json](release-results/client-journeys.json)).
+([client-journeys.json](../release-results/client-journeys.json)).
 
 ## Application journey (matched certificate)
 
@@ -118,7 +118,7 @@ fixture: jarsigner compares the private-key algorithm against
 the end-entity certificate's public-key algorithm client-side
 before signing, with no `PKCS11Exception` wrapper for the
 provider to influence. See the status note in
-[client-portfolio.md](client-portfolio.md).
+[client-portfolio.md](../client-portfolio.md).
 
 ### Keytool on-token generation
 

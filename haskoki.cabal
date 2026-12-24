@@ -20,7 +20,7 @@ maintainer:         haskoki contributors
 category:           Security, Cryptography
 build-type:         Simple
 -- Supported compiler: GHC 9.14 (the official binary distribution; the
--- exact release is in the Dockerfile, see docs/toolchain.md).
+-- exact release is in the Dockerfile, see docs/dev/toolchain.md).
 tested-with:       GHC == 9.14.*
 extra-doc-files:
   README.md
@@ -28,6 +28,8 @@ extra-doc-files:
   SUPPORTED-HOSTS.md
   docs/*.md
   docs/*.json
+  docs/dev/*.md
+  docs/dev/*.json
   docs/release-results/*.json
 -- Source-package completeness: c-sources/.hs modules ship
 -- automatically; everything else the build or the test suites read
@@ -35,7 +37,7 @@ extra-doc-files:
 -- one suite reads, the frozen build plan) is listed here so
 -- `cabal sdist` unpacks to a buildable + testable tree. Verified by
 -- unpacking the sdist outside the checkout and running the
--- docs/toolchain.md source-build recipe.
+-- docs/dev/toolchain.md source-build recipe.
 extra-source-files:
   cbits/*.h
   cbits/*.inc
@@ -54,6 +56,7 @@ extra-source-files:
   tests/fixtures/stores/**/manifest.txt
   scripts/make-store-fixtures.sh
   scripts/ci-backend.toml
+  examples/hybrid-kex/hybrid-kex.c
   tests/ops/fixtures/*.toml
   tests/ops/fixtures/old/*.toml
   tests/ops/fixtures/*.md

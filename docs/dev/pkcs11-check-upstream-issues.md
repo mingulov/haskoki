@@ -3,7 +3,7 @@
 External tests sometimes reveal a token defect, and sometimes reveal a
 malformed test input or a capability assumption. This register records the
 checker-side cases found during Haskoki development. Current demo counts
-are in [release results](release-results.md); the demo pins checker 0.3.5.
+are in [release results](../release-results.md); the demo pins checker 0.3.5.
 
 ## Corrections verified during development
 
@@ -109,5 +109,5 @@ the checker recipes were corrected. They are not part of the current
 
 For current provider limitations and transport exclusions, use the
 [qualification reference](pkcs11-oracle-triage.md) and
-[parity driver](../scripts/test-proxy-parity.sh). Native consumers supply
+[parity driver](../../scripts/test-proxy-parity.sh). Native consumers supply
 separate evidence for successful async, notification, and certificate work.

@@ -3343,8 +3343,8 @@
    "owner": "provider",
    "decision": "defer-with-trigger",
    "target": "Hackage publish NO-GO: the C-ABI module is pinned to an OpenSSL builders cannot reproduce, so testers consume binaries and images; revisit when a named Haskell consumer needs the dependency",
-   "test": "docs/publishing.md",
-   "receipt": "docs/publishing.md",
+   "test": "docs/dev/publishing.md",
+   "receipt": "docs/dev/publishing.md",
    "checker_pin": "n/a (not a checker case)"
   },
   {
@@ -3358,8 +3358,8 @@
    "owner": "none",
    "decision": "optional",
    "target": "bundled libcrypto.so.4 variant: future re-decision",
-   "test": "docs/publishing.md",
-   "receipt": "docs/publishing.md",
+   "test": "docs/dev/publishing.md",
+   "receipt": "docs/dev/publishing.md",
    "checker_pin": "n/a (not a checker case)"
   },
   {
@@ -3373,8 +3373,8 @@
    "owner": "checker",
    "decision": "checker-fix",
    "target": "P11C-011..014 are recorded in the upstream-issues register (011/012 pending upstream; 013/014 left the demo baseline when the recipes were corrected); checker pin unchanged in 0.5.0.0 (ruling 7); the async child-result shape is covered by the existing upstream report #49 (nothing new to file)",
-   "test": "docs/pkcs11-check-upstream-issues.md",
-   "receipt": "docs/pkcs11-check-upstream-issues.md",
+   "test": "docs/dev/pkcs11-check-upstream-issues.md",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)"
   },
   {
@@ -3704,7 +3704,7 @@
    "decision": "defer-with-trigger",
    "target": "re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the remainder persists there; the entry leaves DIRECT_ONLY only through a passing re-probe plus a reviewed driver edit",
    "test": "scripts/test-proxy-parity.sh::DIRECT_ONLY table",
-   "receipt": "docs/proxy-exclusions.md::Remaining entries re-probe row",
+   "receipt": "docs/dev/proxy-exclusions.md::Remaining entries re-probe row",
    "checker_pin": "n/a (not a checker case)"
   },
   {
@@ -3719,7 +3719,7 @@
    "decision": "defer-with-trigger",
    "target": "re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the failure persists there; the entry leaves DIRECT_ONLY only through a passing re-probe plus a reviewed driver edit",
    "test": "scripts/test-proxy-parity.sh::DIRECT_ONLY table",
-   "receipt": "docs/proxy-exclusions.md::Remaining entries re-probe row",
+   "receipt": "docs/dev/proxy-exclusions.md::Remaining entries re-probe row",
    "checker_pin": "n/a (not a checker case)"
   },
   {
@@ -3734,14 +3734,14 @@
    "decision": "defer-with-trigger",
    "target": "re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the failure persists there; the entry leaves DIRECT_ONLY only through a passing re-probe plus a reviewed driver edit",
    "test": "scripts/test-proxy-parity.sh::DIRECT_ONLY table",
-   "receipt": "docs/proxy-exclusions.md::Remaining entries re-probe row",
+   "receipt": "docs/dev/proxy-exclusions.md::Remaining entries re-probe row",
    "checker_pin": "n/a (not a checker case)"
   },
   {
    "id": "todo:proxy-divergence-digest-key-stays-active",
    "kind": "todo",
    "dimension": "todo",
-   "source": "none filed: no upstream proxy issue numbers the shim-side C_DigestKey refusal; recorded in-tree (ledger proxy_owned_divergences entry proxy-divergence:digest-key-after-destroy-control-leg plus the docs/proxy-exclusions.md divergences row)",
+   "source": "none filed: no upstream proxy issue numbers the shim-side C_DigestKey refusal; recorded in-tree (ledger proxy_owned_divergences entry proxy-divergence:digest-key-after-destroy-control-leg plus the docs/dev/proxy-exclusions.md divergences row)",
    "input": "C_DigestKey on an unknown or destroyed key handle, then C_DigestInit",
    "expected": "same CKR plus same follow-up behavior direct vs proxied",
    "observed": "both sides return CKR_KEY_HANDLE_INVALID for the refused key, but behind the proxy the shim refuses client-side so the backend digest stays active (the next C_DigestInit answers CKR_OPERATION_ACTIVE); direct terminates the digest per PKCS#11 v3.1 section 5.12 so C_DigestInit succeeds",
@@ -3749,14 +3749,14 @@
    "decision": "defer-with-trigger",
    "target": "re-probe at the next proxy re-pin past v0.3.1; file upstream if the shim-side refusal persists there",
    "test": "tests/c/consumer_errors.c::refusal legs digest-key control",
-   "receipt": "docs/proxy-exclusions.md::Proxy-owned divergences row",
+   "receipt": "docs/dev/proxy-exclusions.md::Proxy-owned divergences row",
    "checker_pin": "n/a (not a checker case)"
   },
   {
    "id": "todo:proxy-divergence-hotp-params-refused",
    "kind": "todo",
    "dimension": "todo",
-   "source": "none filed: no upstream proxy issue numbers the unmapped CKM_HOTP parameter shape; recorded in-tree (ledger proxy_owned_divergences entry proxy-divergence:hotp-otp-params-refused-by-shim plus the docs/proxy-exclusions.md divergences row)",
+   "source": "none filed: no upstream proxy issue numbers the unmapped CKM_HOTP parameter shape; recorded in-tree (ledger proxy_owned_divergences entry proxy-divergence:hotp-otp-params-refused-by-shim plus the docs/dev/proxy-exclusions.md divergences row)",
    "input": "C_SignInit and C_VerifyInit with parameterized CKM_HOTP (CK_OTP_PARAMS)",
    "expected": "parameterized HOTP inits forward to the backend in both topologies",
    "observed": "direct serves the RFC 4226 vectors; behind the proxy the shim refuses any parameterized CKM_HOTP (0x291 has no entry in its mechanism parameter registry) with CKR_MECHANISM_PARAM_INVALID before forwarding",
@@ -3764,7 +3764,7 @@
    "decision": "defer-with-trigger",
    "target": "re-probe at the next proxy re-pin past v0.3.1; file upstream if the unmapped shape persists there",
    "test": "tests/c/consumer_roundtrip.c::proxied HOTP params are PARAM_INVALID",
-   "receipt": "docs/proxy-exclusions.md::Proxy-owned divergences row",
+   "receipt": "docs/dev/proxy-exclusions.md::Proxy-owned divergences row",
    "checker_pin": "n/a (not a checker case)"
   },
   {
@@ -3779,7 +3779,7 @@
    "decision": "defer-with-trigger",
    "target": "re-probe at the next proxy re-pin past v0.3.1; re-file upstream if the 0x150-vs-0x82 split persists there",
    "test": "tests/c/consumer_certificates.c::leg_restart stale-fault checks",
-   "receipt": "docs/proxy-exclusions.md::Proxy-owned divergences row",
+   "receipt": "docs/dev/proxy-exclusions.md::Proxy-owned divergences row",
    "checker_pin": "n/a (not a checker case)"
   },
   {
@@ -3794,7 +3794,7 @@
    "decision": "permanent-non-goal",
    "target": "upstream issue 27 closed by design 2026-10-05 (backend objects outlive a client C_Finalize); the restart-leg topology branch is the standing disposition",
    "test": "tests/c/consumer_certificates.c::leg_restart memory-volatile check",
-   "receipt": "docs/proxy-exclusions.md::Proxy-owned divergences row",
+   "receipt": "docs/dev/proxy-exclusions.md::Proxy-owned divergences row",
    "checker_pin": "n/a (not a checker case)"
   },
   {
@@ -4011,7 +4011,7 @@
    "id": "todo:ctl-chain-backend-sign-one-shot-only",
    "kind": "todo",
    "dimension": "todo",
-   "source": "ctl-chain audit: backend signing surface (see docs/classical-route-gaps.md CLASSICAL-2, EDDSA-3)",
+   "source": "ctl-chain audit: backend signing surface (see docs/dev/classical-route-gaps.md CLASSICAL-2, EDDSA-3)",
    "input": "multipart sign over the native backend",
    "expected": "a streaming sign leg (init/update/final) at the backend boundary",
    "observed": "the Backend class exposes one-shot sign over a complete input only, with no streaming leg; multipart sign is served via planner buffering (updates buffer, the final plans one FxSign)",
@@ -4604,9 +4604,9 @@
    "observed": "failed in direct and proxy lanes",
    "owner": "checker",
    "decision": "checker-fix",
-   "target": "pkcs11-check #49 (ctypes binding c_ubyte* vs c_char buffer; inputs never reach the module); covered by the open upstream report https://github.com/mingulov/pkcs11-check/issues/49, linked from docs/pkcs11-check-upstream-issues.md (nothing new to file)",
+   "target": "pkcs11-check #49 (ctypes binding c_ubyte* vs c_char buffer; inputs never reach the module); covered by the open upstream report https://github.com/mingulov/pkcs11-check/issues/49, linked from docs/dev/pkcs11-check-upstream-issues.md (nothing new to file)",
    "test": "tests/c/async_routed.c",
-   "receipt": "docs/pkcs11-oracle-triage.md",
+   "receipt": "docs/dev/pkcs11-oracle-triage.md",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4623,9 +4623,9 @@
    "observed": "failed in direct and proxy lanes",
    "owner": "checker",
    "decision": "checker-fix",
-   "target": "pkcs11-check #49 (ctypes binding c_ubyte* vs c_char buffer; inputs never reach the module); covered by the open upstream report https://github.com/mingulov/pkcs11-check/issues/49, linked from docs/pkcs11-check-upstream-issues.md (nothing new to file)",
+   "target": "pkcs11-check #49 (ctypes binding c_ubyte* vs c_char buffer; inputs never reach the module); covered by the open upstream report https://github.com/mingulov/pkcs11-check/issues/49, linked from docs/dev/pkcs11-check-upstream-issues.md (nothing new to file)",
    "test": "tests/c/async_routed.c",
-   "receipt": "docs/pkcs11-oracle-triage.md",
+   "receipt": "docs/dev/pkcs11-oracle-triage.md",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4644,7 +4644,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4663,7 +4663,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4682,7 +4682,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4701,7 +4701,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4720,7 +4720,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4739,7 +4739,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4758,7 +4758,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4777,7 +4777,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4796,7 +4796,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4815,7 +4815,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4834,7 +4834,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4853,7 +4853,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4872,7 +4872,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4891,7 +4891,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4910,7 +4910,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4929,7 +4929,7 @@
    "decision": "checker-fix",
    "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
    "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4948,7 +4948,7 @@
    "decision": "checker-fix",
    "target": "checker relies on a non-spec CKA_DERIVE default for X9.42 key pairs; Haskoki follows PKCS#11 3.2 Table 26; stays in the frozen shared set while the pin is unchanged; filed upstream as https://github.com/mingulov/pkcs11-check/issues/62",
    "test": "tests/c/consumer_x942_derive.c::positive legs (both parties derive the same AES key)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4967,7 +4967,7 @@
    "decision": "checker-fix",
    "target": "checker relies on a non-spec CKA_DERIVE default for X9.42 key pairs; Haskoki follows PKCS#11 3.2 Table 26; stays in the frozen shared set while the pin is unchanged; filed upstream as https://github.com/mingulov/pkcs11-check/issues/62",
    "test": "tests/c/consumer_x942_derive.c::derived-key AES-ECB round-trip leg",
-   "receipt": "docs/pkcs11-check-upstream-issues.md",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -4986,7 +4986,7 @@
    "decision": "checker-fix",
    "target": "checker relies on a non-spec CKA_DERIVE default for X9.42 key pairs; Haskoki follows PKCS#11 3.2 Table 26; stays in the frozen shared set while the pin is unchanged; filed upstream as https://github.com/mingulov/pkcs11-check/issues/62",
    "test": "tests/c/consumer_x942_derive.c::different-exchange leg (third exchange differs)",
-   "receipt": "docs/pkcs11-check-upstream-issues.md",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md",
    "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
    "retired_by": [
     "9d675276c130107acf36ec32e256fc4dbaae4cec"
@@ -5398,25 +5398,25 @@
    "id": "proxy-divergence:digest-key-after-destroy-control-leg",
    "commit": "fcc57be",
    "test": "tests/c/consumer_errors.c::refusal_code_legs",
-   "note": "pkcs11-proxy-ng v0.2.2 refuses C_DigestKey on an unknown handle in its shim, so the backend digest stays active (CKR_OPERATION_ACTIVE on the next C_DigestInit); direct topology terminates it (PKCS#11 v3.1 section 5.12). The control leg is topology-aware. Proxy-owned; listed in docs/proxy-exclusions.md."
+   "note": "pkcs11-proxy-ng v0.2.2 refuses C_DigestKey on an unknown handle in its shim, so the backend digest stays active (CKR_OPERATION_ACTIVE on the next C_DigestInit); direct topology terminates it (PKCS#11 v3.1 section 5.12). The control leg is topology-aware. Proxy-owned; listed in docs/dev/proxy-exclusions.md."
   },
   {
    "id": "proxy-divergence:hotp-otp-params-refused-by-shim",
    "commit": "fcc57be",
    "test": "tests/c/consumer_roundtrip.c::proxied HOTP params are PARAM_INVALID",
-   "note": "pkcs11-proxy-ng v0.2.2's shim refuses any parameterized CKM_HOTP (0x291 has no entry in its mechanism parameter registry, so the pointer inside CK_OTP_PARAMS is not marshalled) with CKR_MECHANISM_PARAM_INVALID before forwarding. The proxied leg asserts that refusal; the CK_OTP_PARAMS vectors and decoder refusals run direct only. Proxy-owned; listed in docs/proxy-exclusions.md."
+   "note": "pkcs11-proxy-ng v0.2.2's shim refuses any parameterized CKM_HOTP (0x291 has no entry in its mechanism parameter registry, so the pointer inside CK_OTP_PARAMS is not marshalled) with CKR_MECHANISM_PARAM_INVALID before forwarding. The proxied leg asserts that refusal; the CK_OTP_PARAMS vectors and decoder refusals run direct only. Proxy-owned; listed in docs/dev/proxy-exclusions.md."
   },
   {
    "id": "proxy-divergence:restart-stale-handle-aliases",
    "commit": "36447f6",
    "test": "tests/c/consumer_certificates.c::leg_restart",
-   "note": "pkcs11-proxy-ng v0.2.2's object handles are per client context and start again at 1 after a client C_Finalize and C_Initialize, so the pre-restart handle names the re-found certificate: restart-stale-fault (sqlite) and restart-memory-stale-fault (memory; the aliased object is the surviving original, present only because of the volatile divergence) return CKR_BUFFER_TOO_SMALL (0x150) proxied and CKR_OBJECT_HANDLE_INVALID (0x82) direct. The assertions are topology-aware; the restart re-find and the CKA_PRIVATE default and find are compared. pkcs11-proxy-ng issue 32 reports this exact symptom (same leg, 0x150 proxied vs 0x82 direct; closed 2026-10-05 as not reproduced at HEAD, yet still pinned at v0.3.1); issue 27 stays an adjacent reference. Proxy-owned; listed in docs/proxy-exclusions.md."
+   "note": "pkcs11-proxy-ng v0.2.2's object handles are per client context and start again at 1 after a client C_Finalize and C_Initialize, so the pre-restart handle names the re-found certificate: restart-stale-fault (sqlite) and restart-memory-stale-fault (memory; the aliased object is the surviving original, present only because of the volatile divergence) return CKR_BUFFER_TOO_SMALL (0x150) proxied and CKR_OBJECT_HANDLE_INVALID (0x82) direct. The assertions are topology-aware; the restart re-find and the CKA_PRIVATE default and find are compared. pkcs11-proxy-ng issue 32 reports this exact symptom (same leg, 0x150 proxied vs 0x82 direct; closed 2026-10-05 as not reproduced at HEAD, yet still pinned at v0.3.1); issue 27 stays an adjacent reference. Proxy-owned; listed in docs/dev/proxy-exclusions.md."
   },
   {
    "id": "proxy-divergence:restart-memory-object-outlives-client-finalize",
    "commit": "36447f6",
    "test": "tests/c/consumer_certificates.c::leg_restart",
-   "note": "pkcs11-proxy-ng v0.2.2 keeps the backend initialized across a client C_Finalize, so with memory storage the token certificate survives the client restart: restart-memory-volatile finds 1 object proxied and 0 direct. The assertion is topology-aware; the rest of the leg is compared. pkcs11-proxy-ng issue 27 reports this exact symptom (closed by design 2026-10-05). Proxy-owned; listed in docs/proxy-exclusions.md."
+   "note": "pkcs11-proxy-ng v0.2.2 keeps the backend initialized across a client C_Finalize, so with memory storage the token certificate survives the client restart: restart-memory-volatile finds 1 object proxied and 0 direct. The assertion is topology-aware; the rest of the leg is compared. pkcs11-proxy-ng issue 27 reports this exact symptom (closed by design 2026-10-05). Proxy-owned; listed in docs/dev/proxy-exclusions.md."
   }
  ]
 }

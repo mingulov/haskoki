@@ -6,7 +6,7 @@ The real suites live in @tests\/@: model, engine, storage, prop, and
 core Haskell suites plus the independent C harness in @tests\/c@.
 
 @pkcs11-check@ hook note: @pkcs11-check@ is an /external, independent/
-consumer used as evidence (rung 5 in @docs\/trust-ladder.md@). It must
+consumer used as evidence (rung 5 in @docs\/dev\/trust-ladder.md@). It must
 be invoked as a separately built binary against the compiled shared
 library (e.g. from @scripts\/test-consumers.sh@), never linked into
 this suite and never as the sole oracle: do not import its expected

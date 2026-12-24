@@ -13,7 +13,7 @@ failures. The counts do not measure conformance.
 `compare` lists the tests whose result changes behind the proxy. The
 [known differences and their reasons](../examples/release/compare-classify/frozen-subset.tsv)
 come from the proxy, not from the token; [the demo driver](../scripts/test-demo-image.sh)
-fails on any other line. [Qualification notes](pkcs11-oracle-triage.md) explain
+fails on any other line. [Qualification notes](dev/pkcs11-oracle-triage.md) explain
 inputs and attribution. The counters of 0.6.0.0 are kept in the
 [JSON summary](release-results/summary.json).
 
@@ -50,7 +50,7 @@ For scale, earlier measurements took roughly 17 minutes direct/full,
 20 minutes proxy/full, and 47 minutes for comparison; durations depend on
 the machine. Run one checker command at a time in each container.
 
-The [GitHub workflow](publishing.md) builds one candidate image and tests
+The [GitHub workflow](dev/publishing.md) builds one candidate image and tests
 its commands and the full comparison on it.
 Its framework jobs share the checker's pin but select
 differently: demo full uses the CI fast marker verbatim, smoke adds
@@ -75,7 +75,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
 Allow about 1 GB for the previously measured collection; its size may change.
 Check the fetch verdict and `versions.json`. The image entrypoint exposes
 only smoke/full profiles; vector tests use the checker directly or the
-native [fast/KAT recipe](pkcs11-oracle-triage.md#reproduce-a-checker-run).
+native [fast/KAT recipe](dev/pkcs11-oracle-triage.md#reproduce-a-checker-run).
 GitHub's KAT job downloads and runs its selected corpora.
 
 For a direct checker invocation, mount the data read-only and set
