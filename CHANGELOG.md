@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.1.0] - 2026-12-24
+
+Bug fixes. Detail in
+[docs/release-notes-0.8.1.0.md](docs/release-notes-0.8.1.0.md).
+
+### Fixed
+
+- `CKM_AES_KEY_WRAP` wraps and unwraps keys of any length from 9 bytes, private keys
+  included (#87).
+- The TLS key and MAC derivations take a template with the length of the keys, as
+  NSS sends it.
+- An error from a `fail` rule of the control file ends the operation, so the client
+  can start again.
+- Private and secret keys answer `CKA_WRAP_WITH_TRUSTED` (always false).
+
 ## [0.8.0.0] - 2026-12-24
 
 A token for your own tests. Detail in
