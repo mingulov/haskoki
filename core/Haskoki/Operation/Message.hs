@@ -404,9 +404,10 @@ msgEffectParams mech initPa stored incoming
   | isPrehashMech mech, BS.null incoming = Right initPa
   | isPrehashMech mech = Left (mkDeny CKR_ARGUMENTS_BAD
       "pre-hash rows take no per-message parameters")
-  | otherwise = merged <$ checkMsgCipherParams mech merged
+  | otherwise = effective <$ checkMsgCipherParams mech merged
   where
     merged = nextParams stored incoming
+    effective = nextParams initPa merged
 
 -- | Length preflight for message accumulation: the monomorphic
 -- message entry over the open message's buffered bytes plus the
