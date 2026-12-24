@@ -326,8 +326,8 @@ int main(int argc, char **argv) {
   rv = tbl32->C_GetInfo(&info3);
   CHECK(rv == CKR_OK, "3.2 C_GetInfo ok");
   if (isProxy) /* the shim answers one version for all its tables */
-    CHECK(memcmp(&infoL, &info3, sizeof(CK_INFO)) == 0,
-          "GetInfo identical via legacy and 3.2");
+    CHECKX(memcmp(&infoL, &info3, sizeof(CK_INFO)) == 0,
+           "GetInfo identical via legacy and 3.2");
   else
     CHECKX(infoL.cryptokiVersion.major == 2 && infoL.cryptokiVersion.minor == 40 &&
                info3.cryptokiVersion.major == 3 && info3.cryptokiVersion.minor == 2,
