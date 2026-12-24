@@ -569,6 +569,51 @@ static void unwrapped_length(void) {
   }
 }
 
+/* Certificates and data objects answer the attributes that have a default
+ * in the standard, and a search finds them by it. */
+static void object_defaults(void) {
+  CK_OBJECT_CLASS data = CKO_DATA, cert = CKO_CERTIFICATE;
+  CK_CERTIFICATE_TYPE x509 = CKC_X_509;
+  CK_BYTE none = 0;
+  CK_ULONG category = CK_CERTIFICATE_CATEGORY_UNSPECIFIED;
+  CK_ATTRIBUTE d[] = {{CKA_CLASS, &data, sizeof(data)}, {CKA_LABEL, "bare", 4}};
+  CK_ATTRIBUTE c[] = {{CKA_CLASS, &cert, sizeof(cert)},
+                      {CKA_LABEL, "bare", 4},
+                      {CKA_CERTIFICATE_TYPE, &x509, sizeof(x509)},
+                      {CKA_SUBJECT, "subject", 7},
+                      {CKA_VALUE, "value", 5}};
+  CK_ATTRIBUTE want[] = {{CKA_APPLICATION, &none, 0},
+                         {CKA_VALUE, &none, 0},
+                         {CKA_TRUSTED, &bFalse, sizeof(bFalse)},
+                         {CKA_CERTIFICATE_CATEGORY, &category, sizeof(category)},
+                         {CKA_START_DATE, &none, 0},
+                         {CKA_END_DATE, &none, 0},
+                         {CKA_PUBLIC_KEY_INFO, &none, 0},
+                         {CKA_ID, &none, 0},
+                         {CKA_ISSUER, &none, 0},
+                         {CKA_SERIAL_NUMBER, &none, 0},
+                         {CKA_HASH_OF_SUBJECT_PUBLIC_KEY, &none, 0},
+                         {CKA_HASH_OF_ISSUER_PUBLIC_KEY, &none, 0}};
+  CK_OBJECT_HANDLE dh = 0, ch = 0;
+  CHECK_RV(f->C_CreateObject(s, d, COUNT(d), &dh), CKR_OK, "defaults: data object");
+  CHECK_RV(f->C_CreateObject(s, c, COUNT(c), &ch), CKR_OK, "defaults: certificate");
+  for (size_t i = 0; i < COUNT(want); i++) {
+    CK_OBJECT_HANDLE h = i < 2 ? dh : ch, got = 0;
+    CK_BYTE buf[16];
+    CK_ULONG n = 0;
+    CK_ATTRIBUTE a = {want[i].type, buf, sizeof(buf)};
+    CK_ATTRIBUTE q[] = {i < 2 ? d[0] : c[0], d[1], want[i]};
+    CHECK_RV(f->C_GetAttributeValue(s, h, &a, 1), CKR_OK, "defaults: read");
+    CHECK(a.ulValueLen == want[i].ulValueLen &&
+              memcmp(buf, want[i].pValue, want[i].ulValueLen) == 0,
+          "defaults: attribute 0x%lx, length %lu", want[i].type, a.ulValueLen);
+    CHECK_RV(f->C_FindObjectsInit(s, q, 3), CKR_OK, "defaults: find init");
+    CHECK_RV(f->C_FindObjects(s, &got, 1, &n), CKR_OK, "defaults: find");
+    CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "defaults: find final");
+    CHECK(n == 1 && got == h, "defaults: not found by 0x%lx", want[i].type);
+  }
+}
+
 /* A MAC of a wrong length is a length error, a wrong MAC of the right
  * length is not (5.1.6). */
 static void mac_length(void) {
@@ -788,6 +833,7 @@ int main(int argc, char **argv) {
   set_token();
   x509_range();
   unwrapped_length();
+  object_defaults();
   mac_length();
   hmac_length_parameter();
   gcm_iv();

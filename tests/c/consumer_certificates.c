@@ -509,7 +509,9 @@ static void leg_atomicity(void) {
     "atomicity-mixed-set-refused");
   STEP(read_exact(h, o, CKA_LABEL, (const CK_BYTE *)"atom", 4,
     "atomicity-label-intact"));
-  STEP(read_absent(h, o, CKA_TRUSTED, "atomicity-trusted-intact"));
+  STEP(read_bool(h, o, CKA_TRUSTED, CK_FALSE, "atomicity-trusted-intact"));
+  /* Absent means SHA-1, so it has no default to report. */
+  STEP(read_absent(h, o, CKA_NAME_HASH_ALGORITHM, "atomicity-hash-algorithm-absent"));
   CK_ATTRIBUTE contra[] = {
     {CKA_CLASS, &klass, sizeof klass},
     {CKA_CERTIFICATE_TYPE, &x509, sizeof x509},
