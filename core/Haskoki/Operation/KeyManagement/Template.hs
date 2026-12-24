@@ -251,7 +251,8 @@ secretKeyDomain kt
   -- RC4 keys are 1 to 256 bytes (the keygen row stops at its
   -- 255-byte frame).
   | kt == ckkRc4 = Just (DomainRange 1 256)
-  | otherwise = case [lens | (_, (_, t, lens, _)) <- keygenSweepSpecs, t == kt] of
+  | otherwise = case [lens | (_, (_, t, lens, _)) <- keygenSweepSpecs, t == kt]
+      ++ [lens | (t, lens) <- retiredKeyLens, t == kt] of
       KeygenFixed d : _ -> Just (DomainLengths [d])
       KeygenDiscrete ns : _ -> Just (DomainLengths ns)
       KeygenRange lo hi : _ -> Just (DomainRange lo hi)
@@ -641,30 +642,22 @@ keyBytesOf ost = case Map.lookup AttrValue (osAttrs ost) of
 
 -- | One sweep row: label (for refusal detail), key type,
 -- lengths, and whether the driver sets odd DES parity (FIPS
--- 46-3: DES, DES2, CDMF only).
+-- 46-3: DES and DES2 only).
 keygenSweepSpecs :: [(MechanismId, (String, Word64, KeygenLens, Bool))]
 keygenSweepSpecs =
   [ (desKeyGenMech, ("DES", ckkDes, KeygenFixed 8, True))
   , (des2KeyGenMech, ("DES2", ckkDes2, KeygenFixed 16, True))
-  , (cdmfKeyGenMech, ("CDMF", ckkCdmf, KeygenFixed 8, True))
   , (ideaKeyGenMech, ("IDEA", ckkIdea, KeygenFixed 16, False))
   , (seedKeyGenMech, ("SEED", ckkSeed, KeygenFixed 16, False))
-  , (skipjackKeyGenMech, ("SKIPJACK", ckkSkipjack, KeygenFixed 12, False))
-  , (batonKeyGenMech, ("BATON", ckkBaton, KeygenFixed 40, False))
-  , (juniperKeyGenMech, ("JUNIPER", ckkJuniper, KeygenFixed 40, False))
-  , (gost28147KeyGenMech, ("GOST28147", ckkGost28147, KeygenFixed 32, False))
-  , (salsa20KeyGenMech, ("SALSA20", ckkSalsa20, KeygenFixed 32, False))
   , (poly1305KeyGenMech, ("POLY1305", ckkPoly1305, KeygenFixed 32, False))
   , (ariaKeyGenMech, ("ARIA", ckkAria, KeygenDiscrete [16, 24, 32], False))
   , (camelliaKeyGenMech, ("CAMELLIA", ckkCamellia, KeygenDiscrete [16, 24, 32], False))
-  , (twofishKeyGenMech, ("TWOFISH", ckkTwofish, KeygenDiscrete [16, 24, 32], False))
   , (aesXtsKeyGenMech, ("AES-XTS", ckkAesXts, KeygenDiscrete [32, 64], False))
   , (castKeyGenMech, ("CAST", ckkCast, KeygenRange 1 8, False))
   , (cast3KeyGenMech, ("CAST3", ckkCast3, KeygenRange 1 8, False))
   , (cast128KeyGenMech, ("CAST128", ckkCast128, KeygenRange 1 16, False))
   , (rc2KeyGenMech, ("RC2", ckkRc2, KeygenRange 1 128, False))
   , (rc4KeyGenMech, ("RC4", ckkRc4, KeygenRange 1 255, False))
-  , (rc5KeyGenMech, ("RC5", ckkRc5, KeygenRange 1 255, False))
   , (blowfishKeyGenMech, ("BLOWFISH", ckkBlowfish, KeygenRange 4 56, False))
   , (hkdfKeyGenMech, ("HKDF", ckkHkdf, KeygenRange 1 255, False))
   , (sha1KeyGenMech, ("SHA-1-HMAC", ckkSha1Hmac, KeygenRange 1 1024, False))
@@ -674,7 +667,6 @@ keygenSweepSpecs =
   , (sha512KeyGenMech, ("SHA512-HMAC", ckkSha512Hmac, KeygenRange 1 1024, False))
   , (sha512_224KeyGenMech, ("SHA512/224-HMAC", ckkSha512_224Hmac, KeygenRange 1 1024, False))
   , (sha512_256KeyGenMech, ("SHA512/256-HMAC", ckkSha512_256Hmac, KeygenRange 1 1024, False))
-  , (sha512TKeyGenMech, ("SHA512/t-HMAC", ckkSha512THmac, KeygenRange 1 1024, False))
   , (sha3_224KeyGenMech, ("SHA3-224-HMAC", ckkSha3_224Hmac, KeygenRange 1 1024, False))
   , (sha3_256KeyGenMech, ("SHA3-256-HMAC", ckkSha3_256Hmac, KeygenRange 1 1024, False))
   , (sha3_384KeyGenMech, ("SHA3-384-HMAC", ckkSha3_384Hmac, KeygenRange 1 1024, False))
@@ -683,6 +675,22 @@ keygenSweepSpecs =
   , (blake2b256KeyGenMech, ("BLAKE2B-256-HMAC", ckkBlake2b256Hmac, KeygenRange 1 1024, False))
   , (blake2b384KeyGenMech, ("BLAKE2B-384-HMAC", ckkBlake2b384Hmac, KeygenRange 1 1024, False))
   , (blake2b512KeyGenMech, ("BLAKE2B-512-HMAC", ckkBlake2b512Hmac, KeygenRange 1 1024, False))
+  ]
+
+-- | Key types that no listed mechanism uses, so none generates
+-- them. Objects of these types still create, read and derive, with
+-- the lengths that 0.8 generated.
+retiredKeyLens :: [(Word64, KeygenLens)]
+retiredKeyLens =
+  [ (ckkCdmf, KeygenFixed 8)
+  , (ckkSkipjack, KeygenFixed 12)
+  , (ckkBaton, KeygenFixed 40)
+  , (ckkJuniper, KeygenFixed 40)
+  , (ckkGost28147, KeygenFixed 32)
+  , (ckkSalsa20, KeygenFixed 32)
+  , (ckkTwofish, KeygenDiscrete [16, 24, 32])
+  , (ckkRc5, KeygenRange 1 255)
+  , (ckkSha512THmac, KeygenRange 1 1024)
   ]
 
 -- | Plan one table-driven keygen: the template check fixes the

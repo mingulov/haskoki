@@ -272,7 +272,6 @@ caseCurated = do
     , MechanismId Gen.ckm_DES3_CBC_PAD
     , MechanismId Gen.ckm_DES3_CMAC_GENERAL
     , MechanismId Gen.ckm_DES3_CMAC
-    , MechanismId Gen.ckm_CDMF_KEY_GEN
     , MechanismId Gen.ckm_DES_OFB64
     , MechanismId Gen.ckm_DES_CFB64
     , MechanismId Gen.ckm_DES_CFB8
@@ -327,7 +326,6 @@ caseCurated = do
     , MechanismId Gen.ckm_CAST128_ECB
     , MechanismId Gen.ckm_CAST128_CBC
     , MechanismId Gen.ckm_CAST128_CBC_PAD
-    , MechanismId Gen.ckm_RC5_KEY_GEN
     , MechanismId Gen.ckm_IDEA_KEY_GEN
     , MechanismId Gen.ckm_IDEA_ECB
     , MechanismId Gen.ckm_IDEA_CBC
@@ -376,7 +374,6 @@ caseCurated = do
     , MechanismId Gen.ckm_SP800_108_FEEDBACK_KDF
     , MechanismId Gen.ckm_SP800_108_DOUBLE_PIPELINE_KDF
     , MechanismId Gen.ckm_PKCS5_PBKD2
-    , MechanismId Gen.ckm_WTLS_PRE_MASTER_KEY_GEN
     , MechanismId Gen.ckm_TLS12_KDF
     , MechanismId Gen.ckm_TLS12_MASTER_KEY_DERIVE
     , MechanismId Gen.ckm_TLS12_KEY_AND_MAC_DERIVE
@@ -406,8 +403,6 @@ caseCurated = do
     , MechanismId Gen.ckm_SEED_CBC_PAD
     , MechanismId Gen.ckm_SEED_ECB_ENCRYPT_DATA
     , MechanismId Gen.ckm_SEED_CBC_ENCRYPT_DATA
-    , MechanismId Gen.ckm_SKIPJACK_KEY_GEN
-    , MechanismId Gen.ckm_BATON_KEY_GEN
     , MechanismId Gen.ckm_EC_KEY_PAIR_GEN
     , MechanismId Gen.ckm_ECDSA
     , MechanismId Gen.ckm_ECDSA_SHA1
@@ -426,7 +421,6 @@ caseCurated = do
     , MechanismId Gen.ckm_EC_EDWARDS_KEY_PAIR_GEN
     , MechanismId Gen.ckm_EC_MONTGOMERY_KEY_PAIR_GEN
     , MechanismId Gen.ckm_EDDSA
-    , MechanismId Gen.ckm_JUNIPER_KEY_GEN
     , MechanismId Gen.ckm_AES_XTS
     , MechanismId Gen.ckm_AES_XTS_KEY_GEN
     , MechanismId Gen.ckm_AES_KEY_GEN
@@ -446,7 +440,6 @@ caseCurated = do
     , MechanismId Gen.ckm_AES_GMAC
     , MechanismId Gen.ckm_BLOWFISH_KEY_GEN
     , MechanismId Gen.ckm_BLOWFISH_CBC
-    , MechanismId Gen.ckm_TWOFISH_KEY_GEN
     , MechanismId Gen.ckm_BLOWFISH_CBC_PAD
     , MechanismId Gen.ckm_DES_ECB_ENCRYPT_DATA
     , MechanismId Gen.ckm_DES_CBC_ENCRYPT_DATA
@@ -454,7 +447,6 @@ caseCurated = do
     , MechanismId Gen.ckm_DES3_CBC_ENCRYPT_DATA
     , MechanismId Gen.ckm_AES_ECB_ENCRYPT_DATA
     , MechanismId Gen.ckm_AES_CBC_ENCRYPT_DATA
-    , MechanismId Gen.ckm_GOST28147_KEY_GEN
     , MechanismId Gen.ckm_CHACHA20_KEY_GEN
     , MechanismId Gen.ckm_CHACHA20
     , MechanismId Gen.ckm_POLY1305_KEY_GEN
@@ -478,7 +470,6 @@ caseCurated = do
     , MechanismId Gen.ckm_SHA512_KEY_GEN
     , MechanismId Gen.ckm_SHA512_224_KEY_GEN
     , MechanismId Gen.ckm_SHA512_256_KEY_GEN
-    , MechanismId Gen.ckm_SHA512_T_KEY_GEN
     , MechanismId Gen.ckm_BLAKE2B_160
     , MechanismId Gen.ckm_BLAKE2B_160_HMAC
     , MechanismId Gen.ckm_BLAKE2B_160_HMAC_GENERAL
@@ -503,7 +494,6 @@ caseCurated = do
     , MechanismId Gen.ckm_HKDF_DERIVE
     , MechanismId Gen.ckm_HKDF_DATA
     , MechanismId Gen.ckm_HKDF_KEY_GEN
-    , MechanismId Gen.ckm_SALSA20_KEY_GEN
     , MechanismId Gen.ckm_IKE2_PRF_PLUS_DERIVE
     , MechanismId Gen.ckm_IKE_PRF_DERIVE
     , MechanismId Gen.ckm_IKE1_PRF_DERIVE
@@ -552,11 +542,11 @@ caseJsonProjection = do
   -- verbatim (the AES-CBC pin extends to the promoted routes).
   mapM_ (\line -> assertBool ("reviewed line present: " ++ T.unpack line)
     (line `elem` dumpLines)) expectedHead
-  -- schema + 338 behavior + 126 catalog-only + catalog line.
+  -- schema + 328 behavior + 136 catalog-only + catalog line.
   assertEqual "dump line count" 466 (length dumpLines)
-  assertEqual "behavior line count" 338
+  assertEqual "behavior line count" 328
     (length (filter ("mech|" `T.isPrefixOf`) dumpLines))
-  assertEqual "catalog-only line count" 126
+  assertEqual "catalog-only line count" 136
     (length (filter ("inv|" `T.isPrefixOf`) dumpLines))
   catalogLine <- case reverse dumpLines of
     (c : _) -> pure c
@@ -1086,7 +1076,7 @@ caseCatalogOnlyNeverExecutes = do
         ]
       allOps = [minBound .. maxBound] :: [Operation]
       reg = curatedRegistry
-  assertEqual "guard covers every catalog row" 126 (length invIds)
+  assertEqual "guard covers every catalog row" 136 (length invIds)
   mapM_ (checkOne reg allOps) invIds
   where
     parseHex w = case reads (T.unpack w) :: [(Word, String)] of

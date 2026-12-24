@@ -49,7 +49,6 @@ data GenArgs
   | GenDhKeypairSized !Int !ByteString
   | GenParityBytes !Int
   | GenTlsPremaster !Word8 !Word8
-  | GenWtlsPremaster !Word8 !Int
   | GenPbkd2 !Int
   | GenPbe !Int
   deriving (Eq, Show)
@@ -64,7 +63,7 @@ data GenArgs
 -- parameters (@len:u32be DER@), 11 odd-parity secret bytes
 -- (@len:u8@: DES/DES2/CDMF set parity per FIPS 46-3), 12
 -- TLS/SSL3 pre-master (@major:u8 minor:u8@, fixed 48 bytes),
--- 13 WTLS pre-master (@ver:u8 len:u8@), 14 PBKD2 derived key
+-- 14 PBKD2 derived key
 -- (@len:u16be@: the shared ceiling exceeds one byte), 15
 -- Montgomery keypair curve name (curve bytes), 16 PBE derived
 -- key (@len:u8@: fixed 16\/24 widths).
@@ -88,7 +87,6 @@ encodeGenArgs args = case args of
     BS.singleton 17 <> u16be bits <> u32be (BS.length der) <> der
   GenParityBytes n -> BS.singleton 11 <> BS.singleton (fromIntegral n)
   GenTlsPremaster major minor -> BS.singleton 12 <> BS.pack [major, minor]
-  GenWtlsPremaster ver n -> BS.singleton 13 <> BS.pack [ver, fromIntegral n]
   GenPbkd2 n -> BS.singleton 14 <> u16be n
   GenPbe n -> BS.singleton 16 <> BS.singleton (fromIntegral n)
 
@@ -148,9 +146,6 @@ decodeGenArgs bs = case BS.uncons bs of
     _ -> Nothing
   Just (12, rest) -> case BS.unpack rest of
     [major, minor] -> Just (GenTlsPremaster major minor)
-    _ -> Nothing
-  Just (13, rest) -> case BS.unpack rest of
-    [ver, n] -> Just (GenWtlsPremaster ver (fromIntegral n))
     _ -> Nothing
   Just (14, rest) -> case BS.unpack rest of
     [hi, lo] -> Just (GenPbkd2 (fromIntegral hi * 256 + fromIntegral lo))

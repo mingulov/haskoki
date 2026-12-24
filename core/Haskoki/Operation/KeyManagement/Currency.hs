@@ -210,7 +210,6 @@ keyPairCompatible (PwGenerateKey _) (FxGenerateKey _ _ input) =
     Just (GenBytes _) -> True
     Just (GenParityBytes _) -> True
     Just (GenTlsPremaster _ _) -> True
-    Just (GenWtlsPremaster _ _) -> True
     Just (GenPbkd2 _) -> True
     Just (GenDsaParams _ _) -> True
     Just (GenPbe _) -> True

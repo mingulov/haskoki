@@ -553,33 +553,6 @@ planTlsPremaster st mech params tmpl = case BS.unpack params of
       , FxGenerateKey mech params (encodeGenArgs (GenTlsPremaster major minor))
       )
 
--- | Plan a WTLS pre-master keygen: the 1-byte version parameter
--- is required and leads a variable-length (20-255 byte) generic
--- secret. The validated params ride the effect for replays.
-planWtlsPremaster
-  :: SessionState -> MechanismId -> ByteString
-  -> [(AttributeType, AttributeValue)]
-  -> Either KeyDeny (PendingWork, CryptoEffect)
-planWtlsPremaster st mech params tmpl = case BS.unpack params of
-  [ver] -> case checkKeyTemplate ckoSecretKey ckkGenericSecret tmpl of
-    Left deny -> Left deny
-    Right attrs -> case Map.lookup AttrValueLen attrs of
-      Just (ValULong n)
-        | n >= 20 && n <= 255 -> Right (effect attrs ver (fromIntegral n))
-        | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-            ("WTLS pre-master length must be 20 to 255 bytes: " ++ show n))
-      Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        "WTLS pre-master value length is malformed")
-      Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-        "WTLS pre-master keygen needs CKA_VALUE_LEN")
-  _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
-    "WTLS pre-master needs a 1-byte version")
-  where
-    effect attrs ver n =
-      ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-      , FxGenerateKey mech params (encodeGenArgs (GenWtlsPremaster ver n))
-      )
-
 -- | Plan a PBKD2 keygen: the @pbkd2-params\/2@ frame (PRF code,
 -- iterations, salt, inline password) is required and validated
 -- before the template. The target is any secret key type that
@@ -805,7 +778,6 @@ planGenerateKey rules model st mech params tmpl =
       | not (BS.null params)
       , mech /= tlsPremasterKeyGenMech
       , mech /= ssl3PremasterKeyGenMech
-      , mech /= wtlsPremasterKeyGenMech
       , mech /= pbkd2KeyGenMech
       , mech /= pbeDes3KeyGenMech
       , mech /= pbeDes2KeyGenMech
@@ -822,7 +794,6 @@ planGenerateKey rules model st mech params tmpl =
             "keygen takes no mechanism params")
       | mech == tlsPremasterKeyGenMech = planTlsPremaster st mech params tmpl
       | mech == ssl3PremasterKeyGenMech = planTlsPremaster st mech params tmpl
-      | mech == wtlsPremasterKeyGenMech = planWtlsPremaster st mech params tmpl
       | mech == pbkd2KeyGenMech = planPbkd2Gen st mech params tmpl
       | mech == pbeDes3KeyGenMech = planPbeGen st mech params tmpl
       | mech == pbeDes2KeyGenMech = planPbeGen st mech params tmpl

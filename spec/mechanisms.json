@@ -11176,28 +11176,14 @@
       "canonical_name": "CKM_CDMF_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 8,
-        "max_key_size": 8
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; fixed 8-byte CKK_CDMF keys with parity bits set per FIPS 46-3 (driver-side, both backends). Weak keys may mint (token-dependent per the standard). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x00000140",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-8-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_CDMF_KEY_GEN",
@@ -11206,41 +11192,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -17304,28 +17270,14 @@
       "canonical_name": "CKM_RC5_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 1,
-        "max_key_size": 255
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL (wordsize/rounds params live on the cipher ops, not keygen); the length arrives via CKA_VALUE_LEN (1-255 bytes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x00000330",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-1-255-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_RC5_KEY_GEN",
@@ -17334,41 +17286,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -21612,28 +21544,14 @@
       "canonical_name": "CKM_WTLS_PRE_MASTER_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 20,
-        "max_key_size": 255
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: the 1-byte version parameter is required and leads a variable-length (20-255 byte) CKK_GENERIC_SECRET key; CKA_VALUE_LEN is required. Planner pinned (KeyManagementSpec caseTlsPremasterKeygen/caseSsl3PremasterKeygen/caseWtlsPremasterKeygen + DecodedRequestSpec casePremasterViaC); backends mint the random tail under TLS-PRE-MASTER/WTLS-PRE-MASTER labels (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x000003d0",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-20-255-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "ck-byte/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_WTLS_PRE_MASTER_KEY_GEN",
@@ -21642,41 +21560,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -25086,28 +24984,14 @@
       "canonical_name": "CKM_SKIPJACK_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 12,
-        "max_key_size": 12
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; fixed 12-byte CKK_SKIPJACK MEK per the key-object table (content opaque: cipher unserved). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x00001000",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-12-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_SKIPJACK_KEY_GEN",
@@ -25116,41 +25000,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -25674,28 +25538,14 @@
       "canonical_name": "CKM_BATON_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 40,
-        "max_key_size": 40
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; fixed 40-byte CKK_BATON MEK. The 160 checksum bits mint random: the checksum algorithm is not in the standard. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x00001030",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-40-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_BATON_KEY_GEN",
@@ -25704,41 +25554,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -27858,28 +27688,14 @@
       "canonical_name": "CKM_JUNIPER_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 40,
-        "max_key_size": 40
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; fixed 40-byte CKK_JUNIPER MEK. The 160 checksum bits mint random: the checksum algorithm is not in the standard. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x00001060",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-40-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_JUNIPER_KEY_GEN",
@@ -27888,41 +27704,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -30347,28 +30143,14 @@
       "canonical_name": "CKM_TWOFISH_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 16,
-        "max_key_size": 32
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (16/24/32 bytes: the three Twofish key sizes). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x00001092",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-16-24-32-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_TWOFISH_KEY_GEN",
@@ -30377,41 +30159,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -31309,28 +31071,14 @@
       "canonical_name": "CKM_GOST28147_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 32,
-        "max_key_size": 32
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; fixed 32-byte CKK_GOST28147 keys (little-endian order per the key table). CKA_GOST28147_PARAMS is unserved. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x00001220",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-32-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_GOST28147_KEY_GEN",
@@ -31339,41 +31087,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -33943,28 +33671,14 @@
       "canonical_name": "CKM_SHA512_T_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 1,
-        "max_key_size": 1024
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via CKA_VALUE_LEN (1-1024 bytes). HMAC keygens take a VALUE_LEN-sized key per the standard, not the digest width. Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x0000400a",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-1-255-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_SHA512_T_KEY_GEN",
@@ -33973,41 +33687,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },
@@ -36395,28 +36089,14 @@
       "canonical_name": "CKM_SALSA20_KEY_GEN",
       "family": "keygen",
       "mechanism_info": {
-        "flags": [
-          "CKF_GENERATE"
-        ],
-        "key_size_unit": "bytes",
-        "min_key_size": 32,
-        "max_key_size": 32
+        "flags": [],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
       },
-      "notes": "Reviewed: mechanism parameters are NULL; fixed 32-byte CKK_SALSA20 keys (256 bits). Planner pinned (KeyManagementSpec caseKeygenSweep); backends mirror bounds (SyntheticSpec caseKeygen, OpenSSLSpec caseSymKeygen sweep legs). Real execution is libctx DRBG bytes; synthetic is the seeded PRF stream.",
+      "notes": "Not served since 0.9: no listed mechanism uses such a key. Objects of the key type still create, read and derive, and keys that 0.8 generated stay in the token.",
       "numeric_id": "0x0000402d",
-      "routes": [
-        {
-          "acceptance_cases": [
-            "A37"
-          ],
-          "key_constraints": [
-            "value-len-32-bytes"
-          ],
-          "operation": "generate-key",
-          "output_rule": "synthetic-keygen/v1",
-          "parameter_codec": "no-params/1"
-        }
-      ],
+      "routes": [],
       "source_refs": [
         {
           "section": "pkcs11.h:CKM_SALSA20_KEY_GEN",
@@ -36425,41 +36105,21 @@
       ],
       "support": {
         "abi": "planned",
-        "behavior": "tested",
-        "synthetic": "tested",
-        "real": "tested",
+        "behavior": "unsupported-with-reason",
+        "synthetic": "unsupported-with-reason",
+        "real": "unsupported-with-reason",
         "recovery": "not-applicable"
       },
       "test_evidence": [
         {
-          "artifact": "haskoki-model-tests/KeyManagementSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-model-tests/RegistrySpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A40"
-        },
-        {
-          "artifact": "haskoki-engine-tests/SyntheticSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "artifact": "haskoki-engine-tests/OpenSSLSpec",
-          "build_id": "keygen-sweep",
-          "case_id": "A37"
-        },
-        {
-          "case_id": "A42",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         },
         {
-          "case_id": "A42",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
-          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+          "case_id": "A42"
         }
       ]
     },

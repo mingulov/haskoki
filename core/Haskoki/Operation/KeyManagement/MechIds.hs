@@ -11,24 +11,16 @@ module Haskoki.Operation.KeyManagement.MechIds
   , genericSecretKeygenMaxBytes
   , desKeyGenMech
   , des2KeyGenMech
-  , cdmfKeyGenMech
   , castKeyGenMech
   , cast3KeyGenMech
   , cast128KeyGenMech
   , rc2KeyGenMech
   , rc4KeyGenMech
-  , rc5KeyGenMech
   , ideaKeyGenMech
-  , skipjackKeyGenMech
-  , batonKeyGenMech
-  , juniperKeyGenMech
   , blowfishKeyGenMech
-  , twofishKeyGenMech
-  , gost28147KeyGenMech
   , seedKeyGenMech
   , ariaKeyGenMech
   , camelliaKeyGenMech
-  , salsa20KeyGenMech
   , poly1305KeyGenMech
   , aesXtsKeyGenMech
   , hkdfKeyGenMech
@@ -39,7 +31,6 @@ module Haskoki.Operation.KeyManagement.MechIds
   , sha512KeyGenMech
   , sha512_224KeyGenMech
   , sha512_256KeyGenMech
-  , sha512TKeyGenMech
   , sha3_224KeyGenMech
   , sha3_256KeyGenMech
   , sha3_384KeyGenMech
@@ -49,7 +40,6 @@ module Haskoki.Operation.KeyManagement.MechIds
   , blake2b384KeyGenMech
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
-  , wtlsPremasterKeyGenMech
   , pbkd2KeyGenMech
   , pbeDes3KeyGenMech
   , pbeDes2KeyGenMech
@@ -146,10 +136,6 @@ desKeyGenMech = MechanismId ckm_DES_KEY_GEN
 des2KeyGenMech :: MechanismId
 des2KeyGenMech = MechanismId ckm_DES2_KEY_GEN
 
--- | @CKM_CDMF_KEY_GEN@ (generated id, resolved by name).
-cdmfKeyGenMech :: MechanismId
-cdmfKeyGenMech = MechanismId ckm_CDMF_KEY_GEN
-
 -- | @CKM_CAST_KEY_GEN@ (generated id, resolved by name).
 castKeyGenMech :: MechanismId
 castKeyGenMech = MechanismId ckm_CAST_KEY_GEN
@@ -170,37 +156,13 @@ rc2KeyGenMech = MechanismId ckm_RC2_KEY_GEN
 rc4KeyGenMech :: MechanismId
 rc4KeyGenMech = MechanismId ckm_RC4_KEY_GEN
 
--- | @CKM_RC5_KEY_GEN@ (generated id, resolved by name).
-rc5KeyGenMech :: MechanismId
-rc5KeyGenMech = MechanismId ckm_RC5_KEY_GEN
-
 -- | @CKM_IDEA_KEY_GEN@ (generated id, resolved by name).
 ideaKeyGenMech :: MechanismId
 ideaKeyGenMech = MechanismId ckm_IDEA_KEY_GEN
 
--- | @CKM_SKIPJACK_KEY_GEN@ (generated id, resolved by name).
-skipjackKeyGenMech :: MechanismId
-skipjackKeyGenMech = MechanismId ckm_SKIPJACK_KEY_GEN
-
--- | @CKM_BATON_KEY_GEN@ (generated id, resolved by name).
-batonKeyGenMech :: MechanismId
-batonKeyGenMech = MechanismId ckm_BATON_KEY_GEN
-
--- | @CKM_JUNIPER_KEY_GEN@ (generated id, resolved by name).
-juniperKeyGenMech :: MechanismId
-juniperKeyGenMech = MechanismId ckm_JUNIPER_KEY_GEN
-
 -- | @CKM_BLOWFISH_KEY_GEN@ (generated id, resolved by name).
 blowfishKeyGenMech :: MechanismId
 blowfishKeyGenMech = MechanismId ckm_BLOWFISH_KEY_GEN
-
--- | @CKM_TWOFISH_KEY_GEN@ (generated id, resolved by name).
-twofishKeyGenMech :: MechanismId
-twofishKeyGenMech = MechanismId ckm_TWOFISH_KEY_GEN
-
--- | @CKM_GOST28147_KEY_GEN@ (generated id, resolved by name).
-gost28147KeyGenMech :: MechanismId
-gost28147KeyGenMech = MechanismId ckm_GOST28147_KEY_GEN
 
 -- | @CKM_SEED_KEY_GEN@ (generated id, resolved by name).
 seedKeyGenMech :: MechanismId
@@ -213,10 +175,6 @@ ariaKeyGenMech = MechanismId ckm_ARIA_KEY_GEN
 -- | @CKM_CAMELLIA_KEY_GEN@ (generated id, resolved by name).
 camelliaKeyGenMech :: MechanismId
 camelliaKeyGenMech = MechanismId ckm_CAMELLIA_KEY_GEN
-
--- | @CKM_SALSA20_KEY_GEN@ (generated id, resolved by name).
-salsa20KeyGenMech :: MechanismId
-salsa20KeyGenMech = MechanismId ckm_SALSA20_KEY_GEN
 
 -- | @CKM_POLY1305_KEY_GEN@ (generated id, resolved by name).
 poly1305KeyGenMech :: MechanismId
@@ -258,10 +216,6 @@ sha512_224KeyGenMech = MechanismId ckm_SHA512_224_KEY_GEN
 sha512_256KeyGenMech :: MechanismId
 sha512_256KeyGenMech = MechanismId ckm_SHA512_256_KEY_GEN
 
--- | @CKM_SHA512_T_KEY_GEN@ (generated id, resolved by name).
-sha512TKeyGenMech :: MechanismId
-sha512TKeyGenMech = MechanismId ckm_SHA512_T_KEY_GEN
-
 -- | @CKM_SHA3_224_KEY_GEN@ (generated id, resolved by name).
 sha3_224KeyGenMech :: MechanismId
 sha3_224KeyGenMech = MechanismId ckm_SHA3_224_KEY_GEN
@@ -297,10 +251,6 @@ ssl3PremasterKeyGenMech = MechanismId ckm_SSL3_PRE_MASTER_KEY_GEN
 -- | @CKM_TLS_PRE_MASTER_KEY_GEN@ (generated id, resolved by name).
 tlsPremasterKeyGenMech :: MechanismId
 tlsPremasterKeyGenMech = MechanismId ckm_TLS_PRE_MASTER_KEY_GEN
-
--- | @CKM_WTLS_PRE_MASTER_KEY_GEN@ (generated id, resolved by name).
-wtlsPremasterKeyGenMech :: MechanismId
-wtlsPremasterKeyGenMech = MechanismId ckm_WTLS_PRE_MASTER_KEY_GEN
 
 -- | @CKM_PKCS5_PBKD2@ (generated id, resolved by name): the PBKDF2
 -- key-generation mechanism (the v2 frame carries the password

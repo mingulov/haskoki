@@ -130,24 +130,16 @@ module Haskoki.Operation.KeyManagement
   , genericSecretKeyGenMech
   , desKeyGenMech
   , des2KeyGenMech
-  , cdmfKeyGenMech
   , castKeyGenMech
   , cast3KeyGenMech
   , cast128KeyGenMech
   , rc2KeyGenMech
   , rc4KeyGenMech
-  , rc5KeyGenMech
   , ideaKeyGenMech
-  , skipjackKeyGenMech
-  , batonKeyGenMech
-  , juniperKeyGenMech
   , blowfishKeyGenMech
-  , twofishKeyGenMech
-  , gost28147KeyGenMech
   , seedKeyGenMech
   , ariaKeyGenMech
   , camelliaKeyGenMech
-  , salsa20KeyGenMech
   , poly1305KeyGenMech
   , aesXtsKeyGenMech
   , hkdfKeyGenMech
@@ -158,7 +150,6 @@ module Haskoki.Operation.KeyManagement
   , sha512KeyGenMech
   , sha512_224KeyGenMech
   , sha512_256KeyGenMech
-  , sha512TKeyGenMech
   , sha3_224KeyGenMech
   , sha3_256KeyGenMech
   , sha3_384KeyGenMech
@@ -168,7 +159,6 @@ module Haskoki.Operation.KeyManagement
   , blake2b384KeyGenMech
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
-  , wtlsPremasterKeyGenMech
   , pbkd2KeyGenMech
   , pbeDes3KeyGenMech
   , pbeDes2KeyGenMech

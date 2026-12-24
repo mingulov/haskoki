@@ -446,7 +446,6 @@ import Haskoki.Operation.KeyManagement
   , rsaKeyPairGenMech
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
-  , wtlsPremasterKeyGenMech
   , pbkd2KeyGenMech
   , pbeDes3KeyGenMech
   , pbeDes2KeyGenMech
@@ -800,7 +799,6 @@ runEffect env resolve fx = case fx of
     | not (BS.null params)
     , mech /= tlsPremasterKeyGenMech
     , mech /= ssl3PremasterKeyGenMech
-    , mech /= wtlsPremasterKeyGenMech
     , mech /= pbkd2KeyGenMech
     , mech /= pbeDes3KeyGenMech
     , mech /= pbeDes2KeyGenMech
@@ -843,9 +841,6 @@ runEffect env resolve fx = case fx of
             | m == tlsPremasterKeyGenMech || m == ssl3PremasterKeyGenMech ->
                 toPrefixedPair (BS.pack [major, minor])
                   <$> generateKey env (GenSym "TLS-PRE-MASTER" 46)
-          (m, GenWtlsPremaster ver n) | m == wtlsPremasterKeyGenMech ->
-            toPrefixedPair (BS.singleton ver)
-              <$> generateKey env (GenSym "WTLS-PRE-MASTER" (n - 1))
           (m, GenPbkd2 n) | m == pbkd2KeyGenMech ->
             case decodePbkd2Params params of
               Just (stem, iters, salt, pwd) -> case rsaDigest stem of

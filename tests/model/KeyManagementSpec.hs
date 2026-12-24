@@ -58,7 +58,6 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Keygen refuses a mechanism that makes no key" caseKeygenForeignMechanism
   , testCase "TLS pre-master keygen embeds the client version" caseTlsPremasterKeygen
   , testCase "SSL3 pre-master keygen embeds the client version" caseSsl3PremasterKeygen
-  , testCase "WTLS pre-master keygen embeds the version byte" caseWtlsPremasterKeygen
   , testCase "PBKD2 keygen derives deterministic material" casePbkd2Keygen
   , testCase "ChaCha20 keygen mints 32 bytes" caseChacha20Keygen
   , testCase "AES keygen refuses PQC wrap flags" caseAesKeygenEncapsulate

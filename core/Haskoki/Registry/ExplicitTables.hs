@@ -185,25 +185,17 @@ keygenSweepDescs = map mkSweep keygenSweepRows
     keygenSweepRows =
       [ ("CKM_DES_KEY_GEN", allBaselines, KeyBytes, 8, 8)
       , ("CKM_DES2_KEY_GEN", allBaselines, KeyBytes, 16, 16)
-      , ("CKM_CDMF_KEY_GEN", allBaselines, KeyBytes, 8, 8)
       , ("CKM_IDEA_KEY_GEN", allBaselines, KeyBytes, 16, 16)
       , ("CKM_SEED_KEY_GEN", allBaselines, KeyBytes, 16, 16)
-      , ("CKM_SKIPJACK_KEY_GEN", allBaselines, KeyBytes, 12, 12)
-      , ("CKM_BATON_KEY_GEN", allBaselines, KeyBytes, 40, 40)
-      , ("CKM_JUNIPER_KEY_GEN", allBaselines, KeyBytes, 40, 40)
-      , ("CKM_GOST28147_KEY_GEN", allBaselines, KeyBytes, 32, 32)
-      , ("CKM_SALSA20_KEY_GEN", v3, KeyBytes, 32, 32)
       , ("CKM_POLY1305_KEY_GEN", v3, KeyBytes, 32, 32)
       , ("CKM_ARIA_KEY_GEN", allBaselines, KeyBytes, 16, 32)
       , ("CKM_CAMELLIA_KEY_GEN", allBaselines, KeyBytes, 16, 32)
-      , ("CKM_TWOFISH_KEY_GEN", allBaselines, KeyBytes, 16, 32)
       , ("CKM_AES_XTS_KEY_GEN", allBaselines, KeyBytes, 32, 64)
       , ("CKM_CAST_KEY_GEN", allBaselines, KeyBytes, 1, 8)
       , ("CKM_CAST3_KEY_GEN", allBaselines, KeyBytes, 1, 8)
       , ("CKM_CAST128_KEY_GEN", allBaselines, KeyBytes, 1, 16)
       , ("CKM_RC2_KEY_GEN", allBaselines, KeyBits, 8, 1024)
       , ("CKM_RC4_KEY_GEN", allBaselines, KeyBits, 8, 2040)
-      , ("CKM_RC5_KEY_GEN", allBaselines, KeyBytes, 1, 255)
       , ("CKM_BLOWFISH_KEY_GEN", allBaselines, KeyBytes, 4, 56)
       , ("CKM_HKDF_KEY_GEN", v3, KeyBytes, 1, 255)
       , ("CKM_SHA_1_KEY_GEN", v3, KeyBytes, 1, 1024)
@@ -213,7 +205,6 @@ keygenSweepDescs = map mkSweep keygenSweepRows
       , ("CKM_SHA512_KEY_GEN", v3, KeyBytes, 1, 1024)
       , ("CKM_SHA512_224_KEY_GEN", v3, KeyBytes, 1, 1024)
       , ("CKM_SHA512_256_KEY_GEN", v3, KeyBytes, 1, 1024)
-      , ("CKM_SHA512_T_KEY_GEN", v3, KeyBytes, 1, 1024)
       , ("CKM_SHA3_224_KEY_GEN", v3, KeyBytes, 1, 1024)
       , ("CKM_SHA3_256_KEY_GEN", v3, KeyBytes, 1, 1024)
       , ("CKM_SHA3_384_KEY_GEN", v3, KeyBytes, 1, 1024)
@@ -225,7 +216,7 @@ keygenSweepDescs = map mkSweep keygenSweepRows
 
 -- | The pre-master keygens (slice 11a, phase 2): unlike the
 -- sweep, these take mechanism parameters (the client version:
--- @CK_VERSION@ for TLS/SSL3, one @CK_BYTE@ for WTLS), and the
+-- @CK_VERSION@ for TLS/SSL3), and the
 -- version bytes lead the generic secret.
 premasterDescs :: [Descriptor]
 premasterDescs =
@@ -235,9 +226,6 @@ premasterDescs =
   , (promotedDesc "CKM_SSL3_PRE_MASTER_KEY_GEN" allBaselines FamilyKeyGen
       (ParameterCodec "ck-version" 1) [synthRoute OpGenerateKey "CKM_SSL3_PRE_MASTER_KEY_GEN"]
       KeyBytes 48 48)
-  , (promotedDesc "CKM_WTLS_PRE_MASTER_KEY_GEN" allBaselines FamilyKeyGen
-      (ParameterCodec "ck-byte" 1) [synthRoute OpGenerateKey "CKM_WTLS_PRE_MASTER_KEY_GEN"]
-      KeyBytes 20 255)
   ]
 
 dECKeyPairGen :: Descriptor
