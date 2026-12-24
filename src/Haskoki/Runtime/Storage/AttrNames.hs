@@ -78,6 +78,8 @@ attrName t = case t of
   AttrTrusted -> "trusted"
   -- Never stored ("Haskoki.Object.TemplateValidation.dropUnkept").
   AttrWrapWithTrusted -> "wrap_with_trusted"
+  -- Never stored: reads derive it from the key.
+  AttrValueBits -> "value_bits"
   AttrCertificateCategory -> "certificate_category"
   AttrStartDate -> "start_date"
   AttrEndDate -> "end_date"
@@ -224,6 +226,7 @@ decodeAttrValue t j = case t of
   AttrSeed -> bytesOf j
   AttrTrusted -> boolOf j
   AttrWrapWithTrusted -> Nothing
+  AttrValueBits -> Nothing
   AttrCertificateCategory -> ulongOf j
   AttrStartDate -> bytesOf j
   AttrEndDate -> bytesOf j

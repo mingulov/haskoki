@@ -850,7 +850,15 @@ instance CryptoBackend OpenSSL4 where
       Right (priv, pub) -> pure (EngineOk (KeyDer priv, Just (KeyDer pub)))
   generateKey be spec@(GenDHKeypair params) = runGuarded be "generateKey" (genSupported be spec) $ \env -> do
     r <- withForeignPtr (osslEnv env) $ \_ ->
-      Raw.dhGenKeypair (osslCtx env) (osslPropQ env) params
+      Raw.dhGenKeypair (osslCtx env) (osslPropQ env) params 0
+    case r of
+      Left code
+        | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "generateKey" "domain parameters DER rejected"))
+        | otherwise -> nativeFail "generateKey" code
+      Right (priv, pub) -> pure (EngineOk (KeyDer priv, Just (KeyDer pub)))
+  generateKey be spec@(GenDHKeypairSized bits params) = runGuarded be "generateKey" (genSupported be spec) $ \env -> do
+    r <- withForeignPtr (osslEnv env) $ \_ ->
+      Raw.dhGenKeypair (osslCtx env) (osslPropQ env) params bits
     case r of
       Left code
         | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "generateKey" "domain parameters DER rejected"))
@@ -1885,6 +1893,8 @@ genSupported (OSSL4Backend env) spec
   -- DH generation gates on the DH agreement probe ('DH' in the
   -- KDF set): keygen is served exactly where agreement is.
   | GenDHKeypair {} <- spec
+  , Set.member "DH" (kcKdfs (bcKdfs (osslCaps env))) = Nothing
+  | GenDHKeypairSized {} <- spec
   , Set.member "DH" (kcKdfs (bcKdfs (osslCaps env))) = Nothing
   | GenEdDSAKeypair name <- spec
   , Set.member ("EDDSA-" ++ BC8.unpack name) (scSpecs (bcSigs (osslCaps env))) = Nothing

@@ -80,6 +80,10 @@ validateTemplate entries = case checkDuplicates entries of
       -- cannot ask for it.
       | Map.lookup AttrWrapWithTrusted m == Just (ValBool True) ->
           Left (TemplateContradiction AttrWrapWithTrusted)
+      -- Only DH key pair generation takes it (and consumes it);
+      -- no object stores it.
+      | Map.member AttrValueBits m ->
+          Left (TemplateContradiction AttrValueBits)
       | marked m
       , Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_PUBLIC_KEY"))
           || Map.lookup AttrPrivate m == Just (ValBool False) ->

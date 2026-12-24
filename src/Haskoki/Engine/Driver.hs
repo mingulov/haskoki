@@ -916,6 +916,8 @@ runEffect env resolve fx = case fx of
           (m, GenDhKeypair der)
             | m == dhKeyPairGenMech || m == x9_42DhKeyPairGenMech ->
             toKeyPair <$> generateKey env (GenDHKeypair der)
+          (m, GenDhKeypairSized bits der) | m == dhKeyPairGenMech ->
+            toKeyPair <$> generateKey env (GenDHKeypairSized bits der)
           (m, GenEdwardsKeypair curve) | m == edwardsKeyPairGenMech ->
             toKeyPair <$> generateKey env (GenEdDSAKeypair curve)
           (m, GenMontgomeryKeypair curve) | m == montgomeryKeyPairGenMech ->

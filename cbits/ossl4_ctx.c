@@ -4895,9 +4895,65 @@ end:
     return rc;
 }
 
+/* A DH keypair over the domain of params whose private value has
+ * exactly bits bits. The provider's own generation reads a length
+ * as an upper bound for the named groups, so x is drawn here. */
+static int hsk_ossl4_dh_sized(OSSL_LIB_CTX *ctx, const char *propq,
+                              const EVP_PKEY *params, int bits,
+                              EVP_PKEY **pkey)
+{
+    BIGNUM *p = NULL, *g = NULL, *x = NULL, *y = NULL;
+    BN_CTX *bn = NULL;
+    OSSL_PARAM_BLD *bld = NULL;
+    OSSL_PARAM *built = NULL;
+    EVP_PKEY_CTX *fctx = NULL;
+    int rc = HSK_OSSL4_ERR_NATIVE;
+
+    if (!EVP_PKEY_get_bn_param(params, OSSL_PKEY_PARAM_FFC_P, &p) ||
+        !EVP_PKEY_get_bn_param(params, OSSL_PKEY_PARAM_FFC_G, &g))
+        goto end;
+    if (bits < 1 || bits >= BN_num_bits(p)) {
+        rc = HSK_OSSL4_ERR_BADPARAM;
+        goto end;
+    }
+    bn = BN_CTX_new_ex(ctx);
+    x = BN_secure_new();
+    y = BN_new();
+    bld = OSSL_PARAM_BLD_new();
+    if (bn == NULL || x == NULL || y == NULL || bld == NULL ||
+        !BN_priv_rand_ex(x, bits, BN_RAND_TOP_ONE, BN_RAND_BOTTOM_ANY, 0, bn))
+        goto end;
+    BN_set_flags(x, BN_FLG_CONSTTIME);
+    if (!BN_mod_exp(y, g, x, p, bn) ||
+        !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_FFC_P, p) ||
+        !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_FFC_G, g) ||
+        !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PUB_KEY, y) ||
+        !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PRIV_KEY, x))
+        goto end;
+    built = OSSL_PARAM_BLD_to_param(bld);
+    fctx = EVP_PKEY_CTX_new_from_name(ctx, "DH", propq);
+    if (built == NULL || fctx == NULL ||
+        EVP_PKEY_fromdata_init(fctx) <= 0 ||
+        EVP_PKEY_fromdata(fctx, pkey, EVP_PKEY_KEYPAIR, built) <= 0)
+        goto end;
+    rc = HSK_OSSL4_OK;
+
+end:
+    EVP_PKEY_CTX_free(fctx);
+    OSSL_PARAM_free(built);
+    OSSL_PARAM_BLD_free(bld);
+    BN_CTX_free(bn);
+    BN_clear_free(x);
+    BN_free(y);
+    BN_free(p);
+    BN_free(g);
+    return rc;
+}
+
 int hsk_ossl4_dh_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
                              const unsigned char *params_der,
-                             size_t params_len, unsigned char **priv_der,
+                             size_t params_len, int priv_bits,
+                             unsigned char **priv_der,
                              size_t *priv_len, unsigned char **pub_der,
                              size_t *pub_len)
 {
@@ -4944,11 +5000,19 @@ int hsk_ossl4_dh_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
         rc = HSK_OSSL4_ERR_BADKEY;
         goto end;
     }
-    pctx = EVP_PKEY_CTX_new(params, NULL);
-    if (pctx == NULL)
-        goto end;
-    if (EVP_PKEY_keygen_init(pctx) <= 0 || EVP_PKEY_keygen(pctx, &pkey) <= 0)
-        goto end;
+    if (priv_bits != 0) {
+        rc = hsk_ossl4_dh_sized(ctx, propq, params, priv_bits, &pkey);
+        if (rc != HSK_OSSL4_OK)
+            goto end;
+        rc = HSK_OSSL4_ERR_NATIVE;
+    } else {
+        pctx = EVP_PKEY_CTX_new(params, NULL);
+        if (pctx == NULL)
+            goto end;
+        if (EVP_PKEY_keygen_init(pctx) <= 0 ||
+            EVP_PKEY_keygen(pctx, &pkey) <= 0)
+            goto end;
+    }
     /* PKCS#8 explicitly: i2d_PrivateKey prefers the traditional
      * encoding, but the house convention (and the keygen stamping
      * that parses these bytes) is PKCS#8. Same quirk as the RSA

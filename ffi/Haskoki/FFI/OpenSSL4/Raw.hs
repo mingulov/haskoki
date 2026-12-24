@@ -349,7 +349,7 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_check_key"
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_dh_derive"
   c_dh_derive :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_dh_gen_keypair"
-  c_dh_gen_keypair :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
+  c_dh_gen_keypair :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_rsa_sign"
   c_rsa_sign :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
@@ -1297,13 +1297,14 @@ dhDerive ctx propq privDer peerVal =
         withOut (c_dh_derive ctx cpq ppriv npriv ppeer npeer)
 
 -- | DH keypair from DER domain parameters (PKCS#3 or X9.42):
--- PKCS#8 + SPKI halves.
-dhGenKeypair :: Ptr OsslLibCtx -> String -> ByteString -> IO (Either Int (ByteString, ByteString))
-dhGenKeypair ctx propq paramsDer =
+-- PKCS#8 + SPKI halves. A width of 0 leaves the private value's
+-- length to the provider.
+dhGenKeypair :: Ptr OsslLibCtx -> String -> ByteString -> Int -> IO (Either Int (ByteString, ByteString))
+dhGenKeypair ctx propq paramsDer privBits =
   withCString propq $ \cpq ->
     withBytes paramsDer $ \(pparams, nparams) ->
       allocaPairOut $ \ppriv npriv ppub npub -> mask_ $ do
-        rc <- c_dh_gen_keypair ctx cpq pparams nparams ppriv npriv ppub npub
+        rc <- c_dh_gen_keypair ctx cpq pparams nparams (fromIntegral privBits) ppriv npriv ppub npub
         if rc /= 0
           then pure (Left (fromIntegral rc))
           else collectPair ppriv npriv ppub npub

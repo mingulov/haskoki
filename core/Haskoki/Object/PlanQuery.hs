@@ -9,6 +9,7 @@ module Haskoki.Object.PlanQuery
   , planGetObjectSize
   ) where
 
+import Data.Bits (countLeadingZeros, finiteBitSize)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
 import Data.Map.Strict (Map)
@@ -160,6 +161,21 @@ projectKeyValue attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType
       | k == ckkMlDsa || k == ckkMlKem = pqcExpandedKey oct
       | otherwise = Just oct
 
+-- | @CKA_VALUE_BITS@ of a PKCS#3 DH private key: the length in
+-- bits of its private value.
+withValueBits
+  :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+  -> Map AttributeType AttributeValue
+withValueBits stored view
+  | Map.lookup AttrClass stored == Just (ValULong ckoPrivateKey)
+  , Map.lookup AttrKeyType stored == Just (ValULong ckkDh)
+  , Just (ValBytes der) <- Map.lookup AttrValue stored
+  , Just x <- pkcs8KeyOctets der >>= derInt
+  , Just (top, rest) <- BS.uncons (BS.dropWhile (== 0) x) =
+      Map.insert AttrValueBits (ValULong (fromIntegral
+        (8 * BS.length rest + finiteBitSize top - countLeadingZeros top))) view
+  | otherwise = view
+
 -- | Curve-name normalization for reads: 'AttrEcParams' stores either
 -- the engine curve name (generated and C-ABI-created keys) or the
 -- raw SPKI parameter OID (pub-from-priv derivations), but the FFI
@@ -184,8 +200,11 @@ normalizeEcParams attrs = case Map.lookup AttrEcParams attrs of
 -- 'planFindObjects' match over this representation, so a value a
 -- read returns always finds.
 viewForFind :: Set AttributeType -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-viewForFind names attrs = effectiveAttrs (norm (proj attrs))
+viewForFind names attrs = effectiveAttrs (bits (norm (proj attrs)))
   where
+    bits
+      | Set.member AttrValueBits names = withValueBits attrs
+      | otherwise = id
     proj
       | Set.member AttrValue names = projectKeyValue
       | otherwise = id
@@ -197,7 +216,7 @@ viewForFind names attrs = effectiveAttrs (norm (proj attrs))
 -- projected attributes): the representation 'planGetAttributes'
 -- returns.
 readView :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-readView = viewForFind (Set.fromList [AttrValue, AttrEcParams])
+readView = viewForFind (Set.fromList [AttrValue, AttrEcParams, AttrValueBits])
 
 -- | Add @CKA_UNIQUE_ID@ to the view of a storage object: its id,
 -- which no other object has and which a token object keeps.

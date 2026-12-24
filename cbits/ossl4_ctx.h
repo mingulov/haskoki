@@ -666,10 +666,14 @@ long hsk_ossl4_dh_derive(OSSL_LIB_CTX *ctx, const char *propq,
 /* params_der: DER domain parameters - PKCS#3 SEQ{p, g} or X9.42
  * SEQ{p, g, q} - decoded under "DH" then "DHX". Answers the
  * PKCS#8 private + SPKI public DER halves (HSK_OSSL4_OK);
- * undecodable params are HSK_OSSL4_ERR_BADKEY. */
+ * undecodable params are HSK_OSSL4_ERR_BADKEY. priv_bits 0 leaves
+ * the private value to the provider; else it has exactly that many
+ * bits (PKCS#3), and a width outside 1..bits(p)-1 is
+ * HSK_OSSL4_ERR_BADPARAM. */
 int hsk_ossl4_dh_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
                              const unsigned char *params_der,
-                             size_t params_len, unsigned char **priv_der,
+                             size_t params_len, int priv_bits,
+                             unsigned char **priv_der,
                              size_t *priv_len, unsigned char **pub_der,
                              size_t *pub_len);
 
