@@ -1,38 +1,25 @@
-/* cbits/control_entry.c - control instance root + HASKOKI_Control.
+/* cbits/control_entry.c - the instance behind C_WaitForSlotEvent.
  *
- * Owns the per-init-interval control instance handle (a StablePtr from
+ * Owns the per-init-interval instance handle (a StablePtr from
  * Haskoki.FFI.Instance): installed by C_Initialize, uninstalled by
- * C_Finalize. HASKOKI_Control and the C_WaitForSlotEvent body both
- * resolve the SAME handle through haskoki_instance_get(), so a native
- * waiter and a control call in one process always share one
- * instance. Haskell manages the handle lifetime (open/close
- * exports). Close discards shared pending flags and unbinds the control
- * owner before Standard teardown, making undecided waiters runnable.
+ * C_Finalize. Haskell manages the handle lifetime (open/close exports).
+ * Close discards pending flags and makes undecided waiters runnable.
  *
- * Discipline: Control borrows the Standard owner under the C state lock
- * and revalidates liveness after acquiring it. The blocking wait path
- * alone remains free of that lock.
+ * The wait never takes the C state lock: a blocking call must not stop
+ * the module.
  *
- * The handle is an atomic pointer (the standard-surface
- * precedent): install release-stores under the init lock, serving
- * bodies acquire-load lock-free, shutdown exchange-NULLs under the
- * init lock. The atomicity kills the data race (no load hoisting
- * across serving calls, cross-thread install visibility) - but the
- * lifecycle race (resolve-then-enter across close,
- * deRef-after-free) closes one layer up, where the free happens:
- * the Haskell per-handle liveness cell (Instance.hs) is never freed, so
- * every deRef is memory-safe by construction, and a taken (closed)
- * cell answers CKR_CRYPTOKI_NOT_INITIALIZED. A C-side generation
- * counter cannot provide that lease (C cannot observe Haskell entry
- * completion, so no C-side grace period is sound under
- * preemption).
+ * The handle is an atomic pointer: install release-stores under the init
+ * lock, the wait acquire-loads lock-free, shutdown exchange-NULLs under
+ * the init lock. A wait that took the handle before a close is safe one
+ * layer up: the Haskell liveness cell (Instance.hs) is never freed, and a
+ * closed cell answers CKR_CRYPTOKI_NOT_INITIALIZED. A C-side generation
+ * counter could not promise that (C cannot see when Haskell entry ends).
  */
 
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "haskoki_control.h"
 #include "notify_guard.h"
 
 /* Haskell instance exports (ffi/Haskoki/FFI/Instance.hs). Prefer the
@@ -53,9 +40,6 @@ extern void *haskoki_instance_open(void);
 extern void haskoki_instance_close(void *instance);
 extern unsigned long haskoki_wait_for_slot_event(void *instance, unsigned long flags,
                                                  unsigned long *p_slot);
-extern uint64_t haskoki_control(void *instance, const uint8_t *p_request,
-                                uint64_t request_len, uint8_t *p_response,
-                                uint64_t *p_response_len);
 #endif
 
 /* Local cryptoki values come generated (rv_values.inc): this TU
@@ -111,47 +95,4 @@ unsigned long haskoki_instance_wait_for_slot_event(unsigned long flags, unsigned
     return (uint64_t)CKR_ARGUMENTS_BAD_INSTANCE;
   }
   return haskoki_wait_for_slot_event(inst, flags, p_slot);
-}
-
-extern int haskoki_live_interval(void);
-extern unsigned long haskoki_state_lock(void);
-extern unsigned long haskoki_state_unlock(void);
-
-/* The extension entry point: a global symbol, in no function table. */
-HASKOKI_RV HASKOKI_Control(const HASKOKI_BYTE *pRequest,
-                           HASKOKI_ULONG ulRequestLen,
-                           HASKOKI_BYTE *pResponse,
-                           HASKOKI_ULONG *pulResponseLen) {
-  if (haskoki_in_notify()) return CKR_FUNCTION_FAILED_INSTANCE;
-  void *inst;
-  unsigned long rv;
-  if (!haskoki_live_interval()) {
-    return (HASKOKI_RV)CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE;
-  }
-  inst = atomic_load_explicit(&g_haskoki_instance, memory_order_acquire);
-  if (inst == 0) {
-    return (HASKOKI_RV)CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE;
-  }
-  rv = haskoki_state_lock();
-  if (rv != CKR_OK_INSTANCE) {
-    return (HASKOKI_RV)rv;
-  }
-  /* Authoritative after-lock validation, including budget/status queries.
-   * A caller from an old interval must not borrow a new interval's owner. */
-  if (!haskoki_live_interval() ||
-      inst != atomic_load_explicit(&g_haskoki_instance, memory_order_acquire)) {
-    rv = CKR_CRYPTOKI_NOT_INITIALIZED_INSTANCE;
-  } else if (pulResponseLen == 0) {
-    rv = CKR_ARGUMENTS_BAD_INSTANCE;
-  } else if (pRequest == 0 && ulRequestLen != 0) {
-    rv = CKR_ARGUMENTS_BAD_INSTANCE;
-  } else if (ulRequestLen > 0xFFFFFFFFUL) {
-    rv = CKR_GENERAL_ERROR_INSTANCE;
-  } else {
-    /* The export copies the request bytes and never writes through them. */
-    rv = haskoki_control(inst, (uint8_t *)pRequest, (uint64_t)ulRequestLen,
-                         (uint8_t *)pResponse, (uint64_t *)pulResponseLen);
-  }
-  (void)haskoki_state_unlock();
-  return (HASKOKI_RV)rv;
 }

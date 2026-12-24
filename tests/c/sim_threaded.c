@@ -2,10 +2,10 @@
  *
  * Standalone C program (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives N worker threads through mixed
- * session-churn/digest/event load while one churner thread cycles
- * control token.insert/token.remove. The suite asserts CONSERVATION
- * invariants (stable under scheduling nondeterminism), never
- * interleavings:
+ * session-churn/digest/event load while one churner thread takes a
+ * token out and puts it back through the control file
+ * (docs/live-control.md). The suite asserts CONSERVATION invariants
+ * (stable under scheduling nondeterminism), never interleavings:
  *
  *   * every C_OpenSession the workers count is matched by a
  *     C_CloseSession (per-thread and global opens == closes);
@@ -32,9 +32,7 @@
  *
  * This TU deliberately includes ONLY the pinned vendor headers; it
  * never consumes provider-generated artifacts (enforced by the
- * driver script's independence guard). HASKOKI_Control is resolved
- * by dlsym through a locally declared prototype (independent oracle:
- * this TU deliberately does NOT include cbits/haskoki_control.h).
+ * driver script's independence guard).
  *
  * Compile with -Ispec/vendor. Part of
  * scripts/test-sim-threaded.sh.
@@ -58,22 +56,14 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Extension entry: local prototype (must match cbits/haskoki_control.h). */
-typedef CK_RV (*HASKOKI_Control_fn)(const CK_BYTE_PTR pRequest,
-                                    CK_ULONG ulRequestLen,
-                                    CK_BYTE_PTR pResponse,
-                                    CK_ULONG_PTR pulResponseLen);
-
-#define CONTROL_BUDGET 65536UL
-
 static CK_FUNCTION_LIST_PTR g_f = NULL_PTR;
-static HASKOKI_Control_fn g_ctl = NULL;
 static atomic_long g_bad = 0;
 static atomic_long g_prints = 0;
 static atomic_long g_calls = 0;
 static atomic_long g_opens = 0;
 static atomic_long g_closes = 0;
 static CK_SLOT_ID worker_slot, churn_slot;
+static char g_live_path[256], g_live_new[256];
 /* Wave barrier for the thread-reuse leg (initialized only when
  * waves > 1; the default single burst never touches it). */
 static pthread_barrier_t g_wave;
@@ -234,38 +224,37 @@ typedef struct {
   long waves;
 } churner_arg_t;
 
-static CK_RV control_call(const char *req_json) {
-  static CK_BYTE resp[CONTROL_BUDGET];
-  CK_ULONG len = CONTROL_BUDGET;
-  CK_ULONG out_len = 0;
-  CK_RV rv = g_ctl((const CK_BYTE_PTR)req_json, (CK_ULONG)strlen(req_json),
-                   resp, &len);
-  out_len = len;
-  (void)out_len;
-  return rv;
+/* Say in the control file whether one slot has its token (the other one
+ * has), rename the file into place, and make one call to apply it. */
+static CK_RV set_token(CK_SLOT_ID slot, int present) {
+  CK_INFO info;
+  FILE *f = fopen(g_live_new, "w");
+  if (!f || fprintf(f, "[slot.%lu]\ntoken_present = %s\n", slot,
+                    present ? "true" : "false") < 0 ||
+      fclose(f) != 0 || rename(g_live_new, g_live_path) != 0) {
+    perror("control file");
+    exit(2);
+  }
+  return g_f->C_GetInfo(&info);
 }
 
-/* Control churner: cycle token.insert/remove on slot 1 (workers live
- * on slot 0) so the event queue, registry, and presence paths churn
- * under the workers' don't-block polls. */
+/* Churner: the token of slot 1 goes out and in (workers live on slot 0)
+ * so the event and presence paths churn under the workers' polls. */
 static void *churner_main(void *arg) {
   churner_arg_t *ca = (churner_arg_t *)arg;
   long c;
   long w;
   for (w = 0; w < ca->waves; w++) {
   for (c = 0; c < ca->cycles; c++) {
-    char request[256];
-    snprintf(request, sizeof(request), "{\"schema_version\":1,\"command\":\"token.insert\",\"arguments\":{\"slot\":%lu}}", churn_slot);
-    CK_RV rv = control_call(request);
+    CK_RV rv = set_token(churn_slot, 0);
     atomic_fetch_add(&g_calls, 1);
     if (rv != CKR_OK) {
-      note_bad("control token.insert", rv);
+      note_bad("token out", rv);
     }
-    snprintf(request, sizeof(request), "{\"schema_version\":1,\"command\":\"token.remove\",\"arguments\":{\"slot\":%lu}}", churn_slot);
-    rv = control_call(request);
+    rv = set_token(churn_slot, 1);
     atomic_fetch_add(&g_calls, 1);
     if (rv != CKR_OK) {
-      note_bad("control token.remove", rv);
+      note_bad("token in", rv);
     }
   }
   if (ca->waves > 1) {
@@ -282,36 +271,26 @@ static void *churner_main(void *arg) {
 static char g_cfg_path[256];
 
 static void write_config(void) {
-  /* Test-enabled: the churner issues token.insert/remove mutations. */
-  static const char body[] = "schema_version = 1\n"
-                             "profile = \"demo-maximal\"\n"
-                             "[tokens]\n"
-                             "labels = [\"haskoki-demo\", \"churn-B\"]\n"
-                             "so_pins = [\"5678\", \"5678\"]\n"
-                             "user_pins = [\"1234\", \"1234\"]\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[engine]\n"
-                             "kind = \"synthetic\"\n"
-                             "[trace]\n"
-                             "enabled = false\n"
-                             "[control]\n"
-                             "enabled = true\n"
-                             "test_enabled = true\n";
   char tmpl[] = "/tmp/haskoki-sim-XXXXXX";
   int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
+  FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+  if (!f) {
     perror("mkstemp");
     exit(2);
   }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
+  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
+  snprintf(g_live_path, sizeof(g_live_path), "%s.live", tmpl);
+  snprintf(g_live_new, sizeof(g_live_new), "%s.new", tmpl);
+  if (fprintf(f, "schema_version = 1\n"
+                 "[tokens]\n"
+                 "labels = [\"haskoki-demo\", \"churn-B\"]\n"
+                 "so_pins = [\"5678\", \"5678\"]\n"
+                 "user_pins = [\"1234\", \"1234\"]\n"
+                 "[control]\n"
+                 "file = \"%s\"\n", g_live_path) < 0 || fclose(f) != 0) {
     perror("write");
     exit(2);
   }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
   if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
     perror("setenv");
     exit(2);
@@ -332,9 +311,7 @@ static void same_slot_removal(void) {
   } while (0)
   EXACT(g_f->C_OpenSession(worker_slot, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &old), CKR_OK, "open");
   EXACT(g_f->C_DigestInit(old, &mechanism), CKR_OK, "digest-init");
-  char request[256];
-  snprintf(request, sizeof(request), "{\"schema_version\":1,\"command\":\"token.remove\",\"arguments\":{\"slot\":%lu}}", worker_slot);
-  EXACT(control_call(request), CKR_OK, "remove");
+  EXACT(set_token(worker_slot, 0), CKR_OK, "remove");
   memset(&info, 0xa5, sizeof(info)); before = info;
   EXACT(g_f->C_GetSessionInfo(old, &info), CKR_SESSION_HANDLE_INVALID, "old-info");
   if (memcmp(&info, &before, sizeof(info))) { note_bad("same-slot info canary", CKR_GENERAL_ERROR); return; }
@@ -343,8 +320,7 @@ static void same_slot_removal(void) {
   EXACT(g_f->C_OpenSession(worker_slot, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &fresh), CKR_TOKEN_NOT_PRESENT, "absent-open");
   if (fresh != 0xa5a5a5a5a5a5a5a5UL) { note_bad("same-slot session canary", CKR_GENERAL_ERROR); return; }
   EXACT(g_f->C_CloseAllSessions(worker_slot), CKR_OK, "absent-close-all");
-  snprintf(request, sizeof(request), "{\"schema_version\":1,\"command\":\"token.insert\",\"arguments\":{\"slot\":%lu}}", worker_slot);
-  EXACT(control_call(request), CKR_OK, "insert");
+  EXACT(set_token(worker_slot, 1), CKR_OK, "insert");
   EXACT(g_f->C_GetSessionInfo(old, &info), CKR_SESSION_HANDLE_INVALID, "old-still-invalid");
   EXACT(g_f->C_OpenSession(worker_slot, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &fresh), CKR_OK, "fresh-open");
   if (fresh == old) { note_bad("same-slot handle resurrection", CKR_GENERAL_ERROR); return; }
@@ -425,11 +401,6 @@ int main(int argc, char **argv) {
   pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
   if (pGetList == NULL) {
     fprintf(stderr, "dlsym C_GetFunctionList failed\n");
-    return 2;
-  }
-  g_ctl = (HASKOKI_Control_fn)dlsym(handle, "HASKOKI_Control");
-  if (g_ctl == NULL) {
-    fprintf(stderr, "dlsym HASKOKI_Control failed\n");
     return 2;
   }
   rv = pGetList(&f);
@@ -535,6 +506,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   unlink(g_cfg_path);
+  unlink(g_live_path);
   printf("RESULT: PASS\n");
   return 0;
 }

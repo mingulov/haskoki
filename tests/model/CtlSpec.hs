@@ -1,8 +1,7 @@
 {- | CLI contract suite (hermetic).
 
-@config check@, @capabilities@, @scenario run@ against an owned
-instance, the control file editor, and help text that never claims to
-reach into another process. Store
+@config check@, @capabilities@, the control file editor, and help text
+that never claims to reach into another process. Store
 subcommands live in the storage suite (needs file/SQLite deps).
 -}
 module CtlSpec (spec) where
@@ -11,9 +10,7 @@ import qualified Data.ByteString.Char8 as BC8
 import qualified Data.ByteString as BS
 import Control.Exception (bracket, finally)
 import Control.Monad (when)
-import Data.List (isInfixOf, isPrefixOf)
-import qualified Data.Text as T
-import qualified Data.Text.Encoding as TE
+import Data.List (isInfixOf)
 import Data.Unique (hashUnique, newUnique)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -22,13 +19,8 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Ctl (CtlExit (..), ctlHelp, runCtl)
+import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Runtime.Config (defaultConfig, loadConfigFile)
-import Haskoki.Runtime.Control
-  ( Json (..)
-  , Scenario (..)
-  , parseJson
-  , validateScenario
-  )
 
 spec :: TestTree
 spec = testGroup "Haskoki-ctl"
@@ -36,14 +28,10 @@ spec = testGroup "Haskoki-ctl"
   , testCase "config check rejects a bad key" caseConfigReject
   , testCase "capabilities reports catalog + gaps" caseCapabilities
   , testCase "capabilities scopes the native engine binding" caseNativeScope
-  , testCase "scenario run executes deterministically" caseScenario
-  , testCase "scenario fixture carries no ignored rules" caseScenarioRulesEmpty
-  , testCase "scenario file keeps a non-ASCII name" caseScenarioUtf8Name
   , testCase "help never claims to reach into another process" caseHelpHonest
   , testCase "live edits the control file and refuses bad values" caseLive
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "interfaces line names configured and effective values" caseInterfacesEffective
-  , testCase "scenario result names the simulator scope" caseScenarioScope
   , testCase "version prints complete cabal stdout" caseVersionExact
   , testCase "store inspect refuses query URIs" caseInspectQueryRefused
   , testCase "doctor maps a NULL case to cause and fix" caseDoctorNull
@@ -52,8 +40,8 @@ spec = testGroup "Haskoki-ctl"
   , testCase "doctor grounds invalid-state in backend reasons" caseDoctorInvalidState
   , testCase "doctor qualifies null-output by call shape" caseDoctorNullOutput
   , testCase "config init emits a file that loads" caseConfigInit
-  , testCase "capabilities --json parses with the report keys" caseCapabilitiesJson
-  , testCase "capabilities --json keeps an accepted unicode schedule name" caseCapabilitiesJsonUnicode
+  , testCase "capabilities --json has the report keys" caseCapabilitiesJson
+  , testCase "json text is escaped" caseJsonEscapes
   , testCase "config init refuses a missing output operand" caseConfigInitMissingOperand
   , testCase "config init keeps --force overwrite positions" caseConfigInitForcePositions
   , testCase "option-shaped flag values report usage" caseFlagOptionShaped
@@ -143,29 +131,6 @@ caseNativeScope = do
   where
     nativeScopeLine = "native-engine: EngineOpenSSL (native paths always run OpenSSL4; engine/active-catalog describe the configured engine)"
 
-caseScenario :: IO ()
-caseScenario = do
-  r1 <- runCtl ["scenario", "run", "--config", fixture "maximal-demo.toml"
-               , "--scenario", fixture "scenario.json"]
-  r2 <- runCtl ["scenario", "run", "--config", fixture "maximal-demo.toml"
-               , "--scenario", fixture "scenario.json"]
-  assertEqual "first run exits 0" 0 (ceCode r1)
-  assertEqual "deterministic rerun" (ceOut r1) (ceOut r2)
-  assertBool "steps executed" ("steps-executed" `isInfixOf` ceOut r1)
-  assertBool "pending honored for async" ("CKR_PENDING" `isInfixOf` ceOut r1)
-
--- | The shared scenario fixture satisfies the strict loader: it
--- validates, and it carries no rules (nonempty rules reject at load
--- because the runner never executes them).
-caseScenarioRulesEmpty :: IO ()
-caseScenarioRulesEmpty = do
-  body <- BC8.readFile (fixture "scenario.json")
-  case parseJson body >>= validateScenario of
-    Left err -> assertFailure ("scenario.json must validate: " ++ err)
-    Right sc -> do
-      assertEqual "no rules carried" [] (scRules sc)
-      assertBool "steps present" (not (null (scSteps sc)))
-
 -- | Mirrors the install smoke's membership leg in-process.
 -- The smoke asserts CKM_SHA256 over the C-served catalog; this case
 -- asserts the same name over the configured-engine catalog behind
@@ -192,18 +157,6 @@ caseInterfacesEffective = do
   assertEqual "exit 0" 0 (ceCode r)
   assertBool "configured set marked plus effective native set"
     ("(configured set; effective native: 3.2 3.1 3.0 via C_GetInterface/C_GetInterfaceList, 2.40 via C_GetFunctionList)" `isInfixOf` ceOut r)
-
--- | The final @scenario-ok@ line states the simulator scope and
--- the step count in full: the owned logical simulation over the
--- fixture's 12 steps, never native serving.
-caseScenarioScope :: IO ()
-caseScenarioScope = do
-  r <- runCtl ["scenario", "run", "--config", fixture "maximal-demo.toml"
-              , "--scenario", fixture "scenario.json"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertEqual "simulator scope and step count stated"
-    ["scenario-ok (owned logical simulation, 12 steps)"]
-    (filter ("scenario-ok" `isPrefixOf`) (lines (ceOut r)))
 
 -- | --version prints the complete cabal version stdout, byte-exact:
 -- derivation must not append, truncate, or reformat it. Update the
@@ -311,55 +264,21 @@ caseCapabilitiesJson = do
   assertEqual "json exits 0" 0 (ceCode r1)
   r2 <- runCtl ["capabilities", "--config", fixture "real-crypto.toml", "--json"]
   assertEqual "reruns are byte-identical" (ceOut r1) (ceOut r2)
-  case parseJson (BC8.pack (ceOut r1)) of
-    Left err -> assertFailure ("--json must parse: " ++ err)
-    Right (JObj kvs) -> do
-      let keys = map fst kvs
-      mapM_ (\k -> assertBool ("key present: " ++ k) (k `elem` keys))
-        [ "profile", "engine", "native-engine", "template-bounds"
-        , "reserved-async", "reserved-limits", "reserved-profile"
-        , "reserved-interfaces", "reserved-engine", "interfaces"
-        , "active-catalog", "gap-set", "reserved-storage"
-        , "limit.slots", "sim.enabled", "tokens.count"
-        ]
-      case lookup "active-catalog" kvs of
-        Just (JArr names) ->
-          assertBool "catalog serves CKM_SHA256" (JStr "CKM_SHA256" `elem` names)
-        other -> assertFailure ("active-catalog must be an array, got: " ++ show other)
-    Right other -> assertFailure ("top level must be an object, got: " ++ show other)
+  mapM_ (\k -> assertBool ("key present: " ++ k) (("\"" ++ k ++ "\":") `isInfixOf` ceOut r1))
+    [ "profile", "engine", "native-engine", "template-bounds"
+    , "interfaces", "active-catalog", "gap-set", "limit.slots", "tokens.count"
+    ]
+  assertBool "catalog serves CKM_SHA256" ("\"CKM_SHA256\"" `isInfixOf` ceOut r1)
 
--- | @capabilities --json@ over a config the loader accepts with a
--- non-ASCII schedule name (an en-dash pasted from rendered docs)
--- stays parser-valid JSON and preserves the name: non-ASCII escapes
--- as @\uXXXX@ before any byte packing, so no narrowed byte (raw
--- 0x13 for U+2013) can reach the output.
-caseCapabilitiesJsonUnicode :: IO ()
-caseCapabilitiesJsonUnicode = do
-  bracket (do tmp <- getTemporaryDirectory
-              u <- newUnique
-              let dir = tmp </> ("haskoki-jsonunicode-" ++ show (hashUnique u))
-              createDirectory dir
-              pure dir) removeDirectoryRecursive $ \dir -> do
-    let cfgPath = dir </> "unicode-sim.toml"
-    -- UTF-8 bytes for @QA@ + U+2013 + @sign:2@ and @caf@ +
-    -- U+00E9 + @:1@ (the loader decodes UTF-8; @scheduleChar@
-    -- accepts any non-space non-colon name).
-    BS.writeFile cfgPath (BC8.pack
-      "schema_version = 1\n[sim]\nenabled = true\ndelay_schedule = [\"QA\xe2\x80\x93sign:2\", \"caf\xc3\xa9:1\"]\n")
-    chk <- runCtl ["config", "check", "--config", cfgPath]
-    assertEqual "unicode schedule config is accepted" 0 (ceCode chk)
-    r <- runCtl ["capabilities", "--config", cfgPath, "--json"]
-    assertEqual "json exits 0" 0 (ceCode r)
-    let out = ceOut r
-    assertBool "no narrowed 0x13 byte in output" ('\x13' `notElem` out)
-    assertBool "json output is plain ASCII" (all (\c -> c >= ' ' && c < '\DEL' || c == '\n') out)
-    case parseJson (BC8.pack out) of
-      Left err -> assertFailure ("--json must parse: " ++ err)
-      Right (JObj kvs) ->
-        assertEqual "schedule names survive the round trip"
-          (Just (JStr ("QA" ++ ['\x2013'] ++ "sign:2,caf" ++ ['\xE9'] ++ ":1")))
-          (lookup "sim.delay_schedule" kvs)
-      Right other -> assertFailure ("top level must be an object, got: " ++ show other)
+-- | Labels and paths may hold any character: the output stays ASCII.
+caseJsonEscapes :: IO ()
+caseJsonEscapes = mapM_ check
+  [ (JStr "a\"b\\c\n\SOH", "\"a\\\"b\\\\c\\n\\u0001\"")
+  , (JStr "caf\xe9 \x2013", "\"caf\\u00e9 \\u2013\"")
+  , (JStr "\x1F600", "\"\\ud83d\\ude00\"")
+  , (JObj [("k\xe9", JArr [JNull, JBool True, JBool False, JNum (-3)])], "{\"k\\u00e9\":[null,true,false,-3]}")
+  ]
+  where check (value, text) = assertEqual (show value) (BC8.pack text) (renderJson value)
 
 -- | @config init --output --force@ names no file: the option-shaped
 -- token is the missing operand, not a filename, and it must not
@@ -417,7 +336,6 @@ caseHelpHonest = do
   r <- runCtl ["--help"]
   assertEqual "help exits 0" 0 (ceCode r)
   let h = ctlHelp ++ ceOut r
-  assertBool "mentions owned instance" ("owned" `isInfixOf` h)
   assertBool "no remote-control claim" (not ("remote live control" `isInfixOf` h))
   assertBool "says so" ("cannot reach into" `isInfixOf` h)
 
@@ -474,13 +392,3 @@ caseLive = bracket create removeDirectoryRecursive $ \dir -> do
       let dir = base </> ("haskoki-ctl-live-" ++ show now ++ "-" ++ show unique)
       createDirectory dir
       pure dir
-
--- | The scenario-file loader shares the control parser: a raw UTF-8
--- scenario name parses to the same code points (control).
-caseScenarioUtf8Name :: IO ()
-caseScenarioUtf8Name = do
-  let body = TE.encodeUtf8 (T.pack
-        "{\"schema_version\":1,\"name\":\"d\\u00e9mo-\\ud83d\\ude00-démo\",\"rules\":[],\"steps\":[{\"action\":\"initialize\"}]}")
-  case parseJson body >>= validateScenario of
-    Left err -> assertFailure ("non-ASCII scenario must validate: " ++ err)
-    Right sc -> assertEqual "name code points" "d\233mo-\128512-d\233mo" (scName sc)

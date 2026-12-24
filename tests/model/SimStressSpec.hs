@@ -78,23 +78,6 @@ import Haskoki.Runtime.Async
   , startFixtureJob
   , tableStats
   )
-import Haskoki.Runtime.Events
-  ( EventQueue
-  , InsertOutcome (..)
-  , OverflowPolicy (DropOldest)
-  , RemoveOutcome (..)
-  , TokenRegistry
-  , WaitOutcome (..)
-  , droppedEvents
-  , insertToken
-  , newEventQueue
-  , newTokenRegistry
-  , registerSessionSlot
-  , removeToken
-  , tokenGeneration
-  , tokenPresent
-  , tryWaitSlotEvent
-  )
 import Haskoki.Runtime.Lifecycle
   ( Env
   , checkReservation
@@ -131,7 +114,6 @@ import Haskoki.Types
 spec :: TestTree
 spec = testGroup "Sim stress"
   [ testCase "jobs: every start exactly-once terminal under threads" caseJobsConserve
-  , testCase "registry: mixed insert/remove/event-wait conserves" caseRegistryConserve
   , testCase "store/memory: N x M threaded commits conserve" caseStoreMemory
   , testCase "store/sqlite: N x M threaded commits conserve" caseStoreSQLite
   , testCase "sessions: close leaves no live alias" caseSessionsClose
@@ -364,75 +346,6 @@ jobOne table env m starts sid run del t i = do
   case out of
     CompleteDelivered (CompBytes _) -> pure ()
     other -> assertFailure ("expected delivery, got: " ++ show other)
-
--- ---------------------------------------------------------------------------
--- Registry + events
--- ---------------------------------------------------------------------------
-
--- | N threads x M insert\/remove cycles on disjoint slots (each
--- iteration seats one async job on the thread's session so removal
--- quiesce cancels exactly one job): removals report exact quiesce
--- counts, every posted event drains exactly once, nothing drops, and
--- every touched slot ends absent at generation 2.
-caseRegistryConserve :: IO ()
-caseRegistryConserve = do
-  (n, m) <- simParams
-  eq <- newEventQueue (2 * n * m + 64) DropOldest
-  at <- newAsyncTable 64
-  reg <- newTokenRegistry eq at
-  let sids = [SessionId (100 + t) | t <- [0 .. n - 1]]
-  mapM_ (enableAsyncSession at) sids
-  runWorkers n $ \t -> do
-    let sid = sids !! t
-    mapM_ (regOne at reg m sid t) [0 .. m - 1]
-  drained <- drainEvents eq 0
-  dropped <- droppedEvents eq
-  assertEqual "every posted event drains exactly once" (2 * n * m) drained
-  assertEqual "nothing dropped" 0 dropped
-  mapM_ (assertSlotQuiet reg m) [0 .. n - 1]
-
--- | One registry worker iteration on a thread-private slot: seat a
--- quiesce job, insert (fresh, generation 1), remove (generation 2,
--- exactly the one job canceled).
-regOne :: AsyncTable -> TokenRegistry -> Int -> SessionId -> Int -> Int -> IO ()
-regOne at reg m sid t i = do
-  let slot = SlotId (t * m + i)
-  registerSessionSlot reg sid slot
-  eJid <- startFixtureJob at (signRequest sid 100)
-  case eJid of
-    Left deny -> assertFailure ("quiesce-job start refused: " ++ show deny)
-    Right _ -> pure ()
-  ins <- insertToken reg slot
-  case ins of
-    Inserted 1 -> pure ()
-    other -> assertFailure ("expected fresh insert gen 1, got: " ++ show other)
-  out <- removeToken reg slot
-  case out of
-    Removed 2 1 -> pure ()
-    other -> assertFailure ("expected quiesce of exactly one job, got: " ++ show other)
-
--- | Every touched slot of one thread ends absent at generation 2.
-assertSlotQuiet :: TokenRegistry -> Int -> Int -> IO ()
-assertSlotQuiet reg m t =
-  mapM_ (oneSlot reg) [t * m .. t * m + m - 1]
-
--- | One slot ends absent at generation 2.
-oneSlot :: TokenRegistry -> Int -> IO ()
-oneSlot reg s = do
-  present <- tokenPresent reg (SlotId s)
-  assertBool ("slot " ++ show s ++ " absent at end") (not present)
-  gen <- tokenGeneration reg (SlotId s)
-  assertEqual ("slot " ++ show s ++ " generation 2") 2 (fromIntegral gen :: Int)
-
--- | Drain the queue nonblockingly, counting events (bounded: the
--- queue only shrinks here, so the loop terminates).
-drainEvents :: EventQueue -> Int -> IO Int
-drainEvents eq acc = do
-  w <- tryWaitSlotEvent eq
-  case w of
-    WaitEvent _ -> drainEvents eq (acc + 1)
-    WaitNoEvent -> pure acc
-    WaitFinalized -> assertFailure "queue finalized mid-drain"
 
 -- ---------------------------------------------------------------------------
 -- Store

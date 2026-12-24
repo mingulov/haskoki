@@ -88,9 +88,8 @@ extern uint64_t haskoki_std_get_slot_list(void *instance,
                                           uint64_t *p_count);
 #endif
 
-/* Control instance root (cbits/control_entry.c): one owned ops instance
- * per init interval, shared by C_WaitForSlotEvent and
- * HASKOKI_Control. */
+/* Instance root (cbits/control_entry.c): one owned ops instance per init
+ * interval, behind C_WaitForSlotEvent. */
 extern void *haskoki_instance_open_fresh(void);
 extern void haskoki_instance_close(void *instance);
 extern void haskoki_instance_install(void *instance);

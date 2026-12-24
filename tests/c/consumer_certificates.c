@@ -39,10 +39,7 @@ _Static_assert(sizeof(CK_ULONG) == 8, "LP64 consumer");
 #define FIELD(n) CK_C_##n n;
 typedef struct { COMMON(FIELD) } Api;
 #undef FIELD
-/* Independent declaration of the sole vendor extension named here. */
-typedef CK_RV (*Control)(const CK_BYTE *, CK_ULONG, CK_BYTE *, CK_ULONG *);
 static Api a;
-static Control ctl;
 static CK_C_GetFunctionList get_list;
 static CK_C_GetInterface get_interface;
 static CK_C_GetInterfaceList get_interfaces;
@@ -894,9 +891,7 @@ static void load_table(const char *path, unsigned index) {
   get_list = (CK_C_GetFunctionList)dlsym(module, "C_GetFunctionList");
   get_interface = (CK_C_GetInterface)dlsym(module, "C_GetInterface");
   get_interfaces = (CK_C_GetInterfaceList)dlsym(module, "C_GetInterfaceList");
-  ctl = (Control)dlsym(module, "HASKOKI_Control");
   if (!get_list || !get_interface || !get_interfaces) setup_error("discovery-symbols");
-  (void)ctl;
 #define COPY(n) a.n = table->C_##n;
   if (index == 0) {
     CK_FUNCTION_LIST *table = NULL;

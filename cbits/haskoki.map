@@ -3,7 +3,6 @@
 {
   global:
     C_*;
-    HASKOKI_*;
     haskoki_*;
     hsk_*;
   local:

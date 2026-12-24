@@ -4,9 +4,9 @@
 # Two probes, one verdict:
 #   1. tests/c/lifecycle.c (deterministic, single-threaded): builds
 #      against the pinned 3.2 header family and pins the fail-fast
-#      contract through the REAL entries (C_WaitForSlotEvent +
-#      HASKOKI_Control answer CKR_CRYPTOKI_NOT_INITIALIZED outside an
-#      init interval; re-init serves again).
+#      contract through the REAL entry (C_WaitForSlotEvent answers
+#      CKR_CRYPTOKI_NOT_INITIALIZED outside an init interval; re-init
+#      serves again).
 #   2. tools/lifecycle-probe (subprocess-isolated injection): opens,
 #      closes, re-opens, then USES the stale handle; every stale use
 #      must answer NOT_INITIALIZED (a deRef-after-free would crash or

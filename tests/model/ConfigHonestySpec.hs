@@ -28,33 +28,12 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Ctl (CtlExit (..), runCtl)
-import Haskoki.CallWork (mkFixtureCallWork)
 import Haskoki.FFI.Instance (Instance (..), buildInstance)
 import Haskoki.Model (Model (..), addToken, emptyModel, lookupSession)
-import Haskoki.Operation (CryptoEffect (..))
-import Haskoki.Outcome (EffectRequest (..), PlanResult (..), PreparedCommit (..), Rejection (..), Reservation (..))
-import Haskoki.Registry (MechanismId (..))
+import Haskoki.Outcome (PlanResult (..), PreparedCommit (..), Rejection (..))
 import Haskoki.Request (FunctionId (..), Request (..))
 import Haskoki.Rules (Rules (..))
 import Haskoki.Runtime.Config
-import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , JobFunction (..)
-  , JobRequest (..)
-  , StartDeny (..)
-  , enableAsyncSession
-  , newAsyncTable
-  , startFixtureJob
-  )
-import Haskoki.FFI.Exports (returnCodeToRV)
-import Haskoki.Runtime.Control (ControlState, Json (..), dispatchControl, newControlState, bindPrivatePresenceOwner, renderJson)
-import Haskoki.Runtime.Events
-  ( OverflowPolicy (DropOldest)
-  , droppedEvents
-  , insertToken
-  , newEventQueue
-  , newTokenRegistry
-  )
 import Haskoki.Runtime.Lifecycle (rulesFromConfig)
 import Haskoki.Transition (planCall, publishDelta)
 import Haskoki.Types (Pkcs11Version (..), ReturnCode (..), SessionId (..), SlotId (..))
@@ -97,9 +76,6 @@ spec = testGroup "Config honesty"
     ]
   , testGroup "async"
     [ testCase "async.executor: non-logical refused" caseExecutorBad
-    , testCase "async.enabled: false never pends" caseAsyncDisabled
-    , testCase "async.enabled: true pends" caseAsyncEnabled
-    , testCase "async.pending_polls: counts pending completes" casePendingPolls
     , testCase "async.persist_detached: both values parse (reserved)" casePersistParses
     , testCase "async.persist_detached: disclosed in capabilities" casePersistDisclosed
     ]
@@ -116,7 +92,6 @@ spec = testGroup "Config honesty"
   , testGroup "control"
     [ testCase "control.enabled: false refused" caseCtlEnabledRefused
     , testCase "control.enabled: true accepted" caseCtlEnabledTrue
-    , testCase "control.max_request_bytes: oversize refused" caseMaxRequest
     , testCase "control.response_budget_bytes: non-65536 refused" caseBudgetRefused
     ]
   , testGroup "fixtures"
@@ -126,8 +101,6 @@ spec = testGroup "Config honesty"
     ]
   , testGroup "limits"
     [ testCase "limits.sessions: tracks enforcement" caseSessionsTrack
-    , testCase "limits.jobs: bounds the async table" caseJobsBound
-    , testCase "limits.events: bounds the event queue" caseEventsBound
     , testCase "limits: zero refused" caseLimitsZero
     , testCase "limits.reserved: parse (no enforcement)" caseReservedParse
     , testCase "limits.reserved: disclosed in capabilities" caseReservedDisclosed
@@ -459,43 +432,6 @@ caseExecutorBad = mapM_ refusal ["[async]", "[scenario.async]"]
           assertEqual ("exact refusal (" ++ header ++ ")") "scenario.async.executor must be \"logical\": threads" msg
         other -> assertFailure ("non-logical executor must be refused, got: " ++ show other)
 
--- | Temp config + temp scenario runners (unique tag per case; the
--- scenario path mirrors SimBridgeSpec, the config is minimal).
-runTempAsync :: String -> Bool -> Int -> Int -> IO CtlExit
-runTempAsync tag enabled polls completes = withTimeout ("scenario " ++ tag) $ withPrivateDir $ \tmp ->
-  bracket (writeTemp tmp (tag ++ ".toml") cfg) removeFile $ \cfgPath ->
-    bracket (writeTemp tmp (tag ++ ".json") scn) removeFile $ \scnPath ->
-      runCtl ["scenario", "run", "--config", cfgPath, "--scenario", scnPath]
-  where
-    cfg = unlines
-      [ "schema_version = 1"
-      , "[async]"
-      , "enabled = " ++ (if enabled then "true" else "false")
-      , "pending_polls = " ++ show polls
-      ]
-    scn = BC8.unpack (renderJson (JObj [("name", JStr ("honesty-" ++ tag)), ("steps", JArr steps)]))
-    steps =
-      [ step "initialize" []
-      , step "fixture.load" []
-      , step "session.open"
-          [ ("token", JStr "haskoki-demo"), ("read_write", JBool True)
-          , ("asynchronous", JBool True)
-          ]
-      , step "session.login" [("session", JStr "s1")
-          , ("role", JStr "USER"), ("pin", JStr "1234")]
-      , step "sign.init" [("session", JStr "s1")
-          , ("fixture_key", JStr "demo-signing-key")
-          , ("mechanism", JStr "CKM_RSA_PKCS")]
-      , step "sign" [("session", JStr "s1")
-          , ("data_base64", JStr "eA=="), ("output_capacity", JNum 256)]
-      ]
-      ++ replicate completes (step "async.complete" [("session", JStr "s1"), ("function", JStr "C_Sign")])
-    step action args = JObj [("action", JStr action), ("arguments", JObj args)]
-    writeTemp dir name content = do
-      let path = dir </> ("haskoki-" ++ name)
-      writeFile path content
-      pure path
-
 -- | A fresh private directory under the temp root, removed on exit.
 withPrivateDir :: (FilePath -> IO a) -> IO a
 withPrivateDir = bracket create (\d -> try' (removeDirectoryRecursive d))
@@ -517,33 +453,6 @@ withPrivateDir = bracket create (\d -> try' (removeDirectoryRecursive d))
     try' act = do
       _ <- (try act :: IO (Either IOException ()))
       pure ()
-
-pendingLines :: String -> [String]
-pendingLines out = [ln | ln <- lines out, "CKR_PENDING" `isInfixOf` ln]
-
--- | ENFORCED: enabled=false never pends, even in an async session
--- ('Ctl.hs' wantPending). Scope note: the scenario runner reads
--- these knobs; native async paths do not consult them
--- (repo-wide grep); see docs/config-honesty.md.
-caseAsyncDisabled :: IO ()
-caseAsyncDisabled = do
-  r <- runTempAsync "async-off" False 2 3
-  assertEqual ("run exit 0: " ++ ceErr r) 0 (ceCode r)
-  assertEqual "nothing pends" [] (pendingLines (ceOut r))
-
-caseAsyncEnabled :: IO ()
-caseAsyncEnabled = do
-  r <- runTempAsync "async-on" True 2 3
-  assertEqual ("run exit 0: " ++ ceErr r) 0 (ceCode r)
-  assertEqual "sign + 2 completes pend" 3 (length (pendingLines (ceOut r)))
-
--- | ENFORCED: pending_polls counts the PENDING completes (polls+1
--- PENDING lines: the sign plus each complete).
-casePendingPolls :: IO ()
-casePendingPolls = do
-  r <- runTempAsync "async-polls" True 5 7
-  assertEqual ("run exit 0: " ++ ceErr r) 0 (ceCode r)
-  assertEqual "sign + 5 completes pend" 6 (length (pendingLines (ceOut r)))
 
 -- | CONFIG-NOT-POLICY: detached records always commit to the store
 -- ('Detached/Detach.hs' detach path, unconditional 'storeCommit';
@@ -725,32 +634,6 @@ caseCtlEnabledTrue =
     Right cfg -> assertEqual "control on" True (ccEnabled (cfgControl cfg))
     other -> assertFailure ("control.enabled=true must parse, got: " ++ show other)
 
-mkCtlState :: Config -> IO ControlState
-mkCtlState cfg = withTimeout "control state" $ do
-  eq <- newEventQueue 64 DropOldest
-  at <- newAsyncTable 16
-  reg <- newTokenRegistry eq at
-  st <- newControlState cfg reg at False False
-  bindPrivatePresenceOwner st reg
-  pure st
-
--- | ENFORCED: requests past max_request_bytes refuse with
--- request_too_large ('dispatchControl'); smaller ones execute.
--- (@test_enabled@ enforcement is pinned by ControlSpec
--- caseTestGate + SimBridgeSpec caseVerbsGated.)
-caseMaxRequest :: IO ()
-caseMaxRequest = withTimeout "max request" $ do
-  let tiny = defaultConfig
-        { cfgControl = (cfgControl defaultConfig) { ccMaxRequestBytes = 64 } }
-  st <- mkCtlState tiny
-  let big = BC8.pack ("{\"schema_version\":1,\"command\":\"status\",\"arguments\":{},\"pad\":\"" ++ replicate 200 'x' ++ "\"}")
-      small = BC8.pack "{\"schema_version\":1,\"command\":\"status\",\"arguments\":{}}"
-  (codeBig, bodyBig, _) <- dispatchControl st big (Just 65536)
-  assertEqual "oversize code" (fromIntegral (returnCodeToRV CKR_ARGUMENTS_BAD)) codeBig
-  assertBool "oversize named" ("request_too_large" `isInfixOf` BC8.unpack bodyBig)
-  (codeSmall, _, _) <- dispatchControl st small (Just 65536)
-  assertEqual "small executes" (fromIntegral (returnCodeToRV CKR_OK)) codeSmall
-
 -- | ENFORCED-by-validation: the section 5.1 budget is fixed at 65536.
 caseBudgetRefused :: IO ()
 caseBudgetRefused =
@@ -831,44 +714,6 @@ caseSessionsTrack = do
   case planCall rules m1 honestyOpenReq of
     Reject rej -> assertEqual "second open refused" CKR_SESSION_COUNT (rejCode rej)
     other -> assertFailure ("second open must refuse, got: " ++ show other)
-
-honestySignRequest :: SessionId -> Int -> JobRequest
-honestySignRequest sid ticks = JobRequest
-  { jrSession = sid
-  , jrFunction = JobSign
-  , jrWork = WorkCall (mkFixtureCallWork sid
-      (Reservation "jobs-test" [] Nothing Nothing)
-      (EffectCrypto (FxSign (MechanismId 0x251) Nothing BC8.empty "hello")))
-  , jrTicks = ticks
-  , jrCapacity = 64
-  }
-
--- | ENFORCED: limits.jobs sizes the async table (9th submit over a
--- bound-8 table refuses with StartOverCapacity).
-caseJobsBound :: IO ()
-caseJobsBound = withTimeout "jobs bound" $ do
-  let cfg = defaultConfig { cfgLimits = (cfgLimits defaultConfig) { limJobs = 8 } }
-  inst <- buildInstance cfg
-  let table = instAsync inst
-      sid = SessionId 7
-  enableAsyncSession table sid
-  results <- mapM (\_ -> startFixtureJob table (honestySignRequest sid 2)) [1 .. 9 :: Int]
-  let oks = [j | Right j <- results]
-  assertEqual "8 submits accepted" 8 (length oks)
-  case reverse results of
-    Left StartOverCapacity : _ -> pure ()
-    other : _ -> assertFailure ("9th submit must refuse over-capacity, got: " ++ show other)
-    [] -> assertFailure "9 submits expected, got none"
-
--- | PRIVATE FIFO evidence only (not serving capacity): limits.events sizes the slot-event queue (9 arrivals
--- over a bound-8 queue drop exactly 1).
-caseEventsBound :: IO ()
-caseEventsBound = withTimeout "events bound" $ do
-  let cfg = defaultConfig { cfgLimits = (cfgLimits defaultConfig) { limEvents = 8 } }
-  inst <- buildInstance cfg
-  mapM_ (\i -> insertToken (instRegistry inst) (SlotId i)) [1 .. 9 :: Int]
-  drops <- droppedEvents (instEvents inst)
-  assertEqual "private FIFO: 9 arrivals over bound 8 drop 1" 1 drops
 
 -- | ENFORCED-by-validation: every [limits] value must be >= 1.
 caseLimitsZero :: IO ()

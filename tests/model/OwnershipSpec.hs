@@ -2476,7 +2476,7 @@ liveSessions inst = Map.keys . mSessions <$> snapshotModel (siEnv inst)
 -- whose removal refuses 'PresenceFixedSlot').
 removableConfig :: Config
 removableConfig = defaultConfig
-  { cfgControl = (cfgControl defaultConfig) { ccTestEnabled = True } }
+  { cfgControl = (cfgControl defaultConfig) { ccFile = Just "/nonexistent/haskoki-live.toml" } }
 
 -- | Open\/close churn plus token removal keep the enabled set equal
 -- to the live async sessions: each close disables exactly the

@@ -113,8 +113,7 @@ funnels: Standard\/Async\/Exports 'publishCommit' \/
   'haskoki_hs_crypto_close' (instance + 'closeBackend', no commit).
 * OUT - storage: 'async_store_open\/close' (file IO; storage contract).
 * OUT - separate contracts: 'instance_open/close' (lifecycle driver),
-  'haskoki_wait_for_slot_event'\/'haskoki_control' (control-events
-  driver).
+  'haskoki_wait_for_slot_event' (control-events driver).
 * Legacy (not live): 'commitAndDeliver' keeps its old
   no-drain-on-fault shape; test-only, out of this contract.
 
@@ -212,8 +211,6 @@ module Haskoki.Runtime.Async
   , callCompletion
   , ReapEligibility (..)
   , reapEligibility
-    -- * Simulation bridge (scheduler advance)
-  , advanceTicks
   ) where
 
 import Haskoki.Runtime.Attach (AsyncTableId (..))
@@ -225,4 +222,3 @@ import Haskoki.Runtime.Async.Close
 import Haskoki.Runtime.Async.Operations
 import Haskoki.Runtime.Async.Lease
 import Haskoki.Runtime.Async.Snapshot
-import Haskoki.Runtime.Async.Sim

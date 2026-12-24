@@ -1,11 +1,11 @@
 #!/bin/sh
-# scripts/test-control-events.sh - native control/slot-event proof.
+# scripts/test-control-events.sh - slot events from the control file.
 #
 # Builds the shared module in-container (`cabal build all`, incremental
 # over the bind-mounted dist-newstyle), then compiles
 # tests/c/control_events.c as an independent non-Haskell executable
-# and runs it against the built .so. Also proves the new C entry TU
-# is -Wall -Wextra -Werror clean via a standalone syntax check.
+# and runs it against the built .so. Also proves the C TU of the
+# waiting call is -Wall -Wextra -Werror clean via a standalone syntax check.
 #
 # The in-container build is load-bearing, not convenience: the module
 # links Haskell dependencies whose shared objects live in the
@@ -62,10 +62,8 @@ cc -std=c11 -O2 -g -Wall -Wextra -Werror -Ispec/vendor \
   || fail "C proof harness did not compile"
 echo "harness compiled: $BIN"
 
-# Keep the tree clean: the proof config enables tracing explicitly
-# and the native instance resolves HASKOKI_TRACE at init (the
-# trace-dest override); point it at scratch. Also asserts the
-# override path end to end (the proof's control calls emit).
+# The proof config enables tracing and names no path; HASKOKI_TRACE
+# must decide where the trace goes.
 export HASKOKI_TRACE="${TMPDIR:-/tmp}/haskoki-proof-trace.jsonl"
 rm -f "$HASKOKI_TRACE"
 

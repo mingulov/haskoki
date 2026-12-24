@@ -538,8 +538,6 @@ Release-wide limitations (reviewed, non-generated):
   and [token provisioning](demo-walkthrough.md#token-provisioning-and-state)). Real C-surface crypto routes
   over the 338-row tested catalog; an unsupported mechanism is
   refused with `CKR_MECHANISM_INVALID`.
-- `haskoki-ctl scenario run` simulates against an owned in-memory
-  model; it never controls another live process.
 - No certification, FIPS, Common Criteria, or production-security
   claim is made anywhere in this release.
 

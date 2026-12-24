@@ -45,8 +45,6 @@ import Haskoki.Outcome (EffectRequest (..), Reservation (..), StateDelta (..), D
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Runtime.Async
 import Haskoki.Runtime.Config
-import Haskoki.Runtime.Control
-import Haskoki.Runtime.Events (insertToken, tokenPresent)
 import Haskoki.Runtime.SlotEvents
 import Haskoki.Runtime.Lifecycle (snapshotModel, snapshotPresence, envRules, envGate, gateBusy, publish, newEnv)
 import qualified Haskoki.Runtime.Storage as Store
@@ -59,11 +57,10 @@ spec envLock = testGroup "Notifications"
   [ testCase "caseServingInitialSnapshot" (bounded (caseServingInitialSnapshot envLock))
   , testCase "caseServingAcquisitionUnwind" (bounded caseServingAcquisitionUnwind)
   , testCase "caseServingConfigLimits" (bounded caseServingConfigLimits)
-  , testCase "caseServingControlOwnership" (bounded (caseServingControlOwnership envLock))
   ]
   , testGroup "T-N03"
     [ testCase "caseRemovalOwnsActualJobs" (bounded caseRemovalOwnsActualJobs)
-    , testCase "casePresenceCleanupFault" (bounded (casePresenceCleanupFault envLock))
+    , testCase "casePresenceCleanupFault" (bounded casePresenceCleanupFault)
     , testCase "casePresenceStoreLedger" (bounded casePresenceStoreLedger)
     ]
   , testGroup "T-N06"
@@ -90,29 +87,14 @@ isNull p = castStablePtrToPtr p == nullPtr
 
 cfgTwo :: Bool -> Config
 cfgTwo removable = defaultConfig
-  { cfgControl = (cfgControl defaultConfig) { ccTestEnabled = removable }
+  { cfgControl = (cfgControl defaultConfig) 
+      { ccFile = if removable then Just "/nonexistent/haskoki-live.toml" else Nothing }
   , cfgTokens = TokensCfg [("haskoki-demo", "5678", "1234"), ("second", "5678", "1234")]
   , cfgLimits = (cfgLimits defaultConfig) { limEvents = 2, limJobs = 32 }
   }
 
 initial :: Bool -> [SlotSnapshot]
 initial removable = [SlotSnapshot (SlotId 0) removable True 0, SlotSnapshot (SlotId 1) removable True 0]
-
-request :: String -> [(String, Json)] -> BS.ByteString
-request command args = renderJson (JObj [("schema_version", JNum 1), ("command", JStr command), ("arguments", JObj args)])
-
-status :: ControlState -> [(String, Json)] -> IO [Json]
-status ctl args = do
-  (rv, bytes, _) <- dispatchControl ctl (request "status" args) (Just responseBudget)
-  assertEqual "bound status succeeds" (fromIntegral (returnCodeToRV CKR_OK)) rv
-  case parseJson bytes of
-    Right (JObj fields) -> case lookup "presence" fields of
-      Just (JArr rows) -> pure rows
-      _ -> assertFailure "missing presence array"
-    other -> assertFailure ("invalid status: " ++ show other)
-
-row :: Integer -> Bool -> Integer -> Json
-row slot present epoch = JObj [("slot", JNum slot), ("present", JBool present), ("generation", JNum epoch)]
 
 -- | A fresh private directory under the temp root, removed on exit.
 withPrivateDir :: (FilePath -> IO a) -> IO a
@@ -139,12 +121,12 @@ withServing envLock removable action = withEnvLock envLock $ withPrivateDir $ \t
   let path = tmp ++ "/engine-config.toml"
   bracket (lookupEnv "HASKOKI_CONFIG")
     (\old -> maybe (unsetEnv "HASKOKI_CONFIG") (setEnv "HASKOKI_CONFIG") old) $ \_ -> do
-      writeFile path (unlines ["schema_version = 1", "[control]", "test_enabled = " ++ if removable then "true" else "false", "[tokens]", "labels = [\"haskoki-demo\", \"second\"]", "so_pins = [\"5678\", \"5678\"]", "user_pins = [\"1234\", \"1234\"]", "[limits]", "events = 2", "jobs = 32"])
+      writeFile path (unlines ["schema_version = 1", if removable then "[control]\nfile = " ++ show (tmp ++ "/live.toml") else "", "[tokens]", "labels = [\"haskoki-demo\", \"second\"]", "so_pins = [\"5678\", \"5678\"]", "user_pins = [\"1234\", \"1234\"]", "[limits]", "events = 2", "jobs = 32"])
       setEnv "HASKOKI_CONFIG" path
       action tmp
 
 -- Catches a second environment resolution or hub, startup indications, changed
--- provisioning, and accidental use of Instance's configurable private table.
+-- provisioning.
 caseServingInitialSnapshot :: MVar () -> Assertion
 caseServingInitialSnapshot envLock = do
   forM_ [False, True] $ \removable -> withServing envLock removable $ \tmp ->
@@ -160,15 +142,12 @@ caseServingInitialSnapshot envLock = do
         assertEqual "initial presence and epochs" (initial removable) =<< snapshotSlots (siSlots std)
         assertEqual "no startup indications" SlotNoEvent =<< waitSlot (instSlots ops) DontBlock
         assertBool "memory retains no store" (isNothing (siStore std))
-        assertEqual "status catalog matches" [row 0 True 0, row 1 True 0] =<< status (instControl ops) []
         assertCapacity8 std
         if removable then do
           assertEqual "test-local shared transition" (Right (PresenceChanged 1))
             =<< atomically (publishPresenceSTM (siSlots std) (SlotId 1) False)
           assertEqual "Instance observes the same transition" [SlotSnapshot (SlotId 0) True True 0, SlotSnapshot (SlotId 1) True False 1]
             =<< snapshotSlots (instSlots ops)
-          assertEqual "Control borrows the same epoch" [row 1 False 1]
-            =<< status (instControl ops) [("offset", JNum 1), ("limit", JNum 1)]
           assertEqual "shared pending indication" (SlotReady (SlotId 1)) =<< waitSlot (instSlots ops) DontBlock
         else assertEqual "fixed slots refuse removal" (Left PresenceFixedSlot)
           =<< atomically (publishPresenceSTM (siSlots std) (SlotId 1) False)
@@ -223,11 +202,10 @@ removeDB path = forM_ [path, path ++ "-wal", path ++ "-shm"] $ \p -> do
   exists <- doesFileExist p
   when exists $ removeFile p
 
--- Catches missed/double unwind, binding retained after failed publication,
--- open services after refusal, and failure state poisoning the next open.
+-- Catches missed/double unwind, open services after refusal, and failure state poisoning the next open.
 caseServingAcquisitionUnwind :: Assertion
 caseServingAcquisitionUnwind = withPrivateDir $ \tmp ->
-  forM_ ["store", "backend", "assembly", "binding"] $ \stage -> do
+  forM_ ["store", "backend", "assembly"] $ \stage -> do
     let path = tmp ++ "/unwind-" ++ stage ++ ".db"
         cfg = (cfgTwo True) { cfgStorage = (cfgStorage defaultConfig) { scKind = StorageSQLite, scPath = Just path } }
     bracket (removeDB path) (const (removeDB path)) $ \_ -> do
@@ -235,21 +213,14 @@ caseServingAcquisitionUnwind = withPrivateDir $ \tmp ->
       counts <- newIORef ([] :: [String])
       let note x = modifyIORef' counts (++ [x])
           base = counted note
-          owner std = PresenceOwner (snapshotSlots (siSlots std)) (\_ _ -> pure (Left PresenceFixedSlot))
           sa = base
             { saOpenStore = if stage == "store" then \_ _ -> pure (Left (StdStoreSeating AdmitTokensFull)) else saOpenStore base
             , saOpenBackend = if stage == "backend" then pure (EngineFail (BackendUnsupported "T-N02" "injected")) else saOpenBackend base
             , saAssemble = if stage == "assembly" then \_ -> ioError (userError "assembly") else saAssemble base
-            , saBindPresenceOwner = \std -> do
-                bindPresenceOwner (instControl ops) (Just (owner std))
-                ioError (userError "binding after install")
-            , saUnbindPresenceOwner = bindPresenceOwner (instControl ops) Nothing
             }
       sp <- openStdInstanceWithSlots sa cfg (instSlots ops)
       assertBool (stage ++ " refuses") (isNull sp)
       assertEqual (stage ++ " service closed") SlotWaitClosed =<< waitSlot (instSlots ops) DontBlock
-      (rv, _, _) <- dispatchControl (instControl ops) (request "status" []) (Just responseBudget)
-      assertEqual (stage ++ " no owner remains") (fromIntegral (returnCodeToRV CKR_ARGUMENTS_BAD)) rv
       let want = case stage of
             "store" -> []
             "backend" -> ["store+", "store-"]
@@ -281,32 +252,6 @@ caseServingConfigLimits = do
     assertEqual "first slot retained" (SlotReady (SlotId 0)) =<< waitSlot (siSlots std) DontBlock
     assertEqual "second slot retained" (SlotReady (SlotId 1)) =<< waitSlot (siSlots std) DontBlock
     assertEqual "no truncation/drop" SlotNoEvent =<< waitSlot (siSlots std) DontBlock
-
--- Catches implicit legacy-registry fallback and hooks outliving Standard.
-caseServingControlOwnership :: MVar () -> Assertion
-caseServingControlOwnership envLock = withServing envLock True $ \_ ->
-  bracket haskokiInstanceOpen haskokiInstanceClose $ \cell -> do
-    Just ops <- readLiveInstance cell
-    _ <- insertToken (instRegistry ops) (SlotId 99)
-    (unbound, _, _) <- dispatchControl (instControl ops) (request "status" []) (Just responseBudget)
-    assertEqual "unpublished Control has no fallback owner" (fromIntegral (returnCodeToRV CKR_ARGUMENTS_BAD)) unbound
-    bracket (haskokiStdOpen cell) haskokiStdClose $ \sp -> do
-      assertBool "serving open" (not (isNull sp))
-      assertEqual "status ignores populated private registry" [row 0 True 0, row 1 True 0] =<< status (instControl ops) []
-      assertEqual "status pagination ends at catalog" [] =<< status (instControl ops) [("offset", JNum 2)]
-      forM_ ["token.insert", "token.remove"] $ \cmd -> forM_ [99] $ \slot -> do
-        (rv, _, _) <- dispatchControl (instControl ops) (request cmd [("slot", JNum slot)]) (Just responseBudget)
-        assertEqual "unknown serving slot refuses" (fromIntegral (returnCodeToRV CKR_ARGUMENTS_BAD)) rv
-      assertEqual "refusal does not advance generation" 0 =<< controlGeneration (instControl ops)
-      assertEqual "refusal does not alter presence" (initial True) =<< snapshotSlots (instSlots ops)
-      assertEqual "refusal produces no serving flag" SlotNoEvent =<< waitSlot (instSlots ops) DontBlock
-      (inserted, _, _) <- dispatchControl (instControl ops) (request "token.insert" [("slot", JNum 0)]) (Just responseBudget)
-      assertEqual "known serving idempotence uses owner" 0 inserted
-      assertEqual "accepted idempotence counts a command" 1 =<< controlGeneration (instControl ops)
-      assertEqual "idempotence retains serving epoch" (initial True) =<< snapshotSlots (instSlots ops)
-      assertEqual "private registry untouched" True =<< tokenPresent (instRegistry ops) (SlotId 99)
-    (closed, _, _) <- dispatchControl (instControl ops) (request "status" []) (Just responseBudget)
-    assertEqual "Standard close clears borrowed owner" (fromIntegral (returnCodeToRV CKR_ARGUMENTS_BAD)) closed
 
 -- T-N03 fixtures use the actual Standard table, native output bindings, two
 -- real OpenSSL streams, and SQLite's existing detach/join workers.
@@ -467,39 +412,8 @@ caseRemovalOwnsActualJobs = withRemovalFixture "jobs" (const (pure ())) 0 True $
   before <- snapshotModel (siEnv inst)
   idle <- idleRecord f
   tokens <- Store.storeLoadTokens (fixtureStore f) >>= mustRight
-  ctl <- buildInstance (cfgTwo True)
-  let owner = PresenceOwner (snapshotSlots (siSlots inst)) (setStdTokenPresence inst)
-      state = (,,,,) <$> snapshotPresence (siEnv inst) (siSlots inst)
-        <*> readIORef (siFind inst) <*> (Map.keys <$> readIORef (siAsyncBindings inst))
-        <*> mapM (snapshotJob (siAsyncTable inst)) (rfJobs f) <*> readIORef (rfLedger f)
-      seeded generation allocation enabled = do
-        control <- newControlStateWith generation allocation (cfgTwo True)
-          (instRegistry ctl) (instAsync ctl) enabled False
-        bindPresenceOwner control (Just owner)
-        pure control
-  bindPresenceOwner (instControl ctl) (Just owner)
-  baseline <- state
-  forM_ ["malformed", request "token.remove" [("slot",JNum 99)],
-      request "token.remove" [("slot",JNum 0),("expected_generation",JNum 1)]] $ \bad -> do
-    (code,_,_) <- dispatchControl (instControl ctl) bad (Just 65536)
-    assertEqual "control validation refuses before real-job cleanup" 7 code
-    state >>= assertEqual "control validation preserves actual Standard state" baseline
-  disabled <- seeded 0 (pure ()) False
-  exhausted <- seeded maxBound (pure ()) True
-  forM_ [disabled,exhausted] $ \control -> do
-    (code,_,_) <- dispatchControl control (request "token.remove" [("slot",JNum 0)]) (Just 65536)
-    assertEqual "disabled/exhausted refuse" 7 code
-    state >>= assertEqual "no cancellation on disabled/exhausted" baseline
-  allocation <- seeded 0 (ioError (userError "reply allocation refused")) True
-  refused <- try (dispatchControl allocation (request "token.remove" [("slot",JNum 0)]) (Just 65536))
-    :: IO (Either SomeException (Word64,BS.ByteString,Word64))
-  assertBool "allocation refusal observed before claim" (case refused of Left _ -> True; _ -> False)
-  state >>= assertEqual "allocation failure preserves jobs, buffers, model, hub and store" baseline
-  (rv, body, _) <- dispatchControl (instControl ctl) (request "token.remove" [("slot",JNum 0)]) (Just 65536)
-  assertEqual "serving removal control succeeds" 0 rv
-  case parseJson body of
-    Right (JObj fields) -> assertEqual "counts attached plus joined" (Just (JNum 2)) (lookup "jobs_canceled" fields)
-    _ -> assertFailure "bad removal response"
+  setStdTokenPresence inst (SlotId 0) False
+    >>= assertEqual "counts attached plus joined" (Right (PresenceChanged 1,2))
   assertRetired f
   idleRecord f >>= assertEqual "idle detached unchanged" idle
   Store.storeLoadTokens (fixtureStore f) >>= mustRight >>= assertEqual "durable token identity/auth/generation unchanged" tokens
@@ -543,8 +457,8 @@ caseRemovalOwnsActualJobs = withRemovalFixture "jobs" (const (pure ())) 0 True $
 
 -- Faults before and after the linearization point have deliberately different
 -- contracts. No Async policy is replaced by a notifications-specific worker.
-casePresenceCleanupFault :: MVar () -> Assertion
-casePresenceCleanupFault envLock = do
+casePresenceCleanupFault :: Assertion
+casePresenceCleanupFault = do
   failBefore <- newIORef True
   let hook RemovalPrepublication = do
         shouldFail <- readIORef failBefore
@@ -554,7 +468,7 @@ casePresenceCleanupFault envLock = do
     let inst = rfStd f
     pairs <- readIORef (siNotify inst)
     before <- snapshotPresence (siEnv inst) (siSlots inst)
-    assertControlFault envLock inst (setStdTokenPresence inst)
+    assertFault (setStdTokenPresence inst (SlotId 0) False)
     snapshotPresence (siEnv inst) (siSlots inst) >>= assertEqual "precommit keeps model and presence" before
     readIORef (siNotify inst) >>= assertEqual "precommit retains all associations" pairs
     waitSlot (siSlots inst) DontBlock >>= assertEqual "no false event" SlotNoEvent
@@ -577,7 +491,7 @@ casePresenceCleanupFault envLock = do
           modifyIORef' attempted (++[rel])
           drainReleases (siBackend inst) [rel]
           when (rel == firstRelease) (ioError (userError "postcommit release"))
-    assertControlFault envLock inst (setStdTokenPresenceWith release inst)
+    assertFault (setStdTokenPresenceWith release inst (SlotId 0) False)
     readIORef attempted >>= assertEqual "finally attempts every release" releases
     assertRetired f
     forM_ releases $ \(ReleaseEngineResource resource) -> do
@@ -609,22 +523,12 @@ casePresenceCleanupFault envLock = do
         readIORef (rfLedger f) >>= assertEqual "checked failure calls no store operation" ledger
   putStrLn "T-N03 casePresenceCleanupFault: precommit_events=0 recanceled=0 postcommit_events=1 releases_attempted=5 checked_cancellations=0"
 
--- Reach the existing foreign-export exception fence with the actual Standard
--- owner. Both faults return GENERAL_ERROR and leave reply storage untouched;
--- the assertions above distinguish their pre/post-publication state effects.
-assertControlFault :: MVar () -> StdInstance
-  -> (SlotId -> Bool -> IO (Either PresenceError (PresenceChange,Int))) -> Assertion
-assertControlFault envLock inst change = withServing envLock True $ \_ ->
-  bracket haskokiInstanceOpen haskokiInstanceClose $ \cell -> do
-    Just ops <- readLiveInstance cell
-    bindPresenceOwner (instControl ops) (Just (PresenceOwner (snapshotSlots (siSlots inst)) change))
-    BS.useAsCStringLen (request "token.remove" [("slot",JNum 0)]) $ \(req, n) ->
-      allocaBytes 65536 $ \response -> alloca $ \len -> do
-        pokeArray response (replicate 65536 (0xa5 :: Word8))
-        poke len 65536
-        haskokiControl cell (castPtr req) (fromIntegral n) response len >>= assertEqual "outer unexpected-exception RV" 0x05
-        peek len >>= assertEqual "exception preserves response length" 65536
-        peekArray 65536 response >>= assertEqual "exception preserves entire response buffer" (replicate 65536 0xa5)
+-- Both faults come out as an exception; the assertions above tell their
+-- effects before and after the publication apart.
+assertFault :: IO (Either PresenceError (PresenceChange,Int)) -> Assertion
+assertFault change = do
+  outcome <- try change :: IO (Either SomeException (Either PresenceError (PresenceChange,Int)))
+  assertBool "the injected fault comes out" (case outcome of Left _ -> True; _ -> False)
 
 casePresenceStoreLedger :: Assertion
 casePresenceStoreLedger = do
@@ -648,11 +552,7 @@ casePresenceStoreLedger = do
     assertEqual "joined durable record canceled" [Store.JobCanceled]
       [Store.jrState r | r <- records, Store.jrPersistentId r == rfJoined f]
     Store.storeLoadTokens (fixtureStore f) >>= mustRight >>= assertEqual "stored generations/auth never changed" tokens
-    control <- buildInstance (cfgTwo True)
-    bindPresenceOwner (instControl control) (Just (PresenceOwner (snapshotSlots (siSlots inst)) (setStdTokenPresence inst)))
-    (rv, _, _) <- dispatchControl (instControl control) (request "token.insert" [("slot",JNum 0)]) (Just 65536)
-    assertEqual "idempotent command accepted" 0 rv
-    controlGeneration (instControl control) >>= assertEqual "control identity distinct from epoch" 1
+    setStdTokenPresence inst (SlotId 0) True >>= assertEqual "a repeated insert changes nothing" (Right (PresenceUnchanged 2,0))
     snapshotSlots (siSlots inst) >>= assertEqual "presence epoch distinct from stored generation"
       [SlotSnapshot (SlotId 0) True True 2, SlotSnapshot (SlotId 1) True True 0]
   -- Memory keeps its no-store limitation and still retires real sessions.
@@ -727,11 +627,6 @@ publishWaitFlag :: SlotEvents -> SlotId -> Assertion
 publishWaitFlag hub slot = atomically (publishPresenceSTM hub slot False)
   >>= assertEqual "one real presence transition" (Right (PresenceChanged 1))
 
-assertClosedOwner :: Instance -> Assertion
-assertClosedOwner ops = do
-  (rv, _, _) <- dispatchControl (instControl ops) (request "status" []) (Just responseBudget)
-  assertEqual "closed cell unbinds serving owner" 7 rv
-
 schedule :: Int -> String -> Assertion
 schedule number label = putStrLn ("T-N05 schedule " ++ show number ++ " " ++ label ++ " PASS")
 
@@ -755,7 +650,6 @@ caseServingFinalizeOrder runFinalizeProbe = do
       waitBounded "close must make blockers runnable" close
       waitBounded "empty close transaction observed" (readMVar emptyClosed)
       readLiveInstance cell >>= assertBool "empty cell retained, value removed" . isNothing
-      assertClosedOwner ops
       mapM joinWait [a, b] >>= assertEqual "empty close wakes every blocker" [closedWait, closedWait]
       schedule 1 "empty-close"
 
@@ -801,7 +695,6 @@ caseServingFinalizeOrder runFinalizeProbe = do
     -- A C entrant has retained this exact cell but has not entered the FFI.
     let capturedCell = oldCell
     closeOld
-    assertClosedOwner old
     withWaitInterval (const (pure ())) $ \newCell new _ -> do
       assertBool "fresh interval has a distinct, never reused cell" (castStablePtrToPtr oldCell /= castStablePtrToPtr newCell)
       ffiWait newCell 1 >>= assertEqual "reopen initially clear" (8, replicate 3 waitSentinel)
@@ -1171,20 +1064,19 @@ caseNativeNotifyRetirement = runInBoundThread $ allocaBytes 1 $ \cookie -> do
       assertEqual "failed close frees each committed borrowed view" (Map.keys pairs) (Map.keys views)
       when (not closeAll) (haskokiStdCloseSession ptr b >>= assertEqual "other session remains usable" 0)
       assertNotifyEmpty inst
-  -- A failed owner-unbind must not strand registry/view cleanup at Finalize.
-  forM_ [False,True] $ \failUnbind -> do
+  -- Finalize retires pairs and views of sessions that are still open.
+  do
     retained <- newIORef Nothing
     hub <- newSlotEvents 2 [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True] >>= mustRight
-    let acquisition = stdAcquisition { saUnbindPresenceOwner = when failUnbind (ioError (userError "unbind fault")) }
-    bracket (openStdInstanceWithNotify acquisition (cfgTwo True) hub notifyInvoke) haskokiStdClose $ \ptr -> do
+    bracket (openStdInstanceWithNotify stdAcquisition (cfgTwo True) hub notifyInvoke) haskokiStdClose $ \ptr -> do
       inst <- deRefStablePtr ptr
       writeIORef retained (Just inst)
       _ <- openNotify ptr 0 cookie notifyCallback
       _ <- openNotify ptr 1 cookie notifyCallback
       pure ()
     Just inst <- readIORef retained
-    readIORef (siNotify inst) >>= assertBool "finalize (also failed cleanup) retires pairs" . Map.null
-    readIORef (siAsyncViews inst) >>= assertBool "finalize (also failed cleanup) frees views" . Map.null
+    readIORef (siNotify inst) >>= assertBool "finalize retires pairs" . Map.null
+    readIORef (siAsyncViews inst) >>= assertBool "finalize frees views" . Map.null
     surrenderDigest inst (SessionId 1) >>= assertEqual "retired callback cannot run" NotifyContinue
   -- Extend the real T-N03 postcommit release failure, using actual native resources.
   withRemovalFixture "notify-release" (const (pure ())) 0 True $ \f -> do
@@ -1470,11 +1362,6 @@ caseNotifyNonProducers = runInBoundThread $ allocaBytes 1 $ \cookie -> allocaByt
       silent "slot-list" $ alloca $ \count -> haskokiStdGetSlotList ptr 1 nullPtr count >>= assertEqual "slot list" 0
       silent "slot-flags" $ alloca $ \flags -> haskokiStdGetSlotFlags ptr 0 flags >>= assertEqual "slot flags" 0
       silent "slot-poll" (waitSlot (siSlots inst) DontBlock >>= assertEqual "empty poll" SlotNoEvent)
-      ctl <- buildInstance notifyConfig
-      bindPresenceOwner (instControl ctl) (Just (PresenceOwner
-        (snapshotSlots (siSlots inst)) (setStdTokenPresence inst)))
-      silent "control-status" (status (instControl ctl) [] >>= assertEqual "actual serving control" [row 0 True 0,row 1 True 0])
-      bindPresenceOwner (instControl ctl) Nothing
       silent "close" (haskokiStdCloseSession ptr h >>= assertEqual "close" 0)
       silent "close-all" (haskokiStdCloseAllSessions ptr 0 >>= assertEqual "close all" 0)
       _ <- silent "removal-open" (openNotify ptr 1 cookie notifyCallback)

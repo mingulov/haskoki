@@ -332,7 +332,6 @@ caseFunnel = do
         , "src/Haskoki/Runtime/Async/Jobs.hs"
         , "src/Haskoki/Runtime/Async/Lease.hs"
         , "src/Haskoki/Runtime/Async/Outcomes.hs"
-        , "src/Haskoki/Runtime/Async/Sim.hs"
         , "src/Haskoki/Runtime/Async/Table.hs"
         ]
   -- Strict reads (see SlotInsertSpec): never hold the whole slurp open.

@@ -172,12 +172,12 @@ testNarrowness = do
 -- under load the waiter thread may not even be scheduled in 50ms).
 caseNoSleeps :: IO ()
 caseNoSleeps = do
-  body <- readFile "tests/model/EventsSpec.hs"
+  body <- readFile "tests/model/NotificationsSpec.hs"
   let hits =
         [n | (n, ln) <- zip [1 :: Int ..] (lines body), "threadDelay" `isInfixOf` ln]
   case hits of
     [] -> pure ()
-    _ -> assertFailure ("EventsSpec still sleeps on lines: " ++ show hits)
+    _ -> assertFailure ("NotificationsSpec sleeps on lines: " ++ show hits)
 
 -- ---------------------------------------------------------------------------
 -- Key-mutation contract: start-time validity, observed destruction
