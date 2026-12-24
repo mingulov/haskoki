@@ -25,6 +25,7 @@ put docs/demo-walkthrough.md '^HASKOKI_VERSION='
 put docs/p11scope-trace.md '^haskoki-' '/'
 put docs/release-results.md '^Haskoki '
 put docs/use-in-ci.md ' HASKOKI: '
+put docs/use-in-ci.md 'mingulov/haskoki@v'
 
 # C_GetInfo and the firmware versions take the first two numbers from this
 # header; the C tests check them.
