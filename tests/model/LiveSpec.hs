@@ -41,6 +41,7 @@ example = unlines
   , "max_sessions = 2"
   , "max_objects = 10"
   , "attributes = [\"CKA_LABEL:missing\", \"0x102:stop\", \"CKA_ISSUER:length:0\", \"CKA_SUBJECT:value:00fF\"]"
+  , "mechanisms = [\"CKM_AES_GCM\", \"CKM_ECDSA\"]"
   , "hide_mechanisms = [\"CKM_AES_GCM\", \"0x80000001\"]"
   , "report = [\"C_Verify*:2-:CKR_OK\", \"C_CreateObject:1:0x80000001\"]"
   , "output = [\"C_Sign:longer:8\", \"C_Digest*:length:0\", \"*:flip\"]"
@@ -82,6 +83,7 @@ exampleSettings = LiveSettings
       , AttrRule "CKA_ISSUER" 0x81 (AnswerLength 0)
       , AttrRule "CKA_SUBJECT" 0x101 (AnswerValue (BS.pack [0, 0xFF]))
       ]
+  , lsMechanisms = Just [("CKM_AES_GCM", 0x1087), ("CKM_ECDSA", 0x1041)]
   , lsHideMechanisms = Just [("CKM_AES_GCM", 0x1087), ("0x80000001", 0x80000001)]
   , lsSlots = Map.fromList
       [ (1, noEffects { lsFail = Just [] })
@@ -147,6 +149,7 @@ caseRefused = mapM_ refused
   , ("attributes = [\"CKA_WRAP_TEMPLATE:length:5\"]", "template")
   , ("hide_mechanisms = [\"CKM_AES_GMC\"]", "CKM_AES_GMC")
   , ("hide_mechanisms = \"CKM_AES_GCM\"", "wrong type")
+  , ("mechanisms = [\"CKM_AES_GMC\"]", "mechanisms: unknown mechanism CKM_AES_GMC")
   , ("long_output = [\"C_Sign:8\"]", "unknown key: long_output")
   , ("output = [\"C_GetSlotList:flip\"]", "C_GetSlotList has no output buffer")
   , ("output = [\"C_Login*:flip\"]", "C_Login* has no output buffer")
@@ -181,7 +184,7 @@ calls text cs = do
   watch <- newWatch path [0, 1, 12]
   news <- checkFile watch
   case news of
-    NewSettings _ _ -> mapM (uncurry (countCall watch)) cs <* removeFile path
+    NewSettings _ _ -> mapM (\(slot, f) -> countCall watch slot f Nothing) cs <* removeFile path
     other -> assertFailure (text ++ ": " ++ show other)
 
 times :: Int -> String -> [(Maybe Int, String)]
@@ -244,8 +247,20 @@ caseAnswers :: Assertion
 caseAnswers = do
   assertEqual "attributes" [Just AnswerMissing, Just AnswerStop, Nothing]
     (map (attributeAnswer exampleSettings) [3, 0x102, 0])
-  assertEqual "mechanisms" [True, True, False]
-    (map (mechanismHidden exampleSettings) [0x1087, 0x80000001, 0x1085])
+  assertEqual "not listed" [True, True, True, False]
+    (map (mechanismHidden exampleSettings) [0x1087, 0x80000001, 0x1085, 0x1041])
+  assertEqual "refused" [False, True, True, False]
+    (map (mechanismRefused exampleSettings) [0x1087, 0x80000001, 0x1085, 0x1041])
+  assertEqual "without the setting" [True, False]
+    (map (mechanismHidden exampleSettings { lsMechanisms = Nothing }) [0x1087, 0x1085])
+  path <- absentPath
+  replace path "mechanisms = [\"CKM_ECDSA\"]\nfail = [\"C_SignInit:3:CKR_DEVICE_ERROR\"]\nreport = [\"C_SignInit:4:CKR_OK\"]\n"
+  watch <- newWatch path [0]
+  _ <- checkFile watch
+  got <- mapM (countCall watch (Just 0) "C_SignInit") [Just 0x1041, Just 0x1042, Just 0x1042, Just 0x1042, Nothing]
+  removeFile path
+  assertEqual "a call with another mechanism; fail wins, report replaces it"
+    [Nothing, Just 0x70, Just 0x30, Just 0, Nothing] (map efFail got)
 
 caseSet :: Assertion
 caseSet = do
@@ -253,7 +268,7 @@ caseSet = do
       set = setIn Nothing
       slots = setIn (Just 12) "output" "C_Digest:longer:1" . setIn (Just 12) "token_present" "true"
         . set "attributes" "CKA_LABEL:missing,0x102:stop,CKA_ISSUER:length:0,CKA_SUBJECT:value:00ff"
-        . set "hide_mechanisms" "CKM_AES_GCM, 0x80000001"
+        . set "mechanisms" "CKM_AES_GCM,CKM_ECDSA" . set "hide_mechanisms" "CKM_AES_GCM, 0x80000001"
         . set "output" "C_Sign:longer:8,C_Digest*:length:0,*:flip" . set "crash" "C_Login:3-5"
         . set "report" "C_Verify*:2-:CKR_OK, C_CreateObject:1:0x80000001"
       states = set "max_objects" "10" . set "max_sessions" "2"
@@ -286,7 +301,7 @@ caseWatch = do
   replace path example
   news2 <- checkFile watch
   assertEqual "a file appears" (NewSettings noEffects exampleSettings) news2
-  effects <- mapM (const (countCall watch Nothing "C_Sign")) [1 .. 3 :: Int]
+  effects <- mapM (const (countCall watch Nothing "C_Sign" Nothing)) [1 .. 3 :: Int]
   assertEqual "the third call fails" [Nothing, Nothing, Just 0x30] (map efFail effects)
   replace path "token_present = maybe\n"
   news3 <- checkFile watch
@@ -295,16 +310,16 @@ caseWatch = do
     other -> assertFailure ("a bad file: " ++ show other)
   news4 <- checkFile watch
   assertEqual "reported once" SameFile news4
-  every <- countCall watch Nothing "C_GetSlotList"
+  every <- countCall watch Nothing "C_GetSlotList" Nothing
   assertEqual "the old settings stay" (Just 5) (efFail every)
   replace path example
   _ <- checkFile watch
-  again <- mapM (const (countCall watch Nothing "C_Sign")) [1 .. 3 :: Int]
+  again <- mapM (const (countCall watch Nothing "C_Sign" Nothing)) [1 .. 3 :: Int]
   assertEqual "a new version counts from the start" [Nothing, Nothing, Just 0x30] (map efFail again)
   let rule c = "fail = [\"C_Sign:2:" ++ c ++ "\"]\n"
   replace path (rule "CKR_DEVICE_ERROR" ++ "[slot.1]\n" ++ rule "CKR_HOST_MEMORY")
   _ <- checkFile watch
-  counted <- mapM (\slot -> countCall watch (Just slot) "C_Sign") [0, 1, 0, 1]
+  counted <- mapM (\slot -> countCall watch (Just slot) "C_Sign" Nothing) [0, 1, 0, 1]
   assertEqual "a slot table counts its own calls, the top level all"
     [Nothing, Nothing, Nothing, Just 2] (map efFail counted)
   replace path example

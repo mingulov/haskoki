@@ -290,6 +290,14 @@ static void rules(void) {
   CHECK(sign_init(h, key) == CKR_OK && g_api->C_Sign(h, data, 3, mac, &n) == CKR_DEVICE_MEMORY,
         "output: together with report");
   if (!g_proxied) CHECK(n == 20, "output: a short signature");
+  live("mechanisms = [\"CKM_SHA256\"]\n");
+  {
+    CK_MECHANISM m = {CKM_SHA256, NULL_PTR, 0};
+    n = 32;
+    CHECK(sign_init(h, key) == CKR_MECHANISM_INVALID && g_api->C_DigestInit(h, &m) == CKR_OK &&
+              g_api->C_Digest(h, data, 3, mac, &n) == CKR_OK && n == 32,
+          "rules: only the mechanisms of the list work");
+  }
   live("");
   CHECK(g_api->C_CloseSession(h) == CKR_OK, "rules: close");
 }
@@ -1121,6 +1129,70 @@ static void hidden_mechanisms(void) {
   live("");
 }
 
+/* With `mechanisms` the others are not there, in every call that takes one. */
+static void only_mechanisms(void) {
+  CK_MECHANISM_TYPE list[4];
+  CK_MECHANISM_INFO info;
+  CK_MECHANISM hmac = {CKM_SHA256_HMAC, NULL_PTR, 0}, sha = {CKM_SHA256, NULL_PTR, 0};
+  CK_MECHANISM gen = {CKM_AES_KEY_GEN, NULL_PTR, 0};
+  CK_SESSION_HANDLE s = g_s[0];
+  CK_OBJECT_HANDLE key = 0, k1 = 0, k2 = 0;
+  CK_BYTE out[256];
+  CK_ULONG n = 4, len = sizeof(out);
+  size_t i;
+  CHECK(create_mac_key(s, &key) == CKR_OK, "only: a key");
+  live("[slot.0]\nmechanisms = [\"CKM_AES_ECB\", \"CKM_SHA256\", \"0x80000099\"]\n"
+       "hide_mechanisms = [\"CKM_AES_ECB\"]\n");
+  CHECK(g_api->C_GetMechanismList(0, list, &n) == CKR_OK && n == 1 && list[0] == CKM_SHA256,
+        "only: the list");
+  CHECK(both(g_api->C_GetMechanismInfo(0, CKM_SHA256_HMAC, &info), CKR_MECHANISM_INVALID,
+             g_api->C_GetMechanismInfo(1, CKM_SHA256_HMAC, &info), CKR_OK) &&
+            g_api->C_GetMechanismInfo(0, CKM_SHA256, &info) == CKR_OK,
+        "only: C_GetMechanismInfo");
+  {
+    const struct {
+      const char *name;
+      CK_RV rv;
+    } calls[] = {
+        {"C_EncryptInit", g_api->C_EncryptInit(s, &hmac, key)},
+        {"C_DecryptInit", g_api->C_DecryptInit(s, &hmac, key)},
+        {"C_DigestInit", g_api->C_DigestInit(s, &hmac)},
+        {"C_SignInit", g_api->C_SignInit(s, &hmac, key)},
+        {"C_SignRecoverInit", g_api->C_SignRecoverInit(s, &hmac, key)},
+        {"C_VerifyInit", g_api->C_VerifyInit(s, &hmac, key)},
+        {"C_VerifyRecoverInit", g_api->C_VerifyRecoverInit(s, &hmac, key)},
+        {"C_VerifySignatureInit", g_api->C_VerifySignatureInit(s, &hmac, key, out, 32)},
+        {"C_MessageEncryptInit", g_api->C_MessageEncryptInit(s, &hmac, key)},
+        {"C_MessageDecryptInit", g_api->C_MessageDecryptInit(s, &hmac, key)},
+        {"C_MessageSignInit", g_api->C_MessageSignInit(s, &hmac, key)},
+        {"C_MessageVerifyInit", g_api->C_MessageVerifyInit(s, &hmac, key)},
+        {"C_GenerateKey", g_api->C_GenerateKey(s, &gen, NULL_PTR, 0, &k1)},
+        {"C_GenerateKeyPair",
+         g_api->C_GenerateKeyPair(s, &gen, NULL_PTR, 0, NULL_PTR, 0, &k1, &k2)},
+        {"C_WrapKey", g_api->C_WrapKey(s, &gen, key, key, out, &len)},
+        {"C_UnwrapKey", g_api->C_UnwrapKey(s, &gen, key, out, 32, NULL_PTR, 0, &k1)},
+        {"C_DeriveKey", g_api->C_DeriveKey(s, &gen, key, NULL_PTR, 0, &k1)},
+        {"C_EncapsulateKey",
+         g_api->C_EncapsulateKey(s, &gen, key, NULL_PTR, 0, out, &len, &k1)},
+        {"C_DecapsulateKey",
+         g_api->C_DecapsulateKey(s, &gen, key, NULL_PTR, 0, out, 32, &k1)},
+        {"C_WrapKeyAuthenticated",
+         g_api->C_WrapKeyAuthenticated(s, &gen, key, key, NULL_PTR, 0, out, &len)},
+        {"C_UnwrapKeyAuthenticated",
+         g_api->C_UnwrapKeyAuthenticated(s, &gen, key, out, 32, NULL_PTR, 0, NULL_PTR, 0, &k1)},
+    };
+    for (i = 0; i < sizeof(calls) / sizeof(calls[0]); i++)
+      CHECK(calls[i].rv == CKR_MECHANISM_INVALID, "only: %s refuses (0x%lx)", calls[i].name,
+            calls[i].rv);
+  }
+  CHECK(g_api->C_DigestInit(s, &sha) == CKR_OK && g_api->C_DigestInit(s, NULL_PTR) == CKR_OK,
+        "only: a named one works, and can be ended");
+  CHECK(g_api->C_DigestInit(9999, &hmac) == CKR_SESSION_HANDLE_INVALID,
+        "only: a wrong session is a wrong session");
+  live("");
+  CHECK(g_api->C_SignInit(s, &hmac, key) == CKR_OK && sign(s) == CKR_OK, "only: all are back");
+}
+
 static void long_output(void) {
   CK_MECHANISM m = {CKM_SHA256, NULL_PTR, 0};
   CK_BYTE out[48];
@@ -1209,6 +1281,7 @@ static void two_tokens(void) {
   slot_tables();
   wrong_attributes();
   hidden_mechanisms();
+  only_mechanisms();
   long_output();
   refused_tables();
   CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "two tokens: C_Finalize");

@@ -452,6 +452,10 @@ def main():
         # Bytes out: one CK_BYTE buffer followed by its length word.
         outs = [i for i in range(len(types) - 1)
                 if types[i] == "CK_BYTE *" and types[i + 1] == "CK_ULONG *"]
+        mechanism = [f"p{i}" for i, t in enumerate(types)
+                     if t == "CK_MECHANISM *"]
+        if len(mechanism) > 1:
+            fail(f"{name}: more than one mechanism")
         call = f"g_inner.{name}({args})"
         if outs:
             if len(outs) != 1:
@@ -461,7 +465,8 @@ def main():
         live.append(f"static CK_DECLARE_FUNCTION(CK_RV, live_{name})\n"
                     f"{sig} {{\n"
                     f"  live_effect e;\n"
-                    f"  CK_RV rv = live_enter(\"{name}\", {where}, &e);\n"
+                    f"  CK_RV rv = live_enter(\"{name}\", {where}, "
+                    f"{(mechanism or ['NULL'])[0]}, &e);\n"
                     f"  return rv != CKR_OK ? rv : live_report(&e, {call});\n"
                     f"}}\n")
     for title, names in (("HASKOKI_LIVE_240(T)", n240),

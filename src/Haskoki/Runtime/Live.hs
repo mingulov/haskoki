@@ -30,6 +30,7 @@ module Haskoki.Runtime.Live
   , noEffect
   , attributeAnswer
   , mechanismHidden
+  , mechanismRefused
     -- * Watching the file
   , Watch
   , newWatch
@@ -39,6 +40,7 @@ module Haskoki.Runtime.Live
   , currentSettings
   ) where
 
+import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
 import Control.Monad (foldM, forM_, when)
 import qualified Data.ByteString as BS
@@ -133,7 +135,10 @@ data LiveSettings = LiveSettings
   , lsMaxSessions :: !(Maybe Int)
   , lsMaxObjects :: !(Maybe Int)
   , lsAttributes :: !(Maybe [AttrRule])
+  , lsMechanisms :: !(Maybe [(String, Word64)])
+    -- ^ Only these are there; all others are refused.
   , lsHideMechanisms :: !(Maybe [(String, Word64)])
+    -- ^ Not in the list, but they work.
   , lsSlots :: !(Map.Map Int LiveSettings)
     -- ^ The slot tables; empty in a slot table.
   } deriving (Eq, Show)
@@ -154,6 +159,7 @@ noEffects = LiveSettings
   , lsMaxSessions = Nothing
   , lsMaxObjects = Nothing
   , lsAttributes = Nothing
+  , lsMechanisms = Nothing
   , lsHideMechanisms = Nothing
   , lsSlots = Map.empty
   }
@@ -191,7 +197,8 @@ liveKeys =
   , LiveKey "max_sessions" TopOnly (Number 1) lsMaxSessions (\v s -> s { lsMaxSessions = v })
   , LiveKey "max_objects" TopOnly (Number 1) lsMaxObjects (\v s -> s { lsMaxObjects = v })
   , LiveKey "attributes" AnyTable (Entries attrRule showAttr) lsAttributes (\v s -> s { lsAttributes = v })
-  , LiveKey "hide_mechanisms" AnyTable (Entries hidden fst) lsHideMechanisms (\v s -> s { lsHideMechanisms = v })
+  , LiveKey "mechanisms" AnyTable (Entries (mechanism "mechanisms") fst) lsMechanisms (\v s -> s { lsMechanisms = v })
+  , LiveKey "hide_mechanisms" AnyTable (Entries (mechanism "hide_mechanisms") fst) lsHideMechanisms (\v s -> s { lsHideMechanisms = v })
   ]
   where
     showAttr (AttrRule a _ r) = a ++ ":" ++ (case r of
@@ -404,8 +411,8 @@ attrRule entry = case splitColon entry of
       [ "CKA_WRAP_TEMPLATE", "CKA_UNWRAP_TEMPLATE", "CKA_DERIVE_TEMPLATE"
       , "CKA_ENCAPSULATE_TEMPLATE", "CKA_DECAPSULATE_TEMPLATE" ]]
 
-hidden :: String -> Either String (String, Word64)
-hidden name = maybe (Left ("hide_mechanisms: unknown mechanism " ++ name))
+mechanism :: String -> String -> Either String (String, Word64)
+mechanism key name = maybe (Left (key ++ ": unknown mechanism " ++ name))
   (Right . (,) name) (named generatedIdByName name)
 
 -- | A CKA_ or CKM_ name, or its number as 0x and hexadecimal digits.
@@ -500,19 +507,23 @@ noEffect = Effect 0 False Nothing Nothing Nothing
 -- of a list that fits counts, here and below.
 effectOf
   :: LiveSettings -> (forall a. (LiveSettings -> Maybe [Rule a]) -> Rule a -> Int)
-  -> String -> Effect
-effectOf s numberOf name = Effect
+  -> String -> Maybe Word64 -> Effect
+effectOf s numberOf name mech = Effect
   { efDelay = maybe 0 ruleDoes (first lsDelay (\_ _ -> True))
   , efCrash = crash
-  , efFail = failure
+  , efFail = failure <|> (if refused then Just (fromMaybe ckrMechanismInvalid report) else Nothing)
   , efOutput = if works && name `elem` outputFunctions
       then ruleDoes <$> first lsOutput (\_ _ -> True) else Nothing
-  , efReport = if works then snd . ruleDoes <$> first lsReport (hits . fst) else Nothing
+  , efReport = report
   }
   where
     crash = isJust (first lsCrash hits)
     failure = if crash then Nothing else snd . ruleDoes <$> first lsFail (hits . fst)
     works = not crash && isNothing failure
+    -- The answer of a token without the mechanism, before any work.
+    refused = works && maybe False (mechanismRefused s) mech
+    report = if works then snd . ruleDoes <$> first lsReport (hits . fst) else Nothing
+    ckrMechanismInvalid = 0x70
     first :: (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (Rule a)
     first get fits = listToMaybe
       [r | r <- fromMaybe [] (get s), names (ruleFunctions r) name, fits (ruleDoes r) (numberOf get r)]
@@ -522,8 +533,14 @@ attributeAnswer :: LiveSettings -> Word64 -> Maybe AttrAnswer
 attributeAnswer s code = (\(AttrRule _ _ a) -> a)
   <$> (find (\(AttrRule _ w _) -> w == code) =<< lsAttributes s)
 
+-- | Whether a mechanism is missing from the list of the token.
 mechanismHidden :: LiveSettings -> Word64 -> Bool
-mechanismHidden s code = maybe False (any ((== code) . snd)) (lsHideMechanisms s)
+mechanismHidden s code =
+  mechanismRefused s code || maybe False (any ((== code) . snd)) (lsHideMechanisms s)
+
+-- | Whether a call with this mechanism is refused.
+mechanismRefused :: LiveSettings -> Word64 -> Bool
+mechanismRefused s code = maybe False (all ((/= code) . snd)) (lsMechanisms s)
 
 -- ---------------------------------------------------------------------------
 -- Watching the file
@@ -601,9 +618,9 @@ checkFile (Watch path slots ref) = do
 
 -- | Count one call of a function and say what it gets. A rule in a slot
 -- table counts the calls to that slot, one above the tables counts all
--- calls.
-countCall :: Watch -> Maybe Int -> String -> IO Effect
-countCall (Watch _ _ ref) slot name = atomicModifyIORef' ref $ \seen ->
+-- calls. The mechanism is the one that the call takes, if it takes one.
+countCall :: Watch -> Maybe Int -> String -> Maybe Word64 -> IO Effect
+countCall (Watch _ _ ref) slot name mech = atomicModifyIORef' ref $ \seen ->
   let settings = seenSettings seen
       own = slot >>= (`Map.lookup` lsSlots settings)
       calls = foldr (\who -> Map.insertWith (+) (who, name) 1) (seenCalls seen)
@@ -612,7 +629,7 @@ countCall (Watch _ _ ref) slot name = atomicModifyIORef' ref $ \seen ->
       numberOf get r = sum
         [ n | ((who, f), n) <- Map.toList calls
         , who == (if isJust (own >>= get) then slot else Nothing), names (ruleFunctions r) f ]
-  in (seen { seenCalls = calls }, effectOf (forSlot slot settings) numberOf name)
+  in (seen { seenCalls = calls }, effectOf (forSlot slot settings) numberOf name mech)
 
 -- | The names of all keys, for the help of @haskoki-ctl live@.
 liveKeyNames :: [String]

@@ -2064,19 +2064,19 @@ haskokiStdLiveOn ctx = do
   pure (if isJust (siLive inst) then 1 else 0)
 
 foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> IO CULong
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
 
 -- | The live-control step before a call, under the C state lock: look
 -- at the file, apply what changed, then count the call. Answers the code
 -- the call must fail with (or OK) and writes the rest of its effect, the
 -- words of @live_effect@ in cbits/exports.c. The call names the module
--- (0), a slot (1) or a session (2).
+-- (0), a slot (1) or a session (2), and the mechanism that it takes.
 -- A call that must fail ends its operation, as any error does.
 -- A NULL name only looks: a waiting call does that between its polls.
 -- Trouble in here never fails the client's call.
 haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> IO CULong
-haskokiStdLiveEnter ctx pName kind (CULong handle) pEffect = do
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
+haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
   r <- try enter
   pure $ case r of
     Right rv -> rv
@@ -2100,7 +2100,10 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pEffect = do
                   1 -> Just (fromIntegral handle)
                   2 -> unSlotId . ssSlot <$> lookupSession m (SessionId (fromIntegral handle))
                   _ -> Nothing
-            effect <- countCall watch slot name
+            -- Without a session there is no token to refuse the mechanism.
+            mech <- if pMechanism == nullPtr || isNothing slot then pure Nothing
+              else (\(CULong w) -> Just w) <$> peek pMechanism
+            effect <- countCall watch slot name mech
             let code = CULong (maybe 0 fromIntegral (efFail effect))
                 (output, amount) = case efOutput effect of
                   Nothing -> (0, 0)
