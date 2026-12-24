@@ -25,6 +25,7 @@ module Haskoki.Runtime.Live
   , renderLive
   , liveKeyNames
   , setLiveKey
+  , dropAgain
     -- * What one call gets
   , Effect (..)
   , noEffect
@@ -480,6 +481,19 @@ setLiveKey slots slot key text s = do
       (a, ',' : rest) -> a : commas rest
       (a, _) -> [a]
     trimmed = f . f where f = reverse . dropWhile isSpace
+
+-- | Close the sessions once more, of one slot or of all: a value of
+-- @drop_sessions@ that no module has seen yet. The number comes from the
+-- clock, because a file that was cleared does not tell the last one. For
+-- all slots a table must not keep its own value.
+dropAgain :: [Int] -> Maybe Int -> Int -> LiveSettings -> Either String LiveSettings
+dropAgain slots slot clock s = setLiveKey slots slot "drop_sessions" (show new) (case slot of
+  Nothing -> s { lsSlots = Map.filter (/= noEffects) (Map.map without (lsSlots s)) }
+  Just _ -> s)
+  where
+    without t = t { lsDropSessions = Nothing }
+    used = [n | Just n <- map lsDropSessions (s : Map.elems (lsSlots s))]
+    new = until (`notElem` used) (+ 1) (1 + clock `mod` 999999000)
 
 -- ---------------------------------------------------------------------------
 -- What one call gets

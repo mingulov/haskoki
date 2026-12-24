@@ -11,6 +11,7 @@ import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Data.Time.Clock.POSIX (getPOSIXTime)
 import System.Directory (removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
@@ -20,19 +21,20 @@ import Text.Read (readMaybe)
 import Haskoki.Ctl.Args
 import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.Config (Config (..), ControlCfg (..))
-import Haskoki.Runtime.Live (LiveSettings, liveKeyNames, noEffects, parseLive, renderLive, setLiveKey)
+import Haskoki.Runtime.Live (LiveSettings, dropAgain, liveKeyNames, noEffects, parseLive, renderLive, setLiveKey)
 import Haskoki.Types (SlotId (..))
 
 live :: Command
 live = Command
   { cName = ["live"]
-  , cWords = "show | set KEY VALUE | clear"
+  , cWords = "show | set KEY VALUE | drop-sessions | clear"
   , cConfig = True
-  , cOptions = [Option "--slot" "N" False False "with set: for the token in this slot only"]
+  , cOptions = [Option "--slot" "N" False False "with set and drop-sessions: for the token in this slot only"]
   , cAbout = "make calls fail or be slow, pull a token, in running programs"
   , cMore =
       [ "Edits the file that control.file names, which every module that is loaded with"
       , "the configuration looks at on its next call. An empty VALUE removes a setting."
+      , "drop-sessions closes the sessions of the clients, each time it runs."
       , "docs/live-control.md explains the keys:" ]
       ++ map ("  " ++) liveKeyNames
   , cRun = \args -> withConfig live args $ \cfgPath cfg -> case ccFile (cfgControl cfg) of
@@ -47,19 +49,23 @@ failed = refused "live"
 run :: FilePath -> [Int] -> Maybe String -> [String] -> IO Result
 run path slots slot command = case command of
   ["show"] | Nothing <- slot -> withCurrent $ \current -> pure (0, shown current, "")
-  ["set", key, value] | Just s <- slot -> maybe (wrong ("--slot " ++ s ++ " is not a number"))
-                          (\n -> set (Just n) key value) (readMaybe s)
-                      | otherwise -> set Nothing key value
+  ["set", key, value] -> onSlot $ \only -> change (setLiveKey slots only key value)
+  ["drop-sessions"] -> onSlot $ \only -> do
+    now <- getPOSIXTime
+    change (dropAgain slots only (floor (now * 1000)))
   ["clear"] | Nothing <- slot -> attempt $ do
     gone <- try (removeFile path)
     case gone of
       Left e | not (isDoesNotExistError e) -> ioError e
       _ -> pure (0, shown noEffects, "")
-  _ -> wrong "want show, set KEY VALUE, or clear"
+  _ -> wrong "want show, set KEY VALUE, drop-sessions, or clear"
   where
     wrong = pure . usageError live
-    set only key value = withCurrent $ \current ->
-      case setLiveKey slots only key value current of
+    onSlot act = case slot of
+      Nothing -> act Nothing
+      Just s -> maybe (wrong ("--slot " ++ s ++ " is not a number")) (act . Just) (readMaybe s)
+    change edit = withCurrent $ \current ->
+      case edit current of
         Left why -> failed why
         Right new -> attempt $ do
           replaceFile path (renderLive new)
