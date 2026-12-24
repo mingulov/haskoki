@@ -28,6 +28,7 @@ module Haskoki.Operation.Message
   , MsgNext (..)
   , MsgOneShot (..)
   , familyAad
+  , aeadMessageLength
   , lookupMessage
   , messageBuffered
   , validateMessageIn
@@ -44,11 +45,12 @@ module Haskoki.Operation.Message
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 
 import Haskoki.Model (SessionState)
 import Haskoki.Operation
   ( CipherDir (..)
+  , CryptoError (..)
   , CipherSpec (..)
   , CryptoEffect (..)
   , CryptoResult (..)
@@ -90,7 +92,16 @@ import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Operation.Signature
   (isGenericPrehashMech, x931InputDeny, x931MultiDeny)
 import Haskoki.Output (OutputPlan (..), planOneShot, verdictPlan)
-import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
+import Haskoki.Recipe.Ccm (ccmRecipeFor)
+import Haskoki.Recipe.MessageAead
+  ( AeadMessage (..)
+  , IvRefusal (..)
+  , IvSource (..)
+  , decodeAeadMessage
+  , encodeAeadMessage
+  , isMessageAead
+  , makeIv
+  )
 import Haskoki.Recipe.MlDsa
   ( MldsaMode (..)
   , MldsaRecipe (..)
@@ -263,23 +274,17 @@ checkMsgAad fam mech aad = checkAad fam aad >> rowRule
       || isJust (rsaX509RecipeFor mech)
       || isJust (rsaOaepRecipeFor mech)
 
--- | Per-message parameter check (F-9\/FINAL-101): the AEAD
--- per-message image must be canonical @gcm-params\/1@ (tag length,
--- IV length, IV; the AAD travels on the effect, never embedded).
--- Native @CK_GCM_MESSAGE_PARAMS@ images and truncated shapes fail
--- this check and refuse 'CKR_ARGUMENTS_BAD' - the documented
--- F-GCM-SHAPE refusal - instead of leaking through to a
--- 'CKR_GENERAL_ERROR' effect failure. The raw single-part RSA
+-- | Per-message parameter check: an AEAD message needs parameters
+-- that its recipe accepts ('decodeAeadMessage'). The raw single-part RSA
 -- rows (v1.5 and X.509) and the parameterless sign rows (hash-bound
 -- v1.5, X.509, X9.31) take no per-message parameters at all and
 -- refuse any nonempty block the same way. Every other mechanism
 -- passes untouched (their rows keep today's behavior and codes).
 checkMsgCipherParams :: MechanismId -> ByteString -> Either StepDeny ()
 checkMsgCipherParams mech params
-  | Just r <- gcmRecipeFor mech
-  , not (gcmParamsValid r params) =
-      Left (mkDeny CKR_ARGUMENTS_BAD
-        "GCM per-message parameters rejected by the recipe")
+  | isMessageAead mech, isNothing (decodeAeadMessage mech params) =
+      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+        "AEAD message parameters rejected by the recipe")
   -- Single-part raw RSA rows take no parameters at all: refuse
   -- here instead of failing in the driver after the gate.
   | isRsaPkcsCipherMech mech, not (BS.null params) =
@@ -298,6 +303,68 @@ checkMsgCipherParams mech params
       Left (mkDeny CKR_ARGUMENTS_BAD
         "RSA X9.31 takes no per-message parameters")
   | otherwise = Right ()
+
+-- | Check the parameters a message starts with. An AEAD message gets its
+-- IV here, and the parameters that are kept name that IV. The new state
+-- counts the IV as used, whatever becomes of the message.
+openParams :: MsgState -> ByteString -> Either StepDeny (MsgState, ByteString)
+openParams ms params = do
+  checkMsgCipherParams mech params
+  case decodeAeadMessage mech params of
+    Nothing -> Right (ms, params)
+    Just msg -> case makeIv (msIv ms) msg of
+      Left (IvBadRequest why) -> Left (mkDeny CKR_MECHANISM_PARAM_INVALID why)
+      Left IvUsedUp -> Left (mkDeny CKR_FUNCTION_FAILED
+        "the IV counter of this operation is used up")
+      Right (iv, made) -> Right
+        ( ms { msIv = made }
+        , encodeAeadMessage mech msg { amIv = iv, amSource = IvGiven }
+        )
+  where mech = commonMech (msCommon ms)
+
+-- | The parameters after a message part. An AEAD message keeps those it
+-- started with; the last part brings the tag, so its tag length counts.
+partParams :: MechanismId -> ByteString -> ByteString -> Bool -> Either StepDeny ByteString
+partParams mech stored incoming end
+  | not (isMessageAead mech) = Right (nextParams stored incoming)
+  | BS.null incoming = Right stored
+  | otherwise = do
+      checkMsgCipherParams mech incoming
+      Right $ case (decodeAeadMessage mech stored, decodeAeadMessage mech incoming) of
+        (Just kept, Just new) | end ->
+          encodeAeadMessage mech kept { amTagLen = amTagLen new }
+        _ -> stored
+
+-- | CCM names the length of the message in its parameters (6.13.4).
+checkDataLen :: CipherDir -> MechanismId -> ByteString -> Int -> Either StepDeny ()
+checkDataLen dir mech params size
+  | isJust (ccmRecipeFor mech)
+  , Just msg <- decodeAeadMessage mech params
+  , size /= amDataLen msg + tagIn msg = Left (mkDeny code
+      "CCM data length differs from the length of the message")
+  | otherwise = Right ()
+  where
+    (code, tagIn) = case dir of
+      DirEncrypt -> (CKR_DATA_LEN_RANGE, const 0)
+      DirDecrypt -> (CKR_ENCRYPTED_DATA_LEN_RANGE, amTagLen)
+
+-- | How many bytes of output an AEAD message call gives, the tag not
+-- counted, so that a caller with a small buffer is told before anything is
+-- used up. 'Nothing' if the call gives no output or will be refused.
+aeadMessageLength
+  :: SessionOps -> MsgFamily -> Either MsgNext MsgOneShot -> Maybe Int
+aeadMessageLength ops fam call = do
+  ms <- either (const Nothing) Just (withMessageSlot ops fam)
+  let mech = commonMech (msCommon ms)
+      size params n = do
+        msg <- decodeAeadMessage mech params
+        Just (if fam == MsgDecrypt then n - amTagLen msg else n)
+  case (stagedOf (msCommon ms), msInner ms, call) of
+    (Nothing, MsgIdle, Right (MsgOneShotCipher params _ input)) ->
+      size params (BS.length input)
+    (Nothing, MsgOpen _ _ buf, Left (MsgNextCipher params part True)) ->
+      size params (BS.length buf + BS.length part)
+    _ -> Nothing
 
 -- | Per-call parameters override when present: a nonempty 'MsgNext'
 -- parameter block replaces the stored one, an empty block keeps it.
@@ -406,14 +473,11 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
               || BS.length (mbAad begin) > maxBuffered ->
               (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
                 "message parameters exceed the buffer bound"))
-          -- Present-but-invalid parameters (GCM images, any block
-          -- on the raw RSA rows) refuse here; an empty block stays
-          -- open so a later part can supply them (the 'nextParams'
-          -- override rule).
-          | not (BS.null (mbParams begin))
-          , Left d <- checkMsgCipherParams
-              (commonMech (msCommon ms)) (mbParams begin) ->
-              (ops, st, denyOutcome d)
+          -- Present-but-invalid parameters (any block on the raw RSA
+          -- rows) refuse here; an empty block stays open so a later
+          -- part can supply them (the 'nextParams' override rule).
+          -- An AEAD message starts with its IV.
+          | Left d <- opened -> (ops, st, denyOutcome d)
           -- Pre-hash rows take no per-message parameters (their
           -- context rides the init): refuse here so stored bytes
           -- can never shadow the init parameters (see
@@ -422,17 +486,22 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
           , not (BS.null (mbParams begin)) ->
               (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
                 "pre-hash rows take no per-message parameters"))
-          | otherwise -> case gateMessage ops st ms of
+          | Right (ms1, params) <- opened -> case gateMessage ops st ms1 of
               Left denied -> denied
               Right (o, s, ms') ->
                 ( storeMessage o (ms' { msInner = MsgOpen
-                    { miParams = mbParams begin
+                    { miParams = params
                     , miAad = mbAad begin
                     , miBuffered = BS.empty
                     } })
                 , s
                 , StepOutcome CKR_OK [] Nothing ["message begun"] [] Nothing
                 )
+        where
+          opened
+            | BS.null (mbParams begin)
+            , not (isMessageAead (commonMech (msCommon ms))) = Right (ms, BS.empty)
+            | otherwise = openParams ms (mbParams begin)
 
 -- ---------------------------------------------------------------------------
 -- Next
@@ -476,14 +545,14 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
       MsgOpen storedPa storedAad buf -> case gateMessage ops st ms of
         Left denied -> denied
         Right (o, s, ms') ->
-          let pa = nextParams storedPa params
           -- Length preflight before joining: an over-limit pair
           -- rejects without building the concatenation.
-          in case validateMessageIn buf part of
+          case (,) <$> partParams (commonMech (msCommon ms')) storedPa params end
+                   <*> validateMessageIn buf part of
             Left d -> ( storeMessage o (abortMessage ms')
                       , s
                       , denyOutcome d)
-            Right buf' -> runEnd o s ms' pa storedAad buf'
+            Right (pa, buf') -> runEnd o s ms' pa storedAad buf'
   where
     runEnd o s ms' pa aad buf'
       | not end =
@@ -493,11 +562,12 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
               ["buffered " ++ show (BS.length part)
                 ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
           )
-      -- An ending part with invalid merged GCM parameters
-      -- terminates the message (a shape error is not repairable
+      -- An ending part with invalid merged parameters or a wrong
+      -- CCM length terminates the message (that is not repairable
       -- alignment): the outer context survives for the next
       -- message.
-      | Left d <- checkMsgCipherParams (commonMech (msCommon ms')) pa =
+      | Left d <- checkMsgCipherParams (commonMech (msCommon ms')) pa
+          >> checkDataLen dir (commonMech (msCommon ms')) pa (BS.length buf') =
           ( storeMessage o (abortMessage ms')
           , s
           , denyOutcome d
@@ -723,14 +793,15 @@ runCipherOneShot ops st fam dir params aad input = case withMessageSlot ops fam 
               || BS.length input > maxBuffered ->
               (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
                 "one-shot message exceeds the buffer bound"))
-          | Left d <- checkMsgCipherParams
-              (commonMech (msCommon ms)) params ->
+          | Left d <- opened -> (ops, st, denyOutcome d)
+          | Left d <- checkDataLen dir (commonMech (msCommon ms)) params
+              (BS.length input) ->
               (ops, st, denyOutcome d)
           -- Input-length refusals need only init fields, so they
           -- run BEFORE the gate: a doomed call spends no grant.
           | Just d <- encryptLengthDeny dir ms input ->
               (ops, st, denyOutcome d)
-          | otherwise -> case gateMessage ops st ms of
+          | Right (ms1, used) <- opened -> case gateMessage ops st ms1 of
               Left denied -> denied
               Right (o, s, ms') -> case (dir, msCipher ms') of
                 (DirEncrypt, Just spec)
@@ -738,24 +809,25 @@ runCipherOneShot ops st fam dir params aad input = case withMessageSlot ops fam 
                   -- owns their length bound. CTS rows take the
                   -- stealing floor instead of block alignment.
                   | isUnframedCipher (commonMech (msCommon ms')) ->
-                      planEffect o s ms' input
+                      planEffect o s ms' used input
                   | isAesStreamMech (commonMech (msCommon ms')) ->
-                      planEffect o s ms' input
+                      planEffect o s ms' used input
                   | csPad spec -> case pkcs7Pad (csBlock spec) input of
                       Nothing ->
                         (o, s, denyOutcome (mkDeny CKR_GENERAL_ERROR
                           "cipher shape escapes the PKCS#7 range"))
-                      Just padded -> planEffect o s ms' padded
-                  | otherwise -> planEffect o s ms' input
-                (DirDecrypt, Just _) -> planEffect o s ms' input
+                      Just padded -> planEffect o s ms' used padded
+                  | otherwise -> planEffect o s ms' used input
+                (DirDecrypt, Just _) -> planEffect o s ms' used input
                 _ -> (o, s, denyOutcome (mkDeny CKR_GENERAL_ERROR
                   "message cipher lacks its block shape"))
+        where opened = openParams ms params
   where
-    planEffect o s ms' effectInput =
-      ( storeMessage o (ms' { msInner = MsgOpen params aad input })
+    planEffect o s ms' used effectInput =
+      ( storeMessage o (ms' { msInner = MsgOpen used aad input })
       , s
       , StepOutcome CKR_OK
-          [FxMessageCipher dir (commonMech sc) (commonKey sc) params aad effectInput]
+          [FxMessageCipher dir (commonMech sc) (commonKey sc) used aad effectInput]
           Nothing
           ["message one-shot planned over "
             ++ show (BS.length input) ++ " bytes"] [] Nothing
@@ -987,9 +1059,13 @@ runFinishDecrypt fid ops ms name result intent = case stagedOf (msCommon ms) of
               "driver answered a message step with a feed unit"))
         GotCryptoError err ->
           ( storeMessage ops (abortMessage ms)
-          , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
+          , denyOutcome (mkDeny (failureCode err)
               ("message crypto failed: " ++ show err)))
   where
+    failureCode err = case err of
+      CryptoAuthFailed _
+        | isMessageAead (commonMech (msCommon ms)) -> CKR_AEAD_DECRYPT_FAILED
+      _ -> interpretError fid (TyCrypto err)
     stagePlain plain =
       let (staged, plan, freed) = stageBytes name plain intent
           sc = msCommon ms

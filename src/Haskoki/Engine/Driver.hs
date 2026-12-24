@@ -631,7 +631,7 @@ runEffect env resolve fx = case fx of
         runPkcs1Cipher env dir mech key params input
     | otherwise -> pure (unsupported fx)
   FxMessageCipher dir mech mkey params aad input
-    | isGcmMech mech -> withKey resolve mkey $ \key ->
+    | isGcmMech mech || isCcmMech mech || isChachaPolyMech mech -> withKey resolve mkey $ \key ->
         runAeadMessage env dir mech key params aad input
     | not (isCipherMech mech) && not (isRsaOaepMech mech) && not (isRsaX509Mech mech)
         && not (isRsaPkcsCipherMech mech) ->

@@ -51812,22 +51812,22 @@ CKM_AES_CCM|verify-recover|malformed|nokey|CryptoUnsupported<=fx>
 CKM_AES_CCM|verify-recover|malformed|missing|CryptoUnsupported<=fx>
 CKM_AES_CCM|verify-recover|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_CCM|verify-recover|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|empty|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-enc|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|empty|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
+CKM_AES_CCM|msg-cipher-enc|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CCM|msg-cipher-enc|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CCM|msg-cipher-enc|empty|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CCM|msg-cipher-enc|empty|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
+CKM_AES_CCM|msg-cipher-enc|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CCM|msg-cipher-enc|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CCM|msg-cipher-enc|malformed|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CCM|msg-cipher-enc|malformed|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
+CKM_AES_CCM|msg-cipher-dec|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CCM|msg-cipher-dec|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CCM|msg-cipher-dec|empty|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CCM|msg-cipher-dec|empty|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
+CKM_AES_CCM|msg-cipher-dec|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CCM|msg-cipher-dec|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CCM|msg-cipher-dec|malformed|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CCM|msg-cipher-dec|malformed|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
 CKM_AES_CCM|msg-sign|empty|nokey|CryptoUnsupported<=fx>
 CKM_AES_CCM|msg-sign|empty|missing|CryptoUnsupported<=fx>
 CKM_AES_CCM|msg-sign|empty|present|CryptoUnsupported<=fx>
@@ -63938,22 +63938,22 @@ CKM_CHACHA20_POLY1305|verify-recover|malformed|nokey|CryptoUnsupported<=fx>
 CKM_CHACHA20_POLY1305|verify-recover|malformed|missing|CryptoUnsupported<=fx>
 CKM_CHACHA20_POLY1305|verify-recover|malformed|present|CryptoUnsupported<=fx>
 CKM_CHACHA20_POLY1305|verify-recover|malformed|present-der|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|nokey|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|missing|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|present|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|present-der|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|nokey|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|missing|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|present|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|present-der|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|nokey|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|missing|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|present|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|present-der|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
-CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
+CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_CHACHA20_POLY1305|msg-cipher-enc|empty|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
+CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_CHACHA20_POLY1305|msg-cipher-enc|malformed|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|empty|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|present|GotCryptoError CryptoFailed "driver: AEAD (mechanism, key length, params) rejected by the recipe"
+CKM_CHACHA20_POLY1305|msg-cipher-dec|malformed|present-der|GotCryptoError CryptoBadKey "driver" "AEAD needs raw symmetric key bytes"
 CKM_CHACHA20_POLY1305|msg-sign|empty|nokey|CryptoUnsupported<=fx>
 CKM_CHACHA20_POLY1305|msg-sign|empty|missing|CryptoUnsupported<=fx>
 CKM_CHACHA20_POLY1305|msg-sign|empty|present|CryptoUnsupported<=fx>

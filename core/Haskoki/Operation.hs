@@ -101,6 +101,7 @@ import Haskoki.Recipe.CbcMac (cbcmacParamsValid, cbcmacRecipeFor)
 import Haskoki.Recipe.Cmac (cmacParamsValid, cmacRecipeFor)
 import Haskoki.Recipe.Des3Mac (des3macParamsValid, des3macRecipeFor)
 import Haskoki.Recipe.Gmac (gmacParamsValid, gmacRecipeFor)
+import Haskoki.Recipe.MessageAead (isMessageAead)
 import Haskoki.Recipe.XcbcMac (xcbcParamsValid, xcbcRecipeFor)
 import Haskoki.Recipe.Digest (digestParamsValid)
 import Haskoki.Recipe.Ecdsa (ecdsaParamsValid, ecdsaRecipeFor)
@@ -213,7 +214,13 @@ data ValidInit = ValidInit
 -- the key binding (resolution, visibility, usage permission, login
 -- for always-authenticate keys). Shared by single and dual inits.
 validateInit :: OpEnv -> SessionState -> InitArgs -> Either StepDeny ValidInit
-validateInit env st args =
+validateInit = validateInitWith checkMechParams
+
+-- | 'validateInit' with the parameter rule of the caller.
+validateInitWith
+  :: (InitArgs -> Either StepDeny ())
+  -> OpEnv -> SessionState -> InitArgs -> Either StepDeny ValidInit
+validateInitWith checkParams env st args =
   case slotOf (iaOp args) of
     Nothing -> Left (mkDeny CKR_MECHANISM_INVALID "not a classic operation")
     Just kind -> case lookupBehavior (oeRegistry env) (iaMech args) of
@@ -227,7 +234,7 @@ validateInit env st args =
               "engine lacks this (mechanism, operation)")
         | otherwise -> case checkShape args of
             Left deny -> Left deny
-            Right shape -> case checkMechParams args of
+            Right shape -> case checkParams args of
               Left deny -> Left deny
               Right () -> case checkKeyBinding env st args of
                 Left deny -> Left deny
@@ -748,11 +755,16 @@ initMessageOperation fam env ops st args
   | Just desc <- lookupBehavior (oeRegistry env) (iaMech args)
   , msgOperation fam `notElem` map routeOperation (descRoutes desc) =
       reject CKR_MECHANISM_INVALID "no source-backed message route for this mechanism"
-  | otherwise = case validateInit env st args of
+  | otherwise = case validateInitWith checkMessageParams env st args of
       Left deny -> rejectDeny deny
       Right vi -> allocateMessage ops args fam vi
   where
     kind = msgFamilyKind fam
+    -- Every AEAD message brings its own parameters, so the init may come
+    -- without any (6.13.2, 6.61.2).
+    checkMessageParams a
+      | isMessageAead (iaMech a), BS.null (iaParams a) = Right ()
+      | otherwise = checkMechParams a
     reject :: ReturnCode -> String -> (SessionOps, InitOutcome)
     reject code why = rejectDeny (mkDeny code why)
     rejectDeny deny = (ops, InitOutcome (sdCode deny) [sdReason deny] (Just (sdDetail deny)))
@@ -762,7 +774,7 @@ initMessageOperation fam env ops st args
           spec = case viShape vi of
             ShapeCipher cs -> Just cs
             _ -> Nothing
-          ms = MsgState f common MsgIdle spec 0
+          ms = MsgState f common MsgIdle spec 0 Nothing
       in ( insertOp (mkActiveMessage ms) o
          , InitOutcome CKR_OK ["initialized message " ++ show f] Nothing
          )

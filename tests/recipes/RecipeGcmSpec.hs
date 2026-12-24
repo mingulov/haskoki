@@ -17,6 +17,7 @@ recipe and its two consumers:
 module RecipeGcmSpec (spec) where
 
 import qualified Data.ByteString as BS
+import qualified Data.Set as Set
 import Data.Text (Text)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -41,6 +42,13 @@ import Haskoki.Recipe.Gcm
   , gcmParamsValid
   , gcmRecipeFor
   , gcmRecipes
+  )
+import Haskoki.Recipe.MessageAead
+  ( AeadMessage (..)
+  , IvGenerator (..)
+  , IvRefusal (..)
+  , IvSource (..)
+  , makeIv
   )
 import Haskoki.Registry
   ( MechanismId (..)
@@ -69,7 +77,25 @@ spec = testGroup "AES-GCM recipe"
   , testCase "params: caller IV, approved tag widths" caseParams
   , testCase "init enforces GCM params" caseInitParams
   , testCase "driver maps every triple to its AeadSpec" caseDriverMap
+  , testCase "a message generator never repeats an IV" caseGenerators
   ]
+
+-- | With 8 bits to count in, each counting generator gives all 256 IVs
+-- once and then stops, also when the caller passes the last IV back.
+caseGenerators :: IO ()
+caseGenerators = mapM_ check [IvAny, IvCounter, IvCounterXor]
+  where
+    check g = do
+      let (ivs, end) = run g Nothing (BS.replicate 12 0xf7)
+      assertEqual (show g ++ " count") 256 (length ivs)
+      assertEqual (show g ++ " distinct") 256 (Set.size (Set.fromList ivs))
+      assertEqual (show g ++ " fixed part") [BS.replicate 11 0xf7]
+        (Set.toList (Set.fromList (map (BS.take 11) ivs)))
+      assertEqual (show g ++ " end") IvUsedUp end
+    run g st iv =
+      case makeIv st (AeadMessage iv 16 0 (IvMade g 88 (BS.replicate 12 0x9c))) of
+        Left refusal -> ([], refusal)
+        Right (next, st') -> let (more, end) = run g st' next in (next : more, end)
 
 caseTable :: IO ()
 caseTable = do

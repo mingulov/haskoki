@@ -239,6 +239,7 @@ module Haskoki.FFI.NativeParams
   , slhdsaPrehashNativeSize
   , chachaStreamNativeSize
   , chachaPolyNativeSize
+  , chachaPolyNonceBytes
   ) where
 
 import Control.Monad (guard)

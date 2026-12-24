@@ -175,7 +175,7 @@ sampleRecover = RecoverSpec 128 16
 
 -- | A sample outer message context over the sample common state.
 sampleMessage :: MsgFamily -> MsgState
-sampleMessage fam = MsgState fam sampleCommon MsgIdle Nothing 0
+sampleMessage fam = MsgState fam sampleCommon MsgIdle Nothing 0 Nothing
 
 -- | The raw forging operation must be gone from every Haskell
 -- source file (this probe exempts its own file, auditable here).

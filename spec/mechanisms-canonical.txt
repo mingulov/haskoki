@@ -263,7 +263,7 @@ mech|0x00001084|CKM_AES_MAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|me
 mech|0x00001085|CKM_AES_CBC_PAD||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00001086|CKM_AES_CTR||cipher|ctr-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00001087|CKM_AES_GCM||aead|gcm-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
-mech|0x00001088|CKM_AES_CCM||aead|ccm-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39
+mech|0x00001088|CKM_AES_CCM||aead|ccm-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00001089|CKM_AES_CTS||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x0000108A|CKM_AES_CMAC||mac|no-params/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x0000108B|CKM_AES_CMAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
@@ -325,7 +325,7 @@ mech|0x0000401C|CKM_BLAKE2B_512_HMAC||mac|no-params/1|mechanism-specific:0-0|mes
 mech|0x0000401D|CKM_BLAKE2B_512_HMAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x0000401E|CKM_BLAKE2B_512_KEY_DERIVE||derive|no-params/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x0000401F|CKM_BLAKE2B_512_KEY_GEN||keygen|no-params/1|bytes:1-1024|generate-key:A37
-mech|0x00004021|CKM_CHACHA20_POLY1305||aead|chacha20poly1305-params/1|bytes:32-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39
+mech|0x00004021|CKM_CHACHA20_POLY1305||aead|chacha20poly1305-params/1|bytes:32-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x0000402A|CKM_HKDF_DERIVE||derive|hkdf-params/3|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x0000402B|CKM_HKDF_DATA||derive|hkdf-params/3|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x0000402C|CKM_HKDF_KEY_GEN||keygen|no-params/1|bytes:1-255|generate-key:A37

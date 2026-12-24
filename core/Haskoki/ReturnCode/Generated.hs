@@ -85,6 +85,7 @@ data ReturnCode
   | CKR_DEVICE_MEMORY
   | CKR_TOKEN_WRITE_PROTECTED
   | CKR_PIN_EXPIRED
+  | CKR_AEAD_DECRYPT_FAILED
   deriving (Eq, Show)
 
 returnCodeToRV :: ReturnCode -> Word32
@@ -164,6 +165,7 @@ returnCodeToRV code = case code of
   CKR_DEVICE_MEMORY -> 0x00000031
   CKR_TOKEN_WRITE_PROTECTED -> 0x000000E2
   CKR_PIN_EXPIRED -> 0x000000A3
+  CKR_AEAD_DECRYPT_FAILED -> 0x00000042
 
 -- | Every return code the header names, served or not.
 standardReturnCodes :: [(String, Word32)]

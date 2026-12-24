@@ -279,7 +279,7 @@ import qualified Data.Set as Set
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CULong (..))
-import Foreign.Ptr (FunPtr, Ptr, castPtr, nullFunPtr, nullPtr)
+import Foreign.Ptr (FunPtr, Ptr, castPtr, nullFunPtr, nullPtr, plusPtr)
 import Foreign.StablePtr
   ( StablePtr
   , castPtrToStablePtr
@@ -290,7 +290,7 @@ import Foreign.StablePtr
   )
 import Text.Read (readMaybe)
 import Foreign.Marshal.Array (pokeArray)
-import Foreign.Marshal.Alloc (alloca, allocaBytesAligned)
+import Foreign.Marshal.Alloc (alloca, allocaBytes, allocaBytesAligned)
 import Foreign.Marshal.Utils (copyBytes, fillBytes)
 import Foreign.Storable (alignment, sizeOf, peek, poke, peekByteOff, pokeByteOff)
 
@@ -366,6 +366,9 @@ import Haskoki.FFI.MessageParams
   , decodeMessageCipherNextFrame
   , decodeMessageSignNextFrame
   , decodeMessageVerifyNextFrame
+  , AeadCall (..)
+  , AeadUse (..)
+  , readAeadParams
   )
 import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
 import Haskoki.Model
@@ -404,6 +407,7 @@ import Haskoki.Operation
   ( CryptoEffect (..)
   , dualOf
   , commonKey
+  , commonMech
   , DualState (..)
   , DigestStream (..)
   , MsgFamily (..)
@@ -433,8 +437,8 @@ import Haskoki.Operation
   , streamOf
   )
 import Haskoki.Operation.Cipher (cipherUpdateLength)
-import Haskoki.Operation.Codec (decodeInitInput, decodeMsgNext, encodeCancelInput, encodeVerifyInput)
-import Haskoki.Operation.Message (MsgNext (..), endOpenMessage, lookupMessage)
+import Haskoki.Operation.Codec (decodeInitInput, decodeMsgNext, encodeCancelInput, encodeMsgBegin, encodeMsgNext, encodeMsgOneShot, encodeVerifyInput)
+import Haskoki.Operation.Message (MsgBegin (..), MsgNext (..), MsgOneShot (..), aeadMessageLength, endOpenMessage, lookupMessage)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , encodeHkdfInfo
@@ -447,6 +451,7 @@ import Haskoki.Recipe.Digest (DigestRecipe (drOutLen), digestRecipeFor)
 import Haskoki.Recipe.Ecdh (ecdhRecipeFor)
 import Haskoki.Recipe.EncryptData (EncryptDataRecipe (..), encryptDataRecipeFor)
 import Haskoki.Recipe.Kdf (KdfRecipe (..), kdfRecipeFor)
+import Haskoki.Recipe.MessageAead (IvState (ivsLast), isMessageAead)
 import Haskoki.Recipe.Sp800108 (Sp800Recipe (..), sp800RecipeFor)
 import Haskoki.Recipe.TlsKdf (TlsKdfKind (..), TlsKdfRecipe (..), tlsKdfRecipeFor)
 import Haskoki.Recipe.ByteOps (ByteOpsKind (..), ByteOpsRecipe (..), byteOpsRecipeFor)
@@ -5383,6 +5388,144 @@ messageBytes inst sid fam func frame pOut pLen mode
       cap <- fromIntegral <$> peek pLen
       runMessageBuffered inst sid fam func frame pOut pLen cap mode
 
+-- | The AEAD mechanism of the active message operation, if it has one.
+messageAeadMech :: StdInstance -> SessionId -> MsgFamily -> IO (Maybe MechanismId)
+messageAeadMech inst sid fam = do
+  m <- snapshotModel (siEnv inst)
+  pure $ do
+    st <- lookupSession m sid
+    msg <- lookupMessage (ssOps st) (msgFamilyKind fam)
+    let mech = commonMech (msCommon msg)
+    if msFamily msg == fam && isMessageAead mech then Just mech else Nothing
+
+-- | Read the message structure of an AEAD call.
+withAeadParams
+  :: StdInstance -> AeadUse -> MechanismId -> Ptr Word8 -> CULong
+  -> (AeadCall -> IO CULong) -> IO CULong
+withAeadParams inst use mech p (CULong pn) k =
+  readAeadParams random use mech p (fromIntegral pn) >>= maybe (pure ckrGeneralError) k
+  where
+    random n = do
+      drawn <- randomBytes (siBackend inst) n
+      pure $ case drawn of
+        EngineOk bs | BS.length bs == n -> Just bs
+        _ -> Nothing
+
+-- | Write the IV that the token made for this message.
+writeMadeIv :: StdInstance -> SessionId -> AeadCall -> IO ()
+writeMadeIv inst sid call = when (acMakesIv call) $ do
+  m <- snapshotModel (siEnv inst)
+  let made = lookupSession m sid >>= \st ->
+        lookupMessage (ssOps st) SlotEncrypt >>= msIv
+  maybe (pure ()) (pokeBytes (acIv call) . ivsLast) made
+
+pokeBytes :: Ptr Word8 -> ByteString -> IO ()
+pokeBytes to bs = BSU.unsafeUseAsCStringLen bs $ \(from, n) ->
+  copyBytes to (castPtr from) n
+
+-- | @C_EncryptMessageBegin@ and @C_DecryptMessageBegin@.
+messageBegin :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
+messageBegin inst sid fam func p pn a an = do
+  mAead <- messageAeadMech inst sid fam
+  case mAead of
+    Nothing -> do
+      frame <- decodeMessageBeginFrame fam p (fromIntegral pn) a (fromIntegral an)
+      either (const (pure ckrArgsBad)) run frame
+    Just mech -> decodeInputBytes a (fromIntegral an) >>= \eAad -> case eAad of
+      Left _ -> pure ckrArgsBad
+      Right aad -> withAeadParams inst (AeadUse True (fam == MsgEncrypt) False) mech p pn $ \call -> do
+        rv <- run (encodeMsgBegin (MsgBegin (acParams call) aad))
+        when (rv == ckrOk) $ writeMadeIv inst sid call
+        pure rv
+  where
+    run input = runCryptoSilent inst (Request Pkcs11_3_2 func (Just sid) Nothing input [])
+
+-- | @C_EncryptMessage@ and @C_DecryptMessage@.
+messageOneShot :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
+messageOneShot inst sid fam func p pn a an d dn out len = do
+  mAead <- messageAeadMech inst sid fam
+  case mAead of
+    Nothing -> do
+      frame <- decodeMessageCipherFrame fam p (fromIntegral pn) a (fromIntegral an) d (fromIntegral dn)
+      case frame of
+        Left _ -> pure ckrArgsBad
+        Right input -> messageBytes inst sid fam func input out len EncodeTerminal
+    Just mech -> do
+      eAad <- decodeInputBytes a (fromIntegral an)
+      eInput <- decodeInputBytes d (fromIntegral dn)
+      case (,) <$> eAad <*> eInput of
+        Left _ -> pure ckrArgsBad
+        Right (aad, input) ->
+          withAeadParams inst (AeadUse True (fam == MsgEncrypt) True) mech p pn $ \call -> do
+            tag <- givenTag fam call
+            aeadMessageBytes inst sid fam func call
+              (Right (MsgOneShotCipher (acParams call) aad (input <> tag)))
+              out len EncodeTerminal
+
+-- | @C_EncryptMessageNext@ and @C_DecryptMessageNext@.
+messageNext :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> CULong -> IO CULong
+messageNext inst sid fam func p pn d dn out len flags
+  | flags /= 0 && flags /= 1 = pure ckrArgsBad
+  | otherwise = do
+      mAead <- messageAeadMech inst sid fam
+      case mAead of
+        Nothing -> do
+          frame <- decodeMessageCipherNextFrame fam p (fromIntegral pn) d (fromIntegral dn) end
+          case frame of
+            Left _ -> pure ckrArgsBad
+            Right input -> messageBytes inst sid fam func input out len mode
+        Just mech -> decodeInputBytes d (fromIntegral dn) >>= \ePart -> case ePart of
+          Left _ -> pure ckrArgsBad
+          Right part ->
+            withAeadParams inst (AeadUse False False end) mech p pn $ \call -> do
+              tag <- if end then givenTag fam call else pure BS.empty
+              aeadMessageBytes inst sid fam func call
+                (Left (MsgNextCipher (acParams call) (part <> tag) end)) out len mode
+  where
+    end = flags == 1
+    mode = if end then EncodeTerminal else EncodeUpdate
+
+-- | The tag that comes with a message to decrypt.
+givenTag :: MsgFamily -> AeadCall -> IO ByteString
+givenTag fam call
+  | fam == MsgDecrypt && acTag call /= nullPtr =
+      BS.packCStringLen (castPtr (acTag call), acTagLen call)
+  | otherwise = pure BS.empty
+
+-- | Run an AEAD message call that can give output. The length of the
+-- output is known before: a query and a small buffer are answered from the
+-- plan alone, so they use up nothing and make no IV. The caller's memory is
+-- written only after success.
+aeadMessageBytes :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> AeadCall -> Either MsgNext MsgOneShot -> Ptr Word8 -> Ptr CULong -> UsdtEncodeMode -> IO CULong
+aeadMessageBytes inst sid fam func call what pOut pLen mode
+  | pLen == nullPtr = pure ckrArgsBad
+  | otherwise = do
+      m <- snapshotModel (siEnv inst)
+      CULong cap <- peek pLen
+      let frame = either encodeMsgNext encodeMsgOneShot what
+          req = Request Pkcs11_3_2 func (Just sid) Nothing frame
+            [RegionBytes (messageRegion fam) (IntentBuffer room)]
+          size = lookupSession m sid >>= \st -> aeadMessageLength (ssOps st) fam what
+          room = maybe 0 fromIntegral size + 16 :: Word64
+          report n rv = encodeLength pLen (fromIntegral n) >> pure rv
+      case (planCall (envRules (siEnv inst)) m req, size) of
+        (Execute _ _, Just n)
+          | pOut == nullPtr -> report n ckrOk
+          | n > fromIntegral cap -> report n ckrBufferTooSmall
+        _ | pOut == nullPtr -> messageBytes inst sid fam func frame pOut pLen mode
+          | otherwise ->
+              allocaBytes (fromIntegral room) $ \tmp -> alloca $ \tmpLen -> do
+                poke tmpLen (fromIntegral room)
+                rv <- runMessageBuffered inst sid fam func frame tmp tmpLen room mode
+                if rv /= ckrOk then pure rv else do
+                  CULong total <- peek tmpLen
+                  let n = fromMaybe (fromIntegral total) size
+                      tagLen = fromIntegral total - n
+                  when (tagLen > 0) $ copyBytes (acTag call) (tmp `plusPtr` n) tagLen
+                  writeMadeIv inst sid call
+                  copyBytes pOut tmp n
+                  report n ckrOk
+
 -- | Resolve a session for the crypto dialogues (unknown handles
 -- refuse exactly as planning would).
 withStdSession :: StdInstance -> CULong -> (SessionId -> IO CULong) -> IO CULong
@@ -6396,33 +6539,22 @@ foreign export ccall "haskoki_std_message_encrypt" haskokiStdMessageEncrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageEncrypt :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageEncrypt ctx h p pn a an d dn out len =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageCipherFrame MsgEncrypt p (fromIntegral pn) a (fromIntegral an) d (fromIntegral dn)
-    case frame of
-      Left _ -> pure ckrArgsBad
-      Right input -> messageBytes inst sid MsgEncrypt F_EncryptMessage input out len EncodeTerminal
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+    messageOneShot inst sid MsgEncrypt F_EncryptMessage p pn a an d dn out len
 
 foreign export ccall "haskoki_std_message_encrypt_begin" haskokiStdMessageEncryptBegin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageEncryptBegin :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageEncryptBegin ctx h p pn a an =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageBeginFrame MsgEncrypt p (fromIntegral pn) a (fromIntegral an)
-    case frame of
-      Left _ -> pure ckrArgsBad
-      Right input -> runCryptoSilent inst
-        (Request Pkcs11_3_2 F_EncryptMessageBegin (Just sid) Nothing input [])
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+    messageBegin inst sid MsgEncrypt F_EncryptMessageBegin p pn a an
 
 foreign export ccall "haskoki_std_message_encrypt_next" haskokiStdMessageEncryptNext
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> CULong -> IO CULong
 haskokiStdMessageEncryptNext :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> CULong -> IO CULong
 haskokiStdMessageEncryptNext ctx h p pn d dn out len end =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    if end /= 0 && end /= 1 then pure ckrArgsBad else do
-      frame <- decodeMessageCipherNextFrame MsgEncrypt p (fromIntegral pn) d (fromIntegral dn) (end == 1)
-      case frame of
-        Left _ -> pure ckrArgsBad
-        Right input -> messageBytes inst sid MsgEncrypt F_EncryptMessageNext input out len (if end == 1 then EncodeTerminal else EncodeUpdate)
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+    messageNext inst sid MsgEncrypt F_EncryptMessageNext p pn d dn out len end
 
 foreign export ccall "haskoki_std_message_encrypt_final" haskokiStdMessageEncryptFinal
   :: StablePtr StdInstance -> CULong -> IO CULong
@@ -6448,33 +6580,22 @@ foreign export ccall "haskoki_std_message_decrypt" haskokiStdMessageDecrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageDecrypt :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageDecrypt ctx h p pn a an d dn out len =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageCipherFrame MsgDecrypt p (fromIntegral pn) a (fromIntegral an) d (fromIntegral dn)
-    case frame of
-      Left _ -> pure ckrArgsBad
-      Right input -> messageBytes inst sid MsgDecrypt F_DecryptMessage input out len EncodeTerminal
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+    messageOneShot inst sid MsgDecrypt F_DecryptMessage p pn a an d dn out len
 
 foreign export ccall "haskoki_std_message_decrypt_begin" haskokiStdMessageDecryptBegin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageDecryptBegin :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageDecryptBegin ctx h p pn a an =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageBeginFrame MsgDecrypt p (fromIntegral pn) a (fromIntegral an)
-    case frame of
-      Left _ -> pure ckrArgsBad
-      Right input -> runCryptoSilent inst
-        (Request Pkcs11_3_2 F_DecryptMessageBegin (Just sid) Nothing input [])
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+    messageBegin inst sid MsgDecrypt F_DecryptMessageBegin p pn a an
 
 foreign export ccall "haskoki_std_message_decrypt_next" haskokiStdMessageDecryptNext
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> CULong -> IO CULong
 haskokiStdMessageDecryptNext :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> CULong -> IO CULong
 haskokiStdMessageDecryptNext ctx h p pn d dn out len end =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    if end /= 0 && end /= 1 then pure ckrArgsBad else do
-      frame <- decodeMessageCipherNextFrame MsgDecrypt p (fromIntegral pn) d (fromIntegral dn) (end == 1)
-      case frame of
-        Left _ -> pure ckrArgsBad
-        Right input -> messageBytes inst sid MsgDecrypt F_DecryptMessageNext input out len (if end == 1 then EncodeTerminal else EncodeUpdate)
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+    messageNext inst sid MsgDecrypt F_DecryptMessageNext p pn d dn out len end
 
 foreign export ccall "haskoki_std_message_decrypt_final" haskokiStdMessageDecryptFinal
   :: StablePtr StdInstance -> CULong -> IO CULong

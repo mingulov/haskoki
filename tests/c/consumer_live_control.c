@@ -223,21 +223,20 @@ static void failures(void) {
 static CK_SESSION_HANDLE g_h;
 static CK_OBJECT_HANDLE g_aes, g_mac, g_pub, g_priv;
 static CK_BYTE g_data[16] = "abcdefghijklmno";
-static CK_BYTE g_sealed[16], g_sig[256], g_tag[32], g_gcm[32];
-/* gcm-params/1: tag bytes, nonce length, nonce. */
-static CK_BYTE g_nonce[28] = {0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 12, 7};
+static CK_BYTE g_sealed[16], g_sig[256], g_tag[32], g_gcm[16];
+static CK_BYTE g_nonce[12] = {7}, g_gcm_tag[16];
+static CK_GCM_MESSAGE_PARAMS g_gcm_message = {g_nonce, 12, 0, CKG_NO_GENERATE, g_gcm_tag, 128};
 static CK_BYTE g_out[512];
 static CK_ULONG g_n;
 #define OUT g_out, (g_n = sizeof(g_out), &g_n)
 #define DATA g_data, sizeof(g_data)
-#define NONCE g_nonce, sizeof(g_nonce)
+#define NONCE &g_gcm_message, sizeof(g_gcm_message)
 
 static CK_MECHANISM g_hmac = {CKM_SHA256_HMAC, NULL_PTR, 0};
 static CK_MECHANISM g_ecb = {CKM_AES_ECB, NULL_PTR, 0};
 static CK_MECHANISM g_sha = {CKM_SHA256, NULL_PTR, 0};
 static CK_MECHANISM g_rsa = {CKM_RSA_PKCS, NULL_PTR, 0};
-static CK_GCM_PARAMS g_gcm_params = {g_nonce + 16, 12, 96, NULL_PTR, 0, 128};
-static CK_MECHANISM g_gcm_mech = {CKM_AES_GCM, &g_gcm_params, sizeof(g_gcm_params)};
+static CK_MECHANISM g_gcm_mech = {CKM_AES_GCM, &g_gcm_message, sizeof(g_gcm_message)};
 
 static CK_RV i_sign(void) { return g_api->C_SignInit(g_h, &g_hmac, g_mac); }
 static CK_RV i_verify(void) { return g_api->C_VerifyInit(g_h, &g_hmac, g_mac); }
