@@ -8,7 +8,7 @@
  *     (3.2/3.1/3.0 + legacy C_GetFunctionList), callable pre-Initialize
  *   - versioned-table isolation (distinct instances, exact versions)
  *   - cross-table consistency (same bytes via legacy and 3.2 pointers)
- *   - mechanism/info queries (338 real-tested rows, info records,
+ *   - mechanism/info queries (328 real-tested rows, info records,
  *     invalid codes)
  *   - real slot/token records (provisioned token) + session
  *     open/info/close/close-all flows
@@ -126,10 +126,10 @@ int main(int argc, char **argv) {
   CK_INFO infoL, info3;
   CK_SLOT_ID slotsL[16], slots3[16];
   CK_ULONG nL = 16, n3 = 16;
-  CK_MECHANISM_TYPE mechs[338];
-  CK_MECHANISM_TYPE mechsL[338];
-  CK_ULONG nmech = 338;
-  CK_ULONG nmechL = 338;
+  CK_MECHANISM_TYPE mechs[328];
+  CK_MECHANISM_TYPE mechsL[328];
+  CK_ULONG nmech = 328;
+  CK_ULONG nmechL = 328;
   CK_MECHANISM_INFO mi;
   CK_SLOT_INFO si;
   CK_TOKEN_INFO ti;
@@ -389,11 +389,11 @@ int main(int argc, char **argv) {
                    (void *)tbl32->C_SeedRandom,
            "routed entries share code pointers legacy/3.2");
   }
-  nmechL = 338;
+  nmechL = 328;
   rv = legacy->C_GetMechanismList(slotsL[0], mechsL, &nmechL);
-  CHECK(rv == CKR_OK && nmechL == 338, "legacy mechanism list has 338 rows");
+  CHECK(rv == CKR_OK && nmechL == 328, "legacy mechanism list has 328 rows");
   {
-    CK_ULONG nq = 338;
+    CK_ULONG nq = 328;
     rv = tbl32->C_GetMechanismList(slotsL[0], mechs, &nq);
     CHECK(rv == CKR_OK && nq == nmechL &&
               memcmp(mechs, mechsL, nq * sizeof(CK_MECHANISM_TYPE)) == 0,
@@ -448,9 +448,9 @@ int main(int argc, char **argv) {
   }
 
   /* ---- mechanism/info queries ---- */
-  nmech = 338;
+  nmech = 328;
   rv = tbl32->C_GetMechanismList(slotsL[0], mechs, &nmech);
-  CHECK(rv == CKR_OK && nmech == 338, "mechanism list has 338 rows");
+  CHECK(rv == CKR_OK && nmech == 328, "mechanism list has 328 rows");
   {
     int has256 = 0, hasPad = 0, hasEC = 0, hasAESkg = 0, hasHOTPkg = 0;
     int hasKEM = 0, hasKEMkg = 0, hasMontgomery = 0, hasB2s = 0;
@@ -496,12 +496,12 @@ int main(int argc, char **argv) {
   {
     CK_ULONG nq = 0;
     rv = tbl32->C_GetMechanismList(slotsL[0], NULL_PTR, &nq);
-    CHECK(rv == CKR_OK && nq == 338, "mechanism size query reports 338");
+    CHECK(rv == CKR_OK && nq == 328, "mechanism size query reports 328");
   }
   nmech = 3;
   rv = tbl32->C_GetMechanismList(slotsL[0], mechs, &nmech);
-  CHECK(rv == CKR_BUFFER_TOO_SMALL && nmech == 338,
-        "short mechanism buffer reports 338");
+  CHECK(rv == CKR_BUFFER_TOO_SMALL && nmech == 328,
+        "short mechanism buffer reports 328");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_SHA256, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 0 && mi.ulMaxKeySize == 0 &&
             mi.flags == CKF_DIGEST,
@@ -547,30 +547,21 @@ int main(int argc, char **argv) {
       { CKM_AES_XTS_KEY_GEN, 32, 64 },
       { CKM_ARIA_KEY_GEN, 16, 32 },
       { CKM_CAMELLIA_KEY_GEN, 16, 32 },
-      { CKM_TWOFISH_KEY_GEN, 16, 32 },
       { CKM_BLOWFISH_KEY_GEN, 4, 56 },
       { CKM_CAST_KEY_GEN, 1, 8 },
       { CKM_CAST3_KEY_GEN, 1, 8 },
       { CKM_CAST128_KEY_GEN, 1, 16 },
-      { CKM_RC5_KEY_GEN, 1, 255 },
       { CKM_DES_KEY_GEN, 8, 8 },
       { CKM_DES2_KEY_GEN, 16, 16 },
       { CKM_DES3_KEY_GEN, 16, 24 },
-      { CKM_CDMF_KEY_GEN, 8, 8 },
       { CKM_IDEA_KEY_GEN, 16, 16 },
       { CKM_SEED_KEY_GEN, 16, 16 },
-      { CKM_SKIPJACK_KEY_GEN, 12, 12 },
-      { CKM_BATON_KEY_GEN, 40, 40 },
-      { CKM_JUNIPER_KEY_GEN, 40, 40 },
-      { CKM_GOST28147_KEY_GEN, 32, 32 },
       { CKM_CHACHA20_KEY_GEN, 32, 32 },
-      { CKM_SALSA20_KEY_GEN, 32, 32 },
       { CKM_POLY1305_KEY_GEN, 32, 32 },
       { CKM_HOTP_KEY_GEN, 16, 64 },
       { CKM_HKDF_KEY_GEN, 1, 255 },
       { CKM_SSL3_PRE_MASTER_KEY_GEN, 48, 48 },
       { CKM_TLS_PRE_MASTER_KEY_GEN, 48, 48 },
-      { CKM_WTLS_PRE_MASTER_KEY_GEN, 20, 255 },
       { CKM_SHA_1_KEY_GEN, 1, 1024 },
       { CKM_SHA224_KEY_GEN, 1, 1024 },
       { CKM_SHA256_KEY_GEN, 1, 1024 },
@@ -578,7 +569,6 @@ int main(int argc, char **argv) {
       { CKM_SHA512_KEY_GEN, 1, 1024 },
       { CKM_SHA512_224_KEY_GEN, 1, 1024 },
       { CKM_SHA512_256_KEY_GEN, 1, 1024 },
-      { CKM_SHA512_T_KEY_GEN, 1, 1024 },
       { CKM_SHA3_224_KEY_GEN, 1, 1024 },
       { CKM_SHA3_256_KEY_GEN, 1, 1024 },
       { CKM_SHA3_384_KEY_GEN, 1, 1024 },
@@ -600,6 +590,21 @@ int main(int argc, char **argv) {
                (unsigned long)mi.ulMinKeySize, (unsigned long)mi.ulMaxKeySize);
         CHECK(0, "key generator size range");
       }
+    }
+  }
+  {
+    /* Generators that 0.8 had for keys that no listed mechanism uses. */
+    static const CK_MECHANISM_TYPE gone[] = {
+      CKM_SKIPJACK_KEY_GEN, CKM_BATON_KEY_GEN, CKM_JUNIPER_KEY_GEN,
+      CKM_CDMF_KEY_GEN, CKM_TWOFISH_KEY_GEN, CKM_GOST28147_KEY_GEN,
+      CKM_RC5_KEY_GEN, CKM_SALSA20_KEY_GEN, CKM_WTLS_PRE_MASTER_KEY_GEN,
+      CKM_SHA512_T_KEY_GEN,
+    };
+    size_t g;
+    for (g = 0; g < sizeof(gone) / sizeof(gone[0]); g++) {
+      rv = tbl32->C_GetMechanismInfo(slotsL[0], gone[g], &mi);
+      CHECK(rv == CKR_MECHANISM_INVALID, "0x%lx makes no key any more: 0x%lx",
+            (unsigned long)gone[g], (unsigned long)rv);
     }
   }
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_RSA_PKCS, &mi);

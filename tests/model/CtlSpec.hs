@@ -71,8 +71,8 @@ caseCapabilities = do
   assertEqual "and two lists" 9 (length out)
   -- The catalogs derive from the registry: every tested behavior is
   -- served, and both together are the 464-mechanism baseline.
-  assertEqual "active count" 338 (length active)
-  assertEqual "gap count" 126 (length gaps)
+  assertEqual "active count" 328 (length active)
+  assertEqual "gap count" 136 (length gaps)
   assertBool "active/gaps disjoint" (null [n | n <- active, n `elem` gaps])
   mapM_ (\n -> assertBool ("serves " ++ n) (n `elem` active))
     [ "CKM_HOTP", "CKM_RSA_PKCS", "CKM_AES_GCM", "CKM_HOTP_KEY_GEN", "CKM_AES_KEY_GEN"

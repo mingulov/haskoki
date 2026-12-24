@@ -34,7 +34,6 @@ import Haskoki.Operation.Kem (KemAlg (..))
 import Haskoki.Operation.KeyManagement
   ( aesXtsKeyGenMech
   , ariaKeyGenMech
-  , batonKeyGenMech
   , blake2b160KeyGenMech
   , blake2b256KeyGenMech
   , blake2b384KeyGenMech
@@ -43,19 +42,14 @@ import Haskoki.Operation.KeyManagement
   , cast128KeyGenMech
   , cast3KeyGenMech
   , castKeyGenMech
-  , cdmfKeyGenMech
   , des2KeyGenMech
   , desKeyGenMech
   , encodeKeyPair
-  , gost28147KeyGenMech
   , hkdfKeyGenMech
   , ideaKeyGenMech
-  , juniperKeyGenMech
   , poly1305KeyGenMech
   , rc2KeyGenMech
   , rc4KeyGenMech
-  , rc5KeyGenMech
-  , salsa20KeyGenMech
   , seedKeyGenMech
   , sha1KeyGenMech
   , sha224KeyGenMech
@@ -68,9 +62,6 @@ import Haskoki.Operation.KeyManagement
   , sha512_224KeyGenMech
   , sha512_256KeyGenMech
   , sha512KeyGenMech
-  , sha512TKeyGenMech
-  , skipjackKeyGenMech
-  , twofishKeyGenMech
   )
 import Haskoki.Registry (MechanismId (..))
 
@@ -85,24 +76,16 @@ symKeygenLabels :: [(MechanismId, String)]
 symKeygenLabels =
   [ (desKeyGenMech, "DES")
   , (des2KeyGenMech, "DES2")
-  , (cdmfKeyGenMech, "CDMF")
   , (castKeyGenMech, "CAST")
   , (cast3KeyGenMech, "CAST3")
   , (cast128KeyGenMech, "CAST128")
   , (rc2KeyGenMech, "RC2")
   , (rc4KeyGenMech, "RC4")
-  , (rc5KeyGenMech, "RC5")
   , (ideaKeyGenMech, "IDEA")
-  , (skipjackKeyGenMech, "SKIPJACK")
-  , (batonKeyGenMech, "BATON")
-  , (juniperKeyGenMech, "JUNIPER")
   , (blowfishKeyGenMech, "BLOWFISH")
-  , (twofishKeyGenMech, "TWOFISH")
-  , (gost28147KeyGenMech, "GOST28147")
   , (seedKeyGenMech, "SEED")
   , (ariaKeyGenMech, "ARIA")
   , (camelliaKeyGenMech, "CAMELLIA")
-  , (salsa20KeyGenMech, "SALSA20")
   , (poly1305KeyGenMech, "POLY1305")
   , (aesXtsKeyGenMech, "AES-XTS")
   , (hkdfKeyGenMech, "HKDF")
@@ -113,7 +96,6 @@ symKeygenLabels =
   , (sha512KeyGenMech, "SHA512-HMAC")
   , (sha512_224KeyGenMech, "SHA512-224-HMAC")
   , (sha512_256KeyGenMech, "SHA512-256-HMAC")
-  , (sha512TKeyGenMech, "SHA512-T-HMAC")
   , (sha3_224KeyGenMech, "SHA3-224-HMAC")
   , (sha3_256KeyGenMech, "SHA3-256-HMAC")
   , (sha3_384KeyGenMech, "SHA3-384-HMAC")
@@ -142,7 +124,7 @@ setOddParity = BS.map setByte
       | otherwise = b `xor` 1
 
 -- | Prefixed keygen answers: the version bytes lead the
--- backend-minted random tail (TLS/SSL3/WTLS pre-master).
+-- backend-minted random tail (TLS/SSL3 pre-master).
 toPrefixedPair :: ByteString -> EngineResult (KeyMaterial, Maybe KeyMaterial) -> CryptoResult
 toPrefixedPair prefix (EngineOk (priv, mPub)) = toKeyPair (EngineOk (prefixMat priv, mPub))
   where

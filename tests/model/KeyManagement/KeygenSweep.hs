@@ -74,24 +74,16 @@ import Haskoki.Operation.KeyManagement
   , planGenerateKey
   , desKeyGenMech
   , des2KeyGenMech
-  , cdmfKeyGenMech
   , castKeyGenMech
   , cast3KeyGenMech
   , cast128KeyGenMech
   , rc2KeyGenMech
   , rc4KeyGenMech
-  , rc5KeyGenMech
   , ideaKeyGenMech
-  , skipjackKeyGenMech
-  , batonKeyGenMech
-  , juniperKeyGenMech
   , blowfishKeyGenMech
-  , twofishKeyGenMech
-  , gost28147KeyGenMech
   , seedKeyGenMech
   , ariaKeyGenMech
   , camelliaKeyGenMech
-  , salsa20KeyGenMech
   , poly1305KeyGenMech
   , aesXtsKeyGenMech
   , hkdfKeyGenMech
@@ -102,7 +94,6 @@ import Haskoki.Operation.KeyManagement
   , sha512KeyGenMech
   , sha512_224KeyGenMech
   , sha512_256KeyGenMech
-  , sha512TKeyGenMech
   , sha3_224KeyGenMech
   , sha3_256KeyGenMech
   , sha3_384KeyGenMech
@@ -140,25 +131,17 @@ keygenSweepTable :: [(String, MechanismId, Word64, SweepLens, Bool)]
 keygenSweepTable =
   [ ("DES", desKeyGenMech, ckkDes, SweepFixed 8, True)
   , ("DES2", des2KeyGenMech, ckkDes2, SweepFixed 16, True)
-  , ("CDMF", cdmfKeyGenMech, ckkCdmf, SweepFixed 8, True)
   , ("IDEA", ideaKeyGenMech, ckkIdea, SweepFixed 16, False)
   , ("SEED", seedKeyGenMech, ckkSeed, SweepFixed 16, False)
-  , ("SKIPJACK", skipjackKeyGenMech, ckkSkipjack, SweepFixed 12, False)
-  , ("BATON", batonKeyGenMech, ckkBaton, SweepFixed 40, False)
-  , ("JUNIPER", juniperKeyGenMech, ckkJuniper, SweepFixed 40, False)
-  , ("GOST28147", gost28147KeyGenMech, ckkGost28147, SweepFixed 32, False)
-  , ("SALSA20", salsa20KeyGenMech, ckkSalsa20, SweepFixed 32, False)
   , ("POLY1305", poly1305KeyGenMech, ckkPoly1305, SweepFixed 32, False)
   , ("ARIA", ariaKeyGenMech, ckkAria, SweepDiscrete [16, 24, 32], False)
   , ("CAMELLIA", camelliaKeyGenMech, ckkCamellia, SweepDiscrete [16, 24, 32], False)
-  , ("TWOFISH", twofishKeyGenMech, ckkTwofish, SweepDiscrete [16, 24, 32], False)
   , ("AES-XTS", aesXtsKeyGenMech, ckkAesXts, SweepDiscrete [32, 64], False)
   , ("CAST", castKeyGenMech, ckkCast, SweepRange 1 8, False)
   , ("CAST3", cast3KeyGenMech, ckkCast3, SweepRange 1 8, False)
   , ("CAST128", cast128KeyGenMech, ckkCast128, SweepRange 1 16, False)
   , ("RC2", rc2KeyGenMech, ckkRc2, SweepRange 1 128, False)
   , ("RC4", rc4KeyGenMech, ckkRc4, SweepRange 1 255, False)
-  , ("RC5", rc5KeyGenMech, ckkRc5, SweepRange 1 255, False)
   , ("BLOWFISH", blowfishKeyGenMech, ckkBlowfish, SweepRange 4 56, False)
   , ("HKDF", hkdfKeyGenMech, ckkHkdf, SweepRange 1 255, False)
   , ("SHA-1-HMAC", sha1KeyGenMech, ckkSha1Hmac, SweepRange 1 1024, False)
@@ -168,7 +151,6 @@ keygenSweepTable =
   , ("SHA512-HMAC", sha512KeyGenMech, ckkSha512Hmac, SweepRange 1 1024, False)
   , ("SHA512/224-HMAC", sha512_224KeyGenMech, ckkSha512_224Hmac, SweepRange 1 1024, False)
   , ("SHA512/256-HMAC", sha512_256KeyGenMech, ckkSha512_256Hmac, SweepRange 1 1024, False)
-  , ("SHA512/t-HMAC", sha512TKeyGenMech, ckkSha512THmac, SweepRange 1 1024, False)
   , ("SHA3-224-HMAC", sha3_224KeyGenMech, ckkSha3_224Hmac, SweepRange 1 1024, False)
   , ("SHA3-256-HMAC", sha3_256KeyGenMech, ckkSha3_256Hmac, SweepRange 1 1024, False)
   , ("SHA3-384-HMAC", sha3_384KeyGenMech, ckkSha3_384Hmac, SweepRange 1 1024, False)

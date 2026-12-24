@@ -643,10 +643,10 @@ checkFlags mechs flagMap =
   coverage ++ concatMap checkOne mechs
   where
     coverage =
-      ["flag coverage: want 338 mech rows, got " ++ show (length mechs)
-      | length mechs /= 338]
-      ++ ["flag coverage: want 338 inc rows, got " ++ show (Map.size flagMap)
-         | Map.size flagMap /= 338]
+      ["flag coverage: want 328 mech rows, got " ++ show (length mechs)
+      | length mechs /= 328]
+      ++ ["flag coverage: want 328 inc rows, got " ++ show (Map.size flagMap)
+         | Map.size flagMap /= 328]
       ++ ["flag coverage: inc ids differ from catalog ids"
          | sort (map mrId mechs) /= sort (Map.keys flagMap)]
     checkOne row = concatMap (checkFam row) [minBound .. maxBound]

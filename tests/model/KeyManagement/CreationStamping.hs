@@ -129,7 +129,6 @@ import Haskoki.Operation.KeyManagement
   , planGenerateKeyPair
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
-  , wtlsPremasterKeyGenMech
   , planUnwrapKey
   , planWrapKey
   , rsaAesKwMech
@@ -377,13 +376,9 @@ caseGenerateStampsEveryKeygen = withSynth $ \answer -> do
     (BS.pack [3, 0]) (premasterTmpl 48)
   Just ostSsl <- pure (resolveHandle m8 hSsl)
   assertBirthHistory "ssl3-premaster" (osAttrs ostSsl) ssl3PremasterKeyGenMech
-  (m9, hWtls) <- genPremasterKey answer m8 st wtlsPremasterKeyGenMech
-    (BS.singleton 1) (premasterTmpl 32)
-  Just ostWtls <- pure (resolveHandle m9 hWtls)
-  assertBirthHistory "wtls-premaster" (osAttrs ostWtls) wtlsPremasterKeyGenMech
   let pbkd2Mech = MechanismId ckm_PKCS5_PBKD2
       pbkd2Frame = encodePbkd2Params 4 4096 "salt" "password"
-  (m10, hPbkd2) <- genPremasterKey answer m9 st pbkd2Mech pbkd2Frame (premasterTmpl 32)
+  (m10, hPbkd2) <- genPremasterKey answer m8 st pbkd2Mech pbkd2Frame (premasterTmpl 32)
   Just ostPbkd2 <- pure (resolveHandle m10 hPbkd2)
   assertBirthHistory "pbkd2-generic" (osAttrs ostPbkd2) pbkd2Mech
   (m11, hPbkd2a) <- genPremasterKey answer m10 st pbkd2Mech pbkd2Frame (bareSecretTmpl ckkAes 32)

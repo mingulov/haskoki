@@ -4,7 +4,6 @@
 module KeyManagement.Premaster
   ( caseTlsPremasterKeygen
   , caseSsl3PremasterKeygen
-  , caseWtlsPremasterKeygen
   , genPremasterKey
   , premasterTmpl
   , casePbkd2Keygen
@@ -205,7 +204,6 @@ import Haskoki.Operation.KeyManagement
   , planGenerateKeyPair
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
-  , wtlsPremasterKeyGenMech
   , planUnwrapKey
   , policyFromObject
   , planWrapKey
@@ -328,49 +326,6 @@ caseSsl3PremasterKeygen = withSynth $ \answer -> do
     KeyDenied deny -> assertEqual "null params code"
       CKR_MECHANISM_PARAM_INVALID (kdCode deny)
     other -> assertFailure ("null params must refuse: " ++ show other)
-
--- | WTLS pre-master: a 1-byte version parameter leads a
--- variable-length (20-255 byte) generic secret.
-caseWtlsPremasterKeygen :: IO ()
-caseWtlsPremasterKeygen = withSynth $ \answer -> do
-  m0 <- seedModel
-  st <- getSession m0
-  (m1, h) <- genPremasterKey answer m0 st wtlsPremasterKeyGenMech
-    (BS.singleton 1) (premasterTmpl 32)
-  Just ost <- pure (resolveHandle m1 h)
-  case keyBytesOf ost of
-    Just mat -> do
-      assertEqual "pre-master length" 32 (BS.length mat)
-      assertEqual "version prefix" (BS.singleton 1) (BS.take 1 mat)
-    Nothing -> assertFailure "generated key lacks material"
-  (m2, h2) <- genPremasterKey answer m1 st wtlsPremasterKeyGenMech
-    (BS.singleton 1) (premasterTmpl 20)
-  Just ost2 <- pure (resolveHandle m2 h2)
-  case keyBytesOf ost2 of
-    Just mat2 -> assertEqual "minimal length" 20 (BS.length mat2)
-    Nothing -> assertFailure "generated key lacks material"
-  mapM_ (refuseLen m2 st) [0, 19, 256]
-  case planGenerateKey defaultRules m2 st wtlsPremasterKeyGenMech
-      (BS.singleton 1) [a | a@(t, _) <- premasterTmpl 32, t /= AttrValueLen] of
-    KeyDenied deny -> assertEqual "missing length code"
-      CKR_TEMPLATE_INCOMPLETE (kdCode deny)
-    other -> assertFailure ("missing length must refuse: " ++ show other)
-  mapM_ (refuseParams m2 st) [BS.empty, BS.pack [1, 2]]
-  where
-    refuseLen m st n =
-      case planGenerateKey defaultRules m st wtlsPremasterKeyGenMech
-          (BS.singleton 1) (premasterTmpl n) of
-        KeyDenied deny -> assertEqual ("length code " ++ show n)
-          CKR_TEMPLATE_INCONSISTENT (kdCode deny)
-        other -> assertFailure
-          ("length " ++ show n ++ " must refuse: " ++ show other)
-    refuseParams m st params =
-      case planGenerateKey defaultRules m st wtlsPremasterKeyGenMech
-          params (premasterTmpl 32) of
-        KeyDenied deny -> assertEqual ("params code " ++ show params)
-          CKR_MECHANISM_PARAM_INVALID (kdCode deny)
-        other -> assertFailure
-          ("params " ++ show params ++ " must refuse: " ++ show other)
 
 -- | Generate one pre-master key through the planner + synthetic backend.
 genPremasterKey :: (Model -> CryptoEffect -> IO CryptoResult)
