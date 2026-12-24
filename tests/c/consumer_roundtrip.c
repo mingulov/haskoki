@@ -5412,14 +5412,37 @@ int main(int argc, char **argv) {
         CHECKC(rv == CKR_OK && get[0].ulValueLen == 32,
                "defaulted VALUE reads 32 bytes");
       }
-      /* Unserved profiles: HMAC PRF names the wrong kind. */
+      /* The HMAC mechanism names the same PRF as its hash (Java,
+       * GnuTLS). */
       hkdf.bExtract = CK_FALSE;
-      hkdf.prfHashMechanism = CKM_SHA256_HMAC;
       {
-        CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
-        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "HMAC PRF refused typed");
-        CHECKC(bad == 0, "refused derive writes no handle");
+        const CK_MECHANISM_TYPE pairs[][2] = {
+          { CKM_SHA_1, CKM_SHA_1_HMAC },
+          { CKM_SHA224, CKM_SHA224_HMAC },
+          { CKM_SHA256, CKM_SHA256_HMAC },
+          { CKM_SHA384, CKM_SHA384_HMAC },
+          { CKM_SHA512, CKM_SHA512_HMAC },
+          { CKM_SHA512_224, CKM_SHA512_224_HMAC },
+          { CKM_SHA512_256, CKM_SHA512_256_HMAC }
+        };
+        size_t pi = 0;
+        for (pi = 0; pi < sizeof(pairs) / sizeof(pairs[0]); pi++) {
+          CK_BYTE out[2][32];
+          int leg = 0;
+          for (leg = 0; leg < 2; leg++) {
+            CK_OBJECT_HANDLE h = 0;
+            hkdf.prfHashMechanism = pairs[pi][leg];
+            rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &h);
+            CHECKC(rv == CKR_OK && h != 0, "HKDF hash and HMAC PRF served");
+            get[0].type = CKA_VALUE;
+            get[0].pValue = out[leg];
+            get[0].ulValueLen = sizeof(out[leg]);
+            rv = f->C_GetAttributeValue(wsess, h, get, 1);
+            CHECKC(rv == CKR_OK && get[0].ulValueLen == 32, "PRF VALUE read");
+          }
+          CHECKC(memcmp(out[0], out[1], 32) == 0,
+                 "HMAC PRF derives the bytes of its hash");
+        }
       }
       hkdf.prfHashMechanism = CKM_SHA512;
       {
@@ -5439,6 +5462,10 @@ int main(int argc, char **argv) {
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
         CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "SHA-3 PRF refused typed");
+        hkdf.prfHashMechanism = CKM_SHA3_256_HMAC;
+        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
+        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "SHA-3 HMAC PRF refused");
+        CHECKC(bad == 0, "refused derive writes no handle");
       }
       /* Extract-only gives a key as long as the hash. */
       hkdf.prfHashMechanism = CKM_SHA256;
