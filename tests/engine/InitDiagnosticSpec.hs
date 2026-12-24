@@ -104,7 +104,7 @@ import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
 import Haskoki.Runtime.Trace
   ( DrainReport (..)
   , TraceEvent (..)
-  , TraceIds (..)
+  , TraceStamp (..)
   , Tracer
   , drainTracer
   , droppedTraces
@@ -1975,9 +1975,9 @@ caseReasonShape = do
   -- ASCII-only reasons: they are also shown in a terminal of any locale.
   mapM_ (\r -> assertBool ("ascii only: " ++ r) (all isAscii r)) reasons
   mapM_ (\r -> assertBool ("clean bytes: " ++ take 48 r)
-    (all (\c -> ord c >= 0x20) (BC8.unpack (renderJSONL testIds 0 (causeRow r))))) reasons
+    (all (\c -> ord c >= 0x20) (BC8.unpack (renderJSONL stamp 0 (causeRow r))))) reasons
   where
-    testIds = TraceIds "trace/1" "haskoki" "provider" "demo-maximal" "run-0"
+    stamp = TraceStamp "2026-12-24T10:20:30.123Z" 1
     -- Mirrors the emission-site construction with each remedy in
     -- the reason field (tags are pinned ASCII separately, so the
     -- remedy is the only byte-varying input under test).

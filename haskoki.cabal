@@ -400,6 +400,7 @@ library haskoki-internal
     filepath      >= 1.4   && < 1.6,
     stm           >= 2.5   && < 2.6,
     text          >= 1.2   && < 2.2,
+    time          >= 1.9   && < 1.15,
     unix          >= 2.8   && < 2.9,
     haskoki:haskoki-core
   ghc-options:      -Wall
@@ -570,6 +571,7 @@ foreign-library haskoki
     filepath      >= 1.4  && < 1.6,
     stm           >= 2.5  && < 2.6,
     text          >= 1.2  && < 2.2,
+    time          >= 1.9  && < 1.15,
     unix          >= 2.8  && < 2.9,
     haskoki:haskoki-core
   ghc-options:      -Wall -threaded

@@ -31,8 +31,6 @@ module Haskoki.Runtime.Config
   , parseConfigNoting
   , loadConfigFile
   , loadConfigFileNoting
-  , reportLimits
-  , reportTokens
   , ConfigCell
   , newConfigCell
   , cellResolve
@@ -50,7 +48,7 @@ import qualified Data.ByteString as BS
 import Data.Char (isAscii, isDigit)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Control.Monad (when)
-import Data.List (find, intercalate, isPrefixOf, nub, (\\))
+import Data.List (find, isPrefixOf, nub, (\\))
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe, isJust)
@@ -637,27 +635,6 @@ parseTokenIds kvs labels raw
 -- ---------------------------------------------------------------------------
 -- Reporting
 -- ---------------------------------------------------------------------------
-
--- | The @[limits]@ values under the names the CLI prints.
-reportLimits :: Config -> [(String, Int)]
-reportLimits cfg =
-  [ ("slots", limSlots lims)
-  , ("sessions", limSessions lims)
-  , ("objects", limObjects lims)
-  ]
-  where lims = cfgLimits cfg
-
--- | Report the declared @[tokens]@ catalog as @(name, value)@
--- pairs (the CLI prints them under @tokens.*@).
--- Count + labels only: catalog PINs are NEVER reported (they are
--- example-grade fixture secrets). An absent section reports count
--- 0 (the open serves the home token; see the walkthrough).
-reportTokens :: Config -> [(String, String)]
-reportTokens cfg =
-  [ ("count", show (length entries))
-  , ("labels", intercalate "," [label | (label, _, _) <- entries])
-  ]
-  where entries = tcEntries (cfgTokens cfg)
 
 -- ---------------------------------------------------------------------------
 -- Resolve once

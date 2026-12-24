@@ -19,7 +19,7 @@ import Data.ByteString (ByteString)
 import Data.Char (isPrint)
 import Data.List (dropWhileEnd, intercalate, sortOn)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Encoding.Error (lenientDecode)
@@ -35,9 +35,10 @@ import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Der (curveNameOf)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
-import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..))
+import Haskoki.Session (TokenAuth (..))
+import Haskoki.Runtime.Storage (CredentialRecord (..), ObjectRecord (..), StoreError (..), TokenRecord (..))
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
-import Haskoki.Runtime.Storage.SQLite.Records (loadTokens)
+import Haskoki.Runtime.Storage.SQLite.Records (loadCredentials, loadTokens)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
 import Haskoki.Types (SlotId (..))
 
@@ -98,12 +99,12 @@ tokenShow = Command
   , cWords = ""
   , cConfig = True
   , cOptions = [Option "--json" "" False False "the same as JSON"]
-  , cAbout = "list the keys and certificates of every token"
+  , cAbout = "list the keys and certificates of every token, and say if a PIN is locked"
   , cMore = ["Also while a program uses the token, and private objects without a PIN. No key values."]
   , cRun = \args -> withStoreOf tokenShow args (look (not (null (givenAll "--json" args))))
   }
   where
-    look json _ store = do
+    look json cfg store = do
       r <- try (readTokens store)
       case r of
         Left e -> failed (store ++ ": cannot be read: " ++ show (e :: SomeException))
@@ -111,10 +112,10 @@ tokenShow = Command
           ++ " killed while it changed the token, the next program that opens it repairs"
           ++ " the store; otherwise see `haskoki-ctl store check`.")
         Right (Right tokens) -> pure
-          (0, render json (sortOn (unSlotId . trSlot . fst) tokens) store, "")
-    render json tokens store
-      | json = BC8.unpack (renderJson (storeJson store tokens)) ++ "\n"
-      | otherwise = unlines (("store: " ++ store) : concatMap tokenLines tokens)
+          (0, render json (cfgPinTries cfg) (sortOn (unSlotId . trSlot . tkRecord) tokens) store, "")
+    render json tries tokens store
+      | json = BC8.unpack (renderJson (storeJson tries store tokens)) ++ "\n"
+      | otherwise = unlines (("store: " ++ store) : concatMap (tokenLines tries) tokens)
 
 failed :: String -> IO Result
 failed = refused "token-show"
@@ -131,21 +132,50 @@ withStoreOf command args act = withConfig command args $ \path cfg ->
           else refused "store-missing" ("no store file at " ++ store ++ " (no client has used it yet)")
     _ -> refused "no-store" (path ++ " keeps its token in memory: there is no file")
 
+-- | A token, the PINs it has, and its objects.
+data Token = Token
+  { tkRecord :: TokenRecord
+  , tkUserPinSet :: Bool
+  , tkObjects :: [ObjectRecord]
+  }
+
 -- | One read transaction on a read-only connection.
-readTokens :: FilePath -> IO (Either StoreError [(TokenRecord, [ObjectRecord])])
+readTokens :: FilePath -> IO (Either StoreError [Token])
 readTokens store = bracket
   (S.open2 (T.pack store) [S.SQLOpenReadOnly] S.SQLVFSDefault)
   S.close
   $ \db -> do
       S.exec db (T.pack "PRAGMA busy_timeout = 5000; BEGIN")
-      r <- loadTokens db
+      tokens <- loadTokens db
+      credentials <- loadCredentials db
       S.exec db (T.pack "COMMIT")
-      pure r
+      pure $ do
+        withUserPin <- (\cs -> [crToken c | c <- cs, isJust (crUserPin c)]) <$> credentials
+        map (\(t, os) -> Token t (trId t `elem` withUserPin) os) <$> tokens
+
+-- | A PIN: not set, or whether it is locked and how many wrong ones it
+-- takes until then (nothing: it never locks).
+data Pin = NoPin | Pin Bool (Maybe Int)
+
+userPin, soPin :: Int -> Token -> Pin
+userPin tries t
+  | tkUserPinSet t = pin tries (taUserLocked auth) (taUserAttempts auth)
+  | otherwise = NoPin
+  where auth = trAuth (tkRecord t)
+soPin tries t = pin tries (taSoLocked auth) (taSoAttempts auth)
+  where auth = trAuth (tkRecord t)
+
+pin :: Int -> Bool -> Int -> Pin
+pin tries locked wrong
+  | locked = Pin True (Just 0)
+  | tries == 0 = Pin False Nothing
+  | otherwise = Pin False (Just (max 1 (tries - wrong)))
 
 -- | What is shown of one object.
 data Seen = Seen
   { sClass :: String
-  , sKeyType :: Maybe String
+  , sIsCert :: Bool
+  , sKeyType :: Maybe String -- ^ of a certificate: its type
   , sSize :: Maybe (Either Int String) -- ^ bits, or a curve or parameter set
   , sLabel :: String
   , sId :: String
@@ -156,6 +186,7 @@ data Seen = Seen
 seen :: ObjectRecord -> Seen
 seen o = Seen
   { sClass = maybe (printf "class 0x%x" (orClass o)) (className . T.unpack) (classNameById (orClass o))
+  , sIsCert = isCert
   , sKeyType = if isCert then certType else keyType <$> orKeyType o
   , sSize = if isCert then Nothing else orKeyType o >>= size . keyType
   , sLabel = maybe "" (T.unpack . TE.decodeUtf8With lenientDecode) (bytes AttrLabel)
@@ -228,12 +259,23 @@ quoted s = "\"" ++ concatMap one s ++ "\""
 tokenLabel :: TokenRecord -> String
 tokenLabel = T.unpack . TE.decodeUtf8With lenientDecode . BC8.pack . trLabel
 
-tokenLines :: (TokenRecord, [ObjectRecord]) -> [String]
-tokenLines (t, objects) =
+tokenLines :: Int -> Token -> [String]
+tokenLines tries token =
   ("slot " ++ show (unSlotId (trSlot t)) ++ ": token " ++ quoted (tokenLabel t)
     ++ (if null objects then ", no objects" else ""))
+  : ("  user PIN " ++ state (userPin tries token) ++ "; SO PIN " ++ state (soPin tries token)
+    ++ (if locked then ". haskoki-ctl store unlock unlocks it" else ""))
   : map (line . seen) objects
   where
+    t = tkRecord token
+    objects = tkObjects token
+    locked = taUserLocked (trAuth t) || taSoLocked (trAuth t)
+    state p = case p of
+      NoPin -> "not set"
+      Pin True _ -> "locked"
+      Pin False Nothing -> "ok, never locks"
+      Pin False (Just 1) -> "ok, 1 try left"
+      Pin False (Just n) -> "ok, " ++ show n ++ " tries left"
     line s = dropWhileEnd (== ' ') $ "  " ++ intercalate "  "
       ([ pad 11 (sClass s)
        , pad 14 (unwords (typeName s ++ maybe [] (pure . either show id) (sSize s)))
@@ -247,21 +289,26 @@ tokenLines (t, objects) =
       Just ('E' : 'C' : '_' : _) | Just (Right _) <- sSize s -> []
       k -> maybe [] pure k
 
-storeJson :: FilePath -> [(TokenRecord, [ObjectRecord])] -> Json
-storeJson store tokens = JObj
+storeJson :: Int -> FilePath -> [Token] -> Json
+storeJson tries store tokens = JObj
   [ ("store", JStr store)
   , ("tokens", JArr
       [ JObj
           [ ("slot", JNum (fromIntegral (unSlotId (trSlot t))))
           , ("label", JStr (tokenLabel t))
-          , ("objects", JArr (map (object . seen) objects))
+          , ("user_pin", pinJson (userPin tries token))
+          , ("so_pin", pinJson (soPin tries token))
+          , ("objects", JArr (map (object . seen) (tkObjects token)))
           ]
-      | (t, objects) <- tokens ])
+      | token <- tokens, let t = tkRecord token ])
   ]
   where
+    pinJson NoPin = JNull
+    pinJson (Pin isLocked left) = JObj
+      [("locked", JBool isLocked), ("tries_left", maybe JNull (JNum . fromIntegral) left)]
     object s = JObj $
       [("class", JStr (sClass s))]
-      ++ [("keyType", JStr k) | Just k <- [sKeyType s]]
+      ++ [("key_type", JStr k) | not (sIsCert s), Just k <- [sKeyType s]]
       ++ [("bits", JNum (fromIntegral n)) | Just (Left n) <- [sSize s]]
       ++ [("parameters", JStr p) | Just (Right p) <- [sSize s]]
       ++ [ ("label", JStr (sLabel s)), ("id", JStr (sId s))

@@ -189,9 +189,13 @@ caseTokenShow = withScratch "ctl-token" $ \dir -> do
   assertEqual "one line per object"
     [["secret", "key", "AES", "256", "label", "\"added\"", "id", "ab01", "private", "encrypt,decrypt"]]
     (map words line)
+  assertBool ("both PINs: " ++ ceOut r)
+    ("\n  user PIN not set; SO PIN ok, 3 tries left\n" `isInfixOf` ceOut r)
   assertEqual ("json exits 0: " ++ ceErr j) 0 (ceCode j)
   assertBool ("json object: " ++ ceOut j)
-    ("{\"class\":\"secret key\",\"keyType\":\"AES\",\"bits\":256,\"label\":\"kept\",\"id\":\"ab01\",\"private\":true,\"usage\":[\"encrypt\",\"decrypt\"]}" `isInfixOf` ceOut j)
+    ("{\"class\":\"secret key\",\"key_type\":\"AES\",\"bits\":256,\"label\":\"kept\",\"id\":\"ab01\",\"private\":true,\"usage\":[\"encrypt\",\"decrypt\"]}" `isInfixOf` ceOut j)
+  assertBool ("json PINs: " ++ ceOut j)
+    ("\"user_pin\":null,\"so_pin\":{\"locked\":false,\"tries_left\":3}" `isInfixOf` ceOut j)
   assertBool "no key value" (not (any (\o -> "SSSS" `isInfixOf` o || "U1NT" `isInfixOf` o) [ceOut r, ceOut j]))
 
 caseTokenReset :: IO ()
@@ -285,9 +289,16 @@ caseUnlockOffline = withScratch "ctl-unlock" $ \dir -> do
         , CredentialRecord (TokenId 2) "69324057" (Just "23984576")
         ]
   makeSchemaStore 3 db [lockedUser, lockedSo] creds
+  -- token show tells which PINs are locked, and what to do.
+  _ <- writeStoreConfig (dir </> "haskoki.toml") db ["haskoki-demo", "haskoki-ops"] ["x234", "x234"] ["x234", "x234"]
+  let pins = (\s -> [l | l <- lines (ceOut s), "  user PIN" `isPrefixOf` l]) <$> runCtl ["token", "show", "--dir", dir]
+  pins >>= assertEqual "locked PINs"
+    [ "  user PIN locked; SO PIN ok, 1 try left. haskoki-ctl store unlock unlocks it"
+    , "  user PIN ok, 3 tries left; SO PIN locked. haskoki-ctl store unlock unlocks it" ]
   before <- captureState db
   r <- runCtl ["store", "unlock", "--path", db]
   assertEqual "unlock exits 0" 0 (ceCode r)
+  pins >>= assertEqual "and after it" (replicate 2 "  user PIN ok, 3 tries left; SO PIN ok, 3 tries left")
   assertBool "names the unlock" (("unlock: " ++ db) `isPrefixOf` ceOut r)
   assertEqual "quiet stderr" "" (ceErr r)
   assertNoPins "unlock output" (ceOut r ++ ceErr r)

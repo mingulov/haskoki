@@ -46,8 +46,8 @@ spec = testGroup "Trace"
   , testCase "guard: a resolved URI strips its authority" caseGuardResolvedUriAuthority
   ]
 
-ids :: TraceIds
-ids = TraceIds "trace/1" "haskoki-test" "trace-spec" "demo-maximal" "run-1"
+stamp :: TraceStamp
+stamp = TraceStamp "2026-12-24T10:20:30.123Z" 4711
 
 ev :: TraceEvent
 ev = TraceEvent
@@ -68,11 +68,10 @@ ev = TraceEvent
 
 caseFields :: IO ()
 caseFields = do
-  let line = BC8.unpack (renderJSONL ids 7 ev)
+  let line = BC8.unpack (renderJSONL stamp 7 ev)
   mapM_ (\k -> assertBool ("field present: " ++ k) (k `isInfixOf` line))
-    [ "\"schema\":\"trace/1\"", "\"build\":\"haskoki-test\""
-    , "\"source\":\"trace-spec\"", "\"profile\":\"demo-maximal\""
-    , "\"run\":\"run-1\"", "\"seq\":7", "\"function\":\"C_Sign\""
+    [ "{\"schema\":\"trace/2\",\"time\":\"2026-12-24T10:20:30.123Z\",\"pid\":4711,"
+    , "\"seq\":7", "\"function\":\"C_Sign\""
     , "\"interface\":\"3.2\"", "\"mechanism\":\"CKM_RSA_PKCS\""
     , "\"session\":\"s1\"", "\"object\":\"demo-signing-key\""
     , "\"input_len\":12", "\"output_len\":256", "\"ckr\":0"
@@ -85,7 +84,7 @@ caseRedaction = do
   let withPin = ev { teSecret = Just (TracePin "1234") }
       withKey = ev { teSecret = Just (TraceKeyMaterial "AAECAwQFBg==") }
       withBody = ev { teSecret = Just (TraceBody "super-secret-bytes") }
-      rendered = map (BC8.unpack . renderJSONL ids 1) [withPin, withKey, withBody]
+      rendered = map (BC8.unpack . renderJSONL stamp 1) [withPin, withKey, withBody]
   mapM_ (\line -> assertBool "redaction marker" ("\"redacted\":true" `isInfixOf` line)) rendered
   assertBool "no PIN leak" (not ("1234" `isInfixOf` concat rendered))
   assertBool "no key leak" (not ("AAECAwQFBg==" `isInfixOf` concat rendered))

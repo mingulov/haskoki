@@ -11,9 +11,9 @@ module Haskoki.Ctl
   , runCtlWith
   ) where
 
-import Data.Bifunctor (bimap)
 import qualified Data.ByteString.Char8 as BC8
 import Data.List (sort)
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 
 import Haskoki.Attribute (maxAttributeBytes)
@@ -27,6 +27,7 @@ import Haskoki.Ctl.Token (tokenNew)
 import Haskoki.Object (maxTemplateEntries)
 import Haskoki.Registry (MechanismId (..), behaviorIds, curatedRegistry)
 import Haskoki.Registry.Generated (generatedInventory)
+import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.Config
 
 -- | What a CLI invocation reports (exit code + captured streams).
@@ -112,24 +113,34 @@ behaviorNames = sort
   , MechanismId w `elem` behaviorIds curatedRegistry
   ]
 
--- | What this binary serves and what the configuration sets, in report
--- order.
+-- | What this binary serves and what the configuration sets.
 fields :: Config -> [(String, Json)]
 fields cfg =
-  [ ("interfaces", JStr "3.2 3.1 3.0 (C_GetInterface), 2.40 (C_GetFunctionList)")
-  , ("storage", JStr (maybe "memory" ("sqlite " ++) (scPath (cfgStorage cfg))))
-  , ("template-bounds", JStr ("entries=" ++ show maxTemplateEntries ++ " bytes=" ++ show maxAttributeBytes))
-  , ("active-catalog", names behaviorNames)
-  , ("gap-set", names (filter (`notElem` behaviorNames) baselineMechanisms))
-  ] ++ map (bimap ("limit." ++) (JNum . fromIntegral)) (reportLimits cfg)
-    ++ map (bimap ("tokens." ++) JStr) (reportTokens cfg)
-  where names = JArr . map JStr
+  [ ("interfaces", names supportedInterfaces)
+  , ("storage", JObj
+      [ ("kind", JStr (if scKind storage == StorageSQLite then "sqlite" else "memory"))
+      , ("path", maybe JNull JStr (scPath storage)) ])
+  , ("limits", JObj
+      [ ("sessions", number (limSessions (cfgLimits cfg)))
+      , ("objects", number (limObjects (cfgLimits cfg)))
+      , ("template_attributes", number maxTemplateEntries)
+      , ("attribute_bytes", number maxAttributeBytes) ])
+  , ("tokens", names [label | (label, _, _) <- Map.elems (effectiveCatalog cfg)])
+  , ("mechanisms", names behaviorNames)
+  , ("not_implemented", names (filter (`notElem` behaviorNames) baselineMechanisms))
+  ]
+  where
+    storage = cfgStorage cfg
+    names = JArr . map JStr
+    number n = JNum (fromIntegral n)
 
 capabilitiesReport :: Config -> String
-capabilitiesReport cfg = unlines [name ++ ": " ++ text v | (name, v) <- fields cfg]
+capabilitiesReport cfg = unlines (concatMap (uncurry line) (fields cfg))
   where
-    text (JStr s) = s
-    text (JNum n) = show n
+    line name (JObj inner) = concat [line (name ++ "." ++ key) v | (key, v) <- inner]
+    line _ JNull = []
+    line name v = [name ++ ": " ++ text v]
+    text (JStr s) = if ' ' `elem` s then show s else s
     text (JArr vs) = unwords (map text vs)
     text v = BC8.unpack (renderJson v)
 
