@@ -55,7 +55,6 @@ extra-source-files:
   scripts/make-store-fixtures.sh
   scripts/ci-backend.toml
   tests/ops/fixtures/*.toml
-  tests/ops/fixtures/*.json
   tests/ops/fixtures/*.md
   docs/config-honesty.md
   cabal.project.freeze
@@ -272,14 +271,10 @@ library haskoki-internal
     Haskoki.Engine.Driver.Xcbc
     Haskoki.Engine.OpenSSL4
     Haskoki.Engine.OpenSSL4.Pqc
-    Haskoki.Engine.Synthetic
-    Haskoki.Engine.Synthetic.Framing
-    Haskoki.Engine.Synthetic.Capabilities
-    Haskoki.Engine.Synthetic.PureOps
-    Haskoki.Engine.Synthetic.Codecs
     Haskoki.Ctl
     Haskoki.Ctl.Doctor
     Haskoki.Ctl.Init
+    Haskoki.Ctl.Json
     Haskoki.Ctl.Live
     Haskoki.Ctl.Look
     Haskoki.Ctl.Store
@@ -302,12 +297,9 @@ library haskoki-internal
     Haskoki.Runtime.Async.Lease
     Haskoki.Runtime.Async.Operations
     Haskoki.Runtime.Async.Outcomes
-    Haskoki.Runtime.Async.Sim
     Haskoki.Runtime.Async.Snapshot
     Haskoki.Runtime.Async.Table
     Haskoki.Runtime.Config
-    Haskoki.Runtime.Control
-    Haskoki.Runtime.SimCkr
     Haskoki.Runtime.Detached
     Haskoki.Runtime.Detached.Context
     Haskoki.Runtime.Detached.Saveability
@@ -317,7 +309,6 @@ library haskoki-internal
     Haskoki.Runtime.Detached.Join
     Haskoki.Runtime.Detached.JoinComplete
     Haskoki.Runtime.Detached.ClaimSeam
-    Haskoki.Runtime.Events
     Haskoki.Runtime.Lifecycle
     Haskoki.Runtime.Live
     Haskoki.Runtime.Live.Functions
@@ -484,12 +475,10 @@ foreign-library haskoki
     Haskoki.Runtime.Async.Lease
     Haskoki.Runtime.Async.Operations
     Haskoki.Runtime.Async.Outcomes
-    Haskoki.Runtime.Async.Sim
     Haskoki.Runtime.Async.Snapshot
     Haskoki.Runtime.Async.Table
     Haskoki.Runtime.Attach
     Haskoki.Runtime.Config
-    Haskoki.Runtime.Control
     Haskoki.Runtime.Detached
     Haskoki.Runtime.Detached.Context
     Haskoki.Runtime.Detached.Saveability
@@ -499,7 +488,6 @@ foreign-library haskoki
     Haskoki.Runtime.Detached.Join
     Haskoki.Runtime.Detached.JoinComplete
     Haskoki.Runtime.Detached.ClaimSeam
-    Haskoki.Runtime.Events
     Haskoki.Runtime.Lifecycle
     Haskoki.Runtime.Live
     Haskoki.Runtime.Live.Functions
@@ -625,8 +613,13 @@ test-suite haskoki-prop-tests
   import:           fatal-omissions
   type:             exitcode-stdio-1.0
   main-is:          Main.hs
-  hs-source-dirs:   tests/prop
+  hs-source-dirs:   tests/prop tests/synthetic
   other-modules:
+    Haskoki.Engine.Synthetic
+    Haskoki.Engine.Synthetic.Framing
+    Haskoki.Engine.Synthetic.Capabilities
+    Haskoki.Engine.Synthetic.PureOps
+    Haskoki.Engine.Synthetic.Codecs
     Gen
     BytesProps
     CodecProps
@@ -653,7 +646,8 @@ test-suite haskoki-prop-tests
     QuickCheck      >= 2.14 && < 2.20,
     tasty           >= 1.4  && < 1.6,
     tasty-hunit     >= 0.10 && < 0.11,
-    tasty-quickcheck >= 0.11 && < 0.12
+    tasty-quickcheck >= 0.11 && < 0.12,
+    text            >= 1.2  && < 2.2
   ghc-options:      -Wall -threaded -rtsopts -with-rtsopts=-N
   default-language: GHC2024
 
@@ -677,8 +671,13 @@ test-suite haskoki-model-tests
   -- Per-group recipe specs live in tests/recipes/ but compile
   -- into this suite (recipes are pure core; the model suite is their
   -- home). Engine-executed recipe cases extend the engine suites.
-  hs-source-dirs:   tests/model tests/recipes tests/support
+  hs-source-dirs:   tests/model tests/recipes tests/support tests/synthetic
   other-modules:
+    Haskoki.Engine.Synthetic
+    Haskoki.Engine.Synthetic.Framing
+    Haskoki.Engine.Synthetic.Capabilities
+    Haskoki.Engine.Synthetic.PureOps
+    Haskoki.Engine.Synthetic.Codecs
     OwnershipCounters
     StormBudget
     Sp800Frame
@@ -692,7 +691,6 @@ test-suite haskoki-model-tests
     CompatMatrixSpec
     ConfigHonestySpec
     ConfigSpec
-    ControlSpec
     CtlSpec
     DecodedRequestSpec
     DenominatorSpec
@@ -701,7 +699,6 @@ test-suite haskoki-model-tests
     ErrorInterpSpec
     ErrorPinSpec
     ErrorUnifySpec
-    EventsSpec
     FfiAsyncSpec
     FfiAsync.Fixtures
     FfiAsync.Open
@@ -785,8 +782,6 @@ test-suite haskoki-model-tests
     RecipeWrapCompSpec
     RegistrySpec
     RoutingSpec
-    SimBridgeSpec
-    SimCkrSpec
     SimStressSpec
     SlotInsertSpec
     SlotPhaseSpec
@@ -821,10 +816,15 @@ test-suite haskoki-engine-tests
   import:           fatal-omissions
   type:             exitcode-stdio-1.0
   main-is:          Main.hs
-  hs-source-dirs:   tests/engine tests/support
+  hs-source-dirs:   tests/engine tests/support tests/synthetic
   c-sources:        tests/engine/notifications_adapter.c
   include-dirs:     spec/vendor cbits
   other-modules:
+    Haskoki.Engine.Synthetic
+    Haskoki.Engine.Synthetic.Framing
+    Haskoki.Engine.Synthetic.Capabilities
+    Haskoki.Engine.Synthetic.PureOps
+    Haskoki.Engine.Synthetic.Codecs
     OwnershipCounters
     AcquisitionCounters
     AsyncEngineSpec

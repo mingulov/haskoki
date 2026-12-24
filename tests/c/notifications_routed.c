@@ -45,10 +45,7 @@ typedef struct { COMMON(FIELD) CK_C_SessionCancel SessionCancel;
   CK_C_AsyncComplete AsyncComplete; CK_C_AsyncGetID AsyncGetID;
   CK_C_AsyncJoin AsyncJoin; } Api;
 #undef FIELD
-/* Independent declaration of the sole vendor extension used here. */
-typedef CK_RV (*Control)(const CK_BYTE *, CK_ULONG, CK_BYTE *, CK_ULONG *);
 static Api a;
-static Control ctl;
 static CK_C_GetFunctionList get_list;
 static CK_C_GetInterface get_interface;
 static CK_C_GetInterfaceList get_interfaces;
@@ -58,6 +55,7 @@ static const char *stores[] = {"memory", "sqlite"};
 static const char *legs[] = {"entry", "initial", "presence", "coalescing",
   "cleanup", "waiters", "notify", "reentry", "restart"};
 static CK_SLOT_ID slots[2];
+static int tokens_in[2] = {1, 1}; /* what the control file says */
 static int live, failed;
 static unsigned assertions;
 static void *module;
@@ -96,7 +94,7 @@ static void configure(int);
 static void initialize(int);
 static void finalize(void);
 static void discover_slots(void);
-static void status_epochs(CK_ULONG [2]);
+static void write_live(void);
 static void mutate(unsigned, int);
 static void event(CK_RV, unsigned, const char *);
 static void lists(CK_ULONG);
@@ -149,16 +147,7 @@ static void leg_initial(void) {
     for (unsigned i = 0; i < 2; ++i)
       STEP(slot_flags(i, CKF_TOKEN_PRESENT | (fixed ? 0 : CKF_REMOVABLE_DEVICE),
                       fixed ? "fixed-flags" : "removable-flags"));
-    CK_ULONG epochs[2]; STEP(status_epochs(epochs));
-    REQUIRE(epochs[0] == 0 && epochs[1] == 0, "initial-epochs-zero");
-    if (fixed) {
-      char request[256]; CK_BYTE reply[65536]; CK_ULONG len = sizeof(reply);
-      snprintf(request, sizeof(request), "{\"schema_version\":1,\"command\":\"token.remove\",\"arguments\":{\"slot\":%lu}}", slots[0]);
-      RV(ctl((const CK_BYTE *)request, strlen(request), reply, &len),
-         CKR_ARGUMENTS_BAD, "fixed-mutation-refused");
-      STEP(lists(2)); STEP(event(CKR_NO_EVENT, 0, "fixed-refusal-clear"));
-    }
-    printf("notifications:initial/%s/%s/%s count=2 epochs=0,0 canary=pass\n",
+    printf("notifications:initial/%s/%s/%s count=2 canary=pass\n",
            fixed ? "fixed" : "removable", version, storage);
     STEP(finalize());
   }
@@ -175,8 +164,6 @@ static void leg_presence(void) {
   RV(a.OpenSession(slots[0], CKF_SERIAL_SESSION, NULL, NULL, &h),
      CKR_TOKEN_NOT_PRESENT, "coherence-empty-admission");
   REQUIRE(h == SENTINEL, "empty-session-sentinel");
-  CK_ULONG epochs[2]; STEP(status_epochs(epochs));
-  REQUIRE(epochs[0] == 1 && epochs[1] == 0, "coherence-remove-epoch");
   STEP(event(CKR_OK, 0, "queries-do-not-acknowledge"));
   STEP(event(CKR_NO_EVENT, 0, "remove-once"));
   STEP(mutate(0, 1)); STEP(lists(2));
@@ -193,14 +180,10 @@ static void leg_coalescing(void) {
   STEP(mutate(0, 0)); STEP(mutate(0, 1)); STEP(mutate(0, 0));
   STEP(event(CKR_OK, 0, "coalescing-first-poll"));
   STEP(event(CKR_NO_EVENT, 0, "coalescing-second-poll"));
-  CK_ULONG epochs[2]; STEP(status_epochs(epochs));
-  REQUIRE(epochs[0] == 3 && epochs[1] == 0, "coalescing-epoch-plus-three");
-  STEP(mutate(0, 0)); STEP(status_epochs(epochs));
-  REQUIRE(epochs[0] == 3, "duplicate-remove-zero-epoch");
+  STEP(mutate(0, 0));
   STEP(event(CKR_NO_EVENT, 0, "duplicate-remove-zero-events"));
   STEP(mutate(0, 1)); STEP(event(CKR_OK, 0, "new-pending-after-consume"));
-  STEP(mutate(0, 1)); STEP(status_epochs(epochs));
-  REQUIRE(epochs[0] == 4, "duplicate-insert-zero-epoch");
+  STEP(mutate(0, 1));
   STEP(event(CKR_NO_EVENT, 0, "duplicate-insert-zero-events"));
   STEP(mutate(1, 0)); STEP(mutate(0, 0)); STEP(mutate(1, 1));
   STEP(lists(1)); STEP(event(CKR_OK, 1, "first-pending-slot-B"));
@@ -404,7 +387,7 @@ static void leg_notify(void) {
   RV(a.CloseSession(async), CKR_OK, "async-close");
   SessionInfo info; RV(a.GetSessionInfo(h, &info.value), CKR_OK, "info-nonproducer");
   STEP(mutate(1, 0)); STEP(mutate(1, 1));
-  STEP(event(CKR_OK, 1, "control-event-only")); STEP(event(CKR_NO_EVENT, 0, "callback-no-event"));
+  STEP(event(CKR_OK, 1, "token-event-only")); STEP(event(CKR_NO_EVENT, 0, "callback-no-event"));
   RV(a.CloseSession(h), CKR_OK, "close-nonproducer");
   RV(a.CloseAllSessions(slots[0]), CKR_OK, "close-all-nonproducer");
   STEP(finalize()); REQUIRE(atomic_load(&cb.calls) == 0, "all-nonproducers-silent");
@@ -461,8 +444,6 @@ static void leg_restart(void) {
   REQUIRE(!memcmp(before.value.label, after.value.label, sizeof(before.value.label)) &&
           !memcmp(before.value.serialNumber, after.value.serialNumber, sizeof(before.value.serialNumber)),
           "restart-token-identity");
-  CK_ULONG epochs[2]; STEP(status_epochs(epochs));
-  REQUIRE(!epochs[0] && !epochs[1], "restart-epochs-zero");
   REQUIRE(atomic_load(&cb.calls) == 0, "restart-no-old-callback");
   CK_SESSION_HANDLE fresh = session(0, 0, NULL, NULL); if (failed) return;
   STEP(digest_init(fresh)); Output out; reset_output(&out, 32);
@@ -508,15 +489,14 @@ static void configure(int removable) {
     /* Within one owned child only: fixed/removable may be selected again. */
   } else {
     FILE *f = fdopen(fd, "w"); if (!f) setup_error("config-stream");
-    int wrote = fprintf(f, "schema_version = 1\nprofile = \"real-crypto\"\n"
+    int wrote = fprintf(f, "schema_version = 1\n"
       "[tokens]\nlabels = [\"haskoki-demo\", \"notifications-B\"]\n"
       "so_pins = [\"5678\", \"5678\"]\nuser_pins = [\"1234\", \"1234\"]\n"
       "[storage]\nkind = \"%s\"\n", storage);
     if (!strcmp(storage, "sqlite") && fprintf(f, "path = \"%s/tokens.db\"\n", directory) < 0)
       setup_error("sqlite-config");
-    int rest = fprintf(f, "[engine]\nkind = \"openssl\"\nallow_synthetic_fallback = false\n"
-      "private_library_context = true\n[trace]\nenabled = false\n"
-      "[control]\nenabled = true\ntest_enabled = %s\n[limits]\nevents = 2\n", removable ? "true" : "false");
+    /* A slot is removable when a control file is named. */
+    int rest = removable ? fprintf(f, "[control]\nfile = \"%s/live.toml\"\n", directory) : 0;
     if (fclose(f) || wrote < 0 || rest < 0) setup_error("config-write");
   }
   if (setenv("HASKOKI_CONFIG", fixture_config, 1)) setup_error("config-environment");
@@ -548,6 +528,9 @@ static void initialize(int app) {
     args.CreateMutex = create_mutex; args.DestroyMutex = destroy_mutex;
     args.LockMutex = lock_mutex; args.UnlockMutex = unlock_mutex;
   }
+  tokens_in[0] = tokens_in[1] = 1; /* every interval starts with both in */
+  char stale_file[PATH_MAX]; path_for(stale_file, sizeof(stale_file), "live.toml");
+  if (unlink(stale_file) && errno != ENOENT) setup_error("live-reset");
   RV(a.Initialize(&args), CKR_OK, "initialize"); live = 1;
   STEP(discover_slots());
 }
@@ -567,36 +550,20 @@ static CK_SLOT_ID unknown_slot(void) {
   while (id == slots[0] || id == slots[1]) --id;
   return id;
 }
-static void mutate(unsigned slot, int present) {
-  char request[256]; CK_BYTE reply[65536]; CK_ULONG length = sizeof(reply);
-  snprintf(request, sizeof(request), "{\"schema_version\":1,\"command\":\"token.%s\",\"arguments\":{\"slot\":%lu}}",
-           present ? "insert" : "remove", slots[slot]);
-  RV(ctl((const CK_BYTE *)request, strlen(request), reply, &length), CKR_OK,
-     present ? "control-insert" : "control-remove");
+/* The way a control file is changed: a new file, renamed over the old. */
+static void write_live(void) {
+  char path[PATH_MAX], fresh[PATH_MAX];
+  path_for(path, sizeof(path), "live.toml"); path_for(fresh, sizeof(fresh), "live.new");
+  FILE *f = fopen(fresh, "w"); if (!f) setup_error("live-create");
+  int wrote = fprintf(f, "[slot.%lu]\ntoken_present = %s\n[slot.%lu]\ntoken_present = %s\n",
+    slots[0], tokens_in[0] ? "true" : "false", slots[1], tokens_in[1] ? "true" : "false");
+  if (fclose(f) || wrote < 0 || rename(fresh, path)) setup_error("live-write");
 }
-static void status_epochs(CK_ULONG epochs[2]) {
-  static const char request[] = "{\"schema_version\":1,\"command\":\"status\",\"arguments\":{}}";
-  char reply[65537]; CK_ULONG length = 65536;
-  RV(ctl((const CK_BYTE *)request, strlen(request), (CK_BYTE *)reply, &length), CKR_OK, "status");
-  REQUIRE(length <= 65536, "status-bounded"); reply[length] = 0;
-  /* Parse the bounded, flat slot records, by discovered identity. JSON key
-   * order is immaterial. Never print the response's physical slot numbers. */
-  const char *array = strstr(reply, "\"presence\"");
-  REQUIRE(array != NULL, "status-catalog");
-  unsigned found = 0, rows = 0;
-  while ((array = strchr(array, '{')) != NULL) {
-    const char *end = strchr(array, '}'); REQUIRE(end != NULL, "status-record-closed");
-    const char *id = strstr(array, "\"slot\"");
-    const char *gen = strstr(array, "\"generation\"");
-    if (!id || id > end || !gen || gen > end) break;
-    id = strchr(id, ':'); gen = strchr(gen, ':');
-    REQUIRE(id && gen, "status-scalars");
-    unsigned long slot = strtoul(id + 1, NULL, 10), epoch = strtoul(gen + 1, NULL, 10);
-    for (unsigned i = 0; i < 2; ++i) if (slot == slots[i]) { epochs[i] = epoch; found |= 1U << i; }
-    ++rows; array = end + 1;
-  }
-  REQUIRE(found == 3 && rows == 2, "status-actual-catalog");
-  printf("notifications:%s/epochs/%s/%s slot-A=%lu slot-B=%lu\n", leg, version, storage, epochs[0], epochs[1]);
+/* The change itself, then one call, which is what makes the module look. */
+static void mutate(unsigned slot, int present) {
+  CK_INFO info;
+  tokens_in[slot] = present; write_live();
+  RV(a.GetInfo(&info), CKR_OK, present ? "token-insert" : "token-remove");
 }
 static void event(CK_RV want, unsigned index, const char *name) {
   CK_SLOT_ID slot = SENTINEL;
@@ -742,10 +709,7 @@ static void boundary_slots(void) {
   RV(a.OpenSession(unknown, 0, NULL, NULL, &h), CKR_SESSION_PARALLEL_NOT_SUPPORTED, "open-serial-first");
   RV(a.OpenSession(unknown, CKF_SERIAL_SESSION | (1UL << 63), NULL, NULL, &h), CKR_ARGUMENTS_BAD, "open-unknown-flags");
   RV(a.CloseAllSessions(unknown), CKR_SLOT_ID_INVALID, "unknown-close-all");
-  char request[256]; CK_BYTE reply[65536]; CK_ULONG length = sizeof(reply);
-  snprintf(request, sizeof(request), "{\"schema_version\":1,\"command\":\"token.remove\",\"arguments\":{\"slot\":%lu}}", unknown);
-  RV(ctl((CK_BYTE *)request, strlen(request), reply, &length), CKR_ARGUMENTS_BAD, "unknown-control");
-  STEP(event(CKR_NO_EVENT, 0, "unknown-control-no-event")); STEP(mutate(0, 0));
+  STEP(mutate(0, 0));
   RV(a.GetSlotInfo(slots[0], NULL), CKR_ARGUMENTS_BAD, "empty-slot-null");
   STEP(slot_flags(0, CKF_REMOVABLE_DEVICE, "empty-slot-valid"));
   RV(a.GetTokenInfo(slots[0], NULL), CKR_TOKEN_NOT_PRESENT, "empty-token-null");
@@ -807,9 +771,6 @@ static CK_RV notify(CK_SESSION_HANDLE h, CK_NOTIFICATION event_value, void *cook
     REJECT(a.WaitForSlotEvent(0, &slot, NULL), "reentry-wait-block");
     REJECT(a.WaitForSlotEvent(CKF_DONT_BLOCK, &slot, NULL), "reentry-wait-poll");
     REJECT(a.WaitForSlotEvent(~0UL, (void *)(uintptr_t)1, (void *)(uintptr_t)1), "reentry-wait-invalid-pointer");
-    REJECT(ctl(NULL, 1, out.bytes, &out.length), "reentry-control-malformed");
-    char req[256]; snprintf(req, sizeof(req), "{\"schema_version\":1,\"command\":\"token.remove\",\"arguments\":{\"slot\":%lu}}", slots[0]);
-    REJECT(ctl((CK_BYTE *)req, strlen(req), out.bytes, &out.length), "reentry-control-remove");
     if (a.SessionCancel) REJECT(a.SessionCancel(h, CKF_DIGEST), "reentry-session-cancel");
     REJECT(a.CloseSession(h), "reentry-close");
     REJECT(a.CloseAllSessions(slots[0]), "reentry-close-all");
@@ -932,8 +893,7 @@ static void load_table(const char *path, unsigned index) {
   get_list = (CK_C_GetFunctionList)dlsym(module, "C_GetFunctionList");
   get_interface = (CK_C_GetInterface)dlsym(module, "C_GetInterface");
   get_interfaces = (CK_C_GetInterfaceList)dlsym(module, "C_GetInterfaceList");
-  ctl = (Control)dlsym(module, "HASKOKI_Control");
-  if (!get_list || !get_interface || !get_interfaces || !ctl) setup_error("discovery-symbols");
+  if (!get_list || !get_interface || !get_interfaces) setup_error("discovery-symbols");
 #define COPY(n) a.n = table->C_##n;
   if (index == 0) {
     CK_FUNCTION_LIST *table = NULL;
@@ -986,7 +946,7 @@ static int child(const char *path, unsigned v, unsigned l) {
   return failed ? 1 : 0;
 }
 static void remove_owned(const char *dir) {
-  static const char *files[] = {"removable.toml", "fixed.toml", "tokens.db", "tokens.db-wal", "tokens.db-shm", "tokens.db.lock", "tokens.db-journal", "generation-before.db", "generation-after.db"};
+  static const char *files[] = {"removable.toml", "fixed.toml", "tokens.db", "tokens.db-wal", "tokens.db-shm", "tokens.db.lock", "tokens.db-journal", "generation-before.db", "generation-after.db", "live.toml", "live.new"};
   char path[PATH_MAX];
   for (unsigned i = 0; i < N(files); ++i) {
     int n = snprintf(path, sizeof(path), "%s/%s", dir, files[i]);

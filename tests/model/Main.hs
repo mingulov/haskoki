@@ -11,7 +11,6 @@ import qualified CertificateSpec
 import qualified CompatMatrixSpec
 import qualified ConfigHonestySpec
 import qualified ConfigSpec
-import qualified ControlSpec
 import qualified CtlSpec
 import qualified DecodedRequestSpec
 import qualified DenominatorSpec
@@ -20,7 +19,6 @@ import qualified ErrorDetailSpec
 import qualified ErrorInterpSpec
 import qualified ErrorPinSpec
 import qualified ErrorUnifySpec
-import qualified EventsSpec
 import qualified FfiAsyncSpec
 import qualified FfiHygieneSpec
 import qualified JobStepSpec
@@ -82,8 +80,6 @@ import qualified RoutingSpec
 import qualified SecretsSpec
 import qualified SessionCancelSpec
 import qualified SessionSpec
-import qualified SimBridgeSpec
-import qualified SimCkrSpec
 import qualified SimStressSpec
 import qualified SlotInsertSpec
 import qualified SlotPhaseSpec
@@ -166,8 +162,6 @@ tests = testGroup "haskoki model + lifecycle"
   , RoutingSpec.spec
   , KeyImportSpec.spec
   , KeyManagementSpec.spec
-  , SimBridgeSpec.spec
-  , SimCkrSpec.spec
   , SimStressSpec.spec
   , SlotInsertSpec.spec
   , SlotPhaseSpec.spec
@@ -186,13 +180,11 @@ tests = testGroup "haskoki model + lifecycle"
   , ErrorUnifySpec.spec
   , ConfigHonestySpec.spec
   , ConfigSpec.spec
-  , EventsSpec.spec
   , FfiAsyncSpec.spec
   , FfiHygieneSpec.spec
   , JobStepSpec.spec
   , LeaseScopeSpec.spec
   , TraceSpec.spec
-  , ControlSpec.spec
   , CtlSpec.spec
   , DenominatorSpec.spec
   , DecodedRequestSpec.spec

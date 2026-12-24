@@ -1,5 +1,5 @@
 {- | Native boundary: the owned provider instance behind
-@C_WaitForSlotEvent@ and @HASKOKI_Control@.
+@C_WaitForSlotEvent@.
 
 The C side (@cbits\/control_entry.c@) holds one @StablePtr@ per init
 interval: opened from @C_Initialize@ (config resolved once from
@@ -28,20 +28,16 @@ module Haskoki.FFI.Instance
   , haskokiInstanceOpen
   , haskokiInstanceClose
   , haskokiWaitForSlotEvent
-  , haskokiControl
   , buildInstance
   ) where
 
 import Control.Exception (SomeException, mask_, onException, try)
 import Control.Monad (when)
 import qualified Data.Map.Strict as Map
-import qualified Data.ByteString as BS
 import Data.Bits ((.&.), complement)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
-import Data.Word (Word8)
 import Foreign.C.Types (CULong (..))
-import Foreign.Marshal.Utils (copyBytes)
-import Foreign.Ptr (Ptr, castPtr, nullPtr)
+import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.StablePtr
   ( StablePtr
   , castPtrToStablePtr
@@ -49,10 +45,9 @@ import Foreign.StablePtr
   , deRefStablePtr
   , newStablePtr
   )
-import Foreign.Storable (peek, poke)
+import Foreign.Storable (poke)
 
 import Haskoki.FFI.Exports (returnCodeToRV)
-import Haskoki.Runtime.Async (AsyncTable, newAsyncTable)
 import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.SlotEvents
   ( SlotEvents, SlotDefinition (..), SlotWait (..), WaitMode (..)
@@ -60,26 +55,10 @@ import Haskoki.Runtime.SlotEvents
   )
 import Haskoki.Runtime.Config
   ( Config (..)
-  , ControlCfg (..)
   , Limits (..)
   , newConfigCell
   , resolveOnce
   , slotsRemovable
-  )
-import Haskoki.Runtime.Control
-  ( ControlState
-  , dispatchControl
-  , bindPresenceOwner
-  , newControlState
-  , setControlTracer
-  )
-import Haskoki.Runtime.Events
-  ( EventQueue
-  , OverflowPolicy (DropOldest)
-  , TokenRegistry
-  , finalizeEvents
-  , newEventQueue
-  , newTokenRegistry
   )
 import Haskoki.Runtime.Trace (Tracer, drainTracer, newFileTracer)
 import Haskoki.Types (ReturnCode (..), SlotId (..))
@@ -93,15 +72,10 @@ rvOf = CULong . fromIntegral . returnCodeToRV
 -- Instance
 -- ---------------------------------------------------------------------------
 
--- | The owned provider instance: resolved config, slot-event queue,
--- presence registry, async table, control state, tracer.
+-- | The owned provider instance: resolved config, slot events, tracer.
 data Instance = Instance
   { instConfig :: !Config
   , instSlots :: !SlotEvents
-  , instEvents :: !EventQueue
-  , instRegistry :: !TokenRegistry
-  , instAsync :: !AsyncTable
-  , instControl :: !ControlState
   , instTracer :: !Tracer
   }
 
@@ -137,8 +111,8 @@ newInstanceCell inst = mask_ $
   (newIORef (Just inst) >>= newStablePtr . InstanceCell)
     `onException` closeSlotEvents (instSlots inst)
 
--- | Borrow the live value during unpublished construction under the init lock,
--- or during a Control call under the state lock. Never reinterpret the cell.
+-- | Borrow the live value during unpublished construction under the init
+-- lock. Never reinterpret the cell.
 readLiveInstance :: StablePtr InstanceCell -> IO (Maybe Instance)
 readLiveInstance ptr
   | castStablePtrToPtr ptr == nullPtr = pure Nothing
@@ -168,24 +142,18 @@ readLiveInstance ptr
 -- no fixed RTS byte cost is promised. Close unroots the instance graph from
 -- that cell. A waiter that already read @Just@ keeps its service GC-live, but
 -- must still arbitrate against service close in STM: only a committed claim
--- owns success. It never reloads the C root or follows a new interval. Control
--- borrows the Standard owner under the C state lock, including revalidation.
+-- owns success. It never reloads the C root or follows a new interval.
 -- The old plain-C-pointer data race and freed-StablePtr race are historical;
 -- atomic C publication alone would not replace this lifetime discipline.
 nullCell :: StablePtr InstanceCell
 nullCell = castPtrToStablePtr nullPtr
 
--- | Open an owned instance: resolve the config once, size the queue
--- and tables from the section 3 limits, wire control to the registry.
 foreign export ccall "haskoki_instance_open" haskokiInstanceOpen
   :: IO (StablePtr InstanceCell)
 foreign export ccall "haskoki_instance_close" haskokiInstanceClose
   :: StablePtr InstanceCell -> IO ()
 foreign export ccall "haskoki_wait_for_slot_event" haskokiWaitForSlotEvent
   :: StablePtr InstanceCell -> CULong -> Ptr CULong -> IO CULong
-foreign export ccall "haskoki_control" haskokiControl
-  :: StablePtr InstanceCell -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong
-  -> IO CULong
 
 -- | Open; NULL on any failure. A bad @HASKOKI_CONFIG@ fails the
 -- open (the C layer then fails init loudly) - misspellings never
@@ -219,24 +187,13 @@ buildInstance cfg = mask_ $ do
   slots <- newSlotEvents (limEvents limits)
     [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure
-  (do
-    -- These remain private scenario/proof services; serving presence never
-    -- falls back to their FIFO or their separately sized async table.
-    eq <- newEventQueue (max 8 (limEvents limits)) DropOldest
-    at <- newAsyncTable (max 8 (limJobs limits))
-    reg <- newTokenRegistry eq at
-    let ctl = cfgControl cfg
-    tr <- newFileTracer (cfgTrace cfg)
-    cs <- newControlState cfg reg at (ccTestEnabled ctl) False
-    setControlTracer cs tr
-    pure (Instance cfg slots eq reg at cs tr))
-    `onException` closeSlotEvents slots
+  tr <- newFileTracer (cfgTrace cfg) `onException` closeSlotEvents slots
+  pure (Instance cfg slots tr)
 
--- | Close: take the cell once, unbind the serving owner, and atomically close
--- the shared service/discard flags before C releases any Standard resources.
--- Mask that ownership handoff. Production observers do not block, and close
--- never joins already-decided application threads. Private queue/tracer cleanup
--- follows service close; Standard cancellation/native teardown follows return.
+-- | Close: take the cell once, and atomically close the shared service/discard
+-- flags before C releases any Standard resources. Mask that ownership handoff.
+-- Production observers do not block, and close never joins already-decided
+-- application threads. Standard cancellation/native teardown follows return.
 -- Idempotent on NULL AND on already-closed handles (a stale close
 -- takes @Nothing@ and does nothing - never a touch of freed
 -- memory), silent on failure (finalize has no error channel left).
@@ -258,9 +215,7 @@ haskokiInstanceClose ptr = do
           case mInst of
             Nothing -> pure ()
             Just inst -> do
-              bindPresenceOwner (instControl inst) Nothing
               closeSlotEvents (instSlots inst)
-              finalizeEvents (instEvents inst)
               _ <- drainTracer (instTracer inst)
               pure ()
 
@@ -294,50 +249,3 @@ haskokiWaitForSlotEvent ptr flags pSlot = withInstance ptr $ \inst ->
         SlotReady (SlotId slot) -> poke pSlot (fromIntegral slot) >> pure (rvOf CKR_OK)
         SlotNoEvent -> pure (rvOf CKR_NO_EVENT)
         SlotWaitClosed -> pure (rvOf CKR_CRYPTOKI_NOT_INITIALIZED)
-
--- | The @HASKOKI_Control@ body: budget convention first (null
--- response pointer = pure query; short capacity = required +
--- nothing executed), then dispatch once and copy the response.
-haskokiControl
-  :: StablePtr InstanceCell -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong
-  -> IO CULong
-haskokiControl ptr pReq (CULong reqLen) pResp pLen = withInstance ptr $ \inst -> do
-  if pLen == nullPtr
-    then pure (rvOf CKR_ARGUMENTS_BAD)
-    else if pReq == nullPtr && reqLen /= 0
-      then pure (rvOf CKR_ARGUMENTS_BAD)
-      else do
-        req <- if reqLen == 0
-          then pure BS.empty
-          else BS.packCStringLen (castPtr pReq, fromIntegral reqLen)
-        mCap <- if pResp == nullPtr
-          then pure Nothing
-          else Just <$> (do CULong cap <- peek pLen; pure cap)
-        (code, body, needed) <- dispatchControl (instControl inst) req mCap
-        _ <- drainTracer (instTracer inst)
-        let rv = CULong code
-        case mCap of
-          Nothing -> do
-            poke pLen (CULong (fromIntegral needed))
-            pure rv
-          Just cap -> case code of
-            _ | code == fromIntegral (returnCodeToRV CKR_OK) -> do
-              writeBytes pResp body
-              poke pLen (CULong (fromIntegral needed))
-              pure rv
-            _ | code == fromIntegral (returnCodeToRV CKR_BUFFER_TOO_SMALL) -> do
-              -- The required length is authoritative; the short
-              -- diagnostic body is copied only if it fits.
-              whenFits pResp cap body
-              poke pLen (CULong (fromIntegral needed))
-              pure rv
-            _ -> do
-              whenFits pResp cap body
-              poke pLen (CULong (fromIntegral needed))
-              pure rv
-  where
-    writeBytes dst bs =
-      BS.useAsCStringLen bs $ \(src, len) -> copyBytes dst (castPtr src) len
-    whenFits dst cap bs
-      | fromIntegral (BS.length bs) <= cap = writeBytes dst bs
-      | otherwise = pure ()

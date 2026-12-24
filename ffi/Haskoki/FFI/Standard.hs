@@ -354,7 +354,6 @@ import Haskoki.FFI.Exports (returnCodeToRV)
 import Haskoki.FFI.Instance (Instance (..), InstanceCell, readLiveInstance)
 import Haskoki.FFI.Notify
 import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, effectiveCatalog, homeCatalogEntry, identityCatalog, isDemoCredential, renderDemoPinWarning, tokenSerial)
-import Haskoki.Runtime.Control (PresenceOwner (..), bindPresenceOwner)
 import Haskoki.Runtime.SlotEvents
   ( SlotEvents, SlotDefinition (..), SlotSnapshot (..), PresenceError (..), newSlotEvents
   , PresenceChange (..), NotificationPoint (RemovalPrepublication)
@@ -743,7 +742,6 @@ data StdInstance = StdInstance
   , siServing :: !(IORef (Map SlotId ServingCredential))
   , siDirty :: !(IORef [SlotId])
   , siSlots :: !SlotEvents
-  , siUnbindPresenceOwner :: !(IO ())
   , siReleaseResources :: !(IO ())
   , siAsyncTable :: !AsyncTable
   , siDetach :: !(Maybe DetachCtx)
@@ -919,20 +917,14 @@ syncSessionMarks inst = forM_ (stdStore <$> siStore inst) $ \store -> do
     (if null (sessionsOnSlot m slot) then storeUnmark else storeMark) store (SessionsOn tid)
 
 -- | Production acquisition borrows the already resolved config and hub from
--- the unpublished cell. The hooks capture the Haskell owner, never a StablePtr.
+-- the unpublished cell.
 haskokiStdOpen :: StablePtr InstanceCell -> IO (StablePtr StdInstance)
 haskokiStdOpen cell = guardedPtr $ do
   live <- readLiveInstance cell
   case live of
     Nothing -> pure nullStable
     Just ops -> openStdInstanceWithSlots
-      stdAcquisition
-        { saBindPresenceOwner = \inst -> bindPresenceOwner (instControl ops)
-            (Just (PresenceOwner (snapshotSlots (siSlots inst))
-              (setStdTokenPresence inst)))
-        , saUnbindPresenceOwner = bindPresenceOwner (instControl ops) Nothing
-        , saTracer = Just (instTracer ops)
-        }
+      stdAcquisition { saTracer = Just (instTracer ops) }
       (instConfig ops) (instSlots ops)
 
 -- | Injectable acquisition steps for the standard-surface open
@@ -948,8 +940,6 @@ data StdAcquisition = StdAcquisition
   , saOpenBackend :: !(IO (EngineResult (BackendEnv OpenSSL4)))
   , saCloseBackend :: !(BackendEnv OpenSSL4 -> IO ())
   , saAssemble :: !(StdInstance -> IO (StablePtr StdInstance))
-  , saBindPresenceOwner :: !(StdInstance -> IO ())
-  , saUnbindPresenceOwner :: !(IO ())
   , saTracer :: !(Maybe Tracer)
   }
 
@@ -962,8 +952,6 @@ stdAcquisition = StdAcquisition
   , saOpenBackend = openBackend "provider=default"
   , saCloseBackend = closeBackend
   , saAssemble = newStablePtr
-  , saBindPresenceOwner = const (pure ())
-  , saUnbindPresenceOwner = pure ()
   , saTracer = Nothing
   }
 
@@ -999,7 +987,7 @@ openStdInstanceWith sa cfg = guardedSyncPtr $ mask_ $ do
 
 -- | Acquire over an explicit service. Failed acquisition closes that service;
 -- successful ownership carries the matching injected releases through close.
--- Each acquired resource has exactly one unwind region, including bind failure.
+-- Each acquired resource has exactly one unwind region.
 openStdInstanceWithSlots
   :: StdAcquisition -> Config -> SlotEvents -> IO (StablePtr StdInstance)
 openStdInstanceWithSlots sa cfg slots =
@@ -1079,15 +1067,12 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
                   EngineOk be -> do
                     let release = saCloseBackend sa be `finally` saCloseStore sa mStore
                     (do
-                      inst <- assembleStdInstance env be mStore cfg slots
-                        (saUnbindPresenceOwner sa) release invoker
+                      inst <- assembleStdInstance env be mStore cfg slots release invoker
                       ptr <- saAssemble sa inst
                       if castStablePtrToPtr ptr == nullPtr
                         then ioError (userError "standard assembly refused")
-                        else do
-                          saBindPresenceOwner sa inst `onException` freeStablePtr ptr
-                          pure ptr)
-                      `onException` (saUnbindPresenceOwner sa `finally` release)
+                        else pure ptr)
+                      `onException` release
   ptr <- acquire `onException` closeSlotEvents slots
   when (castStablePtrToPtr ptr == nullPtr) (closeSlotEvents slots)
   pure ptr
@@ -1096,8 +1081,8 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
 -- existing store; its refusal unwinds in the caller's resource bracket.
 assembleStdInstance
   :: Env -> BackendEnv OpenSSL4 -> Maybe StdStore -> Config -> SlotEvents
-  -> IO () -> IO () -> NotifyInvoker -> IO StdInstance
-assembleStdInstance env be opened cfg slots unbind release invoker = do
+  -> IO () -> NotifyInvoker -> IO StdInstance
+assembleStdInstance env be opened cfg slots release invoker = do
   let mStore = protectStore env <$> opened
   cursors <- newIORef mempty
   table <- newAsyncTable 8
@@ -1129,7 +1114,7 @@ assembleStdInstance env be opened cfg slots unbind release invoker = do
       <$> newWatch path (map unSlotId (Map.keys (effectiveCatalog cfg)))
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
-    serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret live)
+    serving dirty slots release table detach views bindings notify invoker Nothing usdtRetain secret live)
 
 -- | With a store, session objects take their ids from a range that
 -- starts at a random place, so that one that becomes a token object
@@ -1689,7 +1674,7 @@ haskokiStdClose ctx = guardedUnit $
       inst <- deRefStablePtr ctx
       flushDurableCounters inst
       let closeOwned = siReleaseResources inst `finally` freeStablePtr ctx
-      (siUnbindPresenceOwner inst `finally` do
+      (do
         -- Retire associations even if cancellation/native release later fails.
         writeIORef (siNotify inst) Map.empty
         views <- readIORef (siAsyncViews inst)

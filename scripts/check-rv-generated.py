@@ -14,13 +14,11 @@ Checks:
   * no duplicate returnCodeToRV mappings outside Generated.hs;
   * no `CULong 0x..` literals in production hs outside Generated.hs
     (the FFI literal shape; check-ckr.py keeps gating convention);
-  * waitCode arms route via returnCodeToRV (no bare literals).
 Tests + tests/c legs are oracles (literals allowed — they pin values
 independently); ABI oracle pins are never rewritten by generators.
 Scope is provider-authored codes only: application-callback RVs
 passed through untouched (e.g. mutex callbacks can surface
-CKR_MUTEX_BAD) and CLI-only trace values (CKR_DEVICE_ERROR in
-scenario traces) are explicitly out of scope.
+CKR_MUTEX_BAD) are explicitly out of scope.
 
 Usage: python3 scripts/check-rv-generated.py [--self-test]
 """
@@ -88,7 +86,7 @@ def _prod_lits():
     struct zeros share the shape. Each shape below is an observed
     bypass with its legitimate uses migrated.
     """
-    dup_maps, culong_lits, waitcode_lits = [], [], []
+    dup_maps, culong_lits = [], []
     for root in PROD_HS:
         for path in sorted((REPO / root).rglob("*.hs")):
             if path == GEN_HS:
@@ -106,17 +104,11 @@ def _prod_lits():
                     continue  # struct init, not a return value
                 if re.search(r"CULong\s*\(?\s*(0x[0-9A-Fa-f]+|\d+)", s):
                     culong_lits.append("%s:%d" % (rel, i))
-    events = REPO / "src" / "Haskoki" / "Runtime" / "Events.hs"
-    for i, line in enumerate(events.read_text().splitlines(), 1):
-        s = line.strip()
-        if s.startswith("waitCode ") and " = " in s and "::" not in s \
-                and "returnCodeToRV" not in s:
-            waitcode_lits.append("Events.hs:%d" % i)
-    return dup_maps, culong_lits, waitcode_lits
+    return dup_maps, culong_lits
 
 
 def validate(spec_names, ctors, arms, arm_vals, inc_vals, hdr_vals,
-             dup_maps, culong_lits, waitcode_lits, vals_vals=None,
+             dup_maps, culong_lits, vals_vals=None,
              hand_defs=None):
     """Returns error strings (empty means single-authority holds)."""
     errs = []
@@ -148,8 +140,6 @@ def validate(spec_names, ctors, arms, arm_vals, inc_vals, hdr_vals,
     for loc in culong_lits:
         errs.append("numeric RV literal (use the generated mapping): %s"
                     % loc)
-    for loc in waitcode_lits:
-        errs.append("waitCode arm bypasses the mapping: %s" % loc)
     for name, val in (vals_vals or {}).items():
         base = name[:-len("_INSTANCE")] if name.endswith("_INSTANCE") \
             else name
@@ -204,7 +194,7 @@ def self_test():
                 arm_vals={"CKR_OK": 0, "CKR_FOO": 7},
                 inc_vals={"CKR_OK": 0, "CKR_FOO": 7},
                 hdr_vals={"CKR_OK": 0, "CKR_FOO": 7},
-                dup_maps=[], culong_lits=[], waitcode_lits=[],
+                dup_maps=[], culong_lits=[],
                 vals_vals={"CKR_OK": 0, "CKR_FOO_INSTANCE": 7},
                 hand_defs=[])
     expect("valid-triple", validate(**good), False)
@@ -232,10 +222,6 @@ def self_test():
     v = dict(good)
     v["culong_lits"] = ["ffi/X.hs:12"]
     expect("culong-literal", validate(**v), True)
-
-    v = dict(good)
-    v["waitcode_lits"] = ["0x00000008"]
-    expect("waitcode-literal", validate(**v), True)
 
     v = dict(good)
     v["arms"] = ["CKR_OK", "CKR_FOO", "CKR_FOO"]

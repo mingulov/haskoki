@@ -1,16 +1,12 @@
-/* tests/c/control_events.c - native control/slot-event proof.
+/* tests/c/control_events.c - slot events from the control file.
  *
  * A native thread blocks in C_WaitForSlotEvent on the loaded module;
- * the SAME instance's HASKOKI_Control entry point inserts a token;
- * the waiter WAKES with the slot event. Then the control budget rule
- * (section 5.1) is exercised: pure budget query, too-small executes nothing,
- * unknown command without mutation, and DON'T_BLOCK no-event mode.
+ * the control file (docs/live-control.md) puts the token back; the
+ * waiter WAKES with the slot event. Around it: the removal event, the
+ * slot flags, the filtered slot list and an empty CKF_DONT_BLOCK poll.
  *
- * HASKOKI_Control is resolved by dlsym as a global extension symbol
- * through a locally declared prototype (independent oracle: this TU
- * deliberately does NOT include cbits/haskoki_control.h); it is NOT
- * a member of any standard function table. The standard surface is
- * reached through the pinned 2.40 headers + C_GetFunctionList only.
+ * The standard surface is reached through the pinned 2.40 headers +
+ * C_GetFunctionList only.
  *
  * Compile with -Ispec/vendor. Part of
  * scripts/test-control-events.sh.
@@ -34,14 +30,6 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-
-/* Extension entry: local prototype (must match cbits/haskoki_control.h). */
-typedef CK_RV (*HASKOKI_Control_fn)(const CK_BYTE_PTR pRequest,
-                                    CK_ULONG ulRequestLen,
-                                    CK_BYTE_PTR pResponse,
-                                    CK_ULONG_PTR pulResponseLen);
-
-#define CONTROL_BUDGET 65536UL
 
 static int g_failures = 0;
 
@@ -81,48 +69,50 @@ static void *waiter_thread(void *arg) {
   return 0;
 }
 
-static void write_test_config(char *path_out, size_t path_cap) {
-  static const char body[] = "schema_version = 1\n"
-                             "profile = \"demo-maximal\"\n"
-                             "[control]\n"
-                             "enabled = true\n"
-                             "test_enabled = true\n"
-                             "[trace]\n"
-                             "enabled = true\n";
+static char g_cfg[64], g_live[80], g_new[80];
+
+static void write_file(const char *path, const char *text) {
+  FILE *f = fopen(path, "w");
+  if (!f || fputs(text, f) < 0 || fclose(f) != 0) {
+    perror(path);
+    exit(2);
+  }
+}
+
+static void write_test_config(void) {
+  char body[256];
   char tmpl[] = "/tmp/haskoki-proof-XXXXXX";
   int fd = mkstemp(tmpl);
-  ssize_t want;
   if (fd < 0) {
     perror("mkstemp");
     exit(2);
   }
-  want = (ssize_t)(sizeof(body) - 1);
-  if (write(fd, body, (size_t)want) != want) {
-    perror("write");
-    exit(2);
-  }
   close(fd);
-  snprintf(path_out, path_cap, "%s", tmpl);
+  snprintf(g_cfg, sizeof(g_cfg), "%s", tmpl);
+  snprintf(g_live, sizeof(g_live), "%s.live", tmpl);
+  snprintf(g_new, sizeof(g_new), "%s.new", tmpl);
+  snprintf(body, sizeof(body),
+           "schema_version = 1\n[control]\nfile = \"%s\"\n"
+           "[trace]\nenabled = true\n", g_live);
+  write_file(g_cfg, body);
 }
 
-static CK_RV control_call(HASKOKI_Control_fn ctl, const char *req_json,
-                          CK_BYTE_PTR resp, CK_ULONG cap, CK_ULONG *out_len) {
-  CK_ULONG len = cap;
-  CK_RV rv = ctl((const CK_BYTE_PTR)req_json, (CK_ULONG)strlen(req_json),
-                 resp, &len);
-  *out_len = len;
-  return rv;
+/* The way the file is meant to be changed: a new file, renamed over. */
+static void set_token(CK_SLOT_ID slot, const char *present) {
+  char body[96];
+  snprintf(body, sizeof(body), "[slot.%lu]\ntoken_present = %s\n", slot, present);
+  write_file(g_new, body);
+  if (rename(g_new, g_live) != 0) {
+    perror("rename");
+    exit(2);
+  }
 }
 
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
   CK_FUNCTION_LIST_PTR fns = 0;
-  HASKOKI_Control_fn pControl;
   CK_RV rv;
-  char cfg_path[256];
-  static CK_BYTE resp[CONTROL_BUDGET];
-  CK_ULONG out_len = 0;
   waiter_arg wa;
   pthread_t th;
 
@@ -131,9 +121,8 @@ int main(int argc, char **argv) {
     return 2;
   }
 
-  /* A test-enabled instance: the proof config is resolved once at init. */
-  write_test_config(cfg_path, sizeof(cfg_path));
-  setenv("HASKOKI_CONFIG", cfg_path, 1);
+  write_test_config();
+  setenv("HASKOKI_CONFIG", g_cfg, 1);
 
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   CHECK(handle != 0, "dlopen module");
@@ -143,9 +132,7 @@ int main(int argc, char **argv) {
   }
   pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
   CHECK(pGetList != 0, "dlsym C_GetFunctionList");
-  pControl = (HASKOKI_Control_fn)dlsym(handle, "HASKOKI_Control");
-  CHECK(pControl != 0, "dlsym HASKOKI_Control (extension, not in tables)");
-  if (!pGetList || !pControl) {
+  if (!pGetList) {
     return 1;
   }
 
@@ -161,11 +148,7 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK && slot_count > 0, "discover logical slot-A");
   if (rv != CKR_OK || !slot_count) { fns->C_Finalize(NULL_PTR); return 1; }
   CK_SLOT_ID slot_a = slots[0];
-  char mutation[256];
-  snprintf(mutation, sizeof(mutation),
-           "{\"schema_version\":1,\"command\":\"token.remove\",\"arguments\":{\"slot\":%lu}}", slot_a);
-  rv = control_call(pControl, mutation, resp, CONTROL_BUDGET, &out_len);
-  CHECK(rv == CKR_OK, "remove initially present slot-A (rv=%lu)", rv);
+  set_token(slot_a, "false");
   CK_SLOT_ID indication = 0xa5a5a5a5a5a5a5a5UL;
   rv = fns->C_WaitForSlotEvent(CKF_DONT_BLOCK, &indication, NULL_PTR);
   CHECK(rv == CKR_OK && indication == slot_a, "initial removal event is slot-A");
@@ -195,10 +178,7 @@ int main(int argc, char **argv) {
   pthread_mutex_unlock(&wa.mutex);
   /* This acknowledges native entry preparation, not Haskell STM admission.
    * The real transition below remains pending until one waiter consumes it. */
-  snprintf(mutation, sizeof(mutation),
-           "{\"schema_version\":1,\"command\":\"token.insert\",\"arguments\":{\"slot\":%lu}}", slot_a);
-  rv = control_call(pControl, mutation, resp, CONTROL_BUDGET, &out_len);
-  CHECK(rv == CKR_OK, "control token.insert ok (rv=%lu)", rv);
+  set_token(slot_a, "true"); /* no call here: the waiter itself looks */
   clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 10;
   if (pthread_timedjoin_np(th, NULL, &until)) { fns->C_Finalize(NULL_PTR); return 2; }
   CHECK(atomic_load(&wa.done) == 1, "waiter returned");
@@ -218,57 +198,17 @@ int main(int argc, char **argv) {
     CHECK(rv == CKR_NO_EVENT, "dont-block empty -> NO_EVENT (rv=%lu)", rv);
   }
 
-  /* Budget query: null response pointer, pure, required == budget. */
-  {
-    CK_ULONG need = 0;
-    const char *q =
-        "{\"schema_version\":1,\"command\":\"status\",\"arguments\":{}}";
-    rv = pControl((const CK_BYTE_PTR)q, (CK_ULONG)strlen(q), 0, &need);
-    CHECK(rv == CKR_OK, "budget query ok (rv=%lu)", rv);
-    CHECK(need == CONTROL_BUDGET, "budget query needs 65536 (need=%lu)",
-          need);
-  }
-
-  /* Too-small capacity: BUFFER_TOO_SMALL + required + NO mutation.
-   * No-mutation is proven by status-body equality across the call. */
-  {
-    static CK_BYTE before[CONTROL_BUDGET];
-    static CK_BYTE after[CONTROL_BUDGET];
-    CK_ULONG blen = 0, alen = 0;
-    const char *q =
-        "{\"schema_version\":1,\"command\":\"status\",\"arguments\":{}}";
-    const char *mut = "{\"schema_version\":1,\"command\":\"token.insert\","
-                      "\"arguments\":{\"slot\":3}}";
-    rv = control_call(pControl, q, before, CONTROL_BUDGET, &blen);
-    CHECK(rv == CKR_OK, "status before ok");
-    {
-      CK_BYTE tiny[100];
-      CK_ULONG tcap = sizeof(tiny);
-      rv = pControl((const CK_BYTE_PTR)mut, (CK_ULONG)strlen(mut), tiny,
-                    &tcap);
-      CHECK(rv == CKR_BUFFER_TOO_SMALL, "short capacity refused (rv=%lu)",
-            rv);
-      CHECK(tcap == CONTROL_BUDGET, "short capacity needs 65536 (%lu)",
-            tcap);
-    }
-    rv = control_call(pControl, q, after, CONTROL_BUDGET, &alen);
-    CHECK(rv == CKR_OK, "status after ok");
-    CHECK(blen == alen && memcmp(before, after, blen) == 0,
-          "short call executed nothing (status identical)");
-  }
-
-  /* Unknown command: argument error, no mutation. */
-  {
-    const char *bad =
-        "{\"schema_version\":1,\"command\":\"nope\",\"arguments\":{}}";
-    rv = control_call(pControl, bad, resp, CONTROL_BUDGET, &out_len);
-    CHECK(rv == CKR_ARGUMENTS_BAD, "unknown command refused (rv=%lu)", rv);
-  }
+  /* A refused control file is reported in the trace; the driver looks. */
+  write_file(g_live, "nonsense = 1\n");
+  CK_INFO info;
+  rv = fns->C_GetInfo(&info);
+  CHECK(rv == CKR_OK, "a refused control file changes nothing (rv=%lu)", rv);
 
   rv = fns->C_Finalize(NULL_PTR);
   CHECK(rv == CKR_OK, "C_Finalize ok (rv=%lu)", rv);
 
-  unlink(cfg_path);
+  unlink(g_cfg);
+  unlink(g_live);
   dlclose(handle);
 
   if (g_failures == 0) {
