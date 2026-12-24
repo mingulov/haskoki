@@ -55,6 +55,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "DES3 keygen delivers one handle" caseDes3Keygen
   , testCase "BLAKE2B-512 keygen mints variable lengths" caseBlake2b512Keygen
   , testCase "Keygen sweep mints typed material per table" caseKeygenSweep
+  , testCase "Keygen refuses a mechanism that makes no key" caseKeygenForeignMechanism
   , testCase "TLS pre-master keygen embeds the client version" caseTlsPremasterKeygen
   , testCase "SSL3 pre-master keygen embeds the client version" caseSsl3PremasterKeygen
   , testCase "WTLS pre-master keygen embeds the version byte" caseWtlsPremasterKeygen
