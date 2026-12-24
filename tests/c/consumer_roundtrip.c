@@ -5879,10 +5879,16 @@ int main(int argc, char **argv) {
           rv = f->C_GetAttributeValue(wsess, k7, pbeGet, 1);
           CHECKC(rv == CKR_OK && pbeGet[0].ulValueLen == 5 &&
                  memcmp(pbeGot, pbeWantRaw5, 5) == 0, "PBE-RC4-40 key matches KAT");
+          /* RC4 needs no IV, so the pointer is ignored. */
           pp.pInitVector = pbeIv;
-          rv = f->C_GenerateKey(wsess, &gpbe, t6, 4, &bad);
-          CHECKC(rv == CKR_MECHANISM_PARAM_INVALID && bad == 0,
-                 "PBE-RC4 IV refused typed");
+          memset(pbeIv, 0x5A, sizeof(pbeIv));
+          {
+            CK_OBJECT_HANDLE k8 = 0;
+            rv = f->C_GenerateKey(wsess, &gpbe, t6, 4, &k8);
+            CHECKC(rv == CKR_OK && k8 != 0, "PBE-RC4 with an IV pointer ok");
+            CHECKC(pbeIv[0] == 0x5A && pbeIv[7] == 0x5A,
+                   "PBE-RC4 writes no IV");
+          }
           gpbe.mechanism = CKM_PBE_SHA1_RC2_128_CBC;
           memset(pbeIv, 0, sizeof(pbeIv));
           rv = f->C_GenerateKey(wsess, &gpbe, ta, 4, &ka);
