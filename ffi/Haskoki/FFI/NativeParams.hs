@@ -810,14 +810,14 @@ tlsKdfFreeStructToCanonical prf lab cli srv ctx = do
   Just (encodeTlsKdfParams code lab (cli <> srv) ctx)
 
 -- | Pure GCM translation: the chased IV and AAD plus the native
--- bit/tag widths onto the canonical @gcm-params/1@ image. The bit
--- width must agree with the chased IV length and the tag width
+-- tag width onto the canonical @gcm-params/1@ image. The IV's
+-- length is @ulIvLen@ alone: PKCS#11 v3.2 says not to use
+-- @ulIvBits@ for it, and clients leave it 0. The tag width
 -- must be whole bytes; the IV must be caller-supplied, so the
 -- provider-generated-IV convention (empty IV) never translates and
 -- passes through to the recipe refusal downstream.
-gcmStructToCanonical :: ByteString -> ByteString -> Word64 -> Word64 -> Maybe ByteString
-gcmStructToCanonical iv aad ivBits tagBits = do
-  guard (fromIntegral (BS.length iv) * 8 == ivBits)
+gcmStructToCanonical :: ByteString -> ByteString -> Word64 -> Maybe ByteString
+gcmStructToCanonical iv aad tagBits = do
   guard (tagBits `mod` 8 == 0)
   let tagLen = fromIntegral (tagBits `div` 8)
   guard (not (BS.null iv))
@@ -1942,13 +1942,12 @@ normalizeMechParams mid pParams paramsLen raw
       | otherwise = do
           pIv <- peekByteOff pParams 0
           CULong ivLen <- peekByteOff pParams ptrSize
-          CULong ivBits <- peekByteOff pParams (ptrSize + wordSize)
           pAad <- peekByteOff pParams (ptrSize + 2 * wordSize)
           CULong aadLen <- peekByteOff pParams (2 * ptrSize + 2 * wordSize)
           CULong tagBits <- peekByteOff pParams (2 * ptrSize + 3 * wordSize)
           mIv <- chaseBytes pIv ivLen
           mAad <- chaseBytes pAad aadLen
-          pure (mIv >>= \iv -> mAad >>= \aad -> gcmStructToCanonical iv aad ivBits tagBits)
+          pure (mIv >>= \iv -> mAad >>= \aad -> gcmStructToCanonical iv aad tagBits)
     decodeOtpNative :: IO (Maybe ByteString)
     decodeOtpNative
       | paramsLen /= fromIntegral otpParamsNativeSize = pure Nothing

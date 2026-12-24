@@ -438,8 +438,9 @@ int main(int argc, char **argv) {
     gp.ulIvLen = sizeof(iv);
     gp.ulIvBits = 64;
     rv = f->C_EncryptInit(sess, &gm, key);
-    CHECKC(rv != CKR_OK, "IV length/bits disagreement never seals");
-    printf("crypto: note: IV disagreement rv=0x%lx\n", (unsigned long)rv);
+    CHECKC(rv == CKR_OK, "ulIvBits does not count: ulIvLen is the length");
+    rv = f->C_EncryptInit(sess, NULL_PTR, 0);
+    CHECKC(rv == CKR_OK, "the operation is cancelled");
     gp.ulIvBits = sizeof(iv) * 8;
     gp.ulTagBits = 16;
     rv = f->C_EncryptInit(sess, &gm, key);
