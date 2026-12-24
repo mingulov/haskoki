@@ -107,8 +107,7 @@ image ships its tools).
 | `tests/journeys/native/haskoki-native.toml` | SQLite store for the native legs | `@JOURNEY_DIR@` fresh dir |
 | `tests/journeys/provision/haskoki-provision.toml` | SQLite store for the provisioning legs | `@JOURNEY_DIR@` fresh dir |
 
-All TOML junctions serve the OpenSSL engine with synthetic fallback
-refused, a private library context, and tracing off. `$MODULE` below
+All TOML junctions have tracing off. `$MODULE` below
 is the substituted module path; PINs are the public demo fixtures
 (user `1234`, SO `5678`). The GnuTLS legs share the OpenSC store
 (the same file the OpenSC legs created). The runner records every

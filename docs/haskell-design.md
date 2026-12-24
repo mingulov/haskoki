@@ -68,9 +68,45 @@ submit while the drive still refuses incoherent pairs before the
 runner fires. The key-mutation half of the contract — start-time
 validity for in-flight effects, observed destruction for later
 calls — is recorded in the
-[async construction contract](async-config-design.md#construction-and-linearization).
+[async construction contract](#construction-and-linearization).
 
 The abstract type seals the value.
+
+## Construction and linearization
+
+Held call work is admitted in one order, and every refusal precedes
+every mutation. Async submit validates holdability first (bytes-like
+holdings only), then call-work coherence — the submitting session,
+the pinned step's session, function, and slot, and the planned effect
+must agree as one checked triple (see
+[`CallWork`](../core/Haskoki/CallWork.hs)) — then session enablement,
+attached-capacity bounds, and live capacity, all in one transaction
+with the id allocation. Any refusal consumes no id and leaves the
+table unchanged; the [submit tests](../tests/model/AsyncSpec.hs) pin
+the verdicts and the untouched table. The FFI submit leg and the
+detach rejoin replay apply the same triple check to their re-planned
+pairs. Key work is admitted unconditionally at submit and refused at
+the drive instead, before the runner fires.
+
+Linearization, per job: submit allocates the id; the last poll claims
+the job and runs the effect outside STM, holding the owned answer;
+completion re-validates the reservation against a fresh snapshot,
+publishes the commit, drains releases, and delivers the completion
+record exactly once. Stale reservations fail the drive before any
+effect runs, and fail the completion without publishing.
+
+Key-mutation contract: an effect runner observes key material as of
+effect start — the snapshot its resolver closes over, or the owned
+bytes the job already holds — so a key destroyed or revoked mid-flight
+does not fail the in-flight effect. Later calls observe the mutation:
+fresh plans resolve handles and usage flags against the current model
+and refuse typed. The
+[two-session blocked-runner cases](../tests/model/MultiSessionSpec.hs)
+prove both halves across destruction, permitted-use change, unrelated
+label change, and different-key change. Narrow reservations are what
+make the in-flight half hold: plans record only the session revision
+they depend on, so an object mutation never stales a session
+reservation.
 
 ## Public Haskell surface
 
@@ -82,7 +118,7 @@ request/outcome contracts (`planCall`, `finishEffect`,
 `publishDelta`) through the two private libraries
 (`haskoki-core`, `haskoki-internal`; `visibility: private`, so no
 downstream package can depend on them — see
-`docs/private-apis.md`). The 32 implementation modules below are
+`docs/private-apis.md`). The implementation modules below are
 developer interfaces; their names and shapes may change. (The
 0.5.0.0 stub facade, `Haskoki.PKCS11`, was deleted with this
 policy.)
@@ -92,8 +128,8 @@ policy.)
 | `Haskoki.Engine.Backend`, `Haskoki.Engine.Driver` | Backend interface and its interpreter over planned effects | Internal | Backends own native contexts; the driver borrows | Backend operations hold the exclusive environment gate (environment-then-registry lock order), atomic with close; native digest contexts are borrowed under a registry lock |
 | `Haskoki.Engine.OpenSSL4` | Native backend over the pinned static libcrypto | Internal | Same as above | Same as above |
 | `Haskoki.FFI.OpenSSL4.Raw` | Private OpenSSL 4 foreign imports over the `ossl4_ctx` shim | Internal | The backend owns the resulting buffers; native copies cleared after each copy | Called only from the OpenSSL4 backend; no other Haskell module imports `Foreign.*` for the engine |
-| `Haskoki.Engine.Synthetic` | Labeled fake bytes for engine suites and scenario runs | Test-only; absent from the foreign library | None served | None served |
-| `Haskoki.Ctl` | Control tool and scenario-runner surface | Internal; absent from the foreign library | Owns its in-memory model only | One command at a time |
+| `Haskoki.Engine.Synthetic` | Labeled fake bytes for the test suites | Test-only, in `tests/synthetic` | None served | None served |
+| `Haskoki.Ctl` | Control tool | Internal; absent from the foreign library | Owns its in-memory model only | One command at a time |
 | `Haskoki.Ctl.Store` | `store check` / `store migrate` CLI: argument parsing, exit codes, redacted text | Internal; absent from the foreign library | Owns nothing (renders `Preflight` verdicts; config errors report kind and line only, never the message body) | One command at a time |
 | `Haskoki.FFI.Standard`, `Haskoki.FFI.Instance` | Serving entries: admission, async delivery, instance lifecycle | Internal | The instance owns sessions, jobs, and stores; callers own native buffers per the entry contract | Entries serialize on the C state lock except the documented lock-free waits; callbacks hold that lock as their lease |
 | `Haskoki.FFI.Async`, `Haskoki.FFI.Exports` | Private proof APIs: standalone caller-owned async contexts/stores and routed-crypto contexts | Internal (standalone proof contexts; serving instead borrows `AsyncCtx` views sharing its backend/table) | The caller owns each standalone context and closes it explicitly (`haskoki_hs_async_close`, `haskoki_hs_async_store_close`, `haskoki_hs_crypto_close`); the store box outlives contexts opened on it; callers close every context on a box (and join their calls) before closing the box; a Store no caller can receive is recovered by the next standalone open or close that reaches acquisition, and until then its lock stays held | Direct Haskell calls take no C state lock; `AsyncCtx` carries its table and leases; context close is cancellable at every blocking wait but the bounded SQLite busy waits inside FFI calls — a close canceled in the borrower wait reopens the context, while one canceled past it stays owned by its slot in a closing state that admits nothing and the next close resumes it; a failed or canceled box close keeps its slot until a retry closes the Store; borrowed `AsyncCtx` views are internal (installed/retired under the C state lock); an admitted caller runs outside that lock; raw `AsyncTable` methods take no context admission, so callers serialize use with destruction; `CryptoCtx` has no retirement lease, so callers must not use it after close |
@@ -106,8 +142,6 @@ policy.)
 | `Haskoki.Runtime.Storage`, `Haskoki.Runtime.Storage.Memory`, `Haskoki.Runtime.Storage.SQLite` | Store interface and its two backends | Internal | The store handle holds token/object rows, which several processes can share in one SQLite file. Each open handle also owns one detached-job claim authority, which lives only in this process, is never saved to disk, and starts empty on reopen | Commits serialize over all processes; quarantine refuses until an authoritative reload clears it |
 | `Haskoki.Runtime.Storage.Preflight` | Offline store preflight and explicit migration: read-only diagnosis, owned migration, redacted renderings | Internal; absent from the foreign library | The migration owns the store file while it runs (verified backup + receipt); the serving open never imports this module | Single-writer; one migration at a time |
 | `Haskoki.Runtime.SlotEvents` | Public slot-flag service | Internal | The interval owns the slot service | One flag has one consumer; close discards flags and wakes waiters |
-| `Haskoki.Runtime.Events` | Private edge-queue proofs | Internal | The queue owns pending events and the finalized flag | Finalize only marks finalized; waits drain queued events before reporting it |
-| `Haskoki.Runtime.Control` | Serving presence controls (`token.insert`/`token.remove`) | Internal | Mutations publish through the model | Runs under the state lock with the retirement order in `docs/operations-notes.md` |
 | `Haskoki.Runtime.Trace` | Bounded trace queue over a caller-supplied sink | Internal | The `Tracer` owns the queue with drop/failure counters | Drains write queued lines through the sink; failures counted, never thrown; the serving sink appends per line; concurrent drains share the sink with no ordering across drains |
 
 The foreign library additionally bundles `Haskoki.FFI.Types`,
@@ -215,7 +249,7 @@ Two facts from that survey matter here: the `Haskoki.PKCS11` facade
 modules were absent from the foreign library while flib-only
 `Haskoki.FFI.Types` had zero in-tree importers. At this tree there is no
 public library at all (`docs/private-apis.md`); the private
-`haskoki-internal` holds the 32 implementation modules, the foreign
+`haskoki-internal` holds the implementation modules, the foreign
 library bundles its own sources, and `haskoki-core` holds the pure
 core. The facade is deleted; the Public Haskell surface section above
 names the supported path.

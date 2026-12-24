@@ -134,7 +134,7 @@ new one and rename it over the old one.
   (`C_DigestEncryptUpdate`, ...) ends the encryption or decryption; the digest,
   signature or verification got no data and goes on.
 - A file with a mistake is ignored: the previous state stays, and the
-  [trace](config-honesty.md) says why. `haskoki-ctl live show` says it too.
+  [trace](configuration.md) says why. `haskoki-ctl live show` says it too.
 - `C_Finalize`, `C_GetFunctionList`, `C_GetInterface` and `C_GetInterfaceList`
   always work and cannot be named. `C_Initialize` takes only `*`.
 - While a token is protected, wrong login PINs still count and can lock the
