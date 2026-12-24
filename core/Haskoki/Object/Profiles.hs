@@ -18,7 +18,8 @@ import Haskoki.Types
 
 -- | The profile objects of the token in a slot, with their handles.
 -- The conditions are those of PKCS#11 Profiles v3.2 section 5. Not
--- claimed: the complete provider, which needs every mechanism.
+-- claimed: the complete provider, which needs every mechanism, and the
+-- HKDF TLS token (6), which pkcs11-check 0.3.5 takes for an unknown id.
 profileObjects :: Model -> SlotId -> [(ExternalHandle, ObjectState)]
 profileObjects model slot@(SlotId n)
   | n < 0 || n >= 2 ^ (32 :: Int) = []
@@ -27,7 +28,6 @@ profileObjects model slot@(SlotId n)
     claimed =
       [1, 2, 3] -- baseline provider, extended provider, authentication token
         ++ [4 | publicCertificates model slot]
-        ++ [6] -- HKDF TLS token
     object p =
       ( ExternalHandle (firstProfile + 16 * n + fromIntegral p)
       , ObjectState

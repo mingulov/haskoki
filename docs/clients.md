@@ -66,8 +66,8 @@ because the context is already in mu. `CKM_ML_DSA_EXTERNAL_MU_GEN` is not served
 ## Profiles
 
 Each token has read-only `CKO_PROFILE` objects for the profiles that it fulfils:
-baseline provider, extended provider, authentication token, HKDF TLS token, and
-public certificates token. NSS looks for the last one, and then `certutil -L` and
+baseline provider, extended provider, authentication token, and public
+certificates token. NSS looks for the last one, and then `certutil -L` and
 `cmsutil -E` ask for no PIN. That object is absent while the token holds a
 certificate with `CKA_PRIVATE` true, or a certificate whose private key cannot be
 found without a login (neither the private nor the public key with the same

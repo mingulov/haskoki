@@ -1149,7 +1149,7 @@ static CK_ULONG claimed(CK_ULONG *ids, CK_ULONG cap, CK_OBJECT_HANDLE *first) {
 static void profiles(void) {
   static const CK_ULONG all[] = {
       CKP_BASELINE_PROVIDER, CKP_EXTENDED_PROVIDER, CKP_AUTHENTICATION_TOKEN,
-      CKP_PUBLIC_CERTIFICATES_TOKEN, CKP_HKDF_TLS_TOKEN};
+      CKP_PUBLIC_CERTIFICATES_TOKEN};
   static const CK_ATTRIBUTE_TYPE no[] = {CKA_PRIVATE, CKA_MODIFIABLE,
                                          CKA_COPYABLE, CKA_DESTROYABLE};
   CK_ULONG ids[16] = {0}, n;
@@ -1171,7 +1171,7 @@ static void profiles(void) {
   CHECK_RV(f->C_CreateObject(s, ct, COUNT(ct), &c), CKR_OK,
            "profiles: private certificate");
   n = claimed(ids, 16, &h);
-  CHECK(n == COUNT(all) - 1 && ids[3] == CKP_HKDF_TLS_TOKEN,
+  CHECK(n == COUNT(all) - 1 && ids[2] == CKP_AUTHENTICATION_TOKEN,
         "profiles: %lu with a private certificate", (unsigned long)n);
   CHECK_RV(f->C_DestroyObject(s, c), CKR_OK, "profiles: destroy certificate");
   CHECK_RV(f->C_Logout(s), CKR_OK, "profiles: logout");

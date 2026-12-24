@@ -525,8 +525,8 @@ static void leg_atomicity(void) {
   STEP(find_count(h, qa, N(qa), 0, "atomicity-no-object-a"));
   CK_ATTRIBUTE qb[] = {{CKA_LABEL, (CK_VOID_PTR)"doomed-b", 8}};
   STEP(find_count(h, qb, N(qb), 0, "atomicity-no-object-b"));
-  /* The certificate and the five profile objects of the token. */
-  STEP(find_count(h, NULL, 0, 1 + 5, "atomicity-singleton-census"));
+  /* The certificate and the four profile objects of the token. */
+  STEP(find_count(h, NULL, 0, 1 + 4, "atomicity-singleton-census"));
   CK_ATTRIBUTE cover[] = {{CKA_VALUE, (CK_VOID_PTR)"other", 5}};
   CK_OBJECT_HANDLE n = SENTINEL;
   RV(a.CopyObject(h, o, cover, N(cover), &n), CKR_ATTRIBUTE_READ_ONLY,
