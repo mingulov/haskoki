@@ -47,14 +47,12 @@ starterConfigFor cfg = unlines $
   ] ++ pathLines ++
   [ ""
   , "[limits]"
-  , "slots = " ++ show (limSlots lims)
   , "sessions = " ++ show (limSessions lims)
   , "objects = " ++ show (limObjects lims)
   , ""
   , "[trace]"
   , "enabled = " ++ tomlBool (tcEnabled trace_)
   , "path = " ++ tomlStr (tcPath trace_)
-  , "queue_limit = " ++ show (tcQueueLimit trace_)
   ] ++ controlLines ++ tokensSection
   where
     storage = cfgStorage cfg

@@ -93,7 +93,6 @@ data StorageCfg = StorageCfg
 data TraceCfg = TraceCfg
   { tcEnabled :: !Bool
   , tcPath :: !FilePath
-  , tcQueueLimit :: !Int
   } deriving (Eq, Show)
 
 -- | @[control]@ section.
@@ -108,8 +107,7 @@ data ControlCfg = ControlCfg
 -- | @[limits]@ section: instance admission ('rulesFromConfig').
 -- The template bounds are constants (64 entries, 4194304 bytes).
 data Limits = Limits
-  { limSlots :: !Int
-  , limSessions :: !Int
+  { limSessions :: !Int
   , limObjects :: !Int
   } deriving (Eq, Show)
 
@@ -226,9 +224,9 @@ defaultConfig :: Config
 defaultConfig = Config
   { cfgSchemaVersion = configSchemaVersion
   , cfgStorage = StorageCfg StorageMemory Nothing
-  , cfgTrace = TraceCfg False "./haskoki-{pid}.jsonl" 4096
+  , cfgTrace = TraceCfg False "./haskoki-{pid}.jsonl"
   , cfgControl = ControlCfg False Nothing
-  , cfgLimits = Limits 16 1024 100000
+  , cfgLimits = Limits 1024 100000
   , cfgTokens = TokensCfg []
   , cfgTokenIds = Nothing
   , cfgWriteProtected = False
@@ -263,13 +261,11 @@ settings =
   , ("tokens", "so_pins")
   , ("tokens", "user_pins")
   , ("tokens", "token_ids")
-  , ("limits", "slots")
   , ("limits", "sessions")
   , ("limits", "objects")
   , ("control", "file")
   , ("trace", "enabled")
   , ("trace", "path")
-  , ("trace", "queue_limit")
   ]
 
 -- | Which values of a removed setting still load.
@@ -309,7 +305,8 @@ removed =
   [ ((section, key), Anything)
   | (section, keys) <-
       [ ("async", async), ("scenario.async", async)
-      , ("limits", [ "buffer_bytes", "transcript_bytes", "aggregate_payload_bytes"
+      , ("trace", ["queue_limit"])
+      , ("limits", [ "slots", "buffer_bytes", "transcript_bytes", "aggregate_payload_bytes"
                    , "attribute_entries", "attribute_depth", "jobs", "events" ])
       , ("sim", [ "enabled", "delay_schedule", "token_script", "fault_window_start"
                 , "fault_window_ticks", "ckr_overrides" ])
@@ -485,10 +482,8 @@ build kvs = do
     _ -> pure ()
   traceOn <- getBool kvs ("trace", "enabled") False
   tracePath <- fromMaybe (tcPath dt) <$> getPath kvs ("trace", "path")
-  traceQ <- getInt kvs ("trace", "queue_limit") (0, anyInt) (tcQueueLimit dt)
   testOn <- getBool kvs ("control", "test_enabled") False
   ctlFile <- getPath kvs ("control", "file")
-  limSlots' <- getInt kvs ("limits", "slots") (1, anyInt) (limSlots dl)
   limSessions' <- getInt kvs ("limits", "sessions") (1, anyInt) (limSessions dl)
   limObjects' <- getInt kvs ("limits", "objects") (1, anyInt) (limObjects dl)
   tokLabels <- getStrArr kvs ("tokens", "labels") ["haskoki-demo"]
@@ -500,9 +495,9 @@ build kvs = do
   pure Config
     { cfgSchemaVersion = schema
     , cfgStorage = StorageCfg storageKind storagePath
-    , cfgTrace = TraceCfg traceOn tracePath traceQ
+    , cfgTrace = TraceCfg traceOn tracePath
     , cfgControl = ControlCfg testOn ctlFile
-    , cfgLimits = Limits limSlots' limSessions' limObjects'
+    , cfgLimits = Limits limSessions' limObjects'
     , cfgTokens = TokensCfg tokEntries
     , cfgTokenIds = tokIds
     , cfgWriteProtected = writeProtected

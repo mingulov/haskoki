@@ -45,7 +45,7 @@ spec = testGroup "Config honesty"
   , testGroup "trace"
     [ testCase "trace.enabled: false writes nothing" caseTraceDisabled
     , testCase "trace.path: enabled writes the file" caseTracePath
-    , testCase "trace.queue_limit: bounds the queue" caseQueueLimit
+    , testCase "the trace queue is bounded" caseQueueLimit
     , testCase "HASKOKI_TRACE alone turns the trace on" caseTraceOverrideAlone
     , testCase "trace.enabled: enabled override writes the override path" caseTraceOverrideWritesPath
     , testCase "trace.enabled: default instance writes no working-dir file" caseTraceDefaultWritesNothing
@@ -198,21 +198,14 @@ caseTracePath = withTimeout "trace path" $ withPrivateDir $ \tmp -> do
   removeFile path
   assertBool "call recorded" ("C_Sign" `isInfixOf` body)
 
--- | ENFORCED: queue_limit bounds the tracer queue (overflow drops +
--- counts; the floor is @max 8@ at both build sites).
+-- | The tracer keeps 4096 lines; more are dropped and counted.
 caseQueueLimit :: IO ()
 caseQueueLimit = withTimeout "queue limit" $ do
-  let small = defaultConfig
-        { cfgTrace = (cfgTrace defaultConfig) { tcQueueLimit = 1 }
-        }
-  inst <- buildInstance small
-  mapM_ (\_ -> emitTrace (instTracer inst) honestyEvent 0) [1 .. 9 :: Int]
-  drops <- droppedTraces (instTracer inst)
-  assertEqual "9 emits over bound 8 drop 1" 1 drops
-  inst2 <- buildInstance defaultConfig
-  mapM_ (\_ -> emitTrace (instTracer inst2) honestyEvent 0) [1 .. 9 :: Int]
-  drops2 <- droppedTraces (instTracer inst2)
-  assertEqual "9 emits under 4096 drop 0" 0 drops2
+  inst <- buildInstance defaultConfig
+  mapM_ (\_ -> emitTrace (instTracer inst) honestyEvent 0) [1 .. 4096 :: Int]
+  droppedTraces (instTracer inst) >>= assertEqual "4096 lines fit" 0
+  _ <- emitTrace (instTracer inst) honestyEvent 0
+  droppedTraces (instTracer inst) >>= assertEqual "one more is dropped" 1
 
 -- | @HASKOKI_TRACE@ alone turns the trace on.
 caseTraceOverrideAlone :: IO ()
@@ -311,9 +304,9 @@ caseSessionsTrack = do
 -- | ENFORCED-by-validation: every [limits] value must be >= 1.
 caseLimitsZero :: IO ()
 caseLimitsZero =
-  case parseConfig (unlines ["schema_version = 1", "[limits]", "slots = 0"]) of
+  case parseConfig (unlines ["schema_version = 1", "[limits]", "objects = 0"]) of
     Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "limits.slots must be a whole number, 1 or more" msg
+      assertEqual "exact refusal" "limits.objects must be a whole number, 1 or more" msg
     other -> assertFailure ("zero limit must be refused, got: " ++ show other)
 
 -- ---------------------------------------------------------------------------

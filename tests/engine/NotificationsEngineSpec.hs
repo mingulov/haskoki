@@ -226,11 +226,11 @@ caseServingAcquisitionUnwind = withPrivateDir $ \tmp ->
       assertEqual (stage ++ " releases exactly once") want =<< readIORef counts
       bracket (openStdInstance cfg) haskokiStdClose $ \retry -> assertBool (stage ++ " retry succeeds") (not (isNull retry))
 
--- Catches silent catalog truncation. Limits supplied
--- as resolved Config also exercise admission below the parser boundary.
+-- Catches silent catalog truncation. A resolved
+-- Config also exercises the bound of 16 below the parser.
 caseServingConfigLimits :: Assertion
 caseServingConfigLimits = do
-  let small = (cfgTwo True) { cfgLimits = (cfgLimits (cfgTwo True)) { limSlots = 1 } }
+  let small = (cfgTwo True) { cfgTokens = TokensCfg [("token-" ++ show n, "5678", "1234") | n <- [0 .. 16 :: Int]] }
   bad <- try (buildInstance small) :: IO (Either SomeException Instance)
   assertBool "Instance refuses catalog beyond slot limit" (case bad of Left _ -> True; Right _ -> False)
   sp <- openStdInstance small

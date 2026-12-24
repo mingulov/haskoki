@@ -516,7 +516,7 @@ import Haskoki.Request
   , initFunctionId
   , initOperation
   )
-import Haskoki.Rules (Rules (..))
+import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Async
   ( AsyncTable
   , JobFunction (..)
@@ -533,7 +533,6 @@ import Haskoki.Runtime.Config
   , StorageCfg (..)
   , StorageKind (..)
   , ControlCfg (..)
-  , Limits (..)
   , slotsRemovable
   )
 import Haskoki.Runtime.Live
@@ -982,8 +981,8 @@ openStdInstanceWith
   :: StdAcquisition -> Config -> IO (StablePtr StdInstance)
 openStdInstanceWith sa cfg = guardedSyncPtr $ mask_ $ do
   let catalog = effectiveCatalog cfg
-  when (Map.size catalog > limSlots (cfgLimits cfg)) $
-    ioError (userError "serving catalog exceeds limits.slots")
+  when (Map.size catalog > rulesMaxTokens defaultRules) $
+    ioError (userError "more tokens than a module serves")
   slots <- newSlotEvents
     [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure

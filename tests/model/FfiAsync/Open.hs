@@ -4,7 +4,6 @@
 module FfiAsync.Open
   ( caseStdSuccess
   , caseStdBadSqlite
-  , caseStdZeroSlots
   , caseStdOversize
   , caseStdNonPoison
   , caseStdAsyncSlow
@@ -53,11 +52,6 @@ caseStdBadSqlite :: IO ()
 caseStdBadSqlite = do
   sp <- openStdInstance badSqliteCfg
   assertBool "bad sqlite path is NULL" (isNull sp)
-
-caseStdZeroSlots :: IO ()
-caseStdZeroSlots = do
-  sp <- openStdInstance zeroSlotCfg
-  assertBool "zero-slot seating refusal is NULL" (isNull sp)
 
 caseStdOversize :: IO ()
 caseStdOversize = do

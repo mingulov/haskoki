@@ -280,7 +280,7 @@ caseRollbackCloseDrainsRow =
               { scKind = StorageSQLite
               , scPath = Just dir
               }
-          , cfgTrace = TraceCfg True tracePath 64
+          , cfgTrace = TraceCfg True tracePath
           }
     inst <- buildInstance cfg
     cell <- newInstanceCell inst
@@ -335,7 +335,7 @@ withAliasScratch act = bracket acquire release (\(dir, store, trace) -> act dir 
 caseAliasSkipped :: IO ()
 caseAliasSkipped =
   withAliasScratch $ \_dir store _trace -> do
-    tr <- newFileTracer (TraceCfg True store 64)
+    tr <- newFileTracer (TraceCfg True store)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -359,7 +359,7 @@ caseAliasSkipped =
 caseDistinctWrites :: IO ()
 caseDistinctWrites =
   withAliasScratch $ \_dir store trace -> do
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -389,7 +389,7 @@ caseSymlinkSkipped =
     createSymbolicLink store trace
     prologue <- BC8.readFile trace
     assertEqual "link aims at the store" (BC8.replicate 64 's') prologue
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -417,7 +417,7 @@ caseHardlinkSkipped =
     createLink store trace
     prologue <- BC8.readFile trace
     assertEqual "link aims at the store" (BC8.replicate 64 's') prologue
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -445,7 +445,7 @@ caseDotDotSkipped :: IO ()
 caseDotDotSkipped =
   withAliasScratch $ \dir store _trace -> do
     BC8.writeFile store (BC8.replicate 64 's')
-    tr <- newFileTracer (TraceCfg True store 64)
+    tr <- newFileTracer (TraceCfg True store)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -471,7 +471,7 @@ caseUnprovenSkipped :: IO ()
 caseUnprovenSkipped =
   withAliasScratch $ \_dir store trace -> do
     BC8.writeFile store (BC8.replicate 64 's')
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -496,7 +496,7 @@ caseUnprovenSkipped =
 caseMissingParentEmits :: IO ()
 caseMissingParentEmits =
   withAliasScratch $ \dir _store trace -> do
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -529,7 +529,7 @@ caseBindMountSkipped = do
   mDst <- lookupEnv "HASKOKI_ALIAS_BIND_DST"
   case (mSrc, mDst) of
     (Just store, Just journal) -> do
-      tr <- newFileTracer (TraceCfg True journal 64)
+      tr <- newFileTracer (TraceCfg True journal)
       let cfg = defaultConfig
             { cfgStorage = (cfgStorage defaultConfig)
                 { scKind = StorageSQLite
@@ -559,7 +559,7 @@ caseDanglingSkipped =
     let link = dir ++ "/link.jsonl"
         journal = store ++ "-journal"
     createSymbolicLink journal link
-    tr <- newFileTracer (TraceCfg True link 64)
+    tr <- newFileTracer (TraceCfg True link)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -586,7 +586,7 @@ caseVariantSkipped :: IO ()
 caseVariantSkipped =
   withAliasScratch $ \dir store _trace -> do
     let upper = dir ++ "/STORE.SQLITE"
-    tr <- newFileTracer (TraceCfg True upper 64)
+    tr <- newFileTracer (TraceCfg True upper)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -610,7 +610,7 @@ caseVariantSkipped =
 caseUriDecodedSkipped :: IO ()
 caseUriDecodedSkipped =
   withAliasScratch $ \_dir store _trace -> do
-    tr <- newFileTracer (TraceCfg True store 64)
+    tr <- newFileTracer (TraceCfg True store)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -648,7 +648,7 @@ caseFifoDrainReturns :: IO ()
 caseFifoDrainReturns =
   withAliasScratch $ \_dir store trace -> do
     createNamedPipe trace 0o644
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -676,7 +676,7 @@ caseFifoFullReturns =
   withAliasScratch $ \_dir store trace -> do
     createNamedPipe trace 0o644
     bracket (openFd trace ReadOnly (defaultFileFlags { nonBlock = True, cloexec = True })) closeFd $ \_reader -> do
-      tr <- newFileTracer (TraceCfg True trace 8192)
+      tr <- newFileTracer (TraceCfg True trace)
       let cfg = defaultConfig
             { cfgStorage = (cfgStorage defaultConfig)
                 { scKind = StorageSQLite
@@ -754,7 +754,7 @@ caseUriPercentDecoded :: IO ()
 caseUriPercentDecoded =
   withAliasScratch $ \dir _store _trace -> do
     let trace = dir ++ "/café.sqlite"
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -781,7 +781,7 @@ caseUriPercentDecoded =
 caseUriDotDotSkipped :: IO ()
 caseUriDotDotSkipped =
   withAliasScratch $ \dir store _trace -> do
-    tr <- newFileTracer (TraceCfg True store 64)
+    tr <- newFileTracer (TraceCfg True store)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -809,7 +809,7 @@ caseUriNulSkipped =
   withAliasScratch $ \dir _store _trace -> do
     let target = dir ++ "/x"
     BC8.writeFile target (BC8.replicate 64 's')
-    tr <- newFileTracer (TraceCfg True target 64)
+    tr <- newFileTracer (TraceCfg True target)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -836,7 +836,7 @@ caseUriUndecodableSkipped :: IO ()
 caseUriUndecodableSkipped =
   withAliasScratch $ \_dir store _trace -> do
     let kept = store ++ "-kept%ger"
-    tr <- newFileTracer (TraceCfg True kept 64)
+    tr <- newFileTracer (TraceCfg True kept)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -870,7 +870,7 @@ caseUriDotSlashSkipped = do
         _ <- try (removeFile trace) :: IO (Either IOException ())
         pure ()
   bracket (pure ()) (const cleanup) $ \_ -> do
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -910,7 +910,7 @@ caseMagicLinkSkipped = do
         case mLink of
           Nothing -> assertFailure "test setup lost the descriptor link"
           Just link -> do
-            tr <- newFileTracer (TraceCfg True link 64)
+            tr <- newFileTracer (TraceCfg True link)
             let cfg = defaultConfig
                   { cfgStorage = (cfgStorage defaultConfig)
                       { scKind = StorageSQLite
@@ -946,7 +946,7 @@ caseCasefoldSkipped :: IO ()
 caseCasefoldSkipped =
   withAliasScratch $ \dir _store _trace -> do
     let trace = dir ++ "/STRASSE.SQLITE"
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -980,7 +980,7 @@ caseShadowDanglingSkipped =
     let wal = store ++ "-wal"
         ghost = dir ++ "/GHOST.JSONL"
     createSymbolicLink (dir ++ "/ghost.jsonl") wal
-    tr <- newFileTracer (TraceCfg True ghost 64)
+    tr <- newFileTracer (TraceCfg True ghost)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -1013,7 +1013,7 @@ caseBindMountDanglingSkipped = do
   mGhost <- lookupEnv "HASKOKI_ALIAS_BIND_DANGLING_GHOST"
   case (mStore, mGhost) of
     (Just store, Just ghost) -> do
-      tr <- newFileTracer (TraceCfg True ghost 64)
+      tr <- newFileTracer (TraceCfg True ghost)
       let cfg = defaultConfig
             { cfgStorage = (cfgStorage defaultConfig)
                 { scKind = StorageSQLite
@@ -1052,7 +1052,7 @@ caseSurrogatePathSkipped =
     bracket (BIO.openFd rawStore WriteOnly defaultFileFlags { creat = Just 0o600 })
       closeFd
       (\fd -> BIO.fdWrite fd (BC8.replicate 64 's') >> pure ())
-    tr <- newFileTracer (TraceCfg True traceArg 64)
+    tr <- newFileTracer (TraceCfg True traceArg)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -1111,7 +1111,7 @@ caseLatin1Drop =
     bracket (BIO.openFd storeBytes WriteOnly defaultFileFlags { creat = Just 0o600 })
       closeFd
       (\fd -> BIO.fdWrite fd (BC8.replicate 64 's') >> pure ())
-    tr <- newFileTracer (TraceCfg True traceArg 64)
+    tr <- newFileTracer (TraceCfg True traceArg)
     dropIt <- tracerAliasesStoreWith (pure False) tr storeArg
     assertBool "simulated latin1 drops" dropIt
     enc <- getFileSystemEncoding
@@ -1148,7 +1148,7 @@ caseRawSurrogateLinkSkipped =
         storeArg = dir ++ "/d\xDCFF/link.sqlite"
     BDir.createDirectory rawSub 0o700
     createSymbolicLink store storeArg
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -1182,7 +1182,7 @@ caseFifoEpipeMasked =
   withAliasScratch $ \dir _store _trace -> do
     let fifo = dir ++ "/pipe"
         row = BC8.pack "{\"r\":1}"
-        sink = fileSink (TraceCfg True fifo 64) row
+        sink = fileSink (TraceCfg True fifo) row
     createNamedPipe fifo 0o644
     oldH <- installHandler sigPIPE Default Nothing
     finally
@@ -1825,7 +1825,7 @@ caseFifoWriteOnlyFails = do
     else withAliasScratch $ \dir _store _trace -> do
       let fifo = dir ++ "/pipe"
           row = BC8.pack "{\"r\":1}"
-          sink = fileSink (TraceCfg True fifo 64) row
+          sink = fileSink (TraceCfg True fifo) row
       createNamedPipe fifo 0o644
       reader <- openFd fifo ReadWrite defaultFileFlags { cloexec = True }
       setFileMode fifo 0o200
@@ -1850,7 +1850,7 @@ caseFortyLinksResolve =
     end <- buildLinkChain dir 40
     let trace = dir ++ "/chain-l0"
     BC8.writeFile end (BC8.replicate 64 't')
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite
@@ -1882,7 +1882,7 @@ caseFortyOneLinksDrop =
     end <- buildLinkChain dir 41
     let trace = dir ++ "/chain-l0"
     BC8.writeFile end (BC8.replicate 64 't')
-    tr <- newFileTracer (TraceCfg True trace 64)
+    tr <- newFileTracer (TraceCfg True trace)
     let cfg = defaultConfig
           { cfgStorage = (cfgStorage defaultConfig)
               { scKind = StorageSQLite

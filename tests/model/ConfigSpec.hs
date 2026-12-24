@@ -123,10 +123,10 @@ caseNoLiveEnv = do
 
 caseLimitsReported :: IO ()
 caseLimitsReported = do
-  let report body = (\cfg -> let l = cfgLimits cfg in (limSlots l, limSessions l, limObjects l)) <$> parseConfig (unlines body)
-  assertEqual "defaults" (Right (16, 1024, 100000)) (report [])
-  assertEqual "configured" (Right (2, 3, 4))
-    (report ["[limits]", "slots = 2", "sessions = 3", "objects = 4"])
+  let report body = (\cfg -> let l = cfgLimits cfg in (limSessions l, limObjects l)) <$> parseConfig (unlines body)
+  assertEqual "defaults" (Right (1024, 100000)) (report [])
+  assertEqual "configured" (Right (3, 4))
+    (report ["[limits]", "sessions = 3", "objects = 4"])
 
 caseNoSilentShare :: IO ()
 caseNoSilentShare = do
@@ -150,13 +150,12 @@ caseTraceOverride = do
         (cfgTrace cfg) { tcPath = tcPath (cfgTrace defaultConfig) }
 
 -- | Tracing is off by default: the no-config resolution must not
--- arm the file sink. Path and queue keep their values.
+-- arm the file sink. The path keeps its value.
 caseTraceDefaultOff :: IO ()
 caseTraceDefaultOff = do
   let tr = cfgTrace defaultConfig
   assertEqual "default tracing off" False (tcEnabled tr)
   assertEqual "default path kept" "./haskoki-{pid}.jsonl" (tcPath tr)
-  assertEqual "queue kept" 4096 (tcQueueLimit tr)
 
 -- | A config file without a @[trace]@ section resolves to
 -- tracing disabled.
@@ -397,7 +396,7 @@ caseOldFiles = do
     (CtlExit 0 "config-ok\nno longer used: profile\nno longer used: engine.kind\n" "") r
   where
     load name = parseConfig <$> readFile (fixture ("old/" ++ name))
-    traced = defaultConfig { cfgTrace = TraceCfg True "./hsp11-{pid}.jsonl" 4096 }
+    traced = defaultConfig { cfgTrace = TraceCfg True "./hsp11-{pid}.jsonl" }
 
 oldLine :: String -> String -> String -> String
 oldLine section key value = unlines
@@ -419,6 +418,7 @@ caseRemovedNoEffect = do
       , ("storage", "busy_timeout_ms", ["5000"]), ("storage", "exclusive_provider_ownership", ["true"])
       , ("storage", "allow_env_seams", bool), ("engine", "kind", map show ["synthetic", "openssl"])
       , ("engine", "allow_synthetic_fallback", ["false"]), ("engine", "private_library_context", ["true"])
+      , ("limits", "slots", ["1", "16"]), ("trace", "queue_limit", ["8", "4096"])
       , ("trace", "redact_secrets", ["true"]), ("control", "enabled", bool)
       , ("control", "test_enabled", ["false"]), ("control", "max_request_bytes", ["0", "9"])
       , ("control", "response_budget_bytes", ["65536"])

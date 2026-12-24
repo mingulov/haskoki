@@ -76,7 +76,6 @@ import Haskoki.Runtime.SlotEvents (SlotDefinition (..), newSlotEvents)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
   ( Config (..)
-  , Limits (..)
   , StorageCfg (..)
   , StorageKind (..)
   , TokensCfg (..)
@@ -527,7 +526,7 @@ caseDefaultByteIdentical =
 caseSeatBoundRefuses :: IO ()
 caseSeatBoundRefuses = do
   cfg <- loadFixtureConfig
-  let squeezed = cfg { cfgLimits = (cfgLimits cfg) { limSlots = 1 } }
+  let squeezed = cfg { cfgTokens = TokensCfg [("token-" ++ show n, "5678", "1234") | n <- [0 .. 16 :: Int]], cfgTokenIds = Nothing }
   inst <- openStdInstance squeezed
   assertBool "over-bound catalog refuses the open"
     (castStablePtrToPtr inst == nullPtr)

@@ -35,7 +35,7 @@ are fixed within the interval; removal does not delete a slot, and
 reinsertion restores its same token. Only `token_present` in the
 [live control file](live-control.md) produces presence changes.
 
-`limits.slots` limits catalog admission. Presence epochs count true
+A module serves 16 tokens at most. Presence epochs count true
 transitions and refuse overflow; they are not the stored token generation.
 
 Memory mode has no persistent store; SQLite uses its configured store.

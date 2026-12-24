@@ -48,6 +48,7 @@ import Foreign.StablePtr
 import Foreign.Storable (poke)
 
 import Haskoki.FFI.Exports (returnCodeToRV)
+import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.SlotEvents
   ( SlotEvents, SlotDefinition (..), SlotWait (..), WaitMode (..)
@@ -55,7 +56,6 @@ import Haskoki.Runtime.SlotEvents
   )
 import Haskoki.Runtime.Config
   ( Config (..)
-  , Limits (..)
   , TraceCfg (..)
   , defaultConfig
   , newConfigCell
@@ -191,9 +191,8 @@ haskokiInstanceOpen = do
 buildInstance :: Config -> IO Instance
 buildInstance cfg = mask_ $ do
   let catalog = effectiveCatalog cfg
-      limits = cfgLimits cfg
-  when (Map.size catalog > limSlots limits) $
-    ioError (userError "serving catalog exceeds limits.slots")
+  when (Map.size catalog > rulesMaxTokens defaultRules) $
+    ioError (userError "more tokens than a module serves")
   slots <- newSlotEvents
     [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure
