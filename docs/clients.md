@@ -54,8 +54,9 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
   derived from it by concatenation or XOR is not shorter and not extractable.
 - A key made without `CKA_SIGN`, `CKA_ENCRYPT` and so on can do what its type
   allows. An AES key can sign, because AES-CMAC exists.
-- `C_InitToken` cannot rename the token in slot 0 (`CKR_ARGUMENTS_BAD`). Give the
-  token the name that your client wants with `token new --label`.
+- `C_InitToken` wants the SO PIN of the token (5678, or `--so-pin` of `token new`),
+  and refuses the label of another token (`CKR_ARGUMENTS_BAD`). A new label stays:
+  `tokens.labels` in the configuration counts only when a token is made.
 
 ## Expectations of the suites
 

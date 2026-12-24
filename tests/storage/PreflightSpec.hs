@@ -524,12 +524,12 @@ casePlanCurrentOpenable = withScratch "plan" $ \dir -> do
 casePlanDrift :: IO ()
 casePlanDrift = withScratch "plan" $ \dir -> do
   (store, _) <- copyReleasedFixture "v0.4.0.0" dir
-  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo", "haskoki-ops-renamed"] fixtureSo fixtureUser
+  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-renamed", "haskoki-ops"] fixtureSo fixtureUser
   cfg <- loadConfigOrFail cfgPath
   r <- checkStoreOpen store cfg
   plan <- either (assertFailure . show) pure r
   case planVerdict plan of
-    VerdictIdentityRefused (RefuseLabelChanged (TokenId 2) _ "haskoki-ops" "haskoki-ops-renamed") -> pure ()
+    VerdictIdentityRefused (RefuseLabelChanged (TokenId 1) _ "haskoki-demo" "haskoki-renamed") -> pure ()
     other -> assertFailure ("wrong verdict: " ++ show other)
   assertEqual "ops still required"
     [OpFreezeCredentials [TokenId 1], OpSetSchemaVersion 2 3] (sopOps plan)
@@ -664,10 +664,10 @@ casePlanAsyncSeededV3 = withScratch "plan" $ \dir -> do
   plan <- either (assertFailure . show) pure r
   assertEqual "no ops" [] (sopOps plan)
   assertEqual "verdict" VerdictOpenable (planVerdict plan)
-  checkStoreOpen store cfg >>= either (assertFailure . show) (\p ->
-    case planVerdict p of
-      VerdictIdentityRefused (RefuseLabelChanged {}) -> pure ()
-      other -> assertFailure ("standard config: wrong verdict: " ++ show other))
+  checkStoreOpen store cfg >>= either (assertFailure . show) (\p -> do
+    assertEqual "standard config: openable too" VerdictOpenable (planVerdict p)
+    assertBool "standard config: says which label serves"
+      ("label: the token in slot 0 is named \"haskoki-async\", not \"haskoki-demo\"" `isInfixOf` renderPlan p))
 
 caseAsyncHomeEntry :: IO ()
 caseAsyncHomeEntry = withScratch "plan" $ \dir -> do
@@ -741,7 +741,7 @@ caseRefusalProse = do
       removed = renderIdentityRefusal (RefuseStoredUnconfigured (TokenId 2) (SlotId 1) "a")
       moved = renderIdentityRefusal (RefuseSlotChanged (TokenId 2) (SlotId 1) (SlotId 2) "a")
   mapM_ (\m -> assertBool "no phase wording" (not ("in this phase" `isInfixOf` m))) [label, removed, moved]
-  assertBool "relabel: no command exists" ("no relabel command" `isInfixOf` label)
+  assertBool "relabel: names both labels" (all (`isInfixOf` label) ["\"a\"", "\"b\""])
   assertBool "move: library operation, no command" ("Haskell library" `isInfixOf` moved && "planSlotMoves" `isInfixOf` moved)
 
 v1Tokens :: [TokenRecord]
@@ -1074,12 +1074,12 @@ caseMigrateRefusesIdentityDrift = withScratch "migrate" $ \dir -> do
   (store, _) <- copyReleasedFixture "v0.4.0.0" dir
   let backups = dir </> "backups"
   createDirectory backups
-  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo", "haskoki-ops-renamed"] fixtureSo fixtureUser
+  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-renamed", "haskoki-ops"] fixtureSo fixtureUser
   cfg <- loadConfigOrFail cfgPath
   before <- captureState store
   r <- migrateStore store cfg backups
   case r of
-    Left (MigrateIdentityRefused (RefuseLabelChanged (TokenId 2) _ _ _)) -> pure ()
+    Left (MigrateIdentityRefused (RefuseLabelChanged (TokenId 1) _ _ _)) -> pure ()
     other -> assertFailure ("wrong result: " ++ show other)
   expectRefusedClean store backups before
 

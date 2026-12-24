@@ -1172,8 +1172,8 @@ seatedIdentities mStore cfg = case mStore of
 
 -- | Seed the live serving-credential view. Without a store
 -- (memory mode) every catalog slot serves its catalog label and
--- PINs. With a store the durable credential row is the only
--- authority: a token's row serves both halves, and a token with
+-- PINs. With a store the token's row has the label, and the durable
+-- credential row is the only authority for the PINs: a token's row serves both halves, and a token with
 -- no row (a legacy store the open should have refused) is
 -- returned as unbacked, so the instance starts with it dirty and
 -- authentication against it fails closed instead of falling back
@@ -1184,12 +1184,15 @@ newServingView
   :: Maybe StdStore -> Config
   -> IO (IORef (Map SlotId ServingCredential), [SlotId])
 newServingView mStore cfg = do
-  eCreds <- case mStore of
-    Nothing -> pure (Right [])
-    Just ss -> storeLoadCredentials (stdStore ss)
-  case eCreds of
+  eRows <- case mStore of
+    Nothing -> pure (Right ([], []))
+    Just ss -> do
+      eTokens <- storeLoadTokens (stdStore ss)
+      eCreds <- storeLoadCredentials (stdStore ss)
+      pure ((,) <$> (map fst <$> eTokens) <*> eCreds)
+  case eRows of
     Left err -> ioError (userError ("standard credential view: " ++ show err))
-    Right creds -> do
+    Right (tokens, creds) -> do
       ref <- newIORef (Map.fromList
         [ (slot, entry slot triple)
         | (slot, triple) <- Map.toAscList (effectiveCatalog cfg)
@@ -1201,7 +1204,9 @@ newServingView mStore cfg = do
           Just ss -> stdTokenIds ss
         tokenOf slot = Map.findWithDefault (tokenIdForSlot slot) slot ids
         rowOf slot = find ((== tokenOf slot) . crToken) creds
-        entry slot (label, so, user) = case (mStore, rowOf slot) of
+        labelOf slot configured = maybe configured trLabel
+          (find ((== tokenOf slot) . trId) tokens)
+        entry slot (configured, so, user) = let label = labelOf slot configured in case (mStore, rowOf slot) of
           (_, Just c) -> ServingCredential label (crSoPin c) (crUserPin c)
           (Nothing, Nothing) ->
             ServingCredential label (BC8.pack so) (Just (BC8.pack user))
@@ -1477,12 +1482,12 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
                           Right () ->
                             -- Durable identity reconciliation: the
                             -- configured catalog must name every
-                            -- stored token under its durable label
-                            -- at its durable slot. A shrunk
-                            -- catalog, a reorder, an insertion
-                            -- that shifts slots, or a label change
-                            -- REFUSES here (never prunes, moves,
-                            -- or renames silently), failing the
+                            -- stored token at its durable slot (the
+                            -- durable label serves). A shrunk
+                            -- catalog, a reorder of pinned ids, or an
+                            -- insertion that shifts slots
+                            -- REFUSES here (never prunes or moves
+                            -- silently), failing the
                             -- whole open with the reconciler's
                             -- actionable message; accepted seeds
                             -- seat and commit below.
@@ -4386,12 +4391,8 @@ setPinRole m sid = do
 -- the passed length. Check order: bad slot first (the
 -- universal discipline), then the SO-PIN length
 -- (@CKR_PIN_LEN_RANGE@ outside the effective policy), then
--- the label shape, cross-token uniqueness, and the slot-0
--- label (a duplicate label would strand the next open: the
--- catalog cannot express two tokens under one label; slot 0
--- keeps the label it has, because without a @[tokens]@
--- section nothing could name the new one and the next open
--- would refuse the store - both relabels refuse instead),
+-- the label shape and cross-token uniqueness (clients choose a
+-- token by its label),
 -- then the sessions-empty precondition
 -- (@CKR_SESSION_EXISTS@, re-checked under the gate; sessions of other
 -- processes count: "any application has an open session"), and
@@ -4403,10 +4404,8 @@ setPinRole m sid = do
 -- code never answers for an uncounted attempt).
 -- @CKF_TOKEN_INITIALIZED@ stays set on every token, matching
 -- the always-reinit behavior above.
--- The next open reconciles the catalog against the new
--- durable label: the operator updates the catalog entry to
--- match (the refusal names it), exactly as for any other
--- catalog drift.
+-- The new label is durable: later opens serve it whatever
+-- @tokens.labels@ says.
 haskokiStdInitToken
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> IO CULong
@@ -4446,58 +4445,55 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                           (siStore inst)
                         if newLabel `elem` [scLabel e | (sl, e) <- Map.toList serving, sl /= slotId]
                           then pure ckrArgsBad
-                          else if slotId == SlotId 0
-                              && newLabel /= scLabel (servingFor serving slotId)
-                            then pure ckrArgsBad
-                            else if elsewhere || (not . null) (sessionsOnSlot m0 slotId)
-                              then pure ckrSessionExists
-                              else do
-                                -- The reinit authorization: the
-                                -- caller PIN must match the
-                                -- token's existing SO PIN (the
-                                -- post-refresh serving view, so
-                                -- a dirty entry never
-                                -- authorizes). The verdict rides
-                                -- the request (the SetPIN
-                                -- precedent); a bad verdict
-                                -- consumes one SO strike (the
-                                -- refusal persists its counter
-                                -- delta, fail-closed).
-                                let verdict
-                                      | pinsMatch soPin (scSoPin (servingFor serving slotId)) = "ok"
-                                      | otherwise = "bad"
-                                let req = Request Pkcs11_3_2 F_InitToken Nothing Nothing
-                                      (BC8.pack ("slot=" ++ show (unSlotId slotId) ++ ",so:" ++ verdict)) []
-                                case planCall (envRules (siEnv inst)) m0 req of
-                                  Immediate pc
-                                    | pcCode pc == CKR_OK -> do
-                                        out <- publishStdInitToken inst slotId
-                                          (slotTokenId inst slotId) newLabel soPin (pcDelta pc)
-                                        case out of
-                                          InitTokenDone -> do
-                                            updateServingCredential inst slotId
-                                              (\e -> e { scLabel = newLabel
-                                                       , scSoPin = soPin
-                                                       , scUserPin = Nothing
-                                                       })
-                                            pure ckrOk
-                                          InitTokenBusy -> pure ckrSessionExists
-                                          InitTokenFault fault -> do
-                                            settleServingAfterFailure inst slotId
-                                            pure (faultRv fault)
-                                    | otherwise -> pure ckrGeneralError
-                                  Reject rej -> do
-                                    pr <- publishRejectionE inst rej
-                                    case pr of
-                                      -- Fail closed: the counter
-                                      -- did not move, so the
-                                      -- denial code (with its
-                                      -- remaining-attempts
-                                      -- implication) must not
-                                      -- answer (the SetPIN shape).
-                                      Left fault -> pure (faultRv fault)
-                                      Right () -> pure (stdRvOf (rejCode rej))
-                                  Execute _ _ -> pure ckrGeneralError
+                          else if elsewhere || (not . null) (sessionsOnSlot m0 slotId)
+                            then pure ckrSessionExists
+                            else do
+                              -- The reinit authorization: the
+                              -- caller PIN must match the
+                              -- token's existing SO PIN (the
+                              -- post-refresh serving view, so
+                              -- a dirty entry never
+                              -- authorizes). The verdict rides
+                              -- the request (the SetPIN
+                              -- precedent); a bad verdict
+                              -- consumes one SO strike (the
+                              -- refusal persists its counter
+                              -- delta, fail-closed).
+                              let verdict
+                                    | pinsMatch soPin (scSoPin (servingFor serving slotId)) = "ok"
+                                    | otherwise = "bad"
+                              let req = Request Pkcs11_3_2 F_InitToken Nothing Nothing
+                                    (BC8.pack ("slot=" ++ show (unSlotId slotId) ++ ",so:" ++ verdict)) []
+                              case planCall (envRules (siEnv inst)) m0 req of
+                                Immediate pc
+                                  | pcCode pc == CKR_OK -> do
+                                      out <- publishStdInitToken inst slotId
+                                        (slotTokenId inst slotId) newLabel soPin (pcDelta pc)
+                                      case out of
+                                        InitTokenDone -> do
+                                          updateServingCredential inst slotId
+                                            (\e -> e { scLabel = newLabel
+                                                     , scSoPin = soPin
+                                                     , scUserPin = Nothing
+                                                     })
+                                          pure ckrOk
+                                        InitTokenBusy -> pure ckrSessionExists
+                                        InitTokenFault fault -> do
+                                          settleServingAfterFailure inst slotId
+                                          pure (faultRv fault)
+                                  | otherwise -> pure ckrGeneralError
+                                Reject rej -> do
+                                  pr <- publishRejectionE inst rej
+                                  case pr of
+                                    -- Fail closed: the counter
+                                    -- did not move, so the
+                                    -- denial code (with its
+                                    -- remaining-attempts
+                                    -- implication) must not
+                                    -- answer (the SetPIN shape).
+                                    Left fault -> pure (faultRv fault)
+                                    Right () -> pure (stdRvOf (rejCode rej))
+                                Execute _ _ -> pure ckrGeneralError
 
 -- | Set the user PIN from a read/write SO session (the SO
 -- recovery shape: it also resets the user attempt counter

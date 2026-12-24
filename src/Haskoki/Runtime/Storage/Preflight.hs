@@ -63,8 +63,8 @@ import System.Posix.Unistd (fileSynchronise)
 import Haskoki.Runtime.Catalog (catalogCredential, demoCredentialIds, desiredTokens, isDemoCredential, tokenSerial)
 import Haskoki.Runtime.Config (Config (..), Profile (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage
-  ( CredentialRecord (..), IdentityRefusal (..), ReconcilePlan (..), StoreError (..), TokenRecord (..)
-  , reconcileIdentities, renderIdentityRefusal, tokensWithoutCredentials )
+  ( CredentialRecord (..), DesiredToken (..), IdentityRefusal (..), ReconcilePlan (..), StoreError (..), TokenRecord (..)
+  , labelNotes, reconcileIdentities, renderIdentityRefusal, tokensWithoutCredentials )
 import Haskoki.Runtime.Storage.SQLite
   ( MigrateTxnError (..), MigrationHooks, OwnedStoreFile, OwnerState (..), SQLiteMigration (..), StoreSnapshot (..)
   , clearColdJournalOwned, guardFlags, migrateOwned, noMigrationHooks, probeOwner, readFileCloexec
@@ -183,6 +183,7 @@ data StoreOpenPlan = StoreOpenPlan
   , sopStoredTokens :: ![TokenId]
   , sopCredentialTokens :: ![TokenId]
   , sopAbsentCredentials :: ![TokenId]
+  , sopLabelNotes :: ![String]  -- ^ stored labels that differ from the config
   , sopIdentity :: !(Either IdentityRefusal [TokenId])  -- ^ Right: ids the open would seed
   , sopOps :: ![MigrationOp]
   , sopSnapshot :: !StoreSnapshot   -- ^ the observed state; migrate rechecks against it
@@ -196,7 +197,10 @@ planStoreOpen path owner cfg snap = StoreOpenPlan
   , sopStoredTokens = map trId (snapTokens snap)
   , sopCredentialTokens = snapCredentialTokens snap
   , sopAbsentCredentials = absent
-  , sopIdentity = map trId . planSeeds <$> reconcileIdentities (desiredTokens cfg) (snapTokens snap)
+  , sopLabelNotes = labelNotes desired (snapTokens snap)
+  , sopIdentity = do
+      mapM_ Left renamedLegacy
+      map trId . planSeeds <$> reconcileIdentities desired (snapTokens snap)
   , sopOps =
       [OpCreateCredentialsTable | snapSchema snap == 1]
       ++ [OpFreezeCredentials absent | not (null absent)]
@@ -205,6 +209,14 @@ planStoreOpen path owner cfg snap = StoreOpenPlan
   }
   where
     absent = tokensWithoutCredentials (snapTokens snap) (snapCredentialTokens snap)
+    desired = desiredTokens cfg
+    -- The migration freezes the PINs of the catalog entry, so for a
+    -- token without its own the label must show that it is the right one.
+    renamedLegacy =
+      [ RefuseLabelChanged (trId t) (trSlot t) (trLabel t) (dtLabel d)
+      | t <- snapTokens snap, trId t `elem` absent
+      , d <- desired, dtId d == trId t, dtSlot d == trSlot t, dtLabel d /= trLabel t
+      ]
 
 planVerdict :: StoreOpenPlan -> PlanVerdict
 planVerdict p = case sopIdentity p of
@@ -262,7 +274,7 @@ checkStoreOpenAllowCold path0 cfg = withStoreSpelling path0 $ \path -> do
         _ -> fmap (planStoreOpen path owner cfg) <$> readStoreSnapshotAllowCold path
 
 renderPlan :: StoreOpenPlan -> String
-renderPlan p = unlines
+renderPlan p = unlines $
   [ "store: " ++ sopPath p
   , "lock: " ++ ownerWord (sopOwner p)
   , "schema: " ++ show (sopSchema p) ++ " (this build: " ++ show sqliteSchemaVersion ++ ")"
@@ -270,7 +282,8 @@ renderPlan p = unlines
   , "credentials: " ++ ids (sopCredentialTokens p)
   , "credentials-absent: " ++ ids (sopAbsentCredentials p)
   , "identity: " ++ either (("refused: " ++) . renderIdentityRefusal) (const "ok") (sopIdentity p)
-  , "seeds: " ++ either (const "none") ids (sopIdentity p)
+  ] ++ map ("label: " ++) (sopLabelNotes p) ++
+  [ "seeds: " ++ either (const "none") ids (sopIdentity p)
   , "actions: " ++ ops (sopOps p)
   , "verdict: " ++ verdictWord (planVerdict p)
   ]

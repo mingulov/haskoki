@@ -75,7 +75,8 @@ The default token is slot 0, label `haskoki-demo`, with public fixture PINs:
 user `1234`, security officer `5678`; these are the initial credentials the
 token serves until they are changed in-band. With a SQLite store they are
 stored with the token when it is created, so a later edit of the configured
-PINs does not change an existing token. `C_InitToken` reinitializes a
+PINs does not change an existing token. The label is stored in the same way.
+`C_InitToken` reinitializes a
 token (no sessions may be open: the label becomes the caller label, the
 caller PIN must match the existing SO PIN to authorize the reset, every
 object and pending detached job on the token is destroyed, and the user
@@ -85,14 +86,9 @@ session role's own PIN (a read/write SO session changes the SO PIN; any
 other read/write session — public, user, or context — changes the user
 PIN, with the old PIN as the authentication, so no login is required;
 read-only sessions refuse). New PINs keep the 4..32 policy; a refused call
-changes nothing. Changed PINs persist across restarts; a relabel takes
-effect at once, and the next open refuses until the catalog entry carries
-the new label; `"$HASKOKI_BUNDLE/bin/haskoki-ctl" store check --path
-token.sqlite --config backend.toml` names the token and both labels.
-Slot 0 keeps
-the label it has: a relabel there refuses in-band, because without a
-`[tokens]` section nothing could name the new label and the next open
-would refuse the store. Only other slots relabel in-band.
+changes nothing. Changed PINs persist across restarts; so does a new
+label. `tokens.labels` counts only when a token is made; if the two differ,
+`haskoki-ctl config check` says which label the token has.
 Wrong guesses commit per-role retries before the return code is observed,
 until `CKR_PIN_LOCKED`; a restart keeps the counters, and the third strike
 locks durably. A correct login resets retries before lockout and commits

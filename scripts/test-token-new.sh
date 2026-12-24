@@ -78,19 +78,37 @@ for d in r1 r2 r3 r4 r5 r6 r7 r8; do
   [ ! -e "$d" ] || fail "refusal left $d behind"
 done
 
-# --- more tokens, and a config that no longer matches the store ------------
+# --- more tokens, and a config whose labels are not those of the store -----
 "$CTL" token new --dir three --label ci --slots 3 > three.out || fail "token new --slots"
 grep -q 'slot 0 "ci" slot 1 "ci-2" slot 2 "ci-3"$' three.out \
   || { cat three.out; fail "--slots does not name ci, ci-2, ci-3 from slot 0"; }
 sed 's/"ci"/"renamed"/' three/haskoki.toml > renamed.toml
 cp three/token.sqlite three.before
+# The label of the store serves; both checks tell the user who edited it.
+want='the token in slot 0 is named "ci", not "renamed"'
 "$CTL" store check --path three/token.sqlite --config renamed.toml > check.out 2>&1 \
-  && fail "store check accepts a renamed slot 0"
-grep -q 'ci' check.out && grep -q 'renamed' check.out \
-  || { cat check.out; fail "the refusal does not name both labels"; }
-cmp -s three.before three/token.sqlite || fail "a refused check changed the store"
-"$CTL" store check --path three/token.sqlite --config three/haskoki.toml > /dev/null \
-  || fail "the matching config no longer passes"
+  || { cat check.out; fail "store check refuses a renamed slot 0"; }
+grep -qF "$want" check.out || { cat check.out; fail "store check does not name both labels"; }
+"$CTL" config check --config renamed.toml > check.out || fail "config check"
+grep -qF "note: $want" check.out || { cat check.out; fail "config check does not name both labels"; }
+cmp -s three.before three/token.sqlite || fail "a check changed the store"
+"$CTL" config check --config three/haskoki.toml > check.out || fail "config check"
+! grep -q 'note:' check.out || { cat check.out; fail "a note about a matching config"; }
+
+# A label that the locale cannot print does not stop the tool.
+if command -v pkcs11-tool > /dev/null; then
+  "$CTL" token new --dir umlaut > /dev/null || fail "token new --dir umlaut"
+  (. "$WORK/umlaut/env.sh" && pkcs11-tool --module "$HASKOKI_MODULE" --init-token \
+    --label "Müller" --so-pin 5678) > init.out 2>&1 || { cat init.out; fail "a new label for slot 0"; }
+  for look in "token show --dir umlaut" "config check --config umlaut/haskoki.toml"; do
+    # shellcheck disable=SC2086
+    LC_ALL=C.UTF-8 "$CTL" $look > look.out 2>&1 || { cat look.out; fail "$look"; }
+    grep -qF '"Müller"' look.out || { cat look.out; fail "$look: no label"; }
+    # shellcheck disable=SC2086
+    LC_ALL=C "$CTL" $look > look.out 2>&1 || { cat look.out; fail "$look with LC_ALL=C"; }
+    grep -qF '"M?ller"' look.out || { cat look.out; fail "$look with LC_ALL=C: no label"; }
+  done
+fi
 
 # --- seeded and imported keys ----------------------------------------------
 # Keys as users have them: PKCS#8 and the traditional RSA and EC forms, a

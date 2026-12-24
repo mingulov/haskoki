@@ -247,8 +247,15 @@ configuration parser, the reconciler, and the move planner each
 refuse anything else there (see `parseTokenIds`,
 `RefuseHomeAnchor`, and `MoveHomeAnchored`). The anchor is the identity,
 not the label: slot 0 takes any label from the catalog (default
-`haskoki-demo`), and a store made under one label refuses to open under
-another, like any token. `C_InitToken` does not rename slot 0.
+`haskoki-demo`).
+
+The label in the store wins over the configured one, as the PINs do:
+`tokens.labels` counts when a token is made, later `C_InitToken` with a new
+label renames it. If the two differ, the store opens and serves its own
+label; `config check` and `store check` name both. To get a name from an
+edited `tokens.labels`, reinitialize the token under it or make a new store.
+Releases up to 0.8.1.0 refuse to open such a store (`C_Initialize` answers
+`CKR_GENERAL_ERROR`) until `tokens.labels` has the label of the store.
 
 The public serial number is the durable identity. `C_GetTokenInfo`
 renders `serialNumber` as the token's `TokenId` in 16 lowercase hex
@@ -291,7 +298,8 @@ nothing (see Upgrade, backup and recovery).
 | Drift | Refusal | Operator action |
 |---|---|---|
 | stored token missing from the catalog | `RefuseStoredUnconfigured` | restore the entry with its pinned id; a token cannot be removed by editing the catalog |
-| durable label differs | `RefuseLabelChanged` | restore the durable label (no relabel command exists) |
+| a new entry has the label of a stored token | `RefuseLabelTaken` | give the new entry another label |
+| label differs and the token has no PINs yet (a store of 0.4 or older) | `RefuseLabelChanged` | restore the label, then migrate |
 | durable slot differs (reorder, shifting insert) | `RefuseSlotChanged` | restore the slot, or move explicitly first |
 | duplicate desired identity | `RefuseDuplicateDesired` | give each entry its own id |
 
@@ -786,7 +794,8 @@ InitPIN-recovery twin `caseUnlockRecoveryTwin` in
    observed, which is refused without opening; see
    `caseCheckNonRegularJournal` in
    `tests/storage/StoreCtlSpec.hs` and `caseCheckWalShm` there); the
-   catalog does not match the stored tokens (labels, slots, ids;
+   catalog does not match the stored tokens (slots, ids, and the label
+   of a token whose PINs the migration would take from the catalog;
    restore the catalog the store was written with). A store that is
    already current returns `migrate-not-needed` instead of refusing,
    leaving any cold journal untouched (see
@@ -1142,9 +1151,9 @@ only; it is never taken as the value of another flag
 ### Catalog drift and quarantine
 
 An identity refusal (a stored token missing from the catalog, a changed
-label, a changed slot) is fixed by restoring the catalog the store was
-written with: its labels, slots and `token_ids`. There is no token
-editor, relabel or slot-move command. `planSlotMoves` is a Haskell
+slot) is fixed by restoring the catalog the store was
+written with: its slots and `token_ids`. There is no token
+editor or slot-move command; `C_InitToken` renames a token. `planSlotMoves` is a Haskell
 library operation, not an installed command. A quarantined token
 (`StoreQuarantined`, after a write whose outcome could not be verified)
 is a runtime state, not a migration matter: an authoritative reload

@@ -84,6 +84,7 @@ module Haskoki.Runtime.Storage
   , ReconcilePlan (..)
   , reconcileIdentities
   , renderIdentityRefusal
+  , labelNotes
   , tokensWithoutCredentials
   , SlotMoveRefusal (..)
   , planSlotMoves

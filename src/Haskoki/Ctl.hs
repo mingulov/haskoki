@@ -62,7 +62,7 @@ import System.Posix.Files (fileExist, removeLink)
 import Haskoki.Ctl.Doctor (doctorCommand)
 import Haskoki.Ctl.Init (initCommand, isOption)
 import Haskoki.Ctl.Live (liveCommand)
-import Haskoki.Ctl.Look (tokenResetCommand, tokenShowCommand)
+import Haskoki.Ctl.Look (storedLabelNotes, tokenResetCommand, tokenShowCommand)
 import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
 import Haskoki.Ctl.Token (tokenNewCommand)
 import Haskoki.Runtime.Async (newAsyncTable)
@@ -172,9 +172,12 @@ runCtl ("config" : "check" : rest) = do
       eCfg <- loadConfigFile path
       case eCfg of
         Left err -> pure (CtlExit 1 "" ("config-invalid: " ++ show err ++ "\n"))
-        Right cfg -> pure (CtlExit 0
-          ("config-ok: profile=" ++ show (cfgProfile cfg)
-           ++ " interfaces=" ++ show (cfgInterfaces cfg) ++ "\n") "")
+        Right cfg -> do
+          notes <- storedLabelNotes cfg
+          pure (CtlExit 0
+            ("config-ok: profile=" ++ show (cfgProfile cfg)
+             ++ " interfaces=" ++ show (cfgInterfaces cfg) ++ "\n"
+             ++ concatMap (\n -> "note: " ++ n ++ "\n") notes) "")
 runCtl ("config" : "init" : rest) = toCtlExit <$> initCommand rest
 runCtl ("token" : "new" : rest) = toCtlExit <$> tokenNewCommand rest
 runCtl ("token" : "show" : rest) = toCtlExit <$> tokenShowCommand rest
