@@ -78,10 +78,10 @@ exampleSettings = LiveSettings
   , lsMaxSessions = Just 2
   , lsMaxObjects = Just 10
   , lsAttributes = Just
-      [ AttrRule "CKA_LABEL" 3 AnswerMissing
-      , AttrRule "0x102" 0x102 AnswerStop
-      , AttrRule "CKA_ISSUER" 0x81 (AnswerLength 0)
-      , AttrRule "CKA_SUBJECT" 0x101 (AnswerValue (BS.pack [0, 0xFF]))
+      [ AttrRule "CKA_LABEL:missing" 3 AnswerMissing
+      , AttrRule "0x102:stop" 0x102 AnswerStop
+      , AttrRule "CKA_ISSUER:length:0" 0x81 (AnswerLength 0)
+      , AttrRule "CKA_SUBJECT:value:00fF" 0x101 (AnswerValue (BS.pack [0, 0xFF]))
       ]
   , lsMechanisms = Just [("CKM_AES_GCM", 0x1087), ("CKM_ECDSA", 0x1041)]
   , lsHideMechanisms = Just [("CKM_AES_GCM", 0x1087), ("0x80000001", 0x80000001)]
@@ -218,11 +218,17 @@ caseWinners = do
     [ "delay_ms = [\"C_Sign:7\"]", "crash = [\"C_Sign:1\"]", "fail = [\"C_Sign:1-2:CKR_DEVICE_ERROR\"]"
     , "report = [\"C_Sign:*:CKR_OK\"]", "output = [\"C_Sign:flip\"]" ]) (times 3 "C_Sign")
   assertEqual "between the lists: the crash, the failure, then the others together"
-    [ Effect 7 True Nothing Nothing Nothing
+    [ Effect 7 True Nothing Nothing Nothing ["delay_ms C_Sign:7, call 1", "crash C_Sign:1, call 1"]
     , Effect 7 False (Just 0x30) Nothing Nothing
-    , Effect 7 False Nothing (Just Flip) (Just 0) ] each
+        ["delay_ms C_Sign:7, call 2", "fail C_Sign:1-2:CKR_DEVICE_ERROR, call 2"]
+    , Effect 7 False Nothing (Just (Flip, "output C_Sign:flip, call 3")) (Just 0)
+        ["delay_ms C_Sign:7, call 3", "report C_Sign:*:CKR_OK, call 3"] ] each
+  patterns <- calls "fail = [\"C_Sign*:2:CKR_DEVICE_ERROR\"]\ndelay_ms = [\"C_Digest:0\"]\nmechanisms = []"
+    (times 1 "C_SignInit" ++ times 1 "C_Digest" ++ times 1 "C_Sign")
+  assertEqual "a row for a rule that hit, with its own count"
+    [[], [], ["fail C_Sign*:2:CKR_DEVICE_ERROR, call 2"]] (map efFired patterns)
   output <- calls "output = [\"*:length:0\"]" (times 1 "C_Sign" ++ times 1 "C_GetSlotList")
-  assertEqual "output only where bytes come out" [Just (Length 0), Nothing] (map efOutput output)
+  assertEqual "output only where bytes come out" [Just (Length 0), Nothing] (map (fmap fst . efOutput) output)
 
 -- | Every rule of the 0.8 pages, with its calls and codes.
 caseOldRules :: Assertion
@@ -232,7 +238,7 @@ caseOldRules = do
   assertEqual "codes" ([Nothing, Nothing, Just 0x30, Nothing] ++ replicate 2 (Just 5) ++ replicate 3 Nothing)
     (map efFail got)
   assertEqual "delays" (replicate 4 500 ++ replicate 5 0) (map efDelay got)
-  assertEqual "nothing else" (replicate 9 noEffect) [e { efFail = Nothing, efDelay = 0 } | e <- got]
+  assertEqual "nothing else" (replicate 9 noEffect) [e { efFail = Nothing, efDelay = 0, efFired = [] } | e <- got]
 
 caseSlots :: Assertion
 caseSlots = do
@@ -246,7 +252,7 @@ caseSlots = do
 caseAnswers :: Assertion
 caseAnswers = do
   assertEqual "attributes" [Just AnswerMissing, Just AnswerStop, Nothing]
-    (map (attributeAnswer exampleSettings) [3, 0x102, 0])
+    (map (fmap fst . attributeAnswer exampleSettings) [3, 0x102, 0])
   assertEqual "not listed" [True, True, True, False]
     (map (mechanismHidden exampleSettings) [0x1087, 0x80000001, 0x1085, 0x1041])
   assertEqual "refused" [False, True, True, False]
@@ -261,13 +267,16 @@ caseAnswers = do
   removeFile path
   assertEqual "a call with another mechanism; fail wins, report replaces it"
     [Nothing, Just 0x70, Just 0x30, Just 0, Nothing] (map efFail got)
+  assertEqual "and the trace says why"
+    [ [], ["mechanisms without CKM_ECDSA_SHA1, call 2"], ["fail C_SignInit:3:CKR_DEVICE_ERROR, call 3"]
+    , ["mechanisms without CKM_ECDSA_SHA1, call 4", "report C_SignInit:4:CKR_OK, call 4"], [] ] (map efFired got)
 
 caseSet :: Assertion
 caseSet = do
   let setIn slot k v = either error id . setLiveKey [0, 1, 12] slot k v
       set = setIn Nothing
       slots = setIn (Just 12) "output" "C_Digest:longer:1" . setIn (Just 12) "token_present" "true"
-        . set "attributes" "CKA_LABEL:missing,0x102:stop,CKA_ISSUER:length:0,CKA_SUBJECT:value:00ff"
+        . set "attributes" "CKA_LABEL:missing,0x102:stop,CKA_ISSUER:length:0,CKA_SUBJECT:value:00fF"
         . set "mechanisms" "CKM_AES_GCM,CKM_ECDSA" . set "hide_mechanisms" "CKM_AES_GCM, 0x80000001"
         . set "output" "C_Sign:longer:8,C_Digest*:length:0,*:flip" . set "crash" "C_Login:3-5"
         . set "report" "C_Verify*:2-:CKR_OK, C_CreateObject:1:0x80000001"

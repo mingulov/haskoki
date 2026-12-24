@@ -121,6 +121,24 @@ the configuration file; the control file overrides the first two. That a PIN
 was changed is remembered by the running process only: after a restart the
 configured `pin_change_required` asks again.
 
+## Did my rule fire?
+
+A rule that never fires looks like a client that handles errors well. With the
+trace on (`trace.enabled`, or `HASKOKI_TRACE=FILE`) each rule that fires writes
+a line at once: the function, the rule as it is in the file, and the number of
+the call as the rule counts it.
+
+```sh
+jq -r 'select(.disposition == "rule") | .function + ": " + .reason' trace.jsonl
+# C_SignFinal: fail C_Sign*:3:CKR_DEVICE_ERROR, call 3
+```
+
+An `output` rule has its line only when it changed something, an `attributes`
+rule for each attribute that it answered. `mechanisms` writes a line such as
+`mechanisms without CKM_ECDSA, call 1` for a mechanism that it refused, not for
+a shorter `C_GetMechanismList`. The settings that are not rules, such as
+`token_present`, write nothing.
+
 ## Example: does my client survive lost sessions?
 
 ```sh
