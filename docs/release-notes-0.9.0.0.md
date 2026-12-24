@@ -92,6 +92,12 @@ See [live control](live-control.md).
   Keys in a store stay readable.
 - **`C_GetInfo`** gives the version of the function list that you call: 2.40, 3.0, 3.1 or
   3.2.
+- **Return values.** A wrong key length or a malformed value in a template answers
+  `CKR_ATTRIBUTE_VALUE_INVALID` (it was `CKR_TEMPLATE_INCONSISTENT`); an empty signature or
+  a one-time password of another length `CKR_SIGNATURE_LEN_RANGE` (`CKR_SIGNATURE_INVALID`);
+  `C_DeriveKey` and `C_GenerateKey` with a mechanism that cannot do it
+  `CKR_MECHANISM_INVALID`; a derived key over the maximum `CKR_KEY_SIZE_RANGE`; an unknown
+  ML-KEM, ML-DSA or SLH-DSA parameter set `CKR_PARAMETER_SET_NOT_SUPPORTED`.
 - **The way back.** 0.8 cannot open a store after you used a new attribute, a key template
   or a blank token.
 - The `shell` command of the image makes its token with `token new`. For a session made
@@ -101,6 +107,8 @@ See [live control](live-control.md).
 
 ## Fixed
 
+- `C_SignMessage` and the other message calls without a parameter use the one of the init
+  call. HMAC with a chosen length failed.
 - The SSL 3.0 MACs accepted keys of a wrong type.
 - `CKM_PBE_SHA1_RC4_128` and `CKM_PBE_SHA1_RC4_40` ignore `pInitVector`.
 - `C_GetMechanismInfo` gives a key size range for the mechanisms that said 0 to 0.
