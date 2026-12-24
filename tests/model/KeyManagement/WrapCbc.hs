@@ -1,11 +1,15 @@
-{- | CKM_AES_CBC key wrapping (PKCS#11 v3.2 6.10.5: zero padding to
-the block), against the real backend.
+{- | Key wrapping in CBC against the real backend: CKM_AES_CBC pads
+with zeros (PKCS#11 v3.2 6.10.5), the CBC_PAD mechanisms with PKCS#7
+(6.10.6).
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module KeyManagement.WrapCbc
   ( caseCbcSecretRoundTrips
   , caseCbcValueLength
   , caseCbcPrivateRoundTrips
+  , caseCbcPadSecretRoundTrips
+  , caseCbcPadKeyType
+  , caseCbcPadPrivateRoundTrips
   ) where
 
 import qualified Data.ByteString as BS
@@ -24,6 +28,7 @@ import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Operation.KeyManagement
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Registry (MechanismId (..))
+import Haskoki.Registry.Generated
 import Haskoki.Outcome
   ( NativeOutput (..)
   , PlanResult (..)
@@ -206,3 +211,53 @@ privateRoundTrips r c =
 
 caseCbcPrivateRoundTrips :: IO ()
 caseCbcPrivateRoundTrips = withKek ckkAes aesCbc (privateRoundTrips aesCbc)
+
+-- | The CBC_PAD mechanisms that wrap, each with its backend CBC row,
+-- block width, wrapping key type and a key.
+padRows :: [(String, Row, MechanismId, Word64)]
+padRows =
+  [ row "AES" ckm_AES_CBC_PAD ckm_AES_CBC 16 0x1f 32
+  , row "DES3" ckm_DES3_CBC_PAD ckm_DES3_CBC 8 0x15 24
+  , row "Camellia" ckm_CAMELLIA_CBC_PAD ckm_CAMELLIA_CBC 16 0x25 32
+  , row "ARIA" ckm_ARIA_CBC_PAD ckm_ARIA_CBC 16 0x26 32
+  , row "SEED" ckm_SEED_CBC_PAD ckm_SEED_CBC 16 0x2f 16
+  , row "Blowfish" ckm_BLOWFISH_CBC_PAD ckm_BLOWFISH_CBC 8 0x20 16
+  ]
+  where
+    row name pad plain block kty n =
+      (name, Row (MechanismId pad) block (BS.take n spKey), MechanismId plain, kty)
+
+pkcs7 :: Int -> ByteString -> ByteString
+pkcs7 b bs = bs <> BS.replicate n (fromIntegral n)
+  where n = b - BS.length bs `mod` b
+
+caseCbcPadSecretRoundTrips :: IO ()
+caseCbcPadSecretRoundTrips =
+  for_ padRows $ \(name, r, plain, kty) -> withKek kty r $ \c ->
+    for_ [1 .. 2 * rBlock r + 1] $ \n -> do
+      let label = name ++ " " ++ show n ++ " bytes"
+      (m, t) <- plantSecret c (material n)
+      blob <- wrap c r m t
+      same <- raw c r plain DirEncrypt (pkcs7 (rBlock r) (material n))
+      assertEqual (label ++ " PKCS#7") same blob
+      back <- unwrap c r m blob (secretT ckkGenericSecret Nothing)
+      assertEqual (label ++ " back") (Right (Just (material n))) (valueOf back)
+      bad <- raw c r plain DirEncrypt (BS.replicate (rBlock r * 2) 0)
+      refused <- unwrap c r m bad (secretT ckkGenericSecret Nothing)
+      assertEqual (label ++ " no padding") (Left CKR_WRAPPED_KEY_INVALID) (valueOf refused)
+
+-- | The wrapping key has to be of the mechanism's cipher.
+caseCbcPadKeyType :: IO ()
+caseCbcPadKeyType = withKek ckkAes aesCbc $ \c -> do
+  (m, t) <- plantSecret c (material 16)
+  let des3 = Row (MechanismId ckm_DES3_CBC_PAD) 8 BS.empty
+  case wrapPlan c des3 m t IntentNull of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "wrap" CKR_WRAPPING_KEY_TYPE_INCONSISTENT code
+    other -> assertFailure ("an AES key in a DES3 mechanism: " ++ show other)
+  back <- unwrap c des3 m (material 16) (secretT ckkGenericSecret Nothing)
+  assertEqual "unwrap" (Left CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT) (valueOf back)
+
+caseCbcPadPrivateRoundTrips :: IO ()
+caseCbcPadPrivateRoundTrips =
+  for_ padRows $ \(_, r, _, kty) -> withKek kty r (privateRoundTrips r)

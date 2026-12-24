@@ -95,7 +95,7 @@ mech|0x00000132|CKM_DES3_ECB||cipher|no-params/1|bytes:16-24|decrypt:A16,A37,A39
 mech|0x00000133|CKM_DES3_CBC||cipher|iv-bytes/1|bytes:16-24|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00000134|CKM_DES3_MAC||mac|no-params/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x00000135|CKM_DES3_MAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
-mech|0x00000136|CKM_DES3_CBC_PAD||cipher|iv-bytes/1|bytes:16-24|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
+mech|0x00000136|CKM_DES3_CBC_PAD||cipher|iv-bytes/1|bytes:16-24|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00000137|CKM_DES3_CMAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x00000138|CKM_DES3_CMAC||mac|no-params/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x00000140|CKM_CDMF_KEY_GEN||keygen|no-params/1|bytes:8-8|generate-key:A37
@@ -214,7 +214,7 @@ mech|0x00000551|CKM_CAMELLIA_ECB||cipher|no-params/1|bytes:16-32|decrypt:A16,A37
 mech|0x00000552|CKM_CAMELLIA_CBC||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00000553|CKM_CAMELLIA_MAC||mac|no-params/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x00000554|CKM_CAMELLIA_MAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
-mech|0x00000555|CKM_CAMELLIA_CBC_PAD||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
+mech|0x00000555|CKM_CAMELLIA_CBC_PAD||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00000556|CKM_CAMELLIA_ECB_ENCRYPT_DATA||derive|encrypt-data-ecb/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00000557|CKM_CAMELLIA_CBC_ENCRYPT_DATA||derive|encrypt-data-cbc/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00000558|CKM_CAMELLIA_CTR||cipher|ctr-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
@@ -223,13 +223,13 @@ mech|0x00000561|CKM_ARIA_ECB||cipher|no-params/1|bytes:16-32|decrypt:A16,A37,A39
 mech|0x00000562|CKM_ARIA_CBC||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00000563|CKM_ARIA_MAC||mac|no-params/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x00000564|CKM_ARIA_MAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
-mech|0x00000565|CKM_ARIA_CBC_PAD||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
+mech|0x00000565|CKM_ARIA_CBC_PAD||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00000566|CKM_ARIA_ECB_ENCRYPT_DATA||derive|encrypt-data-ecb/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00000567|CKM_ARIA_CBC_ENCRYPT_DATA||derive|encrypt-data-cbc/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00000650|CKM_SEED_KEY_GEN||keygen|no-params/1|bytes:16-16|generate-key:A37
 mech|0x00000651|CKM_SEED_ECB||cipher|no-params/1|bytes:16-16|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00000652|CKM_SEED_CBC||cipher|iv-bytes/1|bytes:16-16|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
-mech|0x00000655|CKM_SEED_CBC_PAD||cipher|iv-bytes/1|bytes:16-16|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
+mech|0x00000655|CKM_SEED_CBC_PAD||cipher|iv-bytes/1|bytes:16-16|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00000656|CKM_SEED_ECB_ENCRYPT_DATA||derive|encrypt-data-ecb/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00000657|CKM_SEED_CBC_ENCRYPT_DATA||derive|encrypt-data-cbc/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00001000|CKM_SKIPJACK_KEY_GEN||keygen|no-params/1|bytes:12-12|generate-key:A37
@@ -260,7 +260,7 @@ mech|0x00001081|CKM_AES_ECB||cipher|no-params/1|bytes:16-32|decrypt:A16,A37,A39;
 mech|0x00001082|CKM_AES_CBC||cipher|iv-bytes/1|bytes:16-32|authenticated-unwrap:A23,A37;authenticated-wrap:A23,A37;decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00001083|CKM_AES_MAC||mac|no-params/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x00001084|CKM_AES_MAC_GENERAL||mac|mac-general/1|mechanism-specific:0-0|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
-mech|0x00001085|CKM_AES_CBC_PAD||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
+mech|0x00001085|CKM_AES_CBC_PAD||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00001086|CKM_AES_CTR||cipher|ctr-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00001087|CKM_AES_GCM||aead|gcm-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00001088|CKM_AES_CCM||aead|ccm-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39
@@ -273,7 +273,7 @@ mech|0x0000108E|CKM_AES_GMAC||mac|gcm-params/1|mechanism-specific:0-0|message-si
 mech|0x00001090|CKM_BLOWFISH_KEY_GEN||keygen|no-params/1|bytes:4-56|generate-key:A37
 mech|0x00001091|CKM_BLOWFISH_CBC||cipher|iv-bytes/1|bytes:4-56|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x00001092|CKM_TWOFISH_KEY_GEN||keygen|no-params/1|bytes:16-32|generate-key:A37
-mech|0x00001094|CKM_BLOWFISH_CBC_PAD||cipher|iv-bytes/1|bytes:4-56|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
+mech|0x00001094|CKM_BLOWFISH_CBC_PAD||cipher|iv-bytes/1|bytes:4-56|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00001100|CKM_DES_ECB_ENCRYPT_DATA||derive|encrypt-data-ecb/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00001101|CKM_DES_CBC_ENCRYPT_DATA||derive|encrypt-data-cbc/1|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00001102|CKM_DES3_ECB_ENCRYPT_DATA||derive|encrypt-data-ecb/1|mechanism-specific:0-0|derive:A20,A37,A39

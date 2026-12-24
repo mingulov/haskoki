@@ -424,6 +424,7 @@ import Haskoki.Operation.Kem (kemAlgFromName, mlKemKeyPairGenMech, mlKemMech)
 import Haskoki.Operation.KeyManagement
   ( GenArgs (..)
   , aesCbcMech
+  , isCbcWrapMech
   , aesKeyGenMech
   , blake2b512KeyGenMech
   , chacha20KeyGenMech
@@ -949,7 +950,7 @@ runEffect env resolve fx = case fx of
         Just alg -> withKey resolve mkey $ \key ->
           toBytes <$> kemDecapsulate env (KemSpec (toPqcKem alg)) key input
   FxWrap _mech mkey params input
-    | _mech == aesCbcMech -> withKey resolve mkey $ \key ->
+    | isCbcWrapMech _mech -> withKey resolve mkey $ \key ->
         runCipher env DirEncrypt _mech key params input
     | isAesKwWrapMech _mech -> withKey resolve mkey $ \key ->
         runCipher env DirEncrypt _mech key params input
@@ -965,7 +966,7 @@ runEffect env resolve fx = case fx of
         runRsaCompWrap env r key params input
     | otherwise -> pure (unsupported fx)
   FxUnwrap _mech mkey params input
-    | _mech == aesCbcMech -> withKey resolve mkey $ \key ->
+    | isCbcWrapMech _mech -> withKey resolve mkey $ \key ->
         runCipher env DirDecrypt _mech key params input
     | isAesKwWrapMech _mech -> withKey resolve mkey $ \key ->
         runCipher env DirDecrypt _mech key params input

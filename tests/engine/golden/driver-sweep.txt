@@ -16192,22 +16192,22 @@ CKM_DES3_CBC_PAD|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
 CKM_DES3_CBC_PAD|msg-verify|malformed|missing|CryptoUnsupported<=fx>
 CKM_DES3_CBC_PAD|msg-verify|malformed|present|CryptoUnsupported<=fx>
 CKM_DES3_CBC_PAD|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|empty|present|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_DES3_CBC_PAD|unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_DES3_CBC_PAD|wrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_DES3_CBC_PAD|wrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_DES3_CBC_PAD|wrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_DES3_CBC_PAD|wrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_DES3_CBC_PAD|wrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_DES3_CBC_PAD|wrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_DES3_CBC_PAD|wrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_DES3_CBC_PAD|wrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_DES3_CBC_PAD|unwrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_DES3_CBC_PAD|unwrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_DES3_CBC_PAD|unwrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_DES3_CBC_PAD|unwrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_DES3_CBC_PAD|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_DES3_CBC_PAD|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_DES3_CBC_PAD|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_DES3_CBC_PAD|unwrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
 CKM_DES3_CBC_PAD|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_DES3_CBC_PAD|auth-wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_DES3_CBC_PAD|auth-wrap|empty|present|CryptoUnsupported<=fx>
@@ -40441,22 +40441,22 @@ CKM_CAMELLIA_CBC_PAD|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
 CKM_CAMELLIA_CBC_PAD|msg-verify|malformed|missing|CryptoUnsupported<=fx>
 CKM_CAMELLIA_CBC_PAD|msg-verify|malformed|present|CryptoUnsupported<=fx>
 CKM_CAMELLIA_CBC_PAD|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|empty|present|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_CAMELLIA_CBC_PAD|unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_CAMELLIA_CBC_PAD|wrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CAMELLIA_CBC_PAD|wrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CAMELLIA_CBC_PAD|wrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_CAMELLIA_CBC_PAD|wrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_CAMELLIA_CBC_PAD|wrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CAMELLIA_CBC_PAD|wrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CAMELLIA_CBC_PAD|wrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_CAMELLIA_CBC_PAD|wrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_CAMELLIA_CBC_PAD|unwrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CAMELLIA_CBC_PAD|unwrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CAMELLIA_CBC_PAD|unwrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_CAMELLIA_CBC_PAD|unwrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_CAMELLIA_CBC_PAD|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_CAMELLIA_CBC_PAD|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_CAMELLIA_CBC_PAD|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_CAMELLIA_CBC_PAD|unwrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
 CKM_CAMELLIA_CBC_PAD|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_CAMELLIA_CBC_PAD|auth-wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_CAMELLIA_CBC_PAD|auth-wrap|empty|present|CryptoUnsupported<=fx>
@@ -41757,22 +41757,22 @@ CKM_ARIA_CBC_PAD|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
 CKM_ARIA_CBC_PAD|msg-verify|malformed|missing|CryptoUnsupported<=fx>
 CKM_ARIA_CBC_PAD|msg-verify|malformed|present|CryptoUnsupported<=fx>
 CKM_ARIA_CBC_PAD|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|empty|present|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_ARIA_CBC_PAD|unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ARIA_CBC_PAD|wrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ARIA_CBC_PAD|wrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ARIA_CBC_PAD|wrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_ARIA_CBC_PAD|wrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_ARIA_CBC_PAD|wrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ARIA_CBC_PAD|wrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ARIA_CBC_PAD|wrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_ARIA_CBC_PAD|wrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_ARIA_CBC_PAD|unwrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ARIA_CBC_PAD|unwrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ARIA_CBC_PAD|unwrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_ARIA_CBC_PAD|unwrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_ARIA_CBC_PAD|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ARIA_CBC_PAD|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ARIA_CBC_PAD|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_ARIA_CBC_PAD|unwrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
 CKM_ARIA_CBC_PAD|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_ARIA_CBC_PAD|auth-wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_ARIA_CBC_PAD|auth-wrap|empty|present|CryptoUnsupported<=fx>
@@ -42925,22 +42925,22 @@ CKM_SEED_CBC_PAD|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
 CKM_SEED_CBC_PAD|msg-verify|malformed|missing|CryptoUnsupported<=fx>
 CKM_SEED_CBC_PAD|msg-verify|malformed|present|CryptoUnsupported<=fx>
 CKM_SEED_CBC_PAD|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|empty|present|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_SEED_CBC_PAD|unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_SEED_CBC_PAD|wrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_SEED_CBC_PAD|wrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_SEED_CBC_PAD|wrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_SEED_CBC_PAD|wrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_SEED_CBC_PAD|wrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_SEED_CBC_PAD|wrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_SEED_CBC_PAD|wrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_SEED_CBC_PAD|wrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_SEED_CBC_PAD|unwrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_SEED_CBC_PAD|unwrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_SEED_CBC_PAD|unwrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_SEED_CBC_PAD|unwrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_SEED_CBC_PAD|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_SEED_CBC_PAD|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_SEED_CBC_PAD|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_SEED_CBC_PAD|unwrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
 CKM_SEED_CBC_PAD|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_SEED_CBC_PAD|auth-wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_SEED_CBC_PAD|auth-wrap|empty|present|CryptoUnsupported<=fx>
@@ -51406,22 +51406,22 @@ CKM_AES_CBC_PAD|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
 CKM_AES_CBC_PAD|msg-verify|malformed|missing|CryptoUnsupported<=fx>
 CKM_AES_CBC_PAD|msg-verify|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_CBC_PAD|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|empty|present|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_CBC_PAD|unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_AES_CBC_PAD|wrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CBC_PAD|wrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CBC_PAD|wrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CBC_PAD|wrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_AES_CBC_PAD|wrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CBC_PAD|wrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CBC_PAD|wrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CBC_PAD|wrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_AES_CBC_PAD|unwrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CBC_PAD|unwrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CBC_PAD|unwrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CBC_PAD|unwrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_AES_CBC_PAD|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_AES_CBC_PAD|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_AES_CBC_PAD|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_AES_CBC_PAD|unwrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
 CKM_AES_CBC_PAD|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_AES_CBC_PAD|auth-wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_AES_CBC_PAD|auth-wrap|empty|present|CryptoUnsupported<=fx>
@@ -53451,22 +53451,22 @@ CKM_BLOWFISH_CBC_PAD|msg-verify|malformed|nokey|CryptoUnsupported<=fx>
 CKM_BLOWFISH_CBC_PAD|msg-verify|malformed|missing|CryptoUnsupported<=fx>
 CKM_BLOWFISH_CBC_PAD|msg-verify|malformed|present|CryptoUnsupported<=fx>
 CKM_BLOWFISH_CBC_PAD|msg-verify|malformed|present-der|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|empty|present|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_BLOWFISH_CBC_PAD|unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_BLOWFISH_CBC_PAD|wrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_BLOWFISH_CBC_PAD|wrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_BLOWFISH_CBC_PAD|wrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_BLOWFISH_CBC_PAD|wrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_BLOWFISH_CBC_PAD|wrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_BLOWFISH_CBC_PAD|wrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_BLOWFISH_CBC_PAD|wrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_BLOWFISH_CBC_PAD|wrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_BLOWFISH_CBC_PAD|unwrap|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_BLOWFISH_CBC_PAD|unwrap|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_BLOWFISH_CBC_PAD|unwrap|empty|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_BLOWFISH_CBC_PAD|unwrap|empty|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
+CKM_BLOWFISH_CBC_PAD|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_BLOWFISH_CBC_PAD|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_BLOWFISH_CBC_PAD|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
+CKM_BLOWFISH_CBC_PAD|unwrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
 CKM_BLOWFISH_CBC_PAD|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_BLOWFISH_CBC_PAD|auth-wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_BLOWFISH_CBC_PAD|auth-wrap|empty|present|CryptoUnsupported<=fx>

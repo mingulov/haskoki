@@ -77,6 +77,12 @@ module Haskoki.Operation.KeyManagement.MechIds
   , mldsaKeyPairGenMech
   , slhdsaKeyPairGenMech
   , aesCbcMech
+  , aesCbcPadMech
+  , des3CbcPadMech
+  , camelliaCbcPadMech
+  , ariaCbcPadMech
+  , seedCbcPadMech
+  , blowfishCbcPadMech
   , aesKwMech
   , aesKwPadMech
   , aesKwpMech
@@ -387,6 +393,16 @@ slhdsaKeyPairGenMech = MechanismId ckm_SLH_DSA_KEY_PAIR_GEN
 -- pads, the driver runs raw CBC; generated id, resolved by name).
 aesCbcMech :: MechanismId
 aesCbcMech = MechanismId ckm_AES_CBC
+
+-- | The CBC_PAD mechanisms that wrap with PKCS#7 padding.
+aesCbcPadMech, des3CbcPadMech, camelliaCbcPadMech :: MechanismId
+aesCbcPadMech = MechanismId ckm_AES_CBC_PAD
+des3CbcPadMech = MechanismId ckm_DES3_CBC_PAD
+camelliaCbcPadMech = MechanismId ckm_CAMELLIA_CBC_PAD
+ariaCbcPadMech, seedCbcPadMech, blowfishCbcPadMech :: MechanismId
+ariaCbcPadMech = MechanismId ckm_ARIA_CBC_PAD
+seedCbcPadMech = MechanismId ckm_SEED_CBC_PAD
+blowfishCbcPadMech = MechanismId ckm_BLOWFISH_CBC_PAD
 
 -- | @CKM_AES_KEY_WRAP@ (RFC 3394: the payload travels raw on the
 -- 8-byte quantum, minimum 16 bytes; the blob expands by the 8-byte

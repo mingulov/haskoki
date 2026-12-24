@@ -10798,6 +10798,8 @@
         "flags": [
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
+          "CKF_UNWRAP",
+          "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
           "CKF_MESSAGE_DECRYPT"
         ],
@@ -10805,7 +10807,7 @@
         "max_key_size": 24,
         "min_key_size": 16
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 8-byte IV mechanism parameters, keys 16 two-key or 24 three-key bytes. PKCS#7 framing is decided in the pure planner (block 8); the backend runs raw CBC. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: Triple-DES CBC rows at two-key/three-key via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 8-byte IV mechanism parameters, keys 16 two-key or 24 three-key bytes. PKCS#7 framing is decided in the pure planner (block 8); the backend runs raw CBC. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: Triple-DES CBC rows at two-key/three-key via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec). Wraps and unwraps keys with PKCS#7 padding (planWrapKey/planUnwrapKey).",
       "numeric_id": "0x00000136",
       "routes": [
         {
@@ -10859,6 +10861,32 @@
           "operation": "message-decrypt",
           "output_rule": "synthetic-stream/v1",
           "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "wrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "unwrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
         }
       ],
       "source_refs": [
@@ -10909,6 +10937,11 @@
           "case_id": "A42",
           "build_id": "exhaustiveness",
           "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "artifact": "haskoki-model-tests/KeyManagementSpec",
+          "build_id": "key-management",
+          "case_id": "A20"
         }
       ]
     },
@@ -23098,6 +23131,8 @@
         "flags": [
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
+          "CKF_UNWRAP",
+          "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
           "CKF_MESSAGE_DECRYPT"
         ],
@@ -23105,7 +23140,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes. PKCS#7 framing is decided in the pure planner (block 16); the backend runs raw CBC. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: Camellia CBC rows at 128/192/256 via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes. PKCS#7 framing is decided in the pure planner (block 16); the backend runs raw CBC. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: Camellia CBC rows at 128/192/256 via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec). Wraps and unwraps keys with PKCS#7 padding (planWrapKey/planUnwrapKey).",
       "numeric_id": "0x00000555",
       "routes": [
         {
@@ -23159,6 +23194,32 @@
           "operation": "message-decrypt",
           "output_rule": "synthetic-stream/v1",
           "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "wrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "unwrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
         }
       ],
       "source_refs": [
@@ -23209,6 +23270,11 @@
           "case_id": "A42",
           "build_id": "exhaustiveness",
           "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "artifact": "haskoki-model-tests/KeyManagementSpec",
+          "build_id": "key-management",
+          "case_id": "A20"
         }
       ]
     },
@@ -24040,6 +24106,8 @@
         "flags": [
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
+          "CKF_UNWRAP",
+          "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
           "CKF_MESSAGE_DECRYPT"
         ],
@@ -24047,7 +24115,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes. PKCS#7 framing is decided in the pure planner (block 16); the backend runs raw CBC. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: ARIA CBC rows at 128/192/256 via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes. PKCS#7 framing is decided in the pure planner (block 16); the backend runs raw CBC. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: ARIA CBC rows at 128/192/256 via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec). Wraps and unwraps keys with PKCS#7 padding (planWrapKey/planUnwrapKey).",
       "numeric_id": "0x00000565",
       "routes": [
         {
@@ -24101,6 +24169,32 @@
           "operation": "message-decrypt",
           "output_rule": "synthetic-stream/v1",
           "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "wrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "unwrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
         }
       ],
       "source_refs": [
@@ -24151,6 +24245,11 @@
           "case_id": "A42",
           "build_id": "exhaustiveness",
           "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "artifact": "haskoki-model-tests/KeyManagementSpec",
+          "build_id": "key-management",
+          "case_id": "A20"
         }
       ]
     },
@@ -24685,6 +24784,8 @@
         "flags": [
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
+          "CKF_UNWRAP",
+          "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
           "CKF_MESSAGE_DECRYPT"
         ],
@@ -24692,7 +24793,7 @@
         "min_key_size": 16,
         "max_key_size": 16
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, fixed 16-byte keys; PKCS#7 framing over the legacy provider (SEED-CBC fetch). Real execution pinned (OpenSSLSpec caseLegacyKats against the pinned libcrypto legacy provider: shared SEED-CBC spec (oracle seed_cbc_pad vector lands in the C-consumer suite); PKCS#7 framing in the Operation layer over pkcs7 unit pins); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, fixed 16-byte keys; PKCS#7 framing over the legacy provider (SEED-CBC fetch). Real execution pinned (OpenSSLSpec caseLegacyKats against the pinned libcrypto legacy provider: shared SEED-CBC spec (oracle seed_cbc_pad vector lands in the C-consumer suite); PKCS#7 framing in the Operation layer over pkcs7 unit pins); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec). Wraps and unwraps keys with PKCS#7 padding (planWrapKey/planUnwrapKey).",
       "numeric_id": "0x00000655",
       "routes": [
         {
@@ -24746,6 +24847,32 @@
           "operation": "message-decrypt",
           "output_rule": "synthetic-stream/v1",
           "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "wrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "unwrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
         }
       ],
       "source_refs": [
@@ -24796,6 +24923,11 @@
           "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
           "case_id": "A42"
+        },
+        {
+          "artifact": "haskoki-model-tests/KeyManagementSpec",
+          "build_id": "key-management",
+          "case_id": "A20"
         }
       ]
     },
@@ -28808,6 +28940,8 @@
         "flags": [
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
+          "CKF_UNWRAP",
+          "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
           "CKF_MESSAGE_DECRYPT"
         ],
@@ -28815,7 +28949,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes PKCS#7 framing is decided in the pure planner (block 16); the backend runs raw CBC.. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: NIST SP 800-38A F.2 rows at 128/192/256 via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes PKCS#7 framing is decided in the pure planner (block 16); the backend runs raw CBC.. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: NIST SP 800-38A F.2 rows at 128/192/256 via the shared CBC specs (planner pads)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec). Wraps and unwraps keys with PKCS#7 padding (planWrapKey/planUnwrapKey).",
       "numeric_id": "0x00001085",
       "routes": [
         {
@@ -28869,6 +29003,32 @@
           "operation": "message-decrypt",
           "output_rule": "synthetic-stream/v1",
           "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "wrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "unwrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
         }
       ],
       "source_refs": [
@@ -28919,6 +29079,11 @@
           "case_id": "A42",
           "build_id": "exhaustiveness",
           "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "artifact": "haskoki-model-tests/KeyManagementSpec",
+          "build_id": "key-management",
+          "case_id": "A20"
         }
       ]
     },
@@ -30248,6 +30413,8 @@
         "flags": [
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
+          "CKF_UNWRAP",
+          "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
           "CKF_MESSAGE_DECRYPT"
         ],
@@ -30255,7 +30422,7 @@
         "min_key_size": 4,
         "max_key_size": 56
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 8-byte IV mechanism parameters, variable 4..56-byte keys; PKCS#7 framing over the legacy provider (BF-CBC fetch). Real execution pinned (OpenSSLSpec caseLegacyKats against the pinned libcrypto legacy provider: shared Blowfish-CBC spec (oracle blowfish_cbc_pad vector lands in the C-consumer suite); PKCS#7 framing in the Operation layer over pkcs7 unit pins); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 8-byte IV mechanism parameters, variable 4..56-byte keys; PKCS#7 framing over the legacy provider (BF-CBC fetch). Real execution pinned (OpenSSLSpec caseLegacyKats against the pinned libcrypto legacy provider: shared Blowfish-CBC spec (oracle blowfish_cbc_pad vector lands in the C-consumer suite); PKCS#7 framing in the Operation layer over pkcs7 unit pins); synthetic per-width geometry pinned (SyntheticSpec caseLegacyCipherSpecs); recipe map and geometry refusals pinned (RecipeCipherSpec). Wraps and unwraps keys with PKCS#7 padding (planWrapKey/planUnwrapKey).",
       "numeric_id": "0x00001094",
       "routes": [
         {
@@ -30309,6 +30476,32 @@
           "operation": "message-decrypt",
           "output_rule": "synthetic-stream/v1",
           "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "wrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
+        },
+        {
+          "acceptance_cases": [
+            "A20",
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "unwrap",
+          "output_rule": "synthetic-wrap/v1",
+          "parameter_codec": "iv-bytes/1"
         }
       ],
       "source_refs": [
@@ -30359,6 +30552,11 @@
           "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec",
           "build_id": "exhaustiveness",
           "case_id": "A42"
+        },
+        {
+          "artifact": "haskoki-model-tests/KeyManagementSpec",
+          "build_id": "key-management",
+          "case_id": "A20"
         }
       ]
     },

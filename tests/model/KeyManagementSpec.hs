@@ -40,6 +40,9 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "AES-CBC wrap pads secrets with zeros" caseCbcSecretRoundTrips
   , testCase "AES-CBC unwrap cuts to the template length" caseCbcValueLength
   , testCase "AES-CBC wrap round-trips private keys" caseCbcPrivateRoundTrips
+  , testCase "CBC_PAD wrap round-trips secrets" caseCbcPadSecretRoundTrips
+  , testCase "CBC_PAD wrap takes its own cipher's key" caseCbcPadKeyType
+  , testCase "CBC_PAD wrap round-trips private keys" caseCbcPadPrivateRoundTrips
   , testCase "Setup: ML-KEM-768 keypair generation delivers two handles"
       caseKemKeygen
   , testCase "Encaps length query creates no key" caseKemLengthQuery

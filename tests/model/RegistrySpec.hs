@@ -696,25 +696,25 @@ caseCipherPromoted = do
   -- The 8 new block-cipher behaviors resolve with the
   -- encrypt/decrypt routes and execute under caps. (AES-CBC was in the seed set;
   -- caseAesCbcWrap pins its wrap routes.)
-  let mids =
-        [ MechanismId 0x1081, MechanismId 0x1085
-        , MechanismId 0x132, MechanismId 0x133
-        , MechanismId 0x551, MechanismId 0x552
-        , MechanismId 0x561, MechanismId 0x562
-        ]
-  mapM_ checkOne mids
+  mapM_ (checkOne [])
+    [ MechanismId 0x1081, MechanismId 0x132, MechanismId 0x133
+    , MechanismId 0x551, MechanismId 0x552
+    , MechanismId 0x561, MechanismId 0x562
+    ]
+  -- The CBC_PAD rows wrap and unwrap as well (AES here).
+  checkOne [OpWrap, OpUnwrap] (MechanismId 0x1085)
   where
-    checkOne mid = do
+    checkOne wraps mid = do
       let reg = curatedRegistry
       assertEqual ("supported " ++ show mid) StatusSupported (describeStatus reg mid)
       case lookupBehavior reg mid of
         Nothing -> assertFailure ("behavior must resolve " ++ show mid)
         Just d -> assertEqual ("cipher routes " ++ show mid)
-          [OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt]
+          ([OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt] ++ wraps)
           (map routeOperation (descRoutes d))
       mapM_ (\op -> assertBool ("executable " ++ show mid ++ " " ++ show op)
         (isExecutable reg (mkCapabilities [(mid, op)]) mid op))
-        [OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt]
+        ([OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt] ++ wraps)
 
 caseRsaPromoted :: IO ()
 caseRsaPromoted = do

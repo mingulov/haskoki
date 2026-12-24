@@ -953,7 +953,14 @@ cipherDescs =
           [ mechRoute OpWrap name ["A20", "A37", "A39"]
           , mechRoute OpUnwrap name ["A20", "A37", "A39"]
           ]
+      | name `elem` cbcPadWrapNames =
+          [ mechRoute OpWrap name ["A20", "A37", "A39"]
+          , mechRoute OpUnwrap name ["A20", "A37", "A39"]
+          ]
       | otherwise = []
+    cbcPadWrapNames =
+      [ "CKM_AES_CBC_PAD", "CKM_DES3_CBC_PAD", "CKM_CAMELLIA_CBC_PAD"
+      , "CKM_ARIA_CBC_PAD", "CKM_SEED_CBC_PAD", "CKM_BLOWFISH_CBC_PAD" ]
     wrapNames =
       [ "CKM_AES_KEY_WRAP"
       , "CKM_AES_KEY_WRAP_PAD"
