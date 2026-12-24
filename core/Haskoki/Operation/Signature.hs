@@ -528,7 +528,7 @@ verifyOneShot ops st sc input sig afterUpdate = case stagedOf sc of
     | BS.null sig ->
         ( removeSingle SlotVerify ops
         , st
-        , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
+        , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing ["empty signature"] [] Nothing)
     | otherwise -> case gateDataCall st sc of
         GateDeny d ->
           (removeSingle SlotVerify ops, st, denyOutcome d)
@@ -579,7 +579,7 @@ verifyFinal ops st sc sig
         | BS.null sig ->
             ( removeSingle SlotVerify ops
             , st
-            , StepOutcome CKR_SIGNATURE_INVALID [] Nothing ["empty signature"] [] Nothing)
+            , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing ["empty signature"] [] Nothing)
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
               (removeSingle SlotVerify ops, st, denyOutcome d)
@@ -746,7 +746,7 @@ finishSignRecover fid ops kind name result intent
 
 -- | Plan a verify-recover one-shot over a @data \|\| tag@ block. A
 -- block no longer than the tag alone holds no data and reports
--- @CKR_SIGNATURE_INVALID@ without an effect (the empty-signature
+-- @CKR_SIGNATURE_LEN_RANGE@ without an effect (the empty-signature
 -- shape); both shape failures terminate the slot. Length-invalid
 -- blocks refuse @CKR_SIGNATURE_LEN_RANGE@ (section 5.15.6): a short
 -- pair-row block and any over-capacity block, on every row. The
@@ -772,7 +772,7 @@ planVerifyRecoverOneShot ops st _name sig =
             && not (isRecoverRsa (commonMech sc)) ->
             ( removeSingle SlotVerify ops
             , st
-            , StepOutcome CKR_SIGNATURE_INVALID [] Nothing
+            , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing
                 ["recovery block holds no data"] [] Nothing)
         | isRecoverRsa (commonMech sc)
             && BS.length sig < rsCapacity spec ->

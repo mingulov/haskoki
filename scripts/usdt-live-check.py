@@ -39,6 +39,7 @@ CKR_KEY_UNEXTRACTABLE = 106
 CKR_OPERATION_NOT_INITIALIZED = 145
 CKR_PIN_INCORRECT = 160
 CKR_SIGNATURE_INVALID = 192
+CKR_SIGNATURE_LEN_RANGE = 0xC1
 
 # Mechanism ids (integers; the recipe prints hex).
 M_RSA_KEYGEN = 0x0
@@ -403,7 +404,8 @@ class Checker:
             rec = dict(v15)
             rec["name"] = "str:pk::verify"
             ctx = self.expect_new(ph, "pk::verify", rec)
-            ckr = CKR_OK if name == "verify-ok" else CKR_SIGNATURE_INVALID
+            ckr = {"verify-ok": CKR_OK, "verify-bad": CKR_SIGNATURE_INVALID,
+                   "verify-empty": CKR_SIGNATURE_LEN_RANGE}[name]
             self.expect_end(ph, ctx, f["F_Verify"], M_SHA256_RSA, 1,
                             ckr, 1, 0)
 

@@ -291,7 +291,7 @@ static int phase_verify_empty(void) {
   /* Empty signature with a valid buffer: a committed degenerate
    * verdict, emitting exactly like a wrong-signature verdict. */
   rv = T->C_Verify(g_sess, (CK_BYTE_PTR)kMsg, strlen(kMsg), g_sig, 0);
-  CHECKRV(rv, CKR_SIGNATURE_INVALID, "empty signature verdict");
+  CHECKRV(rv, CKR_SIGNATURE_LEN_RANGE, "empty signature verdict");
   return 0;
 }
 

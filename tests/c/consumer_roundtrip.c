@@ -1965,6 +1965,12 @@ int main(int argc, char **argv) {
         CHECKC(rv == CKR_OK, "HOTP VerifyInit with HOTP key ok");
         rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, sig, sigLen);
         CHECKC(rv == CKR_OK, "HOTP verify of its own digits ok");
+        /* A code of another length than the asked one. */
+        rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
+        CHECKC(rv == CKR_OK, "HOTP VerifyInit again");
+        rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, sig, sigLen - 1);
+        CHECKC(rv == CKR_SIGNATURE_LEN_RANGE, "HOTP code of 5 digits rv=0x%lx",
+               (unsigned long)rv);
         /* RFC 4226 vector 1 with an 8-digit output-length entry:
          * the 31-bit value 1094287082 gives "94287082". */
         hotpent[0].pValue = hotpctr1;
