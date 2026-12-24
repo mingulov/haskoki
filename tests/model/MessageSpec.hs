@@ -171,6 +171,7 @@ spec = testGroup "message operations"
   , testCase "doomed cipher one-shot length spends no grant" caseCipherLengthNoGrantSpend
   , testCase "raw X9.31 message calls name the bad input" caseX931MessageInput
   , testCase "oaep message one-shot keeps per-message params" caseOaepMsgParamsAccepted
+  , testCase "empty per-message params keep the init params" caseEmptyMsgParamsKeepInit
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1912,6 +1913,39 @@ caseOaepMsgParamsAccepted = do
   let (_, _, o) = planMessageOneShot ops0 testSession MsgEncrypt "ct"
         (MsgOneShotCipher (encodeOaepParams "SHA_1" "SHA_1" "label") BS.empty "hello")
   assertEqual "nonempty per-message params plan" CKR_OK (soCode o)
+
+-- | A sign or verify message call without parameters runs with the
+-- parameters of the init call (the tag length of a MAC, for one).
+caseEmptyMsgParamsKeepInit :: IO ()
+caseEmptyMsgParamsKeepInit = do
+  let mech = MechanismId (mustGeneratedId "CKM_BLAKE2B_160_HMAC_GENERAL")
+      env = testEnv { oeCaps = mkCapabilities [(mech, OpSign), (mech, OpVerify)] }
+      macLen = BS.pack [16, 0, 0, 0, 0, 0, 0, 0]
+      args = signArgs { iaMech = mech, iaParams = macLen }
+      (opsS, iS) = initMessageOperation MsgSign env emptySessionOps testSession args
+      (opsV, iV) = initMessageOperation MsgVerify env emptySessionOps testSession
+        args { iaOp = OpVerify }
+  assertEqual "sign init" CKR_OK (ioCode iS)
+  assertEqual "verify init" CKR_OK (ioCode iV)
+  let paramsOf o = [ pa | fx <- soEffects o, pa <- case fx of
+        FxMessageSign _ _ pa _ -> [pa]
+        FxMessageVerify _ _ pa _ _ -> [pa]
+        _ -> [] ]
+      (_, _, signed) = planMessageOneShot opsS testSession MsgSign "s"
+        (MsgOneShotSign BS.empty "input")
+      (_, _, verified) = planMessageOneShot opsV testSession MsgVerify "v"
+        (MsgOneShotVerify BS.empty "input" "signature")
+      (opsB, stB, _) = planMessageBegin opsS testSession MsgSign
+        (MsgBegin BS.empty BS.empty)
+      (_, _, ended) = planMessageNext opsB stB MsgSign
+        (MsgNextSign BS.empty "input" True)
+      (opsW, stW, _) = planMessageBegin opsV testSession MsgVerify
+        (MsgBegin BS.empty BS.empty)
+      (_, _, checked) = planMessageNext opsW stW MsgVerify
+        (MsgNextVerify BS.empty "input" (Just "signature"))
+  mapM_ (\(label, o) -> assertEqual label [macLen] (paramsOf o))
+    [ ("one-shot sign", signed), ("one-shot verify", verified)
+    , ("multipart sign", ended), ("multipart verify", checked) ]
 
 x931Mech :: MechanismId
 x931Mech = MechanismId 0x0B
