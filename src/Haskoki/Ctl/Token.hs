@@ -12,6 +12,7 @@ what this command wrote.
 {-# LANGUAGE ForeignFunctionInterface #-}
 module Haskoki.Ctl.Token
   ( tokenNewCommand
+  , startModule
   ) where
 
 import Control.Exception (IOException, finally, try)
@@ -32,7 +33,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removePathForcibly
   )
-import System.Environment (getExecutablePath, lookupEnv, setEnv)
+import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.FilePath
   ( dropTrailingPathSeparator
   , normalise
@@ -52,6 +53,8 @@ import Haskoki.Session (checkPinLength, effectivePolicy)
 
 data Tk
 
+foreign import ccall safe "ctl_token.h hsk_tk_start"
+  tkStart :: CString -> Ptr CChar -> CSize -> IO CInt
 foreign import ccall unsafe "ctl_token.h hsk_tk_new"
   tkNew :: IO (Ptr Tk)
 foreign import ccall unsafe "ctl_token.h hsk_tk_free"
@@ -255,6 +258,17 @@ findModule Nothing = do
         there <- doesFileExist c
         if there then Right <$> makeAbsolute c else first cs
   first candidates
+
+-- | For @config check@: whether the module starts at all, with a memory
+-- token. The module says on stderr itself why not. Without a module next
+-- to this program there is only a note.
+startModule :: IO (Either String [String])
+startModule = findModule Nothing >>= \found -> case found of
+  Left _ -> pure (Right ["no libhaskoki.so next to this program, so it was not started"])
+  Right path -> do
+    setEnv "HASKOKI_CONFIG" "/dev/null"
+    unsetEnv "HASKOKI_TRACE"
+    fmap (const []) <$> withCString path (native . tkStart)
 
 make :: Ptr Tk -> Plan -> FilePath -> Bool -> IO (Either String String)
 make tk p modulePath existed = do

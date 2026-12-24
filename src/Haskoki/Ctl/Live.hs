@@ -19,7 +19,7 @@ import Text.Read (readMaybe)
 
 import Haskoki.Ctl.Init (isOption)
 import Haskoki.Runtime.Catalog (effectiveCatalog)
-import Haskoki.Runtime.Config (Config (..), ControlCfg (..), loadConfigFile)
+import Haskoki.Runtime.Config (Config (..), ControlCfg (..), loadConfigFile, renderConfigError)
 import Haskoki.Runtime.Live (LiveSettings, noEffects, parseLive, renderLive, setLiveKey)
 import Haskoki.Types (SlotId (..))
 
@@ -29,7 +29,7 @@ liveCommand args = case break (== "--config") args of
   (before, _ : cfgPath : after) | not (isOption cfgPath) -> do
     eCfg <- loadConfigFile cfgPath
     case eCfg of
-      Left err -> failed ("config-invalid: " ++ show err)
+      Left err -> failed ("config-invalid: " ++ renderConfigError cfgPath err)
       Right cfg -> case ccFile (cfgControl cfg) of
         Nothing -> failed (cfgPath ++ " has no control file: set file = \"PATH\" under [control]")
         Just path -> run path (map unSlotId (Map.keys (effectiveCatalog cfg))) (before ++ after)

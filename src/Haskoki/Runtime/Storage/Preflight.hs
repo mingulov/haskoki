@@ -19,6 +19,8 @@ module Haskoki.Runtime.Storage.Preflight
   , renderPlan
   , renderDemoPinRefusal
   , renderStoreRefusal
+  , tooManyObjects
+  , aboutStore
   , MigrateHooks (..)
   , noMigrateHooks
   , MigrationReceipt (..)
@@ -346,6 +348,16 @@ renderStoreRefusal e = case e of
   StoreFull m -> ("store-full", m)
   StoreIO m -> ("store-unreadable", m)
   other -> ("store-unreadable", show other)
+
+-- | A store that @limits.objects@ does not allow.
+tooManyObjects :: (String, String)
+tooManyObjects = ("store-reload-refused", "the store has more objects than limits.objects allows")
+
+-- | Say which file and setting a refusal is about, unless it does.
+aboutStore :: FilePath -> (String, String) -> (String, String)
+aboutStore path (tag, why)
+  | path `isInfixOf` why = (tag, "storage.path: " ++ why)
+  | otherwise = (tag, "storage.path " ++ path ++ ": " ++ why)
 
 -- | The @(-wal, -shm)@ pair for a foreign sidecar path: whichever of
 -- the two was found, the remedy moves both aside.

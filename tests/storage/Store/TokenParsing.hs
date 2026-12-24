@@ -101,13 +101,13 @@ caseAbsentIdsPositional = do
   assertEqual "positional projection" [TokenId 1, TokenId 2, TokenId 3]
     [tid | (_, (tid, _)) <- Map.toAscList (identityCatalog cfg)]
 
--- | Pinned ids without any labeled entry refuse.
+-- | Labels left out are the home token alone: more ids than that refuse.
 caseIdsWithoutLabelsRefused :: IO ()
 caseIdsWithoutLabelsRefused =
   expectInvalid "ids without labels" (unlines
     [ "schema_version = 1"
     , "[tokens]"
-    , "token_ids = [\"1\"]"
+    , "token_ids = [\"1\", \"2\"]"
     ])
 
 -- | A hand-built config whose pinned list mismatches the

@@ -10,7 +10,6 @@ module Haskoki.Ctl.Look
   ( tokenShowCommand
   , tokenResetCommand
   , pristinePath
-  , storedLabelNotes
   ) where
 
 import Control.Exception (IOException, SomeException, bracket, onException, try)
@@ -35,9 +34,8 @@ import Haskoki.Attribute.Generated (classNameById, keyTypeNameById)
 import Haskoki.Ctl.Init (isOption)
 import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Der (curveNameOf)
-import Haskoki.Runtime.Catalog (desiredTokens)
-import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), findConfig, loadConfigFile)
-import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..), labelNotes)
+import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), findConfig, loadConfigFile, renderConfigError)
+import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..))
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (loadTokens)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
@@ -110,8 +108,7 @@ tokenShowCommand args = case filter (/= "--json") args of
   where
     failed = refused "token-show"
     fromConfig path = loadConfigFile path >>= \eCfg -> case eCfg of
-      -- Operator config files hold PINs: the path only, no message body.
-      Left _ -> failed ("cannot load the configuration " ++ path ++ " (see config check)")
+      Left err -> refused "config-invalid" (renderConfigError path err)
       Right cfg -> case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
         (StorageSQLite, Just store) -> fromStore store
         _ -> failed (path ++ " keeps its token in memory: there is no file to read")
@@ -133,21 +130,6 @@ tokenShowCommand args = case filter (/= "--json") args of
     render tokens store
       | "--json" `elem` args = BC8.unpack (renderJson (storeJson store tokens)) ++ "\n"
       | otherwise = unlines (("store: " ++ store) : concatMap tokenLines tokens)
-
--- | For @config check@: where the tokens in the store of this
--- configuration have other labels than it says. Nothing when there is no
--- store yet, or none that can be read now.
-storedLabelNotes :: Config -> IO [String]
-storedLabelNotes cfg = case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
-  (StorageSQLite, Just spelled) -> resolveStoreSpelling spelled >>= \ePath -> case ePath of
-    Left _ -> pure []
-    Right store -> do
-      there <- doesFileExist store
-      r <- if there
-        then try (readTokens store) :: IO (Either SomeException (Either StoreError [(TokenRecord, [ObjectRecord])]))
-        else pure (Right (Right []))
-      pure (either (const []) (either (const []) (labelNotes (desiredTokens cfg) . map fst)) r)
-  _ -> pure []
 
 -- | One read transaction on a read-only connection.
 readTokens :: FilePath -> IO (Either StoreError [(TokenRecord, [ObjectRecord])])

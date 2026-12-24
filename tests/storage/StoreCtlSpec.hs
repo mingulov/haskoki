@@ -140,6 +140,7 @@ spec mkScope = testGroup "Store commands"
   , testCase "migrate: a sync failure after planning keeps a tag distinct from migrate-failed" caseMigrateSyncFailureDistinctTag
   , testCase "migrate: an unknown COMMIT outcome uses the migrate-commit-unknown tag" caseMigrateCommitUnknownTag
   , testCase "migrate: a non-interrupt async exception is rethrown, not reported" caseMigrateAsyncRethrown
+  , testCase "config check looks at the store" caseConfigCheckStore
   , testCase "check: an interrupt is exit 130, never store-unreadable" caseCheckInterrupt130
   , testCase "check: a relative path through an absolute symlink reaches the target" (caseCheckRelativeThroughAbsoluteLink mkScope)
   , testCase "check: a relative path with dotdot through an absolute symlink reaches the target" (caseCheckRelativeDotDotThroughAbsoluteLink mkScope)
@@ -1007,6 +1008,28 @@ caseCheckUnsupported = withScratch "ctl-check" $ \dir -> do
   assertEqual "exit 1" 1 (ceCode r)
   assertBool "tag" ("store-unsupported-version:" `isPrefixOf` ceErr r)
 
+-- @config check@ finds what @C_Initialize@ would refuse, and leaves a
+-- store alone.
+caseConfigCheckStore :: IO ()
+caseConfigCheckStore = withScratch "ctl-config" $ \dir -> do
+  let config name extra path = do
+        writeFile (dir </> name) (unlines (extra ++ ["[storage]", "kind = 'sqlite'", "path = '" ++ path ++ "'"]))
+        runCtl ["config", "check", "--config", dir </> name]
+      ok what r = assertEqual what (0, "config-ok\n", "") (ceCode r, ceOut r, ceErr r)
+      no what tag why r = do
+        assertEqual what (1, "") (ceCode r, ceOut r)
+        assertBool (what ++ ": " ++ ceErr r) ((tag ++ ": storage.path") `isPrefixOf` ceErr r && why `isInfixOf` ceErr r)
+  config "new.toml" [] "new.sqlite" >>= ok "no store yet"
+  doesFileExist (dir </> "new.sqlite") >>= assertEqual "and none made" False
+  config "dir.toml" [] "nowhere/new.sqlite" >>= no "no directory" "store-unreadable" "there is no directory"
+  config "pins.toml" ["refuse_example_pins = true"] "new.sqlite" >>= no "example PINs" "store-demo-pins-refused" "example PINs"
+  createSymbolicLink (dir </> "gone") (dir </> "link.sqlite")
+  config "link.toml" [] "link.sqlite" >>= no "dangling link" "store-missing" "gone"
+  writeFile (dir </> "junk.sqlite") "not a database, but longer than the header of one: 0123456789012345678901234567890123456789"
+  config "junk.toml" [] "junk.sqlite" >>= no "no database" "store-unreadable" "not a database"
+  (_, oldCfg) <- copyReleasedFixture "v0.4.0.0" dir
+  runCtl ["config", "check", "--config", oldCfg] >>= no "an old store" "store-migration-required" "store migrate"
+
 caseCheckUsage :: IO ()
 caseCheckUsage = mapM_ one
   [ ["store", "check"]
@@ -1042,10 +1065,11 @@ caseCheckNoPins = withScratch "ctl-check" $ \dir -> do
   writeFile (dir </> "badval.toml") "[tokens]\nso_pins = 58213946\nuser_pins = [\"12873465\"]\n"
   rs <- mapM (check store) [cfgPath, drift, dir </> "broken.toml", dir </> "badval.toml"]
   mapM_ (\r -> assertNoPins "check output" (ceOut r ++ ceErr r)) rs
-  assertBool "config error is a kind and line"
-    ("config-invalid: line " `isPrefixOf` ceErr (rs !! 2))
+  assertBool "config error names the file and the line"
+    (("config-invalid: " ++ dir </> "broken.toml" ++ ": line ") `isPrefixOf` ceErr (rs !! 2))
   assertEqual "mistyped PIN key is named, its value is not"
-    "config-invalid: invalid value for tokens.so_pins\n" (ceErr (rs !! 3))
+    ("config-invalid: " ++ dir </> "badval.toml" ++ ": tokens.so_pins must be a list of texts in quotes\n")
+    (ceErr (rs !! 3))
 
 -- A store created through the async open carries the async home label
 -- and plans under --async-home; the standard catalog refuses it.
@@ -1867,7 +1891,7 @@ caseCheckRelativeThroughAbsoluteLink mkScope = withScratch "ctl-rel" $ \dir -> d
   (realStore, _) <- copyReleasedFixture "v0.4.0.0" realDir
   createDirectory workdir
   createSymbolicLink realStore (workdir </> "store.sqlite")
-  cfgPath <- writeStoreConfig (dir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
+  cfgPath <- writeStoreConfig (workdir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
   dbBefore <- BS.readFile realStore
   runRelChild mkScope workdir ["check", "store.sqlite", cfgPath, "-", result]
   (code, out, err) <- readRelChild result :: IO (Int, String, String)
@@ -1887,7 +1911,7 @@ caseCheckRelativeDotDotThroughAbsoluteLink mkScope = withScratch "ctl-rel" $ \di
   createDirectory realDir
   (realStore, _) <- copyReleasedFixture "v0.4.0.0" realDir
   createSymbolicLink realDir (workdir </> "pd")
-  cfgPath <- writeStoreConfig (dir </> "config.toml") relpath fixtureLabels fixtureSo fixtureUser
+  cfgPath <- writeStoreConfig (workdir </> "config.toml") relpath fixtureLabels fixtureSo fixtureUser
   dbBefore <- BS.readFile realStore
   runRelChild mkScope workdir ["check", relpath, cfgPath, "-", result]
   (code, out, err) <- readRelChild result :: IO (Int, String, String)
@@ -1907,7 +1931,7 @@ caseMigrateRelativeThroughAbsoluteLink mkScope = withScratch "ctl-rel" $ \dir ->
   createDirectory workdir
   createDirectory backups
   createSymbolicLink realStore (workdir </> "store.sqlite")
-  cfgPath <- writeStoreConfig (dir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
+  cfgPath <- writeStoreConfig (workdir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
   runRelChild mkScope workdir ["migrate", "store.sqlite", cfgPath, backups, result]
   (code, out, err) <- readRelChild result :: IO (Int, String, String)
   assertEqual "exit 0" 0 code
@@ -1930,7 +1954,7 @@ caseOpenRelativeThroughAbsoluteLink mkScope = withScratch "ctl-rel" $ \dir -> do
   openReconciled realStore cfg >>= either (assertFailure . show) closeAcquired
   createDirectory workdir
   createSymbolicLink realStore (workdir </> "store.sqlite")
-  relCfg <- writeStoreConfig (dir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
+  relCfg <- writeStoreConfig (workdir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
   dbBefore <- BS.readFile realStore
   runRelChild mkScope workdir ["open", "-", relCfg, "-", result]
   (ok, note) <- readRelChild result :: IO (Bool, String)
@@ -1952,7 +1976,7 @@ caseOpenRelativeThroughAbsoluteLinkMirror mkScope = withScratch "ctl-rel" $ \dir
   createDirectory workdir
   createSymbolicLink realStore (workdir </> "store.sqlite")
   createDirectoryIfMissing True mirrorBase
-  relCfg <- writeStoreConfig (dir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
+  relCfg <- writeStoreConfig (workdir </> "config.toml") "store.sqlite" fixtureLabels fixtureSo fixtureUser
   runRelChild mkScope workdir ["open", "-", relCfg, "-", result]
   (ok, note) <- readRelChild result :: IO (Bool, String)
   assertBool ("serving open refused: " ++ note) ok

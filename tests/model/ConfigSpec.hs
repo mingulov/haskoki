@@ -35,7 +35,7 @@ spec = testGroup "Config"
   , testCase "default config leaves tracing off" caseTraceDefaultOff
   , testCase "config without a trace section leaves tracing off" caseTraceAbsentOff
   , testCase "trace opt-in keeps the default path" caseTraceOptInPath
-  , testCase "trace override does not enable tracing" caseTraceOverrideOff
+  , testCase "trace override does not enable tracing" caseTraceOverrideAlone
   , testCase "template bounds are pinned constants" caseTemplatePins
   , testCase "tokens catalog parses" caseTokensParse
   , testCase "ragged token arrays rejected" caseTokensRagged
@@ -62,6 +62,8 @@ spec = testGroup "Config"
   , testCase "lists over several lines, a last comma, single quotes" caseLists
   , testCase "a mistake names its line and no value" caseMistakes
   , testCase "PINs left out are the example PINs" casePinsLeftOut
+  , testCase "a mistake in words of the user" caseWords
+  , testCase "a missing file" caseUnreadable
   , testCase "relative paths count from the directory of the file" caseRelative
   , testCase "the usual places of the file" caseFindConfig
   , testCase "nbsp section switch is honored (runbook gate)" caseNbspSection
@@ -144,7 +146,7 @@ caseTraceOverride = do
     Left err -> assertFailure (show err)
     Right cfg -> do
       assertEqual "trace path overridden" "/tmp/ovr.jsonl" (tcPath (cfgTrace cfg))
-      assertEqual "nothing else moves" (cfgTrace defaultConfig)
+      assertEqual "the trace is on, nothing else moves" (cfgTrace defaultConfig) { tcEnabled = True }
         (cfgTrace cfg) { tcPath = tcPath (cfgTrace defaultConfig) }
 
 -- | Tracing is off by default: the no-config resolution must not
@@ -175,12 +177,12 @@ caseTraceOptInPath =
 
 -- | The trace override swaps only the path: resolving with an
 -- override and no config file leaves tracing disabled.
-caseTraceOverrideOff :: IO ()
-caseTraceOverrideOff = do
+caseTraceOverrideAlone :: IO ()
+caseTraceOverrideAlone = do
   eCfg <- resolveFrom Nothing (Just "/tmp/haskoki-override.jsonl")
   case eCfg of
     Right cfg -> do
-      assertEqual "override does not enable" False (tcEnabled (cfgTrace cfg))
+      assertEqual "override enables" True (tcEnabled (cfgTrace cfg))
       assertEqual "override swaps path" "/tmp/haskoki-override.jsonl" (tcPath (cfgTrace cfg))
     Left err -> assertFailure ("override resolve must succeed, got: " ++ show err)
 
@@ -600,6 +602,32 @@ caseMistakes = mapM_ check
   , (["[tokens] x"], "line 1: [tokens]: there is more text after it")
   ]
   where check (doc, why) = assertEqual why (Left (CfgParseError why)) (parseConfig (unlines doc))
+
+-- | What the user reads: the file, the setting, what it must be.
+caseWords :: IO ()
+caseWords = mapM_ check
+  [ (["[storage]", "pth = 'x'"], "there is no setting or section storage.pth")
+  , (["[traec]", "enabled = true"], "there is no setting or section traec")
+  , (["[storage]", "kind = 'sqlit'"], "storage.kind must be \"memory\" or \"sqlite\", not \"sqlit\"")
+  , (["[storage]", "kind = 'sqlite'"], "storage.kind = \"sqlite\" needs storage.path, the file of the store")
+  , (["[storage]", "kind = 'sqlite'", "path = '~/t.sqlite'"], "storage.path: ~ does not work here, write the whole path")
+  , (["[storage]", "kind = 'sqlite'", "path = ''"], "storage.path is empty")
+  , (["pin_tries = 'three'"], "pin_tries must be a whole number, 0 to 1000000")
+  , (["write_protected = 1"], "write_protected must be true or false")
+  , (["[control]", "file = 1"], "control.file must be a text in quotes")
+  , (["[limits]", "sessions = 0"], "limits.sessions must be a whole number, 1 or more")
+  , (["[tokens]", "user_pins = 58213946"], "tokens.user_pins must be a list of texts in quotes")
+  , (["[tokens]", "user_pins = ['123']"], "tokens.user_pins: the PIN of \"haskoki-demo\" has 3 characters, it must have 4 to 32")
+  , (["[tokens]", "labels = ['a', 'a']"], "tokens.labels has \"a\" twice")
+  ]
+  where check (doc, why) = assertEqual why (Left ("FILE: " ++ why))
+          (either (Left . renderConfigError "FILE") Right (parseConfig (unlines doc)))
+
+caseUnreadable :: IO ()
+caseUnreadable = withPrivateDir $ \dir -> do
+  none <- loadConfigFile (dir </> "none")
+  assertEqual "missing" (Left "F: cannot be read: No such file or directory")
+    (either (Left . renderConfigError "F") Right none)
 
 caseRelative :: IO ()
 caseRelative = withPrivateDir $ \tmp -> do

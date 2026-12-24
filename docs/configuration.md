@@ -37,7 +37,7 @@ the file, so a directory with the file and the store can be moved or mounted.
 | `limits.objects` | 100000 | Most objects, then `CKR_DEVICE_MEMORY`. |
 | `control.file` | none | File for [live control](live-control.md). It need not exist. The slots are then removable. |
 | `trace.enabled` | false | Append a JSON line for what a return value does not tell: why `C_Initialize` failed, the cause of a `CKR_GENERAL_ERROR`, a mistake in the control file. No PIN or key bytes. |
-| `trace.path` | `"haskoki-{pid}.jsonl"` | That file. `HASKOKI_TRACE` replaces the path, but does not turn the trace on. |
+| `trace.path` | `"haskoki-{pid}.jsonl"` | That file. `HASKOKI_TRACE=FILE` turns the trace on and replaces the path. |
 | `trace.queue_limit` | 4096 | Most lines kept until they are written, at least 8; more are dropped. |
 
 A complete file, with two tokens that stay:
@@ -67,9 +67,11 @@ path = "/var/tmp/haskoki/trace.jsonl"
 ```
 
 `haskoki-ctl token new` writes such a file for you, `config init` writes one
-with the defaults, `config check --config FILE` checks one, and `capabilities
---config FILE` shows what it gives. An unknown name or a wrong value is an
-error, and `C_Initialize` fails. The file is UTF-8 and uses a small part of
+with the defaults, and `capabilities --config FILE` shows what it gives. An
+unknown name or a wrong value is an error: `C_Initialize` answers
+`CKR_GENERAL_ERROR` and prints the reason on stderr, as it does for a store that
+does not open. `config check --config FILE` finds the same without a client: it
+looks at the file and the store, and starts the module once. The file is UTF-8 and uses a small part of
 TOML: sections, strings in `"double"` or `'single'` quotes, integers, booleans,
 arrays of strings and comments. An array can go over several lines and end with
 a comma. A setting or a section that is there twice is an error.

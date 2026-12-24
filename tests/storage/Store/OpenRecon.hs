@@ -516,7 +516,7 @@ caseOpenInterruptedRefuses = withOpenFile $ \path -> do
   eOld <- openReconciled path cfgOld
   case eOld of
     Left (StdStoreIdentityRefusal msg) ->
-      assertBool "old open names the drifted slot" (show (SlotId 7) `isInfixOf` msg)
+      assertBool "old open names the drifted slot" ("slot 7" `isInfixOf` msg)
     Left err -> assertFailure ("interrupted state misrefused the old catalog: " ++ show err)
     Right mAcq -> do
       closeAcquired mAcq

@@ -21,7 +21,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Ctl (CtlExit (..), ctlHelp, runCtl)
 import Haskoki.Ctl.Json (Json (..), renderJson)
-import Haskoki.Runtime.Config (defaultConfig, loadConfigFile)
+import Haskoki.Runtime.Config (Config (..), TraceCfg (..), defaultConfig, loadConfigFile)
 
 spec :: TestTree
 spec = testGroup "Haskoki-ctl"
@@ -199,7 +199,8 @@ caseConfigInit = do
     eCfg <- loadConfigFile outPath
     case eCfg of
       Left err -> assertFailure ("starter file must load: " ++ show err)
-      Right cfg -> assertEqual "starter loads to the defaults" defaultConfig cfg
+      Right cfg -> assertEqual "starter loads to the defaults"
+        defaultConfig { cfgTrace = (cfgTrace defaultConfig) { tcPath = dir </> "haskoki-{pid}.jsonl" } } cfg
 
 -- | @capabilities --json@ renders the same fields as the text report
 -- as one JSON object (stable key order, byte-identical reruns).
@@ -321,7 +322,7 @@ caseLive = bracket create removeDirectoryRecursive $ \dir -> do
   writeFile file "[slot.0]\nattributes = [\"CKA_LABLE:stop\"]\n"
   refused "a mistake in a slot table" ["show"] "CKA_LABLE"
   writeFile file "write_protected = perhaps\n"
-  refused "a bad file" ["show"] "bad value"
+  refused "a bad file" ["show"] "write_protected needs"
   ok "clear" ["clear"] "# no effects"
   gone <- doesFileExist file
   assertBool "clear removes the file" (not gone)

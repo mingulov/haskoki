@@ -209,6 +209,13 @@ dupIds (x : y : rest)
   | otherwise = dupIds (y : rest)
 dupIds _ = []
 
+-- | How the messages name a token and a slot.
+token :: TokenId -> String
+token tid = "token " ++ show (unTokenId tid)
+
+place :: SlotId -> String
+place slot = "slot " ++ show (unSlotId slot)
+
 -- | Render the operator message for a refusal: what drifted,
 -- why the open refuses instead of migrating silently, and the
 -- concrete next action (restore the entry, pin @token_ids@, or
@@ -216,33 +223,33 @@ dupIds _ = []
 renderIdentityRefusal :: IdentityRefusal -> String
 renderIdentityRefusal r = case r of
   RefuseDuplicateDesired tid ->
-    "the token catalog lists " ++ show tid ++ " twice: stable identities "
+    "the token catalog lists " ++ token tid ++ " twice: stable identities "
       ++ "must be unique. Give each [tokens] entry its own token_ids value "
       ++ "and reopen."
   RefuseHomeAnchor tid slot ->
-    "the token catalog seats " ++ show tid ++ " at " ++ show slot ++ ": "
-      ++ "slot 0 is the home token TokenId 1, unconditionally. Restore "
+    "the token catalog seats " ++ token tid ++ " in " ++ place slot ++ ": "
+      ++ "slot 0 always has token 1. Restore "
       ++ "[tokens] so slot 0 carries token_ids 1 and reopen."
   RefuseStoredUnconfigured tid slot label ->
-    "stored token " ++ show tid ++ " (\"" ++ label ++ "\" at " ++ show slot
+    "the stored " ++ token tid ++ " (\"" ++ label ++ "\" in " ++ place slot
       ++ ") has no catalog entry: the durable token is authoritative and "
       ++ "is never pruned automatically, so its objects and auth state "
       ++ "stay exactly as stored. Restore its [tokens] entry (with its "
       ++ "pinned token_ids value) and reopen; "
       ++ "a token cannot be removed by editing the catalog."
   RefuseLabelChanged tid slot durableLabel desiredLabel ->
-    "stored token " ++ show tid ++ " at " ++ show slot ++ " is labeled \""
+    "the stored " ++ token tid ++ " in " ++ place slot ++ " is labeled \""
       ++ durableLabel ++ "\" but the catalog says \"" ++ desiredLabel
       ++ "\", and the token has no PINs of its own yet: the migration "
       ++ "would give it the PINs of an entry that may belong to another "
       ++ "token. Restore the label in [tokens] and migrate again."
   RefuseLabelTaken tid slot label holder ->
-    "the token catalog adds " ++ show tid ++ " at " ++ show slot ++ " as \""
-      ++ label ++ "\", but stored token " ++ show holder ++ " has that label. "
+    "the token catalog adds " ++ token tid ++ " in " ++ place slot ++ " as \""
+      ++ label ++ "\", but stored " ++ token holder ++ " has that label. "
       ++ "Give the new [tokens] entry another label and reopen."
   RefuseSlotChanged tid durableSlot desiredSlot label ->
-    "stored token " ++ show tid ++ " (\"" ++ label ++ "\") sits at "
-      ++ show durableSlot ++ " but the catalog seats it at " ++ show desiredSlot
+    "the stored " ++ token tid ++ " (\"" ++ label ++ "\") is in "
+      ++ place durableSlot ++ " but the catalog seats it in " ++ place desiredSlot
       ++ ": slot assignment is separate from token identity and never "
       ++ "moves automatically, so the wrong credential cannot silently "
       ++ "reach this token's objects. Either restore the durable slot "
@@ -336,25 +343,25 @@ dupSlots _ = []
 renderSlotMoveRefusal :: SlotMoveRefusal -> String
 renderSlotMoveRefusal r = case r of
   MoveUnknownToken tid ->
-    "cannot move " ++ show tid ++ ": no stored token carries that "
+    "cannot move " ++ token tid ++ ": no stored token carries that "
       ++ "identity. List the stored token ids and move one of them."
   MoveHomeAnchored tid slot ->
-    "cannot move " ++ show tid ++ " to " ++ show slot ++ ": slot 0 is "
-      ++ "the home token TokenId 1, unconditionally. The home token "
+    "cannot move " ++ token tid ++ " to " ++ place slot ++ ": slot 0 is "
+      ++ "always token 1. The home token "
       ++ "never moves and no other token enters slot 0."
   MoveTargetClash slot ->
-    "two moves in one plan claim " ++ show slot ++ ": each target "
+    "two moves in one plan claim " ++ place slot ++ ": each target "
       ++ "slot takes exactly one token. Split the plan so every "
       ++ "target is distinct."
   MoveDuplicateMover tid ->
-    show tid ++ " is listed twice in one move plan: list each "
+    token tid ++ " is listed twice in one move plan: list each "
       ++ "moved token once with its final target slot."
   MoveSlotOccupied slot holder ->
-    show slot ++ " is held by " ++ show holder ++ ", which this plan "
+    place slot ++ " is held by " ++ token holder ++ ", which this plan "
       ++ "does not move: a lone move never displaces another token. "
-      ++ "Either include " ++ show holder ++ " in the same plan "
+      ++ "Either include " ++ token holder ++ " in the same plan "
       ++ "(swaps and rotation chains commit atomically) or reroute "
       ++ "through a free slot first."
   MoveBadSlot slot ->
-    "cannot move a token to " ++ show slot ++ ": slot numbers start "
+    "cannot move a token to " ++ place slot ++ ": slot numbers start "
       ++ "at 0. Pick a non-negative target slot."

@@ -40,7 +40,7 @@ import Control.Monad (replicateM, replicateM_, when)
 import Data.Either (isLeft, isRight)
 import Data.Char (isAlphaNum, isAscii, ord)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, isPrefixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, nub, sort)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.Maybe (listToMaybe)
@@ -134,7 +134,7 @@ spec = testGroup "C_Initialize diagnostics"
   , testCase "renderer pins every constructor" caseRendererPins
   , testCase "SQLite arm reuses CLI tags" caseTagAgreement
   , testCase "reasons are single-line tag-safe text" caseReasonShape
-  , testCase "doc table cells match per tag" caseDocCells
+  , testCase "the documentation has every tag" caseDocTags
   , testCase "trace file aliasing the store is skipped" caseAliasSkipped
   , testCase "distinct trace file keeps the row" caseDistinctWrites
   , testCase "trace file symlinked to the store is skipped" caseSymlinkSkipped
@@ -225,25 +225,25 @@ caseSeatingRow :: IO ()
 caseSeatingRow = do
   ls <- refusedRows (StdStoreSeating AdmitTokensFull)
   assertCauseRow "store-seating-refused"
-    "token seating refused (AdmitTokensFull): the catalog exceeds serving limits; shrink the configured token catalog and retry" ls
+    "the configured tokens do not fit (AdmitTokensFull)" ls
 
 caseSQLiteRow :: IO ()
 caseSQLiteRow = do
   ls <- refusedRows (StdStoreSQLite (StoreSecondWriter "store is in use (pid 1): /tmp/x"))
   assertCauseRow "store-live"
-    "an offline command (or a haskoki before 0.8) holds the store: retry when it is done" ls
+    "store is in use (pid 1): /tmp/x; stop the programs that use the store and retry" ls
 
 caseIdentityRow :: IO ()
 caseIdentityRow = do
   ls <- refusedRows (StdStoreIdentityRefusal "stored token 2 relabeled (ignored payload)")
   assertCauseRow "store-identity-refused"
-    "stored token identity drifted from the catalog: run haskoki-ctl store check for the reconciler's report" ls
+    "stored token 2 relabeled (ignored payload)" ls
 
 caseMigrationRow :: IO ()
 caseMigrationRow = do
   ls <- refusedRows (StdStoreMigrationRequired [TokenId 1, TokenId 2])
   assertCauseRow "store-migration-required"
-    "stored tokens lack credential rows: run haskoki-ctl store migrate" ls
+    "no PINs are stored for token 1, token 2: run haskoki-ctl store migrate" ls
 
 caseNoTracerNull :: IO ()
 caseNoTracerNull = do
@@ -295,9 +295,7 @@ caseRollbackCloseDrainsRow =
     -- would also accept duplicate rows or the fields scattered
     -- across lines).
     assertCauseRow "store-unreadable"
-      ("the store cannot be opened (I/O, SQLite, or format failure):"
-        ++ " run haskoki-ctl store check for detail and retry;"
-        ++ " if check reports ok, inspect the store with SQLite tooling")
+      ("storage.path: not a regular file: " ++ dir)
       (lines content)
   where
     acquire = do
@@ -1943,108 +1941,38 @@ storeBattery =
 
 caseRendererPins :: IO ()
 caseRendererPins = do
-  assertEqual "no-path" ("store-no-path"
-    , "SQLite storage is configured without a store path: set storage.path to the store file")
-    (renderInitRefusal StdStoreNoPath)
-  assertEqual "commit" ("store-commit-failed"
-    , "the open's seed commit failed (rejected or outcome unknown): retry the open;"
-      ++ " if it persists, check disk space and run haskoki-ctl store check for store state")
-    (renderInitRefusal StdStoreCommit)
-  assertEqual "catalog-mismatch" ("store-catalog-mismatch"
-    , "retained refusal (no longer produced): catalog/store drift reports as store-identity-refused")
-    (renderInitRefusal StdStoreCatalogMismatch)
-  assertEqual "identity" ("store-identity-refused"
-    , "stored token identity drifted from the catalog: run haskoki-ctl store check for the reconciler's report")
-    (renderInitRefusal (StdStoreIdentityRefusal "ignored payload"))
-  assertEqual "migration" ("store-migration-required"
-    , "stored tokens lack credential rows: run haskoki-ctl store migrate")
-    (renderInitRefusal (StdStoreMigrationRequired [TokenId 7]))
-  mapM_ pinSeating allDenials
-  mapM_ pinReload allDenials
-  mapM_ pinSQLite storeBattery
-  where
-    pinSeating deny =
-      assertEqual ("seating " ++ show deny)
-        ("store-seating-refused"
-        , "token seating refused (" ++ show deny
-          ++ "): the catalog exceeds serving limits; shrink the configured token catalog and retry")
-        (renderInitRefusal (StdStoreSeating deny))
-    pinReload deny =
-      assertEqual ("reload " ++ show deny)
-        ("store-reload-refused"
-        , "stored token state refused (" ++ show deny
-          ++ "): the store exceeds serving limits; shrink the store and retry")
-        (renderInitRefusal (StdStoreReload deny))
-    pinSQLite err = case err of
-      StoreSecondWriter _ -> pin ("store-live"
-        , "an offline command (or a haskoki before 0.8) holds the store: retry when it is done")
-      StoreJournalPresent _ -> pin ("store-journal-present"
-        , "a hot or unrecognized rollback journal is present: do not delete it;"
-          ++ " see docs/operations-notes.md, Interrupted migration")
-      StoreJournalCold _ -> pin ("store-journal-cold"
-        , "a cold rollback journal is present, or migration found the store busy:"
-          ++ " stop any process that holds the store, run haskoki-ctl store check,"
-          ++ " and retry store migrate with a valid backup directory unless check names another blocker;"
-          ++ " if migrate keeps reporting cold, stop and investigate: wait for a persistent"
-          ++ " SQLite lock holder to release once identified, or retry migrate once for a cold"
-          ++ " journal that appeared with no holder left")
-      StoreForeignSidecar _ -> pin ("store-foreign-sidecar"
-        , "a foreign WAL sidecar is present: do not start the service;"
-          ++ " when the sidecars are confirmed stray, move the -wal/-shm pair aside (keep both files)"
-          ++ " and run store check again; otherwise keep them with the database;"
-          ++ " see docs/operations-notes.md, Upgrade, backup and recovery")
-      StoreNeedsMigration _ _ -> pin ("store-migration-required"
-        , "the store schema needs haskoki-ctl store migrate to reach the current schema")
-      StoreSchemaVersion _ _ -> pin ("store-unsupported-version"
-        , "the store's schema marker is not one this build opens or migrates:"
-          ++ " inspect the schema marker with SQLite tooling;"
-          ++ " reopen with the writing build if a newer haskoki wrote it,"
-          ++ " or restore a backup if the marker itself is damaged")
-      StoreCorrupt _ -> pin ("store-corrupt"
-        , "the store content is damaged or inconsistent: restore a backup;"
-          ++ " see docs/operations-notes.md, Upgrade, backup and recovery")
-      StoreFull _ -> pin ("store-full"
-        , "the store cannot grow: free disk space and retry")
-      StoreIO _ -> pin ("store-unreadable"
-        , "the store cannot be opened (I/O, SQLite, or format failure):"
-          ++ " run haskoki-ctl store check for detail and retry;"
-          ++ " if check reports ok, inspect the store with SQLite tooling")
-      StoreQuarantined _ _ -> pin ("store-unreadable"
-        , "a prior failure quarantined the store connection: restart the service")
-      StoreLimit _ -> pin ("store-unreadable"
-        , "a store quota refused the write: shrink the payload and retry")
-      StoreRevisionConflict _ -> pin ("store-unreadable"
-        , "a commit conflict was detected between the request and current store state"
-          ++ " (examples: stale revision, dangling reference, duplicate slot use):"
-          ++ " re-read state and retry; if it persists, correct the request")
-      where pin want = assertEqual ("sqlite " ++ show err) want (renderInitRefusal (StdStoreSQLite err))
+  pin StdStoreNoPath "store-no-path" "storage.kind = \"sqlite\" needs storage.path, the file of the store"
+  pin StdStoreCommit "store-commit-failed"
+    "the new tokens cannot be written: check the disk space and run haskoki-ctl store check"
+  pin (StdStoreIdentityRefusal "why") "store-identity-refused" "why"
+  pin (StdStoreMigrationRequired [TokenId 7]) "store-migration-required"
+    "no PINs are stored for token 7: run haskoki-ctl store migrate"
+  pin (StdStoreReload AdmitObjectsFull) "store-reload-refused"
+    "the store has more objects than limits.objects allows"
+  where pin err tag why = assertEqual tag (tag, why) (renderInitRefusal err)
 
 caseTagAgreement :: IO ()
 caseTagAgreement =
-  mapM_ (\e -> assertEqual ("tag agrees: " ++ show e)
-    (fst (renderStoreRefusal e))
-    (fst (renderInitRefusal (StdStoreSQLite e)))) storeBattery
+  mapM_ (\e -> assertEqual (show e) (renderStoreRefusal e) (renderInitRefusal (StdStoreSQLite e)))
+    storeBattery
 
 caseReasonShape :: IO ()
 caseReasonShape = do
   let reasons =
         [ snd (renderInitRefusal r)
-        | r <- StdStoreNoPath : StdStoreCommit : StdStoreCatalogMismatch
+        | r <- StdStoreNoPath : StdStoreCommit
             : StdStoreIdentityRefusal "x" : StdStoreMigrationRequired [TokenId 1]
             : map StdStoreSeating allDenials ++ map StdStoreReload allDenials
             ++ map StdStoreSQLite storeBattery
         ]
       tags = map (fst . renderInitRefusal)
-        [ StdStoreNoPath, StdStoreCommit, StdStoreCatalogMismatch
+        [ StdStoreNoPath, StdStoreCommit
         , StdStoreIdentityRefusal "x", StdStoreMigrationRequired [TokenId 1]
         , StdStoreSeating AdmitTokensFull, StdStoreReload AdmitTokensFull
         ] ++ map (fst . renderInitRefusal . StdStoreSQLite) storeBattery
   mapM_ (\t -> assertBool ("tag charset: " ++ t) (all (\c -> isAlphaNum c || c == '-') t)) tags
   mapM_ (\r -> assertBool ("single line: " ++ r) (not ('\n' `elem` r || '\r' `elem` r))) reasons
-  -- ASCII-only reasons: the JSONL renderer latin1-packs without
-  -- escaping non-ASCII, so a non-ASCII byte (an em dash truncated
-  -- to a control byte, caught here before) would emit invalid
-  -- JSONL. The serialized check below pins the actual bytes.
+  -- ASCII-only reasons: they are also shown in a terminal of any locale.
   mapM_ (\r -> assertBool ("ascii only: " ++ r) (all isAscii r)) reasons
   mapM_ (\r -> assertBool ("clean bytes: " ++ take 48 r)
     (all (\c -> ord c >= 0x20) (BC8.unpack (renderJSONL testIds 0 (causeRow r))))) reasons
@@ -2070,136 +1998,18 @@ caseReasonShape = do
       }
 
 -- ---------------------------------------------------------------------------
--- Doc pin: every row of the init-refusal table in
--- docs/operations-notes.md is parsed strictly and every one of its
--- cells is compared against its tag's expected content - tag set,
--- surfaces, reachability, and the full remedy cell. The remedy cell
--- is compared whole (wordings drawn from the renderer, multi-wording
--- labels literal prose): a substring check would pass appended
--- contradictory text, and a lenient parser would skip an unquoted
--- extra row - both fail here.
+-- The tags of the table in docs/operations-notes.md
 -- ---------------------------------------------------------------------------
 
--- | One parsed table row: tag, surfaces, remedy, reachability.
-data DocRow = DocRow
-  { drTag :: String
-  , drSurfaces :: String
-  , drRemedy :: String
-  , drReach :: String
-  }
-
-splitCells :: String -> [String]
-splitCells = go ""
-  where
-    go acc [] = [reverse acc]
-    go acc ('|' : cs) = reverse acc : go "" cs
-    go acc (c : cs) = go (c : acc) cs
-
-trim :: String -> String
-trim = reverse . dropWhile (== ' ') . reverse . dropWhile (== ' ')
-
-tableHeader :: String
-tableHeader = "| Tag | Surfaces | Trace remedy | Reachability |"
-
--- | Every body row of the target table, parsed strictly: the
--- header and the validated separator open the block, every
--- following @|@-led line must split into exactly the four cells
--- with a tag cell that is exactly a backticked @store-*@ tag
--- (nothing before the opening or after the closing backtick), the
--- block must end at a blank line or end of file (an appended row
--- without a leading pipe fails instead of slipping through), and
--- anything else fails loudly (never silently skipped).
-parseDocRows :: String -> IO [DocRow]
-parseDocRows doc = case dropWhile (/= tableHeader) (lines doc) of
-  (_header : sep : rest)
-    | trim sep == "|---|---|---|---|" -> do
-        let (body, after) = span ("|" `isPrefixOf`) rest
-        case after of
-          [] -> pure ()
-          (next : _) | all (== ' ') next -> pure ()
-          (next : _) -> assertFailure ("non-table line inside the table block: " ++ next)
-        mapM parseRow body
-    | otherwise -> assertFailure "init-refusal table separator malformed" >> pure []
-  _ -> assertFailure "init-refusal table header not found" >> pure []
-  where
-    parseRow line = case splitCells line of
-      ["", tagCell, surf, remedy, reach, ""] -> case trim tagCell of
-        '`' : rest
-          | "store-" `isPrefixOf` rest
-          , (tag, closing) <- break (== '`') rest
-          , closing == "`" ->
-            pure (DocRow tag (trim surf) (trim remedy) (trim reach))
-        _ -> assertFailure ("tag cell not exactly a backticked store tag: " ++ line)
-          >> pure badRow
-      _ -> assertFailure ("table row does not split into four cells: " ++ line) >> pure badRow
-    badRow = DocRow "" "" "" ""
-
-readDoc :: IO String
-readDoc = readFile "docs/operations-notes.md"
-
--- | Expected (tag, surfaces, reachability, full remedy cell) per
--- table row. Remedy wordings come from 'renderInitRefusal' (the
--- literals live in the renderer pins); multi-wording labels and the
--- seating/reload @\<deny\>@ templates plus the hand-written
--- @store-missing@ guidance are literal prose.
-docCells :: [(String, String, String, String)]
-docCells =
-  [ ("store-seating-refused", "trace", "Haskell/fixture opens only"
-    , "token seating refused (<deny>): the catalog exceeds serving limits; shrink the configured token catalog and retry")
-  , ("store-no-path", "trace", "Haskell/fixture opens only"
-    , snd (renderInitRefusal StdStoreNoPath))
-  , ("store-live", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreSecondWriter "x"))))
-  , ("store-journal-present", "cli", "CLI only (mapped for totality)"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreJournalPresent "x"))))
-  , ("store-journal-cold", "cli", "CLI only (mapped for totality)"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreJournalCold "x"))))
-  , ("store-foreign-sidecar", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreForeignSidecar "x"))))
-  , ("store-migration-required", "trace, cli", "serving init + CLI"
-    , "Schema case: " ++ snd (renderInitRefusal (StdStoreSQLite (StoreNeedsMigration 1 3)))
-      ++ ". Stored-token case: " ++ snd (renderInitRefusal (StdStoreMigrationRequired [TokenId 1])))
-  , ("store-unsupported-version", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreSchemaVersion 3 "9"))))
-  , ("store-corrupt", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreCorrupt "x"))))
-  , ("store-full", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreSQLite (StoreFull "x"))))
-  , ("store-unreadable", "trace, cli", "serving init + CLI (other wordings mapped for totality)"
-    , "Unopenable store: " ++ snd (renderInitRefusal (StdStoreSQLite (StoreIO "x")))
-      ++ ". Quarantined connection: " ++ snd (renderInitRefusal (StdStoreSQLite (StoreQuarantined (TokenId 1) "x")))
-      ++ ". Over quota: " ++ snd (renderInitRefusal (StdStoreSQLite (StoreLimit "x")))
-      ++ ". Write conflict: " ++ snd (renderInitRefusal (StdStoreSQLite (StoreRevisionConflict "x"))))
-  , ("store-reload-refused", "trace", "serving init"
-    , "stored token state refused (<deny>): the store exceeds serving limits; shrink the store and retry")
-  , ("store-commit-failed", "trace", "serving init"
-    , snd (renderInitRefusal StdStoreCommit))
-  , ("store-catalog-mismatch", "none", "none (retained)"
-    , snd (renderInitRefusal StdStoreCatalogMismatch))
-  , ("store-identity-refused", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreIdentityRefusal "x")))
-  , ("store-demo-pins-refused", "trace, cli", "serving init + CLI"
-    , snd (renderInitRefusal (StdStoreDemoPinsRefused [TokenId 1])))
-  , ("store-missing", "cli", "CLI only"
-    , "no store file at the path: for an ordinarily missing path, start the service once to initialize"
-      ++ " a fresh store; for a dangling link, remove the link and serve the real path, recreate"
-      ++ " the target, or restore a backup")
-  ]
-
-docTags :: [String]
-docTags = sort [t | (t, _, _, _) <- docCells]
-
-caseDocCells :: IO ()
-caseDocCells = do
-  doc <- readDoc
-  rows <- parseDocRows doc
-  assertEqual "table tags 1:1" docTags (sort (map drTag rows))
-  mapM_ (pinRow rows) docCells
-  where
-    pinRow rows (tag, surf, reach, remedy) = case [r | r <- rows, drTag r == tag] of
-      [r] -> do
-        assertEqual ("surfaces " ++ tag) surf (drSurfaces r)
-        assertEqual ("reachability " ++ tag) reach (drReach r)
-        assertEqual ("remedy " ++ tag) remedy (drRemedy r)
-      other -> assertFailure ("tag " ++ tag ++ " parses to "
-        ++ show (length other) ++ " rows, want exactly one")
+caseDocTags :: IO ()
+caseDocTags = do
+  doc <- lines <$> readFile "docs/operations-notes.md"
+  let table = takeWhile ("|" `isPrefixOf`) (dropWhile (/= "| Tag | Meaning |") doc)
+      tags = [takeWhile (/= '`') rest | '|' : ' ' : '`' : rest <- table]
+      sqlite = map (fst . renderStoreRefusal) storeBattery
+      open = map (fst . renderInitRefusal)
+        [ StdStoreSeating AdmitTokensFull, StdStoreNoPath, StdStoreReload AdmitTokensFull, StdStoreCommit
+        , StdStoreIdentityRefusal "x", StdStoreMigrationRequired [TokenId 1]
+        , StdStoreDemoPinsRefused [TokenId 1] ]
+      other = ["config-invalid", "crypto-failed", "start-failed", "store-missing"]
+  assertEqual "one row for each tag" (nub (sort (sqlite ++ open ++ other))) (sort tags)

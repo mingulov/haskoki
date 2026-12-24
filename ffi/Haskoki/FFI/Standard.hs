@@ -242,7 +242,8 @@ module Haskoki.FFI.Standard
 
 import Control.Exception
   ( AsyncException
-  , Exception (fromException)
+  , Exception (displayException, fromException)
+  , SomeAsyncException
   , SomeException
   , bracket
   , bracketOnError
@@ -269,7 +270,7 @@ import qualified Data.ByteString.Char8 as BC8
 import Data.Char (ord)
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Either (fromRight, isRight)
-import Data.List (find)
+import Data.List (find, intercalate, isPrefixOf)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
@@ -597,12 +598,12 @@ import Haskoki.Runtime.Storage
   , renderIdentityRefusal
   , tokensWithoutCredentials
   )
-import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
+import Haskoki.Runtime.Storage.Preflight (aboutStore, renderDemoPinRefusal, renderStoreRefusal, tooManyObjects)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStoreWith, resolveStorePath)
-import Haskoki.Runtime.Trace (TraceEvent (..), Tracer, emitTrace, isFsEncodingUtf8, noteTraceDropped, tracerFilePath, tracerSkipsStoreWith)
+import Haskoki.Runtime.Trace (TraceEvent (..), Tracer, emitTrace, initRefusal, isFsEncodingUtf8, noteTraceDropped, tellUser, tracerFilePath, tracerSkipsStoreWith)
 import Haskoki.Runtime.Usdt (Disposition (..), OpMode (..), UsdtOpId, UsdtRetainMap, UsdtStagedMeta (..), dropRetainedMeta, emitOperationEnd, emitPkRecord, emitPolicyReject, functionCode, isVerdictRv, keyFactsOf, newUsdtOpId, noPkFacts, policyReasonOfRv, purgeRetainSession, resolvePk, retainStagedMeta, routeOfFunc, slotKindOfFunc, takeRetainedMeta, usdtLiveMeta, usdtSlotStaged)
 import Haskoki.Session
-  ( AdmitDeny
+  ( AdmitDeny (..)
   , EffectivePolicy (..)
   , SessionLogin (..)
   , TokenAuth (..)
@@ -1021,52 +1022,12 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
             -- during them unwinds through the open's own cleanup.
             eStore <- saOpenStore sa env cfg
             case eStore of
-              -- A refused store open still returns NULL (the C ABI is
-              -- unchanged: C_Initialize reports CKR_GENERAL_ERROR),
-              -- but first it best-effort emits one JSONL cause row
-              -- through the acquisition tracer - the same tracer the
-              -- rollback close drains once. Best effort like every
-              -- emission: disabled tracing, an aliased destination,
-              -- queue overflow, or sink failure loses the row, and
-              -- the NULL is returned either way. The row carries
-              -- the typed refusal as @<tag>: <remedy>@; without a
-              -- tracer there is nowhere to emit to.
-              Left err -> do
-                case saTracer sa of
-                  Nothing -> pure ()
-                  Just tr -> do
-                    -- A file tracer aimed at the store (or its
-                    -- journal, sidecars, or lock) would corrupt it
-                    -- on drain: skip the row and count the drop
-                    -- instead of emitting (fail closed).
-                    skip <- case (scPath (cfgStorage cfg), tracerFilePath tr) of
-                      (Just db, Just _) -> tracerSkipsStoreWith isFsEncodingUtf8 resolveStorePath tr db
-                      _ -> pure False
-                    if skip then noteTraceDropped tr else do
-                      let (tag, remedy) = renderInitRefusal err
-                          ckr = returnCodeToRV CKR_GENERAL_ERROR
-                      _ <- emitTrace tr TraceEvent
-                        { teFunction = "C_Initialize"
-                        , teInterface = "3.2"
-                        , teMechanism = Nothing
-                        , teSession = Nothing
-                        , teObject = Nothing
-                        , teJob = Nothing
-                        , teInputLen = 0
-                        , teOutputLen = 0
-                        , teCkr = ckr
-                        , teDisposition = "rejected"
-                        , teReason = tag ++ ": " ++ remedy
-                        , teMode = "sync"
-                        , teSecret = Nothing
-                        } ckr
-                      pure ()
-                pure nullStable
+              Left err -> refused (renderInitRefusal err)
               Right mStore -> do
                 r <- restore (saOpenBackend sa)
                   `onException` saCloseStore sa mStore
                 case r of
-                  EngineFail _ -> saCloseStore sa mStore >> pure nullStable
+                  EngineFail err -> saCloseStore sa mStore >> refused (renderCryptoFailure err)
                   EngineOk be -> do
                     let release = saCloseBackend sa be `finally` saCloseStore sa mStore
                     (do
@@ -1076,7 +1037,28 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
                         then ioError (userError "standard assembly refused")
                         else pure ptr)
                       `onException` release
-  ptr <- acquire `onException` closeSlotEvents slots
+      -- C_Initialize can only answer CKR_GENERAL_ERROR, so the reason
+      -- goes to stderr and, as @<tag>: <reason>@, to the trace.
+      refused (tag, why) = do
+        tellUser ("C_Initialize fails: " ++ told)
+        forM_ (saTracer sa) $ \tr -> do
+          -- A file tracer aimed at the store (or its journal, sidecars,
+          -- or lock) would corrupt it on drain: skip the row and count
+          -- the drop instead of emitting (fail closed).
+          skip <- case (scPath (cfgStorage cfg), tracerFilePath tr) of
+            (Just db, Just _) -> tracerSkipsStoreWith isFsEncodingUtf8 resolveStorePath tr db
+            _ -> pure False
+          if skip then noteTraceDropped tr
+            else () <$ emitTrace tr (initRefusal tag told) (returnCodeToRV CKR_GENERAL_ERROR)
+        pure nullStable
+        where
+          told = case scPath (cfgStorage cfg) of
+            Just db | "store-" `isPrefixOf` tag -> snd (aboutStore db (tag, why))
+            _ -> why
+  ptr <- (acquire `catch` \e -> case fromException e of
+      Just (stop :: SomeAsyncException) -> throwIO stop
+      Nothing -> refused ("start-failed", displayException e))
+    `onException` closeSlotEvents slots
   when (castStablePtrToPtr ptr == nullPtr) (closeSlotEvents slots)
   pure ptr
 
@@ -1266,9 +1248,6 @@ data StdStoreError
   | StdStoreSQLite !StoreError
   | StdStoreReload !AdmitDeny
   | StdStoreCommit
-  -- | Retained for stability; catalog/store drift now reports as
-  -- 'StdStoreIdentityRefusal' with the reconciler's message.
-  | StdStoreCatalogMismatch
   | StdStoreIdentityRefusal !String
   -- | Stored tokens with no durable credential row in a schema-3
   -- store. Lists every such token, ascending; the refusal returns
@@ -1284,119 +1263,30 @@ data StdStoreError
   | StdStoreDemoPinsRefused ![TokenId]
   deriving (Eq, Show)
 
--- | Operator tag and trace-safe remedy for a refused standard-surface
--- open. Tags reuse the CLI vocabulary where it applies (the SQLite
--- arm takes its tag straight from 'renderStoreRefusal', pinned
--- equal per constructor), so one doc table -
--- @docs/operations-notes.md@, init-refusal tags - covers both
--- surfaces. Remedies are FIXED text: no store payload bytes (paths,
--- SQLite detail, reconciler prose) ever reach the trace row. Run
--- @store check@ for the detail it can see: it never runs the serving
--- open's counter validation or seed write, so it can report ok on a
--- store the serving open refuses. The only interpolation
--- is the 'AdmitDeny' variant name (fixed vocabulary; it names which
--- bound refused while the action stays the same within each class).
---
--- Reachability from the serving open ('openStdStoreWith'):
--- 'StdStoreReload', 'StdStoreCommit', 'StdStoreIdentityRefusal',
--- 'StdStoreMigrationRequired', 'StdStoreDemoPinsRefused' and the
--- serving-reachable SQLite constructors below fire there,
--- including through native init.
--- 'StdStoreSeating' and 'StdStoreNoPath' fire only through the
--- Haskell API - a hand-built config, an injected opener, or, for
--- seating, a direct 'openStdStore' caller whose 'Env' seating bound
--- undercuts a valid config's catalog: native init cannot produce
--- them (construction refuses an over-limit catalog before any seat,
--- and config resolution refuses pathless SQLite before any tracer
--- exists).
--- 'StdStoreCatalogMismatch' is retained but no longer produced.
--- Within the SQLite arm, 'StoreJournalPresent', 'StoreJournalCold',
--- 'StoreQuarantined', 'StoreLimit' and 'StoreRevisionConflict' are
--- mapped for totality but never surface at a serving open: journals
--- are a CLI-preflight refusal (the serving opener only refuses
--- foreign WAL sidecars and lets SQLite roll journals itself),
--- quarantine is connection-lifetime state, and limit and conflict
--- failures of the open's seed commit arrive as the untyped
--- 'StdStoreCommit'. 'StoreFull' does surface where the open
--- propagates SQLite errors unwrapped: SQLITE_FULL from connection
--- setup, reads, or the fresh-init @BEGIN IMMEDIATE@ maps through
--- 'trySQLite'; failures of the schema statements and @COMMIT@ wrap
--- as 'StoreIO', and seed-commit failures arrive as the untyped
--- 'StdStoreCommit'. An ordinarily missing
--- file never surfaces either (the SQLite opener initializes a fresh
--- store) - @store-missing@ stays a CLI-preflight-only tag - while
--- a dangling final symlink refuses as 'StoreIO' ('store-unreadable').
+-- | Tag and reason for a refused open, in the words of @store check@
+-- where it finds the same thing. The tags are listed in
+-- @docs/operations-notes.md@.
 renderInitRefusal :: StdStoreError -> (String, String)
 renderInitRefusal e = case e of
-  StdStoreSeating deny -> ("store-seating-refused"
-    , "token seating refused (" ++ show deny
-      ++ "): the catalog exceeds serving limits; shrink the configured token catalog and retry")
-  StdStoreNoPath -> ("store-no-path"
-    , "SQLite storage is configured without a store path: set storage.path to the store file")
-  StdStoreSQLite se -> (fst (renderStoreRefusal se), storeTraceRemedy se)
-  StdStoreReload deny -> ("store-reload-refused"
-    , "stored token state refused (" ++ show deny
-      ++ "): the store exceeds serving limits; shrink the store and retry")
+  StdStoreSeating deny -> ("store-seating-refused", "the configured tokens do not fit (" ++ show deny ++ ")")
+  StdStoreNoPath -> ("store-no-path", "storage.kind = \"sqlite\" needs storage.path, the file of the store")
+  StdStoreSQLite se -> renderStoreRefusal se
+  StdStoreReload AdmitObjectsFull -> tooManyObjects
+  StdStoreReload deny -> ("store-reload-refused", "the stored tokens do not fit (" ++ show deny ++ ")")
   StdStoreCommit -> ("store-commit-failed"
-    , "the open's seed commit failed (rejected or outcome unknown): retry the open;"
-      ++ " if it persists, check disk space and run haskoki-ctl store check for store state")
-  StdStoreCatalogMismatch -> ("store-catalog-mismatch"
-    , "retained refusal (no longer produced): catalog/store drift reports as store-identity-refused")
-  StdStoreIdentityRefusal _ -> ("store-identity-refused"
-    , "stored token identity drifted from the catalog: run haskoki-ctl store check for the reconciler's report")
-  StdStoreMigrationRequired _ -> ("store-migration-required"
-    , "stored tokens lack credential rows: run haskoki-ctl store migrate")
-  StdStoreDemoPinsRefused _ -> ("store-demo-pins-refused"
-    , "refuse_example_pins refuses example PINs on a persistent store:"
-      ++ " replace the catalog PINs with private values and retry")
+    , "the new tokens cannot be written: check the disk space and run haskoki-ctl store check")
+  StdStoreIdentityRefusal why -> ("store-identity-refused", why)
+  StdStoreMigrationRequired tids -> ("store-migration-required"
+    , "no PINs are stored for " ++ intercalate ", " ["token " ++ show (unTokenId t) | t <- tids]
+      ++ ": run haskoki-ctl store migrate")
+  StdStoreDemoPinsRefused tids -> renderDemoPinRefusal tids
 
--- | Fixed trace remedy per 'StoreError' constructor. The two
--- 'StoreIO' branches mirror 'renderStoreRefusal' (same prefix,
--- pinned by the tag-agreement case); every other constructor maps
--- by constructor alone, so raw detail never reaches the row.
-storeTraceRemedy :: StoreError -> String
-storeTraceRemedy e = case e of
-  StoreSecondWriter _ ->
-    "an offline command (or a haskoki before 0.8) holds the store: retry when it is done"
-  StoreJournalPresent _ ->
-    "a hot or unrecognized rollback journal is present: do not delete it;"
-    ++ " see docs/operations-notes.md, Interrupted migration"
-  StoreJournalCold _ ->
-    "a cold rollback journal is present, or migration found the store busy:"
-    ++ " stop any process that holds the store, run haskoki-ctl store check,"
-    ++ " and retry store migrate with a valid backup directory unless check names another blocker;"
-    ++ " if migrate keeps reporting cold, stop and investigate: wait for a persistent"
-    ++ " SQLite lock holder to release once identified, or retry migrate once for a cold"
-    ++ " journal that appeared with no holder left"
-  StoreForeignSidecar _ ->
-    "a foreign WAL sidecar is present: do not start the service;"
-    ++ " when the sidecars are confirmed stray, move the -wal/-shm pair aside (keep both files)"
-    ++ " and run store check again; otherwise keep them with the database;"
-    ++ " see docs/operations-notes.md, Upgrade, backup and recovery"
-  StoreNeedsMigration _ _ ->
-    "the store schema needs haskoki-ctl store migrate to reach the current schema"
-  StoreSchemaVersion _ _ ->
-    "the store's schema marker is not one this build opens or migrates:"
-    ++ " inspect the schema marker with SQLite tooling;"
-    ++ " reopen with the writing build if a newer haskoki wrote it,"
-    ++ " or restore a backup if the marker itself is damaged"
-  StoreCorrupt _ ->
-    "the store content is damaged or inconsistent: restore a backup;"
-    ++ " see docs/operations-notes.md, Upgrade, backup and recovery"
-  StoreFull _ ->
-    "the store cannot grow: free disk space and retry"
-  StoreIO _ ->
-    "the store cannot be opened (I/O, SQLite, or format failure):"
-    ++ " run haskoki-ctl store check for detail and retry;"
-    ++ " if check reports ok, inspect the store with SQLite tooling"
-  StoreQuarantined _ _ ->
-    "a prior failure quarantined the store connection: restart the service"
-  StoreLimit _ ->
-    "a store quota refused the write: shrink the payload and retry"
-  StoreRevisionConflict _ ->
-    "a commit conflict was detected between the request and current store state"
-    ++ " (examples: stale revision, dangling reference, duplicate slot use):"
-    ++ " re-read state and retry; if it persists, correct the request"
+-- | The same for the cryptographic part. The usual cause is a module
+-- that was copied out of its bundle alone.
+renderCryptoFailure :: BackendError -> (String, String)
+renderCryptoFailure err = ("crypto-failed", "OpenSSL does not start: " ++ case err of
+  BackendNative { beWhy = why } -> why
+  _ -> show err)
 
 openStdStore :: Env -> Config -> IO (Either StdStoreError (Maybe StdStore))
 openStdStore env cfg =

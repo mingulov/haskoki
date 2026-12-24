@@ -621,25 +621,50 @@ static int make_aes(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tk_report *r,
   return 0;
 }
 
+static CK_FUNCTION_LIST_PTR load_module(const char *module, char *err,
+                                        size_t errlen) {
+  CK_FUNCTION_LIST_PTR f = NULL;
+  CK_C_GetFunctionList get;
+  void *h = dlopen(module, RTLD_NOW | RTLD_LOCAL);
+  if (h == NULL) {
+    say(err, errlen, "cannot load the module: %s", dlerror());
+    return NULL;
+  }
+  *(void **)&get = dlsym(h, "C_GetFunctionList");
+  if (get == NULL) {
+    say(err, errlen, "%s is not a PKCS#11 module", module);
+    return NULL;
+  }
+  CALL("C_GetFunctionList", get(&f));
+  return f;
+fail:
+  return NULL;
+}
+
+int hsk_tk_start(const char *module, char *err, size_t errlen) {
+  CK_FUNCTION_LIST_PTR f = load_module(module, err, errlen);
+  if (f == NULL)
+    return -1;
+  CALL("C_Initialize", f->C_Initialize(NULL_PTR));
+  CALL("C_Finalize", f->C_Finalize(NULL_PTR));
+  return 0;
+fail:
+  return -1;
+}
+
 int hsk_tk_create(hsk_tk *tk, const char *module,
                   const char *user_pin, int seed_aes, char *report,
                   size_t reportlen, char *err, size_t errlen) {
   tk_report r = {report, reportlen, 0};
-  CK_FUNCTION_LIST_PTR f = NULL;
+  CK_FUNCTION_LIST_PTR f = load_module(module, err, errlen);
   CK_SLOT_ID slots[32];
   CK_ULONG count = 32;
   CK_SESSION_HANDLE s;
-  CK_C_GetFunctionList get;
-  void *h = dlopen(module, RTLD_NOW | RTLD_LOCAL);
   int initialised = 0;
   if (reportlen > 0)
     report[0] = 0;
-  if (h == NULL)
-    return say(err, errlen, "cannot load the module: %s", dlerror());
-  *(void **)&get = dlsym(h, "C_GetFunctionList");
-  if (get == NULL)
-    return say(err, errlen, "%s is not a PKCS#11 module", module);
-  CALL("C_GetFunctionList", get(&f));
+  if (f == NULL)
+    return -1;
   /* The first C_Initialize makes the store and seats the configured tokens. */
   CALL("C_Initialize", f->C_Initialize(NULL_PTR));
   initialised = 1;

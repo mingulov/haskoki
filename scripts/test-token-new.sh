@@ -132,6 +132,36 @@ if [ "$(id -u)" = 0 ] && command -v setpriv > /dev/null; then
   grep -q "set HASKOKI_CONFIG" suid.out || { cat suid.out; fail "set-uid: another failure"; }
 fi
 
+# --- why a token does not open ---------------------------------------------
+# `config check` says the same as the module, and starts the module.
+"$CTL" config check --config "a token/haskoki.toml" > check.out 2>&1 || { cat check.out; fail "config check"; }
+grep -qx config-ok check.out || { cat check.out; fail "config check: want config-ok alone"; }
+[ "$(wc -l < check.out)" -eq 1 ] || { cat check.out; fail "config check: a note"; }
+OPENSSL_MODULES=/nonexistent "$CTL" config check --config "a token/haskoki.toml" > check.out 2>&1 \
+  && fail "config check without the legacy provider"
+grep -q '^haskoki: C_Initialize fails: .*ossl-modules' check.out \
+  || { cat check.out; fail "no reason for a crypto part that does not start"; }
+if command -v pkcs11-tool > /dev/null; then
+  says() { # config reason
+    HASKOKI_CONFIG=$1 HASKOKI_TRACE="$WORK/why.jsonl" pkcs11-tool --module "$MODULE" -L > client.out 2>&1 \
+      && fail "$1 opens"
+    grep -F "haskoki: C_Initialize fails: " client.out | grep -qF -- "$2" \
+      || { cat client.out; fail "$1: no line with: $2"; }
+    "$CTL" config check --config "$1" > check.out 2>&1 && fail "config check accepts $1"
+    grep -qF -- "$2" check.out || { cat check.out; fail "config check $1: no line with: $2"; }
+    echo "says: $2"
+  }
+  MODULE=$(. "a token/env.sh" && echo "$HASKOKI_MODULE")
+  says "$WORK/none.toml" "none.toml: cannot be read: No such file or directory"
+  printf '[storage]\nkind = "sqlit"\n' > kind.toml
+  says "$WORK/kind.toml" "kind.toml: storage.kind must be"
+  printf '[storage]\nkind = "sqlite"\npath = "nowhere/t.sqlite"\n' > nodir.toml
+  says "$WORK/nodir.toml" "there is no directory $WORK/nowhere"
+  sed 's|token.sqlite|three/token.sqlite|' three/haskoki.toml | sed 's/, "ci-3"//; s/, "1234"\]/]/; s/, "5678"\]/]/' > fewer.toml
+  says "$WORK/fewer.toml" 'token 3 ("ci-3" in slot 2)'
+  [ "$(grep -c '"function":"C_Initialize"' why.jsonl)" -eq 4 ] || { cat why.jsonl; fail "want 4 trace lines"; }
+fi
+
 # --- seeded and imported keys ----------------------------------------------
 # Keys as users have them: PKCS#8 and the traditional RSA and EC forms, a
 # certificate named after its key and one that is not.

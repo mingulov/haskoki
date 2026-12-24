@@ -25,6 +25,7 @@ import Data.Bits ((.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Foreign.C.Types (CInt (..))
+import System.FilePath (takeDirectory)
 import System.IO (hClose)
 import System.IO.Error (ioeGetErrorString, isAlreadyExistsError, isDoesNotExistError, tryIOError)
 import System.Posix.Directory (closeDirStream, openDirStream, readDirStream)
@@ -166,6 +167,7 @@ openForUse dbPath = mask_ (go (5 :: Int))
         Right fd -> use n fd
         Left e
           | isAlreadyExistsError e -> go (n - 1)
+          | isDoesNotExistError e -> refuse (StoreIO ("there is no directory " ++ takeDirectory dbPath))
           | otherwise -> refuse (StoreIO ("store database cannot be created: " ++ dbPath
               ++ " (" ++ ioeGetErrorString e ++ ")"))
     use n fd = do

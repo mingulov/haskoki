@@ -35,6 +35,7 @@ module Haskoki.Ctl
   , noResetHooks
   , resetStoreWith
   , runCtl
+  , runCtlWith
   ) where
 
 import Control.Exception (SomeException, try)
@@ -51,8 +52,8 @@ import Haskoki.Ctl.Doctor (doctorCommand)
 import Haskoki.Ctl.Init (initCommand, isOption)
 import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Ctl.Live (liveCommand)
-import Haskoki.Ctl.Look (storedLabelNotes, tokenResetCommand, tokenShowCommand)
-import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand)
+import Haskoki.Ctl.Look (tokenResetCommand, tokenShowCommand)
+import Haskoki.Ctl.Store (storeCheckCommand, storeMigrateCommand, storeProblem)
 import Haskoki.Ctl.Token (tokenNewCommand)
 import Haskoki.Object (maxTemplateEntries)
 import Haskoki.Runtime.Config
@@ -116,50 +117,58 @@ ctlHelp = unlines
 
 -- | Run the CLI over an argument vector.
 runCtl :: [String] -> IO CtlExit
-runCtl ["--help"] = pure (CtlExit 0 ctlHelp "")
-runCtl ["-h"] = pure (CtlExit 0 ctlHelp "")
-runCtl ["--version"] = pure (CtlExit 0 ("haskoki-ctl " ++ CURRENT_PACKAGE_VERSION ++ "\n") "")
-runCtl ("config" : "check" : rest) = do
+runCtl = runCtlWith (pure (Right []))
+
+-- | 'runCtl' with the action that starts the module for @config check@
+-- ('startModule' in the program; a test has no module to load).
+runCtlWith :: IO (Either String [String]) -> [String] -> IO CtlExit
+runCtlWith _ ["--help"] = pure (CtlExit 0 ctlHelp "")
+runCtlWith _ ["-h"] = pure (CtlExit 0 ctlHelp "")
+runCtlWith _ ["--version"] = pure (CtlExit 0 ("haskoki-ctl " ++ CURRENT_PACKAGE_VERSION ++ "\n") "")
+runCtlWith start ("config" : "check" : rest) = do
   case flag "--config" rest of
     Nothing -> pure (CtlExit 2 "" "config check needs --config FILE\n")
     Just path -> do
       eCfg <- loadConfigFileNoting path
       case eCfg of
-        Left err -> pure (CtlExit 1 "" ("config-invalid: " ++ show err ++ "\n"))
-        Right (cfg, notes) -> do
-          labels <- storedLabelNotes cfg
-          pure (CtlExit 0 (unlines ("config-ok" : notes ++ map ("note: " ++) labels)) "")
-runCtl ("config" : "init" : rest) = toCtlExit <$> initCommand rest
-runCtl ("token" : "new" : rest) = toCtlExit <$> tokenNewCommand rest
-runCtl ("token" : "show" : rest) = toCtlExit <$> tokenShowCommand rest
-runCtl ("token" : "reset" : rest) = toCtlExit <$> tokenResetCommand rest
-runCtl ("capabilities" : rest) = do
+        Left err -> refused ("config-invalid", renderConfigError path err)
+        Right (cfg, notes) -> storeProblem cfg >>= \eStore -> case eStore of
+          Left problem -> refused problem
+          Right more -> start >>= \started -> pure $ case started of
+            Left why -> CtlExit 1 "" ("module-does-not-start: " ++ why ++ "\n")
+            Right rest' -> CtlExit 0 (unlines ("config-ok" : notes ++ map ("note: " ++) (more ++ rest'))) ""
+  where refused (tag, why) = pure (CtlExit 1 "" (tag ++ ": " ++ why ++ "\n"))
+runCtlWith _ ("config" : "init" : rest) = toCtlExit <$> initCommand rest
+runCtlWith _ ("token" : "new" : rest) = toCtlExit <$> tokenNewCommand rest
+runCtlWith _ ("token" : "show" : rest) = toCtlExit <$> tokenShowCommand rest
+runCtlWith _ ("token" : "reset" : rest) = toCtlExit <$> tokenResetCommand rest
+runCtlWith _ ("capabilities" : rest) = do
   case flag "--config" rest of
     Nothing -> pure (CtlExit 2 "" "capabilities needs --config FILE\n")
     Just path -> do
       eCfg <- loadConfigFile path
       case eCfg of
-        Left err -> pure (CtlExit 1 "" ("config-invalid: " ++ show err ++ "\n"))
+        Left err -> pure (CtlExit 1 "" ("config-invalid: " ++ renderConfigError path err ++ "\n"))
         Right cfg -> pure (CtlExit 0
           (if "--json" `elem` rest then capabilitiesJson cfg else capabilitiesReport cfg) "")
-runCtl ("doctor" : rest) = pure (toCtlExit (doctorCommand rest))
-runCtl ("store" : "inspect" : rest) = do
+runCtlWith _ ("doctor" : rest) = pure (toCtlExit (doctorCommand rest))
+runCtlWith _ ("store" : "inspect" : rest) = do
   case flag "--path" rest of
     Nothing -> pure (CtlExit 2 "" "store inspect needs --path FILE\n")
     Just path -> inspectStore path
-runCtl ("store" : "reset" : rest) = do
+runCtlWith _ ("store" : "reset" : rest) = do
   case flag "--path" rest of
     Nothing -> pure (CtlExit 2 "" "store reset needs --path FILE\n")
     Just path -> resetStore path ("--confirm-demo-reset" `elem` rest)
-runCtl ("store" : "unlock" : rest) = do
+runCtlWith _ ("store" : "unlock" : rest) = do
   case flag "--path" rest of
     Nothing -> pure (CtlExit 2 "" "store unlock needs --path FILE\n")
     Just path -> unlockStore path
-runCtl ("store" : "check" : rest) = toCtlExit <$> storeCheckCommand rest
-runCtl ("store" : "migrate" : rest) = toCtlExit <$> storeMigrateCommand rest
-runCtl ("live" : rest) = toCtlExit <$> liveCommand rest
-runCtl [] = pure (CtlExit 2 "" ctlHelp)
-runCtl unknown = pure (CtlExit 2 "" ("unknown command: " ++ unwords unknown ++ "\n" ++ ctlHelp))
+runCtlWith _ ("store" : "check" : rest) = toCtlExit <$> storeCheckCommand rest
+runCtlWith _ ("store" : "migrate" : rest) = toCtlExit <$> storeMigrateCommand rest
+runCtlWith _ ("live" : rest) = toCtlExit <$> liveCommand rest
+runCtlWith _ [] = pure (CtlExit 2 "" ctlHelp)
+runCtlWith _ unknown = pure (CtlExit 2 "" ("unknown command: " ++ unwords unknown ++ "\n" ++ ctlHelp))
 
 toCtlExit :: (Int, String, String) -> CtlExit
 toCtlExit (code, out, err) = CtlExit code out err
