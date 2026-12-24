@@ -522,6 +522,7 @@ cat > "$TMPD/mechanisms-override.toml" <<'EOF'
 shape = "sign_additional_context"
 mechanisms = [
     0x002E,  # CKM_SLH_DSA (optional -- hedge mode, same struct as ML-DSA)
+    0x403C,  # CKM_ML_DSA_EXTERNAL_MU (optional -- hedge mode, same struct)
 ]
 
 [[params]]
