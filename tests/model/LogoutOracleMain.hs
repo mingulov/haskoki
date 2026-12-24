@@ -419,29 +419,23 @@ caseMatrix = do
     checkHandles m0 m1 (oo, hs)
       | oracleSurvivesLogout slot0 oo = mapM_ (checkOne m0 m1 oo) hs
       | otherwise = do
-          -- Destroyed bindings are retained stale, never deleted.
-          mapM_ (checkRetained m1) hs
-          mapM_ (checkDangling m1) hs
+          -- Dead bindings are deleted.
+          mapM_ (checkDeleted m1) hs
     checkOne :: Model -> Model -> OracleObject -> ExternalHandle -> IO ()
     checkOne m0 m1 oo h = do
       assertEqual ("handle freshness: " ++ show h)
-        (Just (not (oracleHandleStale slot0 oo)))
+        (if oracleHandleStale slot0 oo then Nothing else Just True)
         (bindingFreshIn m1 h)
       -- Bindings the oracle predicts fresh are byte-identical.
       if oracleHandleStale slot0 oo
-        then pure ()
+        then checkDeleted m1 h
         else assertEqual ("untouched binding: " ++ show h)
           (Map.lookup h (mHandles m0))
           (Map.lookup h (mHandles m1))
-    checkRetained :: Model -> ExternalHandle -> IO ()
-    checkRetained m h =
-      assertBool ("destroyed binding retained: " ++ show h)
-        (Map.member h (mHandles m))
-    checkDangling :: Model -> ExternalHandle -> IO ()
-    checkDangling m h =
-      assertEqual ("destroyed binding dangling: " ++ show h)
-        Nothing
-        (bindingFreshIn m h)
+    checkDeleted :: Model -> ExternalHandle -> IO ()
+    checkDeleted m h =
+      assertBool ("dead binding deleted: " ++ show h)
+        (Map.notMember h (mHandles m))
 
 -- | Cached operations bound to a private key on the logout slot
 -- retire; the unkeyed digest, the public-key verify, and the
@@ -556,23 +550,12 @@ caseWalkthrough = do
   assertEqual "step 5: session public" (Just LoginPublic) (sessionLoginOf m4 sid)
   assertEqual "step 5: token logged out" (Just False) (tokenLoggedIn m4 slot0)
   -- Step 6: after re-login the object stays gone and no find
-  -- rebinds it: every binding still naming the destroyed id is one
-  -- of the retained stale ones.
+  -- rebinds it: no binding names the destroyed id.
   m5 <- loginAs m4 sid
   assertEqual "step 6: still gone" Nothing (findOidByLabel m5 "walk")
   (_, m6) <- runCommit m5 (findReq sid [label "walk"])
   assertEqual "step 6: gone after find" Nothing (findOidByLabel m6 "walk")
-  let postBindings = sort
-        [ h
-        | (h, b) <- Map.toList (mHandles m6)
-        , hbObject b == oid
-        ]
-  assertEqual "step 6: no new bindings" (sort (map fst preBindings)) postBindings
-  mapM_ (checkStale m6) postBindings
-  where
-    checkStale :: Model -> ExternalHandle -> IO ()
-    checkStale m h =
-      assertEqual ("walkthrough: binding stale: " ++ show h) Nothing (bindingFreshIn m h)
+  assertEqual "step 6: no bindings" [] (bindingsFor m6 oid)
 
 -- | After logout and re-login, the surviving private token object
 -- re-discovers under a fresh handle, the public handle is stable,
@@ -600,12 +583,7 @@ caseRediscovery = do
   assertEqual "public handle stable" pubBefore pubAfter
   (_, m5) <- runCommit m4 (findReq a [label "priv-sess-a"])
   assertEqual "destroyed object stays gone" Nothing (findOidByLabel m5 "priv-sess-a")
-  let sessAfter = sort
-        [ h
-        | (h, b) <- Map.toList (mHandles m5)
-        , hbObject b == sessOid
-        ]
-  assertEqual "destroyed object gains no bindings" sessBefore sessAfter
+  assertEqual "destroyed object has no bindings" [] (bindingsFor m5 sessOid)
   where
     checkFresh :: Model -> ExternalHandle -> IO ()
     checkFresh m h =

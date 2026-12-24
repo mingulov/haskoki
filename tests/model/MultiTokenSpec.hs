@@ -32,7 +32,7 @@ import System.Directory
   )
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Ctl (CtlExit (..), runCtl)
 import Haskoki.Engine.Backend
@@ -70,7 +70,7 @@ import Haskoki.FFI.Standard
   , openStdInstance
   , tokenIdForSlot
   )
-import Haskoki.Model (Model (..))
+import Haskoki.Model (HandleBinding (..), Model (..), addToken, emptyModel)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.SlotEvents (SlotDefinition (..), newSlotEvents)
 import Haskoki.Runtime.Async (newAsyncTable)
@@ -92,9 +92,9 @@ import Haskoki.Runtime.Lifecycle
   , seatToken
   , snapshotModel
   )
-import Haskoki.Runtime.Storage (TokenRecord (..))
+import Haskoki.Runtime.Storage (StoreNews (..), TokenRecord (..), applyNews)
 import Haskoki.Session (TokenAuth (..), tokenAuthNew)
-import Haskoki.Types (Generation (..), Outcome (..), SlotId (..), TokenId (..))
+import Haskoki.Types (ExternalHandle (..), Generation (..), ObjectId (..), Outcome (..), SlotId (..), TokenId (..))
 
 spec :: TestTree
 spec = testGroup "Multi-token"
@@ -129,7 +129,21 @@ spec = testGroup "Multi-token"
   , testCase "user-locked token: correct-SO reinit still resets" caseReinitUserLockedCorrectPinResets
   , testCase "user-locked token: wrong-SO reinit strikes the SO role" caseReinitUserLockedWrongPinStrikes
   , testCase "SO-locked token: wrong-SO reinit denies locked" caseReinitSoLockedWrongPinDeniesLocked
+  , testCase "an object destroyed by another process leaves no handle" caseForeignDestroyDropsHandle
   ]
+
+caseForeignDestroyDropsHandle :: IO ()
+caseForeignDestroyDropsHandle = do
+  let slot = SlotId 0
+      tid = TokenId 1
+      model = (addToken emptyModel slot)
+        { mHandles = Map.singleton (ExternalHandle 7) (HandleBinding (ObjectId 1) (Generation 1))
+        , mNextHandle = 8
+        }
+      news = StoreNews [(TokenRecord tid slot (Generation 1) "t" tokenAuthNew, [])] [] []
+  after <- either (assertFailure . show) pure (applyNews (Map.singleton slot tid) news model)
+  assertEqual "bindings" Map.empty (mHandles after)
+  assertEqual "its number is not given again" 8 (mNextHandle after)
 
 fixturePath :: FilePath
 fixturePath = "tests/ops/fixtures/multi-token.toml"
