@@ -244,7 +244,6 @@ library haskoki-internal
     Haskoki.Engine.Computed
     Haskoki.Engine.Driver
     Haskoki.Engine.Driver.Aead
-    Haskoki.Engine.Driver.AuthWrap
     Haskoki.Engine.Driver.ByteOps
     Haskoki.Engine.Driver.CbcMac
     Haskoki.Engine.Driver.Cipher
@@ -433,7 +432,6 @@ foreign-library haskoki
     Haskoki.Engine.Computed
     Haskoki.Engine.Driver
     Haskoki.Engine.Driver.Aead
-    Haskoki.Engine.Driver.AuthWrap
     Haskoki.Engine.Driver.ByteOps
     Haskoki.Engine.Driver.CbcMac
     Haskoki.Engine.Driver.Cipher

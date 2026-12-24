@@ -51,6 +51,13 @@ their full MAC length and then work as without a parameter.
 ChaCha20-Poly1305 without parameters answer `CKR_MECHANISM_INVALID`, because NSS then
 uses `C_EncryptInit` and `C_DecryptInit`.
 
+`C_WrapKeyAuthenticated` and `C_UnwrapKeyAuthenticated` work with AES-GCM and AES-CCM
+and `CK_GCM_MESSAGE_PARAMS` or `CK_CCM_MESSAGE_PARAMS`: the wrapped key is the
+ciphertext alone, and the tag goes through the structure. The IV can be the caller's,
+`CKG_GENERATE` or `CKG_GENERATE_RANDOM`; a counter generator answers
+`CKR_MECHANISM_PARAM_INVALID`, because a wrap has no operation to count in.
+`C_WrapKey` does not take AES-GCM or AES-CCM, so they do not have `CKF_WRAP`.
+
 ## Profiles
 
 Each token has read-only `CKO_PROFILE` objects for the profiles that it fulfils:

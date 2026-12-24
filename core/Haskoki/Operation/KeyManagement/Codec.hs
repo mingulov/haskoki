@@ -163,7 +163,8 @@ decodeGenArgs bs = case BS.uncons bs of
     | otherwise -> Nothing
   _ -> Nothing
 
--- | Frame authenticated-wrap parameters: @ivLen:u32be iv aad@.
+-- | Frame authenticated-wrap parameters: @len:u32be params aad@, with
+-- the mechanism's message parameters ('encodeAeadMessage').
 encodeWrapParams :: ByteString -> ByteString -> ByteString
 encodeWrapParams iv aad = u32be (BS.length iv) <> iv <> aad
 

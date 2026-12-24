@@ -16,6 +16,7 @@ authentication failure on a verify-shaped call is a verdict
 {-# LANGUAGE OverloadedStrings #-}
 module OperationSmokeSpec (spec) where
 
+import Control.Monad (forM_)
 import qualified Data.ByteString as BS
 import Data.Bits (xor)
 import Data.ByteString (ByteString)
@@ -41,7 +42,7 @@ import Haskoki.Engine.Backend
   , SigSpec (..)
   , UnsaveableReason (..)
   )
-import Haskoki.Engine.Driver (KeyResolver, authWrapLengthsOk, drainReleases, runEffect)
+import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.Engine.Synthetic (Synthetic)
 import Haskoki.Model
@@ -168,8 +169,6 @@ spec = testGroup "operations over the real backend"
   , testCase "recover refuses non-pair mechanisms at the driver" caseRecoverRefusesNonPair
   , testCase "sign-recover empty input pins the pair verdicts" caseRecoverEmptyInput
   , testCase "auth-wrap tag binds the IV at the driver" caseAuthWrapIvBinds
-  , testCase "auth-wrap length guard bounds the u32 frame" caseAuthWrapLengthGuard
-  , testCase "auth-wrap ordinary sizes pass the guard" caseAuthWrapOrdinarySizesPass
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1962,81 +1961,31 @@ caseRecoverEmptyInput = withBackend $ \env -> do
   assertEqual "pkcs empty recovers empty" BS.empty rec
 
 -- | Authenticated wrap binds the IV at the driver: the same-IV
--- unwrap round-trips, while a different valid-length IV (or AAD)
--- fails tag verification with 'CryptoAuthFailed'. Runs over both
--- backends through the production driver ('runEffect').
+-- unwrap round-trips, while a different IV (or AAD) fails tag
+-- verification with 'CryptoAuthFailed'. Runs over both backends
+-- through the production driver ('runEffect').
 caseAuthWrapIvBinds :: IO ()
 caseAuthWrapIvBinds = do
   withBackend $ \env -> check "openssl" (runEffect env keyFor)
   withSynth "7" $ \env -> check "synthetic" (runEffect env keyFor)
   where
-    iv = BS.replicate 16 0x1B
-    iv2 = BS.replicate 16 0xE4
+    frame byte = encodeWrapParams (encodeGcmParams (BS.replicate 12 byte) "" 16)
     aad = "engine-aad"
-    padded = "0123456789abcdef0123456789abcdef"
+    material = "0123456789abcdef0123456789abcdef"
     check tag run = do
       blob <- do
-        res <- run (FxAuthWrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) padded)
+        res <- run (FxAuthWrap gcmMech (Just aesOid) (frame 0x1B aad) material)
         case res of
           GotBytes b -> pure b
           other -> assertFailure (tag ++ ": wrap must answer bytes, got: " ++ show other)
             >> undefined
-      assertEqual (tag ++ ": blob is ct plus 32-byte tag") 64 (BS.length blob)
-      same <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) blob)
+      assertEqual (tag ++ ": blob is ct plus 16-byte tag") 48 (BS.length blob)
+      same <- run (FxAuthUnwrap gcmMech (Just aesOid) (frame 0x1B aad) blob)
       case same of
-        GotBytes back -> assertEqual (tag ++ ": same IV round-trips") padded back
+        GotBytes back -> assertEqual (tag ++ ": same IV round-trips") material back
         other -> assertFailure (tag ++ ": same-IV unwrap must answer bytes, got: " ++ show other)
-      diff <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv2 aad) blob)
-      case diff of
-        GotCryptoError (CryptoAuthFailed _) -> pure ()
-        other -> assertFailure (tag ++ ": wrong-IV unwrap must fail closed, got: " ++ show other)
-      noAad <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv "wrong-aad") blob)
-      case noAad of
-        GotCryptoError (CryptoAuthFailed _) -> pure ()
-        other -> assertFailure (tag ++ ": wrong-AAD unwrap must fail closed, got: " ++ show other)
-
--- | The tag-input length guard ('authWrapLengthsOk') keeps every
--- field below 2^32, the first length the u32 frame cannot
--- represent. Lengths only — no 4 GiB buffer: each position is
--- probed at the boundary (just under passes, at the bound
--- refuses) and far past it.
-caseAuthWrapLengthGuard :: IO ()
-caseAuthWrapLengthGuard = do
-  let below = 4294967295 -- 2^32 - 1
-      bound = 4294967296 -- 2^32
-  assertBool "ordinary sizes pass" (authWrapLengthsOk 16 10 32)
-  assertBool "empty fields pass" (authWrapLengthsOk 0 0 0)
-  assertBool "iv just under passes" (authWrapLengthsOk below 0 0)
-  assertBool "aad just under passes" (authWrapLengthsOk 0 below 0)
-  assertBool "body just under passes" (authWrapLengthsOk 0 0 below)
-  assertBool "iv at bound refuses" (not (authWrapLengthsOk bound 0 0))
-  assertBool "aad at bound refuses" (not (authWrapLengthsOk 0 bound 0))
-  assertBool "body at bound refuses" (not (authWrapLengthsOk 0 0 bound))
-  assertBool "huge iv refuses" (not (authWrapLengthsOk maxBound 0 0))
-  assertBool "huge aad refuses" (not (authWrapLengthsOk 0 maxBound 0))
-  assertBool "huge body refuses" (not (authWrapLengthsOk 0 0 maxBound))
-
--- | Ordinary sizes pass the guarded boundary end to end: wrap
--- then unwrap through the production driver ('runEffect')
--- round-trips on the synthetic backend (either leg refusing
--- with the bad-param cell would answer 'GotCryptoError'
--- instead of bytes).
-caseAuthWrapOrdinarySizesPass :: IO ()
-caseAuthWrapOrdinarySizesPass = withSynth "7" $ \env -> do
-  let run = runEffect env keyFor
-      iv = BS.replicate 16 0x1B
-      aad = "engine-aad"
-      padded = "0123456789abcdef0123456789abcdef"
-  blob <- do
-    res <- run (FxAuthWrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) padded)
-    case res of
-      GotBytes b -> pure b
-      other -> assertFailure ("wrap must answer bytes, got: " ++ show other)
-        >> undefined
-  back <- do
-    res <- run (FxAuthUnwrap aesCbcMech (Just aesOid) (encodeWrapParams iv aad) blob)
-    case res of
-      GotBytes b -> pure b
-      other -> assertFailure ("unwrap must answer bytes, got: " ++ show other)
-        >> undefined
-  assertEqual "ordinary sizes round-trip" padded back
+      forM_ [("IV", frame 0xE4 aad), ("AAD", frame 0x1B "wrong-aad")] $ \(what, p) -> do
+        res <- run (FxAuthUnwrap gcmMech (Just aesOid) p blob)
+        case res of
+          GotCryptoError (CryptoAuthFailed _) -> pure ()
+          other -> assertFailure (tag ++ ": wrong-" ++ what ++ " unwrap must fail closed, got: " ++ show other)

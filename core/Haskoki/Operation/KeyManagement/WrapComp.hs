@@ -5,6 +5,7 @@ Imports Wrap (key readers, blob geometry) and the leaves.
 Imported by the shell dispatchers; the auth planners are
 re-exported via the shell.
 -}
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Operation.KeyManagement.WrapComp
   ( planAesKwPkcs7WrapKey
@@ -17,6 +18,7 @@ module Haskoki.Operation.KeyManagement.WrapComp
   , planAuthUnwrapKey
   ) where
 
+import Data.Maybe (isNothing)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -40,7 +42,15 @@ import Haskoki.Outcome
   , Rejection (..)
   , StateDelta (..)
   )
+import Haskoki.Recipe.Ccm (ccmRecipeFor)
 import Haskoki.Recipe.Ecdh (ecdhSecretWidth)
+import Haskoki.Recipe.Gcm (gcmRecipeFor)
+import Haskoki.Recipe.MessageAead
+  ( AeadMessage (..)
+  , IvSource (..)
+  , decodeAeadMessage
+  , encodeAeadMessage
+  )
 import Haskoki.Recipe.WrapCompRsa
   ( wrapCompRsaAesBytes
   , wrapCompRsaKekFits
@@ -327,30 +337,39 @@ planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl =
               _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "RSA unwrap takes framed OAEP parameters with a served AES strength")
 
--- | Plan one authenticated wrap: like 'planWrapKey', but the blob
--- binds the IV and the associated data under a 32-byte tag (the
--- driver tags @ivLen:u32be iv aadLen:u32be aad ct@), so the
--- answered length is the padded length plus 32.
+-- | The AES-GCM or AES-CCM message parameters of an authenticated wrap.
+-- The IV is in them already; the data length that CCM needs is that of
+-- the key, which the token knows and the caller need not say.
+authWrapParams
+  :: MechanismId -> ByteString -> Either KeyDeny (Int -> ByteString, Int)
+authWrapParams mech params
+  | isNothing (gcmRecipeFor mech), isNothing (ccmRecipeFor mech) =
+      Left (KeyDeny CKR_MECHANISM_INVALID
+        ("not an authenticated wrap mechanism: " ++ show mech))
+  | otherwise = case decodeAeadMessage mech params of
+      Just msg@(AeadMessage _ tagLen _ IvGiven) ->
+        Right (\n -> encodeAeadMessage mech msg { amDataLen = n }, tagLen)
+      _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
+        "authenticated wrap needs the message parameters of the mechanism")
+
+-- | Plan one authenticated wrap (PKCS#11 v3.2 sections 5.18.6, 6.13.3
+-- and 6.13.5): the effect answers the ciphertext of the key with the tag
+-- behind it; the C entry hands the two out separately, and the answered
+-- length counts both.
 planAuthWrapKey
   :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ExternalHandle -> ByteString -> OutputIntent
   -> KeyPlan
-planAuthWrapKey model st mech iv wrapH targetH aad intent
+planAuthWrapKey model st mech params wrapH targetH aad intent
   | pinExpired model st = KeyDenied (KeyDeny CKR_PIN_EXPIRED "the user PIN must be changed first")
-  | mech /= aesCbcMech =
-      KeyDenied (KeyDeny CKR_MECHANISM_INVALID
-        ("not a wrap mechanism: " ++ show mech))
-  | BS.length iv /= 16 =
-      KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC wrap needs a 16-byte IV")
-  | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
+  | otherwise = case authWrapParams mech params of
       Left deny -> KeyDenied deny
-      Right (wrapOid, _) -> case withWrapTarget model st targetH of
+      Right (framed, tagLen) -> case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
         Left deny -> KeyDenied deny
-        Right mat -> case padPkcs7 16 mat of
-          Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
-            "wrap payload escapes the PKCS#7 range")
-          Just padded ->
-            let blobLen = BS.length padded + 32
+        Right (wrapOid, _) -> case withWrapTarget model st targetH of
+          Left deny -> KeyDenied deny
+          Right mat ->
+            let blobLen = BS.length mat + tagLen
                 lenOut = NativeOutput (RegionBytes "wrapped" intent)
                   (encodeValue (ValULong (fromIntegral blobLen)))
             in case intent of
@@ -372,18 +391,19 @@ planAuthWrapKey model st mech iv wrapH targetH aad intent
                     , rejCause = Nothing
                     })
                 | otherwise -> KeyEffect (PwBlobOut "wrapped" WrapAuthenticated)
-                    (FxAuthWrap mech (Just wrapOid) (encodeWrapParams iv aad) padded)
+                    (FxAuthWrap mech (Just wrapOid)
+                       (encodeWrapParams (framed (BS.length mat)) aad) mat)
 
--- | Plan one authenticated unwrap: like 'planUnwrapKey', with the
--- IV and associated data the tag is verified against (a
--- different valid-length IV fails verification: the tag binds
--- it). Admission gates last (parse-first): mechanism, IV, blob,
--- key, template, then the bound check just before the effect.
+-- | Plan one authenticated unwrap: like 'planUnwrapKey'; the blob is the
+-- wrapped key with the tag of the caller behind it, and the tag is
+-- verified over it, the IV and the associated data. Admission gates last
+-- (parse-first): mechanism, parameters, blob, key, template, then the
+-- bound check just before the effect.
 planAuthUnwrapKey
   :: Rules -> Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> ByteString -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planAuthUnwrapKey rules model st mech iv wrapH blob aad tmpl =
+planAuthUnwrapKey rules model st mech params wrapH blob aad tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
@@ -392,22 +412,18 @@ planAuthUnwrapKey rules model st mech iv wrapH blob aad tmpl =
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
   where
-    validated
-      | mech /= aesCbcMech =
-          Left (KeyDeny CKR_MECHANISM_INVALID
-            ("not a wrap mechanism: " ++ show mech))
-      | BS.length iv /= 16 =
-          Left (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC unwrap needs a 16-byte IV")
-      | BS.length blob < 32 || (BS.length blob - 32) `mod` 16 /= 0 =
-          Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "authenticated blob has a bad length")
-      | not (any ((== AttrKeyType) . fst) tmpl) =
+    validated = authWrapParams mech params >>= \(framed, tagLen) -> if
+      | BS.length blob <= tagLen ->
+          Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "wrapped key is empty")
+      | not (any ((== AttrKeyType) . fst) tmpl) ->
           Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
             "unwrap template must name the key type")
-      | otherwise = case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
+      | otherwise -> case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
           Left deny -> Left deny
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
               ( PwUnwrap (pendingFromAttrs st (stampUnwrapped attrs)) WrapAuthenticated
-              , FxAuthUnwrap mech (Just wrapOid) (encodeWrapParams iv aad) blob
+              , FxAuthUnwrap mech (Just wrapOid)
+                  (encodeWrapParams (framed (BS.length blob - tagLen)) aad) blob
               )

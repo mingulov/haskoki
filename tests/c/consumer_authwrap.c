@@ -1,29 +1,8 @@
 /* tests/c/consumer_authwrap.c -- C_WrapKeyAuthenticated /
- * C_UnwrapKeyAuthenticated live pins.
- *
- * Drives the routed 3.2 authenticated-wrap entries through the built
- * shared module: AES-CBC wrap with associated data, the
- * query/short/sufficient wrap legs, the unwrap round-trip, and every
- * typed refusal (mechanism, IV, AAD/tag binding, key marks, template,
- * blob framing).
- *
- * Scenario (3.2 table; the entries exist only there):
- *   - AES-256 wrapping key (WRAP+UNWRAP) and an extractable AES-128
- *     target mint via C_GenerateKey
- *   - NULL out-buffer queries the blob length (64: 16 bytes pad to
- *     32, plus the 32-byte tag); the query leaves the target key
- *     untouched (value read back before and after agrees)
- *   - short buffer is CKR_BUFFER_TOO_SMALL with the length
- *   - sufficient buffer lands 64 bytes
- *   - unwrap with the same AAD recovers the target value byte for byte
- *   - wrong AAD, a tampered blob, a different valid-length IV, or
- *     the wrong wrapping key unwraps to CKR_WRAPPED_KEY_INVALID
- *     with no object minted
- *   - NULL mechanism is CKR_ARGUMENTS_BAD on both entries
- *   - a non-CBC mechanism is CKR_MECHANISM_INVALID
- *   - a short IV is CKR_MECHANISM_PARAM_INVALID
- *   - a misframed blob is CKR_WRAPPED_KEY_LEN_RANGE
- *   - a template without the key type is CKR_TEMPLATE_INCOMPLETE
+ * C_UnwrapKeyAuthenticated with AES-GCM and AES-CCM and the message
+ * parameters of PKCS#11 3.2 (5.18.6, 5.18.7, 6.13.3, 6.13.5): the
+ * wrapped key is the ciphertext alone, the tag goes through the
+ * structure.
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives it through the pinned 3.2
@@ -127,284 +106,233 @@ static void write_config(void) {
   }
 }
 
-typedef CK_RV (*fn_open_session)(CK_SLOT_ID, CK_FLAGS, CK_VOID_PTR,
-                                CK_NOTIFY, CK_SESSION_HANDLE_PTR);
-typedef CK_RV (*fn_close_session)(CK_SESSION_HANDLE);
-typedef CK_RV (*fn_generate_key)(CK_SESSION_HANDLE, CK_MECHANISM_PTR,
-                                CK_ATTRIBUTE_PTR, CK_ULONG,
-                                CK_OBJECT_HANDLE_PTR);
-typedef CK_RV (*fn_get_attr)(CK_SESSION_HANDLE, CK_OBJECT_HANDLE,
-                            CK_ATTRIBUTE_PTR, CK_ULONG);
-typedef CK_RV (*fn_wrap_auth)(CK_SESSION_HANDLE, CK_MECHANISM_PTR,
-                             CK_OBJECT_HANDLE, CK_OBJECT_HANDLE,
-                             CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR,
-                             CK_ULONG_PTR);
-typedef CK_RV (*fn_unwrap_auth)(CK_SESSION_HANDLE, CK_MECHANISM_PTR,
-                               CK_OBJECT_HANDLE, CK_BYTE_PTR, CK_ULONG,
-                               CK_ATTRIBUTE_PTR, CK_ULONG, CK_BYTE_PTR,
-                               CK_ULONG, CK_OBJECT_HANDLE_PTR);
-typedef CK_RV (*fn_get_slot_list)(CK_BBOOL, CK_SLOT_ID_PTR, CK_ULONG_PTR);
+/* Known answers from Python `cryptography` 50 (AESGCM and AESCCM,
+ * 16-byte tag): key 00..1f, plaintext 40..4f, IV 00..0b, CCM nonce
+ * 00..0a, AAD "authwrap-aad". */
+static const CK_BYTE kat_gcm_ct[16] = {
+  0x07, 0x43, 0x94, 0x58, 0x81, 0xa0, 0x84, 0x5c,
+  0xc5, 0x08, 0xdd, 0xc0, 0xfd, 0xa4, 0x36, 0x22 };
+static const CK_BYTE kat_gcm_tag[16] = {
+  0xb6, 0x8e, 0x88, 0xec, 0xdd, 0xd4, 0xe3, 0x78,
+  0x1c, 0x50, 0x8f, 0x6b, 0xdf, 0xfb, 0x36, 0x32 };
+static const CK_BYTE kat_ccm_ct[16] = {
+  0x33, 0x81, 0x53, 0x25, 0x1e, 0x05, 0xf5, 0xd3,
+  0xf7, 0xbd, 0x5c, 0xfe, 0x54, 0x8a, 0x92, 0x94 };
+static const CK_BYTE kat_ccm_tag[16] = {
+  0x31, 0xef, 0xb7, 0x9c, 0xf3, 0xb1, 0x0d, 0x0a,
+  0xac, 0x2a, 0xbc, 0x3d, 0xd5, 0x65, 0x7b, 0x83 };
 
-/* Read one CKA_VALUE into `dst` (capacity `cap`); returns the length
- * read, or (CK_ULONG)-1 on any failure. */
-static CK_ULONG read_value(const char *tag, fn_get_attr pGetAttr,
-                           CK_SESSION_HANDLE sess, CK_OBJECT_HANDLE h,
-                           CK_BYTE_PTR dst, CK_ULONG cap) {
-  CK_ATTRIBUTE q[1];
-  CK_RV rv;
-  q[0].type = CKA_VALUE;
-  q[0].pValue = dst;
-  q[0].ulValueLen = cap;
-  rv = pGetAttr(sess, h, q, 1);
-  if (rv != CKR_OK) {
-    printf("crypto: FAIL: %s: value read failed (0x%lx)\n", tag,
-           (unsigned long)rv);
-    g_failures++;
-    return (CK_ULONG)-1;
-  }
-  return q[0].ulValueLen;
+static CK_BYTE aad[] = { 'a', 'u', 't', 'h', 'w', 'r', 'a', 'p',
+                         '-', 'a', 'a', 'd' };
+static CK_BYTE wrongAad[] = { 'w', 'r', 'o', 'n', 'g' };
+
+static CK_OBJECT_CLASS ckcls = CKO_SECRET_KEY;
+static CK_KEY_TYPE akt = CKK_AES;
+static CK_BBOOL bFalse = CK_FALSE, bTrue = CK_TRUE;
+
+static CK_OBJECT_HANDLE import_aes(CK_FUNCTION_LIST_3_2_PTR f,
+                                   CK_SESSION_HANDLE sess, CK_BYTE first,
+                                   CK_ULONG len) {
+  CK_BYTE value[32];
+  CK_ULONG i;
+  CK_OBJECT_HANDLE h = 0;
+  CK_ATTRIBUTE t[] = {
+    { CKA_CLASS, &ckcls, sizeof(ckcls) },
+    { CKA_KEY_TYPE, &akt, sizeof(akt) },
+    { CKA_VALUE, value, 0 },
+    { CKA_WRAP, &bTrue, sizeof(bTrue) },
+    { CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+    { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+    { CKA_SENSITIVE, &bFalse, sizeof(bFalse) }
+  };
+  for (i = 0; i < len; i++) value[i] = (CK_BYTE)(first + i);
+  t[2].ulValueLen = len;
+  if (f->C_CreateObject(sess, t, 7, &h) != CKR_OK) return 0;
+  return h;
 }
 
-static void run_authwrap_scenario(const char *tag, fn_open_session pOpen,
-                                 fn_close_session pClose,
-                                 fn_generate_key pGenKey,
-                                 fn_get_attr pGetAttr, fn_wrap_auth pWrap,
-                                 fn_unwrap_auth pUnwrap,
-                                 fn_get_slot_list pSlots) {
+/* Unwrap; returns the CK_RV and, on success, checks the value 40..4f. */
+static CK_RV unwrap(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE sess,
+                    CK_MECHANISM_PTR m, CK_OBJECT_HANDLE key,
+                    CK_BYTE_PTR blob, CK_ULONG len, CK_BYTE_PTR a,
+                    CK_ULONG alen, int withType) {
+  CK_ATTRIBUTE t[] = {
+    { CKA_CLASS, &ckcls, sizeof(ckcls) },
+    { CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+    { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+    { CKA_KEY_TYPE, &akt, sizeof(akt) }
+  };
+  CK_BYTE back[32];
+  CK_ATTRIBUTE get = { CKA_VALUE, back, sizeof(back) };
+  CK_OBJECT_HANDLE h = 0;
+  CK_ULONG i;
+  CK_RV rv = f->C_UnwrapKeyAuthenticated(sess, m, key, blob, len, t,
+                                         withType ? 4 : 3, a, alen, &h);
+  if (rv != CKR_OK) {
+    CHECKC(h == 0, "a refused unwrap makes no object");
+    return rv;
+  }
+  rv = f->C_GetAttributeValue(sess, h, &get, 1);
+  CHECKC(rv == CKR_OK && get.ulValueLen == 16, "unwrapped key reads");
+  for (i = 0; rv == CKR_OK && i < 16 && back[i] == (CK_BYTE)(0x40 + i); i++) {
+  }
+  CHECKC(i == 16, "unwrapped key has the wrapped value");
+  return rv;
+}
+
+/* One mechanism, its structure already set for CKG_NO_GENERATE with
+ * `iv` and `tag`: the known answer, the output convention and the
+ * refusals that the tag brings. */
+static void kat(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE sess,
+                const char *name, CK_MECHANISM_PTR m, CK_BYTE_PTR iv,
+                CK_BYTE_PTR tag, const CK_BYTE *ct, const CK_BYTE *mac,
+                CK_OBJECT_HANDLE kek, CK_OBJECT_HANDLE other,
+                CK_OBJECT_HANDLE target) {
+  CK_BYTE out[64];
+  CK_ULONG n = 0;
+  CK_RV rv;
+  memset(tag, 0, 16);
+  rv = f->C_WrapKeyAuthenticated(sess, m, kek, target, aad, sizeof(aad),
+                                 NULL_PTR, &n);
+  CHECKC(rv == CKR_OK && n == 16, "%s: the query answers the key length", name);
+  CHECKC(tag[0] == 0 && tag[15] == 0, "%s: the query writes no tag", name);
+  n = 15;
+  rv = f->C_WrapKeyAuthenticated(sess, m, kek, target, aad, sizeof(aad),
+                                 out, &n);
+  CHECKC(rv == CKR_BUFFER_TOO_SMALL && n == 16, "%s: short buffer", name);
+  n = sizeof(out);
+  rv = f->C_WrapKeyAuthenticated(sess, m, kek, target, aad, sizeof(aad),
+                                 out, &n);
+  CHECKC(rv == CKR_OK && n == 16 && memcmp(out, ct, 16) == 0,
+         "%s: wrapped key as other implementations (rv=0x%lx n=%lu)", name,
+         (unsigned long)rv, (unsigned long)n);
+  CHECKC(memcmp(tag, mac, 16) == 0, "%s: tag in the structure", name);
+  CHECKC(unwrap(f, sess, m, kek, out, 16, aad, sizeof(aad), 1) == CKR_OK,
+         "%s: round trip", name);
+  CHECKC(unwrap(f, sess, m, kek, out, 16, wrongAad, sizeof(wrongAad), 1)
+             == CKR_WRAPPED_KEY_INVALID, "%s: other AAD refused", name);
+  CHECKC(unwrap(f, sess, m, other, out, 16, aad, sizeof(aad), 1)
+             == CKR_WRAPPED_KEY_INVALID, "%s: other key refused", name);
+  out[3] ^= 1;
+  CHECKC(unwrap(f, sess, m, kek, out, 16, aad, sizeof(aad), 1)
+             == CKR_WRAPPED_KEY_INVALID, "%s: changed blob refused", name);
+  out[3] ^= 1;
+  tag[3] ^= 1;
+  CHECKC(unwrap(f, sess, m, kek, out, 16, aad, sizeof(aad), 1)
+             == CKR_WRAPPED_KEY_INVALID, "%s: changed tag refused", name);
+  tag[3] ^= 1;
+  iv[3] ^= 1;
+  CHECKC(unwrap(f, sess, m, kek, out, 16, aad, sizeof(aad), 1)
+             == CKR_WRAPPED_KEY_INVALID, "%s: other IV refused", name);
+  iv[3] ^= 1;
+  CHECKC(unwrap(f, sess, m, kek, out, 0, aad, sizeof(aad), 1)
+             == CKR_WRAPPED_KEY_LEN_RANGE, "%s: empty blob refused", name);
+  CHECKC(unwrap(f, sess, m, kek, out, 16, aad, sizeof(aad), 0)
+             == CKR_TEMPLATE_INCOMPLETE, "%s: typeless template refused", name);
+}
+
+static void run_authwrap_scenario(CK_FUNCTION_LIST_3_2_PTR f) {
   CK_SESSION_HANDLE sess = 0;
-  CK_OBJECT_CLASS ckcls = CKO_SECRET_KEY;
-  CK_KEY_TYPE akt = CKK_AES;
-  CK_ULONG vlen32 = 32, vlen16 = 16;
-  CK_BBOOL bFalse = CK_FALSE, bTrue = CK_TRUE;
-  CK_OBJECT_HANDLE wrapKey = 0, wrapKey2 = 0, targetKey = 0;
-  CK_OBJECT_HANDLE recovered = 0, probe = 0;
-  CK_BYTE iv[16];
-  CK_BYTE iv2[16];
-  CK_BYTE blob[96];
-  CK_BYTE tampered[96];
-  CK_BYTE before[32], after[32], back[32];
-  CK_ULONG blobLen = 0, beforeLen = 0, afterLen = 0, backLen = 0;
-  CK_MECHANISM wm, badMech, shortIv, wm2;
-  CK_MECHANISM kgm;
-  CK_BYTE shortIvBytes[8];
-  static const CK_BYTE aad[] = { 'a', 'u', 't', 'h', 'w', 'r', 'a', 'p',
-                                 '-', 'a', 'a', 'd' };
-  static const CK_BYTE wrongAad[] = { 'w', 'r', 'o', 'n', 'g', '-', 'a',
-                                      'a', 'd', '!', '!', '!' };
-  CK_ATTRIBUTE getT[1];
+  CK_SLOT_ID slots[8];
+  CK_ULONG nslots = 8, n;
+  CK_OBJECT_HANDLE kek, other, target;
+  CK_BYTE iv[12], iv2[12], tag[16], out[64], out2[64];
+  CK_GCM_MESSAGE_PARAMS gcm;
+  CK_CCM_MESSAGE_PARAMS ccm;
+  CK_MECHANISM mg = { CKM_AES_GCM, &gcm, sizeof(gcm) };
+  CK_MECHANISM mc = { CKM_AES_CCM, &ccm, sizeof(ccm) };
+  CK_MECHANISM bad;
+  CK_ULONG i;
   CK_RV rv;
 
-  if (pWrap == NULL || pUnwrap == NULL) {
-    CHECKM(g_isProxy, "%s: NULL auth-wrap slots only behind the shim",
-           tag);
+  if (f->C_WrapKeyAuthenticated == NULL || f->C_UnwrapKeyAuthenticated == NULL) {
+    CHECKM(g_isProxy, "NULL auth-wrap slots only behind the shim");
     return;
   }
-  CHECKC(pWrap != NULL && pUnwrap != NULL, "%s: auth-wrap slots wired",
-         tag);
+  rv = f->C_GetSlotList(CK_TRUE, slots, &nslots);
+  CHECKC(rv == CKR_OK && nslots >= 1, "slots list");
+  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                        NULL_PTR, NULL_PTR, &sess);
+  CHECKC(rv == CKR_OK, "session opens");
+  if (rv != CKR_OK) return;
+  kek = import_aes(f, sess, 0x00, 32);
+  other = import_aes(f, sess, 0x01, 32);
+  target = import_aes(f, sess, 0x40, 16);
+  CHECKC(kek && other && target, "keys import");
+  if (!kek || !other || !target) return;
 
-  memset(iv, 0x1B, sizeof(iv));
-  memset(shortIvBytes, 0x1B, sizeof(shortIvBytes));
-  rv = pOpen(0, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR,
-             &sess);
-  if (rv == CKR_SLOT_ID_INVALID) {
-    CK_SLOT_ID psl[8];
-    CK_ULONG pn = 8;
-    if (pSlots(0, psl, &pn) == CKR_OK && pn >= 1) {
-      rv = pOpen(psl[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                 NULL_PTR, NULL_PTR, &sess);
-    }
+  for (i = 0; i < 12; i++) iv[i] = (CK_BYTE)i;
+  gcm.pIv = iv;
+  gcm.ulIvLen = 12;
+  gcm.ulIvFixedBits = 0;
+  gcm.ivGenerator = CKG_NO_GENERATE;
+  gcm.pTag = tag;
+  gcm.ulTagBits = 128;
+  kat(f, sess, "GCM", &mg, iv, tag, kat_gcm_ct, kat_gcm_tag, kek, other,
+      target);
+
+  ccm.ulDataLen = 0;
+  ccm.pNonce = iv;
+  ccm.ulNonceLen = 11;
+  ccm.ulNonceFixedBits = 0;
+  ccm.nonceGenerator = CKG_NO_GENERATE;
+  ccm.pMAC = tag;
+  ccm.ulMACLen = 16;
+  kat(f, sess, "CCM", &mc, iv, tag, kat_ccm_ct, kat_ccm_tag, kek, other,
+      target);
+
+  /* The token makes the IV: it lands in the caller's buffer, only on
+   * a real wrap, and differs from call to call. */
+  gcm.ivGenerator = CKG_GENERATE;
+  memset(iv, 0, sizeof(iv));
+  n = 0;
+  rv = f->C_WrapKeyAuthenticated(sess, &mg, kek, target, NULL_PTR, 0,
+                                 NULL_PTR, &n);
+  for (i = 0; i < 12 && iv[i] == 0; i++) {
   }
-  CHECKC(rv == CKR_OK, "%s: session opens", tag);
-  if (rv != CKR_OK) {
-    return;
-  }
+  CHECKC(rv == CKR_OK && n == 16 && i == 12, "the query writes no IV");
+  n = sizeof(out);
+  rv = f->C_WrapKeyAuthenticated(sess, &mg, kek, target, NULL_PTR, 0, out, &n);
+  CHECKC(rv == CKR_OK && n == 16, "wrap with a made IV (rv=0x%lx)",
+         (unsigned long)rv);
+  memcpy(iv2, iv, 12);
+  CHECKC(unwrap(f, sess, &mg, kek, out, 16, NULL_PTR, 0, 1) == CKR_OK,
+         "unwrap with the returned IV and tag");
+  n = sizeof(out2);
+  rv = f->C_WrapKeyAuthenticated(sess, &mg, kek, target, NULL_PTR, 0, out2, &n);
+  CHECKC(rv == CKR_OK && memcmp(iv, iv2, 12) != 0, "a new IV for each wrap");
 
-  /* Mint the wrapping keys (AES-256, WRAP+UNWRAP) and one
-   * extractable AES-128 target. */
-  kgm.mechanism = CKM_AES_KEY_GEN;
-  kgm.pParameter = NULL_PTR;
-  kgm.ulParameterLen = 0;
-  {
-    CK_ATTRIBUTE wtmpl[] = {
-      { CKA_CLASS, &ckcls, sizeof(ckcls) },
-      { CKA_KEY_TYPE, &akt, sizeof(akt) },
-      { CKA_VALUE_LEN, &vlen32, sizeof(vlen32) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-      { CKA_WRAP, &bTrue, sizeof(bTrue) },
-      { CKA_UNWRAP, &bTrue, sizeof(bTrue) }
-    };
-    CK_ATTRIBUTE ttmpl[] = {
-      { CKA_CLASS, &ckcls, sizeof(ckcls) },
-      { CKA_KEY_TYPE, &akt, sizeof(akt) },
-      { CKA_VALUE_LEN, &vlen16, sizeof(vlen16) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-      { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
-      { CKA_SENSITIVE, &bFalse, sizeof(bFalse) }
-    };
-    rv = pGenKey(sess, &kgm, wtmpl, 6, &wrapKey);
-    CHECKC(rv == CKR_OK && wrapKey != 0, "%s: wrapping key mints", tag);
-    rv = pGenKey(sess, &kgm, wtmpl, 6, &wrapKey2);
-    CHECKC(rv == CKR_OK && wrapKey2 != 0 && wrapKey2 != wrapKey,
-           "%s: second wrapping key mints", tag);
-    rv = pGenKey(sess, &kgm, ttmpl, 6, &targetKey);
-    CHECKC(rv == CKR_OK && targetKey != 0, "%s: wrap target mints",
-           tag);
-  }
-  if (wrapKey == 0 || wrapKey2 == 0 || targetKey == 0) {
-    (void)pClose(sess);
-    return;
-  }
+  /* A counter has nothing to count with outside an operation: from
+   * zero each time it would repeat IVs. */
+  gcm.ivGenerator = CKG_GENERATE_COUNTER;
+  n = sizeof(out);
+  rv = f->C_WrapKeyAuthenticated(sess, &mg, kek, target, NULL_PTR, 0, out, &n);
+  CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "counter generator refused");
+  gcm.ivGenerator = CKG_NO_GENERATE;
 
-  wm.mechanism = CKM_AES_CBC;
-  wm.pParameter = iv;
-  wm.ulParameterLen = sizeof(iv);
+  gcm.pTag = NULL_PTR;
+  n = sizeof(out);
+  rv = f->C_WrapKeyAuthenticated(sess, &mg, kek, target, NULL_PTR, 0, out, &n);
+  CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "NULL tag refused");
+  gcm.pTag = tag;
+  bad = mg;
+  bad.ulParameterLen = sizeof(gcm) - 1;
+  n = sizeof(out);
+  rv = f->C_WrapKeyAuthenticated(sess, &bad, kek, target, NULL_PTR, 0, out, &n);
+  CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "wrong structure size refused");
+  n = sizeof(out);
+  rv = f->C_WrapKeyAuthenticated(sess, NULL_PTR, kek, target, NULL_PTR, 0,
+                                 out, &n);
+  CHECKC(rv == CKR_ARGUMENTS_BAD, "NULL mechanism refused");
+  bad.mechanism = CKM_AES_CBC;
+  bad.pParameter = out2;
+  bad.ulParameterLen = 16;
+  n = sizeof(out);
+  rv = f->C_WrapKeyAuthenticated(sess, &bad, kek, target, NULL_PTR, 0, out, &n);
+  CHECKC(rv == CKR_MECHANISM_INVALID, "CBC has no authenticated wrap");
 
-  /* The size query reports the exact blob length (16 bytes pad to
-   * 32, plus the 32-byte tag) and leaves the target key untouched:
-   * the value reads back identically before and after. */
-  beforeLen = read_value(tag, pGetAttr, sess, targetKey, before,
-                         sizeof(before));
-  CHECKC(beforeLen == 16, "%s: target reads 16 bytes", tag);
-  blobLen = 0;
-  rv = pWrap(sess, &wm, wrapKey, targetKey, (CK_BYTE_PTR)aad,
-             sizeof(aad), NULL_PTR, &blobLen);
-  CHECKC(rv == CKR_OK && blobLen == 64,
-         "%s: auth-wrap size query reports 64 (rv=0x%lx len=%lu)", tag,
-         (unsigned long)rv, (unsigned long)blobLen);
-  afterLen = read_value(tag, pGetAttr, sess, targetKey, after,
-                        sizeof(after));
-  CHECKC(afterLen == beforeLen && memcmp(before, after, beforeLen) == 0,
-         "%s: size query leaves the target untouched", tag);
-
-  /* Short buffer reports the length; a sufficient buffer lands it. */
-  blobLen = 16;
-  rv = pWrap(sess, &wm, wrapKey, targetKey, (CK_BYTE_PTR)aad,
-             sizeof(aad), blob, &blobLen);
-  CHECKC(rv == CKR_BUFFER_TOO_SMALL && blobLen == 64,
-         "%s: short auth-wrap buffer reports 64", tag);
-  blobLen = sizeof(blob);
-  rv = pWrap(sess, &wm, wrapKey, targetKey, (CK_BYTE_PTR)aad,
-             sizeof(aad), blob, &blobLen);
-  CHECKC(rv == CKR_OK && blobLen == 64, "%s: auth-wrap yields 64 bytes",
-         tag);
-
-  /* Wrap-side refusals: NULL mechanism, a non-CBC mechanism, and a
-   * short IV. */
-  blobLen = sizeof(blob);
-  rv = pWrap(sess, NULL_PTR, wrapKey, targetKey, (CK_BYTE_PTR)aad,
-             sizeof(aad), blob, &blobLen);
-  CHECKC(rv == CKR_ARGUMENTS_BAD, "%s: NULL mech refused", tag);
-  badMech.mechanism = CKM_AES_CBC_PAD;
-  badMech.pParameter = iv;
-  badMech.ulParameterLen = sizeof(iv);
-  blobLen = sizeof(blob);
-  rv = pWrap(sess, &badMech, wrapKey, targetKey, (CK_BYTE_PTR)aad,
-             sizeof(aad), blob, &blobLen);
-  CHECKC(rv == CKR_MECHANISM_INVALID, "%s: PAD mech refused", tag);
-  shortIv.mechanism = CKM_AES_CBC;
-  shortIv.pParameter = shortIvBytes;
-  shortIv.ulParameterLen = sizeof(shortIvBytes);
-  blobLen = sizeof(blob);
-  rv = pWrap(sess, &shortIv, wrapKey, targetKey, (CK_BYTE_PTR)aad,
-             sizeof(aad), blob, &blobLen);
-  CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "%s: short IV refused", tag);
-
-  /* The round-trip: unwrap with the same AAD recovers the target
-   * value byte for byte. */
-  {
-    CK_ATTRIBUTE utmpl[] = {
-      { CKA_CLASS, &ckcls, sizeof(ckcls) },
-      { CKA_KEY_TYPE, &akt, sizeof(akt) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-      { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
-      { CKA_SENSITIVE, &bFalse, sizeof(bFalse) }
-    };
-    blobLen = 64;
-    rv = pUnwrap(sess, &wm, wrapKey, blob, blobLen, utmpl, 5,
-                 (CK_BYTE_PTR)aad, sizeof(aad), &recovered);
-    CHECKC(rv == CKR_OK && recovered != 0,
-           "%s: auth-unwrap recovers a handle (rv=0x%lx)", tag,
-           (unsigned long)rv);
-  }
-  if (recovered != 0) {
-    getT[0].type = CKA_VALUE;
-    getT[0].pValue = back;
-    getT[0].ulValueLen = sizeof(back);
-    rv = pGetAttr(sess, recovered, getT, 1);
-    backLen = getT[0].ulValueLen;
-    CHECKC(rv == CKR_OK && backLen == beforeLen &&
-               memcmp(back, before, beforeLen) == 0,
-           "%s: unwrapped value matches the target", tag);
-  }
-
-  /* The tag binds the IV, the AAD, the blob, and the wrapping
-   * key: each mismatch refuses without minting an object. */
-  {
-    CK_ATTRIBUTE utmpl[] = {
-      { CKA_CLASS, &ckcls, sizeof(ckcls) },
-      { CKA_KEY_TYPE, &akt, sizeof(akt) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) }
-    };
-    probe = 0;
-    rv = pUnwrap(sess, &wm, wrapKey, blob, 64, utmpl, 3,
-                 (CK_BYTE_PTR)wrongAad, sizeof(wrongAad), &probe);
-    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
-           "%s: wrong AAD refused, no object", tag);
-    memcpy(tampered, blob, 64);
-    tampered[7] ^= 0xFF;
-    probe = 0;
-    rv = pUnwrap(sess, &wm, wrapKey, tampered, 64, utmpl, 3,
-                 (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
-           "%s: tampered blob refused, no object", tag);
-    probe = 0;
-    rv = pUnwrap(sess, &wm, wrapKey2, blob, 64, utmpl, 3,
-                 (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
-           "%s: wrong wrapping key refused, no object", tag);
-    memcpy(iv2, iv, sizeof(iv));
-    iv2[0] ^= 0xFF;
-    wm2.mechanism = CKM_AES_CBC;
-    wm2.pParameter = iv2;
-    wm2.ulParameterLen = sizeof(iv2);
-    probe = 0;
-    rv = pUnwrap(sess, &wm2, wrapKey, blob, 64, utmpl, 3,
-                 (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_WRAPPED_KEY_INVALID && probe == 0,
-           "%s: wrong IV refused, no object", tag);
-  }
-
-  /* Unwrap-side framing refusals: NULL mechanism, a misframed blob,
-   * and a template without the key type. */
-  {
-    CK_ATTRIBUTE utmpl[] = {
-      { CKA_CLASS, &ckcls, sizeof(ckcls) },
-      { CKA_KEY_TYPE, &akt, sizeof(akt) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) }
-    };
-    CK_ATTRIBUTE noType[] = {
-      { CKA_CLASS, &ckcls, sizeof(ckcls) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) }
-    };
-    probe = 0;
-    rv = pUnwrap(sess, NULL_PTR, wrapKey, blob, 64, utmpl, 3,
-                 (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_ARGUMENTS_BAD && probe == 0,
-           "%s: unwrap NULL mech refused", tag);
-    probe = 0;
-    rv = pUnwrap(sess, &wm, wrapKey, blob, 33, utmpl, 3,
-                 (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE && probe == 0,
-           "%s: misframed blob refused", tag);
-    probe = 0;
-    rv = pUnwrap(sess, &wm, wrapKey, blob, 64, noType, 2,
-                 (CK_BYTE_PTR)aad, sizeof(aad), &probe);
-    CHECKC(rv == CKR_TEMPLATE_INCOMPLETE && probe == 0,
-           "%s: typeless template refused", tag);
-  }
-
-  rv = pClose(sess);
-  CHECKC(rv == CKR_OK, "%s: session closes", tag);
+  rv = f->C_CloseSession(sess);
+  CHECKC(rv == CKR_OK, "session closes");
 }
 
 int main(int argc, char **argv) {
@@ -461,12 +389,7 @@ int main(int argc, char **argv) {
     return 2;
   }
 
-  run_authwrap_scenario("3.2", tab32->C_OpenSession,
-                        tab32->C_CloseSession, tab32->C_GenerateKey,
-                        tab32->C_GetAttributeValue,
-                        tab32->C_WrapKeyAuthenticated,
-                        tab32->C_UnwrapKeyAuthenticated,
-                        tab32->C_GetSlotList);
+  run_authwrap_scenario(tab32);
 
   rv = tab32->C_Finalize(NULL_PTR);
   CHECK(rv == CKR_OK, "C_Finalize ok");

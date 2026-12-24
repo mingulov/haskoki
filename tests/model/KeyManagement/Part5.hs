@@ -2503,7 +2503,7 @@ caseRealAuthWrap = withRealEnv $ \env -> do
     , (AttrExtractable, ValBool True)
     ] spP1
   let aad = "real-aad"
-  blob <- case planAuthWrapKey m2 st aesCbcMech spIv wrapH targetH aad (IntentBuffer 64) of
+  blob <- case planAuthWrapKey m2 st gcmMech (gcmFrame spIv) wrapH targetH aad (IntentBuffer 64) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork m2 st pw res of
@@ -2512,26 +2512,12 @@ caseRealAuthWrap = withRealEnv $ \env -> do
           o -> assertFailure ("one blob: " ++ show o) >> undefined
         other -> assertFailure ("wrap must commit: " ++ show other) >> undefined
     other -> assertFailure ("wrap must plan: " ++ show other) >> undefined
-  assertEqual "blob length" 64 (BS.length blob)
-  -- The tag is the KAT'd HMAC over the unambiguous tag input
-  -- (ivLen:u32be iv aadLen:u32be aad ct) under the derived tag
-  -- key; the expected input is built literally here, never
-  -- through the driver's encoder.
-  mkRes <- macSign env (MacHMAC D_SHA256 Nothing) (KeyBytes spKey)
-    "HASKOKI-AUTHWRAP-MAC-V1"
-  macKey <- case mkRes of
-    EngineOk k -> pure k
-    EngineFail err -> assertFailure ("tag key failed: " ++ show err) >> undefined
-  let (ct, tag) = BS.splitAt 32 blob
-      macInput = BS.pack [0, 0, 0, 16] <> spIv
-        <> BS.pack [0, 0, 0, fromIntegral (BS.length aad)] <> aad <> ct
-  tagRes <- macSign env (MacHMAC D_SHA256 Nothing) (KeyBytes macKey) macInput
-  tag2 <- case tagRes of
-    EngineOk t -> pure t
-    EngineFail err -> assertFailure ("tag recompute failed: " ++ show err) >> undefined
-  assertEqual "tag binds iv, aad and ct" tag tag2
+  -- AES-GCM of the key with the associated data, the tag behind it
+  -- (Python cryptography).
+  assertEqual "as another implementation"
+    (hex "954eab0d283b03997542e9940aa826498cd7ff5ab692db4900a64165816cd052") blob
   let tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
-  case planAuthUnwrapKey defaultRules m2 st aesCbcMech spIv wrapH blob aad tmpl of
+  case planAuthUnwrapKey defaultRules m2 st gcmMech (gcmFrame spIv) wrapH blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1

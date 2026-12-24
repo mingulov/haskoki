@@ -20,6 +20,7 @@ module Haskoki.Recipe.MessageAead
   , encodeAeadMessage
   , decodeAeadMessage
   , makeIv
+  , oneShotIv
   , needsRandom
   , ivGeneratorFor
   ) where
@@ -180,3 +181,12 @@ toInt = BS.foldl' (\n b -> n `shiftL` 8 .|. toInteger b) 0
 toBytes :: Int -> Integer -> ByteString
 toBytes len n = BS.pack
   [fromInteger (n `shiftR` (8 * i) .&. 255) | i <- [len - 1, len - 2 .. 0]]
+
+-- | The IV of a call that belongs to no operation: an authenticated wrap.
+-- There is nothing to count with, so a counter generator is refused: from
+-- zero each time it would repeat IVs.
+oneShotIv :: AeadMessage -> Either IvRefusal ByteString
+oneShotIv msg = case amSource msg of
+  IvMade g _ _ | not (needsRandom g) ->
+    Left (IvBadRequest "a counter needs an operation to count in")
+  _ -> fst <$> makeIv Nothing msg

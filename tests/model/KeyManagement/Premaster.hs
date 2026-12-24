@@ -3537,7 +3537,7 @@ caseAuthWrapRoundtrip = withSynth $ \answer -> do
   Just target <- pure (resolveHandle m2 targetH)
   Just targetMat <- pure (keyBytesOf target)
   let aad = "associated-data"
-  blob <- case planAuthWrapKey m2 st aesCbcMech iv16 wrapH targetH aad (IntentBuffer 64) of
+  blob <- case planAuthWrapKey m2 st gcmMech (gcmFrame iv16) wrapH targetH aad (IntentBuffer 64) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork m2 st pw res of
@@ -3546,14 +3546,14 @@ caseAuthWrapRoundtrip = withSynth $ \answer -> do
           o -> assertFailure ("auth-wrap outputs one blob, got: " ++ show o) >> undefined
         other -> assertFailure ("auth-wrap finish must commit, got: " ++ show other) >> undefined
     other -> assertFailure ("auth-wrap plan is not an effect: " ++ show other) >> undefined
-  assertEqual "blob is padded ct plus 32-byte tag" 64 (BS.length blob)
+  assertEqual "blob is ct plus 16-byte tag" 40 (BS.length blob)
   let tmpl =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkAes)
         , (AttrToken, ValBool False)
         , (AttrDecrypt, ValBool True)
         ]
-  case planAuthUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH blob aad tmpl of
+  case planAuthUnwrapKey defaultRules m2 st gcmMech (gcmFrame iv16) wrapH blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1

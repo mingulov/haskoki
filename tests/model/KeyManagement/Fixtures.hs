@@ -3,6 +3,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 module KeyManagement.Fixtures
   ( slot0
+  , gcmMech
+  , gcmFrame
   , sid1
   , seedModel
   , getSession
@@ -67,6 +69,7 @@ module KeyManagement.Fixtures
   , genRsaPair
   ) where
 
+import Haskoki.Recipe.Gcm (encodeGcmParams)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (digitToInt, isHexDigit)
@@ -420,3 +423,11 @@ genRsaPair answer m st pubT privT =
       m' <- expectRight (publishDelta m (pcDelta c))
       pure (m', h1, h2)
     other -> assertFailure ("RSA plan is not an effect: " ++ show other) >> undefined
+
+-- | The mechanism and the message parameters of an authenticated wrap:
+-- the caller's IV and a 16-byte tag.
+gcmMech :: MechanismId
+gcmMech = MechanismId 0x1087
+
+gcmFrame :: ByteString -> ByteString
+gcmFrame iv = encodeGcmParams iv BS.empty 16

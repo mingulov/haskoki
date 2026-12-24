@@ -543,8 +543,8 @@ caseJsonProjection = do
         , "mech|0x00000251|CKM_SHA256_HMAC||mac|no-params/1|bytes:1-1024|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39"
         , "mech|0x00001080|CKM_AES_KEY_GEN||keygen|no-params/1|bytes:16-32|generate-key:A37"
         , "mech|0x00000350|CKM_GENERIC_SECRET_KEY_GEN||keygen|no-params/1|bits:8-8192|generate-key:A37"
-        , "mech|0x00001082|CKM_AES_CBC||cipher|iv-bytes/1|bytes:16-32|authenticated-unwrap:A23,A37;authenticated-wrap:A23,A37;decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39"
-        , "mech|0x00001087|CKM_AES_GCM||aead|gcm-params/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39"
+        , "mech|0x00001082|CKM_AES_CBC||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39"
+        , "mech|0x00001087|CKM_AES_GCM||aead|gcm-params/1|bytes:16-32|authenticated-unwrap:A23,A37;authenticated-wrap:A23,A37;decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39"
         ]
       dumpLines = T.lines (dumpRegistry curatedRegistry)
   -- Order-free: behavior sorts by id, so new low-id promotions sort
@@ -651,15 +651,15 @@ caseKeyMgmtPromoted = do
 
 caseAesCbcWrap :: IO ()
 caseAesCbcWrap = do
-  -- AES-CBC gains the wrap/unwrap/authenticated
-  -- routes alongside encrypt/decrypt.
+  -- AES-CBC gains the wrap/unwrap routes alongside
+  -- encrypt/decrypt; authenticated wrap is for GCM and CCM.
   let reg = curatedRegistry
       mid = MechanismId 0x1082
   case lookupBehavior reg mid of
     Nothing -> assertFailure "AES-CBC behavior must resolve"
     Just d -> assertEqual "AES-CBC routes"
       [OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt
-      , OpWrap, OpUnwrap, OpAuthWrap, OpAuthUnwrap]
+      , OpWrap, OpUnwrap]
       (map routeOperation (descRoutes d))
   let caps = mkCapabilities [(mid, OpWrap), (mid, OpUnwrap)]
   assertBool "wrap executable" (isExecutable reg caps mid OpWrap)
