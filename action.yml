@@ -1,0 +1,21 @@
+name: Set up a Haskoki test token
+description: >-
+  Download a Haskoki release, check its checksum and make a PKCS#11 test token
+  with keys. Sets HASKOKI_MODULE, HASKOKI_CONFIG and the PINs for the later
+  steps and puts haskoki-ctl on PATH. Linux x86-64 and ARM. A test token: do
+  not put real keys or secrets in it.
+inputs:
+  version:
+    description: Release to use, such as 0.9.0.0. Default, the version of this action.
+    default: ''
+  labels:
+    description: Token names, one on each line, a token each. Default, one token "haskoki-demo".
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        LABELS: ${{ inputs.labels }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/setup-action.sh"

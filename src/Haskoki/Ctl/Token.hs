@@ -18,7 +18,7 @@ module Haskoki.Ctl.Token
 import Control.Exception (IOException, finally, try)
 import Control.Monad (unless, when)
 import Data.Char (isControl)
-import Data.List (stripPrefix)
+import Data.List (nub, stripPrefix)
 import Data.Maybe (fromMaybe)
 import Foreign (Ptr, allocaBytes, nullPtr)
 import Foreign.C (CChar, CInt (..), CSize (..), CString, peekCString, withCString)
@@ -88,16 +88,28 @@ plan a dir = do
     Just s -> case readMaybe s :: Maybe Int of
       Just n | n >= 1, n <= 16 -> Right n
       _ -> Left ("--slots must be 1..16, not " ++ s)
+  let named = givenAll "--label" a
+      base = fromMaybe homeLabel (given "--label" a)
+      labels = case named of
+        _ : _ : _ -> named
+        _ -> base : [base ++ "-" ++ show n | n <- [2 .. slots]]
+      free = 16 - length labels
+  when (length named > 1 && given "--slots" a /= Nothing) $
+    Left "--slots goes with one --label, or with none"
+  when (free < 0) $ Left "at most 16 tokens"
   blank <- case given "--blank" a of
     Nothing -> Right 0
     Just s -> case readMaybe s :: Maybe Int of
-      Just n | n >= 1, n + slots <= 16 -> Right n
-      _ -> Left ("--blank must be 1.." ++ show (16 - slots) ++ ", a module has 16 slots at most, not " ++ s)
-  let label = fromMaybe homeLabel (given "--label" a)
-      labels = label : [label ++ "-" ++ show n | n <- [2 .. slots]]
-  unless (not (null label) && all printable label && all ((<= 32) . length) labels) $
+      Just n | n >= 1, n <= free -> Right n
+      _ | free == 0 -> Left "--blank: a module has 16 slots at most, and all have a token"
+        | otherwise -> Left ("--blank must be 1.." ++ show free
+            ++ ", a module has 16 slots at most, not " ++ s)
+  unless (all (\l -> not (null l) && all printable l && length l <= 32) labels) $
     Left ("the token label must be 1..32 printable ASCII characters"
           ++ (if slots > 1 then ", with room for the -N suffix of --slots" else ""))
+  case [l | l <- nub labels, length (filter (== l) labels) > 1] of
+    l : _ -> Left ("two tokens cannot have the name " ++ show l)
+    [] -> Right ()
   userPin <- pin "--user-pin" (fromMaybe "1234" (given "--user-pin" a))
   soPin <- pin "--so-pin" (fromMaybe "5678" (given "--so-pin" a))
   when (any isControl dir) $ Left "the directory name has control characters"
@@ -122,7 +134,7 @@ tokenNew = Command
   , cConfig = False
   , cOptions =
       [ Option "--dir" "DIR" True False "a new or empty directory"
-      , Option "--label" "NAME" False False "the name of the token (haskoki-demo)"
+      , Option "--label" "NAME" False True "the name of the token (haskoki-demo); again for a further token"
       , Option "--user-pin" "PIN" False False "4 to 32 characters (1234)"
       , Option "--so-pin" "PIN" False False "4 to 32 characters (5678)"
       , Option "--slots" "N" False False "N tokens: NAME, NAME-2, ..."

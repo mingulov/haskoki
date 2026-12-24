@@ -2,7 +2,7 @@ name: CI and Release
 
 # Checks run in the toolchain image with the same scripts as a local
 # `bash scripts/run-gates.sh`. To publish: Actions -> Run workflow -> main,
-# mode=release, version=X.Y.Z.W, sha=<main tip>. See docs/publishing.md.
+# mode=release, version=X.Y.Z.W, sha=<main tip>. See docs/dev/publishing.md.
 
 on:
   push:
@@ -109,6 +109,22 @@ jobs:
         run: |
           VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
           bash scripts/test-release-install.sh "haskoki-$VER-linux-$(uname -m).tar.gz"
+      - name: A release folder with this bundle, for the setup action
+        run: |
+          VER=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
+          mkdir -p "$RUNNER_TEMP/releases/v$VER"
+          cp "haskoki-$VER-linux-$(uname -m).tar.gz" "$RUNNER_TEMP/releases/v$VER/"
+          (cd "$RUNNER_TEMP/releases/v$VER" && sha256sum -- *.tar.gz > SHA256SUMS)
+          echo "HASKOKI_RELEASES=file://$RUNNER_TEMP/releases" >> "$GITHUB_ENV"
+      - uses: ./
+        with:
+          labels: |
+            ci
+            ci second
+      - name: The setup action made a token
+        run: |
+          haskoki-ctl token show | grep -F 'token "ci second"'
+          test -f "$HASKOKI_MODULE" && test -n "$HASKOKI_USER_PIN"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle-${{ matrix.arch }}

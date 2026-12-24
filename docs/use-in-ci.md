@@ -30,6 +30,22 @@ jobs:
 
 On an ARM runner (`ubuntu-24.04-arm`) take the `linux-aarch64` archive.
 
+From 0.9 the download, its check against `SHA256SUMS`, `token new --seed-keys`
+and the variables are one step, on x86-64 and ARM Linux:
+
+```yaml
+    steps:
+      - uses: mingulov/haskoki@v0.9.0.0
+      - run: |
+          sudo apt-get update && sudo apt-get install -y opensc
+          pkcs11-tool --module "$HASKOKI_MODULE" --login \
+            --pin "$HASKOKI_USER_PIN" --list-objects
+```
+
+The inputs are `version` (default: the version of the action that you name) and
+`labels`, a token name on each line (default: one token, `haskoki-demo`).
+`haskoki-ctl` is on `PATH` afterwards.
+
 In a shell, `. /tmp/token/env.sh` sets the same variables, `docker run
 --env-file /tmp/token/token.env` in a container that has the same paths, and
 `EnvironmentFile=/tmp/token/token.env` in a systemd unit (there a PIN must not
@@ -81,7 +97,7 @@ absolute paths.
 
 | Option | Effect |
 | --- | --- |
-| `--label NAME` | Name of the token (default `haskoki-demo`). |
+| `--label NAME` | Name of the token (default `haskoki-demo`). Given again, a further token with that name (from 0.9; not with `--slots`). |
 | `--user-pin`, `--so-pin` | PINs, 4 to 32 characters (default `1234`, `5678`). |
 | `--seed-keys` | New keys: `seed-rsa` (ID `01`, RSA 2048), `seed-ec` (`02`, P-256), `seed-ed25519` (`03`), `seed-aes` (`04`, AES-256); certificates for the first two, valid for ten years. |
 | `--import FILE.pem ...` | Unencrypted RSA, EC, EdDSA or XDH private keys and X.509 certificates, one of each per file at most. |
