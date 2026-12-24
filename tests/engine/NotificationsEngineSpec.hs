@@ -839,6 +839,7 @@ finalizeProbeSource = unlines
   , "int haskoki_rts_ensure(void) { return 0; }"
   , "int haskoki_c_entry_ok(void) { return 1; }"
   , "unsigned long haskoki_live_start(void *std) { (void)std; return CKR_OK; }"
+  , "unsigned long haskoki_live_started(void) { return CKR_OK; }"
   , "void haskoki_live_stop(void) {}"
   , "void *haskoki_instance_open(void) {"
   , "  hub_live = 1; pending = 0;"
