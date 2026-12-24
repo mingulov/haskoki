@@ -163,6 +163,12 @@ caseKwValueLength = withKek $ \c -> do
   for_ [1, 24, 33, 40] $ \n -> do
     r <- at ckkGenericSecret (Just n)
     assertEqual ("length " ++ show n) (Left CKR_WRAPPED_KEY_LEN_RANGE) r
+  blob16 <- foreignWrap c (material 16)
+  for_ [(ckkChacha20, blob, 31), (ckkAria, blob, 29), (ckkCamellia, blob, 29), (ckkSeed, blob16, 9)] $
+    \(kty, wrapped, n) -> do
+      r <- valueOf <$> unwrap c (cModel c) wrapped (secretT kty (Just n))
+      assertEqual ("key type " ++ show kty ++ " has no length " ++ show n)
+        (Left CKR_WRAPPED_KEY_LEN_RANGE) r
   aes <- at ckkAes Nothing
   assertEqual "AES without a length takes all" (Right (Just (material 32))) aes
   chacha <- at ckkChacha20 Nothing
