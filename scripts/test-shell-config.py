@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Shell-helper config contract: the generated backend.toml names the
-session's real token path, byte for byte.
+"""The demo image's two shell scripts, run on the host.
 
-The helper serializes the path for Haskoki's TOML subset, which only
-decodes backslash-quote, backslash-backslash and backslash-n escapes:
-a backslash-u escape would name a different path than the helper's
-session directory. Runs the real helper with ASCII and non-ASCII
-output dirs and reads back the generated file.
+docker/haskoki-shell makes its session token with `haskoki-ctl token new`
+and points HASKOKI_CONFIG at it; a stand-in for haskoki-ctl records what it
+was asked. docker/haskoki-demo, the entrypoint, runs a first argument that
+is a program and still refuses a word that is neither a program nor a
+command.
 
 STDLIB ONLY. Run: python3 scripts/test-shell-config.py
 """
@@ -17,83 +16,77 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-HELPER = REPO / "docker" / "haskoki-shell"
+SHELL = REPO / "docker" / "haskoki-shell"
+ENTRY = REPO / "docker" / "haskoki-demo"
+
+# token new --dir DIR: what the helper reads back from the real one.
+CTL = """#!/bin/sh
+[ "$1 $2 $3" = "token new --dir" ] && [ $# -eq 4 ] || exit 9
+[ -z "$(ls -A "$4")" ] || exit 9
+: > "$4/haskoki.toml"
+printf "export HASKOKI_MODULE='/from/token/new.so'\\nexport HASKOKI_CONFIG='%s'\\n" \\
+  "$4/haskoki.toml" > "$4/env.sh"
+printf "export HASKOKI_USER_PIN='1234'\\n" >> "$4/env.sh"
+echo "token made"
+"""
+
+PRINT = 'printf "%s\\n" "$HASKOKI_CONFIG" "$HASKOKI_MODULE" "$HASKOKI_USER_PIN" "$PWD"'
 
 
-class ShellConfigTests(unittest.TestCase):
-    def generated_config(self, out):
-        env = dict(os.environ, HASKOKI_DEMO_OUT=str(out),
-                   LANG="C.UTF-8", LC_ALL="C.UTF-8")
-        env.pop("HASKOKI_CONFIG", None)
-        result = subprocess.run(
-            ["sh", str(HELPER), "sh", "-c", 'cat "$HASKOKI_CONFIG"'],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=str(REPO))
-        self.assertEqual(result.returncode, 0,
-                         result.stderr.decode("utf-8", "replace"))
-        return result.stdout
+def run(script, args, **env):
+    full = dict(os.environ, LANG="C.UTF-8", LC_ALL="C.UTF-8")
+    for name in ("HASKOKI_CONFIG", "HASKOKI_MODULE", "HASKOKI_USER_PIN"):
+        full.pop(name, None)
+    full.update(env)
+    return subprocess.run(["sh", str(script), *args], env=full, text=True,
+                          capture_output=True, cwd=str(REPO))
 
-    def session_run(self, out):
-        runs = list(out.resolve().glob("session-*"))
-        self.assertEqual(len(runs), 1, f"one session dir under {out}")
-        return runs[0]
 
-    def toml_path_value(self, raw):
-        """Decode the path value per Haskoki's TOML subset (see parseStr
-        in src/Haskoki/Runtime/Config.hs): only backslash-quote,
-        backslash-backslash and backslash-n decode; any other
-        backslash stays literal."""
-        lines = [line for line in raw.decode("utf-8").splitlines()
-                 if line.startswith("path = ")]
-        self.assertEqual(len(lines), 1,
-                         "one path line in the generated config")
-        body = lines[0][len("path = "):].strip()
-        self.assertTrue(body.startswith('"') and body.endswith('"'),
-                        f"path value is a TOML basic string: {body!r}")
-        decode = {'"': '"', "\\": "\\", "n": "\n"}
-        out = []
-        i, s = 0, body[1:-1]
-        while i < len(s):
-            if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in decode:
-                out.append(decode[s[i + 1]])
-                i += 2
-            else:
-                out.append(s[i])
-                i += 1
-        return "".join(out)
-
-    def assert_no_unicode_escape(self, raw):
-        """The helper must not emit backslash-u escapes: Haskoki's TOML
-        subset has no backslash-u decoding, so one would name a
-        different path. An escaped backslash followed by u is data,
-        not an escape."""
-        i = 0
-        while i < len(raw):
-            if raw[i:i + 1] == b"\\":
-                nxt = raw[i + 1:i + 2]
-                if nxt == b"u":
-                    self.fail("generated config contains a backslash-u escape")
-                i += 2 if nxt else 1
-            else:
-                i += 1
-
-    def test_ascii_out_dir_names_real_token_path(self):
-        with tempfile.TemporaryDirectory(prefix="shell-cfg-") as tmp:
-            out = Path(tmp) / "plain"
+class ShellTests(unittest.TestCase):
+    def session(self, name, **env):
+        with tempfile.TemporaryDirectory(prefix="shell-") as tmp:
+            out = Path(tmp).resolve() / name
             out.mkdir()
-            raw = self.generated_config(out)
-            run = self.session_run(out)
-            self.assert_no_unicode_escape(raw)
-            self.assertEqual(self.toml_path_value(raw), f"{run}/token.sqlite")
+            ctl = Path(tmp) / "haskoki-ctl"
+            ctl.write_text(CTL)
+            ctl.chmod(0o755)
+            path = f"{tmp}:{os.environ['PATH']}"
+            result = run(SHELL, ["sh", "-c", PRINT], PATH=path,
+                         HASKOKI_DEMO_OUT=str(out), **env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            sessions = list(out.glob("session-*"))
+            self.assertEqual(len(sessions), 1)
+            # The command's output is its own: token new does not talk into it.
+            return str(sessions[0]), result.stdout.splitlines()
 
-    def test_non_ascii_out_dir_round_trips(self):
-        with tempfile.TemporaryDirectory(prefix="shell-cfg-") as tmp:
-            out = Path(tmp) / "caf\u00e9"
-            out.mkdir()
-            raw = self.generated_config(out)
-            run = self.session_run(out)
-            self.assert_no_unicode_escape(raw)
-            self.assertEqual(self.toml_path_value(raw), f"{run}/token.sqlite")
+    def test_token_new_makes_the_session_token(self):
+        for name in ("plain", "caf\u00e9 and space"):
+            session, lines = self.session(name)
+            self.assertEqual(lines, [
+                f"{session}/haskoki.toml",
+                "/opt/haskoki/current/lib/libhaskoki.so", "1234", session])
+
+    def test_a_module_of_the_caller_is_kept(self):
+        _, lines = self.session("plain", HASKOKI_MODULE="/elsewhere/m.so")
+        self.assertEqual(lines[1], "/elsewhere/m.so")
+
+    def test_a_config_of_the_caller_makes_no_token(self):
+        with tempfile.NamedTemporaryFile() as config:
+            session, lines = self.session("plain",
+                                          HASKOKI_CONFIG=config.name)
+            self.assertEqual(lines[0], config.name)
+
+    def test_entrypoint_runs_a_program(self):
+        result = run(ENTRY, ["sh", "-c", 'echo "ran $1"; exit 7', "x", "--help"])
+        self.assertEqual((result.returncode, result.stdout),
+                         (7, "ran --help\n"), result.stderr)
+        result = run(ENTRY, ["/bin/sh", "-c", "echo by-path"])
+        self.assertEqual(result.stdout, "by-path\n", result.stderr)
+
+    def test_entrypoint_still_refuses_other_words(self):
+        result = run(ENTRY, ["frobnicate"])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown argument: frobnicate", result.stderr)
 
 
 if __name__ == "__main__":

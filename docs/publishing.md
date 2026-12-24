@@ -18,7 +18,8 @@ commit, or the release already exists
 every pull request, and `publish` ships the files those jobs tested, without
 a rebuild:
 
-- the demo image as `ghcr.io/mingulov/haskoki-demo:vX.Y.Z.W`, then `:latest`:
+- the demo image as `ghcr.io/mingulov/haskoki-demo:vX.Y.Z.W`, then `:latest` and `:vX.Y`
+  (only a release moves a tag):
   one manifest list for amd64 and arm64, made from the two tested images,
   which are pushed as `:vX.Y.Z.W-amd64` and `:vX.Y.Z.W-arm64`;
 - a GitHub release with the native bundles

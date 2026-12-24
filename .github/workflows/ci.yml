@@ -305,7 +305,7 @@ jobs:
           push-to-registry: true
       # The release comes last: until it exists, re-running this job repairs
       # any step that failed.
-      - name: Move latest, then create the release
+      - name: Move latest and the series tag, then create the release
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
@@ -316,6 +316,8 @@ jobs:
             printf '\n---\nImage: `%s@%s`\n\n' "$IMAGE" "$DIGEST"
             printf 'Check where a download was built: `gh attestation verify FILE -R %s`\n' "$GITHUB_REPOSITORY"
           } > notes.md
-          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+          # vX.Y moves with each release of that series.
+          IFS=. read -r major minor _ <<< "$VERSION"
+          docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:v$major.$minor" "$IMAGE@$DIGEST"
           gh release create "v$VERSION" assets/* --target "$GITHUB_SHA" \
             --title "haskoki v$VERSION" --notes-file notes.md
