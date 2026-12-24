@@ -10,7 +10,7 @@ Reads:
                                   refreshed, and a numeric-ID mismatch fails)
 
 Writes (deterministic bytes, no timestamps):
-  spec/mechanisms.json            ALL 464 canonical CKM entries (480 names
+  spec/mechanisms.json            ALL 465 canonical CKM entries (480 names
                                   with aliases), sorted by (value, name)
   core/Haskoki/Registry/Generated.hs
                                   generated inventory table consumed by
@@ -246,7 +246,7 @@ import Data.Text (Text)
 import Data.Word (Word64)
 
 -- | Full header inventory: @(numeric id, canonical name, aliases)@,
--- ascending by id. 464 rows covering all 480 header CKM names.
+-- ascending by id. 465 rows covering all 480 header CKM names and one of a draft.
 generatedInventory :: [(Word64, Text, [Text])]
 generatedInventory =
 '''
