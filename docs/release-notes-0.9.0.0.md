@@ -53,7 +53,7 @@ See [live control](live-control.md).
 - **AEAD messages.** `C_EncryptMessage`, `C_DecryptMessage` and the functions around them
   work with AES-GCM, AES-CCM and ChaCha20-Poly1305 as the standard says.
 - **Authenticated key wrap** with AES-GCM and AES-CCM.
-- **ECDH with the X9.63 KDF**, HKDF with an HMAC mechanism as PRF, PBKDF2 for every secret
+- **ECDH with the X9.63 KDF**, `CKM_HKDF_DERIVE` with an HMAC mechanism as PRF, PBKDF2 for every secret
   key type that can be derived.
 - **Templates of keys** for wrap, unwrap, derive, encapsulate and decapsulate, and
   `CKA_WRAP_WITH_TRUSTED`.

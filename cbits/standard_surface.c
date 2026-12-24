@@ -3298,7 +3298,8 @@ typedef enum hkdf_class {
 /* Native PRF hash mechanism onto the engine-local digest code
  * (core/Haskoki/Recipe/Kdf.hs kdfCodeDigest): the served class is
  * SHA-1 and the six SHA-2 hashes, each named by the hash or by its
- * HMAC mechanism (Java 25 and GnuTLS pass the latter). Anything else
+ * HMAC mechanism (Java 25 and GnuTLS pass the latter; the standard has
+ * the hash, and CKM_HKDF_DATA takes only that). Anything else
  * (SHA-3, MD5, unknown ids) maps to 0 and refuses UNSERVED. */
 static uint64_t hkdf_prf_code(CK_MECHANISM_TYPE prf) {
   switch (prf) {
@@ -3328,7 +3329,15 @@ static uint64_t hkdf_prf_code(CK_MECHANISM_TYPE prf) {
   }
 }
 
-static hkdf_class_t hkdf_params_class(const CK_HKDF_PARAMS *hp) {
+static int hkdf_prf_is_hmac(CK_MECHANISM_TYPE prf) {
+  return prf == CKM_SHA_1_HMAC || prf == CKM_SHA224_HMAC ||
+         prf == CKM_SHA256_HMAC || prf == CKM_SHA384_HMAC ||
+         prf == CKM_SHA512_HMAC || prf == CKM_SHA512_224_HMAC ||
+         prf == CKM_SHA512_256_HMAC;
+}
+
+static hkdf_class_t hkdf_params_class(CK_MECHANISM_TYPE mech,
+                                      const CK_HKDF_PARAMS *hp) {
   if (hp->bExtract == CK_FALSE && hp->bExpand == CK_FALSE) {
     return HKDF_MALFORMED;
   }
@@ -3355,7 +3364,8 @@ static hkdf_class_t hkdf_params_class(const CK_HKDF_PARAMS *hp) {
   if (hp->bExpand != CK_FALSE && hp->ulInfoLen > 0 && hp->pInfo == NULL_PTR) {
     return HKDF_MALFORMED;
   }
-  if (hkdf_prf_code(hp->prfHashMechanism) == 0ULL) {
+  if (hkdf_prf_code(hp->prfHashMechanism) == 0ULL ||
+      (mech == CKM_HKDF_DATA && hkdf_prf_is_hmac(hp->prfHashMechanism))) {
     return HKDF_UNSERVED;
   }
   if (hp->bExtract != CK_FALSE && hp->ulSaltType == CKF_HKDF_SALT_KEY) {
@@ -3531,7 +3541,7 @@ CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   }
   hp = (const CK_HKDF_PARAMS *)pMechanism->pParameter;
   {
-    hkdf_class_t cls = hkdf_params_class(hp);
+    hkdf_class_t cls = hkdf_params_class(pMechanism->mechanism, hp);
     if (cls == HKDF_MALFORMED) {
       return CKR_ARGUMENTS_BAD;
     }

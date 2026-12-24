@@ -55,7 +55,8 @@ uses `C_EncryptInit` and `C_DecryptInit`.
 and `CK_GCM_MESSAGE_PARAMS` or `CK_CCM_MESSAGE_PARAMS`: the wrapped key is the
 ciphertext alone, and the tag goes through the structure. The IV can be the caller's,
 `CKG_GENERATE` or `CKG_GENERATE_RANDOM`; a counter generator answers
-`CKR_MECHANISM_PARAM_INVALID`, because a wrap has no operation to count in.
+`CKR_MECHANISM_PARAM_INVALID`, because a wrap has no operation to count in. An unwrap
+without `CKA_KEY_TYPE` makes a generic secret key.
 `C_WrapKey` does not take AES-GCM or AES-CCM, so they do not have `CKF_WRAP`.
 
 `CKM_ML_DSA_EXTERNAL_MU` (0x403c) signs and verifies a 64-byte mu that the caller

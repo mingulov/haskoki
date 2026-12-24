@@ -415,9 +415,11 @@ planAuthUnwrapKey rules model st mech params wrapH blob aad tmpl =
     validated = authWrapParams mech params >>= \(framed, tagLen) -> if
       | BS.length blob <= tagLen ->
           Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "wrapped key is empty")
-      | not (any ((== AttrKeyType) . fst) tmpl) ->
+      -- Without a key type the new key is a generic secret.
+      | lookup AttrClass tmpl == Just (ValULong ckoPrivateKey)
+      , not (any ((== AttrKeyType) . fst) tmpl) ->
           Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-            "unwrap template must name the key type")
+            "unwrap template must name the type of a private key")
       | otherwise -> case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
           Left deny -> Left deny
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
