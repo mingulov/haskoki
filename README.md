@@ -109,6 +109,7 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | Understand the project and its creation | [Development story](docs/haskoki-creation-story.md) |
 | Know whether my client works with it | [Clients](docs/clients.md) |
 | Point a CI job at a ready token | [A test token in CI](docs/use-in-ci.md) |
+| Rely on names and formats | [What stays stable](docs/stable-names.md) |
 | Use it from a server that forks workers | [Pre-fork servers](docs/pre-fork.md) |
 | See which calls my client makes | [Observing with p11scope](docs/p11scope-trace.md) |
 | Load it in my own application | [Native reference](docs/demo-walkthrough.md) and [host requirements](SUPPORTED-HOSTS.md) |
