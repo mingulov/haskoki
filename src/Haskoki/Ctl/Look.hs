@@ -7,8 +7,8 @@ read takes, so it works while a client has the token open. It never
 prints key values.
 -}
 module Haskoki.Ctl.Look
-  ( tokenShowCommand
-  , tokenResetCommand
+  ( tokenShow
+  , tokenReset
   , pristinePath
   ) where
 
@@ -26,15 +26,15 @@ import Data.Text.Encoding.Error (lenientDecode)
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
 import System.Directory (copyFile, doesFileExist, removeFile, renameFile)
-import System.FilePath ((</>))
 import Text.Printf (printf)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (classNameById, keyTypeNameById)
-import Haskoki.Ctl.Init (isOption)
+import Haskoki.Ctl.Args
 import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Der (curveNameOf)
-import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), findConfig, loadConfigFile, renderConfigError)
+import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
+import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
 import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..))
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (loadTokens)
@@ -45,37 +45,33 @@ import Haskoki.Types (SlotId (..))
 pristinePath :: FilePath -> FilePath
 pristinePath = (++ ".pristine")
 
-type Result = (Int, String, String)
-
-usage :: String -> IO Result
-usage what = pure (2, "", what ++ "\n")
-
-refused :: String -> String -> IO Result
-refused tag why = pure (1, "", tag ++ ": " ++ why ++ "\n")
-
 -- ---------------------------------------------------------------------------
 -- reset
 -- ---------------------------------------------------------------------------
 
-tokenResetCommand :: [String] -> IO Result
-tokenResetCommand args = case args of
-  ["--dir", dir] | not (null dir), not (isOption dir) -> do
-    let store = dir </> "token.sqlite"
-        copy = pristinePath store
-    there <- doesFileExist copy
-    if not there
-      then refused "token-reset-refused"
-        ("no " ++ copy ++ ": only a directory made by token new of this version can be reset")
-      else do
-        r <- try (withOwnedStoreFile store (restore store copy))
-        case r of
-          Left e -> refused "token-reset-failed" (show (e :: IOException))
-          Right (Left (StoreSecondWriter why)) -> refused "token-reset-refused" why
-          Right (Left (StoreIO why)) -> refused "token-reset-refused" why
-          Right (Left err) -> refused "token-reset-refused" (show err)
-          Right (Right out) -> pure out
-  _ -> usage "usage: haskoki-ctl token reset --dir DIR"
+tokenReset :: Command
+tokenReset = Command
+  { cName = ["token", "reset"]
+  , cWords = ""
+  , cConfig = True
+  , cOptions = []
+  , cAbout = "put a token back as token new left it"
+  , cMore = ["The same keys, certificates, label and PINs. Stop every program that uses the token first."]
+  , cRun = \args -> withStoreOf tokenReset args reset
+  }
   where
+    reset _ store = do
+      let copy = pristinePath store
+      there <- doesFileExist copy
+      if not there
+        then refused "token-reset-refused"
+          ("no " ++ copy ++ ": only a token made by token new can be reset")
+        else do
+          r <- try (withOwnedStoreFile store (restore store copy))
+          case r of
+            Left e -> refused "token-reset-failed" (show (e :: IOException))
+            Right (Left err) -> let (_, why) = renderStoreRefusal err in refused "token-reset-refused" why
+            Right (Right out) -> pure out
     -- Under the exclusive lock. The new file takes the old name in one
     -- step; a process that opens meanwhile notices and opens again.
     restore store copy owned = do
@@ -96,40 +92,44 @@ tokenResetCommand args = case args of
 -- show
 -- ---------------------------------------------------------------------------
 
-showUsage :: String
-showUsage = "usage: haskoki-ctl token show [--dir DIR | --config FILE] [--json]"
-
-tokenShowCommand :: [String] -> IO Result
-tokenShowCommand args = case filter (/= "--json") args of
-  [] -> findConfig >>= maybe (usage (showUsage ++ " (or set HASKOKI_CONFIG)")) fromConfig
-  ["--dir", dir] | not (null dir), not (isOption dir) -> fromConfig (dir </> "haskoki.toml")
-  ["--config", cfg] | not (null cfg), not (isOption cfg) -> fromConfig cfg
-  _ -> usage showUsage
+tokenShow :: Command
+tokenShow = Command
+  { cName = ["token", "show"]
+  , cWords = ""
+  , cConfig = True
+  , cOptions = [Option "--json" "" False False "the same as JSON"]
+  , cAbout = "list the keys and certificates of every token"
+  , cMore = ["Also while a program uses the token, and private objects without a PIN. No key values."]
+  , cRun = \args -> withStoreOf tokenShow args (look (not (null (givenAll "--json" args))))
+  }
   where
-    failed = refused "token-show"
-    fromConfig path = loadConfigFile path >>= \eCfg -> case eCfg of
-      Left err -> refused "config-invalid" (renderConfigError path err)
-      Right cfg -> case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
-        (StorageSQLite, Just store) -> fromStore store
-        _ -> failed (path ++ " keeps its token in memory: there is no file to read")
-    fromStore spelled = resolveStoreSpelling spelled >>= \ePath -> case ePath of
-      Left r -> failed (renderSpellingRefusal r spelled)
+    look json _ store = do
+      r <- try (readTokens store)
+      case r of
+        Left e -> failed (store ++ ": cannot be read: " ++ show (e :: SomeException))
+        Right (Left _) -> failed (store ++ ": cannot be read. If a program was"
+          ++ " killed while it changed the token, the next program that opens it repairs"
+          ++ " the store; otherwise see `haskoki-ctl store check`.")
+        Right (Right tokens) -> pure
+          (0, render json (sortOn (unSlotId . trSlot . fst) tokens) store, "")
+    render json tokens store
+      | json = BC8.unpack (renderJson (storeJson store tokens)) ++ "\n"
+      | otherwise = unlines (("store: " ++ store) : concatMap tokenLines tokens)
+
+failed :: String -> IO Result
+failed = refused "token-show"
+
+-- | The configured store file, which must be there.
+withStoreOf :: Command -> Given -> (Config -> FilePath -> IO Result) -> IO Result
+withStoreOf command args act = withConfig command args $ \path cfg ->
+  case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
+    (StorageSQLite, Just spelled) -> resolveStoreSpelling spelled >>= \ePath -> case ePath of
+      Left r -> refused "store-spelling" (renderSpellingRefusal r spelled)
       Right store -> do
         there <- doesFileExist store
-        if not there
-          then failed ("no store file at " ++ store ++ " (no client has used it yet)")
-          else do
-            r <- try (readTokens store)
-            case r of
-              Left e -> failed (store ++ ": cannot be read: " ++ show (e :: SomeException))
-              Right (Left _) -> failed (store ++ ": cannot be read. If a program was"
-                ++ " killed while it changed the token, the next program that opens it repairs"
-                ++ " the store; otherwise see `haskoki-ctl store check`.")
-              Right (Right tokens) -> pure
-                (0, render (sortOn (unSlotId . trSlot . fst) tokens) store, "")
-    render tokens store
-      | "--json" `elem` args = BC8.unpack (renderJson (storeJson store tokens)) ++ "\n"
-      | otherwise = unlines (("store: " ++ store) : concatMap tokenLines tokens)
+        if there then act cfg store
+          else refused "store-missing" ("no store file at " ++ store ++ " (no client has used it yet)")
+    _ -> refused "no-store" (path ++ " keeps its token in memory: there is no file")
 
 -- | One read transaction on a read-only connection.
 readTokens :: FilePath -> IO (Either StoreError [(TokenRecord, [ObjectRecord])])

@@ -24,6 +24,7 @@ module Haskoki.Runtime.Live
   , forSlot
   , parseLive
   , renderLive
+  , liveKeyNames
   , setLiveKey
     -- * What one call gets
   , callEffect
@@ -531,3 +532,7 @@ countCall (Watch _ _ ref) slot name = atomicModifyIORef' ref $ \seen ->
       effective = forSlot slot settings
       (code, delay) = callEffect effective name n
   in (seen { seenCalls = calls }, (code, delay, extraLength effective name))
+
+-- | The names of all keys, for the help of @haskoki-ctl live@.
+liveKeyNames :: [String]
+liveKeyNames = [name | LiveKey name _ _ _ _ <- liveKeys]

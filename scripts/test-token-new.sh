@@ -48,7 +48,7 @@ refused() { # reason-substring args...
 "$CTL" token new --dir "a token" > new.out || fail "token new refused"
 cat new.out
 T="$WORK/a token"
-for f in haskoki.toml token.sqlite env.sh haskoki.module openssl.cnf; do
+for f in haskoki.toml token.sqlite env.sh token.env haskoki.module openssl.cnf; do
   [ -f "$T/$f" ] || fail "missing $f"
 done
 ! grep -F "$WORK" "$T/haskoki.toml" || fail "haskoki.toml does not work in another place"
@@ -59,6 +59,15 @@ grep -qF ". '$T/env.sh'" new.out || fail "the line to paste is missing"
   [ -f "$HASKOKI_MODULE" ] || exit 1
   [ "$HASKOKI_USER_PIN" = 1234 ] && [ "$HASKOKI_SO_PIN" = 5678 ] || exit 1
 ) || fail "env.sh does not describe the token"
+printf '%s\n' "HASKOKI_CONFIG=$T/haskoki.toml" "HASKOKI_USER_PIN=1234" "HASKOKI_SO_PIN=5678" > want.env
+grep -v '^HASKOKI_MODULE=/' "$T/token.env" | cmp - want.env || fail "token.env does not describe the token"
+# The token has a control file, so live works as it is.
+(
+  . "$T/env.sh"
+  "$CTL" live set write_protected true && [ -f "$T/live.toml" ] || exit 1
+  "$CTL" live show --dir "$T" | grep -q 'write_protected = true' || exit 1
+  "$CTL" live clear && [ ! -e "$T/live.toml" ]
+) || fail "live does not work after env.sh"
 
 # --- refusals --------------------------------------------------------------
 refused "not empty" --dir "a token"

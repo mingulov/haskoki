@@ -274,6 +274,7 @@ library haskoki-internal
     Haskoki.Engine.OpenSSL4
     Haskoki.Engine.OpenSSL4.Pqc
     Haskoki.Ctl
+    Haskoki.Ctl.Args
     Haskoki.Ctl.Init
     Haskoki.Ctl.Json
     Haskoki.Ctl.Live

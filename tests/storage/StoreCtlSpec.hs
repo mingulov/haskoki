@@ -20,12 +20,7 @@ import qualified Database.SQLite3 as S
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.IO (BufferMode (..), IOMode (..), hClose, hFlush, hGetBuffering, hSetBuffering, openFile, stderr, stdout)
 import System.IO.Error (isEOFError)
-import Foreign.C.String (withCString)
-import Foreign.Marshal.Alloc (alloca)
-import Foreign.Ptr (nullPtr)
-import Foreign.StablePtr (castStablePtrToPtr)
-import Foreign.Storable (poke)
-import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, removeFile, renameFile)
+import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesFileExist, listDirectory, removeFile, renameFile)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -38,12 +33,11 @@ import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import Haskoki.Ctl (CtlExit (..), ctlHelp, runCtl)
-import Haskoki.Ctl.Store (renderCheckUnexpectedFailure, renderUnexpectedFailure, storeCheckCommand, storeMigrateCommandWith)
+import Haskoki.Ctl (CtlExit (..), runCtl)
+import Haskoki.Ctl.Args (runCommand)
+import Haskoki.Ctl.Store (renderCheckUnexpectedFailure, renderUnexpectedFailure, storeCheck, storeMigrateCommandWith)
 import Haskoki.Runtime.Storage.Preflight (MigrateHooks (..), backupCandidates, noMigrateHooks)
-import Haskoki.FFI.Async (haskokiAsyncStoreClose, haskokiAsyncStoreOpen)
 import Haskoki.FFI.Standard (StdStoreError (..), openStdStore)
-import Haskoki.Runtime.Catalog (asyncHomeEntry)
 import Haskoki.Runtime.Lifecycle (newEnv, rulesFromConfig)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Runtime.Storage (CommitResult (..), CredentialRecord (..), ObjectPut (..), ObjectRecord (..), Store (..), StoreDelta (..), StoreError (..), TokenRecord (..), emptyDelta)
@@ -146,24 +140,7 @@ spec mkScope = testGroup "Store commands"
   , testCase "migrate: the clearing is on stdout before the backup verifies" caseMigrateClearRecordedAtClearTime
   , testCase "migrate: a backup that fails its read-back is removed" caseMigrateBackupReadbackFailureRemoved
   , testCase "check: with a cold journal, an identity refusal takes precedence" caseCheckColdJournalIdentityRefused
-  , testCase "help lists check and migrate" caseHelpListsStoreCommands
   ]
-
-withStoreFile :: (FilePath -> IO a) -> IO a
-withStoreFile = bracket (makeTempDir "store-ctl") dropDir
-  where
-    dropDir _ = pure ()
-
-seedDb :: FilePath -> IO FilePath
-seedDb dir = do
-  let db = dir </> "demo-token.sqlite"
-  eSt <- openSQLiteStore db
-  case eSt of
-    Left err -> fail ("seed open failed: " ++ show err)
-    Right st -> do
-      _ <- storeCommit st emptyDelta
-      storeClose st
-      pure db
 
 -- | A token directory as @token new@ leaves it: a config, a store
 -- with one private AES key, and the copy that reset puts back.
@@ -268,7 +245,8 @@ caseUnlockUsage :: IO ()
 caseUnlockUsage = do
   r <- runCtl ["store", "unlock"]
   assertEqual "exit 2" 2 (ceCode r)
-  assertBool "needs --path" ("store unlock needs --path FILE" `isInfixOf` ceErr r)
+  assertBool "needs a configuration or a path" ("store unlock: no configuration: give --dir or --config" `isPrefixOf` ceErr r
+    && "[--path FILE]" `isInfixOf` ceErr r)
   assertEqual "nothing on stdout" "" (ceOut r)
 
 caseUnlockMissing :: IO ()
@@ -921,7 +899,7 @@ caseCheckUsage = mapM_ one
       assertBool (unwords args ++ ": store-check usage on stderr")
         ("store check: " `isPrefixOf` ceErr r || "usage: haskoki-ctl store check " `isPrefixOf` ceErr r)
       assertBool (unwords args ++ ": usage text names the command")
-        ("usage: haskoki-ctl store check --path FILE --config FILE" `isInfixOf` ceErr r)
+        ("usage: haskoki-ctl store check [--dir DIR | --config FILE] [--path FILE]" `isInfixOf` ceErr r)
       assertEqual (unwords args ++ ": nothing on stdout") "" (ceOut r)
 
 caseCheckConfigNoPins :: FilePath -> String -> IO ()
@@ -1004,14 +982,6 @@ caseCheckSymlinkHotJournal = withScratch "ctl-check" $ \dir -> do
   assertBool "tag names the journal" ("store-journal-present:" `isPrefixOf` ceErr r)
   BS.readFile (real ++ "-journal") >>= \b -> assertBool "journal untouched" (b == jBefore)
   BS.readFile real >>= \b -> assertBool "store untouched" (b == dbBefore)
-
-caseHelpListsStoreCommands :: IO ()
-caseHelpListsStoreCommands = do
-  assertBool "check line" ("haskoki-ctl store check --path FILE --config FILE" `isInfixOf` ctlHelp)
-  assertBool "migrate line"
-    ("haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR" `isInfixOf` ctlHelp)
-  assertBool "unlock line"
-    ("haskoki-ctl store unlock --path FILE" `isInfixOf` ctlHelp)
 
 migrateCli :: FilePath -> FilePath -> FilePath -> IO CtlExit
 migrateCli store cfg backups = runCtl ["store", "migrate", "--path", store, "--config", cfg, "--backup-dir", backups]
@@ -1412,7 +1382,7 @@ caseMigrateCliUsage = mapM_ one
       assertBool (unwords args ++ ": store-migrate usage on stderr")
         ("store migrate: " `isPrefixOf` ceErr r || "usage: haskoki-ctl store migrate " `isPrefixOf` ceErr r)
       assertBool (unwords args ++ ": usage text names the command")
-        ("usage: haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR" `isInfixOf` ceErr r)
+        ("usage: haskoki-ctl store migrate [--dir DIR | --config FILE] [--path FILE] --backup-dir DIR" `isInfixOf` ceErr r)
       assertEqual (unwords args ++ ": nothing on stdout") "" (ceOut r)
 
 caseMigrateCliNoPins :: IO ()
@@ -1574,7 +1544,7 @@ caseCheckInterrupt130 = withScratch "ctl-check" $ \dir -> do
   resVar <- newEmptyMVar
   let args = ["--path", store, "--config", cfgPath]
       loop = do
-        r <- (Right <$> storeCheckCommand args) `catch` \e -> case e :: AsyncException of
+        r <- (Right <$> runCommand storeCheck args) `catch` \e -> case e :: AsyncException of
           UserInterrupt -> pure (Left ())
           _ -> throwIO e
         case r of

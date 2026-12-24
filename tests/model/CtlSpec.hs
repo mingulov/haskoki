@@ -11,7 +11,7 @@ import qualified Data.ByteString.Char8 as BC8
 import qualified Data.ByteString as BS
 import Control.Exception (bracket, finally)
 import Control.Monad (when)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import Data.Unique (hashUnique, newUnique)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -33,6 +33,7 @@ spec = testGroup "Haskoki-ctl"
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "version prints complete cabal stdout" caseVersionExact
   , testCase "store inspect refuses query URIs" caseUnlockQueryRefused
+  , testCase "arguments and help of every command" caseArguments
   , testCase "config init emits a file that loads" caseConfigInit
   , testCase "capabilities --json has the report keys" caseCapabilitiesJson
   , testCase "json text is escaped" caseJsonEscapes
@@ -109,7 +110,7 @@ caseVersionExact = do
   assertEqual "no stderr" "" (ceErr r)
 
 -- | The unlock entry normalizes spellings like the open: a query
--- URI refuses as store-invalid (not store-missing).
+-- URI refuses as store-spelling (not store-missing).
 caseUnlockQueryRefused :: IO ()
 caseUnlockQueryRefused = do
   let q = "file:/definitely/missing.db?mode=memory"
@@ -117,7 +118,7 @@ caseUnlockQueryRefused = do
   assertEqual "unlock exits 1" 1 (ceCode r)
   assertEqual "exact refusal" "" (ceOut r)
   assertEqual "exact stderr"
-    ("store-invalid: file: URI with query/fragment refused (bare paths only): " ++ q ++ "\n")
+    ("store-spelling: file: URI with query/fragment refused (bare paths only): " ++ q ++ "\n")
     (ceErr r)
 
 -- | @config init@ writes a starter file that loads back to the
@@ -216,9 +217,40 @@ caseHelpHonest :: IO ()
 caseHelpHonest = do
   r <- runCtl ["--help"]
   assertEqual "help exits 0" 0 (ceCode r)
-  let h = ctlHelp ++ ceOut r
-  assertBool "no remote-control claim" (not ("remote live control" `isInfixOf` h))
-  assertBool "says so" ("cannot reach into" `isInfixOf` h)
+  assertEqual "the same text" ctlHelp (ceOut r)
+  assertBool "no remote-control claim" (not ("remote live control" `isInfixOf` ctlHelp))
+
+-- | One parser for every command: unknown and repeated arguments are
+-- errors, and each command explains itself.
+caseArguments :: IO ()
+caseArguments = do
+  mapM_ (wrong "unknown argument --bogus") [c ++ ["--bogus"] | c <- names]
+  mapM_ (wrong "unknown argument extra") [c ++ ["extra"] | c <- names, c /= ["live"]]
+  mapM_ (wrong "is there twice") [["token", "show", "--dir", "a", "--dir", "b"], ["capabilities", "--json", "--json"]]
+  mapM_ (wrong "not both") [c ++ ["--dir", "a", "--config", "b"] | c <- [["token", "show"], ["config", "check"]]]
+  mapM_ (wrong "needs a value") [["token", "show", "--dir"], ["token", "show", "--config="], ["token", "new", "--dir", "--seed-keys"]]
+  mapM_ (wrong "takes no value") [["token", "show", "--json=yes"]]
+  mapM_ (wrong "missing --dir") [["token", "new"]]
+  mapM_ (wrong "unknown command") [["tokn"], ["token"], ["help", "tokn"], ["doctor", "x"], ["store", "inspect", "--path", "a"]]
+  viaWord <- runCtl ["help"]
+  assertEqual "help" (CtlExit 0 ctlHelp "") viaWord
+  mapM_ explains names
+  group <- runCtl ["help", "token"]
+  assertEqual "a group" (0, 3) (ceCode group, length (lines (ceOut group)))
+  where
+    names = [ ["token", "new"], ["token", "show"], ["token", "reset"], ["live"], ["config", "check"], ["config", "init"]
+            , ["capabilities"], ["store", "check"], ["store", "migrate"], ["store", "unlock"] ]
+    wrong why args = do
+      r <- runCtl args
+      assertEqual (unwords args) (2, "") (ceCode r, ceOut r)
+      assertBool (unwords args ++ ": " ++ ceErr r) (why `isInfixOf` ceErr r)
+    explains name = do
+      r <- runCtl (name ++ ["--help"])
+      viaHelp <- runCtl ("help" : name)
+      assertEqual (unwords name ++ ": both ways") r viaHelp
+      assertEqual (unwords name) (0, "") (ceCode r, ceErr r)
+      assertBool (unwords name ++ ": usage") (("usage: haskoki-ctl " ++ unwords name) `isPrefixOf` ceOut r)
+      assertBool (unwords name ++ " in the list") (("  " ++ unwords name ++ " ") `isInfixOf` ctlHelp)
 
 -- | The editor round trip on the file a configuration names, and what
 -- it refuses: bad values leave the file alone, a file the module would

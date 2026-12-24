@@ -11,7 +11,7 @@ what this command wrote.
 -}
 {-# LANGUAGE ForeignFunctionInterface #-}
 module Haskoki.Ctl.Token
-  ( tokenNewCommand
+  ( tokenNew
   , startModule
   ) where
 
@@ -19,6 +19,7 @@ import Control.Exception (IOException, finally, try)
 import Control.Monad (unless, when)
 import Data.Char (isControl)
 import Data.List (stripPrefix)
+import Data.Maybe (fromMaybe)
 import Foreign (Ptr, allocaBytes, nullPtr)
 import Foreign.C (CChar, CInt (..), CSize (..), CString, peekCString, withCString)
 import GHC.IO.Encoding (getFileSystemEncoding)
@@ -45,7 +46,7 @@ import System.IO (IOMode (WriteMode), hPutStr, hSetEncoding, withFile)
 import System.Posix.Files (setFileMode)
 import Text.Read (readMaybe)
 
-import Haskoki.Ctl.Init (isOption)
+import Haskoki.Ctl.Args
 import Haskoki.Ctl.Look (pristinePath)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Catalog (homeCatalogEntry)
@@ -70,43 +71,6 @@ foreign import ccall safe "ctl_token.h hsk_tk_create"
     :: Ptr Tk -> CString -> CString -> CInt
     -> Ptr CChar -> CSize -> Ptr CChar -> CSize -> IO CInt
 
-data Args = Args
-  { aDir :: Maybe FilePath
-  , aLabel :: Maybe String
-  , aUserPin :: Maybe String
-  , aSoPin :: Maybe String
-  , aSlots :: Maybe String
-  , aModule :: Maybe FilePath
-  , aSeed :: Bool
-  , aImports :: [FilePath]
-  }
-
-parseArgs :: [String] -> Either String Args
-parseArgs = go (Args Nothing Nothing Nothing Nothing Nothing Nothing False [])
-  where
-    go a [] = Right a
-    go a ("--seed-keys" : rest) = go a { aSeed = True } rest
-    go a ("--import" : rest) = case break isOption rest of
-      ([], _) -> Left "--import needs at least one FILE.pem"
-      (files, rest') -> go a { aImports = aImports a ++ files } rest'
-    go a (name : rest)
-      | name `elem` ["--dir", "--label", "--user-pin", "--so-pin", "--slots", "--module"] =
-          case rest of
-            (v : rest') | not (isOption v) -> set name v a >>= \a' -> go a' rest'
-            _ -> Left (name ++ " needs a value")
-      | otherwise = Left ("unknown argument " ++ name)
-    set name v a = case name of
-      "--dir" -> once aDir a { aDir = Just v }
-      "--label" -> once aLabel a { aLabel = Just v }
-      "--user-pin" -> once aUserPin a { aUserPin = Just v }
-      "--so-pin" -> once aSoPin a { aSoPin = Just v }
-      "--slots" -> once aSlots a { aSlots = Just v }
-      _ -> once aModule a { aModule = Just v }
-      where
-        once field a' = case field a of
-          Nothing -> Right a'
-          Just _ -> Left (name ++ " given twice")
-
 -- | What to make, checked.
 data Plan = Plan
   { pDir :: FilePath
@@ -117,22 +81,22 @@ data Plan = Plan
   , pImports :: [FilePath]
   }
 
-plan :: Args -> FilePath -> Either String Plan
+plan :: Given -> FilePath -> Either String Plan
 plan a dir = do
-  slots <- case aSlots a of
+  slots <- case given "--slots" a of
     Nothing -> Right 1
     Just s -> case readMaybe s :: Maybe Int of
       Just n | n >= 1, n <= 16 -> Right n
       _ -> Left ("--slots must be 1..16, not " ++ s)
-  let label = maybe homeLabel id (aLabel a)
+  let label = fromMaybe homeLabel (given "--label" a)
       labels = label : [label ++ "-" ++ show n | n <- [2 .. slots]]
   unless (not (null label) && all printable label && all ((<= 32) . length) labels) $
     Left ("the token label must be 1..32 printable ASCII characters"
           ++ (if slots > 1 then ", with room for the -N suffix of --slots" else ""))
-  userPin <- pin "--user-pin" (maybe "1234" id (aUserPin a))
-  soPin <- pin "--so-pin" (maybe "5678" id (aSoPin a))
+  userPin <- pin "--user-pin" (fromMaybe "1234" (given "--user-pin" a))
+  soPin <- pin "--so-pin" (fromMaybe "5678" (given "--so-pin" a))
   when (any isControl dir) $ Left "the directory name has control characters"
-  pure (Plan dir labels userPin soPin (aSeed a) (aImports a))
+  pure (Plan dir labels userPin soPin (not (null (givenAll "--seed-keys" a))) (givenAll "--import" a))
   where
     printable c = c >= ' ' && c <= '~'
     pin name p = case checkPinLength (effectivePolicy defaultRules) (length p) of
@@ -146,30 +110,35 @@ homeLabel = let (l, _, _) = homeCatalogEntry in l
 firstLabel :: Plan -> String
 firstLabel = concat . take 1 . pLabels
 
-usage :: String
-usage = "usage: haskoki-ctl token new --dir DIR [--label NAME] [--user-pin PIN] "
-  ++ "[--so-pin PIN] [--slots N] [--seed-keys] [--import FILE.pem ...] "
-  ++ "[--module libhaskoki.so]\n"
-
--- | Run @token new@ over its argument tail: @(exit, stdout, stderr)@.
-tokenNewCommand :: [String] -> IO (Int, String, String)
-tokenNewCommand args = case parseArgs args of
-  Left err -> pure (2, "", "token new: " ++ err ++ "\n" ++ usage)
-  Right a -> case aDir a of
-    Nothing -> pure (2, "", "token new needs --dir DIR\n" ++ usage)
-    Just "" -> pure (2, "", "token new needs --dir DIR\n" ++ usage)
-    Just dir -> do
-      absDir <- dropTrailingPathSeparator . normalise <$> makeAbsolute dir
+tokenNew :: Command
+tokenNew = Command
+  { cName = ["token", "new"]
+  , cWords = ""
+  , cConfig = False
+  , cOptions =
+      [ Option "--dir" "DIR" True False "a new or empty directory"
+      , Option "--label" "NAME" False False "the name of the token (haskoki-demo)"
+      , Option "--user-pin" "PIN" False False "4 to 32 characters (1234)"
+      , Option "--so-pin" "PIN" False False "4 to 32 characters (5678)"
+      , Option "--slots" "N" False False "N tokens: NAME, NAME-2, ..."
+      , Option "--seed-keys" "" False False "make RSA, EC, Ed25519 and AES keys and two certificates"
+      , Option "--import" "FILE.pem" False True "private keys and certificates to put on the token"
+      , Option "--module" "LIB" False False "another libhaskoki.so than the one next to this program"
+      ]
+  , cAbout = "make a token directory: store, configuration, files for clients"
+  , cMore = ["A test token: do not put real keys in it."]
+  , cRun = \a -> do
+      absDir <- dropTrailingPathSeparator . normalise <$> makeAbsolute (fromMaybe "" (given "--dir" a))
       case plan a absDir of
         Left err -> refuse err
         Right p -> do
-          r <- try (run (aModule a) p) :: IO (Either IOException (Either String String))
+          r <- try (run (given "--module" a) p) :: IO (Either IOException (Either String String))
           case r of
             Left e -> refuse (show e)
             Right (Left err) -> refuse err
             Right (Right out) -> pure (0, out, "")
-  where
-    refuse err = pure (1, "", "token-refused: " ++ err ++ "\n")
+  }
+  where refuse = refused "token-refused"
 
 run :: Maybe FilePath -> Plan -> IO (Either String String)
 run moduleFlag p = do
@@ -286,6 +255,7 @@ make tk p modulePath existed = do
       let store = pDir p </> "token.sqlite"
       copyFile store (pristinePath store)
       writePrivate (pDir p </> "env.sh") (envText p config modulePath)
+      writePrivate (pDir p </> "token.env") (unlines [name ++ "=" ++ v | (name, v) <- variables p config modulePath])
       writePrivate (pDir p </> "haskoki.module") (p11KitText config modulePath)
       writePrivate (pDir p </> "openssl.cnf") (opensslText p modulePath)
       pure (Right (summary p modulePath objects))
@@ -322,6 +292,9 @@ configText p = unlines
   , "labels = " ++ list (pLabels p)
   , "so_pins = " ++ list (replicate slots (pSoPin p))
   , "user_pins = " ++ list (replicate slots (pUserPin p))
+  , ""
+  , "[control]"
+  , "file = \"live.toml\"   # see haskoki-ctl live --help"
   ]
   where
     slots = length (pLabels p)
@@ -332,12 +305,18 @@ shellQuote :: String -> String
 shellQuote s = "'" ++ concatMap (\c -> if c == '\'' then "'\\''" else [c]) s ++ "'"
 
 envText :: Plan -> FilePath -> FilePath -> String
-envText p config modulePath = unlines
-  [ "# A test token: . this file, then point a PKCS#11 client at $HASKOKI_MODULE."
-  , "export HASKOKI_CONFIG=" ++ shellQuote config
-  , "export HASKOKI_MODULE=" ++ shellQuote modulePath
-  , "export HASKOKI_USER_PIN=" ++ shellQuote (pUserPin p)
-  , "export HASKOKI_SO_PIN=" ++ shellQuote (pSoPin p)
+envText p config modulePath = unlines $
+  "# A test token: . this file, then point a PKCS#11 client at $HASKOKI_MODULE."
+  : ["export " ++ name ++ "=" ++ shellQuote v | (name, v) <- variables p config modulePath]
+
+-- | What a client needs. @token.env@ has them as plain KEY=VALUE lines,
+-- for @docker run --env-file@, systemd and GitHub.
+variables :: Plan -> FilePath -> FilePath -> [(String, String)]
+variables p config modulePath =
+  [ ("HASKOKI_CONFIG", config)
+  , ("HASKOKI_MODULE", modulePath)
+  , ("HASKOKI_USER_PIN", pUserPin p)
+  , ("HASKOKI_SO_PIN", pSoPin p)
   ]
 
 p11KitText :: FilePath -> FilePath -> String
