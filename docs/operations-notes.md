@@ -255,7 +255,8 @@ label renames it. If the two differ, the store opens and serves its own
 label; `config check` and `store check` name both. To get a name from an
 edited `tokens.labels`, reinitialize the token under it or make a new store.
 Releases up to 0.8.1.0 refuse to open such a store (`C_Initialize` answers
-`CKR_GENERAL_ERROR`) until `tokens.labels` has the label of the store.
+`CKR_GENERAL_ERROR`) until `tokens.labels` has the label of the store
+(ASCII labels only; rename the token with a newer release first).
 
 The public serial number is the durable identity. `C_GetTokenInfo`
 renders `serialNumber` as the token's `TokenId` in 16 lowercase hex
