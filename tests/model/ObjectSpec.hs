@@ -2113,7 +2113,7 @@ casePartialOutcome = do
   h <- commitHandle pc
   let objsBefore = mObjects m2
       handlesBefore = mHandles m2
-  case planCall defaultRules m2 (getReq sid h [AttrLabel, AttrValue, AttrApplication]) of
+  case planCall defaultRules m2 (getReq sid h [AttrLabel, AttrValue, AttrKeyType]) of
     Reject rej -> do
       assertEqual "overall code" CKR_ATTRIBUTE_SENSITIVE (rejCode rej)
       assertEqual "readable value rides along"
@@ -2121,7 +2121,7 @@ casePartialOutcome = do
       assertEqual "per-attribute reasons"
         [ "AttrLabel: ok"
         , "AttrValue: sensitive"
-        , "AttrApplication: unavailable"
+        , "AttrKeyType: unavailable"
         ]
         (rejReasons rej)
       case publishDelta m2 (rejDelta rej) of

@@ -214,13 +214,30 @@ publicKeyDefaults =
   , (AttrKeyGenMechanism, ValULong maxBound)
   ]
 
+-- | The attributes with a default that a certificate lacks (PKCS#11
+-- v3.2 tables 21 to 24). @CKA_NAME_HASH_ALGORITHM@ stays absent: its
+-- absence is what means SHA-1.
+certificateDefaults :: Maybe AttributeValue -> Map AttributeType AttributeValue
+certificateDefaults certType = Map.fromList
+  [(AttrTrusted, ValBool False), (AttrCertificateCategory, ValULong 0)]
+  `Map.union` empties ([AttrStartDate, AttrEndDate, AttrPublicKeyInfo] ++ case certType of
+    Just (ValULong 0) -> [AttrId, AttrIssuer, AttrSerialNumber] ++ keyHashes -- CKC_X_509
+    Just (ValULong 1) -> [AttrSerialNumber] -- CKC_X_509_ATTR_CERT
+    Just (ValULong 2) -> AttrIssuer : keyHashes -- CKC_WTLS
+    _ -> [])
+  where keyHashes = [AttrHashOfSubjectPublicKey, AttrHashOfIssuerPublicKey]
+
+empties :: [AttributeType] -> Map AttributeType AttributeValue
+empties ts = Map.fromList [(t, ValBytes BS.empty) | t <- ts]
+
 -- | The attribute view that reads and finds see. A storage object
 -- owns every common storage attribute, so each one its stored map
 -- lacks is filled in: the flags with the enforced defaults above,
 -- @CKA_LABEL@ with the PKCS#11 empty default. Key objects
 -- additionally own the key attributes and gain 'keyDefaults' for
 -- the ones they lack; public keys gain 'publicKeyDefaults'
--- instead; each class adds its own attributes. Domain parameters
+-- instead; each class adds its own attributes, certificates and data
+-- objects too. Domain parameters
 -- without a stored @CKA_LOCAL@ came from outside the token. Stored
 -- values always win. The view is computed per call
 -- and never stored, so stored records and their durable bytes are
@@ -233,6 +250,10 @@ effectiveAttrs attrs
   | hasClass ckoSecretKey = attrs `Map.union` storageDefaults `Map.union` secretKeyDefaultMap
   | hasClass (mustClassId "CKO_DOMAIN_PARAMETERS") =
       attrs `Map.union` storageDefaults `Map.union` Map.singleton AttrLocal (ValBool False)
+  | hasClass (mustClassId "CKO_CERTIFICATE") =
+      attrs `Map.union` storageDefaults `Map.union` certificateDefaults (Map.lookup AttrCertificateType attrs)
+  | hasClass (mustClassId "CKO_DATA") =
+      attrs `Map.union` storageDefaults `Map.union` empties [AttrApplication, AttrValue]
   | isStorageObject attrs = Map.union attrs storageDefaults
   | otherwise = attrs
   where
