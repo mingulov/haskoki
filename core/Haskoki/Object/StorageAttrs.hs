@@ -164,8 +164,9 @@ stampUsageDefaults attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyT
 privateOnlyDefaults, secretOnlyDefaults, publicOnlyDefaults
   :: [(AttributeType, AttributeValue)]
 privateOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
-  (AttrAlwaysAuthenticate : map fst (classUsage ckoPrivateKey))
-secretOnlyDefaults = falseFlags (AttrTrusted : map fst (classUsage ckoSecretKey))
+  (AttrAlwaysAuthenticate : AttrWrapWithTrusted : map fst (classUsage ckoPrivateKey))
+secretOnlyDefaults = falseFlags
+  (AttrTrusted : AttrWrapWithTrusted : map fst (classUsage ckoSecretKey))
 publicOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
   (AttrTrusted : map fst (classUsage ckoPublicKey))
 

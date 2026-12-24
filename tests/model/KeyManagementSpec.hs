@@ -31,7 +31,8 @@ import KeyManagement.WrapPad
 
 spec :: TestTree
 spec = testGroup "Key management, KEM and wrapping"
-  [ testCase "AES key wrap round-trips secrets of 9 to 40 bytes" caseKwSecretRoundTrips
+  [ testCase "No way in keeps CKA_WRAP_WITH_TRUSTED=false" caseWrapWithTrustedNotKept
+  , testCase "AES key wrap round-trips secrets of 9 to 40 bytes" caseKwSecretRoundTrips
   , testCase "AES key unwrap cuts to the template length" caseKwValueLength
   , testCase "AES key wrap round-trips private keys" caseKwPrivateRoundTrips
   , testCase "AES key unwrap ignores zero padding after PKCS#8" caseKwPrivateTrailing

@@ -194,7 +194,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
     | not (objectCopyable src) ->
         templateReject CKR_ACTION_PROHIBITED
           "source object is not copyable (CKA_COPYABLE=false)"
-    | otherwise -> case checkDuplicates tmpl of
+    | otherwise -> case dropUnkept <$> checkDuplicates tmpl of
         Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
           ("contradictory attribute: " ++ show t)
         Right overRaw -> case wrongShape (Map.toList overRaw) of
@@ -369,7 +369,7 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
         (objectToken ost || tmplWantsToken tmpl) ->
         templateReject (admitCode deny)
           "cannot modify token objects here: read-only session or write-protected token"
-    | otherwise -> case checkDuplicates tmpl of
+    | otherwise -> case dropUnkept <$> checkDuplicates tmpl of
         Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
           ("contradictory attribute: " ++ show t)
         Right over -> case wrongShape (Map.toList over) of
