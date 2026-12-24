@@ -114,6 +114,7 @@ data AttributeType
   | AttrKeyGenMechanism
   | AttrUniqueId
   | AttrNameHashAlgorithm
+  | AttrWrapWithTrusted
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -289,6 +290,7 @@ shapeOf t = case t of
   AttrSignRecover -> ShapeBool
   AttrVerifyRecover -> ShapeBool
   AttrTrusted -> ShapeBool
+  AttrWrapWithTrusted -> ShapeBool
   AttrClass -> ShapeULong
   AttrKeyType -> ShapeULong
   AttrValueLen -> ShapeULong
@@ -463,6 +465,7 @@ attributeTypeByName name = case name of
   "CKA_PARAMETER_SET" -> Just AttrParameterSet
   "CKA_SEED" -> Just AttrSeed
   "CKA_TRUSTED" -> Just AttrTrusted
+  "CKA_WRAP_WITH_TRUSTED" -> Just AttrWrapWithTrusted
   "CKA_CERTIFICATE_CATEGORY" -> Just AttrCertificateCategory
   "CKA_START_DATE" -> Just AttrStartDate
   "CKA_END_DATE" -> Just AttrEndDate

@@ -14,7 +14,10 @@ invalidation without resurrection, creator-close destruction.
 module ObjectSpec (spec) where
 
 import qualified Data.Map.Strict as Map
+import Data.Foldable (for_)
 import Data.List (isInfixOf)
+import Data.Maybe (isJust)
+import qualified Data.Text as T
 import Data.Word (Word32, Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
@@ -34,7 +37,7 @@ import Haskoki.Attribute
   , getAttributes
   , maxAttributeBytes
   )
-import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
+import Haskoki.Attribute.Generated (keyTypeNameById, mustClassId, mustKeyTypeId)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -51,6 +54,7 @@ import Haskoki.Object
   , encodeTemplate
   , encodeWanted
   , objectVisible
+  , readView
   , parseTemplate
   , resolveHandle
   )
@@ -146,6 +150,7 @@ spec = testGroup "objects and attributes"
   , testCase "key defaults: public keys stay readable" casePublicKeysStayReadable
   , testCase "key defaults: CKA_DERIVE reads false where absent" caseDeriveDefaultReadFalse
   , testCase "key defaults: standard attributes read on every key" caseStandardAttributeDefaults
+  , testCase "key defaults: every key type answers its class attributes" caseEveryKeyTypeDefaults
   , testCase "key defaults: sealed private components never match" caseRsaPrivateFindWithholds
   , testCase "key defaults: public enforcement follows reported" casePublicEnforcementFollowsReported
   , testCase "key defaults: sealed value find stands alone" caseSealedValueFindStandsAlone
@@ -1681,13 +1686,13 @@ caseStandardAttributeDefaults = do
       common = [(AttrId, empty), (AttrStartDate, empty), (AttrEndDate, empty)]
       private = (AttrSubject, empty) : [ (t, no) | t <-
         [ AttrAlwaysAuthenticate, AttrDecrypt, AttrSign, AttrSignRecover
-        , AttrUnwrap, AttrDecapsulate ] ]
+        , AttrUnwrap, AttrDecapsulate, AttrWrapWithTrusted ] ]
       public = (AttrSubject, empty) : [ (t, no) | t <-
         [ AttrTrusted, AttrEncrypt, AttrVerify, AttrVerifyRecover
         , AttrWrap, AttrEncapsulate ] ]
       secret = [ (t, no) | t <-
         [ AttrTrusted, AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
-        , AttrWrap, AttrUnwrap ] ]
+        , AttrWrap, AttrUnwrap, AttrWrapWithTrusted ] ]
       rows =
         [ ("secret", hSec, common ++ secret)
         , ("private", hPriv, common ++ private)
@@ -1714,6 +1719,61 @@ caseStandardAttributeDefaults = do
   hG <- commitHandle pcG
   (pcR, _) <- runCommit m6 (getReq sid hG (map fst given))
   assertEqual "supplied values win" (map (encodeValue . snd) given) [outBytes o | o <- pcOutputs pcR]
+
+-- | A key object of any key type that stores only its class and type
+-- (as one from an older store may) answers the common attributes of
+-- its class (PKCS#11 v3.2 tables 26, 27, 29 and 30). Asking to wrap
+-- only with a trusted key is refused: the token does not enforce it.
+caseEveryKeyTypeDefaults :: IO ()
+caseEveryKeyTypeDefaults = do
+  let common =
+        [ AttrKeyType, AttrId, AttrStartDate, AttrEndDate, AttrDerive
+        , AttrLocal, AttrKeyGenMechanism ]
+      classes =
+        [ ("CKO_PUBLIC_KEY",
+            [ AttrSubject, AttrEncrypt, AttrVerify, AttrVerifyRecover
+            , AttrWrap, AttrEncapsulate, AttrTrusted ])
+        , ("CKO_PRIVATE_KEY",
+            [ AttrSubject, AttrSensitive, AttrDecrypt, AttrSign
+            , AttrSignRecover, AttrUnwrap, AttrDecapsulate, AttrExtractable
+            , AttrAlwaysSensitive, AttrNeverExtractable, AttrWrapWithTrusted
+            , AttrAlwaysAuthenticate ])
+        , ("CKO_SECRET_KEY",
+            [ AttrSensitive, AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
+            , AttrWrap, AttrUnwrap, AttrExtractable, AttrAlwaysSensitive
+            , AttrNeverExtractable, AttrWrapWithTrusted, AttrTrusted ])
+        ]
+      keyTypes = [ k | k <- [0 .. 0x100], isJust (keyTypeNameById k) ]
+  assertBool "key types known" (length keyTypes > 40)
+  for_ classes $ \(cls, own) ->
+    for_ keyTypes $ \k -> do
+      let stored = Map.fromList
+            [ (AttrClass, ValULong (mustClassId cls)), (AttrKeyType, ValULong k) ]
+          PartialReads code results = getAttributes (readView stored) (common ++ own)
+      assertEqual (T.unpack cls ++ " " ++ show k ++ ": " ++ show
+        [ t | (t, ResUnavailable) <- results ]) CKR_OK code
+  (sid, m0) <- openSession seeded
+  (code, _) <- runReject m0 (createReq sid
+    (secretAes (BS.replicate 16 7) ++ [(AttrWrapWithTrusted, ValBool True)]))
+  assertEqual "wrap-with-trusted refused" CKR_TEMPLATE_INCONSISTENT code
+  -- False is accepted and not kept, on create, copy and set.
+  let no = (AttrWrapWithTrusted, ValBool False)
+      attrsAfter req model = do
+        (pc, m') <- runCommit model req
+        h <- commitHandle pc
+        pure (h, m', osAttrs <$> resolveHandle m' h)
+  (h, m1, plain) <- attrsAfter (createReq sid (secretAes (BS.replicate 16 7))) m0
+  (_, _, made) <- attrsAfter
+    (createReq sid (secretAes (BS.replicate 16 7) ++ [no])) m0
+  assertEqual "create" plain made
+  (_, _, copied) <- attrsAfter (copyReq sid h [no]) m1
+  assertEqual "copy" plain copied
+  (_, m2) <- runCommit m1 (setReq sid h [no])
+  assertEqual "set" plain (osAttrs <$> resolveHandle m2 h)
+  (setCode, _) <- runReject m1 (setReq sid h [(AttrWrapWithTrusted, ValBool True)])
+  assertEqual "set true refused" CKR_ATTRIBUTE_READ_ONLY setCode
+  (copyCode, _) <- runReject m1 (copyReq sid h [(AttrWrapWithTrusted, ValBool True)])
+  assertEqual "copy true refused" CKR_ATTRIBUTE_READ_ONLY copyCode
 
 -- | A sealed RSA private key withholds every private component in
 -- find, not only the value: a guessed private exponent, prime,

@@ -4836,6 +4836,13 @@ int main(int argc, char **argv) {
              "kw: the unwrapped secret is the wrapped one");
       rv = f->C_GenerateKeyPair(wsess, &eg, epub, 2, eprv, 2, &pubh, &prvh);
       CHECKC(rv == CKR_OK && prvh != 0, "kw: EC pair mints");
+      {
+        CK_BBOOL wwt = CK_TRUE;
+        CK_ATTRIBUTE q = { CKA_WRAP_WITH_TRUSTED, &wwt, sizeof(wwt) };
+        rv = f->C_GetAttributeValue(wsess, prvh, &q, 1);
+        CHECKC(rv == CKR_OK && wwt == CK_FALSE,
+               "a private key answers CKA_WRAP_WITH_TRUSTED");
+      }
       ablobLen = sizeof(ablob);
       rv = f->C_WrapKey(wsess, &am, wrapKey, prvh, ablob, &ablobLen);
       CHECKC(rv == CKR_OK && ablobLen % 8 == 0, "kw: EC private key wraps");

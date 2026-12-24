@@ -10,6 +10,7 @@ module KeyManagement.CreationStamping
   , casePairStampsEveryPair
   , caseGenerateExplicitBirthFlags
   , caseUnwrapStampsEveryMech
+  , caseWrapWithTrustedNotKept
   , caseDeriveStampsEveryFamily
   , caseUsageDefaultsFollowKeyType
   , caseCopyGeneratedKeyDerivesHistory
@@ -1274,3 +1275,67 @@ caseDeriveAllowedBeforeTypePin = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "excluded-list wrong-type code" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("excluded-list wrong-type base must not plan: " ++ show other)
+
+-- | @CKA_WRAP_WITH_TRUSTED=false@ is never kept, so an object made
+-- with it has the attributes of one made without it, and the store
+-- stays readable by 0.8.0.0.
+caseWrapWithTrustedNotKept :: IO ()
+caseWrapWithTrustedNotKept = withSynth $ \answer -> do
+  m0 <- seedModel >>= loginUser
+  st <- getSession m0
+  (m1, wrapH) <- genAesKey answer m0 st wrapKeyTmpl
+  (m2, pubH, privH) <- genKemPair answer m1 st
+  (m3, baseH) <- plantKey m2 st
+    [ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkGenericSecret)
+    , (AttrToken, ValBool False), (AttrDerive, ValBool True)
+    ] (BS.replicate 32 1)
+  (m4, _, rsaPrivH) <- genRsaPair answer m3 st rsaPubTmpl
+    (rsaPrivTmpl ++ [(AttrDerive, ValBool True)])
+  let no = (AttrWrapWithTrusted, ValBool False)
+      secret kty =
+        [ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong kty)
+        , (AttrToken, ValBool False) ]
+      sized = secret ckkGenericSecret ++ [(AttrValueLen, ValULong 32)]
+      ctLen = kemCtLen KemMl768
+      intent = IntentBuffer (fromIntegral ctLen)
+      same label plan tmpl = do
+        with <- pendingAttrs label (plan (tmpl ++ [no]))
+        without <- pendingAttrs label (plan tmpl)
+        assertEqual label without with
+  same "generate" (planGenerateKey defaultRules m4 st aesKeyGenMech BS.empty)
+    (aesTmpl 16)
+  same "key pair, private half"
+    (\t -> planGenerateKeyPair defaultRules m4 st ecKeyPairGenMech ecPubTmpl t)
+    ecPrivTmpl
+  same "unwrap a secret key"
+    (planUnwrapKey defaultRules m4 st aesKwMech BS.empty wrapH (BS.replicate 24 0))
+    (secret ckkAes)
+  same "unwrap a private key"
+    (planUnwrapKey defaultRules m4 st aesKwMech BS.empty wrapH (BS.replicate 48 0))
+    [ (AttrClass, ValULong ckoPrivateKey), (AttrKeyType, ValULong ckkEc)
+    , (AttrToken, ValBool False) ]
+  same "derive"
+    (\t -> planDerive defaultRules m4 st hkdfDeriveMech baseH
+       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [t]))
+    sized
+  same "public key from a private key"
+    (\t -> planDerive defaultRules m4 st pubPrivMech rsaPrivH
+       (encodeDeriveParams BS.empty [t]))
+    [(AttrToken, ValBool False)]
+  same "encapsulate"
+    (\t -> planKemEncaps m4 st mlKemMech pubH KemMl768 t intent) secretTmpl
+  same "decapsulate"
+    (\t -> planKemDecaps m4 st mlKemMech privH KemMl768 (BS.replicate ctLen 0) t)
+    secretTmpl
+  where
+    pendingAttrs label plan = case plan of
+      KeyEffect pw _ -> case pw of
+        PwGenerateKey po -> pure [poAttrs po]
+        PwGeneratePair a b -> pure [poAttrs a, poAttrs b]
+        PwEncaps po _ _ -> pure [poAttrs po]
+        PwDecaps po -> pure [poAttrs po]
+        PwUnwrapKw po -> pure [poAttrs po]
+        PwDerive pos _ -> pure (map poAttrs pos)
+        PwDerivePub po _ -> pure [poAttrs po]
+        other -> assertFailure (label ++ " pending: " ++ show other)
+      other -> assertFailure (label ++ " must plan: " ++ show other)

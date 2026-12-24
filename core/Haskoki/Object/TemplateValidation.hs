@@ -6,6 +6,7 @@ module Haskoki.Object.TemplateValidation
   , checkDuplicates
   , wrongShape
   , validateTemplate
+  , dropUnkept
   ) where
 
 import Data.Map.Strict (Map)
@@ -68,11 +69,22 @@ validateTemplate entries = case checkDuplicates entries of
     Just t -> Left (TemplateWrongType t)
     Nothing
       | not (Map.member AttrClass m) -> Left TemplateIncomplete
+      -- Wrapping does not require a trusted key, so a template
+      -- cannot ask for it.
+      | Map.lookup AttrWrapWithTrusted m == Just (ValBool True) ->
+          Left (TemplateContradiction AttrWrapWithTrusted)
       | marked m
       , Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_PUBLIC_KEY"))
           || Map.lookup AttrPrivate m == Just (ValBool False) ->
           Left (TemplateContradiction AttrAlwaysAuthenticate)
-      | marked m -> Right (Map.insert AttrPrivate (ValBool True) m)
-      | otherwise -> Right m
+      | marked m -> Right (dropUnkept (Map.insert AttrPrivate (ValBool True) m))
+      | otherwise -> Right (dropUnkept m)
   where
     marked m = Map.lookup AttrAlwaysAuthenticate m == Just (ValBool True)
+
+-- | Without @CKA_WRAP_WITH_TRUSTED=false@: no object keeps it, so the
+-- class default answers and stores stay readable by releases that do
+-- not know the attribute. True is left in, to be refused.
+dropUnkept :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+dropUnkept = Map.filterWithKey
+  (\t v -> (t, v) /= (AttrWrapWithTrusted, ValBool False))
