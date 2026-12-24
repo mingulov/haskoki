@@ -135,6 +135,85 @@ static void check_advertised(CK_SLOT_ID slot, CK_MECHANISM_TYPE mech,
         rv == CKR_OK ? (unsigned long)mi.flags : 0UL);
 }
 
+/* The key-size ranges of the text: AES, Camellia and ARIA MACs in
+ * bytes, DH and SP 800-108 in bits, the master-key derivations 48,
+ * the HMACs and SSL 3.0 MACs the generic-secret sizes. */
+static void check_ranges(CK_SLOT_ID slot) {
+  static const struct {
+    CK_MECHANISM_TYPE mech;
+    CK_ULONG min, max;
+  } rows[] = {
+    { CKM_SHA512_224_HMAC, 1, 1024 },
+    { CKM_SHA512_224_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA512_256_HMAC, 1, 1024 },
+    { CKM_SHA512_256_HMAC_GENERAL, 1, 1024 },
+    { CKM_MD5_HMAC, 1, 1024 },
+    { CKM_MD5_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA_1_HMAC, 1, 1024 },
+    { CKM_SHA_1_HMAC_GENERAL, 1, 1024 },
+    { CKM_RIPEMD160_HMAC, 1, 1024 },
+    { CKM_RIPEMD160_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA256_HMAC, 1, 1024 },
+    { CKM_SHA256_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA224_HMAC, 1, 1024 },
+    { CKM_SHA224_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA384_HMAC, 1, 1024 },
+    { CKM_SHA384_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA512_HMAC, 1, 1024 },
+    { CKM_SHA512_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA3_256_HMAC, 1, 1024 },
+    { CKM_SHA3_256_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA3_224_HMAC, 1, 1024 },
+    { CKM_SHA3_224_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA3_384_HMAC, 1, 1024 },
+    { CKM_SHA3_384_HMAC_GENERAL, 1, 1024 },
+    { CKM_SHA3_512_HMAC, 1, 1024 },
+    { CKM_SHA3_512_HMAC_GENERAL, 1, 1024 },
+    { CKM_BLAKE2B_160_HMAC, 1, 1024 },
+    { CKM_BLAKE2B_160_HMAC_GENERAL, 1, 1024 },
+    { CKM_BLAKE2B_256_HMAC, 1, 1024 },
+    { CKM_BLAKE2B_256_HMAC_GENERAL, 1, 1024 },
+    { CKM_BLAKE2B_384_HMAC, 1, 1024 },
+    { CKM_BLAKE2B_384_HMAC_GENERAL, 1, 1024 },
+    { CKM_BLAKE2B_512_HMAC, 1, 1024 },
+    { CKM_BLAKE2B_512_HMAC_GENERAL, 1, 1024 },
+    { CKM_SSL3_MD5_MAC, 8, 8192 },
+    { CKM_SSL3_SHA1_MAC, 8, 8192 },
+    { CKM_AES_MAC, 16, 32 },
+    { CKM_AES_MAC_GENERAL, 16, 32 },
+    { CKM_AES_CMAC, 16, 32 },
+    { CKM_AES_CMAC_GENERAL, 16, 32 },
+    { CKM_AES_GMAC, 16, 32 },
+    { CKM_AES_XCBC_MAC, 16, 32 },
+    { CKM_AES_XCBC_MAC_96, 16, 32 },
+    { CKM_CAMELLIA_MAC, 16, 32 },
+    { CKM_CAMELLIA_MAC_GENERAL, 16, 32 },
+    { CKM_ARIA_MAC, 16, 32 },
+    { CKM_ARIA_MAC_GENERAL, 16, 32 },
+    { CKM_DH_PKCS_DERIVE, 1024, 4096 },
+    { CKM_X9_42_DH_DERIVE, 1024, 4096 },
+    { CKM_SSL3_MASTER_KEY_DERIVE, 48, 48 },
+    { CKM_SSL3_MASTER_KEY_DERIVE_DH, 48, 48 },
+    { CKM_TLS_MASTER_KEY_DERIVE, 48, 48 },
+    { CKM_TLS_MASTER_KEY_DERIVE_DH, 48, 48 },
+    { CKM_TLS12_MASTER_KEY_DERIVE, 48, 48 },
+    { CKM_TLS12_MASTER_KEY_DERIVE_DH, 48, 48 },
+    { CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE, 48, 48 },
+    { CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE_DH, 48, 48 },
+    { CKM_SP800_108_COUNTER_KDF, 8, 8192 },
+    { CKM_SP800_108_FEEDBACK_KDF, 8, 8192 },
+    { CKM_SP800_108_DOUBLE_PIPELINE_KDF, 8, 8192 },
+  };
+  size_t i;
+  for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    CK_MECHANISM_INFO mi;
+    CK_RV rv = f->C_GetMechanismInfo(slot, rows[i].mech, &mi);
+    CHECK(rv == CKR_OK && mi.ulMinKeySize == rows[i].min
+              && mi.ulMaxKeySize == rows[i].max,
+          "key sizes of mechanism 0x%lx", (unsigned long)rows[i].mech);
+  }
+}
+
 /* One-shot encrypt for the derive==encrypt cross-check. */
 static CK_RV encrypt_one(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE mech,
                          CK_BYTE *iv, CK_ULONG ivLen, CK_OBJECT_HANDLE key,
@@ -213,6 +292,7 @@ int main(int argc, char **argv) {
     CK_BYTE got[8], ct[16];
     CK_ULONG gotLen = 0, ctLen = sizeof(ct);
     char hx[17];
+    check_ranges(slots[0]);
     check_advertised(slots[0], CKM_DES_CBC_ENCRYPT_DATA, "CKM_DES_CBC_ENCRYPT_DATA");
     memcpy(p.iv, iv, sizeof(iv));
     p.pData = data;
