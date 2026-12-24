@@ -17,7 +17,10 @@ Without `control.file` nothing is looked at.
 
 | Setting | Effect |
 |---|---|
-| `fail = ["C_Sign:3:CKR_DEVICE_ERROR"]` | The third `C_Sign` after the file was read fails; `*` instead of the number fails every call. The call does no work and ends the active operation, as any error does: the client starts again with `C_SignInit`. See [good to know](#good-to-know). |
+| `fail = ["C_Sign:3:CKR_DEVICE_ERROR"]` | The third `C_Sign` after the file was read fails. The call does no work and ends the active operation, as any error does: the client starts again with `C_SignInit`. See [good to know](#good-to-know). |
+| `report = ["C_CreateObject:1:CKR_DEVICE_ERROR"]` | The call does its work and then answers this code: here the object is there, but the client is told that it failed. `C_Verify:*:CKR_OK` accepts every signature. |
+| `output = ["C_Sign:flip"]` | The call gives out something wrong, see [wrong answers](#wrong-answers). |
+| `crash = ["C_Sign:3"]` | The process that loaded the module ends at the third `C_Sign`, with `SIGABRT`. |
 | `delay_ms = ["C_Sign:500"]` | Every `C_Sign` starts 500 ms later. Other threads go on. |
 | `drop_sessions = 1` | Closes all sessions once. Write another number to do it again. |
 | `token_present = false` | Pulls the token: sessions are gone, `C_GetTokenInfo` returns `CKR_TOKEN_NOT_PRESENT`, `C_WaitForSlotEvent` reports the slot. `true` puts it back. |
@@ -27,7 +30,9 @@ Without `control.file` nothing is looked at.
 | `write_protected = true` | `CKF_WRITE_PROTECTED`; read/write sessions and every change to token objects, PINs or the token fail with `CKR_TOKEN_WRITE_PROTECTED`. Session objects, login and cryptography work. Also a setting of the configuration file, for a token that is always protected. |
 | `attributes = ["CKA_ID:length:300"]` | `C_GetAttributeValue` reports something else, see [wrong answers](#wrong-answers). |
 | `hide_mechanisms = ["CKM_AES_GCM"]` | Gone from `C_GetMechanismList`, and `C_GetMechanismInfo` returns `CKR_MECHANISM_INVALID`. |
-| `long_output = ["C_Sign:8"]` | A successful `C_Sign` reports 8 bytes more than it wrote. |
+
+[Rules](configuration.md#rules-of-the-control-file) has the ways to write the
+function, the calls and the code, and says which rule wins.
 
 The file has the format of the [configuration](configuration.md): a list can go
 over several lines, and a setting that is there twice is a mistake.
@@ -56,9 +61,9 @@ delay_ms = []                       # no delay here
   in a table.
 - `C_Initialize`, `C_GetInfo`, `C_GetSlotList` and `C_WaitForSlotEvent` name no
   slot: they follow the settings above the tables only, and a table cannot
-  name them. The same holds for a call with an invalid session handle.
-- A `fail` rule in a table counts the calls to its slot, one above the tables
-  counts the calls to all slots.
+  name them; a `*` in a table does not include them. The same holds for a call with an invalid session handle.
+- A rule in a table counts the calls to its slot, one above the tables counts
+  the calls to all slots.
 - A table for a slot that the configuration does not have is a mistake.
 
 ## Wrong answers
@@ -79,11 +84,17 @@ that are templates themselves take only `missing` and `stop`.
 A hidden mechanism still works when a client uses it: only the list is wrong,
 and a test can see whether the client trusts the list.
 
-`long_output` adds the bytes after a call that succeeds and gives data, also
-when the sum is more than the buffer of the caller. Nothing is written behind
-the data. It takes 1 to 1000000 bytes and the functions with one output buffer
-of bytes and its length, such as `C_Sign`, `C_Encrypt`, `C_Digest`, `C_WrapKey`
-and `C_GetOperationState`.
+| Entry of `output` | A `C_Sign` that succeeds and gives data |
+|---|---|
+| `C_Sign:longer:8` | reports 8 bytes more than it wrote (1 to 1000000), also when that is more than the buffer of the caller |
+| `C_Sign:length:0` | reports this length (0 to 1000000): an empty or a short signature |
+| `C_Sign:flip` | gives a wrong signature: the lowest bit of its last byte is changed |
+
+Nothing is written behind the data. A call that only asks for the length, or
+that fails, such as one with a buffer that is too small, is answered as usual.
+`output` takes the functions with one output buffer of bytes and its length,
+such as `C_Sign`, `C_Encrypt`, `C_Decrypt`, `C_Digest`, `C_WrapKey` and
+`C_GetOperationState`.
 
 Attributes and mechanisms can be written as names or as numbers like `0x3`. If
 two rules name the same thing, the first one counts.
@@ -139,7 +150,7 @@ new one and rename it over the old one.
 - A file with a mistake is ignored: the previous state stays, and the
   [trace](configuration.md) says why. `haskoki-ctl live show` says it too.
 - `C_Finalize`, `C_GetFunctionList`, `C_GetInterface` and `C_GetInterfaceList`
-  always work and cannot be named. `C_Initialize` takes only `*`.
+  always work and cannot be named. `C_Initialize` takes only `*` as the call.
 - While a token is protected, wrong login PINs still count and can lock the
   PIN, but the count is not stored: it is forgotten at `C_Finalize`.
   `C_AsyncGetID` and `C_AsyncJoin` fail on a token kept in SQLite, because

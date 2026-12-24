@@ -35,6 +35,7 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -189,13 +190,26 @@ extern void *haskoki_std_get(void);
 extern void *haskoki_instance_get(void);
 extern int haskoki_std_live_on(void *std);
 extern uint64_t haskoki_std_live_enter(void *std, const char *name, int where,
-                                       uint64_t handle, uint64_t *delay_ms,
-                                       uint64_t *more);
+                                       uint64_t handle, uint64_t *effect);
 extern unsigned long haskoki_wait_for_slot_event(void *instance,
                                                  unsigned long flags,
                                                  unsigned long *p_slot);
 
+/* What the file does to one call, written by haskoki_std_live_enter() as
+ * consecutive words. */
+typedef struct {
+  uint64_t delay_ms;
+  uint64_t crash;   /* 1: the process ends here */
+  uint64_t reports; /* 1: the call works, then answers `report` */
+  uint64_t report;
+  uint64_t output; /* what happens to the bytes given out, LIVE_... */
+  uint64_t amount;
+} live_effect;
+enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };
+
 static atomic_int g_live_on;
+/* What the C_Initialize that is running answers after its work. */
+static CK_RV g_live_started;
 
 int haskoki_live_active(void) { return atomic_load(&g_live_on); }
 
@@ -211,18 +225,31 @@ static void live_sleep(uint64_t ms) {
   }
 }
 
+static void live_before(const live_effect *e) {
+  live_sleep(e->delay_ms);
+  if (e->crash) abort();
+}
+
+static CK_RV live_report(const live_effect *e, CK_RV rv) {
+  return e->reports ? (CK_RV)e->report : rv;
+}
+
 unsigned long haskoki_live_start(void *std) {
-  uint64_t delay = 0, more = 0;
+  live_effect e = {0};
   CK_RV rv;
+  g_live_started = CKR_OK;
   if (!haskoki_std_live_on(std)) {
     return CKR_OK;
   }
   rv = (CK_RV)haskoki_std_live_enter(std, "C_Initialize", LIVE_MODULE, 0,
-                                     &delay, &more);
-  live_sleep(delay);
+                                     (uint64_t *)&e);
+  live_before(&e);
   atomic_store(&g_live_on, 1);
+  g_live_started = live_report(&e, CKR_OK);
   return rv;
 }
+
+unsigned long haskoki_live_started(void) { return g_live_started; }
 
 void haskoki_live_stop(void) { atomic_store(&g_live_on, 0); }
 
@@ -231,33 +258,35 @@ void haskoki_live_stop(void) { atomic_store(&g_live_on, 0); }
  * brings the token in line with the file. Whatever keeps us from asking
  * (a notification callback, no live interval, a refused lock) is the
  * implementation's to report. The delay runs outside the lock, so other
- * threads go on. *p_more (may be NULL) gets the bytes to add to the length
- * the call reports. */
+ * threads go on. *e says what else happens to the call. */
 static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
-                        CK_ULONG *p_more) {
-  uint64_t delay = 0, more = 0;
+                        live_effect *e) {
   CK_RV rv = CKR_OK;
   void *std;
+  memset(e, 0, sizeof(*e));
   if (!atomic_load(&g_live_on)) return CKR_OK;
   if (haskoki_in_notify() || !haskoki_live_interval()) return CKR_OK;
   if (haskoki_state_lock() != CKR_OK) return CKR_OK;
   std = haskoki_live_interval() ? haskoki_std_get() : NULL;
   if (std != NULL) {
     rv = (CK_RV)haskoki_std_live_enter(std, name, where, (uint64_t)handle,
-                                       &delay, &more);
+                                       (uint64_t *)e);
   }
   (void)haskoki_state_unlock();
-  live_sleep(delay);
-  if (p_more != NULL) *p_more = (CK_ULONG)more;
+  live_before(e);
   return rv;
 }
 
-/* A successful call that gave out bytes reports more than it wrote. Only
- * the length word changes. */
-static CK_RV live_long(CK_RV rv, const CK_BYTE *out, CK_ULONG *len,
-                       CK_ULONG more) {
-  if (rv == CKR_OK && more != 0 && out != NULL && len != NULL && *len != 0) {
-    *len += more;
+/* A successful call that gave out bytes, changed. Nothing is written but
+ * the length word and the bytes that the call itself wrote. */
+static CK_RV live_output(const live_effect *e, CK_RV rv, CK_BYTE *out,
+                         CK_ULONG *len) {
+  if (rv != CKR_OK || out == NULL || len == NULL || *len == 0) return rv;
+  switch (e->output) {
+    case LIVE_LONGER: *len += (CK_ULONG)e->amount; break;
+    case LIVE_LENGTH: *len = (CK_ULONG)e->amount; break;
+    case LIVE_FLIP: out[*len - 1] ^= 1; break;
+    default: break;
   }
   return rv;
 }
@@ -271,19 +300,20 @@ static CK_RV live_long(CK_RV rv, const CK_BYTE *out, CK_ULONG *len,
 static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
                                      void *pReserved) {
   void *started = haskoki_instance_get();
-  CK_RV rv = live_enter("C_WaitForSlotEvent", LIVE_MODULE, 0, NULL);
+  live_effect e, ignored;
+  CK_RV rv = live_enter("C_WaitForSlotEvent", LIVE_MODULE, 0, &e);
   if (rv != CKR_OK) return rv;
   if (!atomic_load(&g_live_on) || started == NULL ||
       (flags & CKF_DONT_BLOCK) != 0) {
-    return g_inner.C_WaitForSlotEvent(flags, pSlot, pReserved);
+    return live_report(&e, g_inner.C_WaitForSlotEvent(flags, pSlot, pReserved));
   }
   rv = g_inner.C_WaitForSlotEvent(flags | CKF_DONT_BLOCK, pSlot, pReserved);
   while (rv == CKR_NO_EVENT) {
     live_sleep(50);
-    (void)live_enter(NULL, LIVE_MODULE, 0, NULL);
+    (void)live_enter(NULL, LIVE_MODULE, 0, &ignored);
     rv = (CK_RV)haskoki_wait_for_slot_event(started, CKF_DONT_BLOCK, pSlot);
   }
-  return rv;
+  return live_report(&e, rv);
 }
 
 /* ---------- versioned table instances ---------- */

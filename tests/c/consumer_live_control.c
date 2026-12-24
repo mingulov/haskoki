@@ -6,7 +6,7 @@
  * Nothing here measures time: a delayed call is only expected to be
  * served.
  *
- * Usage: consumer_live_control /path/to/libhaskoki.so
+ * Usage: consumer_live_control /path/to/libhaskoki.so [RULE FOR A CHILD]
  * HASKOKI_LIVE_DIR names the directory for the files; behind a proxy the
  * daemon was started with the haskoki.toml in it.
  */
@@ -19,9 +19,11 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int g_failures = 0;
@@ -215,6 +217,118 @@ static void failures(void) {
   CHECK(g_api->C_GetInfo(&info) == CKR_OK && slots(CK_FALSE) == 1,
         "fail: no file, no failures");
   CHECK(g_api->C_CloseSession(h) == CKR_OK, "fail: close");
+}
+
+/* The number and the function part of a rule, `report` and `output`. */
+static void rules(void) {
+  CK_SESSION_HANDLE h;
+  CK_OBJECT_HANDLE key = 0, obj = 0;
+  CK_BYTE data[] = "abc", right[32], mac[40];
+  CK_ULONG n = 0, count = 0;
+  CK_OBJECT_CLASS klass = CKO_DATA;
+  CK_ATTRIBUTE only_data = {CKA_CLASS, &klass, sizeof(klass)};
+  int i;
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK && create_mac_key(h, &key) == CKR_OK &&
+            sign_init(h, key) == CKR_OK,
+        "rules: client is set up");
+  n = sizeof(right);
+  if (g_api->C_Sign(h, data, 3, right, &n) != CKR_OK || n != 32) die("the right signature");
+
+  live("fail = [\"C_GenerateR*:2-3:0x80000001\", \"C_GetSessionInfo:2-:0x30\"]\n");
+  for (i = 1; i <= 4; i++) {
+    CK_BYTE b[8];
+    CK_RV rv = g_api->C_GenerateRandom(h, b, 8);
+    CHECK(rv == (i == 2 || i == 3 ? 0x80000001UL : CKR_OK), "rules: 2-3, call %d", i);
+    rv = session_alive(h);
+    CHECK(rv == (i >= 2 ? CKR_DEVICE_ERROR : CKR_OK), "rules: 2-, call %d", i);
+  }
+  live("fail = [\"C_Sign*:2:CKR_DEVICE_ERROR\"]\n");
+  CHECK(sign_init(h, key) == CKR_OK && sign(h) == CKR_DEVICE_ERROR && sign_init(h, key) == CKR_OK &&
+            sign(h) == CKR_OK,
+        "rules: C_Sign* counts C_SignInit and C_Sign together");
+  live("fail = [\"*:*:CKR_DEVICE_REMOVED\"]\n");
+  CHECK(session_alive(h) == CKR_DEVICE_REMOVED && sign_init(h, key) == CKR_DEVICE_REMOVED,
+        "rules: * is every function");
+
+  live("report = [\"C_CreateObject:1:CKR_DEVICE_ERROR\", \"C_Verify:*:CKR_OK\"]\n");
+  /* a token object: the proxy hides a session object that it did not see made */
+  CHECK(create_data(h, CK_TRUE, &obj) == CKR_DEVICE_ERROR, "report: C_CreateObject answers an error");
+  CHECK(g_api->C_FindObjectsInit(h, &only_data, 1) == CKR_OK &&
+            g_api->C_FindObjects(h, &obj, 1, &count) == CKR_OK && count == 1 &&
+            g_api->C_FindObjectsFinal(h) == CKR_OK,
+        "report: and the object is there");
+  {
+    CK_MECHANISM m = {CKM_SHA256_HMAC, NULL_PTR, 0};
+    CK_BYTE wrong[32] = {0};
+    CHECK(g_api->C_VerifyInit(h, &m, key) == CKR_OK &&
+              g_api->C_Verify(h, data, 3, wrong, 32) == CKR_OK,
+          "report: a wrong signature is accepted");
+    live("");
+    CHECK(g_api->C_VerifyInit(h, &m, key) == CKR_OK &&
+              g_api->C_Verify(h, data, 3, wrong, 32) == CKR_SIGNATURE_INVALID,
+          "report: and refused without the rule");
+  }
+  if (obj != 0) CHECK(g_api->C_DestroyObject(h, obj) == CKR_OK, "report: clean up");
+
+  live("output = [\"C_Sign:flip\", \"C_*:length:0\"]\n");
+  memset(mac, 0xEE, sizeof(mac));
+  n = 0;
+  CHECK(sign_init(h, key) == CKR_OK && g_api->C_Sign(h, data, 3, NULL_PTR, &n) == CKR_OK && n == 32,
+        "output: the length query is right");
+  n = 31;
+  CHECK(g_api->C_Sign(h, data, 3, mac, &n) == CKR_BUFFER_TOO_SMALL && n == 32 && mac[0] == 0xEE,
+        "output: a buffer that is too small is refused as usual");
+  CHECK(g_api->C_Sign(h, data, 3, mac, &n) == CKR_OK && n == 32 && memcmp(mac, right, 31) == 0 &&
+            mac[31] == (right[31] ^ 1) && mac[32] == 0xEE,
+        "output: flip changes one bit");
+  live("output = [\"C_Sign:length:0\"]\n");
+  n = 32;
+  CHECK(sign_init(h, key) == CKR_OK && g_api->C_Sign(h, data, 3, mac, &n) == CKR_OK && n == 0,
+        "output: an empty signature");
+  live("output = [\"C_Sign:length:20\"]\nreport = [\"C_Sign:*:CKR_DEVICE_MEMORY\"]\n");
+  n = 32;
+  CHECK(sign_init(h, key) == CKR_OK && g_api->C_Sign(h, data, 3, mac, &n) == CKR_DEVICE_MEMORY,
+        "output: together with report");
+  if (!g_proxied) CHECK(n == 20, "output: a short signature");
+  live("");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "rules: close");
+}
+
+/* A crash rule needs a process of its own: this program again, with a
+ * second argument (crashing_client). */
+static int child_ends(const char *so, const char *rule) {
+  char config[] = "/tmp/haskoki-live-XXXXXX";
+  int status = 0;
+  pid_t pid;
+  if (!mkdtemp(config)) die("mkdtemp");
+  fflush(stdout);
+  pid = fork();
+  if (pid < 0) die("fork");
+  if (pid == 0) {
+    setenv("HASKOKI_LIVE_DIR", config, 1);
+    execl("/proc/self/exe", "consumer_live_control", so, rule, (char *)NULL);
+    _exit(126);
+  }
+  if (waitpid(pid, &status, 0) != pid) die("waitpid");
+  return status;
+}
+
+static void crashes(const char *so) {
+  int status = child_ends(so, "crash = [\"C_GenerateRandom:2\"]\n");
+  CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "crash: at the second call");
+  status = child_ends(so, "crash = [\"C_GenerateRandom:4-\"]\n");
+  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3, "crash: not before its call");
+}
+
+static int crashing_client(const char *rule) {
+  CK_SESSION_HANDLE h;
+  CK_BYTE b[8];
+  int i;
+  live(rule);
+  if (g_api->C_Initialize(NULL_PTR) != CKR_OK || open_session(0, &h) != CKR_OK) return 2;
+  for (i = 0; i < 3; i++)
+    if (g_api->C_GenerateRandom(h, b, 8) != CKR_OK) return 2;
+  return 3;
 }
 
 /* ---------- an injected error ends the operation ---------- */
@@ -1012,7 +1126,7 @@ static void long_output(void) {
   CK_BYTE out[48];
   CK_ULONG n = 0;
   int slot, i, intact;
-  live("[slot.0]\nlong_output = [\"C_Digest:5\"]\n");
+  live("[slot.0]\noutput = [\"C_Digest:longer:5\"]\n");
   for (slot = 0; slot < 2; slot++) {
     CK_ULONG want = slot == 0 ? 37 : 32;
     memset(out, 0xEE, sizeof(out));
@@ -1041,7 +1155,8 @@ static void refused_tables(void) {
       "[slot.0]\nfail = [\"C_GetSlotList:*:CKR_HOST_MEMORY\"]\n",
       "attributes = [\"CKA_LABLE:missing\"]\n",
       "hide_mechanisms = [\"CKM_AES_GMC\"]\n",
-      "long_output = [\"C_SignInit:4\"]\n",
+      "output = [\"C_SignInit:longer:4\"]\n",
+      "fail = [\"C_Sign:5-3:CKR_DEVICE_ERROR\"]\n",
   };
   size_t i;
   live("[slot.0]\nfail = [\"C_GenerateRandom:*:CKR_DEVICE_ERROR\"]\n");
@@ -1168,8 +1283,14 @@ static void intervals(void) {
   CHECK(g_api->C_GetFunctionList(&list) == CKR_OK && list == g_api240 &&
             g_api->C_GetInterface(NULL_PTR, NULL_PTR, &iface, 0) == CKR_OK,
         "intervals: discovery works");
+  live("report = [\"C_Initialize:*:CKR_CRYPTOKI_ALREADY_INITIALIZED\"]\n");
+  CHECK(g_api->C_Initialize(NULL_PTR) == CKR_CRYPTOKI_ALREADY_INITIALIZED && slots(CK_TRUE) == 1 &&
+            g_api->C_Finalize(NULL_PTR) == CKR_OK,
+        "intervals: C_Initialize works and reports an error");
+  live("fail = [\"*:*:CKR_DEVICE_ERROR\"]\nwrite_protected = true\n");
+  CHECK(g_api->C_Initialize(NULL_PTR) == CKR_OK && slots(CK_TRUE) == 99,
+        "intervals: a * leaves C_Initialize alone");
   live("write_protected = true\n");
-  CHECK(g_api->C_Initialize(NULL_PTR) == CKR_OK, "intervals: C_Initialize");
   CHECK(token_flags(&flags) == CKR_OK && (flags & CKF_WRITE_PROTECTED) != 0,
         "intervals: the file counts from the first call on");
   CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "intervals: C_Finalize again");
@@ -1188,7 +1309,7 @@ int main(int argc, char **argv) {
   CK_C_GetFunctionList get_list;
   CK_INTERFACE *iface = NULL;
   CK_VERSION v = {3, 2};
-  if (argc != 2) die("usage");
+  if (argc != 2 && argc != 3) die("usage");
   alarm(300); /* hang guard */
   setup();
   so = dlopen(argv[1], RTLD_NOW);
@@ -1199,6 +1320,7 @@ int main(int argc, char **argv) {
   if (get_interface((CK_UTF8CHAR *)"PKCS 11", &v, &iface, 0) != CKR_OK ||
       get_list(&g_api240) != CKR_OK) die("discovery");
   g_api = (CK_FUNCTION_LIST_3_2 *)iface->pFunctionList;
+  if (argc == 3) return crashing_client(argv[2]);
 
   CHECK(g_api->C_Initialize(NULL_PTR) == CKR_OK, "C_Initialize");
   {
@@ -1207,6 +1329,8 @@ int main(int argc, char **argv) {
   }
   no_file();
   failures();
+  rules();
+  if (!g_proxied) crashes(argv[1]);
   end_of_operation();
   delay();
   write_protection();

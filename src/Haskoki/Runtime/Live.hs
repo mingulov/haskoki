@@ -14,12 +14,11 @@ What it names replaces the setting above the tables, for that slot.
 module Haskoki.Runtime.Live
   ( -- * Settings
     LiveSettings (..)
-  , FailRule (..)
-  , DelayRule (..)
+  , Rule (..)
   , Calls (..)
+  , Output (..)
   , AttrRule (..)
   , AttrAnswer (..)
-  , LongRule (..)
   , noEffects
   , forSlot
   , parseLive
@@ -27,8 +26,8 @@ module Haskoki.Runtime.Live
   , liveKeyNames
   , setLiveKey
     -- * What one call gets
-  , callEffect
-  , extraLength
+  , Effect (..)
+  , noEffect
   , attributeAnswer
   , mechanismHidden
     -- * Watching the file
@@ -46,9 +45,9 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (digitToInt, isDigit, isHexDigit, isSpace)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, stripPrefix)
+import Data.List (find, intercalate, isPrefixOf, stripPrefix)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word32, Word64)
@@ -70,7 +69,7 @@ import Haskoki.Registry.Generated (generatedIdByName)
 import Haskoki.ReturnCode.Generated (standardReturnCodes)
 import Haskoki.Runtime.Live.Functions
   ( liveFunctions
-  , longOutputFunctions
+  , outputFunctions
   , slotlessFunctions
   )
 import Haskoki.Runtime.Toml (Toml (..), TomlVal (..), parseTomlText)
@@ -79,17 +78,26 @@ import Haskoki.Runtime.Toml (Toml (..), TomlVal (..), parseTomlText)
 -- Settings
 -- ---------------------------------------------------------------------------
 
--- | Which calls a failure rule hits, counted per function from the
+-- | One entry of @fail@, @report@, @crash@, @delay_ms@ or @output@: the
+-- text as written, the function part of it (a name, or the beginning of
+-- one and @*@), and what the rule does.
+data Rule a = Rule
+  { ruleText :: !String
+  , ruleFunctions :: !String
+  , ruleDoes :: !a
+  } deriving (Eq, Show)
+
+-- | The first call and the last one ('Nothing' = no last one) that a rule
+-- hits. A rule counts the calls of all functions that it names, from the
 -- moment this version of the file was read.
-data Calls = EveryCall | OnlyCall !Int
+data Calls = Calls !Int !(Maybe Int)
   deriving (Eq, Show)
 
--- | @"C_Sign:3:CKR_DEVICE_ERROR"@.
-data FailRule = FailRule !String !Calls !String
-  deriving (Eq, Show)
-
--- | @"C_Sign:500"@: milliseconds before the call starts.
-data DelayRule = DelayRule !String !Int
+-- | What becomes of the bytes that a call gives out.
+data Output
+  = Longer !Int -- ^ Reports so many bytes more.
+  | Length !Int -- ^ Reports this length.
+  | Flip        -- ^ Changes the lowest bit of the last byte.
   deriving (Eq, Show)
 
 -- | What @C_GetAttributeValue@ reports for one attribute. Only the
@@ -108,18 +116,17 @@ data AttrAnswer
 data AttrRule = AttrRule !String !Word64 !AttrAnswer
   deriving (Eq, Show)
 
--- | @"C_Sign:8"@: bytes added to the length the call reports.
-data LongRule = LongRule !String !Int
-  deriving (Eq, Show)
-
 -- | One version of the file, or one slot table in it. 'Nothing' = the
 -- key is absent: a slot takes the setting above the tables, and
 -- without that the value the module was configured with applies.
 data LiveSettings = LiveSettings
   { lsWriteProtected :: !(Maybe Bool)
   , lsTokenPresent :: !(Maybe Bool)
-  , lsFail :: !(Maybe [FailRule])
-  , lsDelay :: !(Maybe [DelayRule])
+  , lsFail :: !(Maybe [Rule (Calls, Word32)])
+  , lsReport :: !(Maybe [Rule (Calls, Word32)])
+  , lsCrash :: !(Maybe [Rule Calls])
+  , lsDelay :: !(Maybe [Rule Int])
+  , lsOutput :: !(Maybe [Rule Output])
   , lsDropSessions :: !(Maybe Int)
   , lsPinChangeRequired :: !(Maybe Bool)
   , lsProtectedAuth :: !(Maybe Bool)
@@ -127,7 +134,6 @@ data LiveSettings = LiveSettings
   , lsMaxObjects :: !(Maybe Int)
   , lsAttributes :: !(Maybe [AttrRule])
   , lsHideMechanisms :: !(Maybe [(String, Word64)])
-  , lsLongOutput :: !(Maybe [LongRule])
   , lsSlots :: !(Map.Map Int LiveSettings)
     -- ^ The slot tables; empty in a slot table.
   } deriving (Eq, Show)
@@ -138,7 +144,10 @@ noEffects = LiveSettings
   { lsWriteProtected = Nothing
   , lsTokenPresent = Nothing
   , lsFail = Nothing
+  , lsReport = Nothing
+  , lsCrash = Nothing
   , lsDelay = Nothing
+  , lsOutput = Nothing
   , lsDropSessions = Nothing
   , lsPinChangeRequired = Nothing
   , lsProtectedAuth = Nothing
@@ -146,7 +155,6 @@ noEffects = LiveSettings
   , lsMaxObjects = Nothing
   , lsAttributes = Nothing
   , lsHideMechanisms = Nothing
-  , lsLongOutput = Nothing
   , lsSlots = Map.empty
   }
 
@@ -172,9 +180,11 @@ liveKeys :: [LiveKey]
 liveKeys =
   [ LiveKey "write_protected" AnyTable Flag lsWriteProtected (\v s -> s { lsWriteProtected = v })
   , LiveKey "token_present" AnyTable Flag lsTokenPresent (\v s -> s { lsTokenPresent = v })
-  , LiveKey "fail" AnyTable (Entries failRule showFail) lsFail (\v s -> s { lsFail = v })
-  , LiveKey "delay_ms" AnyTable (Entries delayRule (\(DelayRule f ms) -> f ++ ":" ++ show ms))
-      lsDelay (\v s -> s { lsDelay = v })
+  , LiveKey "fail" AnyTable (Entries (codeRule "fail") ruleText) lsFail (\v s -> s { lsFail = v })
+  , LiveKey "report" AnyTable (Entries (codeRule "report") ruleText) lsReport (\v s -> s { lsReport = v })
+  , LiveKey "output" AnyTable (Entries outputRule ruleText) lsOutput (\v s -> s { lsOutput = v })
+  , LiveKey "crash" AnyTable (Entries crashRule ruleText) lsCrash (\v s -> s { lsCrash = v })
+  , LiveKey "delay_ms" AnyTable (Entries delayRule ruleText) lsDelay (\v s -> s { lsDelay = v })
   , LiveKey "drop_sessions" AnyTable (Number 0) lsDropSessions (\v s -> s { lsDropSessions = v })
   , LiveKey "pin_change_required" AnyTable Flag lsPinChangeRequired (\v s -> s { lsPinChangeRequired = v })
   , LiveKey "protected_auth" AnyTable Flag lsProtectedAuth (\v s -> s { lsProtectedAuth = v })
@@ -182,13 +192,8 @@ liveKeys =
   , LiveKey "max_objects" TopOnly (Number 1) lsMaxObjects (\v s -> s { lsMaxObjects = v })
   , LiveKey "attributes" AnyTable (Entries attrRule showAttr) lsAttributes (\v s -> s { lsAttributes = v })
   , LiveKey "hide_mechanisms" AnyTable (Entries hidden fst) lsHideMechanisms (\v s -> s { lsHideMechanisms = v })
-  , LiveKey "long_output" AnyTable (Entries longRule (\(LongRule f n) -> f ++ ":" ++ show n))
-      lsLongOutput (\v s -> s { lsLongOutput = v })
   ]
   where
-    showFail (FailRule f calls c) = f ++ ":" ++ (case calls of
-      EveryCall -> "*"
-      OnlyCall n -> show n) ++ ":" ++ c
     showAttr (AttrRule a _ r) = a ++ ":" ++ (case r of
       AnswerMissing -> "missing"
       AnswerStop -> "stop"
@@ -240,15 +245,17 @@ parseLive slots body = do
         checkSlotTable t
         Right s { lsSlots = Map.insert slot t (lsSlots s) }
 
--- | A rule for a function that names no slot only makes sense above the
--- slot tables.
+-- | A rule for functions that name no slot only makes sense above the
+-- slot tables. A @*@ that covers others too is fine: those that name no
+-- slot do not look at a table.
 checkSlotTable :: LiveSettings -> Either String ()
-checkSlotTable t = case filter (`elem` slotlessFunctions) functions of
+checkSlotTable t = case filter (all (`elem` slotlessFunctions) . covered) functions of
   name : _ -> Left (name ++ " names no slot: set it above the slot tables")
   [] -> Right ()
   where
-    functions = [f | FailRule f _ _ <- fromMaybe [] (lsFail t)]
-      ++ [f | DelayRule f _ <- fromMaybe [] (lsDelay t)]
+    functions = parts lsFail ++ parts lsReport ++ parts lsCrash ++ parts lsDelay
+    parts :: (LiveSettings -> Maybe [Rule a]) -> [String]
+    parts get = map ruleFunctions (fromMaybe [] (get t))
 
 -- | Set one key, and say where it can stand.
 setting :: String -> TomlVal -> LiveSettings -> Either String (Place, LiveSettings)
@@ -266,38 +273,110 @@ setting key val s = do
       (Entries entry _, TArr texts) -> mapM entry texts
       _ -> Left (key ++ ": wrong type of value")
 
-failRule :: String -> Either String FailRule
-failRule entry = case splitColon entry of
-  [name, calls, code] -> do
-    knownFunction bad name
-    n <- case calls of
-      "*" -> Right EveryCall
-      -- Each initialization reads the file afresh, so there is never a
-      -- second counted C_Initialize.
-      _ | name == "C_Initialize" -> bad "C_Initialize only takes \"*\""
-      _ -> maybe (bad "the call number must be * or 1 to 999999999")
-        (Right . OnlyCall) (number calls >>= positive)
-    if code == "CKR_OK" then bad "CKR_OK is not a failure"
-      else case lookup code standardReturnCodes of
-        Nothing -> bad ("unknown return code " ++ code)
-        Just _ -> Right (FailRule name n code)
+type Refuse = forall a. String -> Either String a
+
+-- | An error about one entry of a list.
+entryError :: String -> String -> Refuse
+entryError key entry why = Left (key ++ " entry \"" ++ entry ++ "\": " ++ why)
+
+-- | An entry of @fail@ or @report@.
+codeRule :: String -> String -> Either String (Rule (Calls, Word32))
+codeRule key entry = case splitColon entry of
+  [who, calls, text] -> do
+    functionPart bad who
+    n <- callPart bad who calls
+    code <- maybe (bad ("unknown return code " ++ text)) Right (returnCode text)
+    if key == "fail" && code == 0 then bad "CKR_OK is not a failure"
+      else Right (Rule entry who (n, code))
   _ -> bad "expected FUNCTION:CALL:CKR_NAME"
   where
-    bad :: String -> Either String a
-    bad why = Left ("fail entry \"" ++ entry ++ "\": " ++ why)
-    positive n = if n >= 1 then Just n else Nothing
+    bad :: Refuse
+    bad = entryError key entry
 
-delayRule :: String -> Either String DelayRule
+crashRule :: String -> Either String (Rule Calls)
+crashRule entry = case splitColon entry of
+  [who, calls] -> functionPart bad who >> Rule entry who <$> callPart bad who calls
+  _ -> bad "expected FUNCTION:CALL"
+  where
+    bad :: Refuse
+    bad = entryError "crash" entry
+
+delayRule :: String -> Either String (Rule Int)
 delayRule entry = case splitColon entry of
-  [name, ms] -> do
-    knownFunction bad name
+  [who, ms] -> do
+    functionPart bad who
     case number ms of
-      Just n | n <= 600000 -> Right (DelayRule name n)
+      Just n | n <= 600000 -> Right (Rule entry who n)
       _ -> bad "the delay must be 0 to 600000 milliseconds"
   _ -> bad "expected FUNCTION:MILLISECONDS"
   where
-    bad :: String -> Either String a
-    bad why = Left ("delay_ms entry \"" ++ entry ++ "\": " ++ why)
+    bad :: Refuse
+    bad = entryError "delay_ms" entry
+
+outputRule :: String -> Either String (Rule Output)
+outputRule entry = case splitColon entry of
+  who : does -> do
+    functionPart bad who
+    if any (`elem` outputFunctions) (covered who) then Right ()
+      else bad (who ++ " has no output buffer of bytes with a length")
+    Rule entry who <$> case does of
+      ["longer", n] -> Longer <$> bytes 1 n
+      ["length", n] -> Length <$> bytes 0 n
+      ["flip"] -> Right Flip
+      _ -> bad "expected FUNCTION:longer:N, :length:N or :flip"
+  [] -> bad "empty"
+  where
+    bad :: Refuse
+    bad = entryError "output" entry
+    bytes low n = case number n of
+      Just v | v >= low, v <= 1000000 -> Right v
+      _ -> bad ("the number of bytes must be " ++ show low ++ " to 1000000")
+
+-- | The function part of a rule: the name of one that can be controlled, or
+-- the beginning of a name and a @*@.
+functionPart :: Refuse -> String -> Either String ()
+functionPart bad who
+  | who `elem` liveFunctions = Right ()
+  | null who = bad "the function is missing"
+  | '*' `elem` init who = bad "a * can only stand at the end of the function"
+  | last who /= '*' = bad ("not a function that can be controlled: " ++ who)
+  | not (null (covered who)) = Right ()
+  | init who `isPrefixOf` "C_Initialize" = bad "a * does not include C_Initialize: write the whole name"
+  | otherwise = bad ("no function that can be controlled begins with " ++ init who)
+
+-- | The functions that a function part names. A @*@ leaves C_Initialize
+-- out, so that a rule for everything does not keep a client from starting.
+covered :: String -> [String]
+covered who = filter (names who) liveFunctions
+
+names :: String -> String -> Bool
+names who f
+  | who == f = True
+  | not (null who), last who == '*' = f /= "C_Initialize" && init who `isPrefixOf` f
+  | otherwise = False
+
+-- | @3@, @3-@, @3-5@ or @*@.
+callPart :: Refuse -> String -> String -> Either String Calls
+callPart bad who text
+  | text == "*" = Right (Calls 1 Nothing)
+  -- Each initialization reads the file afresh, so there is never a
+  -- second counted C_Initialize.
+  | who == "C_Initialize" = bad "C_Initialize only takes \"*\""
+  | otherwise = case break (== '-') text of
+      (a, "") | Just n <- call a -> Right (Calls n (Just n))
+      (a, "-") | Just n <- call a -> Right (Calls n Nothing)
+      (a, '-' : b) | Just n <- call a, Just m <- call b ->
+        if n <= m then Right (Calls n (Just m))
+          else bad ("call " ++ b ++ " comes before call " ++ a)
+      _ -> bad "the call number must be N, N-, N-M or *, from 1 to 999999999"
+  where
+    call ds = number ds >>= \n -> if n >= 1 then Just n else Nothing
+
+-- | A CKR_ name, or its number as 0x and hexadecimal digits.
+returnCode :: String -> Maybe Word32
+returnCode text = do
+  code <- named (\name -> fromIntegral <$> lookup (T.unpack name) standardReturnCodes) text
+  if code <= 0xFFFFFFFF then Just (fromIntegral code) else Nothing
 
 attrRule :: String -> Either String AttrRule
 attrRule entry = case splitColon entry of
@@ -329,18 +408,6 @@ hidden :: String -> Either String (String, Word64)
 hidden name = maybe (Left ("hide_mechanisms: unknown mechanism " ++ name))
   (Right . (,) name) (named generatedIdByName name)
 
-longRule :: String -> Either String LongRule
-longRule entry = case splitColon entry of
-  [name, n]
-    | name `notElem` longOutputFunctions ->
-        bad ("not a function with one output buffer of bytes: " ++ name)
-    | Just v <- number n, v >= 1, v <= 1000000 -> Right (LongRule name v)
-    | otherwise -> bad "the number of bytes must be 1 to 1000000"
-  _ -> bad "expected FUNCTION:BYTES"
-  where
-    bad :: String -> Either String a
-    bad why = Left ("long_output entry \"" ++ entry ++ "\": " ++ why)
-
 -- | A CKA_ or CKM_ name, or its number as 0x and hexadecimal digits.
 named :: (T.Text -> Maybe Word64) -> String -> Maybe Word64
 named byName text = case text of
@@ -355,11 +422,6 @@ unhex = fmap BS.pack . go
       | isHexDigit a && isHexDigit b = (fromIntegral (16 * digitToInt a + digitToInt b) :) <$> go rest
     go [] = Just []
     go _ = Nothing
-
-knownFunction :: (String -> Either String ()) -> String -> Either String ()
-knownFunction bad name
-  | name `elem` liveFunctions = Right ()
-  | otherwise = bad ("not a function that can be controlled: " ++ name)
 
 splitColon :: String -> [String]
 splitColon s = case break (== ':') s of
@@ -420,23 +482,41 @@ setLiveKey slots slot key text s = do
 -- What one call gets
 -- ---------------------------------------------------------------------------
 
--- | The failure (0 = none) and the delay in milliseconds for the @n@th
--- call of a function. The first matching rule of each list counts,
--- here and below.
-callEffect :: LiveSettings -> String -> Int -> (Word32, Int)
-callEffect s name n = (code, delay)
-  where
-    code = fromMaybe 0 $ do
-      FailRule _ _ c <- find hits =<< lsFail s
-      lookup c standardReturnCodes
-    hits (FailRule f calls _) = f == name && (calls == EveryCall || calls == OnlyCall n)
-    delay = maybe 0 (\(DelayRule _ ms) -> ms)
-      (find (\(DelayRule f _) -> f == name) =<< lsDelay s)
+-- | What the file does to one call. The delay comes first, then the
+-- crash or the failure; a call that does its work gets the rest.
+data Effect = Effect
+  { efDelay :: !Int -- ^ Milliseconds before the call starts.
+  , efCrash :: !Bool
+  , efFail :: !(Maybe Word32) -- ^ No work, this code.
+  , efOutput :: !(Maybe Output) -- ^ For a call that gives out bytes.
+  , efReport :: !(Maybe Word32) -- ^ This code after the work.
+  } deriving (Eq, Show)
 
--- | The bytes a function adds to the length it reports.
-extraLength :: LiveSettings -> String -> Int
-extraLength s name = maybe 0 (\(LongRule _ n) -> n)
-  (find (\(LongRule f _) -> f == name) =<< lsLongOutput s)
+noEffect :: Effect
+noEffect = Effect 0 False Nothing Nothing Nothing
+
+-- | The effect on a call of a function, from the settings that hold for it
+-- and the number that the call has for a rule of each list. The first rule
+-- of a list that fits counts, here and below.
+effectOf
+  :: LiveSettings -> (forall a. (LiveSettings -> Maybe [Rule a]) -> Rule a -> Int)
+  -> String -> Effect
+effectOf s numberOf name = Effect
+  { efDelay = maybe 0 ruleDoes (first lsDelay (\_ _ -> True))
+  , efCrash = crash
+  , efFail = failure
+  , efOutput = if works && name `elem` outputFunctions
+      then ruleDoes <$> first lsOutput (\_ _ -> True) else Nothing
+  , efReport = if works then snd . ruleDoes <$> first lsReport (hits . fst) else Nothing
+  }
+  where
+    crash = isJust (first lsCrash hits)
+    failure = if crash then Nothing else snd . ruleDoes <$> first lsFail (hits . fst)
+    works = not crash && isNothing failure
+    first :: (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (Rule a)
+    first get fits = listToMaybe
+      [r | r <- fromMaybe [] (get s), names (ruleFunctions r) name, fits (ruleDoes r) (numberOf get r)]
+    hits (Calls low high) n = n >= low && maybe True (n <=) high
 
 attributeAnswer :: LiveSettings -> Word64 -> Maybe AttrAnswer
 attributeAnswer s code = (\(AttrRule _ _ a) -> a)
@@ -519,19 +599,20 @@ checkFile (Watch path slots ref) = do
               Left _ -> Left "not valid UTF-8"
               Right text -> parseLive slots (T.unpack text)
 
--- | Count one call of a function and say what it gets: failure, delay,
--- extra length. A failure rule in a slot table counts the calls to that
--- slot, one above the tables counts all calls.
-countCall :: Watch -> Maybe Int -> String -> IO (Word32, Int, Int)
+-- | Count one call of a function and say what it gets. A rule in a slot
+-- table counts the calls to that slot, one above the tables counts all
+-- calls.
+countCall :: Watch -> Maybe Int -> String -> IO Effect
 countCall (Watch _ _ ref) slot name = atomicModifyIORef' ref $ \seen ->
   let settings = seenSettings seen
-      own = slot >>= (`Map.lookup` lsSlots settings) >>= lsFail
+      own = slot >>= (`Map.lookup` lsSlots settings)
       calls = foldr (\who -> Map.insertWith (+) (who, name) 1) (seenCalls seen)
         (Nothing : [slot | isJust slot])
-      n = Map.findWithDefault 1 (if isJust own then slot else Nothing, name) calls
-      effective = forSlot slot settings
-      (code, delay) = callEffect effective name n
-  in (seen { seenCalls = calls }, (code, delay, extraLength effective name))
+      numberOf :: (LiveSettings -> Maybe [Rule a]) -> Rule a -> Int
+      numberOf get r = sum
+        [ n | ((who, f), n) <- Map.toList calls
+        , who == (if isJust (own >>= get) then slot else Nothing), names (ruleFunctions r) f ]
+  in (seen { seenCalls = calls }, effectOf (forSlot slot settings) numberOf name)
 
 -- | The names of all keys, for the help of @haskoki-ctl live@.
 liveKeyNames :: [String]

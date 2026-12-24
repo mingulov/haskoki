@@ -20,6 +20,8 @@ spec = testGroup "Live control"
   [ testCase "the file parses and renders back" caseRoundTrip
   , testCase "whatever is not understood is an error" caseRefused
   , testCase "a rule hits its call and no other" caseCounting
+  , testCase "which rule wins" caseWinners
+  , testCase "the rules of 0.8 mean what they meant" caseOldRules
   , testCase "a slot table replaces what it names" caseSlots
   , testCase "answers: attributes, mechanisms, lengths" caseAnswers
   , testCase "command-line values" caseSet
@@ -40,12 +42,14 @@ example = unlines
   , "max_objects = 10"
   , "attributes = [\"CKA_LABEL:missing\", \"0x102:stop\", \"CKA_ISSUER:length:0\", \"CKA_SUBJECT:value:00fF\"]"
   , "hide_mechanisms = [\"CKM_AES_GCM\", \"0x80000001\"]"
-  , "long_output = [\"C_Sign:8\"]"
+  , "report = [\"C_Verify*:2-:CKR_OK\", \"C_CreateObject:1:0x80000001\"]"
+  , "output = [\"C_Sign:longer:8\", \"C_Digest*:length:0\", \"*:flip\"]"
+  , "crash = [\"C_Login:3-5\"]"
   , "[slot.1]"
   , "fail = []"
   , "[slot.12]"
   , "token_present = true"
-  , "long_output = [\"C_Digest:1\"]"
+  , "output = [\"C_Digest:longer:1\"]"
   ]
 
 exampleSettings :: LiveSettings
@@ -53,10 +57,20 @@ exampleSettings = LiveSettings
   { lsWriteProtected = Just True
   , lsTokenPresent = Just False
   , lsFail = Just
-      [ FailRule "C_Sign" (OnlyCall 3) "CKR_DEVICE_ERROR"
-      , FailRule "C_GetSlotList" EveryCall "CKR_GENERAL_ERROR"
+      [ Rule "C_Sign:3:CKR_DEVICE_ERROR" "C_Sign" (Calls 3 (Just 3), 0x30)
+      , Rule "C_GetSlotList:*:CKR_GENERAL_ERROR" "C_GetSlotList" (Calls 1 Nothing, 5)
       ]
-  , lsDelay = Just [DelayRule "C_Sign" 500]
+  , lsReport = Just
+      [ Rule "C_Verify*:2-:CKR_OK" "C_Verify*" (Calls 2 Nothing, 0)
+      , Rule "C_CreateObject:1:0x80000001" "C_CreateObject" (Calls 1 (Just 1), 0x80000001)
+      ]
+  , lsOutput = Just
+      [ Rule "C_Sign:longer:8" "C_Sign" (Longer 8)
+      , Rule "C_Digest*:length:0" "C_Digest*" (Length 0)
+      , Rule "*:flip" "*" Flip
+      ]
+  , lsCrash = Just [Rule "C_Login:3-5" "C_Login" (Calls 3 (Just 5))]
+  , lsDelay = Just [Rule "C_Sign:500" "C_Sign" 500]
   , lsDropSessions = Just 1
   , lsPinChangeRequired = Just True
   , lsProtectedAuth = Just False
@@ -69,10 +83,9 @@ exampleSettings = LiveSettings
       , AttrRule "CKA_SUBJECT" 0x101 (AnswerValue (BS.pack [0, 0xFF]))
       ]
   , lsHideMechanisms = Just [("CKM_AES_GCM", 0x1087), ("0x80000001", 0x80000001)]
-  , lsLongOutput = Just [LongRule "C_Sign" 8]
   , lsSlots = Map.fromList
       [ (1, noEffects { lsFail = Just [] })
-      , (12, noEffects { lsTokenPresent = Just True, lsLongOutput = Just [LongRule "C_Digest" 1] })
+      , (12, noEffects { lsTokenPresent = Just True, lsOutput = Just [Rule "C_Digest:longer:1" "C_Digest" (Longer 1)] })
       ]
   }
 
@@ -103,6 +116,23 @@ caseRefused = mapM_ refused
   , ("fail = [\"C_Finalize:*:CKR_DEVICE_ERROR\"]", "C_Finalize")
   , ("fail = [\"C_GetFunctionList:*:CKR_DEVICE_ERROR\"]", "C_GetFunctionList")
   , ("fail = [\"C_Initialize:2:CKR_DEVICE_ERROR\"]", "C_Initialize")
+  , ("fail = [\"C_Initialize:1-:CKR_DEVICE_ERROR\"]", "C_Initialize")
+  , ("fail = [\"C_Initial*:*:CKR_DEVICE_ERROR\"]", "does not include C_Initialize")
+  , ("fail = [\"C_Sign:5-3:CKR_DEVICE_ERROR\"]", "call 3 comes before call 5")
+  , ("fail = [\"C_Sign:-3:CKR_DEVICE_ERROR\"]", "call number")
+  , ("fail = [\"C_Sign:0-3:CKR_DEVICE_ERROR\"]", "call number")
+  , ("fail = [\"C_Sign:1-2-3:CKR_DEVICE_ERROR\"]", "call number")
+  , ("fail = [\"C_Sign:1:0x0\"]", "not a failure")
+  , ("fail = [\"C_Sign:1:48\"]", "unknown return code 48")
+  , ("fail = [\"C_Sign:1:0x100000000\"]", "unknown return code")
+  , ("fail = [\":1:CKR_DEVICE_ERROR\"]", "function is missing")
+  , ("fail = [\"C_*Init:1:CKR_DEVICE_ERROR\"]", "at the end")
+  , ("fail = [\"C_Sing*:1:CKR_DEVICE_ERROR\"]", "begins with C_Sing")
+  , ("delay_ms = [\"C_Finalize*:5\"]", "begins with C_Finalize")
+  , ("report = [\"C_Sign:CKR_OK\"]", "report entry \"C_Sign:CKR_OK\"")
+  , ("report = [\"C_Finalize:*:CKR_OK\"]", "C_Finalize")
+  , ("crash = [\"C_Sign\"]", "FUNCTION:CALL")
+  , ("crash = [\"C_Sign:3:CKR_OK\"]", "FUNCTION:CALL")
   , ("delay_ms = [\"C_Sign:600001\"]", "600000")
   , ("delay_ms = [\"C_GetInterface:5\"]", "C_GetInterface")
   , ("drop_sessions = -1", "drop_sessions")
@@ -117,10 +147,16 @@ caseRefused = mapM_ refused
   , ("attributes = [\"CKA_WRAP_TEMPLATE:length:5\"]", "template")
   , ("hide_mechanisms = [\"CKM_AES_GMC\"]", "CKM_AES_GMC")
   , ("hide_mechanisms = \"CKM_AES_GCM\"", "wrong type")
-  , ("long_output = [\"C_GetSlotList:1\"]", "C_GetSlotList")
-  , ("long_output = [\"C_SignInit:1\"]", "C_SignInit")
-  , ("long_output = [\"C_Sign:0\"]", "1 to 1000000")
-  , ("long_output = [\"C_Sign\"]", "FUNCTION:BYTES")
+  , ("long_output = [\"C_Sign:8\"]", "unknown key: long_output")
+  , ("output = [\"C_GetSlotList:flip\"]", "C_GetSlotList has no output buffer")
+  , ("output = [\"C_Login*:flip\"]", "C_Login* has no output buffer")
+  , ("output = [\"C_SignInit:longer:1\"]", "C_SignInit has no output buffer")
+  , ("output = [\"C_Sign:longer:0\"]", "1 to 1000000")
+  , ("output = [\"C_Sign:length:1000001\"]", "0 to 1000000")
+  , ("output = [\"C_Sign:flip:1\"]", ":longer:N, :length:N or :flip")
+  , ("output = [\"C_Sign:8\"]", ":longer:N, :length:N or :flip")
+  , ("[slot.1]\nreport = [\"C_GetSlotL*:*:CKR_DEVICE_ERROR\"]", "C_GetSlotL* names no slot")
+  , ("[slot.1]\ncrash = [\"C_GetInfo:1\"]", "C_GetInfo names no slot")
   , ("[slot.1]\nmax_sessions = 2", "max_sessions counts for the whole module")
   , ("[slot.1]\nmax_objects = 2", "max_objects counts for the whole module")
   , ("[slot.1]\nfail = [\"C_GetInfo:*:CKR_DEVICE_ERROR\"]", "C_GetInfo names no slot")
@@ -137,13 +173,63 @@ caseRefused = mapM_ refused
       Left msg -> assertBool (text ++ " says why: " ++ msg) (why `isInfixOf` msg)
       Right s -> assertFailure (text ++ " accepted: " ++ show s)
 
+-- | What these calls get, one after the other: the slot and the function.
+calls :: String -> [(Maybe Int, String)] -> IO [Effect]
+calls text cs = do
+  path <- absentPath
+  replace path text
+  watch <- newWatch path [0, 1, 12]
+  news <- checkFile watch
+  case news of
+    NewSettings _ _ -> mapM (uncurry (countCall watch)) cs <* removeFile path
+    other -> assertFailure (text ++ ": " ++ show other)
+
+times :: Int -> String -> [(Maybe Int, String)]
+times n f = replicate n (Nothing, f)
+
 caseCounting :: Assertion
 caseCounting = do
-  assertEqual "C_Sign, calls 1 to 4" [(0, 500), (0, 500), (0x30, 500), (0, 500)]
-    (map (callEffect exampleSettings "C_Sign") [1 .. 4])
-  assertEqual "C_GetSlotList, every call" [(5, 0), (5, 0)]
-    (map (callEffect exampleSettings "C_GetSlotList") [1, 77])
-  assertEqual "another function" (0, 0) (callEffect exampleSettings "C_Digest" 3)
+  let failures text cs = map efFail <$> calls text cs
+      hit = Just 0x30
+      rule who which = "fail = [\"" ++ who ++ ":" ++ which ++ ":CKR_DEVICE_ERROR\"]"
+  failures (rule "C_Sign" "2") (times 3 "C_Sign") >>= assertEqual "2" [Nothing, hit, Nothing]
+  failures (rule "C_Sign" "2-") (times 4 "C_Sign") >>= assertEqual "2-" [Nothing, hit, hit, hit]
+  failures (rule "C_Sign" "2-3") (times 4 "C_Sign") >>= assertEqual "2-3" [Nothing, hit, hit, Nothing]
+  failures (rule "C_Sign" "*") (times 2 "C_Sign") >>= assertEqual "*" [hit, hit]
+  failures (rule "C_Sign*" "3") (times 1 "C_SignInit" ++ times 1 "C_Digest" ++ times 1 "C_SignUpdate" ++ times 2 "C_SignFinal")
+    >>= assertEqual "a * counts the calls of all its functions" [Nothing, Nothing, Nothing, hit, Nothing]
+  failures (rule "*" "*") (times 1 "C_Initialize" ++ times 1 "C_GetInfo")
+    >>= assertEqual "C_Initialize is not in a *" [Nothing, hit]
+  failures (rule "C_Initialize" "*") (times 1 "C_Initialize") >>= assertEqual "C_Initialize" [hit]
+  failures ("[slot.1]\n" ++ rule "C_Sign*" "2")
+    [(Just 1, "C_SignInit"), (Just 0, "C_Sign"), (Just 0, "C_Sign"), (Just 1, "C_Sign"), (Nothing, "C_Sign")]
+    >>= assertEqual "a slot table counts the calls to its slot" [Nothing, Nothing, Nothing, hit, Nothing]
+  delays <- calls "delay_ms = [\"C_Sign*:5\"]" (times 1 "C_SignFinal" ++ times 1 "C_Digest")
+  assertEqual "delays" [5, 0] (map efDelay delays)
+
+caseWinners :: Assertion
+caseWinners = do
+  first <- calls "fail = [\"C_Sign:2:0x80000001\", \"*:*:CKR_DEVICE_ERROR\"]" (times 2 "C_Sign")
+  assertEqual "the first rule of a list that fits" [Just 0x30, Just 0x80000001] (map efFail first)
+  each <- calls (unlines
+    [ "delay_ms = [\"C_Sign:7\"]", "crash = [\"C_Sign:1\"]", "fail = [\"C_Sign:1-2:CKR_DEVICE_ERROR\"]"
+    , "report = [\"C_Sign:*:CKR_OK\"]", "output = [\"C_Sign:flip\"]" ]) (times 3 "C_Sign")
+  assertEqual "between the lists: the crash, the failure, then the others together"
+    [ Effect 7 True Nothing Nothing Nothing
+    , Effect 7 False (Just 0x30) Nothing Nothing
+    , Effect 7 False Nothing (Just Flip) (Just 0) ] each
+  output <- calls "output = [\"*:length:0\"]" (times 1 "C_Sign" ++ times 1 "C_GetSlotList")
+  assertEqual "output only where bytes come out" [Just (Length 0), Nothing] (map efOutput output)
+
+-- | Every rule of the 0.8 pages, with its calls and codes.
+caseOldRules :: Assertion
+caseOldRules = do
+  got <- calls "fail = [\"C_Sign:3:CKR_DEVICE_ERROR\", \"C_GetSlotList:*:CKR_GENERAL_ERROR\"]\ndelay_ms = [\"C_Sign:500\"]"
+    (times 4 "C_Sign" ++ times 2 "C_GetSlotList" ++ times 3 "C_Digest")
+  assertEqual "codes" ([Nothing, Nothing, Just 0x30, Nothing] ++ replicate 2 (Just 5) ++ replicate 3 Nothing)
+    (map efFail got)
+  assertEqual "delays" (replicate 4 500 ++ replicate 5 0) (map efDelay got)
+  assertEqual "nothing else" (replicate 9 noEffect) [e { efFail = Nothing, efDelay = 0 } | e <- got]
 
 caseSlots :: Assertion
 caseSlots = do
@@ -160,17 +246,16 @@ caseAnswers = do
     (map (attributeAnswer exampleSettings) [3, 0x102, 0])
   assertEqual "mechanisms" [True, True, False]
     (map (mechanismHidden exampleSettings) [0x1087, 0x80000001, 0x1085])
-  assertEqual "lengths" [8, 0] (map (extraLength exampleSettings) ["C_Sign", "C_Digest"])
-  assertEqual "lengths of slot 12" [0, 1]
-    (map (extraLength (forSlot (Just 12) exampleSettings)) ["C_Sign", "C_Digest"])
 
 caseSet :: Assertion
 caseSet = do
   let setIn slot k v = either error id . setLiveKey [0, 1, 12] slot k v
       set = setIn Nothing
-      slots = setIn (Just 12) "long_output" "C_Digest:1" . setIn (Just 12) "token_present" "true"
+      slots = setIn (Just 12) "output" "C_Digest:longer:1" . setIn (Just 12) "token_present" "true"
         . set "attributes" "CKA_LABEL:missing,0x102:stop,CKA_ISSUER:length:0,CKA_SUBJECT:value:00ff"
-        . set "hide_mechanisms" "CKM_AES_GCM, 0x80000001" . set "long_output" "C_Sign:8"
+        . set "hide_mechanisms" "CKM_AES_GCM, 0x80000001"
+        . set "output" "C_Sign:longer:8,C_Digest*:length:0,*:flip" . set "crash" "C_Login:3-5"
+        . set "report" "C_Verify*:2-:CKR_OK, C_CreateObject:1:0x80000001"
       states = set "max_objects" "10" . set "max_sessions" "2"
         . set "protected_auth" "false" . set "pin_change_required" "true"
       s = states $ set "drop_sessions" "1" (set "delay_ms" "C_Sign:500" (set "fail"
@@ -178,7 +263,7 @@ caseSet = do
         (set "token_present" "false" (set "write_protected" "true" noEffects))))
   assertEqual "built key by key" exampleSettings { lsSlots = Map.delete 1 (lsSlots exampleSettings) }
     (slots s)
-  assertEqual "a second value replaces the first" [DelayRule "C_Digest" 1]
+  assertEqual "a second value replaces the first" [Rule "C_Digest:1" "C_Digest" 1]
     (concat (lsDelay (set "delay_ms" "C_Digest:1" s)))
   assertEqual "an empty value clears the key" Nothing (lsFail (set "fail" "" s))
   assertEqual "the last key of a slot takes its table along" noEffects
@@ -202,7 +287,7 @@ caseWatch = do
   news2 <- checkFile watch
   assertEqual "a file appears" (NewSettings noEffects exampleSettings) news2
   effects <- mapM (const (countCall watch Nothing "C_Sign")) [1 .. 3 :: Int]
-  assertEqual "the third call fails" [0, 0, 0x30] [code | (code, _, _) <- effects]
+  assertEqual "the third call fails" [Nothing, Nothing, Just 0x30] (map efFail effects)
   replace path "token_present = maybe\n"
   news3 <- checkFile watch
   case news3 of
@@ -211,30 +296,33 @@ caseWatch = do
   news4 <- checkFile watch
   assertEqual "reported once" SameFile news4
   every <- countCall watch Nothing "C_GetSlotList"
-  assertEqual "the old settings stay" (5, 0, 0) every
+  assertEqual "the old settings stay" (Just 5) (efFail every)
   replace path example
   _ <- checkFile watch
   again <- mapM (const (countCall watch Nothing "C_Sign")) [1 .. 3 :: Int]
-  assertEqual "a new version counts from the start" [0, 0, 0x30] [code | (code, _, _) <- again]
+  assertEqual "a new version counts from the start" [Nothing, Nothing, Just 0x30] (map efFail again)
   let rule c = "fail = [\"C_Sign:2:" ++ c ++ "\"]\n"
   replace path (rule "CKR_DEVICE_ERROR" ++ "[slot.1]\n" ++ rule "CKR_HOST_MEMORY")
   _ <- checkFile watch
   counted <- mapM (\slot -> countCall watch (Just slot) "C_Sign") [0, 1, 0, 1]
   assertEqual "a slot table counts its own calls, the top level all"
-    [0, 0, 0, 2] [code | (code, _, _) <- counted]
+    [Nothing, Nothing, Nothing, Just 2] (map efFail counted)
   replace path example
   _ <- checkFile watch
   removeFile path
   news5 <- checkFile watch
   assertEqual "a removed file ends the effects" (NewSettings exampleSettings noEffects) news5
-  where
-    absentPath = do
-      dir <- getTemporaryDirectory
-      (path, h) <- openTempFile dir "haskoki-live.toml"
-      hClose h
-      removeFile path
-      pure path
-    replace path text = writeFile (path ++ ".new") text >> renameFile (path ++ ".new") path
+
+absentPath :: IO FilePath
+absentPath = do
+  dir <- getTemporaryDirectory
+  (path, h) <- openTempFile dir "haskoki-live.toml"
+  hClose h
+  removeFile path
+  pure path
+
+replace :: FilePath -> String -> IO ()
+replace path text = writeFile (path ++ ".new") text >> renameFile (path ++ ".new") path
 
 caseConfig :: Assertion
 caseConfig = do

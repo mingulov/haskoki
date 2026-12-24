@@ -284,8 +284,8 @@ caseLive = bracket create removeDirectoryRecursive $ \dir -> do
   refused "an unknown key" ["set", "delays", "C_Sign:5"] "delays"
   after <- BC8.unpack <$> BS.readFile file
   assertEqual "a refused value leaves the file alone" text after
-  ok "set for one slot" ["set", "--slot", "0", "long_output", "C_Sign:8"]
-    "[slot.0]\nlong_output = [\"C_Sign:8\"]"
+  ok "set for one slot" ["set", "--slot", "0", "output", "C_Sign:longer:8"]
+    "[slot.0]\noutput = [\"C_Sign:longer:8\"]"
   refused "a slot the module does not have" ["set", "--slot", "1", "write_protected", "true"]
     "no such slot"
   refused "a bound for one slot" ["set", "--slot", "0", "max_objects", "5"] "whole module"

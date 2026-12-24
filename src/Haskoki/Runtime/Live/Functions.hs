@@ -3,7 +3,7 @@
 module Haskoki.Runtime.Live.Functions
   ( liveFunctions
   , slotlessFunctions
-  , longOutputFunctions
+  , outputFunctions
   ) where
 
 liveFunctions :: [String]
@@ -120,8 +120,8 @@ slotlessFunctions =
   ]
 
 -- | Those with one output buffer of bytes and its length.
-longOutputFunctions :: [String]
-longOutputFunctions =
+outputFunctions :: [String]
+outputFunctions =
   [ "C_GetOperationState"
   , "C_Encrypt"
   , "C_EncryptUpdate"
