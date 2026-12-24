@@ -6,10 +6,7 @@ REJECTED ('CfgUnknownKey'); the resolved value is pure data and
 immutable. The only environment overrides are the config path
 (@HASKOKI_CONFIG@) and the trace destination (@HASKOKI_TRACE@).
 
-TOML route (see @docs/operations-notes.md@): a minimal hand
-parser covering exactly the subset the three example fixtures use
-(top-level scalars, @[sections]@, strings, integers, booleans,
-string arrays, @#@ comments). No new dependencies.
+"Haskoki.Runtime.Toml" reads the text.
 -}
 module Haskoki.Runtime.Config
   ( StorageKind (..)
@@ -26,8 +23,6 @@ module Haskoki.Runtime.Config
   , supportedInterfaces
   , defaultConfig
   , TomlVal (..)
-  , parseToml
-  , parseTomlWith
   , slotsRemovable
   , parseConfig
   , parseConfigNoting
@@ -45,7 +40,7 @@ module Haskoki.Runtime.Config
 
 import Control.Exception (try, IOException)
 import qualified Data.ByteString as BS
-import Data.Char (isAscii, isDigit, isSpace)
+import Data.Char (isAscii, isDigit)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, nub)
 import qualified Data.Map.Strict as Map
@@ -63,6 +58,7 @@ import Haskoki.Session
   , policyPinMaxLen
   , policyPinMinLen
   )
+import Haskoki.Runtime.Toml (Toml (..), TomlKey, TomlVal (..), parseTomlText)
 import Haskoki.Types (TokenId (..), redactShown)
 
 -- ---------------------------------------------------------------------------
@@ -222,7 +218,7 @@ defaultConfig = Config
   }
 
 -- ---------------------------------------------------------------------------
--- Minimal TOML reader
+-- Settings
 -- ---------------------------------------------------------------------------
 
 -- | Whether the slots are marked removable: with a live control file
@@ -230,17 +226,6 @@ defaultConfig = Config
 slotsRemovable :: Config -> Bool
 slotsRemovable cfg = ccTestEnabled ctl || isJust (ccFile ctl)
   where ctl = cfgControl cfg
-
--- | Parsed scalar values of the supported subset.
-data TomlVal
-  = TInt !Integer
-  | TBool !Bool
-  | TStr !String
-  | TArr ![String]
-  deriving (Eq, Show)
-
--- | Dotted key: @("storage", "path")@; top-level keys use @""@.
-type TomlKey = (String, String)
 
 -- | Every setting. @docs/configuration.md@ has one table row for each.
 settings :: [TomlKey]
@@ -321,21 +306,6 @@ oldSpelling ("", "profile") (TStr "restricted") = Just "refuse_example_pins = tr
 oldSpelling ("control", "test_enabled") (TBool True) = Just "control.file"
 oldSpelling _ _ = Nothing
 
--- | Strip a @#@ comment (outside string literals) and trim.
-stripComment :: String -> String
-stripComment = go False
-  where
-    go _ [] = []
-    go True ('\\' : c : rest) = '\\' : c : go True rest
-    go True ('"' : rest) = '"' : go False rest
-    go True (c : rest) = c : go True rest
-    go False ('#' : _) = []
-    go False ('"' : rest) = '"' : go True rest
-    go False (c : rest) = c : go False rest
-
-trim :: String -> String
-trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
-
 -- | A value as the file has it.
 tomlText :: TomlVal -> String
 tomlText v = case v of
@@ -344,87 +314,13 @@ tomlText v = case v of
   TStr s -> show s
   TArr ss -> show ss
 
--- | Parse the file into dotted-key assignments (bare; validation later).
+-- | The assignments of a file that has only known sections.
 parseToml :: String -> Either ConfigError (Map TomlKey TomlVal)
-parseToml = parseTomlWith (`elem` map fst (settings ++ removedSettings))
-
--- | 'parseToml' for a file with sections of its own.
-parseTomlWith :: (String -> Bool) -> String -> Either ConfigError (Map TomlKey TomlVal)
-parseTomlWith known body = go (zip [1 :: Int ..] (lines body)) "" Map.empty
-  where
-    go [] _ acc = Right acc
-    go ((n, raw) : rest) section acc =
-      case trim (stripComment raw) of
-        [] -> go rest section acc
-        line@(c : _) | c == '[' -> case parseSection line of
-          Nothing -> Left (CfgParseError ("line " ++ show n ++ ": bad section: " ++ line))
-          Just sec
-            | known sec -> go rest sec acc
-            | otherwise -> Left (CfgUnknownKey sec)
-        line -> case break (== '=') line of
-          (k, '=' : v) ->
-            let key = trim k
-            in if null key || any isSpace key
-              then Left (CfgParseError ("line " ++ show n ++ ": bad key: " ++ line))
-              else case parseVal (trim v) of
-                Nothing -> Left (CfgParseError ("line " ++ show n ++ ": bad value: " ++ line))
-                Just val -> go rest section (Map.insert (section, key) val acc)
-          _ -> Left (CfgParseError ("line " ++ show n ++ ": expected key = value: " ++ line))
-
-    parseSection ('[' : rest) = case reverse rest of
-      (']' : inner) -> Just (trim (reverse inner))
-      _ -> Nothing
-    parseSection _ = Nothing
-
--- | One scalar of the supported subset (single line only).
-parseVal :: String -> Maybe TomlVal
-parseVal v
-  | v == "true" = Just (TBool True)
-  | v == "false" = Just (TBool False)
-  | Just n <- parseInt v = Just (TInt n)
-  | Just s <- parseStr v = Just (TStr s)
-  | Just ss <- parseArr v = Just (TArr ss)
-  | otherwise = Nothing
-
-parseInt :: String -> Maybe Integer
-parseInt s = case s of
-  ('-' : ds) | not (null ds) && all isDigit ds -> Just (negate (read ds))
-  ds | not (null ds) && all isDigit ds -> Just (read ds)
-  _ -> Nothing
-
-parseStr :: String -> Maybe String
-parseStr ('"' : rest) = go rest []
-  where
-    go ('"' : tail_) acc
-      | all isSpace tail_ = Just (reverse acc)
-      | otherwise = Nothing
-    go ('\\' : '"' : cs) acc = go cs ('"' : acc)
-    go ('\\' : '\\' : cs) acc = go cs ('\\' : acc)
-    go ('\\' : 'n' : cs) acc = go cs ('\n' : acc)
-    go (c : cs) acc = go cs (c : acc)
-    go [] _ = Nothing
-parseStr _ = Nothing
-
-parseArr :: String -> Maybe [String]
-parseArr s = do
-  inner <- deBracket (trim s)
-  if all isSpace inner
-    then Just []
-    else mapM (parseStr . trim) (splitTop inner)
-  where
-    deBracket ('[' : rest) = case reverse rest of
-      (']' : inner) -> Just (reverse inner)
-      _ -> Nothing
-    deBracket _ = Nothing
-    splitTop = go False "" []
-      where
-        go _ cur acc [] = reverse (reverse cur : acc)
-        go True cur acc ('"' : cs) = go False ('"' : cur) acc cs
-        go True cur acc ('\\' : c : cs) = go True (c : '\\' : cur) acc cs
-        go True cur acc (c : cs) = go True (c : cur) acc cs
-        go False cur acc (',' : cs) = go False "" (reverse cur : acc) cs
-        go False cur acc ('"' : cs) = go True ('"' : cur) acc cs
-        go False cur acc (c : cs) = go False (c : cur) acc cs
+parseToml body = do
+  toml <- either (Left . CfgParseError) Right (parseTomlText body)
+  case filter (`notElem` map fst (settings ++ removedSettings)) (tomlSections toml) of
+    section : _ -> Left (CfgUnknownKey section)
+    [] -> Right (tomlValues toml)
 
 -- ---------------------------------------------------------------------------
 -- Build + validate
@@ -551,9 +447,9 @@ build kvs = do
   if any (< 1) [limSlots', limSessions', limObjects']
     then Left (CfgInvalid "all [limits] values must be >= 1")
     else pure ()
-  tokLabels <- getStrArr kvs ("tokens", "labels") []
-  tokSo <- getStrArr kvs ("tokens", "so_pins") []
-  tokUser <- getStrArr kvs ("tokens", "user_pins") []
+  tokLabels <- getStrArr kvs ("tokens", "labels") ["haskoki-demo"]
+  tokSo <- getStrArr kvs ("tokens", "so_pins") ("5678" <$ tokLabels)
+  tokUser <- getStrArr kvs ("tokens", "user_pins") ("1234" <$ tokLabels)
   tokIdsRaw <- getStrArr kvs ("tokens", "token_ids") []
   tokEntries <- parseTokenCatalog kvs tokLabels tokSo tokUser
   tokIds <- parseTokenIds kvs tokLabels tokIdsRaw
@@ -575,8 +471,8 @@ build kvs = do
 
 -- | Validate the @[tokens]@ parallel arrays into @(label, soPin,
 -- userPin)@ triples (slot = index). An absent section (none of the
--- three keys present) is the home token only (@[]@); a present
--- section must be rectangular, non-empty, non-empty-labeled,
+-- keys present) is the home token only (@[]@); a key left out has
+-- its default; the lists must be equally long, non-empty, non-empty-labeled,
 -- uniquely labeled, at most 16 entries (the seating bound:
 -- 'Haskoki.Rules.rulesMaxTokens' via 'Haskoki.Session.admitToken'
 -- - exceeding it refuses the open loudly, never truncates
@@ -602,9 +498,9 @@ parseTokenCatalog
   -> Either ConfigError [(String, String, String)]
 parseTokenCatalog kvs labels soPins userPins
   | not tokensPresent = pure []
-  | nL /= nS || nL /= nU = Left (CfgInvalid
-      ("tokens.labels/so_pins/user_pins lengths must match (ragged catalog): "
-        ++ show (nL, nS, nU)))
+  | (name, n) : _ <- [r | r@(_, n) <- [("so_pins", nS), ("user_pins", nU)], n /= nL] = Left (CfgInvalid
+      ("tokens." ++ name ++ " has " ++ show n ++ " entries for " ++ show nL
+        ++ " tokens; without it every token has the example PIN"))
   | null labels = Left (CfgInvalid
       "tokens catalog must declare at least one token")
   | any null labels = Left (CfgInvalid "tokens.labels must all be non-empty")
@@ -676,8 +572,8 @@ parseTokenIds
 parseTokenIds kvs labels raw
   | not idsPresent = pure Nothing
   | length raw /= length labels = Left (CfgInvalid
-      ("tokens.token_ids length must match tokens.labels (ragged catalog): "
-        ++ show (length raw) ++ " ids for " ++ show (length labels) ++ " labels"))
+      ("tokens.token_ids has " ++ show (length raw) ++ " entries for "
+        ++ show (length labels) ++ " tokens"))
   | otherwise = do
       ids <- mapM parseOne raw
       case dupId ids of

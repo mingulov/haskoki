@@ -15,8 +15,8 @@ change a loaded token use [live control](live-control.md).
 | `storage.kind` | `"memory"` | `"memory"` is gone when the process ends; `"sqlite"` keeps token objects and PINs in a file. |
 | `storage.path` | none | The SQLite file. Required with `"sqlite"`, refused with `"memory"`. Several processes can use one file. |
 | `tokens.labels` | `["haskoki-demo"]` | One token per label, slot 0 first: 1 to 16 different ASCII labels of 1 to 32 characters. A SQLite store takes the label when it creates the token; later only `C_InitToken` changes it, and `config check` tells where the two differ. |
-| `tokens.so_pins` | `["5678"]` | The SO PIN of each token, 4 to 32 ASCII characters. |
-| `tokens.user_pins` | `["1234"]` | The user PIN of each token. A SQLite store takes the PINs when it creates the token; later changes here do nothing to it. |
+| `tokens.so_pins` | `["5678", ...]` | The SO PIN of each token, 4 to 32 ASCII characters. |
+| `tokens.user_pins` | `["1234", ...]` | The user PIN of each token. A SQLite store takes the PINs when it creates the token; later changes here do nothing to it. |
 | `tokens.token_ids` | `["1", "2", ...]` | Decimal identity of each token, which is also its serial number; the first stays `"1"`. The tokens of a SQLite store cannot be reordered or removed. |
 | `limits.slots` | 16 | Most tokens; `C_Initialize` fails with more labels. |
 | `limits.sessions` | 1024 | Most open sessions, then `CKR_SESSION_COUNT`. |
@@ -56,8 +56,9 @@ path = "/var/tmp/haskoki/trace.jsonl"
 with the defaults, `config check --config FILE` checks one, and `capabilities
 --config FILE` shows what it gives. An unknown name or a wrong value is an
 error, and `C_Initialize` fails. The file is UTF-8 and uses a small part of
-TOML: sections, strings, integers, booleans, arrays of strings and comments,
-each value on one line.
+TOML: sections, strings in `"double"` or `'single'` quotes, integers, booleans,
+arrays of strings and comments. An array can go over several lines and end with
+a comma. A setting or a section that is there twice is an error.
 
 Not configurable: a template has at most 64 attributes of at most 4 MiB each,
 and one call takes at most 16 MiB of input.
