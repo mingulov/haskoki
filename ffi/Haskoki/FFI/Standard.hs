@@ -2255,18 +2255,11 @@ liveRow inst name code disposition why = do
   forM_ tracer $ \tr -> do
     _ <- emitTrace tr TraceEvent
       { teFunction = name
-      , teInterface = "3.2"
-      , teMechanism = Nothing
-      , teSession = Nothing
-      , teObject = Nothing
+      , teMode = "sync"
       , teJob = Nothing
-      , teInputLen = 0
-      , teOutputLen = 0
       , teCkr = code
       , teDisposition = disposition
       , teReason = why
-      , teMode = "sync"
-      , teSecret = Nothing
       } code
     drainEnvTracer (siEnv inst)
 

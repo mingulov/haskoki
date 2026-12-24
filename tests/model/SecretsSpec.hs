@@ -1,8 +1,8 @@
 {- | Secrets-discipline pins.
 
 Debug output must not contain key or PIN payloads: every
-secret-carrying type redacts its 'Show' output (following the
-'Trace.hs' redacted\/kind\/length shape) while staying
+secret-carrying type redacts its 'Show' output (redacted\/kind\/length)
+while staying
 explicitly inspectable through its exported constructors.
 Canary strings seed each carrier; every 'show' below must omit
 its canary.
@@ -30,12 +30,6 @@ import Haskoki.Request (FunctionId (..), Request (..))
 import Haskoki.Runtime.Async (JobSnapState (..))
 import Haskoki.Runtime.Config (Config (..), TokensCfg (..), defaultConfig)
 import Haskoki.Runtime.Storage (JobBody (..), ObjectRecord (..), StoredDoc (..))
-import Haskoki.Runtime.Trace
-  ( TraceEvent (..)
-  , TraceStamp (..)
-  , TraceSecret (..)
-  , renderJSONL
-  )
 import Haskoki.Types
   ( EngineResourceId (..)
   , ObjectId (..)
@@ -81,15 +75,11 @@ spec = testGroup "Secrets discipline"
   , testCase "copy request input redacted" caseCopyRequest
   , testCase "find request input redacted" caseFindRequest
   , testCase "digest request input shown (control)" caseDigestRequestShown
-  , testCase "trace PIN redacted" caseTracePin
-  , testCase "trace key redacted" caseTraceKey
-  , testCase "trace event redacted" caseTraceEvent
   , testCase "token catalog PINs redacted" caseTokensCfg
   , testCase "config PINs redacted" caseConfig
   , testCase "pending job body redacted" caseJobPending
   , testCase "result job body redacted" caseJobResult
   , testCase "ready snapshot bytes redacted" caseSnapReady
-  , testCase "trace renderer still redacts" caseRendererStillRedacts
   ]
 
 -- | The canary must be absent from the shown string.
@@ -98,7 +88,7 @@ assertAbsent label canary shown =
   assertBool (label ++ ": payload leaks into show")
     (not (canary `isInfixOf` shown))
 
--- | The Trace-shaped redaction marker must be present.
+-- | The redaction marker must be present.
 assertMarker :: String -> String -> IO ()
 assertMarker label shown =
   assertBool (label ++ ": redaction marker missing")
@@ -258,42 +248,6 @@ caseDigestRequestShown =
   assertBool "digest input hidden"
     ("public-input" `isInfixOf` show (mkRequest F_Digest "public-input"))
 
-caseTracePin :: IO ()
-caseTracePin = do
-  let s = show (TracePin pinCanary)
-  assertAbsent "trace PIN" pinCanary s
-  assertMarker "trace PIN" s
-
-caseTraceKey :: IO ()
-caseTraceKey = do
-  let s = show (TraceKeyMaterial keyCanaryStr)
-  assertAbsent "trace key" keyCanaryStr s
-  assertMarker "trace key" s
-
-seededEvent :: TraceEvent
-seededEvent = TraceEvent
-  { teFunction = "C_Sign"
-  , teInterface = "3.2"
-  , teMechanism = Just "CKM_AES_CBC"
-  , teSession = Just "session:1"
-  , teObject = Just "object:9"
-  , teJob = Nothing
-  , teInputLen = 16
-  , teOutputLen = 16
-  , teCkr = 0
-  , teDisposition = "ok"
-  , teReason = "served"
-  , teMode = "attached"
-  , teSecret = Just (TracePin pinCanary)
-  }
-
-caseTraceEvent :: IO ()
-caseTraceEvent = do
-  let s = show seededEvent
-  assertAbsent "trace event" pinCanary s
-  assertMarker "trace event" s
-  assertBool "trace function hidden" ("C_Sign" `isInfixOf` s)
-
 caseTokensCfg :: IO ()
 caseTokensCfg = do
   let s = show (TokensCfg [("haskoki-demo", pinCanary, pinCanary)])
@@ -328,9 +282,3 @@ caseSnapReady = do
   let s = show (SnapReady keyCanary)
   assertAbsent "snapshot bytes" keyCanaryStr s
   assertMarker "snapshot bytes" s
-
-caseRendererStillRedacts :: IO ()
-caseRendererStillRedacts =
-  let stamp = TraceStamp "2026-12-24T10:20:30.123Z" 1
-      rendered = show (renderJSONL stamp 0 seededEvent)
-  in assertAbsent "renderer" pinCanary rendered

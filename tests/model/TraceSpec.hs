@@ -1,7 +1,6 @@
 {- | Trace contract suite.
 
-section 7 JSONL fields, redaction by default, bounded queue + dropped
-counter, sink failure never changes the CKR, drops-as-failure mode.
+the JSONL fields, bounded queue + dropped counter, sink failure never changes the CKR, drops-as-failure mode.
 -}
 module TraceSpec (spec) where
 
@@ -25,8 +24,7 @@ import Haskoki.Types (JobId (..), ReturnCode (..))
 
 spec :: TestTree
 spec = testGroup "Trace"
-  [ testCase "JSONL carries every section-7 field" caseFields
-  , testCase "PINs, key material and bodies redacted" caseRedaction
+  [ testCase "JSONL carries every field" caseFields
   , testCase "bounded queue + dropped counter under flood" caseFlood
   , testCase "sink failure leaves the CKR unchanged" caseSinkFailure
   , testCase "drops-as-failure fails the harness run" caseDropsAsFailure
@@ -52,18 +50,11 @@ stamp = TraceStamp "2026-12-24T10:20:30.123Z" 4711
 ev :: TraceEvent
 ev = TraceEvent
   { teFunction = "C_Sign"
-  , teInterface = "3.2"
-  , teMechanism = Just "CKM_RSA_PKCS"
-  , teSession = Just "s1"
-  , teObject = Just "demo-signing-key"
+  , teMode = "sync"
   , teJob = Nothing
-  , teInputLen = 12
-  , teOutputLen = 256
   , teCkr = 0
   , teDisposition = "delivered"
   , teReason = "rule:none"
-  , teMode = "sync"
-  , teSecret = Nothing
   }
 
 caseFields :: IO ()
@@ -72,27 +63,9 @@ caseFields = do
   mapM_ (\k -> assertBool ("field present: " ++ k) (k `isInfixOf` line))
     [ "{\"schema\":\"trace/2\",\"time\":\"2026-12-24T10:20:30.123Z\",\"pid\":4711,"
     , "\"seq\":7", "\"function\":\"C_Sign\""
-    , "\"interface\":\"3.2\"", "\"mechanism\":\"CKM_RSA_PKCS\""
-    , "\"session\":\"s1\"", "\"object\":\"demo-signing-key\""
-    , "\"input_len\":12", "\"output_len\":256", "\"ckr\":0"
+    , "\"mode\":\"sync\"", "\"job\":null", "\"ckr\":0"
     , "\"disposition\":\"delivered\"", "\"reason\":\"rule:none\""
-    , "\"mode\":\"sync\""
     ]
-
-caseRedaction :: IO ()
-caseRedaction = do
-  let withPin = ev { teSecret = Just (TracePin "1234") }
-      withKey = ev { teSecret = Just (TraceKeyMaterial "AAECAwQFBg==") }
-      withBody = ev { teSecret = Just (TraceBody "super-secret-bytes") }
-      rendered = map (BC8.unpack . renderJSONL stamp 1) [withPin, withKey, withBody]
-  mapM_ (\line -> assertBool "redaction marker" ("\"redacted\":true" `isInfixOf` line)) rendered
-  assertBool "no PIN leak" (not ("1234" `isInfixOf` concat rendered))
-  assertBool "no key leak" (not ("AAECAwQFBg==" `isInfixOf` concat rendered))
-  assertBool "no body leak" (not ("super-secret-bytes" `isInfixOf` concat rendered))
-  -- Lengths survive (reproducibility via lengths, not secrets).
-  case rendered of
-    (first : _) -> assertBool "pin length kept" ("\"length\":4" `isInfixOf` first)
-    [] -> fail "redaction cases vanished"
 
 caseFlood :: IO ()
 caseFlood = do

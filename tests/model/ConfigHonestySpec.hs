@@ -156,18 +156,11 @@ withPrivateDir = bracket create (\d -> try' (removeDirectoryRecursive d))
 honestyEvent :: TraceEvent
 honestyEvent = TraceEvent
   { teFunction = "C_Sign"
-  , teInterface = "3.2"
-  , teMechanism = Just "CKM_RSA_PKCS"
-  , teSession = Just "s1"
-  , teObject = Just "demo-signing-key"
+  , teMode = "sync"
   , teJob = Nothing
-  , teInputLen = 12
-  , teOutputLen = 256
   , teCkr = 0
   , teDisposition = "delivered"
   , teReason = "rule:none"
-  , teMode = "sync"
-  , teSecret = Nothing
   }
 
 withTraceCfg :: String -> Bool -> FilePath -> Config

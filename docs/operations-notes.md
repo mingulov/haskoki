@@ -1244,8 +1244,8 @@ Trace and store files. Tracing is off by default; `[trace]
 enabled = true` turns it on, and the provider then writes the
 trace file, one JSON record per refused start or kept failure cause
 (`./haskoki-<pid>.jsonl` in the host process's working
-directory, or the configured path; `HASKOKI_TRACE` overrides the
-path only and does not enable tracing; `{pid}` expansion,
+directory, or the configured path; `HASKOKI_TRACE=FILE` turns the
+trace on and replaces the path; `{pid}` expansion,
 append-only without rotation,
 best-effort; `ffi/Haskoki/FFI/Instance.hs`) and, in SQLite mode,
 the store file
@@ -1253,8 +1253,8 @@ plus, under the configured rollback-journal mode
 (`PRAGMA journal_mode = DELETE`), a transient `<db>-journal` file
 that SQLite holds for the duration of a write transaction and
 removes on commit
-(`src/Haskoki/Runtime/Storage/SQLite.hs`). Trace events redact
-PINs, key material and message bodies to kind + length
+(`src/Haskoki/Runtime/Storage/SQLite.hs`). Trace events hold no
+PIN, key material or message body
 (`src/Haskoki/Runtime/Trace.hs`). No other temp-file calls ship in
 the provider paths (the `mkstemp`/`tmpfile` family is absent from
 `src/`, `ffi/`, `app/`, `cbits/`, `core/`, `tools/`).
