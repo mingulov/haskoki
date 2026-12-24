@@ -643,10 +643,10 @@ checkFlags mechs flagMap =
   coverage ++ concatMap checkOne mechs
   where
     coverage =
-      ["flag coverage: want 328 mech rows, got " ++ show (length mechs)
-      | length mechs /= 328]
-      ++ ["flag coverage: want 328 inc rows, got " ++ show (Map.size flagMap)
-         | Map.size flagMap /= 328]
+      ["flag coverage: want 329 mech rows, got " ++ show (length mechs)
+      | length mechs /= 329]
+      ++ ["flag coverage: want 329 inc rows, got " ++ show (Map.size flagMap)
+         | Map.size flagMap /= 329]
       ++ ["flag coverage: inc ids differ from catalog ids"
          | sort (map mrId mechs) /= sort (Map.keys flagMap)]
     checkOne row = concatMap (checkFam row) [minBound .. maxBound]
@@ -938,7 +938,7 @@ caseCfb64Kept = guarded "cfb64-kept" $ do
 -- DG6 closed set (stance register: header-absent pinned ids refuse)
 -- ---------------------------------------------------------------------------
 
--- | The DG6 pinned ids: oracle-pinned @0x403B@/@0x403C@
+-- | The DG6 pinned ids: oracle-pinned @0x403B@
 -- (external-mu), oracle-local @0x418@/@0x419@ (SHAKE XOF), oracle
 -- vendor @0x80000100@ (GCM-SIV). An explicit fixed set: the check
 -- pins its length, so a dropped or added id fails loudly instead of
@@ -946,7 +946,6 @@ caseCfb64Kept = guarded "cfb64-kept" $ do
 dg6PinnedIds :: [(Text, Word64)]
 dg6PinnedIds =
   [ ("CKM_ML_DSA_EXTERNAL_MU_GEN", 0x403B)
-  , ("CKM_ML_DSA_EXTERNAL_MU", 0x403C)
   , ("CKM_SHAKE_128", 0x418)
   , ("CKM_SHAKE_256", 0x419)
   , ("CKM_AES_GCM_SIV", 0x80000100)
@@ -961,8 +960,8 @@ checkDg6ClosedSet mechs flagMap =
   closedHit ++ dupHit ++ concatMap checkOne dg6PinnedIds
   where
     closedHit =
-      ["DG6 closed set: want 5 pinned ids, got " ++ show (length dg6PinnedIds)
-      | length dg6PinnedIds /= 5]
+      ["DG6 closed set: want 4 pinned ids, got " ++ show (length dg6PinnedIds)
+      | length dg6PinnedIds /= 4]
     dupHit =
       ["DG6 closed set: pinned ids are not unique: " ++ show (map snd dg6PinnedIds)
       | length (nub (map snd dg6PinnedIds)) /= length dg6PinnedIds]

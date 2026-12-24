@@ -46,7 +46,7 @@ import Test.Tasty.HUnit (assertEqual, testCase)
 
 spec :: TestTree
 spec = testGroup "Denominators"
-  [ testCase "mechanisms.json holds 464+16 CKM names" caseMechanisms
+  [ testCase "mechanisms.json holds 465+16 CKM names" caseMechanisms
   , testCase "attributes.json holds 158+2+10/13+4+10/67+2+4 refs" caseAttributes
   ]
 
@@ -56,9 +56,9 @@ countTag tag content = length (T.breakOnAll tag content)
 caseMechanisms :: IO ()
 caseMechanisms = do
   content <- TIO.readFile "spec/mechanisms.json"
-  assertEqual "CKM canonical entries" 464
+  assertEqual "CKM canonical entries" 465
     (countTag "\"canonical_name\": \"CKM_" content)
-  assertEqual "CKM total catalogued names" 480
+  assertEqual "CKM total catalogued names" 481
     (countTag "\"CKM_" content)
 
 caseAttributes :: IO ()

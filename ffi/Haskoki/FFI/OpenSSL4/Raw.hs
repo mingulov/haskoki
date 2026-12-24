@@ -296,10 +296,10 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_montgomery_gen"
   c_montgomery_gen :: Ptr OsslLibCtx -> CString -> CString -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mldsa_sign"
-  c_mldsa_sign :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+  c_mldsa_sign :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> CInt -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mldsa_verify"
-  c_mldsa_verify :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> IO CInt
+  c_mldsa_verify :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_mldsa_gen"
   c_mldsa_gen :: Ptr OsslLibCtx -> CString -> CString -> Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO CInt
@@ -1097,26 +1097,27 @@ montgomeryGen ctx propq curvename =
 -- context is pure mode. @True@ selects FIPS 204 deterministic
 -- signing (@CKH_DETERMINISTIC_REQUIRED@); @False@ is the
 -- provider default (proven hedged). Empty messages serve.
-mldsaSign :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Maybe ByteString -> Bool -> IO (Either Int ByteString)
-mldsaSign ctx algname propq privDer msg mctx deterministic =
+-- @mu@ 'True' takes the message as the 64-byte external mu.
+mldsaSign :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Maybe ByteString -> Bool -> Bool -> IO (Either Int ByteString)
+mldsaSign ctx algname propq privDer msg mctx deterministic mu =
   withCString algname $ \calg ->
     withCString propq $ \cpq ->
       withBytes privDer $ \(ppriv, npriv) ->
         withBytes msg $ \(pmsg, nmsg) ->
           withOptBytes mctx $ \(pctx, nctx) ->
-            withOut (c_mldsa_sign ctx calg cpq ppriv npriv pmsg nmsg pctx nctx (if deterministic then 1 else 0))
+            withOut (c_mldsa_sign ctx calg cpq ppriv npriv pmsg nmsg pctx nctx (if deterministic then 1 else 0) (if mu then 1 else 0))
 
 -- | ML-DSA verify: 1 valid, 0 mismatch, negative shim code.
 -- The context must match the signing call ('Nothing' = pure).
-mldsaVerify :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Maybe ByteString -> ByteString -> IO Int
-mldsaVerify ctx algname propq pubDer msg mctx sig =
+mldsaVerify :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Maybe ByteString -> ByteString -> Bool -> IO Int
+mldsaVerify ctx algname propq pubDer msg mctx sig mu =
   withCString algname $ \calg ->
     withCString propq $ \cpq ->
       withBytes pubDer $ \(ppub, npub) ->
         withBytes msg $ \(pmsg, nmsg) ->
           withOptBytes mctx $ \(pctx, nctx) ->
             withBytes sig $ \(psig, nsig) ->
-              fromIntegral <$> c_mldsa_verify ctx calg cpq ppub npub pmsg nmsg pctx nctx psig nsig
+              fromIntegral <$> c_mldsa_verify ctx calg cpq ppub npub pmsg nmsg pctx nctx psig nsig (if mu then 1 else 0)
 
 -- | ML-DSA keypair for a level name: PKCS#8 + SPKI halves.
 mldsaGen :: Ptr OsslLibCtx -> String -> String -> IO (Either Int (ByteString, ByteString))

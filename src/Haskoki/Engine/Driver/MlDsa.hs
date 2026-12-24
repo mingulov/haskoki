@@ -43,7 +43,7 @@ import Haskoki.Registry (MechanismId (..))
 -- unscannable (the backends execute against the key's actual
 -- material and refuse bad keys themselves - the driver never
 -- refuses a key). Deterministic hedge clears the hedged flag;
--- external-mu mode never dispatches (out of scope). Pre-hash
+-- external-mu mode takes the 64-byte mu as its input. Pre-hash
 -- rows map onto 'SigMLDSA_PH': hash-specific variants hash
 -- the message first, the generic row takes caller-hashed
 -- input. 'Nothing' means uncovered (non-ML-DSA mechanism) or
@@ -57,6 +57,9 @@ mldsaSpecFor mech params key = do
     MlDsaPure -> do
       (hedge, ctx) <- decodeMldsaParams params
       pure (SigMLDSA alg False ctx (hedge /= HedgeDeterministic))
+    MlDsaMu -> do
+      (hedge, ctx) <- decodeMldsaParams params
+      pure (SigMLDSA alg True ctx (hedge /= HedgeDeterministic))
     MlDsaHash digest -> do
       (hedge, ctx) <- decodeMldsaParams params
       pure (SigMLDSA_PH alg digest False ctx

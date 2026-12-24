@@ -138,6 +138,7 @@ import Haskoki.Recipe.MlDsa
   ( MldsaRecipe (..)
   , mldsaCodecFor
   , mldsaRecipes
+  , MldsaMode (..)
   )
 import Haskoki.Recipe.SlhDsa
   ( SlhdsaRecipe (..)
@@ -475,11 +476,13 @@ mldsaDescs :: [Descriptor]
 mldsaDescs =
   [ promotedDesc (rmlName r) (mldsaBaselines (rmlName r)) FamilyPqc
       (mldsaCodecFor r)
-      [ mechRoute OpSign (rmlName r) ["A37", "A39"]
-      , mechRoute OpVerify (rmlName r) ["A37", "A39"]
-      , mechRoute OpMessageSign (rmlName r) ["A37", "A39"]
-      , mechRoute OpMessageVerify (rmlName r) ["A37", "A39"]
-      ]
+      ([ mechRoute OpSign (rmlName r) ["A37", "A39"]
+       , mechRoute OpVerify (rmlName r) ["A37", "A39"]
+       ] ++
+       -- An external mu has no message form.
+       [ mechRoute op (rmlName r) ["A37", "A39"]
+       | rmlMode r /= MlDsaMu, op <- [OpMessageSign, OpMessageVerify]
+       ])
       KeyBytes 1312 2592
   | r <- mldsaRecipes
   ]

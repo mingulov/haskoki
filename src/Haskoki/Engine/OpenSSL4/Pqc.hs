@@ -72,14 +72,12 @@ osslMldsaNotes levels =
 -- name, pure/context mode only. 'Nothing' means unservable
 -- (external-mu mode or a non-ML-DSA level - SLH-DSA rows are
 -- never ML-DSA specs).
-mldsaNativeAlg :: PqcSigAlg -> Bool -> Maybe String
-mldsaNativeAlg alg mu
-  | mu = Nothing
-  | otherwise = case alg of
-      ML_DSA_44 -> Just "ML-DSA-44"
-      ML_DSA_65 -> Just "ML-DSA-65"
-      ML_DSA_87 -> Just "ML-DSA-87"
-      _ -> Nothing
+mldsaNativeAlg :: PqcSigAlg -> Maybe String
+mldsaNativeAlg alg = case alg of
+  ML_DSA_44 -> Just "ML-DSA-44"
+  ML_DSA_65 -> Just "ML-DSA-65"
+  ML_DSA_87 -> Just "ML-DSA-87"
+  _ -> Nothing
 
 -- | Spec context bytes onto the optional native context: empty is
 -- pure mode ('Nothing'), anything else rides the

@@ -70,8 +70,8 @@ caseCapabilities = do
     (take 7 out)
   assertEqual "and two lists" 9 (length out)
   -- The catalogs derive from the registry: every tested behavior is
-  -- served, and both together are the 464-mechanism baseline.
-  assertEqual "active count" 328 (length active)
+  -- served, and both together are the 465-mechanism baseline.
+  assertEqual "active count" 329 (length active)
   assertEqual "gap count" 136 (length gaps)
   assertBool "active/gaps disjoint" (null [n | n <- active, n `elem` gaps])
   mapM_ (\n -> assertBool ("serves " ++ n) (n `elem` active))

@@ -5,7 +5,7 @@ A42: every catalog id in @spec/mechanisms-canonical.txt@ (the
 source of truth) routes through 'initOperation' - the classic-init
 planning funnel - to its cataloged disposition:
 
-* allowed ids (the 328 @mech|@ rows): the curated descriptor
+* allowed ids (the 329 @mech|@ rows): the curated descriptor
   matches the cataloged name and routes exactly, every cataloged
   classic route initializes to @CKR_OK@ under full caps with
   valid parameters, and every cataloged NON-classic route
@@ -128,7 +128,7 @@ import Haskoki.Types
 
 spec :: TestTree
 spec = testGroup "mechanism exhaustiveness (A42)"
-  [ testCase "catalog coverage: 464 ids, 328 allowed + 136 refused" caseCoverage
+  [ testCase "catalog coverage: 465 ids, 329 allowed + 136 refused" caseCoverage
   , testCase "allowed ids: descriptors match catalog routes" caseDescriptors
   , testCase "allowed routes: classic init OK, non-classic exact refusal" caseInitRouting
   , testCase "allowed classic routes: caps miss refuses exactly" caseCapsStage
@@ -420,12 +420,12 @@ caseCoverage = guarded "coverage" $ do
       allIds = sort (mechIds ++ invIds)
       mm =
         parseBad
-        ++ ["allowed count: want 328, got " ++ show (length mechs)
-           | length mechs /= 328]
+        ++ ["allowed count: want 329, got " ++ show (length mechs)
+           | length mechs /= 329]
         ++ ["refused count: want 136, got " ++ show (length invs)
            | length invs /= 136]
-        ++ ["catalog count: want 464, got " ++ show (length catIds)
-           | length catIds /= 464]
+        ++ ["catalog count: want 465, got " ++ show (length catIds)
+           | length catIds /= 465]
         ++ ["mech/inv overlap: "
             ++ show (length [i | i <- mechIds, i `elem` invIds])
             ++ " ids in both"

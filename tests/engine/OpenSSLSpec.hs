@@ -69,6 +69,7 @@ spec = testGroup "openssl4 engine"
   , testCase "EdDSA RFC 8032 vectors (context, prehash)" caseEddsaRfc8032
   , testCase "EdDSA keygen mints usable pairs" caseRealEddsaKeygen
   , testCase "ML-DSA wycheproof KAT + roundtrips (44/65/87)" caseMldsa
+  , testCase "ML-DSA external mu signs what the message form signs" caseMldsaExternalMu
   , testCase "ML-DSA keygen mints usable pairs" caseRealMldsaKeygen
   , testCase "SLH-DSA ACVP KAT + roundtrips (12 sets)" caseSlhdsa
   , testCase "SLH-DSA keygen mints usable pairs" caseRealSlhdsaKeygen

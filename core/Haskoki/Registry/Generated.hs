@@ -487,6 +487,7 @@ module Haskoki.Registry.Generated
   , ckm_ECDH_X_AES_KEY_WRAP
   , ckm_ECDH_COF_AES_KEY_WRAP
   , ckm_PUB_KEY_FROM_PRIV_KEY
+  , ckm_ML_DSA_EXTERNAL_MU
   , ckm_VENDOR_DEFINED
   ) where
 
@@ -960,6 +961,7 @@ generatedInventory =
   , (0x4038, "CKM_ECDH_X_AES_KEY_WRAP", [])
   , (0x4039, "CKM_ECDH_COF_AES_KEY_WRAP", [])
   , (0x403a, "CKM_PUB_KEY_FROM_PRIV_KEY", [])
+  , (0x403c, "CKM_ML_DSA_EXTERNAL_MU", [])
   , (0x80000000, "CKM_VENDOR_DEFINED", [])
   ]
 
@@ -1907,5 +1909,7 @@ ckm_ECDH_COF_AES_KEY_WRAP :: Word64
 ckm_ECDH_COF_AES_KEY_WRAP = 0x4039
 ckm_PUB_KEY_FROM_PRIV_KEY :: Word64
 ckm_PUB_KEY_FROM_PRIV_KEY = 0x403a
+ckm_ML_DSA_EXTERNAL_MU :: Word64
+ckm_ML_DSA_EXTERNAL_MU = 0x403c
 ckm_VENDOR_DEFINED :: Word64
 ckm_VENDOR_DEFINED = 0x80000000

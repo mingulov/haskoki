@@ -58,6 +58,11 @@ ciphertext alone, and the tag goes through the structure. The IV can be the call
 `CKR_MECHANISM_PARAM_INVALID`, because a wrap has no operation to count in.
 `C_WrapKey` does not take AES-GCM or AES-CCM, so they do not have `CKF_WRAP`.
 
+`CKM_ML_DSA_EXTERNAL_MU` (0x403c) signs and verifies a 64-byte mu that the caller
+computed, in one part. Only the number is final: the text is a draft of PKCS#11 3.3.
+It takes the parameter of `CKM_ML_DSA` to pick the hedge, with an empty context,
+because the context is already in mu. `CKM_ML_DSA_EXTERNAL_MU_GEN` is not served.
+
 ## Profiles
 
 Each token has read-only `CKO_PROFILE` objects for the profiles that it fulfils:

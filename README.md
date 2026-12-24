@@ -114,8 +114,8 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | Load it in my own application | [Native reference](docs/demo-walkthrough.md) and [host requirements](SUPPORTED-HOSTS.md) |
 | Investigate support or build the project | [Coverage](docs/coverage.md), [results](docs/release-results.md), [developer toolchain](docs/toolchain.md) |
 
-Haskoki exposes PKCS#11 2.40-3.2 interfaces, with 328 behavior-tested
-mechanisms out of 464 catalog entries. The offline part of
+Haskoki exposes PKCS#11 2.40-3.2 interfaces, with 329 behavior-tested
+mechanisms out of 465 catalog entries. The offline part of
 [pkcs11-check](https://github.com/mingulov/pkcs11-check) 0.3.5, about 12,250
 tests, reports no findings.
 That does not establish conformance or certification. See the [results and
