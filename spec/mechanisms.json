@@ -29224,7 +29224,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "Reviewed: caller-supplied IV (1..128 bytes, bit width agrees), NIST SP 800-38D tag widths (32/64/96/104/112/120/128 bits), AAD bound at seal; encrypt answers ciphertext with the tag appended, decrypt splits at the tag length and fails authentication on tamper or short input (core/Haskoki/Recipe/Gcm.hs, gcm-params/1). Real execution is native EVP AES-GCM pinned against Python cryptography (OpenSSLSpec caseAeadReal); synthetic execution is a deterministic PRF keystream plus tag, explicitly not GCM. No wrap/unwrap routes: key wrapping stays CBC-shaped, RSA wrap is T8. Message functions take CK_GCM_MESSAGE_PARAMS with every CKG_ generator, output in one piece at the end (core/Haskoki/Recipe/MessageAead.hs).",
+      "notes": "Reviewed: caller-supplied IV (1..128 bytes, its length is ulIvLen alone, ulIvBits is not read), NIST SP 800-38D tag widths (32/64/96/104/112/120/128 bits), AAD bound at seal; encrypt answers ciphertext with the tag appended, decrypt splits at the tag length and fails authentication on tamper or short input (core/Haskoki/Recipe/Gcm.hs, gcm-params/1). Real execution is native EVP AES-GCM pinned against Python cryptography (OpenSSLSpec caseAeadReal); synthetic execution is a deterministic PRF keystream plus tag, explicitly not GCM. No wrap/unwrap routes: key wrapping stays CBC-shaped, RSA wrap is T8. Message functions take CK_GCM_MESSAGE_PARAMS with every CKG_ generator, output in one piece at the end (core/Haskoki/Recipe/MessageAead.hs).",
       "numeric_id": "0x00001087",
       "routes": [
         {
