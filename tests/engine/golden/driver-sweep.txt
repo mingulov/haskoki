@@ -35799,14 +35799,14 @@ CKM_SP800_108_COUNTER_KDF|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_SP800_108_COUNTER_KDF|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_SP800_108_COUNTER_KDF|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_SP800_108_COUNTER_KDF|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_SP800_108_COUNTER_KDF|derive|empty|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_COUNTER_KDF|derive|empty|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_COUNTER_KDF|derive|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_COUNTER_KDF|derive|empty|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_COUNTER_KDF|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_COUNTER_KDF|derive|malformed|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_COUNTER_KDF|derive|malformed|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_COUNTER_KDF|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
+CKM_SP800_108_COUNTER_KDF|derive|empty|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_COUNTER_KDF|derive|empty|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_COUNTER_KDF|derive|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_COUNTER_KDF|derive|empty|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_COUNTER_KDF|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_COUNTER_KDF|derive|malformed|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_COUNTER_KDF|derive|malformed|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_COUNTER_KDF|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
 CKM_SP800_108_COUNTER_KDF|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
 CKM_SP800_108_COUNTER_KDF|kem-encaps|empty|missing|CryptoUnsupported<=fx>
 CKM_SP800_108_COUNTER_KDF|kem-encaps|empty|present|CryptoUnsupported<=fx>
@@ -35826,7 +35826,7 @@ CKM_SP800_108_COUNTER_KDF|kem-decaps|malformed|present-der|CryptoUnsupported<=fx
 CKM_SP800_108_COUNTER_KDF|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_SP800_108_COUNTER_KDF|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_SP800_108_COUNTER_KDF|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
-CKM_SP800_108_COUNTER_KDF|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
+CKM_SP800_108_COUNTER_KDF|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
 CKM_SP800_108_FEEDBACK_KDF|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|digest-init|empty|keyless|CryptoUnsupported<=fx>
@@ -35945,14 +35945,14 @@ CKM_SP800_108_FEEDBACK_KDF|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_SP800_108_FEEDBACK_KDF|derive|empty|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_FEEDBACK_KDF|derive|empty|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_FEEDBACK_KDF|derive|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_FEEDBACK_KDF|derive|empty|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_FEEDBACK_KDF|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_FEEDBACK_KDF|derive|malformed|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_FEEDBACK_KDF|derive|malformed|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_FEEDBACK_KDF|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
+CKM_SP800_108_FEEDBACK_KDF|derive|empty|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_FEEDBACK_KDF|derive|empty|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_FEEDBACK_KDF|derive|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_FEEDBACK_KDF|derive|empty|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_FEEDBACK_KDF|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_FEEDBACK_KDF|derive|malformed|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_FEEDBACK_KDF|derive|malformed|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_FEEDBACK_KDF|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
 CKM_SP800_108_FEEDBACK_KDF|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|kem-encaps|empty|missing|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|kem-encaps|empty|present|CryptoUnsupported<=fx>
@@ -35972,7 +35972,7 @@ CKM_SP800_108_FEEDBACK_KDF|kem-decaps|malformed|present-der|CryptoUnsupported<=f
 CKM_SP800_108_FEEDBACK_KDF|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_SP800_108_FEEDBACK_KDF|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_SP800_108_FEEDBACK_KDF|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
-CKM_SP800_108_FEEDBACK_KDF|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
+CKM_SP800_108_FEEDBACK_KDF|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|digest-init|empty|keyless|CryptoUnsupported<=fx>
@@ -36091,14 +36091,14 @@ CKM_SP800_108_DOUBLE_PIPELINE_KDF|auth-unwrap|malformed|nokey|CryptoUnsupported<
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|empty|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|missing|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|kem-encaps|empty|missing|CryptoUnsupported<=fx>
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|kem-encaps|empty|present|CryptoUnsupported<=fx>
@@ -36118,7 +36118,7 @@ CKM_SP800_108_DOUBLE_PIPELINE_KDF|kem-decaps|malformed|present-der|CryptoUnsuppo
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_SP800_108_DOUBLE_PIPELINE_KDF|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
-CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes no info string"
+CKM_SP800_108_DOUBLE_PIPELINE_KDF|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: SP800-108 derive takes the key lengths only"
 CKM_PKCS5_PBKD2|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_PKCS5_PBKD2|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_PKCS5_PBKD2|digest-init|empty|keyless|CryptoUnsupported<=fx>
