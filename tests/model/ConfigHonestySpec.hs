@@ -46,7 +46,7 @@ spec = testGroup "Config honesty"
     [ testCase "trace.enabled: false writes nothing" caseTraceDisabled
     , testCase "trace.path: enabled writes the file" caseTracePath
     , testCase "trace.queue_limit: bounds the queue" caseQueueLimit
-    , testCase "trace.enabled: override alone writes nothing" caseTraceOverrideWritesNothing
+    , testCase "HASKOKI_TRACE alone turns the trace on" caseTraceOverrideAlone
     , testCase "trace.enabled: enabled override writes the override path" caseTraceOverrideWritesPath
     , testCase "trace.enabled: default instance writes no working-dir file" caseTraceDefaultWritesNothing
     ]
@@ -98,7 +98,7 @@ caseSchemaRefused :: IO ()
 caseSchemaRefused =
   case parseConfig "schema_version = 2\n" of
     Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "unsupported schema_version: 2" msg
+      assertEqual "exact refusal" "schema_version must be 1, not 2" msg
     other -> assertFailure ("schema_version=2 must be refused, got: " ++ show other)
 
 -- ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ caseStorageKindBad :: IO ()
 caseStorageKindBad =
   case parseConfig "schema_version = 1\n[storage]\nkind = \"nfs\"\n" of
     Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "unknown storage.kind: nfs" msg
+      assertEqual "exact refusal" "storage.kind must be \"memory\" or \"sqlite\", not \"nfs\"" msg
     other -> assertFailure ("unknown storage.kind must be refused, got: " ++ show other)
 
 -- | Memory ignores 'scPath' ('openStdStore' memory arm), so an
@@ -125,7 +125,7 @@ caseStoragePathMemory =
     Left (CfgInvalid msg) -> assertEqual "exact refusal" pathMsg msg
     other -> assertFailure ("memory-plus-path must be refused, got: " ++ show other)
   where
-    pathMsg = "storage.path is only meaningful with storage.kind=sqlite (memory ignores it; refusing rather than silently ignoring)"
+    pathMsg = "storage.path needs storage.kind = \"sqlite\""
 
 -- | A fresh private directory under the temp root, removed on exit.
 withPrivateDir :: (FilePath -> IO a) -> IO a
@@ -214,12 +214,10 @@ caseQueueLimit = withTimeout "queue limit" $ do
   drops2 <- droppedTraces (instTracer inst2)
   assertEqual "9 emits under 4096 drop 0" 0 drops2
 
--- | The trace override alone does not enable tracing: resolving
--- no config file with a path override ('resolveFrom', what every
--- native open calls), then emitting and draining, writes no file.
-caseTraceOverrideWritesNothing :: IO ()
-caseTraceOverrideWritesNothing = withTimeout "trace override off" $ withPrivateDir $ \tmp -> do
-  let path = tmp </> "haskoki-override-off.jsonl"
+-- | @HASKOKI_TRACE@ alone turns the trace on.
+caseTraceOverrideAlone :: IO ()
+caseTraceOverrideAlone = withTimeout "trace override alone" $ withPrivateDir $ \tmp -> do
+  let path = tmp </> "haskoki-override.jsonl"
   eCfg <- resolveFrom Nothing (Just path)
   case eCfg of
     Left err -> assertFailure ("override resolve must succeed: " ++ show err)
@@ -227,10 +225,10 @@ caseTraceOverrideWritesNothing = withTimeout "trace override off" $ withPrivateD
       inst <- buildInstance cfg
       _ <- emitTrace (instTracer inst) honestyEvent 0
       _ <- drainTracer (instTracer inst)
-      after <- doesFileExist path
-      assertEqual "no file written" False after
+      body <- readFile path
+      assertBool "call recorded" ("C_Sign" `isInfixOf` body)
 
--- | ...while with tracing enabled, the override selects the sink
+-- | With tracing enabled in the file, the override selects the sink
 -- file (no write lands on the default path).
 caseTraceOverrideWritesPath :: IO ()
 caseTraceOverrideWritesPath = withTimeout "trace override on" $ withPrivateDir $ \tmp -> do
@@ -315,7 +313,7 @@ caseLimitsZero :: IO ()
 caseLimitsZero =
   case parseConfig (unlines ["schema_version = 1", "[limits]", "slots = 0"]) of
     Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "all [limits] values must be >= 1" msg
+      assertEqual "exact refusal" "limits.slots must be a whole number, 1 or more" msg
     other -> assertFailure ("zero limit must be refused, got: " ++ show other)
 
 -- ---------------------------------------------------------------------------

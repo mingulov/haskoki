@@ -2,32 +2,36 @@
 exit codes (0 completed with nothing refused, 1 diagnosed refusal,
 2 usage, 130 interrupted by SIGINT) and the redacted text. The logic
 lives in "Haskoki.Runtime.Storage.Preflight".
-
-Operator config files hold PINs, so a config error is reported as its
-kind and line (or key) only, never the message body.
 -}
 module Haskoki.Ctl.Store
   ( storeCheckCommand
   , storeMigrateCommand
   , storeMigrateCommandWith
+  , storeProblem
   , strictFlagsSwitch
   , renderUnexpectedFailure
   , renderCheckUnexpectedFailure
   ) where
 
-import Control.Exception (AsyncException (..), IOException, SomeException, asyncExceptionFromException, catch, fromException, throwIO, try)
+import Control.Exception (AsyncException (..), displayException, IOException, SomeException, asyncExceptionFromException, catch, fromException, throwIO, try)
+import Data.Bifunctor (first)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (intercalate, isPrefixOf, stripPrefix)
+import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import qualified Database.SQLite3 as S
+import System.Directory (doesDirectoryExist)
+import System.FilePath (takeDirectory)
 import System.IO (hFlush, stdout)
+import System.Posix.Files (fileAccess, fileExist)
 
-import Haskoki.Runtime.Catalog (asyncHomeConfig, demoCredentialIds, renderDemoPinWarning)
-import Haskoki.Runtime.Config (Config (..), ConfigError (..), loadConfigFile)
-import Haskoki.Runtime.Storage (StoreError (..), renderIdentityRefusal)
+import Haskoki.Runtime.Catalog (asyncHomeConfig, demoCredentialIds, desiredTokens, renderDemoPinWarning)
+import Haskoki.Runtime.Config (Config (..), Limits (..), StorageCfg (..), StorageKind (..), loadConfigFile, renderConfigError)
+import Haskoki.Runtime.Storage (DesiredToken (..), StoreError (..), renderIdentityRefusal)
 import Haskoki.Runtime.Storage.Preflight
-import Haskoki.Runtime.Storage.SQLite (resolveStoreSpelling, sqliteSchemaVersion)
+import Haskoki.Runtime.Storage.SQLite
+  ( OwnerState (..), StoreSnapshot (..), readStoreSnapshotAllowCold, resolveStoreSpelling
+  , resolveStoreSpellingTracked, sqliteSchemaVersion )
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
 
 -- | Exactly the named flags, each once, each with a value, plus at
@@ -105,33 +109,6 @@ shArg var s = (var ++ "=$(printf '%b' '" ++ octal ++ "')", "\"${" ++ var ++ "%_}
     oct '\'' = "\\0047"
     oct c = [c]
 
--- | A config error as its kind plus line or key; the message body can
--- quote PINs and is never shown.
-renderConfigError :: ConfigError -> (String, String)
-renderConfigError e = ("config-invalid", case e of
-  CfgParseError m -> case stripPrefix "line " m of
-    Just rest | (n@(_ : _), ':' : _) <- span (`elem` ['0' .. '9']) rest -> "line " ++ n
-    _ -> "unreadable"
-  CfgInvalid m -> case quotedKey m of
-    Just k -> "invalid value for " ++ k
-    Nothing -> "invalid value"
-  _ -> "unreadable")
-  where
-    -- The key is the shown (section,key) tuple that follows "at " or
-    -- "out of range: "; the value after it is never read.
-    quotedKey m
-      | "out of range: " `isPrefixOf` m || "expected " `isPrefixOf` m =
-          case breakOn "(\"" m of
-            Just r | (sec, '"' : ',' : '"' : r2) <- break (== '"') r
-                   , (k@(_ : _), '"' : ')' : _) <- break (== '"') r2
-                   , not (null sec) -> Just (sec ++ "." ++ k)
-            _ -> Nothing
-      | otherwise = Nothing
-    breakOn pat str = case str of
-      [] -> Nothing
-      _ | pat `isPrefixOf` str -> Just (drop (length pat) str)
-      (_ : t) -> breakOn pat t
-
 -- | 'try' for synchronous exceptions only: an async exception is
 -- re-thrown as itself (so outer handlers still see its type) and
 -- never reported as a store outcome.
@@ -168,7 +145,7 @@ storeCheckCommand args0 =
       (Just path, Just cfgPath) -> do
         eCfg <- loadConfigFile cfgPath
         case eCfg of
-          Left err -> pure (1, "", line (renderConfigError err))
+          Left err -> pure (1, "", line ("config-invalid", renderConfigError cfgPath err))
           Right cfg0 -> do
             let cfg = if asyncHome then asyncHomeConfig cfg0 else cfg0
             -- The spelling check precedes the config select: a
@@ -203,6 +180,47 @@ demoGate cfg plan
       (VerdictIdentityRefused _, _) -> Nothing
       (_, []) -> Nothing
       (_, demo) -> Just (renderDemoPinRefusal demo)
+
+-- | For @config check@: why @C_Initialize@ would refuse the store of this
+-- configuration, or notes. It decides with the code of the open, but it
+-- changes nothing, and a store in use is fine.
+storeProblem :: Config -> IO (Either (String, String) [String])
+storeProblem cfg = case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
+  (StorageSQLite, Just spelled) -> first (aboutStore spelled) <$> look spelled
+  _ -> pure (Right [])
+  where
+    look spelled = resolveStoreSpellingTracked spelled >>= \resolved -> case resolved of
+      Left r -> pure (Left ("store-unreadable", renderSpellingRefusal r spelled))
+      Right (store, viaLink) -> do
+        there <- fileExist store
+        case () of
+          _ | there -> either (Left . renderStoreRefusal) id <$> existing store
+            | viaLink -> pure (Left ("store-missing", "a link to " ++ store ++ ", which does not exist"))
+            | otherwise -> fresh (takeDirectory store)
+    fresh dir = do
+      there <- doesDirectoryExist dir
+      writable <- if there then fileAccess dir False True True else pure False
+      pure $ case demoCredentialIds cfg (map dtId (desiredTokens cfg)) of
+        _ | not there -> Left ("store-unreadable", "there is no directory " ++ dir)
+          | not writable -> Left ("store-unreadable", "no permission to make a file in " ++ dir)
+        demo | cfgRefuseExamplePins cfg, not (null demo) -> Left (renderDemoPinRefusal demo)
+        _ -> Right []
+    existing store = do
+      r <- trySync (readStoreSnapshotAllowCold store)
+      case r of
+        Left e -> pure (Left (StoreIO (displayException e)))
+        -- The next open rolls an interrupted change back.
+        Right (Left (StoreJournalPresent _)) -> pure (Right (Right
+          ["a program was stopped while it changed the store; the next one that opens it repairs that"]))
+        Right (Left err) -> pure (Left err)
+        Right (Right snap) -> pure (Right (judge (planStoreOpen store OwnerAbsent cfg snap)))
+    judge plan
+      | Just refusal <- demoGate cfg plan = Left refusal
+      | snapObjectCount (sopSnapshot plan) > limObjects (cfgLimits cfg) = Left tooManyObjects
+      | otherwise = case planVerdict plan of
+          VerdictOpenable -> Right (sopLabelNotes plan)
+          VerdictMigrationRequired -> Left ("store-migration-required", "run haskoki-ctl store migrate")
+          VerdictIdentityRefused r -> Left ("store-identity-refused", renderIdentityRefusal r)
 
 checkSelected :: FilePath -> FilePath -> FilePath -> Bool -> Config -> IO (Int, String, String)
 checkSelected resolved raw cfgPath asyncHome cfg = do
@@ -268,7 +286,7 @@ storeMigrateCommandWith hooks0 args0 =
       (Just path, Just cfgPath, Just dir) -> do
         eCfg <- loadConfigFile cfgPath
         case eCfg of
-          Left err -> pure (1, "", line (renderConfigError err))
+          Left err -> pure (1, "", line ("config-invalid", renderConfigError cfgPath err))
           Right cfg0 -> do
             let cfg = if asyncHome then asyncHomeConfig cfg0 else cfg0
             eSpelling <- resolveStoreSpelling path

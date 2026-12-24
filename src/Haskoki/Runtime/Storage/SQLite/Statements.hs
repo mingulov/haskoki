@@ -233,8 +233,10 @@ trySQLite act = do
   where
     toStore :: S.SQLError -> StoreError
     toStore err
-      | S.sqlError err == S.ErrorFull = StoreFull (show err)
-      | otherwise = StoreIO (show err)
+      | S.sqlError err == S.ErrorFull = StoreFull why
+      | otherwise = StoreIO why
+      where why = "SQLite says: " ++ T.unpack (S.sqlErrorDetails err)
+              ++ " (" ++ show (S.sqlError err) ++ ", " ++ T.unpack (S.sqlErrorContext err) ++ ")"
 
 -- | Run a filesystem action, converting 'IOError' to 'StoreIO'.
 tryStoreIO :: IO a -> IO (Either StoreError a)

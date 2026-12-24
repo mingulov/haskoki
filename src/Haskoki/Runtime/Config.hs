@@ -19,6 +19,7 @@ module Haskoki.Runtime.Config
   , TokensCfg (..)
   , Config (..)
   , ConfigError (..)
+  , renderConfigError
   , TomlKey
   , settings
   , removedSettings
@@ -40,21 +41,24 @@ module Haskoki.Runtime.Config
   , findConfigWith
   , resolveFrom
   , resolveOnce
+  , traceOverride
   ) where
 
-import Control.Exception (try, IOException)
+import Control.Exception (try)
 import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import Data.Char (isAscii, isDigit)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isPrefixOf, nub)
+import Control.Monad (when)
+import Data.List (find, intercalate, isPrefixOf, nub, (\\))
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Foreign (nullPtr)
 import Foreign.C (CString)
+import GHC.IO.Exception (IOException (ioe_description))
 import System.Directory (canonicalizePath)
 import System.FilePath (isAbsolute, normalise, takeDirectory, (</>))
 import System.Posix.Files (getFileStatus)
@@ -62,8 +66,7 @@ import System.Posix.Internals (peekFilePath, withFilePath)
 
 import Haskoki.Rules (defaultRules)
 import Haskoki.Session
-  ( PinLengthDeny (..)
-  , checkPinLength
+  ( checkPinLength
   , effectivePolicy
   , policyPinMaxLen
   , policyPinMinLen
@@ -185,14 +188,24 @@ instance Show Config where
     ++ ", cfgPinTries = " ++ show (cfgPinTries c)
     ++ ", cfgRefuseExamplePins = " ++ show (cfgRefuseExamplePins c) ++ "}"
 
--- | Why configuration failed.
+-- | Why configuration failed. No text in here has a PIN.
 data ConfigError
   = CfgParseError !String
   | CfgUnknownKey !String
   | CfgInvalid !String
   | CfgAlreadyResolved
-  | CfgMissingFile !FilePath
+  | CfgMissingFile !String
+    -- ^ The file cannot be read: the reason of the system.
   deriving (Eq, Show)
+
+-- | The reason in words, after the name of the file.
+renderConfigError :: FilePath -> ConfigError -> String
+renderConfigError path err = path ++ ": " ++ case err of
+  CfgParseError why -> why
+  CfgUnknownKey name -> "there is no setting or section " ++ name
+  CfgInvalid why -> why
+  CfgAlreadyResolved -> "the configuration is already read"
+  CfgMissingFile why -> "cannot be read: " ++ why
 
 -- ---------------------------------------------------------------------------
 -- Defaults
@@ -348,6 +361,7 @@ parseConfigNoting body = do
   cfg <- build kvs
   pure (cfg, notes)
   where
+    note :: (TomlKey, TomlVal) -> Either ConfigError [String]
     note (k, v)
       | k `elem` settings = Right []
       | otherwise = case lookup k removed of
@@ -357,9 +371,6 @@ parseConfigNoting body = do
           Just _ -> Right [case oldSpelling k v of
             Just new -> "old name: " ++ dotted k ++ " = " ++ tomlText v ++ ", now " ++ new
             Nothing -> "no longer used: " ++ dotted k]
-    dotted (sec, key)
-      | null sec = key
-      | otherwise = sec ++ "." ++ key
 
 -- | Load, parse and validate a TOML file. The file is read
 -- strictly as bytes and decoded explicitly as UTF-8, so the result
@@ -375,11 +386,11 @@ loadConfigFileNoting :: FilePath -> IO (Either ConfigError (Config, [String]))
 loadConfigFileNoting path = do
   eBytes <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
   case eBytes of
-    Left _ -> pure (Left (CfgMissingFile path))
+    Left e -> pure (Left (CfgMissingFile (ioe_description e)))
     Right bytes -> case TE.decodeUtf8' bytes of
       -- Fixed text, never the decode exception: `show` of it
       -- echoes one raw byte, which may belong to a PIN.
-      Left _ -> pure (Left (CfgInvalid "config file is not valid UTF-8"))
+      Left _ -> pure (Left (CfgInvalid "not valid UTF-8"))
       Right text -> do
         eReal <- try (canonicalizePath path) :: IO (Either IOException FilePath)
         let dir = takeDirectory (either (const path) id eReal)
@@ -400,83 +411,88 @@ pathsFrom dir cfg = cfg
       | isAbsolute path || null path || "file:" `isPrefixOf` path || path == ":memory:" = path
       | otherwise = normalise (dir </> path)
 
-getInt :: Map TomlKey TomlVal -> TomlKey -> Integer -> Either ConfigError Int
-getInt kvs k def = case Map.lookup k kvs of
-  Nothing -> Right (fromInteger def)
-  Just (TInt n)
-    | n >= 0 && n <= 0x7FFFFFFFFFFFFFFF -> Right (fromInteger n)
-    | otherwise -> Left (CfgInvalid ("out of range: " ++ show k))
-  Just v -> Left (CfgInvalid ("expected integer at " ++ show k ++ ", got " ++ show v))
+dotted :: TomlKey -> String
+dotted (section, key)
+  | null section = key
+  | otherwise = section ++ "." ++ key
+
+-- | A setting of one type, or what it must be.
+getting :: String -> (TomlVal -> Maybe a) -> Map TomlKey TomlVal -> TomlKey -> Either ConfigError (Maybe a)
+getting what as kvs k = case Map.lookup k kvs of
+  Nothing -> Right Nothing
+  Just v -> maybe (Left (CfgInvalid (dotted k ++ " must be " ++ what))) (Right . Just) (as v)
+
+getInt :: Map TomlKey TomlVal -> TomlKey -> (Integer, Integer) -> Int -> Either ConfigError Int
+getInt kvs k (low, high) def = maybe def fromInteger
+  <$> getting ("a whole number, " ++ range) as kvs k
+  where
+    range = if high == anyInt then show low ++ " or more" else show low ++ " to " ++ show high
+    as (TInt n) | n >= low && n <= high = Just n
+    as _ = Nothing
+
+-- | The upper bound of a setting without one.
+anyInt :: Integer
+anyInt = toInteger (maxBound :: Int)
 
 getBool :: Map TomlKey TomlVal -> TomlKey -> Bool -> Either ConfigError Bool
-getBool kvs k def = case Map.lookup k kvs of
-  Nothing -> Right def
-  Just (TBool b) -> Right b
-  Just v -> Left (CfgInvalid ("expected boolean at " ++ show k ++ ", got " ++ show v))
+getBool kvs k def = fromMaybe def <$> getting "true or false" as kvs k
+  where
+    as (TBool b) = Just b
+    as _ = Nothing
 
-getStr :: Map TomlKey TomlVal -> TomlKey -> String -> Either ConfigError String
-getStr kvs k def = case Map.lookup k kvs of
-  Nothing -> Right def
-  Just (TStr s) -> Right s
-  Just v -> Left (CfgInvalid ("expected string at " ++ show k ++ ", got " ++ show v))
+getStr :: Map TomlKey TomlVal -> TomlKey -> Either ConfigError (Maybe String)
+getStr = getting "a text in quotes" as
+  where
+    as (TStr s) = Just s
+    as _ = Nothing
+
+-- | A path. Nothing here expands @~@, so one is a mistake.
+getPath :: Map TomlKey TomlVal -> TomlKey -> Either ConfigError (Maybe FilePath)
+getPath kvs k = getStr kvs k >>= \path -> case path of
+  Just "" -> Left (CfgInvalid (dotted k ++ " is empty"))
+  Just ('~' : rest) | null rest || take 1 rest == "/" ->
+    Left (CfgInvalid (dotted k ++ ": ~ does not work here, write the whole path"))
+  _ -> Right path
 
 getStrArr :: Map TomlKey TomlVal -> TomlKey -> [String] -> Either ConfigError [String]
-getStrArr kvs k def = case Map.lookup k kvs of
-  Nothing -> Right def
-  Just (TArr ss) -> Right ss
-  Just v -> Left (CfgInvalid ("expected string array at " ++ show k ++ ", got " ++ show v))
-
-getMaybeStr :: Map TomlKey TomlVal -> TomlKey -> Either ConfigError (Maybe String)
-getMaybeStr kvs k = case Map.lookup k kvs of
-  Nothing -> Right Nothing
-  Just (TStr s) -> Right (Just s)
-  Just v -> Left (CfgInvalid ("expected string at " ++ show k ++ ", got " ++ show v))
+getStrArr kvs k def = fromMaybe def <$> getting "a list of texts in quotes" as kvs k
+  where
+    as (TArr ss) = Just ss
+    as _ = Nothing
 
 build :: Map TomlKey TomlVal -> Either ConfigError Config
 build kvs = do
   let d = defaultConfig
       dl = cfgLimits d
       dt = cfgTrace d
-  schema <- getInt kvs ("", "schema_version") (toInteger configSchemaVersion)
-  if schema /= configSchemaVersion
-    then Left (CfgInvalid ("unsupported schema_version: " ++ show schema))
-    else pure ()
+  schema <- getInt kvs ("", "schema_version") (0, anyInt) configSchemaVersion
+  when (schema /= configSchemaVersion) $
+    Left (CfgInvalid ("schema_version must be " ++ show configSchemaVersion ++ ", not " ++ show schema))
   writeProtected <- getBool kvs ("", "write_protected") False
   pinChange <- getBool kvs ("", "pin_change_required") False
   protectedAuth <- getBool kvs ("", "protected_auth") False
-  pinTries <- getInt kvs ("", "pin_tries") 3
-  if pinTries < 0 || pinTries > 1000000
-    then Left (CfgInvalid "pin_tries must be 0 (never lock) to 1000000")
-    else pure ()
+  pinTries <- getInt kvs ("", "pin_tries") (0, 1000000) 3
   refuseExample <- getBool kvs ("", "refuse_example_pins") False
-  storageKindName <- getStr kvs ("storage", "kind") "memory"
+  storageKindName <- fromMaybe "memory" <$> getStr kvs ("storage", "kind")
   storageKind <- case storageKindName of
     "memory" -> Right StorageMemory
     "sqlite" -> Right StorageSQLite
-    other -> Left (CfgInvalid ("unknown storage.kind: " ++ other))
-  storagePath <- getMaybeStr kvs ("storage", "path")
+    other -> Left (CfgInvalid ("storage.kind must be \"memory\" or \"sqlite\", not " ++ tomlText (TStr other)))
+  storagePath <- getPath kvs ("storage", "path")
   case (storageKind, storagePath) of
     (StorageSQLite, Nothing) ->
-      Left (CfgInvalid "storage.kind=sqlite requires an explicit storage.path (never silently shared)")
-    -- Config honesty: the memory arm ignores storage.path, so an
-    -- explicit path with kind=memory refuses (never silently ignored).
+      Left (CfgInvalid "storage.kind = \"sqlite\" needs storage.path, the file of the store")
     (StorageMemory, Just _) ->
-      Left (CfgInvalid "storage.path is only meaningful with storage.kind=sqlite (memory ignores it; refusing rather than silently ignoring)")
+      Left (CfgInvalid "storage.path needs storage.kind = \"sqlite\"")
     _ -> pure ()
   traceOn <- getBool kvs ("trace", "enabled") False
-  tracePath <- getStr kvs ("trace", "path") (tcPath dt)
-  traceQ <- getInt kvs ("trace", "queue_limit") 4096
+  tracePath <- fromMaybe (tcPath dt) <$> getPath kvs ("trace", "path")
+  traceQ <- getInt kvs ("trace", "queue_limit") (0, anyInt) (tcQueueLimit dt)
   testOn <- getBool kvs ("control", "test_enabled") False
-  ctlFile <- getMaybeStr kvs ("control", "file")
-  if ctlFile == Just ""
-    then Left (CfgInvalid "control.file must not be empty (leave it out for no live control)")
-    else pure ()
-  limSlots' <- getInt kvs ("limits", "slots") (fromIntegral (limSlots dl))
-  limSessions' <- getInt kvs ("limits", "sessions") (fromIntegral (limSessions dl))
-  limObjects' <- getInt kvs ("limits", "objects") (fromIntegral (limObjects dl))
-  if any (< 1) [limSlots', limSessions', limObjects']
-    then Left (CfgInvalid "all [limits] values must be >= 1")
-    else pure ()
+  ctlFile <- getPath kvs ("control", "file")
+  limSlots' <- getInt kvs ("limits", "slots") (1, anyInt) (limSlots dl)
+  limSessions' <- getInt kvs ("limits", "sessions") (1, anyInt) (limSessions dl)
+  limObjects' <- getInt kvs ("limits", "objects") (1, anyInt) (limObjects dl)
   tokLabels <- getStrArr kvs ("tokens", "labels") ["haskoki-demo"]
   tokSo <- getStrArr kvs ("tokens", "so_pins") ("5678" <$ tokLabels)
   tokUser <- getStrArr kvs ("tokens", "user_pins") ("1234" <$ tokLabels)
@@ -494,7 +510,7 @@ build kvs = do
     , cfgWriteProtected = writeProtected
     , cfgPinChangeRequired = pinChange
     , cfgProtectedAuth = protectedAuth
-    , cfgPinTries = fromIntegral pinTries
+    , cfgPinTries = pinTries
     , cfgRefuseExamplePins =
         refuseExample || Map.lookup ("", "profile") kvs == Just (TStr "restricted")
     }
@@ -531,18 +547,14 @@ parseTokenCatalog kvs labels soPins userPins
   | (name, n) : _ <- [r | r@(_, n) <- [("so_pins", nS), ("user_pins", nU)], n /= nL] = Left (CfgInvalid
       ("tokens." ++ name ++ " has " ++ show n ++ " entries for " ++ show nL
         ++ " tokens; without it every token has the example PIN"))
-  | null labels = Left (CfgInvalid
-      "tokens catalog must declare at least one token")
-  | any null labels = Left (CfgInvalid "tokens.labels must all be non-empty")
-  | nub labels /= labels = Left (CfgInvalid "tokens.labels must be unique")
-  | nL > 16 = Left (CfgInvalid
-      ("tokens catalog exceeds 16 entries (the seating bound): " ++ show nL))
-  | any (\l -> length l > 32) labels = Left (CfgInvalid
-      "tokens.labels must fit the 32-byte CK_TOKEN_INFO label field")
-  | Just bad <- find (not . all isAscii) labels = Left (CfgInvalid
-      ("tokens catalog label \"" ++ bad
-        ++ "\" contains a non-ASCII character (labels must be ASCII: "
-        ++ "the 32-byte CK_TOKEN_INFO field is filled one byte per Char)"))
+  | null labels = wrong "tokens.labels is empty: name one token at least"
+  | any null labels = wrong "tokens.labels has an empty label"
+  | twice : _ <- labels \\ nub labels = wrong ("tokens.labels has " ++ shown twice ++ " twice")
+  | nL > 16 = wrong ("tokens.labels has " ++ show nL ++ " entries, 16 are possible")
+  | Just bad <- find ((> 32) . length) labels = wrong
+      ("tokens.labels: " ++ shown bad ++ " has more than 32 characters")
+  | Just bad <- find (not . all isAscii) labels = wrong
+      ("tokens.labels: " ++ shown bad ++ " has a non-ASCII character")
   | otherwise = do
       mapM_ checkEntry (zip3 labels soPins userPins)
       pure (zip3 labels soPins userPins)
@@ -559,30 +571,20 @@ parseTokenCatalog kvs labels soPins userPins
     policy = effectivePolicy defaultRules
     checkEntry :: (String, String, String) -> Either ConfigError ()
     checkEntry (label, so, user) = do
-      checkRole label "so_pin" so
-      checkRole label "user_pin" user
+      checkRole label "tokens.so_pins" so
+      checkRole label "tokens.user_pins" user
     checkRole :: String -> String -> String -> Either ConfigError ()
-    checkRole label role pin
-      -- Catalog PINs are Char8-packed at login, so non-ASCII is
-      -- refused up front (naming the token and role); past this
-      -- gate, character count is the byte length.
-      | (not . all isAscii) pin = Left (CfgInvalid
-          ("tokens catalog PIN for \"" ++ label ++ "\" (" ++ role
-            ++ ") contains a non-ASCII character (PINs must be ASCII)"))
-      | otherwise = case checkPinLength policy (length pin) of
-        Nothing -> pure ()
-        Just (PinTooShort got bound) -> Left (CfgInvalid
-          ("tokens catalog PIN for \"" ++ label ++ "\" (" ++ role
-            ++ ") is " ++ show got ++ " bytes, below the supported minimum "
-            ++ show bound ++ " (policy v1: re-provision with a "
-            ++ show policyPinMinLen ++ ".." ++ show policyPinMaxLen
-            ++ " byte PIN)"))
-        Just (PinTooLong got bound) -> Left (CfgInvalid
-          ("tokens catalog PIN for \"" ++ label ++ "\" (" ++ role
-            ++ ") is " ++ show got ++ " bytes, above the supported maximum "
-            ++ show bound ++ " (policy v1: re-provision with a "
-            ++ show policyPinMinLen ++ ".." ++ show policyPinMaxLen
-            ++ " byte PIN)"))
+    checkRole label key pin
+      -- Catalog PINs are Char8-packed at login; past this gate the
+      -- character count is the byte length.
+      | not (all isAscii pin) = wrong (whose ++ " has a non-ASCII character")
+      | isJust (checkPinLength policy (length pin)) = wrong (whose ++ " has " ++ show (length pin)
+          ++ " characters, it must have " ++ show policyPinMinLen ++ " to " ++ show policyPinMaxLen)
+      | otherwise = pure ()
+      where whose = key ++ ": the PIN of " ++ shown label
+    shown = tomlText . TStr
+    wrong :: String -> Either ConfigError a
+    wrong = Left . CfgInvalid
 
 -- | Validate the optional @[tokens] token_ids@ parallel array
 -- into pinned stable identities, positional with the labels. An
@@ -608,12 +610,11 @@ parseTokenIds kvs labels raw
       ids <- mapM parseOne raw
       case dupId ids of
         Just tid -> Left (CfgInvalid
-          ("tokens.token_ids must be unique (duplicate identity "
-            ++ show (unTokenId tid) ++ ")"))
+          ("tokens.token_ids has " ++ show (unTokenId tid) ++ " twice"))
         Nothing -> case ids of
           (TokenId 1 : _) -> pure (Just ids)
           _ -> Left (CfgInvalid
-            "tokens.token_ids[0] must be 1 (slot 0 is the home token)")
+            "tokens.token_ids must begin with \"1\"")
   where
     idsPresent = Map.member ("tokens", "token_ids") kvs
     parseOne :: String -> Either ConfigError TokenId
@@ -626,7 +627,7 @@ parseTokenIds kvs labels raw
       | otherwise = bad
       where
         bad = Left (CfgInvalid
-          ("tokens.token_ids must be decimal ids in 1..2147483647: " ++ show s))
+          ("tokens.token_ids: " ++ show s ++ " is not a number from 1 to 2147483647"))
     dupId :: [TokenId] -> Maybe TokenId
     dupId [] = Nothing
     dupId (x : xs)
@@ -688,8 +689,8 @@ cellConfig :: ConfigCell -> IO (Maybe Config)
 cellConfig (ConfigCell ref) = readIORef ref
 
 -- | Resolve from explicit paths (no environment reads): 'Nothing'
--- selects 'defaultConfig'; the trace override swaps only the trace
--- path. Missing files report 'CfgMissingFile'.
+-- selects 'defaultConfig'; a trace file turns the trace on and is where
+-- it goes. Missing files report 'CfgMissingFile'.
 resolveFrom :: Maybe FilePath -> Maybe FilePath -> IO (Either ConfigError Config)
 resolveFrom mPath mTrace = do
   eBase <- case mPath of
@@ -701,7 +702,7 @@ resolveFrom mPath mTrace = do
       Nothing -> pure (Right cfg)
       Just tp ->
         let tr = cfgTrace cfg
-        in pure (Right cfg { cfgTrace = tr { tcPath = tp } })
+        in pure (Right cfg { cfgTrace = tr { tcEnabled = True, tcPath = tp } })
 
 foreign import ccall unsafe "secure_getenv" cSecureGetenv :: CString -> IO CString
 
@@ -740,11 +741,16 @@ findConfigWith env etc = env "HASKOKI_CONFIG" >>= \named -> case named of
         Left (_ :: IOException) -> firstThere rest
 
 -- | Resolve once from the environment: 'findConfig' selects the file,
--- @HASKOKI_TRACE@ overrides the trace destination. No other
+-- @HASKOKI_TRACE@ names a trace file. No other
 -- environment reads, no live watch: later environment changes are
--- invisible to the resolved value.
-resolveOnce :: ConfigCell -> IO (Either ConfigError Config)
+-- invisible to the resolved value. The error is in words.
+resolveOnce :: ConfigCell -> IO (Either String Config)
 resolveOnce cell = do
   mPath <- findConfig
-  mTrace <- secureEnv "HASKOKI_TRACE"
-  cellResolve cell (resolveFrom mPath mTrace)
+  mTrace <- traceOverride
+  first (renderConfigError (fromMaybe "the default configuration" mPath))
+    <$> cellResolve cell (resolveFrom mPath mTrace)
+
+-- | The trace file that @HASKOKI_TRACE@ names.
+traceOverride :: IO (Maybe FilePath)
+traceOverride = secureEnv "HASKOKI_TRACE"

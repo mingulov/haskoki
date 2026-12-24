@@ -31,8 +31,8 @@ module Haskoki.FFI.Instance
   , buildInstance
   ) where
 
-import Control.Exception (SomeException, mask_, onException, try)
-import Control.Monad (when)
+import Control.Exception (SomeException, displayException, mask_, onException, try)
+import Control.Monad (forM_, when)
 import qualified Data.Map.Strict as Map
 import Data.Bits ((.&.), complement)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
@@ -56,11 +56,14 @@ import Haskoki.Runtime.SlotEvents
 import Haskoki.Runtime.Config
   ( Config (..)
   , Limits (..)
+  , TraceCfg (..)
+  , defaultConfig
   , newConfigCell
   , resolveOnce
   , slotsRemovable
+  , traceOverride
   )
-import Haskoki.Runtime.Trace (Tracer, drainTracer, newFileTracer)
+import Haskoki.Runtime.Trace (Tracer, drainTracer, emitTrace, initRefusal, newFileTracer, tellUser)
 import Haskoki.Types (ReturnCode (..), SlotId (..))
 
 -- | Typed return code to @CK_RV@ (single authority:
@@ -155,21 +158,28 @@ foreign export ccall "haskoki_instance_close" haskokiInstanceClose
 foreign export ccall "haskoki_wait_for_slot_event" haskokiWaitForSlotEvent
   :: StablePtr InstanceCell -> CULong -> Ptr CULong -> IO CULong
 
--- | Open; NULL on any failure. A bad @HASKOKI_CONFIG@ fails the
--- open (the C layer then fails init loudly) - misspellings never
--- silently fall back to defaults.
+-- | Open; NULL on any failure, and the reason on stderr. A bad
+-- configuration fails the open (the C layer then fails init loudly) -
+-- misspellings never silently fall back to defaults.
 haskokiInstanceOpen :: IO (StablePtr InstanceCell)
 haskokiInstanceOpen = do
   r <- try openBody
   case r of
     Right ptr -> pure ptr
-    Left (_ :: SomeException) -> pure nullCell
+    Left (e :: SomeException) -> nullCell <$ tellUser ("C_Initialize fails: " ++ displayException e)
   where
     openBody = mask_ $ do
       cell <- newConfigCell
       eCfg <- resolveOnce cell
       case eCfg of
-        Left _ -> pure nullCell
+        Left why -> do
+          tellUser ("C_Initialize fails: " ++ why)
+          asked <- traceOverride
+          forM_ asked $ \path -> do
+            tr <- newFileTracer (cfgTrace defaultConfig) { tcEnabled = True, tcPath = path }
+            _ <- emitTrace tr (initRefusal "config-invalid" why) 0
+            drainTracer tr
+          pure nullCell
         Right cfg -> do
           inst <- buildInstance cfg
           newInstanceCell inst

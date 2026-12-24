@@ -624,71 +624,35 @@ Tags: `store-migration-required`, `store-identity-refused`,
 `migrate-commit-unknown`, `migrate-failed`, `migrate-unexpected`, `migrate-interrupted`,
 `migrate-verify-failed`, `migrate-receipt-failed`.
 
-A serving open refused with a typed store error returns NULL to C
-(hence CKR_GENERAL_ERROR) and best-effort emits one JSONL cause row
-through the acquisition tracer (`caseSeatingRow` and siblings in
-`tests/engine/InitDiagnosticSpec.hs`), which the rollback close
-drains once (`caseRollbackCloseDrainsRow`). Only the store step
-reports: the initialization and backend failure arms return NULL
-with no row. Best effort: disabled tracing, queue overflow, or sink
-failure loses the row, and the NULL is returned either way (the
-sink holds a FIFO reader across each open and its writes, so a
-disconnecting reader cannot terminate the host even if it
-restored SIG_DFL, and the host disposition is never touched).
-A FIFO the provider cannot open for reading (mode 0200
-without privilege, since the holder needs read permission)
-loses rows silently — the rollback discards the drain report,
-so the C caller sees the same code with no bytes and no
-stderr. The row
-reason is `<tag>: <remedy>` with the
-fixed remedy from the table below; the CLI `store check` / `store
-migrate` lines reuse the same tags with the live detail (paths,
-versions, reconciler prose). Every table cell is pinned against its
-tag's expected content (`caseDocCells` in
-`tests/engine/InitDiagnosticSpec.hs`).
+When `C_Initialize` cannot open the token it answers `CKR_GENERAL_ERROR`,
+prints one line `haskoki: C_Initialize fails: <reason>` on stderr, and, with
+the trace on, writes one row whose reason is `<tag>: <reason>`. `config
+check`, `store check` and `store migrate` print the same tag and reason
+(`caseRendererPins` and `caseTagAgreement` in
+`tests/engine/InitDiagnosticSpec.hs`). A row that would go into the store
+itself is dropped.
 
-| Tag | Surfaces | Trace remedy | Reachability |
-|---|---|---|---|
-| `store-seating-refused` | trace | token seating refused (<deny>): the catalog exceeds serving limits; shrink the configured token catalog and retry | Haskell/fixture opens only |
-| `store-no-path` | trace | SQLite storage is configured without a store path: set storage.path to the store file | Haskell/fixture opens only |
-| `store-live` | trace, cli | an offline command (or a haskoki before 0.8) holds the store: retry when it is done | serving init + CLI |
-| `store-journal-present` | cli | a hot or unrecognized rollback journal is present: do not delete it; see docs/operations-notes.md, Interrupted migration | CLI only (mapped for totality) |
-| `store-journal-cold` | cli | a cold rollback journal is present, or migration found the store busy: stop any process that holds the store, run haskoki-ctl store check, and retry store migrate with a valid backup directory unless check names another blocker; if migrate keeps reporting cold, stop and investigate: wait for a persistent SQLite lock holder to release once identified, or retry migrate once for a cold journal that appeared with no holder left | CLI only (mapped for totality) |
-| `store-foreign-sidecar` | trace, cli | a foreign WAL sidecar is present: do not start the service; when the sidecars are confirmed stray, move the -wal/-shm pair aside (keep both files) and run store check again; otherwise keep them with the database; see docs/operations-notes.md, Upgrade, backup and recovery | serving init + CLI |
-| `store-migration-required` | trace, cli | Schema case: the store schema needs haskoki-ctl store migrate to reach the current schema. Stored-token case: stored tokens lack credential rows: run haskoki-ctl store migrate | serving init + CLI |
-| `store-unsupported-version` | trace, cli | the store's schema marker is not one this build opens or migrates: inspect the schema marker with SQLite tooling; reopen with the writing build if a newer haskoki wrote it, or restore a backup if the marker itself is damaged | serving init + CLI |
-| `store-corrupt` | trace, cli | the store content is damaged or inconsistent: restore a backup; see docs/operations-notes.md, Upgrade, backup and recovery | serving init + CLI |
-| `store-full` | trace, cli | the store cannot grow: free disk space and retry | serving init + CLI |
-| `store-unreadable` | trace, cli | Unopenable store: the store cannot be opened (I/O, SQLite, or format failure): run haskoki-ctl store check for detail and retry; if check reports ok, inspect the store with SQLite tooling. Quarantined connection: a prior failure quarantined the store connection: restart the service. Over quota: a store quota refused the write: shrink the payload and retry. Write conflict: a commit conflict was detected between the request and current store state (examples: stale revision, dangling reference, duplicate slot use): re-read state and retry; if it persists, correct the request | serving init + CLI (other wordings mapped for totality) |
-| `store-reload-refused` | trace | stored token state refused (<deny>): the store exceeds serving limits; shrink the store and retry | serving init |
-| `store-commit-failed` | trace | the open's seed commit failed (rejected or outcome unknown): retry the open; if it persists, check disk space and run haskoki-ctl store check for store state | serving init |
-| `store-catalog-mismatch` | none | retained refusal (no longer produced): catalog/store drift reports as store-identity-refused | none (retained) |
-| `store-identity-refused` | trace, cli | stored token identity drifted from the catalog: run haskoki-ctl store check for the reconciler's report | serving init + CLI |
-| `store-demo-pins-refused` | trace, cli | refuse_example_pins refuses example PINs on a persistent store: replace the catalog PINs with private values and retry | serving init + CLI |
-| `store-missing` | cli | no store file at the path: for an ordinarily missing path, start the service once to initialize a fresh store; for a dangling link, remove the link and serve the real path, recreate the target, or restore a backup | CLI only |
-
-Reachability notes. `store-seating-refused` and `store-no-path`
-fire only through the Haskell API or injected openers: native
-construction refuses an over-limit catalog before any seat, and
-native config resolution refuses pathless SQLite before any tracer
-exists. The journal, quarantined, limit, and conflict wordings are
-mapped for totality and never emitted: journals are a CLI-preflight
-refusal (the serving opener only refuses foreign WAL sidecars),
-quarantine is connection-lifetime state, and seed-commit limit and
-conflict failures arrive as the untyped `store-commit-failed`.
-`store-full` does surface at serving init: SQLITE_FULL from
-connection setup, reads, or the fresh-init `BEGIN IMMEDIATE` maps
-to it (failures of the schema statements and `COMMIT` wrap as
-`store-unreadable`, and seed-commit failures arrive as the untyped
-`store-commit-failed`). `store-catalog-mismatch` is retained but no
-longer produced (drift reports as `store-identity-refused`).
-`store-missing` is CLI-preflight-only: an ordinarily missing path
-initializes a fresh store on open, while `store check` reports a
-dangling final symlink as `store-missing` too. The serving open refuses a dangling link as
-`store-unreadable`, creating nothing there provided the trace file
-is configured away from both the link and its target (the rollback
-drain follows links when appending and creates a missing target
-file).
+| Tag | Meaning |
+|---|---|
+| `config-invalid` | The configuration file cannot be read, or has a mistake. |
+| `crypto-failed` | OpenSSL does not start; usually `ossl-modules` is not next to the module. |
+| `start-failed` | Anything else that stops the start. |
+| `store-commit-failed` | The first write to the store failed. |
+| `store-corrupt` | The store is damaged: restore a backup. |
+| `store-demo-pins-refused` | `refuse_example_pins` is set and a token has, or would get, an example PIN. |
+| `store-foreign-sidecar` | There are `-wal` or `-shm` files of another program next to the store. |
+| `store-full` | The disk is full. |
+| `store-identity-refused` | The tokens in the store are not those of the configuration. |
+| `store-journal-cold` | `store migrate` only: a finished journal is left, or the store is busy. |
+| `store-journal-present` | `store check` and `store migrate` only: a journal waits for a rollback, or is not one. |
+| `store-live` | Another program holds the store for itself. |
+| `store-migration-required` | The store is of an older version: run `store migrate`. |
+| `store-missing` | There is no store file, or a link to it leads nowhere. `C_Initialize` makes a missing file, but not behind such a link. |
+| `store-no-path` | SQLite storage without a path. |
+| `store-reload-refused` | The store has more than the limits allow. |
+| `store-seating-refused` | The configuration has more tokens than fit. |
+| `store-unreadable` | The store cannot be opened; the reason says why. |
+| `store-unsupported-version` | The store is of a newer version. |
 
 Output and receipts name token ids (as 16 hex digits, the same text as the
 token serial), labels, versions, paths and reasons. They never print a PIN

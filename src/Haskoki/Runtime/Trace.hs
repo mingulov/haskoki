@@ -40,6 +40,9 @@ module Haskoki.Runtime.Trace
   , writeFully
   , withReaderHeld
   , runHarnessChecked
+  , tellUser
+  , initRefusal
+  , escapeJson
   , emitKeptFailure
   , emitKeptJobFailure
   , emitRejectionCause
@@ -57,7 +60,7 @@ import Control.Exception (AsyncException, IOException, SomeException, bracket, f
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
-import Data.Char (digitToInt, isAlphaNum, isAscii, isHexDigit, toUpper)
+import Data.Char (digitToInt, isControl, isAlphaNum, isAscii, isHexDigit, toUpper)
 import Data.List (isPrefixOf)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -66,6 +69,7 @@ import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import GHC.IO.Encoding (getFileSystemEncoding, textEncodingName)
 import GHC.IO.Exception (ioe_errno)
 import System.Directory (canonicalizePath)
+import System.IO (stderr)
 import System.FilePath (isAbsolute, takeDirectory, takeFileName, (</>))
 import System.Posix.Files (deviceID, fileID, getFdStatus, getFileStatus, isNamedPipe, readSymbolicLink)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (..), closeFd, defaultFileFlags, fdWriteBuf, openFd)
@@ -158,11 +162,43 @@ escapeJson = concatMap esc
     esc '\t' = "\\t"
     esc c
       | c < ' ' = "\\u" ++ hex4 (fromEnum c)
+      -- Non-ASCII is escaped: the output is packed into bytes, one per
+      -- character. Characters past U+FFFF become a surrogate pair.
+      | c > '\xFFFF' =
+          let n = fromEnum c - 0x10000
+          in "\\u" ++ hex4 (0xD800 + n `div` 0x400) ++ "\\u" ++ hex4 (0xDC00 + n `mod` 0x400)
+      | c >= '\DEL' = "\\u" ++ hex4 (fromEnum c)
       | otherwise = [c]
     hex4 n =
       let h = "0123456789abcdef"
       in [h !! ((n `div` 4096) `mod` 16), h !! ((n `div` 256) `mod` 16)
          , h !! ((n `div` 16) `mod` 16), h !! (n `mod` 16)]
+
+-- | Why the token does not open, for the person who started the client:
+-- one line on stderr, whatever the locale.
+tellUser :: String -> IO ()
+tellUser why = do
+  _ <- try (BS.hPutStr stderr (TE.encodeUtf8 (T.pack
+    ("haskoki: " ++ map (\c -> if isControl c then ' ' else c) why ++ "\n")))) :: IO (Either IOException ())
+  pure ()
+
+-- | The row for a @C_Initialize@ that fails: a fixed word and the reason.
+initRefusal :: String -> String -> TraceEvent
+initRefusal tag why = TraceEvent
+  { teFunction = "C_Initialize"
+  , teInterface = "3.2"
+  , teMechanism = Nothing
+  , teSession = Nothing
+  , teObject = Nothing
+  , teJob = Nothing
+  , teInputLen = 0
+  , teOutputLen = 0
+  , teCkr = returnCodeToRV CKR_GENERAL_ERROR
+  , teDisposition = "rejected"
+  , teReason = tag ++ ": " ++ why
+  , teMode = "sync"
+  , teSecret = Nothing
+  }
 
 -- | Render one JSONL line (no trailing newline; the sink frames).
 -- Secrets render as @{"redacted":true,"kind":...,"length":N}@.

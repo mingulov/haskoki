@@ -187,7 +187,7 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
       if loadRc /= 0
         then do
           detail <- Raw.lastError
-          pure (Left (BackendNative "open" loadRc ("load default provider: " ++ detail)))
+          pure (Left (BackendNative "open" loadRc ("the default provider cannot be loaded (" ++ detail ++ ")")))
         else do
           -- The legacy provider carries single DES, RC2/RC4,
           -- CAST-128, IDEA, SEED and Blowfish (fetch probes prove
@@ -198,7 +198,8 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
           if legacyRc /= 0
             then do
               detail <- Raw.lastError
-              pure (Left (BackendNative "open" legacyRc ("load legacy provider: " ++ detail)))
+              pure (Left (BackendNative "open" legacyRc ("the legacy provider cannot be loaded ("
+                ++ detail ++ "); the module needs the directory ossl-modules next to it")))
             else do
               version <- Raw.libVersion
               ctx <- Raw.envCtx envp

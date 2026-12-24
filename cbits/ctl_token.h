@@ -30,4 +30,7 @@ int hsk_tk_create(hsk_tk *tk, const char *module,
                   const char *user_pin, int seed_aes, char *report,
                   size_t reportlen, char *err, size_t errlen);
 
+/* Whether the module starts: C_Initialize and C_Finalize, nothing else. */
+int hsk_tk_start(const char *module, char *err, size_t errlen);
+
 #endif
