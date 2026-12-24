@@ -2391,6 +2391,7 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
   let tmpl =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkAes)
+        , (AttrValueLen, ValULong 32)
         , (AttrToken, ValBool False)
         ]
   (m3, unwH) <- case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH blob tmpl of
