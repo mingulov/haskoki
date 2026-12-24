@@ -1,0 +1,53 @@
+# Control file: the limits of AWS CloudHSM (PKCS#11 library of Client SDK 5), as
+# its user guide lists them. Read on 2026-12-24:
+# https://docs.aws.amazon.com/cloudhsm/latest/userguide/pkcs11-apis.html
+# https://docs.aws.amazon.com/cloudhsm/latest/userguide/pkcs11-mechanisms.html
+#
+# Not possible with a control file:
+# - The PIN is "user:password".
+# - AES key wrap, EdDSA and ML-DSA have their own mechanisms there
+#   (CKM_CLOUDHSM_...).
+# - Some mechanisms and key sizes are refused by clusters in FIPS mode.
+# - Haskoki does not have CKM_RSA_X9_31_KEY_PAIR_GEN.
+
+# Functions that it does not have.
+fail = [
+  "C_WaitForSlotEvent:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_InitToken:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_InitPIN:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SetPIN:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_GetOperationState:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SetOperationState:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_CopyObject:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_GetObjectSize:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SetAttributeValue:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DigestKey:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SignRecoverInit:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SignRecover:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_VerifyRecoverInit:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_VerifyRecover:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DigestEncryptUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DecryptDigestUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SignEncryptUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DecryptVerifyUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SeedRandom:*:CKR_FUNCTION_NOT_SUPPORTED",
+]
+
+# All other mechanisms are refused with CKR_MECHANISM_INVALID.
+mechanisms = [
+  "CKM_AES_CBC", "CKM_AES_CBC_PAD", "CKM_AES_CMAC", "CKM_AES_CTR",
+  "CKM_AES_ECB", "CKM_AES_GCM", "CKM_AES_KEY_GEN", "CKM_DES3_CBC",
+  "CKM_DES3_CBC_PAD", "CKM_DES3_ECB", "CKM_DES3_KEY_GEN", "CKM_ECDH1_DERIVE",
+  "CKM_ECDSA", "CKM_ECDSA_SHA1", "CKM_ECDSA_SHA224", "CKM_ECDSA_SHA256",
+  "CKM_ECDSA_SHA384", "CKM_ECDSA_SHA512", "CKM_EC_KEY_PAIR_GEN",
+  "CKM_GENERIC_SECRET_KEY_GEN", "CKM_RSA_AES_KEY_WRAP", "CKM_RSA_PKCS",
+  "CKM_RSA_PKCS_KEY_PAIR_GEN", "CKM_RSA_PKCS_OAEP", "CKM_RSA_PKCS_PSS",
+  "CKM_RSA_X9_31_KEY_PAIR_GEN", "CKM_RSA_X_509", "CKM_SHA1_RSA_PKCS",
+  "CKM_SHA1_RSA_PKCS_PSS", "CKM_SHA224", "CKM_SHA224_HMAC",
+  "CKM_SHA224_RSA_PKCS", "CKM_SHA224_RSA_PKCS_PSS", "CKM_SHA256",
+  "CKM_SHA256_HMAC", "CKM_SHA256_RSA_PKCS", "CKM_SHA256_RSA_PKCS_PSS",
+  "CKM_SHA384", "CKM_SHA384_HMAC", "CKM_SHA384_RSA_PKCS",
+  "CKM_SHA384_RSA_PKCS_PSS", "CKM_SHA512", "CKM_SHA512_HMAC",
+  "CKM_SHA512_RSA_PKCS", "CKM_SHA512_RSA_PKCS_PSS", "CKM_SHA_1",
+  "CKM_SHA_1_HMAC", "CKM_SP800_108_COUNTER_KDF",
+]

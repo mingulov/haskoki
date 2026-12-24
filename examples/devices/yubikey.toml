@@ -1,0 +1,45 @@
+# Control file: the limits of a YubiKey (YKCS11 of yubico-piv-tool), as its page
+# lists them. Read on 2026-12-24:
+# https://developers.yubico.com/yubico-piv-tool/YKCS11/Functions_and_values.html
+#
+# Not possible with a control file:
+# - Each key lives in a slot of the card, and the slot gives it its label.
+# - Only RSA 1024 to 4096 with e = 65537, P-256, P-384, Ed25519 and X25519.
+#   3072, 4096, Ed25519 and X25519 need firmware 5.7.
+
+# Functions that it does not have.
+fail = [
+  "C_WaitForSlotEvent:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_InitPIN:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_GetOperationState:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SetOperationState:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_CopyObject:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SetAttributeValue:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DigestKey:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SignRecoverInit:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SignRecover:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_VerifyRecoverInit:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_VerifyRecover:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DigestEncryptUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DecryptDigestUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SignEncryptUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DecryptVerifyUpdate:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_GenerateKey:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_WrapKey:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_UnwrapKey:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_DeriveKey:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_SeedRandom:*:CKR_FUNCTION_NOT_SUPPORTED",
+  "C_GenerateRandom:*:CKR_FUNCTION_NOT_SUPPORTED",
+]
+
+# All other mechanisms are refused with CKR_MECHANISM_INVALID.
+mechanisms = [
+  "CKM_ECDSA", "CKM_ECDSA_SHA1", "CKM_ECDSA_SHA224", "CKM_ECDSA_SHA256",
+  "CKM_ECDSA_SHA384", "CKM_EC_EDWARDS_KEY_PAIR_GEN", "CKM_EC_KEY_PAIR_GEN",
+  "CKM_EC_MONTGOMERY_KEY_PAIR_GEN", "CKM_EDDSA", "CKM_RSA_PKCS",
+  "CKM_RSA_PKCS_KEY_PAIR_GEN", "CKM_RSA_PKCS_OAEP", "CKM_RSA_PKCS_PSS",
+  "CKM_RSA_X_509", "CKM_SHA1_RSA_PKCS", "CKM_SHA1_RSA_PKCS_PSS", "CKM_SHA256",
+  "CKM_SHA256_RSA_PKCS", "CKM_SHA256_RSA_PKCS_PSS", "CKM_SHA384",
+  "CKM_SHA384_RSA_PKCS", "CKM_SHA384_RSA_PKCS_PSS", "CKM_SHA512",
+  "CKM_SHA512_RSA_PKCS", "CKM_SHA512_RSA_PKCS_PSS", "CKM_SHA_1",
+]

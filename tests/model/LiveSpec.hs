@@ -26,6 +26,7 @@ spec = testGroup "Live control"
   , testCase "a slot table replaces what it names" caseSlots
   , testCase "answers: attributes, mechanisms, lengths" caseAnswers
   , testCase "command-line values" caseSet
+  , testCase "the example files for real devices" caseDevices
   , testCase "sessions dropped again and again" caseDrop
   , testCase "the watch: absent, new, bad and removed files" caseWatch
   , testCase "control.file is off by default and never empty" caseConfig
@@ -105,6 +106,20 @@ caseRoundTrip = do
   assertEqual "a list over several lines" (parse "fail = [\"C_Sign:3:CKR_DEVICE_ERROR\"]")
     (parse "fail = [\n  'C_Sign:3:CKR_DEVICE_ERROR', # the third\n]\n")
   assertEqual "nothing to render" "" (renderLive noEffects)
+
+-- | Each file is understood, refuses functions and leaves mechanisms.
+caseDevices :: Assertion
+caseDevices = mapM_ device ["aws-cloudhsm", "google-cloud-kms", "yubikey"]
+  where
+    device name = do
+      text <- readFile ("examples/devices/" ++ name ++ ".toml")
+      case parse text of
+        Left why -> assertFailure (name ++ ": " ++ why)
+        Right s -> do
+          assertBool (name ++ " has CKM_ECDSA")
+            (maybe False (any ((== "CKM_ECDSA") . fst)) (lsMechanisms s))
+          assertBool (name ++ " refuses C_SeedRandom")
+            (maybe False (any (("C_SeedRandom:" `isInfixOf`) . ruleText)) (lsFail s))
 
 caseRefused :: Assertion
 caseRefused = mapM_ refused
