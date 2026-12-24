@@ -301,7 +301,6 @@ modelWithAesKey =
   let ost = ObjectState
         { osId = ObjectId 9
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [ (AttrClass, ValULong 4)
             , (AttrKeyType, ValULong 0x1F)
@@ -316,7 +315,7 @@ modelWithAesKey =
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
     , mHandles = Map.singleton keyHandle
-        (HandleBinding (ObjectId 9) (Generation 1))
+        (HandleBinding (ObjectId 9))
     }
 
 cipherEnv :: OpEnv
@@ -525,7 +524,6 @@ modelWithTwoKeys =
   let mkKey oid mat = ObjectState
         { osId = oid
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [ (AttrClass, ValULong 4)
             , (AttrKeyType, ValULong 0x1F)
@@ -542,8 +540,8 @@ modelWithTwoKeys =
   in emptyModel
     { mObjects = Map.fromList [(ObjectId 9, ost1), (ObjectId 10, ost2)]
     , mHandles = Map.fromList
-        [ (keyHandle, HandleBinding (ObjectId 9) (Generation 1))
-        , (otherHandle, HandleBinding (ObjectId 10) (Generation 1))
+        [ (keyHandle, HandleBinding (ObjectId 9))
+        , (otherHandle, HandleBinding (ObjectId 10))
         ]
     }
 
@@ -893,7 +891,6 @@ modelWithAuthKeys =
   let mkKey oid mat = ObjectState
         { osId = oid
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [ (AttrClass, ValULong 4)
             , (AttrKeyType, ValULong 0x1F)
@@ -911,8 +908,8 @@ modelWithAuthKeys =
   in emptyModel
     { mObjects = Map.fromList [(ObjectId 9, ost1), (ObjectId 10, ost2)]
     , mHandles = Map.fromList
-        [ (keyHandle, HandleBinding (ObjectId 9) (Generation 1))
-        , (otherHandle, HandleBinding (ObjectId 10) (Generation 1))
+        [ (keyHandle, HandleBinding (ObjectId 9))
+        , (otherHandle, HandleBinding (ObjectId 10))
         ]
     }
 

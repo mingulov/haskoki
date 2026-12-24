@@ -133,7 +133,6 @@ import Haskoki.Registry.Generated
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , ReturnCode (..)
   , Revision (..)
@@ -587,7 +586,6 @@ modelWithKey =
   let ost = ObjectState
         { osId = ObjectId 9
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [ (AttrClass, ValULong 4)
             , (AttrPrivate, ValBool False)
@@ -598,7 +596,7 @@ modelWithKey =
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
     , mHandles = Map.singleton (ExternalHandle 7)
-        (HandleBinding (ObjectId 9) (Generation 1))
+        (HandleBinding (ObjectId 9))
     }
 
 planEnv :: OpEnv

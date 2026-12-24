@@ -91,7 +91,6 @@ import Haskoki.Transition (finishEffect, planCall, publishDelta)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
@@ -197,13 +196,12 @@ openModel = do
 seedKey :: Model -> Model
 seedKey m = m
   { mObjects = Map.insert keyOid ost (mObjects m)
-  , mHandles = Map.insert keyHandle (HandleBinding keyOid (Generation 1)) (mHandles m)
+  , mHandles = Map.insert keyHandle (HandleBinding keyOid) (mHandles m)
   }
   where
     ost = ObjectState
       { osId = keyOid
       , osRevision = Revision 1
-      , osGeneration = Generation 1
       , osAttrs = Map.fromList [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
       , osOwner = Nothing
       , osSlot = SlotId 0

@@ -109,8 +109,7 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
     currentHandles = Map.fromListWith min
       [ (hbObject b, h)
       | (h, b) <- Map.toAscList (mHandles model)
-      , Just ost <- [Map.lookup (hbObject b) (mObjects model)]
-      , hbGeneration b == osGeneration ost
+      , Map.member (hbObject b) (mObjects model)
       ]
     assign :: Int -> [(ObjectId, ObjectState)] -> ([DeltaOp], [NativeOutput])
     assign _ [] = ([], [])

@@ -20,7 +20,7 @@ import Gen
   , ctorName
   , freshSeeds
   , genSeq
-  , genSeqFull14
+  , genSeqAll
   , hitSummary
   , lcgNext
   , propSeedOverride
@@ -74,7 +74,6 @@ isSessionOp op = case op of
   DeltaCreateObjectFull {} -> False
   DeltaSetAttributes _ _ -> False
   DeltaBindHandle _ _ -> False
-  DeltaBumpHandle _ -> False
   DeltaUnbindHandle _ -> False
   DeltaOpenSession {} -> True
   DeltaSetSessionLogin _ _ -> True
@@ -130,7 +129,7 @@ caseConstNamespaces =
     check (op, len) = checkSeparation (replicate len op)
 
 -- ---------------------------------------------------------------------------
--- Full 14-constructor partition
+-- Full 13-constructor partition
 -- ---------------------------------------------------------------------------
 
 -- | Namespace class: object ops touch objects/handles only, session
@@ -152,7 +151,6 @@ opClass op = case op of
   DeltaCreateObjectFull {} -> OCObject
   DeltaSetAttributes _ _ -> OCObject
   DeltaBindHandle _ _ -> OCObject
-  DeltaBumpHandle _ -> OCObject
   DeltaUnbindHandle _ -> OCObject
   DeltaOpenSession {} -> OCSession
   DeltaSetSessionLogin _ _ -> OCSession
@@ -161,7 +159,7 @@ opClass op = case op of
 
 -- | One full delta op drawn from the generator state over small id
 -- spaces (covers the original 12 constructors; traces frozen -
--- the full 14-constructor corpus lives in Gen.genSeqFull14).
+-- the full 13-constructor corpus lives in Gen.genSeqAll).
 genOpFull :: Word64 -> (DeltaOp, Word64)
 genOpFull s0 =
   let s1 = lcgNext s0
@@ -205,7 +203,7 @@ genOpFull s0 =
     4 -> (DeltaDestroyObject oid, s3)
     5 -> (DeltaCreateObjectFull oid attrs owner slotV, s3)
     6 -> (DeltaBindHandle hdl oid, s3)
-    7 -> (DeltaBumpHandle hdl, s3)
+    7 -> (DeltaUnbindHandle hdl, s3)
     8 -> (DeltaOpenSession sid slotV readOnly, s3)
     9 -> (DeltaSetSessionLogin sid loginV, s3)
     10 -> (DeltaSetTokenAuth slotV authV, s3)
@@ -266,7 +264,6 @@ constOpsFull =
   , DeltaSetAttributes (ObjectId 9)
       (Map.singleton AttrClass (ValULong 3))
   , DeltaBindHandle (ExternalHandle 1) (ObjectId 1)
-  , DeltaBumpHandle (ExternalHandle 1)
   , DeltaUnbindHandle (ExternalHandle 9)
   , DeltaOpenSession (SessionId 1) (SlotId 0) False
   , DeltaSetSessionLogin (SessionId 1) LoginUser
@@ -405,7 +402,7 @@ caseAttrNamespace = do
   let overlays =
         [ over
         | seed <- freshSeeds seedOvAttr 25
-        , DeltaSetAttributes _ over <- genSeqFull14 seed 12
+        , DeltaSetAttributes _ over <- genSeqAll seed 12
         ]
   assertBool "generator emits attribute updates" (not (null overlays))
   assertBool "generated overlays are nonempty"
@@ -509,9 +506,6 @@ caseConstructorWitnesses = mapM_ check witnesses
       , ("unbind", DeltaUnbindHandle (ExternalHandle 9), \m ->
             assertEqual "unbind deletes" True
               (not (Map.member (ExternalHandle 9) (mHandles m))))
-      , ("bump-handle", DeltaBumpHandle (ExternalHandle 10), \m ->
-            assertBool "bump changes handles"
-              (mHandles seedBase /= mHandles m))
       , ("open-session",
           DeltaOpenSession (SessionId 4) (SlotId 1) False, \m ->
             assertEqual "open inserts session" True
@@ -548,7 +542,7 @@ caseCorpusHits _count = do
         [ op
         | seed <- seeds
         , len <- [0 .. 12]
-        , op <- genSeqFull14 seed len
+        , op <- genSeqAll seed len
         ]
       hits = constructorHits corpus
   putStrLn ("namespace corpus: " ++ hitSummary hits)

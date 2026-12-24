@@ -310,7 +310,6 @@ mkObject :: ObjectId -> ObjectState
 mkObject oid = ObjectState
   { osId = oid
   , osRevision = Revision 1
-  , osGeneration = Generation 1
   , osAttrs = Map.fromList
       [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
   , osOwner = Nothing
@@ -321,11 +320,11 @@ smokeModel :: Model
 smokeModel = emptyModel
   { mObjects = Map.fromList [(oid, mkObject oid) | oid <- [hmacOid, aesOid, ecPrivOid, ecPubOid, gcmOid]]
   , mHandles = Map.fromList
-      [ (ExternalHandle 101, HandleBinding hmacOid (Generation 1))
-      , (ExternalHandle 102, HandleBinding aesOid (Generation 1))
-      , (ExternalHandle 103, HandleBinding ecPrivOid (Generation 1))
-      , (ExternalHandle 104, HandleBinding ecPubOid (Generation 1))
-      , (ExternalHandle 105, HandleBinding gcmOid (Generation 1))
+      [ (ExternalHandle 101, HandleBinding hmacOid)
+      , (ExternalHandle 102, HandleBinding aesOid)
+      , (ExternalHandle 103, HandleBinding ecPrivOid)
+      , (ExternalHandle 104, HandleBinding ecPubOid)
+      , (ExternalHandle 105, HandleBinding gcmOid)
       ]
   }
 
@@ -395,9 +394,9 @@ recModel = smokeModel
   { mObjects = Map.insert rsaPrivOid (mkObject rsaPrivOid)
       (Map.insert rsaPubOid (mkObject rsaPubOid) (mObjects smokeModel))
   , mHandles = Map.insert (ExternalHandle 106)
-      (HandleBinding rsaPrivOid (Generation 1))
+      (HandleBinding rsaPrivOid)
       (Map.insert (ExternalHandle 107)
-        (HandleBinding rsaPubOid (Generation 1)) (mHandles smokeModel))
+        (HandleBinding rsaPubOid) (mHandles smokeModel))
   }
 
 recEnv :: OpEnv
@@ -1838,7 +1837,6 @@ pkcsRoleModelE =
   let typed oid cls extra = ObjectState
         { osId = oid
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             ( [ (AttrClass, ValULong cls)
               , (AttrKeyType, ValULong ckkRsa)

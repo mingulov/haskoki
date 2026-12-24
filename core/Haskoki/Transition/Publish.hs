@@ -76,7 +76,6 @@ applyOp m op = case op of
       let ost = ObjectState
             { osId = oid
             , osRevision = Revision 1
-            , osGeneration = Generation 1
             , osAttrs = Map.empty
             , osOwner = Nothing
             , osSlot = SlotId 0
@@ -95,7 +94,6 @@ applyOp m op = case op of
           ost = ObjectState
             { osId = oid
             , osRevision = rev
-            , osGeneration = Generation 1
             , osAttrs = attrs
             , osOwner = owner
             , osSlot = slot
@@ -124,22 +122,16 @@ applyOp m op = case op of
                   , mObjectRevHW = max (mObjectRevHW m1) (r + 1) }
   DeltaBindHandle h oid -> case Map.lookup oid (mObjects m) of
     Nothing -> Left (FaultUnknownObject oid)
-    Just ost
+    Just _
       | Map.member h (mHandles m) -> Left (FaultDuplicateHandle h)
       | otherwise -> Right m
-          { mHandles = Map.insert h (HandleBinding oid (osGeneration ost)) (mHandles m)
+          { mHandles = Map.insert h (HandleBinding oid) (mHandles m)
           , mNextHandle = max (mNextHandle m) (unExternalHandle h + 1)
           }
   -- Presence retirement and logout permanently delete bindings, while retaining parked
   -- token records and the monotonic allocation counter. Repeated deletion is
-  -- harmless; a later object generation cannot resurrect a removed handle.
+  -- harmless.
   DeltaUnbindHandle h -> Right m { mHandles = Map.delete h (mHandles m) }
-  DeltaBumpHandle h -> case Map.lookup h (mHandles m) of
-    Nothing -> Left (FaultUnknownHandle h)
-    Just b ->
-      let Generation g = hbGeneration b
-      in Right m
-        { mHandles = Map.insert h (b { hbGeneration = Generation (g + 1) }) (mHandles m) }
   DeltaOpenSession sid slot readOnly
     | Map.member sid (mSessions m) -> Left (FaultDuplicateSession sid)
     | otherwise -> case Map.lookup slot (mTokenAuth m) of

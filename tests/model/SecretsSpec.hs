@@ -38,7 +38,6 @@ import Haskoki.Runtime.Trace
   )
 import Haskoki.Types
   ( EngineResourceId (..)
-  , Generation (..)
   , ObjectId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
@@ -133,7 +132,6 @@ seededObject :: ObjectState
 seededObject = ObjectState
   { osId = ObjectId 9
   , osRevision = Revision 1
-  , osGeneration = Generation 1
   , osAttrs = Map.fromList
       [ (AttrClass, ValULong 4)
       , (AttrValue, ValBytes keyCanary)

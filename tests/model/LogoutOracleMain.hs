@@ -180,14 +180,11 @@ bindingsFor m oid =
     , hbObject b == oid
     ]
 
--- | Binding freshness by direct generation comparison: 'Nothing'
--- when the binding or its object is gone, 'Just' whether the
--- generations still match.
-bindingFreshIn :: Model -> ExternalHandle -> Maybe Bool
-bindingFreshIn m h = do
-  b <- Map.lookup h (mHandles m)
-  ost <- Map.lookup (hbObject b) (mObjects m)
-  pure (hbGeneration b == osGeneration ost)
+-- | Whether a binding and its object are there.
+bindingFreshIn :: Model -> ExternalHandle -> Bool
+bindingFreshIn m h = case Map.lookup h (mHandles m) of
+  Nothing -> False
+  Just b -> Map.member (hbObject b) (mObjects m)
 
 sessionLoginOf :: Model -> SessionId -> Maybe SessionLogin
 sessionLoginOf m sid = ssLogin <$> Map.lookup sid (mSessions m)
@@ -401,7 +398,7 @@ caseMatrix = do
       pure hs
     anchorOne :: Model -> ExternalHandle -> IO ()
     anchorOne m h =
-      assertEqual ("setup binding fresh: " ++ show h) (Just True) (bindingFreshIn m h)
+      assertEqual ("setup binding fresh: " ++ show h) True (bindingFreshIn m h)
     checkSurvival :: Model -> Model -> OracleObject -> IO ()
     checkSurvival m0 m1 oo = do
       assertEqual ("survival: " ++ show (ooLabel oo))
@@ -424,7 +421,7 @@ caseMatrix = do
     checkOne :: Model -> Model -> OracleObject -> ExternalHandle -> IO ()
     checkOne m0 m1 oo h = do
       assertEqual ("handle freshness: " ++ show h)
-        (if oracleHandleStale slot0 oo then Nothing else Just True)
+        (not (oracleHandleStale slot0 oo))
         (bindingFreshIn m1 h)
       -- Bindings the oracle predicts fresh are byte-identical.
       if oracleHandleStale slot0 oo
@@ -587,7 +584,7 @@ caseRediscovery = do
   where
     checkFresh :: Model -> ExternalHandle -> IO ()
     checkFresh m h =
-      assertEqual ("rediscovered binding fresh: " ++ show h) (Just True) (bindingFreshIn m h)
+      assertEqual ("rediscovered binding fresh: " ++ show h) True (bindingFreshIn m h)
 
 -- ---------------------------------------------------------------------------
 -- Mechanism-variant known-answer checks

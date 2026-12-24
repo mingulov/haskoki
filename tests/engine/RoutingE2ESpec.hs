@@ -116,7 +116,6 @@ import Haskoki.Transition (finishEffect, planCall, publishDelta)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
@@ -348,7 +347,6 @@ mkObject :: ObjectId -> ObjectState
 mkObject oid = ObjectState
   { osId = oid
   , osRevision = Revision 1
-  , osGeneration = Generation 1
   , osAttrs = Map.fromList [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
   , osOwner = Nothing
   , osSlot = SlotId 0
@@ -361,10 +359,10 @@ seedKeys m = m
       , (chachaOid, mkObject chachaOid), (chachaPolyOid, mkObject chachaPolyOid)
       ]
   , mHandles = Map.fromList
-      [ (hmacHandle, HandleBinding hmacOid (Generation 1))
-      , (aesHandle, HandleBinding aesOid (Generation 1))
-      , (chachaHandle, HandleBinding chachaOid (Generation 1))
-      , (chachaPolyHandle, HandleBinding chachaPolyOid (Generation 1))
+      [ (hmacHandle, HandleBinding hmacOid)
+      , (aesHandle, HandleBinding aesOid)
+      , (chachaHandle, HandleBinding chachaOid)
+      , (chachaPolyHandle, HandleBinding chachaPolyOid)
       ]
   }
 

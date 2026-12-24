@@ -64,7 +64,6 @@ import Haskoki.Registry.Types (MechanismId (..))
 import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , ReturnCode (..)
   , Revision (..)
@@ -208,7 +207,6 @@ mkSecret :: ObjectId -> Word64 -> BS.ByteString -> Bool -> ObjectState
 mkSecret oid kty mat canDerive = ObjectState
   { osId = oid
   , osRevision = Revision 1
-  , osGeneration = Generation 1
   , osAttrs = Map.fromList
       [ (AttrClass, ValULong ckoSecretKey)
       , (AttrKeyType, ValULong kty)
@@ -227,8 +225,8 @@ mkIkeModel baseType canDerive = emptyModel
       , (auxOid, mkSecret auxOid ckkGenericSecret "auxkey" True)
       ]
   , mHandles = Map.fromList
-      [ (baseHandle, HandleBinding baseOid (Generation 1))
-      , (auxHandle, HandleBinding auxOid (Generation 1))
+      [ (baseHandle, HandleBinding baseOid)
+      , (auxHandle, HandleBinding auxOid)
       ]
   }
 

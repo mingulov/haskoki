@@ -1,9 +1,8 @@
 {- | Object lifecycle planning and the external-handle map (pure).
 
 Stable internal 'ObjectId's, caller-visible 'ExternalHandle's, and
-generation-guarded bindings between them. Handles are never reused:
-destroy stale-marks the binding (generation bump, binding retained)
-and resolution faults deterministically forever after. Discovery
+bindings between them. Handles are never reused: destroy leaves no
+object for the handle, and resolution faults forever after. Discovery
 (find) mints fresh bindings for objects that lack a current one.
 
 Request arguments ride the 'Request.reqInput' 'ByteString' via

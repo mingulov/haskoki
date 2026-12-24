@@ -76,7 +76,6 @@ import Haskoki.Transition (planCall, planDecoded, planTerminate, publishDelta)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
@@ -191,7 +190,6 @@ opsModel ops = emptyModel
   , mObjects = Map.singleton (ObjectId 9) ObjectState
       { osId = ObjectId 9
       , osRevision = Revision 1
-      , osGeneration = Generation 1
       , osAttrs = Map.fromList
           [ (AttrClass, ValULong 4)
           , (AttrPrivate, ValBool False)
@@ -200,7 +198,7 @@ opsModel ops = emptyModel
       , osSlot = SlotId 0
       }
   , mHandles = Map.singleton (ExternalHandle 3)
-      (HandleBinding (ObjectId 9) (Generation 1))
+      (HandleBinding (ObjectId 9))
   }
 
 -- | Install actives with the real init planners (init must succeed).

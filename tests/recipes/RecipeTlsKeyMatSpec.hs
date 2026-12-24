@@ -65,7 +65,6 @@ import Haskoki.Registry.Types (MechanismId (..))
 import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , ReturnCode (..)
   , Revision (..)
@@ -193,7 +192,6 @@ mkSecret :: ObjectId -> Word64 -> BS.ByteString -> Bool -> ObjectState
 mkSecret oid kty mat canDerive = ObjectState
   { osId = oid
   , osRevision = Revision 1
-  , osGeneration = Generation 1
   , osAttrs = Map.fromList
       [ (AttrClass, ValULong ckoSecretKey)
       , (AttrKeyType, ValULong kty)
@@ -212,7 +210,7 @@ mkKeyMatModel baseType canDerive = emptyModel
   { mObjects = Map.fromList
       [(baseOid, mkSecret baseOid baseType (BS.pack [0 .. 47]) canDerive)]
   , mHandles = Map.fromList
-      [(baseHandle, HandleBinding baseOid (Generation 1))]
+      [(baseHandle, HandleBinding baseOid)]
   }
 
 -- | The single key-material template: no length (lengths come

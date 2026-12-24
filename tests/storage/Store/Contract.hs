@@ -698,7 +698,6 @@ testLegacyReloadVerbatim o = do
       mkOst n attrs = ObjectState
         { osId = ObjectId n
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList attrs
         , osOwner = Nothing
         , osSlot = slot

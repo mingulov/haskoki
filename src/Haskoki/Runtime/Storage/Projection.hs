@@ -20,7 +20,6 @@ import Haskoki.Model (HandleBinding (..), Model (..), ObjectState (..))
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , Revision (..)
   , SlotId (..)
@@ -137,10 +136,7 @@ applyNews layout news m = raiseCounters (snMeta news) m
       [(slot, (t, os)) | (t, os) <- snTokens news, Just slot <- [Map.lookup (trId t) slots]]
     keep o = isJust (osOwner o) || osSlot o `Map.notMember` known
     stored =
-      [ (orId o, object { osGeneration = maybe (osGeneration object) osGeneration (Map.lookup (orId o) (mObjects m)) })
-      | (slot, (_, os)) <- Map.toList known, o <- os
-      , let object = restoredObject slot o
-      ]
+      [(orId o, restoredObject slot o) | (slot, (_, os)) <- Map.toList known, o <- os]
     auth slot live = case Map.lookup slot known of
       Nothing -> live
       Just (t, _) -> live
@@ -155,7 +151,6 @@ restoredObject :: SlotId -> ObjectRecord -> ObjectState
 restoredObject slot o = ObjectState
   { osId = orId o
   , osRevision = orRevision o
-  , osGeneration = Generation 1
   , osAttrs = orAttrs o
   , osOwner = Nothing
   , osSlot = slot

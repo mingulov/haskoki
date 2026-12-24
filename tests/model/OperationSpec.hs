@@ -163,7 +163,6 @@ import Haskoki.Session (SessionLogin (..))
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
@@ -364,7 +363,6 @@ modelWithKey =
   let ost = ObjectState
         { osId = ObjectId 9
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [ (AttrClass, ValULong 4)
             , (AttrPrivate, ValBool False)
@@ -375,7 +373,7 @@ modelWithKey =
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
     , mHandles = Map.singleton (ExternalHandle 3)
-        (HandleBinding (ObjectId 9) (Generation 1))
+        (HandleBinding (ObjectId 9))
     }
 
 testEnv :: OpEnv
@@ -701,13 +699,6 @@ caseKeyHandleCode = do
   let destroyed = refusalEnv { oeModel = modelWithKey { mObjects = Map.empty } }
   assertEqual "encrypt destroyed key" khi
     (refusalInit destroyed testSession encryptArgs)
-  -- Regenerated: the object id is reused at a newer generation.
-  let regen = refusalEnv
-        { oeModel = modelWithKey
-            { mObjects = Map.adjust (\o -> o { osGeneration = Generation 2 })
-                (ObjectId 9) (mObjects modelWithKey) } }
-  assertEqual "encrypt stale-generation key" khi
-    (refusalInit regen testSession encryptArgs)
   -- Invisible: indistinguishable from unknown.
   let hidden = refusalEnv
         { oeModel = modelWithKey
@@ -2979,7 +2970,6 @@ pkcsRoleModel =
   let mkOst oid attrs = ObjectState
         { osId = oid
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList attrs
         , osOwner = Nothing
         , osSlot = testSlot
@@ -3003,8 +2993,8 @@ pkcsRoleModel =
   in emptyModel
     { mObjects = Map.fromList [(ObjectId 31, pubOst), (ObjectId 32, privOst)]
     , mHandles = Map.fromList
-        [ (ExternalHandle 21, HandleBinding (ObjectId 31) (Generation 1))
-        , (ExternalHandle 22, HandleBinding (ObjectId 32) (Generation 1))
+        [ (ExternalHandle 21, HandleBinding (ObjectId 31))
+        , (ExternalHandle 22, HandleBinding (ObjectId 32))
         ]
     }
 

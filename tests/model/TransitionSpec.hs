@@ -950,14 +950,13 @@ caseCoherentDigest = do
 seedSignKey :: Model -> ExternalHandle -> Model
 seedSignKey m h = m
   { mObjects = Map.insert oid ost (mObjects m)
-  , mHandles = Map.insert h (HandleBinding oid (Generation 1)) (mHandles m)
+  , mHandles = Map.insert h (HandleBinding oid) (mHandles m)
   }
   where
     oid = ObjectId 9
     ost = ObjectState
       { osId = oid
       , osRevision = Revision 1
-      , osGeneration = Generation 1
       , osAttrs = Map.fromList [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
       , osOwner = Nothing
       , osSlot = SlotId 0
@@ -1118,7 +1117,6 @@ msgModel =
   let ost = ObjectState
         { osId = ObjectId 9
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
         , osOwner = Nothing
@@ -1127,7 +1125,7 @@ msgModel =
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
     , mHandles = Map.singleton (ExternalHandle 3)
-        (HandleBinding (ObjectId 9) (Generation 1))
+        (HandleBinding (ObjectId 9))
     }
 
 msgEnv :: OpEnv

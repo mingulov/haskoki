@@ -15,7 +15,7 @@ import Gen
   , freshSeeds
   , genDeltaSeq
   , genSeq
-  , genSeqFull14
+  , genSeqAll
   , hitSummary
   , propSeedOverride
   , propWith
@@ -147,7 +147,7 @@ caseSplitSeeded count = do
   where
     check :: (Word64, Int) -> IO ()
     check (seed, len) = do
-      let ops = genSeqFull14 seed len
+      let ops = genSeqAll seed len
           whole = publishDelta seedBase (StateDelta ops)
       mapM_ (checkK ops whole seed len) [0 .. len]
     checkK :: [DeltaOp] -> Either ModelFault Model -> Word64 -> Int -> Int -> IO ()
@@ -188,7 +188,6 @@ attrTrace =
   , DeltaSetAttributes (ObjectId 11)
       (Map.singleton AttrClass (ValULong 1))
   , DeltaBindHandle (ExternalHandle 11) (ObjectId 11)
-  , DeltaBumpHandle (ExternalHandle 11)
   , DeltaSetAttributes (ObjectId 11)
       (Map.singleton AttrToken (ValBool True))
   , DeltaUnbindHandle (ExternalHandle 11)
@@ -232,7 +231,7 @@ caseLifecycle = do
           assertFailure (label ++ " trace faulted: " ++ show fault)
         Right m -> effects m
 
--- | Hit obligations over the seeded generated corpus: all 14
+-- | Hit obligations over the seeded generated corpus: all 13
 -- constructors appear, so the populated-state split law exercises
 -- every op shape. The corpus size is fixed (PROP_SEED shifts it,
 -- never shrinks it) so tiny case counts cannot starve an arm.
@@ -243,11 +242,11 @@ caseSeededHits _count = do
         [ op
         | seed <- freshSeeds seedOv 50
         , len <- [0 .. 12]
-        , op <- genSeqFull14 seed len
+        , op <- genSeqAll seed len
         ]
       hits = constructorHits corpus
   putStrLn ("delta seeded corpus: " ++ hitSummary hits)
-  assertEqual "seeded corpus covers all constructors" 14 (Map.size hits)
+  assertEqual "seeded corpus covers all constructors" 13 (Map.size hits)
   assertBool "every constructor hit" (all (>= 1) (Map.elems hits))
 
 -- | The seeded split law as a shrinking QuickCheck property:

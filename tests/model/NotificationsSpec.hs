@@ -39,7 +39,7 @@ import qualified Haskoki.Runtime.Lifecycle as Life
 import Haskoki.Runtime.SlotEvents
 import Haskoki.Session (ActiveLogin (..), SessionLogin (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Transition (publishDelta)
-import Haskoki.Types (SlotId (..), SessionId (..), ObjectId (..), ExternalHandle (..), Generation (..))
+import Haskoki.Types (SlotId (..), SessionId (..), ObjectId (..), ExternalHandle (..))
 
 spec :: TestTree
 spec = testGroup "Notifications"
@@ -494,8 +494,7 @@ casePresenceHandleRetirement = do
   (delta, sessions, releases) <- rightOrFail (prepareStdRemoval defaultRules m slotA)
   assertEqual "all target sessions" [a,b] sessions
   assertEqual "no invented releases" [] releases
-  assertBool "permanent deletion, never bump for removal"
-    (DeltaUnbindHandle old `elem` unStateDelta delta && not (any isBump (unStateDelta delta)))
+  assertBool "permanent deletion" (DeltaUnbindHandle old `elem` unStateDelta delta)
   retired <- rightOrFail (publishDelta m delta)
   assertEqual "only unrelated session remains" [other] (Map.keys (mSessions retired))
   assertEqual "park token, destroy session object" [tok, unrelated] (Map.keys (mObjects retired))
@@ -510,11 +509,9 @@ casePresenceHandleRetirement = do
     (mNextSession retired, mNextObject retired, mNextHandle retired)
   assertEqual "missing unbind is idempotent" (Right retired)
     (publishDelta retired (StateDelta [DeltaUnbindHandle old, DeltaUnbindHandle old]))
-  -- Reinsertion/rediscovery gets fresh IDs. Force the object generation to the
-  -- old bump value as well: a tombstone-only removal would revive old here.
+  -- Reinsertion/rediscovery gets fresh IDs.
   let freshHandle = ExternalHandle (mNextHandle retired)
-      changed = retired { mObjects = Map.adjust (\o -> o { osGeneration = Generation 2 }) tok (mObjects retired) }
-  rediscovered <- rightOrFail $ publishDelta changed $ StateDelta
+  rediscovered <- rightOrFail $ publishDelta retired $ StateDelta
     [DeltaOpenSession (SessionId (mNextSession retired)) slotA False,
      DeltaBindHandle freshHandle tok, DeltaSetAttributes tok (Map.singleton AttrLabel (ValBytes "new"))]
   assertEqual "old token handle cannot revive" Nothing (resolveHandle rediscovered old)
@@ -522,9 +519,6 @@ casePresenceHandleRetirement = do
   assertBool "new token handle works" (resolveHandle rediscovered freshHandle /= Nothing)
   assertBool "no handle recycling" (freshHandle > otherHandle)
   putStrLn "T-N03 casePresenceHandleRetirement: stale_handles=2 recycled_ids=0 parked_tokens=1"
-  where
-    isBump (DeltaBumpHandle _) = True
-    isBump _ = False
 
 -- T-N04 exercises the actual Haskell adapters. The independent native probes
 -- own C guard/lock ordering; these cases catch wrong serving snapshots, private

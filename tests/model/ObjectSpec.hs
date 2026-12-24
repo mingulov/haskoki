@@ -4,7 +4,7 @@ Part 1: mixed attribute read - one outcome carries readable values
 plus per-attribute failures under a failing overall code.
 Part 2: attribute codecs with bounds.
 Part 3: object lifecycle - create validation, destroy flows, copy,
-find, and the generation-guarded external-handle map.
+find, and the external-handle map.
 Part 4: redaction across adversarial flag mixes and the partial
 get-attributes outcome (error plus effects, closing a parked item).
 Part 5: token-vs-session visibility per login state, logout
@@ -100,7 +100,6 @@ spec = testGroup "objects and attributes"
   , testCase "create: repeated identical value is not contradictory" caseCreateDuplicateSame
   , testCase "destroy: handle dies once, reuse faults" caseDestroyFlow
   , testCase "destroy, close, logout: the handle table does not grow" caseHandleTableStays
-  , testCase "generated: bumped binding faults while object lives" caseGenerationGuard
   , testCase "copy: inherits source, overrides template" caseCopyFlow
   , testCase "copy: unsealing overrides rejected, sealed copies stay sealed" caseCopySealRatchet
   , testCase "copy: absent EXTRACTABLE cannot be copied to true" caseCopyExtractableAbsent
@@ -620,25 +619,6 @@ caseHandleTableStays = do
   _ <- check "close session" closed
   _ <- check "logout" loggedOut
   pure ()
-
--- | Direct generation-guard unit test: a live binding plus a
--- 'DeltaBumpHandle' faults 'resolveHandle' while the object itself
--- stays alive and untouched.
-caseGenerationGuard :: IO ()
-caseGenerationGuard = do
-  (sid, m1) <- openSession seeded
-  (pc, m2) <- runCommit m1 (createReq sid [classData, label "bumped"])
-  h <- commitHandle pc
-  ost0 <- case resolveHandle m2 h of
-    Nothing -> assertFailure "setup handle lost"
-    Just ost -> pure ost
-  m3 <- case publishDelta m2 (StateDelta [DeltaBumpHandle h]) of
-    Left fault -> assertFailure ("bump fault: " ++ show fault)
-    Right m' -> pure m'
-  assertEqual "bumped binding no longer resolves" Nothing (resolveHandle m3 h)
-  case lookupObject m3 (osId ost0) of
-    Nothing -> assertFailure "object must survive the bump"
-    Just ost1 -> assertEqual "object itself untouched" (osAttrs ost0) (osAttrs ost1)
 
 caseCopyFlow :: IO ()
 caseCopyFlow = do

@@ -70,20 +70,16 @@ data SessionState = SessionState
 data ObjectState = ObjectState
   { osId :: !ObjectId
   , osRevision :: !Revision
-  , osGeneration :: !Generation
   , osAttrs :: !(Map AttributeType AttributeValue)
   , osOwner :: !(Maybe SessionId)
   , osSlot :: !SlotId
   } deriving (Eq, Show)
 
--- | One external-handle binding: the object it names plus the object
--- generation observed at bind time. Resolution succeeds only while
--- the generations still match. The binding goes with its object, at the
+-- | One external-handle binding: the object it names. The binding goes with its object, at the
 -- logout that hides the object, and with its token: a program can make any
 -- number of handles. Allocation is monotonic, no handle is given twice.
-data HandleBinding = HandleBinding
-  { hbObject :: !ObjectId
-  , hbGeneration :: !Generation
+newtype HandleBinding = HandleBinding
+  { hbObject :: ObjectId
   } deriving (Eq, Show)
 
 -- | The pure model: sessions, objects, the external-handle map,
