@@ -176,8 +176,10 @@ static CK_RV find_count(CK_SESSION_HANDLE sess, CK_ULONG *n) {
   CK_RV rv;
   CK_OBJECT_HANDLE hs[16];
   CK_ULONG got = 0;
+  CK_OBJECT_CLASS data = CKO_DATA;
+  CK_ATTRIBUTE only_data = {CKA_CLASS, &data, sizeof(data)};
   *n = 0;
-  rv = g_api->C_FindObjectsInit(sess, NULL_PTR, 0);
+  rv = g_api->C_FindObjectsInit(sess, &only_data, 1);
   if (rv != CKR_OK) return rv;
   rv = g_api->C_FindObjects(sess, hs, 16, &got);
   if (rv == CKR_OK) *n = got;

@@ -6139,7 +6139,8 @@ int main(int argc, char **argv) {
       }
       nfound = 8;
       rv = f->C_FindObjects(sess, found, 8, &nfound);
-      CHECKC(rv == CKR_OK && nfound == 0, "match-all page two empty");
+      CHECKC(rv == CKR_OK && nfound == 5,
+             "match-all page two has the profile objects");
       CHECKC(sawData && sawCopy, "match-all sees data+copy, not private");
       rv = f->C_FindObjectsFinal(sess);
       CHECKC(rv == CKR_OK, "match-all final ok");

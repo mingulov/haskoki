@@ -951,6 +951,99 @@ static void ec_flags(CK_SLOT_ID slot) {
   }
 }
 
+/* The profiles that the token claims, in the order of their numbers. */
+static CK_ULONG claimed(CK_ULONG *ids, CK_ULONG cap, CK_OBJECT_HANDLE *first) {
+  CK_OBJECT_CLASS profile = CKO_PROFILE;
+  CK_ATTRIBUTE t = {CKA_CLASS, &profile, sizeof(profile)};
+  CK_OBJECT_HANDLE h[16];
+  CK_ULONG n = 0;
+  CHECK_RV(f->C_FindObjectsInit(s, &t, 1), CKR_OK, "profiles: find init");
+  CHECK_RV(f->C_FindObjects(s, h, cap, &n), CKR_OK, "profiles: find");
+  CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "profiles: find final");
+  for (CK_ULONG i = 0; i < n; i++)
+    CHECK(read_attr(h[i], CKA_PROFILE_ID, &ids[i], sizeof(ids[i])) ==
+              sizeof(ids[i]), "profiles: no id");
+  *first = h[0];
+  return n;
+}
+
+/* Profile objects (4.7) are there without a login and read-only. The one for
+ * public certificates holds only while all certificates are public. */
+static void profiles(void) {
+  static const CK_ULONG all[] = {
+      CKP_BASELINE_PROVIDER, CKP_EXTENDED_PROVIDER, CKP_AUTHENTICATION_TOKEN,
+      CKP_PUBLIC_CERTIFICATES_TOKEN, CKP_HKDF_TLS_TOKEN};
+  static const CK_ATTRIBUTE_TYPE no[] = {CKA_PRIVATE, CKA_MODIFIABLE,
+                                         CKA_COPYABLE, CKA_DESTROYABLE};
+  CK_ULONG ids[16] = {0}, n;
+  CK_OBJECT_CLASS profile = CKO_PROFILE, cert = CKO_CERTIFICATE;
+  CK_CERTIFICATE_TYPE x509 = CKC_X_509;
+  CK_OBJECT_HANDLE h = 0, c = 0, copy = 0;
+  CK_BBOOL b = CK_FALSE;
+  CK_ATTRIBUTE label = {CKA_LABEL, (void *)"x", 1};
+  CK_ATTRIBUTE mine[] = {{CKA_CLASS, &profile, sizeof(profile)},
+                         {CKA_PROFILE_ID, &ids[15], sizeof(ids[15])}};
+  CK_ATTRIBUTE ct[] = {{CKA_CLASS, &cert, sizeof(cert)},
+                       {CKA_CERTIFICATE_TYPE, &x509, sizeof(x509)},
+                       {CKA_SUBJECT, (void *)"s", 1},
+                       {CKA_VALUE, (void *)"v", 1},
+                       {CKA_TOKEN, &bTrue, sizeof(bTrue)},
+                       {CKA_PRIVATE, &bTrue, sizeof(bTrue)}};
+  CHECK_RV(f->C_CreateObject(s, mine, COUNT(mine), &h),
+           CKR_ATTRIBUTE_VALUE_INVALID, "profiles: create");
+  CHECK_RV(f->C_CreateObject(s, ct, COUNT(ct), &c), CKR_OK,
+           "profiles: private certificate");
+  n = claimed(ids, 16, &h);
+  CHECK(n == COUNT(all) - 1 && ids[3] == CKP_HKDF_TLS_TOKEN,
+        "profiles: %lu with a private certificate", (unsigned long)n);
+  CHECK_RV(f->C_DestroyObject(s, c), CKR_OK, "profiles: destroy certificate");
+  CHECK_RV(f->C_Logout(s), CKR_OK, "profiles: logout");
+  n = claimed(ids, 16, &h);
+  CHECK(n == COUNT(all) && memcmp(ids, all, sizeof(all)) == 0,
+        "profiles: %lu without a login", (unsigned long)n);
+  CHECK(read_attr(h, CKA_TOKEN, &b, 1) == 1 && b, "profiles: CKA_TOKEN");
+  for (size_t i = 0; i < COUNT(no); i++) {
+    b = CK_TRUE;
+    CHECK(read_attr(h, no[i], &b, 1) == 1 && !b, "profiles: flag %lu",
+          (unsigned long)i);
+  }
+  CHECK_RV(f->C_SetAttributeValue(s, h, &label, 1), CKR_ACTION_PROHIBITED,
+           "profiles: set");
+  CHECK_RV(f->C_CopyObject(s, h, NULL, 0, &copy), CKR_ACTION_PROHIBITED,
+           "profiles: copy");
+  CHECK_RV(f->C_DestroyObject(s, h), CKR_ACTION_PROHIBITED,
+           "profiles: destroy");
+}
+
+/* C_GetInfo has the version of the function list that it belongs to; the
+ * library, the slot and the token have the version of the release. */
+static void versions(void *so, CK_SLOT_ID slot) {
+  CK_C_GetInterface get;
+  CK_VERSION v[] = {{2, 40}, {3, 0}, {3, 1}, {3, 2}};
+  CK_TOKEN_INFO token;
+  CK_SLOT_INFO info;
+  *(void **)(&get) = dlsym(so, "C_GetInterface");
+  CHECK_RV(f->C_GetTokenInfo(slot, &token), CKR_OK, "versions: token");
+  CHECK_RV(f->C_GetSlotInfo(slot, &info), CKR_OK, "versions: slot");
+  for (size_t i = 0; i < COUNT(v); i++) {
+    CK_INTERFACE_PTR face = NULL;
+    CK_INFO got;
+    if (i > 0)
+      CHECK_RV(get((CK_UTF8CHAR_PTR) "PKCS 11", &v[i], &face, 0), CKR_OK,
+               "versions: interface");
+    if (i > 0 && face == NULL) continue;
+    CHECK_RV((i == 0 ? f : (CK_FUNCTION_LIST_PTR)face->pFunctionList)
+                 ->C_GetInfo(&got),
+             CKR_OK, "versions: info");
+    CHECK(memcmp(&got.cryptokiVersion, &v[i], sizeof(v[i])) == 0,
+          "versions: %d.%d in the list of %d.%d", got.cryptokiVersion.major,
+          got.cryptokiVersion.minor, v[i].major, v[i].minor);
+    CHECK(memcmp(&got.libraryVersion, &token.firmwareVersion, 2) == 0 &&
+              memcmp(&got.libraryVersion, &info.firmwareVersion, 2) == 0,
+          "versions: library, token and slot differ");
+  }
+}
+
 int main(int argc, char **argv) {
   void *so;
   CK_C_GetFunctionList getList;
@@ -997,6 +1090,8 @@ int main(int argc, char **argv) {
   hmac_length_parameter();
   gcm_iv();
   ec_flags(slots[0]);
+  profiles();
+  if (!proxied()) versions(so, slots[0]);
   CHECK_RV(f->C_Finalize(NULL), CKR_OK, "finalize");
   if (proxied()) /* The daemon keeps its own store and configuration. */
     printf("topology: store limits: direct only\n");

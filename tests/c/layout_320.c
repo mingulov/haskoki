@@ -434,9 +434,13 @@ int main(int argc, char **argv) {
   CHECK(haskoki_version_eq(tbl32->version.major, tbl32->version.minor, 3, 2),
         "3.2 version moved");
   CHECK(haskoki_version_eq(info30.cryptokiVersion.major,
-                           info30.cryptokiVersion.minor, 2, 40),
+                           info30.cryptokiVersion.minor, 3, 0),
         "info via 3.0 reports %u.%u", info30.cryptokiVersion.major,
         info30.cryptokiVersion.minor);
+  CHECK(haskoki_version_eq(info32.cryptokiVersion.major,
+                           info32.cryptokiVersion.minor, 3, 2),
+        "info via 3.2 reports %u.%u", info32.cryptokiVersion.major,
+        info32.cryptokiVersion.minor);
 
   /* ---- lifecycle-aware 3.2 entries: pre -> live -> pre ----
    * (encapsulate is ROUTED: a NULL mechanism is an argument

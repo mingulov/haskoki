@@ -106,9 +106,11 @@ static CK_RV create_key(CK_SESSION_HANDLE s, const char *label,
 /* All objects with a label ("*" = every object). */
 static CK_RV find_all(CK_SESSION_HANDLE s, const char *label,
                       CK_OBJECT_HANDLE *found, CK_ULONG *n) {
-  CK_ATTRIBUTE t = {CKA_LABEL, (void *)label, strlen(label)};
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_ATTRIBUTE all = {CKA_CLASS, &cls, sizeof(cls)};
+  CK_ATTRIBUTE one = {CKA_LABEL, (void *)label, strlen(label)};
   CK_ULONG got = 0;
-  CK_RV rv = api->C_FindObjectsInit(s, &t, strcmp(label, "*") == 0 ? 0 : 1);
+  CK_RV rv = api->C_FindObjectsInit(s, strcmp(label, "*") == 0 ? &all : &one, 1);
   *n = 0;
   while (rv == CKR_OK && *n < MAX_FOUND) {
     rv = api->C_FindObjects(s, found + *n, MAX_FOUND - *n, &got);
@@ -223,7 +225,9 @@ static int worker(const char *so) {
       out = n > 0 ? found[0] : 0;
       snprintf(text, sizeof(text), "%lu", n);
     } else if (strcmp(op, "findinit") == 0) {
-      rv = api->C_FindObjectsInit(s, NULL, 0);
+      CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+      CK_ATTRIBUTE t = {CKA_CLASS, &cls, sizeof(cls)};
+      rv = api->C_FindObjectsInit(s, &t, 1);
     } else if (strcmp(op, "findrest") == 0) {
       CK_ULONG n = 0;
       rv = api->C_FindObjects(s, found, MAX_FOUND, &n);

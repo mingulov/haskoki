@@ -4,7 +4,7 @@ everywhere it is pinned.
 
 Asserts, for haskoki.cabal's version X.Y.Z.W:
   - CHANGELOG.md carries a matching "## [X.Y.Z.W]" section header
-  - cbits/function_tables.c libraryVersion is {X, Y}
+  - cbits/haskoki_version.h is X.Y
   - src/Haskoki/Ctl.hs takes --version from the package version
   - tests/c/loader.c, consumer_discovery.c, release_smoke.c pin lib X.Y
 
@@ -37,11 +37,10 @@ def main():
     if f"## [{full}]" not in clog:
         return fail(f"CHANGELOG.md lacks '## [{full}]' section")
 
-    ft = (ROOT / "cbits" / "function_tables.c").read_text()
-    mm = re.search(r"tmp\.libraryVersion\.major = (\d+);\s*\n"
-                   r"\s*tmp\.libraryVersion\.minor = (\d+);", ft)
+    vh = (ROOT / "cbits" / "haskoki_version.h").read_text()
+    mm = re.search(r"VERSION_MAJOR (\d+)\n#define HASKOKI_VERSION_MINOR (\d+)\n", vh)
     if not mm or (int(mm.group(1)), int(mm.group(2))) != (x, y):
-        return fail(f"function_tables.c libraryVersion != {{{x}, {y}}}")
+        return fail(f"haskoki_version.h != {x}.{y}")
 
     ctl = (ROOT / "src" / "Haskoki" / "Ctl.hs").read_text()
     if "CURRENT_PACKAGE_VERSION" not in ctl:

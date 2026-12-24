@@ -145,6 +145,7 @@ library haskoki-core
     Haskoki.Object.StorageAttrs
     Haskoki.Object.PlanReject
     Haskoki.Object.PlanCerts
+    Haskoki.Object.Profiles
     Haskoki.Object.PlanCreate
     Haskoki.Object.PlanDestroy
     Haskoki.Object.PlanMutation

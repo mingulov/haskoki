@@ -513,9 +513,10 @@ commitHandle pc = case pcOutputs pc of
     Nothing -> assertFailure "handle output undecodable"
   outs -> assertFailure ("expected one handle output, got: " ++ show outs)
 
--- | Every handle carried by a find commit's outputs, in order.
+-- | Every handle carried by a find commit's outputs, in order, without
+-- the built-in profile objects, which have numbers from 2^48 up.
 findHandles :: PreparedCommit -> IO [ExternalHandle]
-findHandles pc = mapM outHandle (pcOutputs pc)
+findHandles pc = filter (< ExternalHandle (2 ^ (48 :: Int))) <$> mapM outHandle (pcOutputs pc)
   where
     outHandle (NativeOutput _ bs) = case decodeHandle bs of
       Just h -> pure h
