@@ -61,9 +61,12 @@ Consumers:
   libcrypto interop vectors execute the bindings pinned here
   (SyntheticSpec, OpenSSLSpec).
 
-Deferred family members (not recipes, named gaps):
-@CKM_ML_DSA_EXTERNAL_MU@\/@CKM_ML_DSA_EXTERNAL_MU_GEN@
-(absent from the 3.2 header - out of scope).
+@CKM_ML_DSA_EXTERNAL_MU@ (0x403c, a number of the draft of
+3.3; not in the 3.2 header) signs and verifies the 64-byte
+@mu@ that the caller computed (FIPS 204 algorithms 7 and 8),
+single part only. It takes the parameter of pure ML-DSA for
+the hedge; the context is part of @mu@, so it must be empty.
+@CKM_ML_DSA_EXTERNAL_MU_GEN@ is not served.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Recipe.MlDsa
@@ -118,6 +121,7 @@ data MldsaMode
   = MlDsaPure
   | MlDsaGeneric
   | MlDsaHash !PrehashDigest
+  | MlDsaMu
   deriving (Eq, Show)
 
 -- | One ML-DSA recipe: the mechanism name plus its mode (pure
@@ -240,6 +244,9 @@ mldsaParamsValid r params = case rmlMode r of
     Just (_, ctx, hashId) ->
       BS.length ctx <= 255 && isJust (prehashOfCkm hashId)
     Nothing -> False
+  MlDsaMu -> case decodeMldsaParams params of
+    Just (_, ctx) -> BS.null ctx
+    Nothing -> False
   _ -> case decodeMldsaParams params of
     Just (_, ctx) -> BS.length ctx <= 255
     Nothing -> False
@@ -260,6 +267,7 @@ mldsaRecipes =
   , MldsaRecipe "CKM_HASH_ML_DSA_SHA3_512" (MlDsaHash PH_SHA3_512)
   , MldsaRecipe "CKM_HASH_ML_DSA_SHAKE128" (MlDsaHash PH_SHAKE128)
   , MldsaRecipe "CKM_HASH_ML_DSA_SHAKE256" (MlDsaHash PH_SHAKE256)
+  , MldsaRecipe "CKM_ML_DSA_EXTERNAL_MU" MlDsaMu
   ]
 
 -- | Resolve a mechanism id to its ML-DSA recipe, if covered.

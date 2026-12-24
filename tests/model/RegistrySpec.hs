@@ -501,13 +501,14 @@ caseCurated = do
     , MechanismId Gen.ckm_ECDH_X_AES_KEY_WRAP
     , MechanismId Gen.ckm_ECDH_COF_AES_KEY_WRAP
     , MechanismId Gen.ckm_PUB_KEY_FROM_PRIV_KEY
+    , MechanismId Gen.ckm_ML_DSA_EXTERNAL_MU
     ]
     (behaviorIds reg)
   -- The full header inventory (464 canonical ids) is folded in
   -- from the generated table; pin the cardinality, the reviewed
   -- members, ascending order, and the catalog projection.
   let inv = inventoryIds reg
-  assertEqual "inventory cardinality" 464 (length inv)
+  assertEqual "inventory cardinality" 465 (length inv)
   assertBool "inventory ascending" (inv == sort inv)
   mapM_ (\i -> assertBool ("inventory member " ++ show i) (i `elem` inv))
     [ MechanismId 0x0
@@ -542,9 +543,9 @@ caseJsonProjection = do
   -- verbatim (the AES-CBC pin extends to the promoted routes).
   mapM_ (\line -> assertBool ("reviewed line present: " ++ T.unpack line)
     (line `elem` dumpLines)) expectedHead
-  -- schema + 328 behavior + 136 catalog-only + catalog line.
-  assertEqual "dump line count" 466 (length dumpLines)
-  assertEqual "behavior line count" 328
+  -- schema + 329 behavior + 136 catalog-only + catalog line.
+  assertEqual "dump line count" 467 (length dumpLines)
+  assertEqual "behavior line count" 329
     (length (filter ("mech|" `T.isPrefixOf`) dumpLines))
   assertEqual "catalog-only line count" 136
     (length (filter ("inv|" `T.isPrefixOf`) dumpLines))
@@ -552,7 +553,7 @@ caseJsonProjection = do
     (c : _) -> pure c
     [] -> assertFailure "dumpLines empty"
   assertBool "catalog line prefix" ("catalog|0x00000000," `T.isPrefixOf` catalogLine)
-  assertEqual "catalog id count" 464
+  assertEqual "catalog id count" 465
     (length (T.splitOn "," (T.drop (T.length "catalog|") catalogLine)))
   content <- TIO.readFile "spec/mechanisms-canonical.txt"
   assertEqual "json projection" dumpLines (T.lines (T.strip content))

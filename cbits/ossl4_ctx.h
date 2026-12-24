@@ -454,7 +454,7 @@ long hsk_ossl4_mldsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
                           size_t priv_len, const unsigned char *msg,
                           size_t msglen, const unsigned char *ctxstr,
                           size_t ctxlen, int deterministic,
-                          unsigned char **out);
+                          int mu, unsigned char **out);
 /* pub_der: SPKI DER (same level-match rule as sign). Off-width
  * signatures (anything but 2420/3309/4627 for the level)
  * answer 0 (mismatch - they can never be valid). Returns 1
@@ -465,7 +465,7 @@ int hsk_ossl4_mldsa_verify(OSSL_LIB_CTX *ctx, const char *algname,
                            size_t pub_len, const unsigned char *msg,
                            size_t msglen, const unsigned char *ctxstr,
                            size_t ctxlen, const unsigned char *sig,
-                           size_t siglen);
+                           size_t siglen, int mu);
 /* Mints an ML-DSA pair and answers the PKCS#8 private + SPKI
  * public DER halves (HSK_OSSL4_OK); an unknown level name is
  * BADPARAM. */

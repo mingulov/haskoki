@@ -733,6 +733,73 @@ static void run_channel_scenario(CK_FUNCTION_LIST_3_2_PTR f) {
   CHECKC(rv == CKR_OK, "channel: session closes");
 }
 
+/* ML-DSA over a mu that the caller computed (number of the 3.3 draft). */
+#define MECH_EXTERNAL_MU 0x403cUL
+
+static void run_mu_scenario(CK_FUNCTION_LIST_3_2_PTR f) {
+  CK_SESSION_HANDLE sess = 0;
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_ULONG set = CKP_ML_DSA_44;
+  CK_MECHANISM gen = {CKM_ML_DSA_KEY_PAIR_GEN, NULL_PTR, 0};
+  CK_MECHANISM mum = {MECH_EXTERNAL_MU, NULL_PTR, 0};
+  CK_ATTRIBUTE pubT[] = {{CKA_PARAMETER_SET, &set, sizeof(set)},
+                         {CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_VERIFY, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE privT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                          {CKA_PRIVATE, &no, sizeof(no)},
+                          {CKA_SIGN, &yes, sizeof(yes)}};
+  CK_OBJECT_HANDLE pub = 0, priv = 0;
+  CK_BYTE mu[64], sig[2420];
+  CK_ULONG sigLen = sizeof(sig);
+  CK_SIGN_ADDITIONAL_CONTEXT ctx = {CKH_DETERMINISTIC_REQUIRED, NULL_PTR, 0};
+  CK_BYTE word[1] = {'c'};
+  CK_SLOT_ID slots[8];
+  CK_ULONG n = 8;
+  CK_RV rv;
+  size_t i;
+
+  for (i = 0; i < sizeof(mu); i++) mu[i] = (CK_BYTE)i;
+  rv = f->C_GetSlotList(CK_TRUE, slots, &n);
+  CHECKC(rv == CKR_OK && n > 0, "mu: a slot");
+  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                        NULL_PTR, NULL_PTR, &sess);
+  CHECKC(rv == CKR_OK, "mu: session opens");
+  rv = f->C_GenerateKeyPair(sess, &gen, pubT, 3, privT, 3, &pub, &priv);
+  CHECKC(rv == CKR_OK, "mu: ML-DSA-44 pair (rv=0x%lx)", (unsigned long)rv);
+
+  CHECKC(f->C_SignInit(sess, &mum, priv) == CKR_OK, "mu: sign init");
+  rv = f->C_Sign(sess, mu, sizeof(mu), sig, &sigLen);
+  CHECKC(rv == CKR_OK && sigLen == sizeof(sig), "mu: sign (rv=0x%lx)",
+         (unsigned long)rv);
+  CHECKC(f->C_VerifyInit(sess, &mum, pub) == CKR_OK, "mu: verify init");
+  rv = f->C_Verify(sess, mu, sizeof(mu), sig, sigLen);
+  CHECKC(rv == CKR_OK, "mu: verifies (rv=0x%lx)", (unsigned long)rv);
+  mu[0] ^= 1;
+  CHECKC(f->C_VerifyInit(sess, &mum, pub) == CKR_OK, "mu: verify init 2");
+  rv = f->C_Verify(sess, mu, sizeof(mu), sig, sigLen);
+  CHECKC(rv == CKR_SIGNATURE_INVALID, "mu: another mu (rv=0x%lx)",
+         (unsigned long)rv);
+
+  CHECKC(f->C_SignInit(sess, &mum, priv) == CKR_OK, "mu: sign init short");
+  sigLen = sizeof(sig);
+  rv = f->C_Sign(sess, mu, 63, sig, &sigLen);
+  CHECKC(rv == CKR_DATA_LEN_RANGE, "mu: 63 bytes (rv=0x%lx)",
+         (unsigned long)rv);
+
+  mum.pParameter = &ctx;
+  mum.ulParameterLen = sizeof(ctx);
+  CHECKC(f->C_SignInit(sess, &mum, priv) == CKR_OK, "mu: hedge parameter");
+  sigLen = sizeof(sig);
+  CHECKC(f->C_Sign(sess, mu, sizeof(mu), sig, &sigLen) == CKR_OK,
+         "mu: deterministic sign");
+  ctx.pContext = word;
+  ctx.ulContextLen = sizeof(word);
+  rv = f->C_SignInit(sess, &mum, priv);
+  CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "mu: a context is refused (rv=0x%lx)",
+         (unsigned long)rv);
+  CHECKC(f->C_CloseSession(sess) == CKR_OK, "mu: session closes");
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -793,6 +860,7 @@ int main(int argc, char **argv) {
                    tab32->C_EncapsulateKey, tab32->C_DecapsulateKey,
                    tab32->C_GetSlotList);
   run_channel_scenario(tab32);
+  run_mu_scenario(tab32);
 
   rv = tab32->C_Finalize(NULL_PTR);
   CHECK(rv == CKR_OK, "C_Finalize ok");

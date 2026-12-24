@@ -151,8 +151,13 @@ def source_refs(entry, provenance):
         fail(f"{name}: canonical spelling not defined in {SOURCE_PATH}")
     if provenance[name]["value"] != entry["value"]:
         fail(f"{name}: canonical value disagrees with {SOURCE_PATH}")
-    return [{"section": f"pkcs11.h:{name}",
-             "source_id": SOURCE_ID}]
+    return [{"section": ref_section(name), "source_id": SOURCE_ID}]
+
+
+def ref_section(name):
+    if name in hdr_parse.DRAFT_MECHANISMS:
+        return f"draft-3.3:{name} (number only, not in pkcs11.h)"
+    return f"pkcs11.h:{name}"
 
 
 def generated_row(entry, provenance):
@@ -199,8 +204,7 @@ def refresh_preserved(old, entry, provenance):
              f"silently rewritten)")
     # Preserved source ref is the single canonical citation of the
     # locked header; any drift fails loudly for review.
-    want_refs = [{"section": f"pkcs11.h:{name}",
-                  "source_id": SOURCE_ID}]
+    want_refs = [{"section": ref_section(name), "source_id": SOURCE_ID}]
     if old.get("source_refs") != want_refs:
         fail(f"{name}: preserved source_refs {old.get('source_refs')} != "
              f"header {want_refs} (ref drift must be reviewed, not "

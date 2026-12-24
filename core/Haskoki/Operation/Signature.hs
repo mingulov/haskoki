@@ -176,7 +176,10 @@ x931MultiDeny sc input = mkDeny CKR_DATA_LEN_RANGE
 -- 283/293), and hash-specific variants hash arbitrary
 -- messages. Non-generic mechanisms pass ('Nothing').
 prehashLenDeny :: SlotCommon -> Int -> Maybe StepDeny
-prehashLenDeny sc len = case genericHashId (commonMech sc) (commonParams sc) of
+prehashLenDeny sc len
+  | isMuMech (commonMech sc), len /= 64 = Just (mkDeny CKR_DATA_LEN_RANGE
+      ("external-mu input has " ++ show len ++ " bytes, want 64"))
+  | otherwise = case genericHashId (commonMech sc) (commonParams sc) of
   Just hashId -> case prehashOfCkm hashId of
     Just digest
       | len /= prehashOutLen digest -> Just (mkDeny CKR_DATA_LEN_RANGE
@@ -184,6 +187,10 @@ prehashLenDeny sc len = case genericHashId (commonMech sc) (commonParams sc) of
             ++ show (prehashOutLen digest)))
     _ -> Nothing
   Nothing -> Nothing
+
+-- | ML-DSA over a caller-computed mu: 64 bytes, single part.
+isMuMech :: MechanismId -> Bool
+isMuMech mech = fmap rmlMode (mldsaRecipeFor mech) == Just MlDsaMu
 
 -- | The generic hash id for a slot's (mechanism, params), if the
 -- mechanism is a generic pre-hash row with a well-formed
@@ -214,7 +221,7 @@ signLenDeny sc input = case rawFloorDeny sc input of
 -- only per spec Tables 283/293 prose): multipart updates
 -- refuse.
 isGenericPrehashMech :: MechanismId -> Bool
-isGenericPrehashMech mech = mlGeneric || slhGeneric
+isGenericPrehashMech mech = mlGeneric || slhGeneric || isMuMech mech
   where
     mlGeneric = case mldsaRecipeFor mech of
       Just r -> rmlMode r == MlDsaGeneric

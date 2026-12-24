@@ -3312,7 +3312,8 @@ long hsk_ossl4_mldsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
                           const char *propq, const unsigned char *priv_der,
                           size_t priv_len, const unsigned char *msg,
                           size_t msglen, const unsigned char *ctxstr,
-                          size_t ctxlen, int deterministic, unsigned char **out)
+                          size_t ctxlen, int deterministic, int mu,
+                          unsigned char **out)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     EVP_PKEY *pkey = NULL;
@@ -3325,7 +3326,8 @@ long hsk_ossl4_mldsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
 
     if (ctx == NULL || propq == NULL || out == NULL ||
         (msg == NULL && msglen > 0) ||
-        (ctxstr == NULL && ctxlen > 0) || ctxlen > 255)
+        (ctxstr == NULL && ctxlen > 0) || ctxlen > 255 ||
+        (mu && (msglen != 64 || ctxstr != NULL)))
         return HSK_OSSL4_ERR_BADPARAM;
     if (hsk_ossl4_mldsa_name(algname) == NULL)
         return HSK_OSSL4_ERR_BADPARAM;
@@ -3355,10 +3357,14 @@ long hsk_ossl4_mldsa_sign(OSSL_LIB_CTX *ctx, const char *algname,
         goto end;
     if (!EVP_DigestSignInit_ex(mctx, &sctx, NULL, ctx, propq, pkey, NULL))
         goto end;
-    if (ctxstr != NULL || deterministic) {
-        OSSL_PARAM params[3];
+    if (ctxstr != NULL || deterministic || mu) {
+        OSSL_PARAM params[4];
         size_t n = 0;
 
+        /* mu: the input is the message representative itself. */
+        if (mu)
+            params[n++] = OSSL_PARAM_construct_int(OSSL_SIGNATURE_PARAM_MU,
+                                                   &mu);
         if (ctxstr != NULL)
             params[n++] = OSSL_PARAM_construct_octet_string(
                 OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (void *)ctxstr,
@@ -3401,7 +3407,7 @@ int hsk_ossl4_mldsa_verify(OSSL_LIB_CTX *ctx, const char *algname,
                            size_t pub_len, const unsigned char *msg,
                            size_t msglen, const unsigned char *ctxstr,
                            size_t ctxlen, const unsigned char *sig,
-                           size_t siglen)
+                           size_t siglen, int mu)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     EVP_PKEY *pkey = NULL;
@@ -3412,7 +3418,8 @@ int hsk_ossl4_mldsa_verify(OSSL_LIB_CTX *ctx, const char *algname,
 
     if (ctx == NULL || propq == NULL || sig == NULL ||
         (msg == NULL && msglen > 0) ||
-        (ctxstr == NULL && ctxlen > 0) || ctxlen > 255)
+        (ctxstr == NULL && ctxlen > 0) || ctxlen > 255 ||
+        (mu && (msglen != 64 || ctxstr != NULL)))
         return HSK_OSSL4_ERR_BADPARAM;
     expect = hsk_ossl4_mldsa_siglen(algname);
     if (expect == 0)
@@ -3438,11 +3445,14 @@ int hsk_ossl4_mldsa_verify(OSSL_LIB_CTX *ctx, const char *algname,
         goto end;
     if (!EVP_DigestVerifyInit_ex(mctx, &sctx, NULL, ctx, propq, pkey, NULL))
         goto end;
-    if (ctxstr != NULL) {
+    if (ctxstr != NULL || mu) {
         OSSL_PARAM params[2];
 
-        params[0] = OSSL_PARAM_construct_octet_string(
-            OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (void *)ctxstr, ctxlen);
+        if (mu)
+            params[0] = OSSL_PARAM_construct_int(OSSL_SIGNATURE_PARAM_MU, &mu);
+        else
+            params[0] = OSSL_PARAM_construct_octet_string(
+                OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (void *)ctxstr, ctxlen);
         params[1] = OSSL_PARAM_construct_end();
         if (EVP_PKEY_CTX_set_params(sctx, params) <= 0)
             goto end;

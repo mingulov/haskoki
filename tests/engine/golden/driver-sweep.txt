@@ -36416,7 +36416,7 @@ CKM_WTLS_PRE_MASTER_KEY_GEN|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_WTLS_PRE_MASTER_KEY_GEN|digest-init|empty|keyless|CryptoUnsupported<=fx>
 CKM_WTLS_PRE_MASTER_KEY_GEN|digest-init|malformed|keyless|CryptoUnsupported<=fx>
 CKM_WTLS_PRE_MASTER_KEY_GEN|generate-key|empty|keyless|GotCryptoError CryptoFailed "driver: malformed keygen args"
-CKM_WTLS_PRE_MASTER_KEY_GEN|generate-key|malformed|keyless|GotCryptoError CryptoFailed "driver: malformed keygen args"
+CKM_WTLS_PRE_MASTER_KEY_GEN|generate-key|malformed|keyless|GotCryptoError CryptoFailed "driver: keygen takes no mechanism params"
 CKM_WTLS_PRE_MASTER_KEY_GEN|cipher-enc|empty|nokey|CryptoUnsupported<=fx>
 CKM_WTLS_PRE_MASTER_KEY_GEN|cipher-enc|empty|missing|CryptoUnsupported<=fx>
 CKM_WTLS_PRE_MASTER_KEY_GEN|cipher-enc|empty|present|CryptoUnsupported<=fx>
@@ -67680,6 +67680,153 @@ CKM_PUB_KEY_FROM_PRIV_KEY|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_PUB_KEY_FROM_PRIV_KEY|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_PUB_KEY_FROM_PRIV_KEY|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_PUB_KEY_FROM_PRIV_KEY|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: pub-from-priv takes empty params and info"
+CKM_ML_DSA_EXTERNAL_MU|digest|empty|keyless|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|digest|malformed|keyless|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|digest-init|empty|keyless|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|digest-init|malformed|keyless|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|generate-key|empty|keyless|GotCryptoError CryptoFailed "driver: malformed keygen args"
+CKM_ML_DSA_EXTERNAL_MU|generate-key|malformed|keyless|GotCryptoError CryptoFailed "driver: keygen takes no mechanism params"
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-enc|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|sign|empty|present|GotBytes len=64 fnv=ecb2cb7f7fd86ca8
+CKM_ML_DSA_EXTERNAL_MU|sign|empty|present-der|GotBytes len=64 fnv=37f21be9c54ac676
+CKM_ML_DSA_EXTERNAL_MU|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|verify|empty|present|GotValid False
+CKM_ML_DSA_EXTERNAL_MU|verify|empty|present-der|GotValid False
+CKM_ML_DSA_EXTERNAL_MU|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|sign-recover|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|verify-recover|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-enc|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|empty|present|GotBytes len=64 fnv=ecb2cb7f7fd86ca8
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|empty|present-der|GotBytes len=64 fnv=37f21be9c54ac676
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|empty|present|GotValid False
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|empty|present-der|GotValid False
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|malformed|present|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "ML-DSA: params must be mldsa-params/1 (hedge 0..2, context 0..255 bytes) or empty"
+CKM_ML_DSA_EXTERNAL_MU|wrap|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|wrap|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|wrap|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|wrap|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|wrap|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|wrap|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|wrap|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|wrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-wrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|derive|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-encaps|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|empty|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|empty|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|empty|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|empty|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|malformed|nokey|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|malformed|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|digest-chain|init|present|CryptoUnsupported<=fx>
+CKM_ML_DSA_EXTERNAL_MU|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_ML_DSA_EXTERNAL_MU|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
+CKM_ML_DSA_EXTERNAL_MU|verify-chained|empty|present|GotValid True
+CKM_ML_DSA_EXTERNAL_MU|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_VENDOR_DEFINED|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_VENDOR_DEFINED|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_VENDOR_DEFINED|digest-init|empty|keyless|CryptoUnsupported<=fx>

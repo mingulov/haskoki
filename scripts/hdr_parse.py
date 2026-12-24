@@ -123,6 +123,11 @@ def parse_family(path):
     return values, aliases, order, deprecated
 
 
+# Mechanisms of a later draft that are served by their number alone.
+# The locked header does not have them.
+DRAFT_MECHANISMS = {"CKM_ML_DSA_EXTERNAL_MU": 0x403C}
+
+
 def catalog_tables():
     """Parse the selected header into per-prefix catalog tables.
 
@@ -189,6 +194,11 @@ def catalog_tables():
             entries.setdefault(canon, {"value": pvals[target], "aliases": set()})
             if alias != canon:
                 entries[canon]["aliases"].add(alias)
+        if prefix == "CKM_":
+            for name, val in DRAFT_MECHANISMS.items():
+                if name in pvals:
+                    fail(f"{name}: the header has it now; drop the draft entry")
+                entries[name] = {"value": val, "aliases": set()}
         table = []
         for canon in sorted(entries, key=lambda c: (entries[c]["value"], c)):
             e = entries[canon]

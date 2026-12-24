@@ -408,11 +408,12 @@ eddsaSigCap _ = Nothing
 -- so no per-digest cap dimension exists; the spec carries the
 -- 'PrehashDigest' itself, so off-table digests are
 -- unrepresentable). 'Nothing' means the spec is never servable
--- (non-ML-DSA family - SLH-DSA levels included - external-mu
--- mode, or an overlong context).
+-- (non-ML-DSA family - SLH-DSA levels included - a context
+-- with an external mu, or an overlong context).
 mldsaSigCap :: SigSpec -> Maybe String
 mldsaSigCap (SigMLDSA alg mu ctx _)
-  | not mu = mldsaLevelCap alg ctx
+  -- The context of an external mu is inside the mu.
+  | not mu || BS.null ctx = mldsaLevelCap alg ctx
 mldsaSigCap (SigMLDSA_PH alg _ _ ctx _) = mldsaLevelCap alg ctx
 mldsaSigCap _ = Nothing
 

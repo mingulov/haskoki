@@ -9,7 +9,7 @@
 #ifndef HASKOKI_MECH_CATALOG_INC
 #define HASKOKI_MECH_CATALOG_INC
 
-#define HASKOKI_MECH_COUNT 328
+#define HASKOKI_MECH_COUNT 329
 
 struct haskoki_mech_row {
   unsigned long id;
@@ -348,6 +348,7 @@ static const struct haskoki_mech_row
   { 0x00004038UL, 255UL, 448UL, (unsigned long)(CKF_UNWRAP | CKF_WRAP | CKF_EC_F_P | CKF_EC_OID) }, /* CKM_ECDH_X_AES_KEY_WRAP */
   { 0x00004039UL, 160UL, 571UL, (unsigned long)(CKF_UNWRAP | CKF_WRAP | CKF_EC_F_P | CKF_EC_F_2M | CKF_EC_OID | CKF_EC_UNCOMPRESS) }, /* CKM_ECDH_COF_AES_KEY_WRAP */
   { 0x0000403AUL, 0UL, 0UL, (unsigned long)(CKF_DERIVE) }, /* CKM_PUB_KEY_FROM_PRIV_KEY */
+  { 0x0000403CUL, 1312UL, 2592UL, (unsigned long)(CKF_SIGN | CKF_VERIFY) }, /* CKM_ML_DSA_EXTERNAL_MU */
 };
 
 #endif /* HASKOKI_MECH_CATALOG_INC */

@@ -3,6 +3,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module OpenSSL.Pqc
   ( caseMldsa
+  , caseMldsaExternalMu
   , caseMlkem
   , caseRealMldsaKeygen
   , caseRealMlkemKeygen
@@ -16,6 +17,7 @@ import System.Directory (doesFileExist)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Engine.Backend
   ( CryptoBackend (..)
+  , DigestAlg (D_SHAKE256)
   , KeyGenSpec (..)
   , KeyMaterial (..)
   , PqcKemAlg (..)
@@ -1813,6 +1815,34 @@ mldsaGenBadLongSig = hex $ concat
   ,"7c919da1e8ebfafbfeff0d0f1b1f353c4a5f60667dadcbccd2d8dd00000000000000000000000000000000000000000010182a3b"
   ]
 
+-- | External mu (FIPS 204 algorithms 7 and 8): signing
+-- mu = H(H(pk, 64) || 0 || len(ctx) || ctx || M, 64) is signing M,
+-- so the deterministic signatures are equal byte for byte and each
+-- verifies as the other.
+caseMldsaExternalMu :: IO ()
+caseMldsaExternalMu = withBackend $ \env -> do
+  (priv, mPub) <- expectOk "keygen" =<< generateKey env (GenMLDSA ML_DSA_44)
+  pub <- maybe (assertFailure "no public half" >> undefined) pure mPub
+  spki <- case pub of
+    KeyDer der -> pure der
+    KeyBytes der -> pure der
+    _ -> assertFailure "public half is not DER" >> undefined
+  let msg = "external mu message"
+      shake bytes = expectOk "shake256" =<< digestXof env D_SHAKE256 bytes 64
+      pureDet = SigMLDSA ML_DSA_44 False "" False
+      muDet = SigMLDSA ML_DSA_44 True "" False
+  -- The raw ML-DSA-44 public key ends its SPKI DER.
+  tr <- shake (BS.takeEnd 1312 spki)
+  mu <- shake (tr <> BS.pack [0, 0] <> msg)
+  sigPure <- expectOk "sign message" =<< sign env pureDet priv msg
+  sigMu' <- expectOk "sign mu" =<< sign env muDet priv mu
+  assertEqual "same signature" sigPure sigMu'
+  expectOk "mu signature verifies over the message" =<<
+    verify env pureDet pub msg sigMu'
+  expectOk "message signature verifies over mu" =<<
+    verify env muDet pub mu sigPure
+  expectAuthFailed "other mu" =<< verify env muDet pub (BS.map (+ 1) mu) sigPure
+
 -- sigVer tc25, generic-row legs over backend digests,
 -- pure-mode control, per-digest hedged roundtrips).
 caseMldsa :: IO ()
@@ -1849,9 +1879,9 @@ caseMldsa = withBackend $ \env -> do
     sign env longCtx priv44 mldsaWyMsg
   expectUnsupported "overlong context verify refused" =<<
     verify env longCtx (KeyDer mldsaWyPub44) mldsaWyMsg mldsaWySig44
-  -- External-mu mode refuses unsupported.
-  expectUnsupported "external-mu refused" =<<
-    sign env (SigMLDSA ML_DSA_44 True "" True) priv44 mldsaWyMsg
+  -- An external mu takes no context (it is inside the mu).
+  expectUnsupported "external-mu with a context refused" =<<
+    sign env (SigMLDSA ML_DSA_44 True "ctx" True) priv44 mldsaWyMsg
   -- Garbage keys refuse typed.
   expectBadKey "garbage sign refused" =<<
     sign env mldsa44 (KeyDer "bogus") mldsaWyMsg

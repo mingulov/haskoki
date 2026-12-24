@@ -159,7 +159,7 @@ spec = testGroup "ML-DSA recipe"
 
 caseTable :: IO ()
 caseTable = do
-  assertEqual "recipe count" 12 (length mldsaRecipes)
+  assertEqual "recipe count" 13 (length mldsaRecipes)
   assertEqual "row modes"
     [ ("CKM_ML_DSA", MlDsaPure)
     , ("CKM_HASH_ML_DSA", MlDsaGeneric)
@@ -173,6 +173,7 @@ caseTable = do
     , ("CKM_HASH_ML_DSA_SHA3_512", MlDsaHash PH_SHA3_512)
     , ("CKM_HASH_ML_DSA_SHAKE128", MlDsaHash PH_SHAKE128)
     , ("CKM_HASH_ML_DSA_SHAKE256", MlDsaHash PH_SHAKE256)
+    , ("CKM_ML_DSA_EXTERNAL_MU", MlDsaMu)
     ]
     [(rmlName r, rmlMode r) | r <- mldsaRecipes]
 

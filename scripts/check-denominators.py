@@ -8,7 +8,7 @@ rejected set):
     numeric ID (no missing names, no invented names, no ID drift);
   * the Haskell DenominatorSpec counting method is sound: quoted
     CKX_ sequences appear ONLY in the catalogued-name fields, and
-    their totals equal the denominators (464+16, 158+2, 13+0, 67+2);
+    their totals equal the denominators (465+16, 158+2, 13+0, 67+2);
   * core/Haskoki/Registry/Generated.hs carries exactly the JSON
     inventory (headers -> JSON -> Haskell closure);
   * generator idempotency: re-running the two generators changes
@@ -128,7 +128,7 @@ def main():
         provenance, "CKM_",
         [(m["canonical_name"], m["aliases"], m["numeric_id"]) for m in mechs],
         "mechanisms.json")
-    check_counting_discipline(MECH_PATH, "CKM_", 464, 480)
+    check_counting_discipline(MECH_PATH, "CKM_", 465, 481)
 
     # --- attributes.json ---
     try:
@@ -164,8 +164,8 @@ def main():
     else:
         hs = HS_PATH.read_text()
         rows = re.findall(r'\(0x([0-9a-f]+),\s*"((?:CKM_[A-Z0-9_]+))",\s*\[(.*?)\]\)', hs)
-        if len(rows) != 464:
-            fail(f"Generated.hs has {len(rows)} rows, want 464")
+        if len(rows) != 465:
+            fail(f"Generated.hs has {len(rows)} rows, want 465")
         hs_map = {}
         for val, canon, aliases in rows:
             als = re.findall(r'"(CKM_[A-Z0-9_]+)"', aliases)
@@ -249,7 +249,7 @@ def main():
         for f in failures:
             print(f"  {f}", file=sys.stderr)
         return 1
-    print("denominators: OK (480 CKM / 160 CKA / 13 CKO / 69 CKK; "
+    print("denominators: OK (481 CKM / 160 CKA / 13 CKO / 69 CKK; "
           "headers byte-exact; generators idempotent)")
     return 0
 

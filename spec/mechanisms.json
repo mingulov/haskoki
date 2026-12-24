@@ -36887,6 +36887,93 @@
     },
     {
       "aliases": [],
+      "canonical_name": "CKM_ML_DSA_EXTERNAL_MU",
+      "family": "pqc",
+      "mechanism_info": {
+        "flags": [
+          "CKF_SIGN",
+          "CKF_VERIFY"
+        ],
+        "key_size_unit": "bytes",
+        "max_key_size": 2592,
+        "min_key_size": 1312
+      },
+      "notes": "ML-DSA over a 64-byte mu that the caller computed (core/Haskoki/Recipe/MlDsa.hs), sign and verify, single part. Only the number 0x403c is final: the text is a draft of PKCS#11 3.3. The parameter of pure ML-DSA is optional and picks the hedge; its context must be empty, the context is part of mu.",
+      "numeric_id": "0x0000403c",
+      "routes": [
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "signing-key"
+          ],
+          "operation": "sign",
+          "output_rule": "synthetic-mldsa/v1",
+          "parameter_codec": "mldsa-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A37",
+            "A39"
+          ],
+          "key_constraints": [
+            "verification-key"
+          ],
+          "operation": "verify",
+          "output_rule": "synthetic-verify/v1",
+          "parameter_codec": "mldsa-params/1"
+        }
+      ],
+      "source_refs": [
+        {
+          "section": "draft-3.3:CKM_ML_DSA_EXTERNAL_MU (number only, not in pkcs11.h)",
+          "source_id": "S-PD-32"
+        }
+      ],
+      "support": {
+        "abi": "planned",
+        "behavior": "tested",
+        "synthetic": "tested",
+        "real": "tested",
+        "recovery": "not-applicable"
+      },
+      "test_evidence": [
+        {
+          "artifact": "haskoki-engine-tests/SyntheticSpec",
+          "build_id": "mldsa",
+          "case_id": "A37"
+        },
+        {
+          "artifact": "haskoki-engine-tests/OpenSSLSpec",
+          "build_id": "mldsa",
+          "case_id": "A39"
+        },
+        {
+          "artifact": "haskoki-model-tests/RegistrySpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "build_id": "mldsa",
+          "case_id": "A40"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-model-tests/MechanismExhaustivenessSpec"
+        },
+        {
+          "case_id": "A42",
+          "build_id": "exhaustiveness",
+          "artifact": "haskoki-core-tests/MechanismExhaustivenessSpec"
+        }
+      ]
+    },
+    {
+      "aliases": [],
       "canonical_name": "CKM_VENDOR_DEFINED",
       "family": "special",
       "mechanism_info": {

@@ -2066,8 +2066,8 @@ caseMldsaRoundtrip = withSynth "11" $ \env -> do
     verify env mldsa44 key32 "msg" s65
   expectAuthFailed "ctx sig under pure rejected" =<<
     verify env mldsa44 key32 "msg" sctx
-  expectUnsupported "external-mu refused" =<<
-    sign env (SigMLDSA ML_DSA_44 True "" True) key32 "msg"
+  expectUnsupported "external-mu with a context refused" =<<
+    sign env (SigMLDSA ML_DSA_44 True "ctx" True) key32 "msg"
   expectUnsupported "overlong context refused" =<<
     sign env (SigMLDSA ML_DSA_44 False (BS.replicate 256 0) True) key32 "msg"
   expectUnsupported "SLH level refused" =<<

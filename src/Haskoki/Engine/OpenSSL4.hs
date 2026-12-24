@@ -462,13 +462,13 @@ instance CryptoBackend OpenSSL4 where
         -- provider math. Empty context is pure mode (Nothing);
         -- deterministic hedge sets the provider deterministic
         -- param, hedged rides the default.
-        SigMLDSA alg mu ctx hedged -> case mldsaNativeAlg alg mu of
+        SigMLDSA alg mu ctx hedged -> case mldsaNativeAlg alg of
           Nothing -> pure (EngineFail (BackendUnsupported "sign"
             ("no provider name: " ++ show spec)))
           Just algname -> do
             r <- withForeignPtr (osslEnv env) $ \_ ->
               Raw.mldsaSign (osslCtx env) algname (osslPropQ env) kb msg
-                (mldsaContext ctx) (not hedged)
+                (mldsaContext ctx) (not hedged) mu
             case r of
               Left code
                 | code == Raw.errBadKey -> pure (EngineFail (BackendBadKey "sign" "private key DER rejected"))
@@ -480,8 +480,8 @@ instance CryptoBackend OpenSSL4 where
         -- length-checked) and forms the external M', which
         -- signs with provider encoding disabled (never the
         -- pure-encoding shortcut). Same level/key rules as
-        -- pure (mu never applies to pre-hash specs).
-        SigMLDSA_PH alg digest prehashed ctx hedged -> case mldsaNativeAlg alg False of
+        -- pure.
+        SigMLDSA_PH alg digest prehashed ctx hedged -> case mldsaNativeAlg alg of
           Nothing -> pure (EngineFail (BackendUnsupported "sign"
             ("no provider name: " ++ show spec)))
           Just algname -> do
@@ -627,19 +627,19 @@ instance CryptoBackend OpenSSL4 where
             rc <- withForeignPtr (osslEnv env) $ \_ ->
               Raw.eddsaVerify (osslCtx env) curvename (osslPropQ env) kb msg prehash ctx sig
             verifyRc "verify" "signature is not a raw EdDSA signature" rc
-        SigMLDSA alg mu ctx _ -> case mldsaNativeAlg alg mu of
+        SigMLDSA alg mu ctx _ -> case mldsaNativeAlg alg of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no provider name: " ++ show spec)))
           Just algname -> do
             rc <- withForeignPtr (osslEnv env) $ \_ ->
               Raw.mldsaVerify (osslCtx env) algname (osslPropQ env) kb msg
-                (mldsaContext ctx) sig
+                (mldsaContext ctx) sig mu
             verifyRc "verify" "signature is not a raw ML-DSA signature" rc
         -- Pre-hash verify over the caller-formed M' (same
         -- encoding-0 path as pre-hash sign, including the
         -- generic width check: an off-width caller digest is a
         -- malformed M' and mismatches without a provider call).
-        SigMLDSA_PH alg digest prehashed ctx _ -> case mldsaNativeAlg alg False of
+        SigMLDSA_PH alg digest prehashed ctx _ -> case mldsaNativeAlg alg of
           Nothing -> pure (EngineFail (BackendUnsupported "verify"
             ("no provider name: " ++ show spec)))
           Just algname -> do
@@ -879,7 +879,7 @@ instance CryptoBackend OpenSSL4 where
         | otherwise -> nativeFail "generateKey" code
       Right (priv, pub) -> pure (EngineOk (KeyDer priv, Just (KeyDer pub)))
   generateKey be spec@(GenMLDSA alg) = runGuarded be "generateKey" (genSupported be spec) $ \env ->
-    case mldsaNativeAlg alg False of
+    case mldsaNativeAlg alg of
       Nothing -> pure (EngineFail (BackendBadParam "generateKey"
         ("unknown ML-DSA level: " ++ show alg)))
       Just algname -> do

@@ -1759,7 +1759,7 @@ static long inv_eddsa(fail_keys_t *k, unsigned char **out)
 static long inv_mldsa(fail_keys_t *k, unsigned char **out)
 {
     return hsk_ossl4_mldsa_sign(g_lib, "ML-DSA-44", "", k->priv, k->privlen,
-                                k->msg, k->msglen, NULL, 0, 0, out);
+                                k->msg, k->msglen, NULL, 0, 0, 0, out);
 }
 
 static long inv_slhdsa(fail_keys_t *k, unsigned char **out)
