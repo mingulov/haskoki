@@ -150,7 +150,7 @@ caseCbcSecretRoundTrips = withKek ckkAes aesCbc $ \c ->
     cut <- unwrap c aesCbc m blob (secretT ckkGenericSecret (Just n))
     assertEqual (label ++ " cut") (Right (Just (material n))) (valueOf cut)
     full <- unwrap c aesCbc m blob (secretT ckkGenericSecret Nothing)
-    assertEqual (label ++ " uncut") (Right (Just padded)) (valueOf full)
+    assertEqual (label ++ " no length") (Left CKR_TEMPLATE_INCOMPLETE) (valueOf full)
 
 -- | The template length selects the key; it cannot cut a whole
 -- block or more, and the key type must be able to have it.
@@ -164,8 +164,21 @@ caseCbcValueLength = withKek ckkAes aesCbc $ \c -> do
   for_ [1, 16, 33, 48] $ \n -> do
     r <- at ckkGenericSecret (Just n)
     assertEqual ("length " ++ show n) (Left CKR_WRAPPED_KEY_LEN_RANGE) r
+  -- Without a length the zero padding does not say where the key
+  -- ends: only a type with one possible length answers.
   aes <- at ckkAes Nothing
-  assertEqual "AES without a length takes all" (Right (Just (material 32))) aes
+  assertEqual "AES-24 or AES-32" (Left CKR_TEMPLATE_INCOMPLETE) aes
+  generic <- at ckkGenericSecret Nothing
+  assertEqual "free length" (Left CKR_TEMPLATE_INCOMPLETE) generic
+  hotp <- at ckkHotp Nothing
+  assertEqual "ranged length" (Left CKR_TEMPLATE_INCOMPLETE) hotp
+  chacha32 <- at ckkChacha20 Nothing
+  assertEqual "ChaCha20 takes its 32" (Right (Just (material 32))) chacha32
+  for_ [(16, ckkAes, Right (Just (material 16))), (48, ckkAes, Left CKR_WRAPPED_KEY_LEN_RANGE),
+        (48, ckkChacha20, Left CKR_WRAPPED_KEY_LEN_RANGE)] $ \(n, kty, want) -> do
+    other <- raw c aesCbc aesCbcMech DirEncrypt (material n)
+    r <- valueOf <$> unwrap c aesCbc (cModel c) other (secretT kty Nothing)
+    assertEqual (show n ++ " bytes, no length") want r
   des3 <- at ckkDes3 Nothing
   assertEqual "DES3 takes its 24" (Right (Just (material 24))) des3
   des <- at ckkDes Nothing

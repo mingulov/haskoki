@@ -12,6 +12,9 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.8.2.0
 - **Keys wrapped with `CKM_AES_CBC` by 0.8.1.0 or older:** unwrap them with
   `CKM_AES_CBC_PAD`, the same IV and no `CKA_VALUE_LEN`. The old format was the one of
   that mechanism.
+- **`CKM_AES_CBC` needs `CKA_VALUE_LEN` to unwrap** AES keys of 24 and 32 bytes and keys
+  of free length (generic secret, HMAC), as the standard says: the zeros do not tell where
+  the key ends. Without it `C_UnwrapKey` answers `CKR_TEMPLATE_INCOMPLETE`.
 - **A renamed token:** 0.8.1.0 and older cannot open a store after `C_InitToken` gave
   a token a new label (`CKR_GENERAL_ERROR` in `C_Initialize`), until the new label is
   in `tokens.labels`. This version can.

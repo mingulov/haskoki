@@ -9,6 +9,9 @@ More bug fixes. Detail in
 
 - `CKM_AES_CBC` wraps keys with zeros up to a full block, as the standard says. Unwrap
   what older versions wrapped with `CKM_AES_CBC_PAD`.
+- `CKM_AES_CBC` unwrap needs `CKA_VALUE_LEN` where the key type has more than one length
+  that fits (AES-192 and AES-256, generic secret, HMAC); without it the answer is
+  `CKR_TEMPLATE_INCOMPLETE`.
 - Seven refusals answer the code of the standard. An unknown key type and parts of a key
   pair on a secret key are refused.
 
