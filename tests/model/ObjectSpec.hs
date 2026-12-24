@@ -52,6 +52,7 @@ import Haskoki.Model
 import Haskoki.Object
   ( decodeHandle
   , encodeTemplate
+  , effectiveAttrs
   , encodeWanted
   , objectVisible
   , readView
@@ -168,6 +169,7 @@ spec = testGroup "objects and attributes"
   , testCase "get-object-size: invisible object refuses" caseObjectSizeInvisibleRefused
   , testCase "set-attributes: label change and token promotion" caseSetAttrFlow
   , testCase "set: a key's subject may change" caseSetKeySubject
+  , testCase "read: SEED, GOST 28147 and IDEA keys have no length" caseNoValueLen
   , testCase "set-attributes: ratchets and atomicity" caseSetAttrRatchets
   , testCase "copy: COPYABLE=false prohibits" caseCopyableGate
   , testCase "destroy: DESTROYABLE=false prohibits" caseDestroyableGate
@@ -3167,6 +3169,21 @@ caseSetAttrFlow = do
   case resolveHandle m3 h of
     Nothing -> assertFailure "handle lost after refused promotion"
     Just ost -> assertEqual "still a session object" (Just sid) (osOwner ost)
+
+-- | The tables of the DES types, SEED and GOST 28147 have no
+-- CKA_VALUE_LEN (IDEA has no table): a key stored without it does
+-- not report it, a key stored with it keeps answering.
+caseNoValueLen :: IO ()
+caseNoValueLen =
+  for_ ["CKK_DES", "CKK_DES2", "CKK_DES3", "CKK_SEED", "CKK_GOST28147", "CKK_IDEA"] $ \name -> do
+    let stored = Map.fromList
+          [ (AttrClass, ValULong (mustClassId "CKO_SECRET_KEY"))
+          , (AttrKeyType, ValULong (mustKeyTypeId name))
+          , (AttrValue, ValBytes (BS.replicate 16 7)) ]
+        len = Map.lookup AttrValueLen . effectiveAttrs
+    assertEqual (T.unpack name ++ " derived") Nothing (len stored)
+    assertEqual (T.unpack name ++ " stored") (Just (ValULong 16))
+      (len (Map.insert AttrValueLen (ValULong 16) stored))
 
 -- | CKA_SUBJECT of a public or private key may change after creation
 -- (PKCS#11 v3.2 Tables 27 and 29, footnote 8). NSS sets it on the

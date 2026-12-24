@@ -539,7 +539,7 @@ static void unwrapped_length(void) {
     CK_KEY_TYPE type;
     CK_ULONG len, want;
   } rows[] = {{CKK_AES, 16, 16}, {CKK_AES, 32, 32}, {CKK_GENERIC_SECRET, 24, 24},
-              {CKK_DES3, 24, 0}};
+              {CKK_DES3, 24, 0}, {CKK_SEED, 16, 0}};
   CK_OBJECT_HANDLE kek = import_key(CKK_AES, value, 16);
   for (size_t i = 0; i < COUNT(rows); i++) {
     CK_OBJECT_HANDLE h = 0, copy = 0;

@@ -264,11 +264,13 @@ effectiveAttrs attrs
     privateKeyDefaultMap = Map.fromList (keyDefaults ++ commonKeyDefaults ++ privateOnlyDefaults)
     secretKeyDefaultMap = Map.fromList
       (keyDefaults ++ commonKeyDefaults ++ secretOnlyDefaults ++ secretLen)
-    -- An unwrapped key is stored without its length. The DES types
-    -- have no @CKA_VALUE_LEN@ (PKCS#11 v3.2 section 6.18).
+    -- An unwrapped key is stored without its length. The DES types,
+    -- SEED and GOST 28147 have no @CKA_VALUE_LEN@ in their tables
+    -- (PKCS#11 v3.2), and IDEA has no table.
     secretLen = case (Map.lookup AttrKeyType attrs, Map.lookup AttrValue attrs) of
       (Just (ValULong k), Just (ValBytes v))
-        | k `notElem` map mustKeyTypeId ["CKK_DES", "CKK_DES2", "CKK_DES3"] ->
+        | k `notElem` map mustKeyTypeId
+            ["CKK_DES", "CKK_DES2", "CKK_DES3", "CKK_SEED", "CKK_GOST28147", "CKK_IDEA"] ->
             [(AttrValueLen, ValULong (fromIntegral (BS.length v)))]
       _ -> []
     publicKeyDefaultMap = Map.fromList (publicKeyDefaults ++ commonKeyDefaults ++ publicOnlyDefaults)
