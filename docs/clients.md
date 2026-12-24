@@ -61,6 +61,24 @@ certificate with `CKA_PRIVATE` true, or a certificate whose private key cannot b
 found without a login (neither the private nor the public key with the same
 `CKA_ID` has `CKA_PRIVATE` false). A program cannot create profile objects.
 
+## Templates of keys
+
+A key can carry templates for the keys that it makes or wraps:
+
+- `CKA_WRAP_TEMPLATE`: `C_WrapKey` refuses a key that does not match with
+  `CKR_KEY_HANDLE_INVALID`. The rules are those of a search, so an attribute that
+  the key does not have, or does not reveal, is a mismatch.
+- `CKA_UNWRAP_TEMPLATE`, `CKA_DERIVE_TEMPLATE`, `CKA_ENCAPSULATE_TEMPLATE` and
+  `CKA_DECAPSULATE_TEMPLATE`: the new key gets these attributes. A template of the
+  caller that wants another value is refused with `CKR_TEMPLATE_INCONSISTENT`.
+
+They are given when the key is made and do not change later. The templates in one
+call have at most 64 attributes and 4 MiB together, and are nested at most four deep.
+
+A key with `CKA_WRAP_WITH_TRUSTED` true can be wrapped only with a key that has
+`CKA_TRUSTED` true (`CKR_KEY_NOT_WRAPPABLE` otherwise), and only the security officer
+sets `CKA_TRUSTED`.
+
 ## Not served
 
 These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.

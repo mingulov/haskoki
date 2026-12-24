@@ -1737,8 +1737,8 @@ caseStandardAttributeDefaults = do
 
 -- | A key object of any key type that stores only its class and type
 -- (as one from an older store may) answers the common attributes of
--- its class (PKCS#11 v3.2 tables 26, 27, 29 and 30). Asking to wrap
--- only with a trusted key is refused: the token does not enforce it.
+-- its class (PKCS#11 v3.2 tables 26, 27, 29 and 30).
+-- @CKA_WRAP_WITH_TRUSTED@ changes from false to true only.
 caseEveryKeyTypeDefaults :: IO ()
 caseEveryKeyTypeDefaults = do
   let common =
@@ -1768,9 +1768,8 @@ caseEveryKeyTypeDefaults = do
       assertEqual (T.unpack cls ++ " " ++ show k ++ ": " ++ show
         [ t | (t, ResUnavailable) <- results ]) CKR_OK code
   (sid, m0) <- openSession seeded
-  (code, _) <- runReject m0 (createReq sid
-    (secretAes (BS.replicate 16 7) ++ [(AttrWrapWithTrusted, ValBool True)]))
-  assertEqual "wrap-with-trusted refused" CKR_TEMPLATE_INCONSISTENT code
+  (code, _) <- runReject m0 (createReq sid [classData, (AttrWrapWithTrusted, ValBool True)])
+  assertEqual "wrap-with-trusted on data" CKR_TEMPLATE_INCONSISTENT code
   -- False is accepted and not kept, on create, copy and set.
   let no = (AttrWrapWithTrusted, ValBool False)
       attrsAfter req model = do
@@ -1785,10 +1784,20 @@ caseEveryKeyTypeDefaults = do
   assertEqual "copy" plain copied
   (_, m2) <- runCommit m1 (setReq sid h [no])
   assertEqual "set" plain (osAttrs <$> resolveHandle m2 h)
-  (setCode, _) <- runReject m1 (setReq sid h [(AttrWrapWithTrusted, ValBool True)])
-  assertEqual "set true refused" CKR_ATTRIBUTE_READ_ONLY setCode
-  (copyCode, _) <- runReject m1 (copyReq sid h [(AttrWrapWithTrusted, ValBool True)])
-  assertEqual "copy true refused" CKR_ATTRIBUTE_READ_ONLY copyCode
+  -- True is kept, and stays.
+  let yes = (AttrWrapWithTrusted, ValBool True)
+      kept = Map.insert AttrWrapWithTrusted (ValBool True) <$> plain
+  (_, _, madeTrue) <- attrsAfter
+    (createReq sid (secretAes (BS.replicate 16 7) ++ [yes])) m0
+  assertEqual "create true" kept madeTrue
+  (_, _, copiedTrue) <- attrsAfter (copyReq sid h [yes]) m1
+  assertEqual "copy true" kept copiedTrue
+  (_, m3) <- runCommit m1 (setReq sid h [yes])
+  assertEqual "set true" kept (osAttrs <$> resolveHandle m3 h)
+  (setCode, _) <- runReject m3 (setReq sid h [no])
+  assertEqual "set false refused" CKR_ATTRIBUTE_READ_ONLY setCode
+  (copyCode, _) <- runReject m3 (copyReq sid h [no])
+  assertEqual "copy false refused" CKR_ATTRIBUTE_READ_ONLY copyCode
 
 -- | A sealed RSA private key withholds every private component in
 -- find, not only the value: a guessed private exponent, prime,

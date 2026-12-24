@@ -193,8 +193,8 @@ caseTemplate :: IO ()
 caseTemplate = guarded "template" $ do
   -- Tag order is the AttributeType enumerant order, pinned stable.
   let tags = [minBound .. maxBound] :: [AttributeType]
-  assertEqual "tag count" 80 (length tags)
-  assertEqual "tag order" [0 .. 79] (map fromEnum tags)
+  assertEqual "tag count" 85 (length tags)
+  assertEqual "tag order" [0 .. 84] (map fromEnum tags)
   assertEqual "class tag" 0 (fromEnum AttrClass)
   assertEqual "label tag" 3 (fromEnum AttrLabel)
   assertEqual "value tag" 5 (fromEnum AttrValue)
@@ -236,6 +236,8 @@ caseTemplate = guarded "template" $ do
   assertEqual "object-id tag" 65 (fromEnum AttrObjectId)
   assertEqual "attr-types tag" 78 (fromEnum AttrAttrTypes)
   assertEqual "profile-id tag" 79 (fromEnum AttrProfileId)
+  assertEqual "wrap-template tag" 80 (fromEnum AttrWrapTemplate)
+  assertEqual "decapsulate-template tag" 84 (fromEnum AttrDecapsulateTemplate)
   -- entry: tag:u8 vlen:u32 value:vlen.
   let tmpl = [(AttrClass, ValULong 4), (AttrLabel, ValBytes "ab")]
       blob = encodeTemplate tmpl

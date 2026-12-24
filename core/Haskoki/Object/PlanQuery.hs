@@ -3,6 +3,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Object.PlanQuery
   ( planFindObjects
+  , matchesTemplate
   , viewForFind
   , readView
   , planGetAttributes
@@ -82,12 +83,12 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
           [ (oid, ost)
           | (oid, ost) <- Map.toAscList (mObjects model)
           , objectVisible st ost
-          , matchAll q ost
+          , matchesTemplate q ost
           ]
         (binds, stored) = assign (mNextHandle model) matches
         outs = stored ++
           [ NativeOutput (RegionHandle "object") (encodeHandle h)
-          | (h, ost) <- profileObjects model (ssSlot st), matchAll q ost ]
+          | (h, ost) <- profileObjects model (ssSlot st), matchesTemplate q ost ]
     in Immediate PreparedCommit
       { pcCode = CKR_OK
       , pcDelta = StateDelta binds
@@ -97,13 +98,6 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
       , pcReasons = ["find matched " ++ show (length outs) ++ " objects"]
       }
   where
-    matchAll :: Map AttributeType AttributeValue -> ObjectState -> Bool
-    matchAll q ost = all hit (Map.toList q)
-      where
-        view = withUniqueId ost (viewForFind (Map.keysSet q) (osAttrs ost))
-        hit (t, _)
-          | t `elem` sealedAttrs, payloadSealed view = False
-        hit (t, v) = Map.lookup t view == Just v
     -- The lowest current handle of every object, built once per search.
     currentHandles :: Map ObjectId ExternalHandle
     currentHandles = Map.fromListWith min
@@ -123,6 +117,16 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
         in ( DeltaBindHandle h oid : binds
            , NativeOutput (RegionHandle "object") (encodeHandle h) : outs
            )
+
+-- | Whether an object has every attribute of a template, as a search
+-- sees it.
+matchesTemplate :: Map AttributeType AttributeValue -> ObjectState -> Bool
+matchesTemplate q ost = all hit (Map.toList q)
+  where
+    view = withUniqueId ost (viewForFind (Map.keysSet q) (osAttrs ost))
+    hit (t, _)
+      | t `elem` sealedAttrs, payloadSealed view = False
+    hit (t, v) = Map.lookup t view == Just v
 
 -- | Key-value projection for reads: 'AttrValue' stores the DER the
 -- engine loads (SPKI or PKCS#8/SEC1), while PKCS#11 defines

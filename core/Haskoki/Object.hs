@@ -49,6 +49,7 @@ module Haskoki.Object
   , planCopyObject
   , planSetAttributes
   , planFindObjects
+  , matchesTemplate
   , planGetAttributes
   , planGetObjectSize
   , readView

@@ -88,9 +88,10 @@ validateTemplate entries = case checkDuplicates entries of
       | Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_SECRET_KEY"))
       , t : _ <- filter (`Map.member` m) keyPairMaterial ->
           Left (TemplateContradiction t)
-      -- Wrapping does not require a trusted key, so a template
-      -- cannot ask for it.
-      | Map.lookup AttrWrapWithTrusted m == Just (ValBool True) ->
+      -- Only a private or a secret key has it.
+      | Map.lookup AttrWrapWithTrusted m == Just (ValBool True)
+      , Map.lookup AttrClass m `notElem`
+          map (Just . ValULong . mustClassId) ["CKO_PRIVATE_KEY", "CKO_SECRET_KEY"] ->
           Left (TemplateContradiction AttrWrapWithTrusted)
       -- Only DH key pair generation takes it (and consumes it);
       -- no object stores it.
@@ -125,14 +126,16 @@ keyPairMaterial =
 
 -- | Without @CKA_WRAP_WITH_TRUSTED=false@: no object keeps it, so the
 -- class default answers and stores stay readable by releases that do
--- not know the attribute. True is left in, to be refused. An object
+-- not know the attribute. On an object that has true it is left in, to
+-- be refused. An object
 -- (first argument) without a check value ignores one in a template
 -- (PKCS#11 v3.2 section 4.11).
 dropUnkept
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Map AttributeType AttributeValue
 dropUnkept object = Map.filterWithKey
-  (\t v -> (t, v) /= (AttrWrapWithTrusted, ValBool False)
+  (\t v -> ((t, v) /= (AttrWrapWithTrusted, ValBool False)
+      || Map.lookup t object == Just (ValBool True))
     && (t /= AttrCheckValue || ownsCheckValue object))
 
 -- | Secret keys and certificates have a @CKA_CHECK_VALUE@.

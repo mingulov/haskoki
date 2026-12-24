@@ -24,6 +24,7 @@ module Haskoki.Attribute
   , Shape (..)
   , shapeOf
   , shapeMatches
+  , templateAttrs
   , hasTextContract
   , decodeTextAttribute
   ) where
@@ -131,6 +132,11 @@ data AttributeType
   | AttrAcIssuer
   | AttrAttrTypes
   | AttrProfileId
+  | AttrWrapTemplate
+  | AttrUnwrapTemplate
+  | AttrDeriveTemplate
+  | AttrEncapsulateTemplate
+  | AttrDecapsulateTemplate
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -369,6 +375,18 @@ shapeOf t = case t of
   AttrAcIssuer -> ShapeBytes
   AttrAttrTypes -> ShapeBytes
   AttrProfileId -> ShapeULong
+  AttrWrapTemplate -> ShapeBytes
+  AttrUnwrapTemplate -> ShapeBytes
+  AttrDeriveTemplate -> ShapeBytes
+  AttrEncapsulateTemplate -> ShapeBytes
+  AttrDecapsulateTemplate -> ShapeBytes
+
+-- | The attributes whose value is a template. The model keeps it as the
+-- bytes of 'Haskoki.Object.encodeTemplate', sorted by attribute.
+templateAttrs :: [AttributeType]
+templateAttrs =
+  [ AttrWrapTemplate, AttrUnwrapTemplate, AttrDeriveTemplate
+  , AttrEncapsulateTemplate, AttrDecapsulateTemplate ]
 
 -- | Whether a value carries its type's shape. The template
 -- wrong-type gate ('Haskoki.Object.validateTemplate' refuses
@@ -522,6 +540,11 @@ attributeTypeByName name = case name of
   "CKA_AC_ISSUER" -> Just AttrAcIssuer
   "CKA_ATTR_TYPES" -> Just AttrAttrTypes
   "CKA_PROFILE_ID" -> Just AttrProfileId
+  "CKA_WRAP_TEMPLATE" -> Just AttrWrapTemplate
+  "CKA_UNWRAP_TEMPLATE" -> Just AttrUnwrapTemplate
+  "CKA_DERIVE_TEMPLATE" -> Just AttrDeriveTemplate
+  "CKA_ENCAPSULATE_TEMPLATE" -> Just AttrEncapsulateTemplate
+  "CKA_DECAPSULATE_TEMPLATE" -> Just AttrDecapsulateTemplate
   _ -> Nothing
 
 -- | 8-byte big-endian decoding; total over 8-byte inputs (only

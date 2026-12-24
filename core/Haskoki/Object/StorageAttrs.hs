@@ -164,12 +164,17 @@ stampUsageDefaults attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyT
 -- reports.
 privateOnlyDefaults, secretOnlyDefaults, publicOnlyDefaults
   :: [(AttributeType, AttributeValue)]
-privateOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
+privateOnlyDefaults = none
+  [AttrSubject, AttrUnwrapTemplate, AttrDeriveTemplate, AttrDecapsulateTemplate] ++ falseFlags
   (AttrAlwaysAuthenticate : AttrWrapWithTrusted : map fst (classUsage ckoPrivateKey))
-secretOnlyDefaults = falseFlags
+secretOnlyDefaults = none [AttrWrapTemplate, AttrUnwrapTemplate, AttrDeriveTemplate] ++ falseFlags
   (AttrTrusted : AttrWrapWithTrusted : map fst (classUsage ckoSecretKey))
-publicOnlyDefaults = (AttrSubject, ValBytes BS.empty) : falseFlags
+publicOnlyDefaults = none [AttrSubject, AttrWrapTemplate, AttrEncapsulateTemplate] ++ falseFlags
   (AttrTrusted : map fst (classUsage ckoPublicKey))
+
+-- | Empty: no subject, or a template that asks for nothing.
+none :: [AttributeType] -> [(AttributeType, AttributeValue)]
+none = Map.toList . empties
 
 falseFlags :: [AttributeType] -> [(AttributeType, AttributeValue)]
 falseFlags ts = [(t, ValBool False) | t <- ts]

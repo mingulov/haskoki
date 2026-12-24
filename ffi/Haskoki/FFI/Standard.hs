@@ -301,8 +301,9 @@ import Haskoki.Attribute
   , attributeTypeByName
   , maxAttributeBytes
   , shapeMatches
+  , templateAttrs
   )
-import Haskoki.Attribute.Generated (attributeNameById)
+import Haskoki.Attribute.Generated (attributeNameById, generatedAttributes)
 import Haskoki.Der
   ( RsaCrt (..)
   , curveTable
@@ -373,7 +374,7 @@ import Haskoki.FFI.MessageParams
   , MsgParamError (MsgInitBare)
   , readAeadParams
   )
-import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
+import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), ckAttrSize, expandTemplates, masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
 import Haskoki.Model
   ( Model (..)
   , HandleBinding (..)
@@ -405,7 +406,7 @@ import Haskoki.Snapshot
   , sealSnapshot
   , unsealSnapshot
   )
-import Haskoki.Object (ImportCheck (..), importCheck, maxTemplateEntries, objectVisible, resolveHandle)
+import Haskoki.Object (ImportCheck (..), encodeTemplate, importCheck, maxTemplateEntries, objectVisible, parseTemplate, resolveHandle)
 import Haskoki.Operation
   ( CryptoEffect (..)
   , dualOf
@@ -482,6 +483,7 @@ import Haskoki.Operation.KeyManagement
   , planWrapKey
   , workFunction
   )
+import Haskoki.Operation.KeyManagement.KeyTemplate (obeyWrapTemplate, withKeyTemplate, wrapTemplateNames)
 import Haskoki.Operation.Kem
   ( kemAlgOfKey
   , planKemDecaps
@@ -1639,18 +1641,17 @@ data FrameError
 -- inventory; values decode in caller-native order (little-endian
 -- @CK_ULONG@, one-byte @CK_BBOOL@, raw bytes).
 parseTemplateFrame :: ByteString -> Either FrameError [(AttributeType, AttributeValue)]
-parseTemplateFrame = parseTemplateFrameWith decodeFrameRecords
+parseTemplateFrame bs = frameRecords bs >>= decodeFrameRecords
 
-parseTemplateFrameWith
-  :: ([(Word64, ByteString)] -> Either FrameError a) -> ByteString -> Either FrameError a
-parseTemplateFrameWith decode bs = case takeU64le bs of
+frameRecords :: ByteString -> Either FrameError [(Word64, ByteString)]
+frameRecords bs = case takeU64le bs of
   Nothing -> Left FrameTruncated
   Just (n, rest)
     | n > maxTemplateAttrs -> Left FrameTooManyAttrs
     | otherwise -> case takeRecords (fromIntegral n) rest of
         Nothing -> Left FrameTruncated
         Just (entries, trailing)
-          | BS.null trailing -> decode entries
+          | BS.null trailing -> Right entries
           | otherwise -> Left FrameTruncated
   where
     takeRecords :: Int -> ByteString -> Maybe ([(Word64, ByteString)], ByteString)
@@ -1665,10 +1666,6 @@ parseTemplateFrameWith decode bs = case takeU64le bs of
           let (val, r3) = BS.splitAt len r2
           (more, r4) <- takeRecords (k - 1) r3
           pure ((t, val) : more, r4)
-
--- | 'parseTemplateFrame' for a template that creates an object.
-parseCreationFrame :: ByteString -> Either FrameError [(AttributeType, AttributeValue)]
-parseCreationFrame = parseTemplateFrameWith decodeCreationRecords
 
 -- | Decode the records of a template that creates an object. The token
 -- assigns @CKA_UNIQUE_ID@ itself (PKCS#11 v3.2 section 4.4.1).
@@ -1713,9 +1710,16 @@ takeU64le bs
 -- longs are 8-byte little-endian over the whole 'Word64' domain,
 -- byte arrays are raw bytes bounded by 'maxAttributeBytes'.
 -- 'AttrEcParams' additionally maps DER curve OIDs to engine curve
--- names ('ecParamsFromWire').
+-- names ('ecParamsFromWire'), and a template arrives as a frame of its
+-- own ('expandTemplates').
 decodeNativeValue :: AttributeType -> ByteString -> Maybe AttributeValue
 decodeNativeValue t bs
+  | t `elem` templateAttrs = if BS.null bs then Just (ValBytes bs) else
+      case parseTemplateFrame bs of
+        Right entries
+          | m <- Map.fromList entries, Map.size m == length entries ->
+              Just (ValBytes (encodeTemplate (Map.toAscList m)))
+        _ -> Nothing
   | shapeMatches t (ValBool False) = case BS.unpack bs of
       [0] -> Just (ValBool False)
       [1] -> Just (ValBool True)
@@ -3590,6 +3594,11 @@ nativeEncodeAttr t v = case v of
   ValBytes bs ->
     if t == AttrEcParams then ecParamsToWire bs else bs
 
+-- | The number of each attribute in the header.
+attributeIds :: Map AttributeType Word64
+attributeIds = Map.fromList
+  [(t, w) | (w, name, _) <- generatedAttributes, Just t <- [attributeTypeByName name]]
+
 -- | Convert one canonical engine output value (big-endian
 -- @CK_ULONG@, one-byte booleans, raw bytes) to caller-native
 -- order for its owning type. Anything off-shape fails closed.
@@ -3629,20 +3638,23 @@ maxFrameBytes = 16777216 + 8 + 16 * 64
 
 -- | Read and parse one template frame from C.
 readFrame :: Ptr Word8 -> CULong -> IO (Either FrameError [(AttributeType, AttributeValue)])
-readFrame = readFrameWith parseTemplateFrame
+readFrame = readFrameWith decodeFrameRecords
 
 -- | 'readFrame' for a template that creates an object.
 readCreationFrame :: Ptr Word8 -> CULong -> IO (Either FrameError [(AttributeType, AttributeValue)])
-readCreationFrame = readFrameWith parseCreationFrame
+readCreationFrame = readFrameWith decodeCreationRecords
 
 readFrameWith
-  :: (ByteString -> Either FrameError a) -> Ptr Word8 -> CULong -> IO (Either FrameError a)
-readFrameWith parse p (CULong len)
+  :: ([(Word64, ByteString)] -> Either FrameError a) -> Ptr Word8 -> CULong -> IO (Either FrameError a)
+readFrameWith decode p (CULong len)
   | p == nullPtr && len /= 0 = pure (Left FrameTruncated)
   | len > maxFrameBytes = pure (Left FrameTruncated)
   | otherwise = do
       bs <- BS.packCStringLen (castPtr p, fromIntegral len)
-      pure (parse bs)
+      case frameRecords bs of
+        Left ferr -> pure (Left ferr)
+        Right records -> maybe (Left (FrameBadValue AttrWrapTemplate)) decode
+          <$> expandTemplates records
 
 -- | Decode the single handle output of a create/copy plan.
 decodeOneHandle :: [NativeOutput] -> Maybe Word64
@@ -3858,7 +3870,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
         m0 <- snapshotModel (siEnv inst)
         rule <- (`attributeAnswer` ckaId) <$>
           liveSettings inst (ssSlot <$> lookupSession m0 sid)
-        real <- case attributeNameById ckaId >>= attributeTypeByName of
+        real <- case known of
           Just t -> do
             m <- withComputed inst [t] (Just (CULong o)) m0
             readAttr inst m t
@@ -3873,10 +3885,13 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
           (Right _, Just (AnswerValue v)) -> writeAttrBytes pValue pLen v
           (Right (Right v), Just (AnswerLength n)) ->
             writeAttrBytes pValue pLen (stretch n v)
-          (Right (Right v), Nothing) -> writeAttrBytes pValue pLen v
+          (Right (Right v), Nothing)
+            | Just t <- known, t `elem` templateAttrs -> writeTemplate pValue pLen v
+            | otherwise -> writeAttrBytes pValue pLen v
           (Right (Left code), _) -> unavailable code
   where
     sid = SessionId (fromIntegral h)
+    known = attributeNameById ckaId >>= attributeTypeByName
     unavailable code = poke pLen (CULong maxBound) >> pure code
     -- Tells std_GetAttributeValue to leave the rest of the template alone.
     attrStop = CULong maxBound
@@ -3911,6 +3926,29 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
             CKR_ATTRIBUTE_TYPE_INVALID -> Right (Left ckrAttrTypeInvalid)
             code -> Left (stdRvOf code)
         Execute _ _ -> pure (Left ckrGeneralError)
+    -- A template goes into an array of CK_ATTRIBUTE. The caller has set
+    -- the pointer and the length of each element, as for the call itself.
+    writeTemplate :: Ptr Word8 -> Ptr CULong -> ByteString -> IO CULong
+    writeTemplate pv pl bytes = case parseTemplate bytes of
+      Nothing -> pure ckrGeneralError
+      Just entries -> do
+        let need = fromIntegral (length entries * ckAttrSize)
+        CULong cap <- peek pl
+        if pv == nullPtr
+          then poke pl (CULong need) >> pure ckrOk
+          else if cap < need
+            then poke pl (CULong maxBound) >> pure ckrBufferTooSmall
+            else do
+              poke pl (CULong need)
+              rvs <- forM (zip [0 ..] entries) $ \(i, (t, v)) -> do
+                let el = pv `plusPtr` (i * ckAttrSize)
+                pokeByteOff el 0 (CULong (Map.findWithDefault maxBound t attributeIds))
+                inner <- peekByteOff el 8
+                let innerLen = el `plusPtr` 16
+                case v of
+                  ValBytes b | t `elem` templateAttrs -> writeTemplate inner innerLen b
+                  _ -> writeAttrBytes inner innerLen (nativeEncodeAttr t v)
+              pure (if all (== ckrOk) rvs then ckrOk else ckrBufferTooSmall)
     writeAttrBytes :: Ptr Word8 -> Ptr CULong -> ByteString -> IO CULong
     writeAttrBytes pv pl native = do
       let need = fromIntegral (BS.length native) :: Word64
@@ -7285,7 +7323,8 @@ haskokiStdEncapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
                         kh = ExternalHandle (fromIntegral keyH)
                     m <- snapshotModel (siEnv inst)
                     rv <- runEncapsPlan inst m st
-                      (planKemEncaps m st mid kh (kemAlgOfKey m kh) entries intent)
+                      (withKeyTemplate AttrEncapsulateTemplate m st kh [entries] $ \merged ->
+                        planKemEncaps m st mid kh (kemAlgOfKey m kh) (concat merged) intent)
                       pOut pLen phKey
                     -- Successful NULL/short queries answer lengths
                     -- without crypto; refused queries report through
@@ -7324,7 +7363,8 @@ haskokiStdDecapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
                             kh = ExternalHandle (fromIntegral keyH)
                         m <- snapshotModel (siEnv inst)
                         eHs <- runKeyPlan inst m st
-                          (planKemDecaps m st mid kh (kemAlgOfKey m kh) ct entries)
+                          (withKeyTemplate AttrDecapsulateTemplate m st kh [entries] $
+                            planKemDecaps m st mid kh (kemAlgOfKey m kh) ct . concat)
                         case eHs of
                           Left rv ->
                             usdtTerminalKey inst F_DecapsulateKey mid BS.empty (Just kh) rv
@@ -7423,6 +7463,15 @@ runWrapPlan inst m st kp pOut pLen = case kp of
     m2 <- snapshotModel (siEnv inst)
     publishWrapResult inst (finishWork m2 st pw res) pOut pLen
 
+-- | 'obeyWrapTemplate' with the computed attributes of the target that
+-- the template of the wrapping key names.
+wrapTemplateCheck
+  :: StdInstance -> Model -> SessionState -> Word64 -> Word64 -> IO (KeyPlan -> KeyPlan)
+wrapTemplateCheck inst m st wrapH targetH = do
+  let wh = ExternalHandle (fromIntegral wrapH)
+  filled <- withComputed inst (wrapTemplateNames m st wh) (Just (CULong targetH)) m
+  pure (obeyWrapTemplate filled st wh (ExternalHandle (fromIntegral targetH)))
+
 -- | Wrap one key: the mechanism parameters ride the raw block
 -- (an IV for AES-CBC, empty for v1.5, the native OAEP struct
 -- normalized to the canonical codec); a NULL out-buffer queries
@@ -7446,7 +7495,8 @@ haskokiStdWrapKey ctx h (CULong mech) pIv (CULong ivLen)
                 mid = MechanismId (fromIntegral mech)
             params <- normalizeMechParams mid pIv ivLen raw
             m <- snapshotModel (siEnv inst)
-            let plan = planWrapKey m st mid params
+            obeyed <- wrapTemplateCheck inst m st wrapH targetH
+            let plan = obeyed $ planWrapKey m st mid params
                   (ExternalHandle (fromIntegral wrapH))
                   (ExternalHandle (fromIntegral targetH)) intent
             rv <- runWrapPlan inst m st plan pOut pLen
@@ -7486,7 +7536,8 @@ haskokiStdWrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen)
                     mid = MechanismId (fromIntegral mech)
                 params <- normalizeMechParams mid pIv ivLen raw
                 m <- snapshotModel (siEnv inst)
-                let plan = planAuthWrapKey m st mid params
+                obeyed <- wrapTemplateCheck inst m st wrapH targetH
+                let plan = obeyed $ planAuthWrapKey m st mid params
                       (ExternalHandle (fromIntegral wrapH))
                       (ExternalHandle (fromIntegral targetH)) aad intent
                 rv <- runWrapPlan inst m st plan pOut pLen
@@ -7523,9 +7574,10 @@ haskokiStdUnwrapKey ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
                     let mid = MechanismId (fromIntegral mech)
                     params <- normalizeMechParams mid pIv ivLen raw
                     m <- snapshotModel (siEnv inst)
-                    let plan = planUnwrapKey (envRules (siEnv inst)) m st
-                          mid params
-                          (ExternalHandle (fromIntegral wrapH)) blob entries
+                    let plan = withKeyTemplate AttrUnwrapTemplate m st
+                          (ExternalHandle (fromIntegral wrapH)) [entries] $
+                          planUnwrapKey (envRules (siEnv inst)) m st mid params
+                            (ExternalHandle (fromIntegral wrapH)) blob . concat
                         fid = keyPlanFunction F_UnwrapKey plan
                     eHs <- runKeyPlan inst m st plan
                     let wh = ExternalHandle (fromIntegral wrapH)
@@ -7569,9 +7621,10 @@ haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong 
                         let mid = MechanismId (fromIntegral mech)
                         params <- normalizeMechParams mid pIv ivLen raw
                         m <- snapshotModel (siEnv inst)
-                        let plan = planAuthUnwrapKey (envRules (siEnv inst)) m st
-                              mid params
-                              (ExternalHandle (fromIntegral wrapH)) blob aad entries
+                        let plan = withKeyTemplate AttrUnwrapTemplate m st
+                              (ExternalHandle (fromIntegral wrapH)) [entries] $
+                              planAuthUnwrapKey (envRules (siEnv inst)) m st mid params
+                                (ExternalHandle (fromIntegral wrapH)) blob aad . concat
                             fid = keyPlanFunction F_UnwrapKeyAuthenticated plan
                         eHs <- runKeyPlan inst m st plan
                         let wh = ExternalHandle (fromIntegral wrapH)
@@ -7636,9 +7689,10 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
                    Left rv -> pure rv
                    Right (blob, extraTmpls, wb) -> do
                     m <- snapshotModel (siEnv inst)
-                    let plan = planDerive (envRules (siEnv inst)) m st mid
-                          (ExternalHandle (fromIntegral baseH))
-                          (encodeDeriveParams blob (entries : extraTmpls))
+                    let plan = withKeyTemplate AttrDeriveTemplate m st
+                          (ExternalHandle (fromIntegral baseH)) (entries : extraTmpls) $
+                          planDerive (envRules (siEnv inst)) m st mid
+                            (ExternalHandle (fromIntegral baseH)) . encodeDeriveParams blob
                     case wb of
                       WbKeyMat slots -> do
                         eOut <- runKeyPlanFull inst m st plan
@@ -7849,11 +7903,14 @@ haskokiStdDeriveHkdf ctx h (CULong mech) pInfo (CULong infoLen)
                 if mid /= hkdfDeriveMech && mid /= hkdfDataMech
                   then pure (stdRvOf CKR_MECHANISM_INVALID)
                   else do
-                    eHs <- runKeyPlan inst m st
-                      (planDerive (envRules (siEnv inst)) m st mid
-                        (ExternalHandle (fromIntegral baseH))
-                        (encodeDeriveParams
-                          (encodeHkdfInfo (fromIntegral prf) (fromIntegral mode) salt info) [entries]))
+                    let planned = planDerive (envRules (siEnv inst)) m st mid
+                          (ExternalHandle (fromIntegral baseH)) . encodeDeriveParams
+                            (encodeHkdfInfo (fromIntegral prf) (fromIntegral mode) salt info)
+                    -- The template is for keys; HKDF-DATA makes a data object.
+                    eHs <- runKeyPlan inst m st $ if mid == hkdfDataMech
+                      then planned [entries]
+                      else withKeyTemplate AttrDeriveTemplate m st
+                        (ExternalHandle (fromIntegral baseH)) [entries] planned
                     let bh = ExternalHandle (fromIntegral baseH)
                     case eHs of
                       Left rv -> usdtTerminalKey inst F_DeriveKey mid BS.empty (Just bh) rv
