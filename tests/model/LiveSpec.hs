@@ -4,9 +4,10 @@ driven by @tests/c/consumer_live_control.c@.
 -}
 module LiveSpec (spec) where
 
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, nub)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import System.Directory (getTemporaryDirectory, removeFile, renameFile)
 import System.IO (hClose, openTempFile)
 import Test.Tasty (TestTree, testGroup)
@@ -25,6 +26,7 @@ spec = testGroup "Live control"
   , testCase "a slot table replaces what it names" caseSlots
   , testCase "answers: attributes, mechanisms, lengths" caseAnswers
   , testCase "command-line values" caseSet
+  , testCase "sessions dropped again and again" caseDrop
   , testCase "the watch: absent, new, bad and removed files" caseWatch
   , testCase "control.file is off by default and never empty" caseConfig
   ]
@@ -298,6 +300,21 @@ caseSet = do
   refused (Just 2) ("write_protected", "true")
   mapM_ (refused Nothing)
     [("nonsense", "1"), ("write_protected", "yes"), ("drop_sessions", "x"), ("fail", "C_Sign"), ("max_sessions", "0")]
+
+-- | Each time another value for every slot that is meant, and the same for
+-- the others.
+caseDrop :: Assertion
+caseDrop = do
+  let again slot clock s = either error id (dropAgain [0, 1] slot clock s)
+      view s = [fromMaybe 0 (lsDropSessions (forSlot (Just n) s)) | n <- [0, 1]]
+      start = either error id (parseLive [0, 1] "fail = [\"C_Sign:1:CKR_DEVICE_ERROR\"]\ndrop_sessions = 7\n")
+      steps = scanl (\s (slot, clock) -> again slot clock s) start
+        [(Nothing, 6), (Nothing, 20), (Just 1, 21), (Just 1, 21), (Nothing, 22), (Just 0, 5000000000000)]
+  assertEqual "values" [[7, 7], [8, 8], [21, 21], [21, 22], [21, 23], [24, 24]] (map view (take 6 steps))
+  assertBool "in range" (all (\n -> n >= 1 && n <= 1000000000) (view (last steps)))
+  assertEqual "nothing else changes" [lsFail start] (nub (map lsFail steps))
+  assertEqual "no empty table stays" noEffects { lsDropSessions = Just 3 }
+    (again Nothing 2 (again (Just 1) 1 noEffects))
 
 caseWatch :: Assertion
 caseWatch = do

@@ -286,6 +286,14 @@ caseLive = bracket create removeDirectoryRecursive $ \dir -> do
   assertEqual "a refused value leaves the file alone" text after
   ok "set for one slot" ["set", "--slot", "0", "output", "C_Sign:longer:8"]
     "[slot.0]\noutput = [\"C_Sign:longer:8\"]"
+  ok "drop sessions" ["drop-sessions"] "\ndrop_sessions = "
+  dropped <- BC8.unpack <$> BS.readFile file
+  ok "drop them again" ["drop-sessions"] "\ndrop_sessions = "
+  ok "of one slot" ["drop-sessions", "--slot", "0"] "[slot.0]\noutput = [\"C_Sign:longer:8\"]\ndrop_sessions = "
+  droppedMore <- BC8.unpack <$> BS.readFile file
+  let values = filter ("drop_sessions" `isInfixOf`) . lines
+  assertBool "other values" (all (`notElem` values droppedMore) (values dropped) && length (values droppedMore) == 2)
+  refused "drop sessions of no slot" ["drop-sessions", "--slot", "1"] "no such slot"
   refused "a slot the module does not have" ["set", "--slot", "1", "write_protected", "true"]
     "no such slot"
   refused "a bound for one slot" ["set", "--slot", "0", "max_objects", "5"] "whole module"

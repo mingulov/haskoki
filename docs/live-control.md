@@ -22,7 +22,7 @@ Without `control.file` nothing is looked at.
 | `output = ["C_Sign:flip"]` | The call gives out something wrong, see [wrong answers](#wrong-answers). |
 | `crash = ["C_Sign:3"]` | The process that loaded the module ends at the third `C_Sign`, with `SIGABRT`. |
 | `delay_ms = ["C_Sign:500"]` | Every `C_Sign` starts 500 ms later. Other threads go on. |
-| `drop_sessions = 1` | Closes all sessions once. Write another number to do it again. |
+| `drop_sessions = 1` | Closes all sessions once. Write another number to do it again, or use `haskoki-ctl live drop-sessions`, which finds a new one each time. |
 | `token_present = false` | Pulls the token: sessions are gone, `C_GetTokenInfo` returns `CKR_TOKEN_NOT_PRESENT`, `C_WaitForSlotEvent` reports the slot. `true` puts it back. |
 | `max_sessions = 2`, `max_objects = 10` | Replace `limits.sessions` and `limits.objects`. See [limits and PIN states](#limits-and-pin-states). |
 | `pin_change_required = true` | The user PIN has to be changed. |
@@ -146,7 +146,7 @@ a shorter `C_GetMechanismList`. The settings that are not rules, such as
 my-server --pkcs11-module libhaskoki.so &   # signs with a key on the token
 curl https://localhost:8443/                # works
 
-haskoki-ctl live set drop_sessions 1
+haskoki-ctl live drop-sessions
 curl https://localhost:8443/                # a good client logs in again
 # OpenSSL with pkcs11-provider does not: restart that server.
 
@@ -159,8 +159,9 @@ haskoki-ctl live clear
 ```
 
 `set KEY VALUE` changes one setting (separate list entries with commas; an empty
-value removes it), `set --slot 1 KEY VALUE` changes it for one token, `show`
-prints the file, `clear` removes it. If you write the file yourself, write a
+value removes it), `set --slot 1 KEY VALUE` changes it for one token, `drop-sessions` closes the
+sessions of the clients each time it runs (with `--slot 1` those on one token),
+`show` prints the file, `clear` removes it. If you write the file yourself, write a
 new one and rename it over the old one.
 
 ## Good to know
