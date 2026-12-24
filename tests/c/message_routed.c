@@ -1305,12 +1305,13 @@ static void aead_kat_legs(MessageApi *a, const AeadKat *k) {
   rv(k->name,"usage-encrypt",a->C_MessageEncryptInit(s,&m,unusable),CKR_KEY_FUNCTION_NOT_PERMITTED);
   rv(k->name,"usage-decrypt",a->C_MessageDecryptInit(s,&m,unusable),CKR_KEY_FUNCTION_NOT_PERMITTED);
 
-  /* The init takes the structure of the message functions. */
+  /* The init takes the structure of the message functions. On the code for an
+   * init without parameters NSS uses C_EncryptInit for each message. */
   m.ulParameterLen=size-1;
   rv(k->name,"init-size",a->C_MessageEncryptInit(s,&m,h),CKR_MECHANISM_PARAM_INVALID);
   m.pParameter=NULL; m.ulParameterLen=0;
-  rv(k->name,"init-none",a->C_MessageEncryptInit(s,&m,h),CKR_MECHANISM_PARAM_INVALID);
-  rv(k->name,"init-none-decrypt",a->C_MessageDecryptInit(s,&m,h),CKR_MECHANISM_PARAM_INVALID);
+  rv(k->name,"init-none",a->C_MessageEncryptInit(s,&m,h),CKR_MECHANISM_INVALID);
+  rv(k->name,"init-none-decrypt",a->C_MessageDecryptInit(s,&m,h),CKR_MECHANISM_INVALID);
   m.pParameter=&p; m.ulParameterLen=size;
 
   /* One call. A query and a small buffer use up nothing. */
