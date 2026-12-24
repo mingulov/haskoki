@@ -4,8 +4,9 @@ exit codes (0 completed with nothing refused, 1 diagnosed refusal,
 lives in "Haskoki.Runtime.Storage.Preflight".
 -}
 module Haskoki.Ctl.Store
-  ( storeCheckCommand
-  , storeMigrateCommand
+  ( storeCheck
+  , storeMigrate
+  , storeUnlock
   , storeMigrateCommandWith
   , storeProblem
   , renderUnexpectedFailure
@@ -16,39 +17,22 @@ import Control.Exception (AsyncException (..), displayException, IOException, So
 import Data.Bifunctor (first)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (intercalate, isPrefixOf)
-import qualified Data.Map.Strict as Map
-import Data.Map.Strict (Map)
+import Data.Maybe (fromMaybe)
 import qualified Database.SQLite3 as S
 import System.Directory (doesDirectoryExist)
 import System.FilePath (takeDirectory)
 import System.IO (hFlush, stdout)
 import System.Posix.Files (fileAccess, fileExist)
 
+import Haskoki.Ctl.Args
 import Haskoki.Runtime.Catalog (demoCredentialIds, desiredTokens, renderDemoPinWarning)
-import Haskoki.Runtime.Config (Config (..), Limits (..), StorageCfg (..), StorageKind (..), loadConfigFile, renderConfigError)
+import Haskoki.Runtime.Config (Config (..), Limits (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage (DesiredToken (..), StoreError (..), renderIdentityRefusal)
 import Haskoki.Runtime.Storage.Preflight
 import Haskoki.Runtime.Storage.SQLite
-  ( OwnerState (..), StoreSnapshot (..), readStoreSnapshotAllowCold, resolveStoreSpelling
-  , resolveStoreSpellingTracked, sqliteSchemaVersion )
+  ( OwnerState (..), StoreSnapshot (..), ownedDbMatches, readStoreSnapshotAllowCold, resolveStoreSpelling
+  , resolveStoreSpellingTracked, sqliteSchemaVersion, unlockOwned, withOwnedStoreFile )
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
-
--- | Exactly the named flags, each once, each with a value.
-strictFlags :: [String] -> [String] -> Either String (Map String String)
-strictFlags names = go Map.empty
-  where
-    go acc [] = case [n | n <- names, n `Map.notMember` acc] of
-      [] -> Right acc
-      missing -> Left ("missing " ++ unwords missing)
-    go acc (k : rest)
-      | k `notElem` names = Left ("unknown argument " ++ show k)
-      | k `Map.member` acc = Left ("repeated " ++ k)
-      | otherwise = case rest of
-          (v : rest') | not (null v) -> go (Map.insert k v acc) rest'
-          _ -> Left (k ++ " needs a value")
-
-checkUsage :: String
-checkUsage = "usage: haskoki-ctl store check --path FILE --config FILE\n"
 
 line :: (String, String) -> String
 line (tag, detail) = tag ++ ": " ++ detail ++ "\n"
@@ -113,7 +97,7 @@ trySync act = do
 
 -- | An interrupt anywhere in the check command is exit 130 with a
 -- fixed line, never a verdict. Any other async exception propagates.
-onCheckInterrupt :: AsyncException -> IO (Int, String, String)
+onCheckInterrupt :: AsyncException -> IO Result
 onCheckInterrupt UserInterrupt =
   pure (130, "", line ("check-interrupted", "no verdict; rerun store check"))
 onCheckInterrupt e = throwIO e
@@ -122,42 +106,48 @@ onCheckInterrupt e = throwIO e
 -- fixed line, never a migration outcome. The cold-journal clearing
 -- line rides along once the flag is set (not in the unlink-to-flag
 -- window). Any other async exception propagates.
-onMigrateInterrupt :: String -> AsyncException -> IO (Int, String, String)
+onMigrateInterrupt :: String -> AsyncException -> IO Result
 onMigrateInterrupt coldLine UserInterrupt =
   pure (130, coldLine, line ("migrate-interrupted", "store state unknown; run store check"))
 onMigrateInterrupt _ e = throwIO e
 
-storeCheckCommand :: [String] -> IO (Int, String, String)
-storeCheckCommand args0 =
-  (case strictFlags ["--path", "--config"] args0 of
-    Left why -> pure (2, "", "store check: " ++ why ++ "\n" ++ checkUsage)
-    Right fl -> case (Map.lookup "--path" fl, Map.lookup "--config" fl) of
-      (Just path, Just cfgPath) -> do
-        eCfg <- loadConfigFile cfgPath
-        case eCfg of
-          Left err -> pure (1, "", line ("config-invalid", renderConfigError cfgPath err))
-          Right cfg -> do
-            -- The spelling check precedes the config select: a
-            -- --path the opener would refuse reports the precise
-            -- spelling refusal, never a config-mismatch masking
-            -- it. The select then runs on the operator's
-            -- spelling (decoded inside), so mismatches name
-            -- what was passed.
-            eSpelling <- resolveStoreSpelling path
-            case eSpelling of
-              Left r -> pure (1, "", line ("store-spelling", renderSpellingRefusal r path))
-              Right eff -> do
-                sel <- configSelectsStore eff path cfg
-                case sel of
-                  Left r -> pure (1, "", line ("config-mismatch", renderPreflightRefusal r))
-                  -- The select accepted the resolved spelling,
-                  -- so the probe runs on it (inspect already
-                  -- reports the resolved target); the hint
-                  -- replays the operator's spelling, so the
-                  -- printed command selects exactly as this
-                  -- one did.
-                  Right () -> checkSelected eff path cfgPath cfg
-      _ -> pure (2, "", checkUsage)) `catch` onCheckInterrupt
+pathOption :: Option
+pathOption = Option "--path" "FILE" False False "the store file (the one of the configuration)"
+
+storeCheck :: Command
+storeCheck = Command
+  { cName = ["store", "check"]
+  , cWords = ""
+  , cConfig = True
+  , cOptions = [pathOption]
+  , cAbout = "look whether a store fits its configuration, without a change"
+  , cMore = ["For a store that no program uses. config check also takes one in use."]
+  , cRun = \args -> withStore storeCheck args check `catch` onCheckInterrupt
+  }
+  where
+    check cfgPath path cfg = do
+      -- The spelling check precedes the config select: a --path the
+      -- opener would refuse reports the precise spelling refusal, never
+      -- a config-mismatch masking it.
+      eSpelling <- resolveStoreSpelling path
+      case eSpelling of
+        Left r -> pure (1, "", line ("store-spelling", renderSpellingRefusal r path))
+        Right eff -> do
+          sel <- configSelectsStore eff path cfg
+          case sel of
+            Left r -> pure (1, "", line ("config-mismatch", renderPreflightRefusal r))
+            -- The probe runs on the resolved spelling; the hint replays
+            -- the operator's, so the printed command selects exactly as
+            -- this one did.
+            Right () -> checkSelected eff path cfgPath cfg
+
+-- | The configuration, and the store that @--path@ or the configuration names.
+withStore :: Command -> Given -> (FilePath -> FilePath -> Config -> IO Result) -> IO Result
+withStore command args act = withConfig command args $ \cfgPath cfg ->
+  case (given "--path" args, scPath (cfgStorage cfg)) of
+    (Just path, _) -> act cfgPath path cfg
+    (_, Just path) -> act cfgPath path cfg
+    _ -> refused "no-store" (cfgPath ++ " keeps its token in memory: there is no file")
 
 -- | The @refuse_example_pins@ gate over a plan: a plan that
 -- would seed or freeze example PINs refuses (identity refusals keep precedence:
@@ -211,7 +201,7 @@ storeProblem cfg = case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
           VerdictMigrationRequired -> Left ("store-migration-required", "run haskoki-ctl store migrate")
           VerdictIdentityRefused r -> Left ("store-identity-refused", renderIdentityRefusal r)
 
-checkSelected :: FilePath -> FilePath -> FilePath -> Config -> IO (Int, String, String)
+checkSelected :: FilePath -> FilePath -> FilePath -> Config -> IO Result
 checkSelected resolved raw cfgPath cfg = do
   r <- trySync (checkStoreOpen resolved cfg) :: IO (Either SomeException (Either StoreError StoreOpenPlan))
   case r of
@@ -254,35 +244,35 @@ checkSelected resolved raw cfgPath cfg = do
           (1, renderPlan plan, line ("store-identity-refused", renderIdentityRefusal ir))
         _ -> (1, "", line (renderStoreRefusal cold))
 
-migrateUsage :: String
-migrateUsage = "usage: haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR\n"
+storeMigrate :: Command
+storeMigrate = storeMigrateWith noMigrateHooks
 
-storeMigrateCommand :: [String] -> IO (Int, String, String)
-storeMigrateCommand = storeMigrateCommandWith noMigrateHooks
+-- | 'storeMigrate' over injected migration hooks (the storage suite
+-- fails the run after the cold-journal clear to pin the clearing report).
+storeMigrateWith :: MigrateHooks -> Command
+storeMigrateWith hooks = command
+  where
+    command = Command
+      { cName = ["store", "migrate"]
+      , cWords = ""
+      , cConfig = True
+      , cOptions = [pathOption, Option "--backup-dir" "DIR" True False "where the copy of the old store goes"]
+      , cAbout = "bring a store of an older version to this one"
+      , cMore = ["Stop every program that uses the store first. Writes a checked backup before the change."]
+      , cRun = \args -> withStore command args (migrate args) `catch` onMigrateInterrupt ""
+      }
+    migrate args _ path cfg = do
+      eSpelling <- resolveStoreSpelling path
+      case eSpelling of
+        Left r -> pure (1, "", line ("store-spelling", renderSpellingRefusal r path))
+        -- No config pre-select: migrateStoreWith selects after both
+        -- spellings check, so a bad --backup-dir spelling beats a config
+        -- mismatch; the mismatch renders identically inside.
+        Right _ -> migrateSelectedWith hooks path cfg (fromMaybe "" (given "--backup-dir" args))
 
--- | 'storeMigrateCommand' over injected migration hooks (the
--- storage suite fails the run after the cold-journal clear to pin
--- the clearing report).
-storeMigrateCommandWith :: MigrateHooks -> [String] -> IO (Int, String, String)
-storeMigrateCommandWith hooks0 args0 =
-  (case strictFlags ["--path", "--config", "--backup-dir"] args0 of
-    Left why -> pure (2, "", "store migrate: " ++ why ++ "\n" ++ migrateUsage)
-    Right fl -> case (Map.lookup "--path" fl, Map.lookup "--config" fl, Map.lookup "--backup-dir" fl) of
-      (Just path, Just cfgPath, Just dir) -> do
-        eCfg <- loadConfigFile cfgPath
-        case eCfg of
-          Left err -> pure (1, "", line ("config-invalid", renderConfigError cfgPath err))
-          Right cfg -> do
-            eSpelling <- resolveStoreSpelling path
-            case eSpelling of
-              Left r -> pure (1, "", line ("store-spelling", renderSpellingRefusal r path))
-              -- No config pre-select: migrateStoreWith selects
-              -- after both spellings check, so a bad
-              -- --backup-dir spelling beats a config mismatch
-              -- (input validity precedes identity); the
-              -- mismatch renders identically inside.
-              Right _ -> migrateSelectedWith hooks0 path cfg dir
-      _ -> pure (2, "", migrateUsage)) `catch` onMigrateInterrupt ""
+-- | 'storeMigrateWith' over an argument tail.
+storeMigrateCommandWith :: MigrateHooks -> [String] -> IO Result
+storeMigrateCommandWith = runCommand . storeMigrateWith
 
 -- | The exception's type name only, never its message: PINs are not
 -- digit-only, so no redaction of message text can be complete.
@@ -332,7 +322,7 @@ renderCheckUnexpectedFailure ex =
 -- before the transaction begins, and flushed, so a killed run still
 -- leaves its digest in the operator's log (the receipt repeats both
 -- lines on success).
-migrateSelectedWith :: MigrateHooks -> FilePath -> Config -> FilePath -> IO (Int, String, String)
+migrateSelectedWith :: MigrateHooks -> FilePath -> Config -> FilePath -> IO Result
 migrateSelectedWith hooks0 path cfg dir = do
   clearedRef <- newIORef False
   let hooks = hooks0
@@ -364,3 +354,54 @@ migrateSelectedWith hooks0 path cfg dir = do
                 warn = if null demo then "" else renderDemoPinWarning demo ++ "\n"
             in (0, warn ++ renderReceipt rc ++ "receipt: " ++ mrReceipt rc ++ "\nmigrate-done\n", "")
   run `catch` onInt
+
+-- | Offline unlock: refuse live stores; on an offline store
+-- clear every token row's PIN retry counters and lock flags
+-- while keeping objects, jobs, and credentials byte-identical
+-- (the lockout repair when no live owner can serve
+-- InitPIN/reinit). It works
+-- under the exclusive lock, on the file that it checked; the
+-- write itself is one idempotent transaction, so a failed run
+-- simply reruns. The report names the path and the outcome
+-- only.
+storeUnlock :: Command
+storeUnlock = Command
+  { cName = ["store", "unlock"]
+  , cWords = ""
+  , cConfig = True
+  , cOptions = [pathOption]
+  , cAbout = "unlock the PINs after too many wrong ones"
+  , cMore = ["Keeps the objects and the PINs. Stop every program that uses the token first."]
+  , cRun = \args -> case (given "--path" args, given "--dir" args, given "--config" args) of
+      (Just path, Nothing, Nothing) -> unlock path
+      _ -> withStore storeUnlock args (\_ path _ -> unlock path)
+  }
+
+unlock :: FilePath -> IO Result
+unlock path0 = resolveStoreSpelling path0 >>= \ePath -> case ePath of
+  Left r -> refused "store-spelling" (renderSpellingRefusal r path0)
+  Right path -> do
+    exists <- fileExist path
+    if exists then clear path else refused "store-missing" path
+  where
+    clear path = do
+      r <- withOwnedStoreFile path $ \owned -> do
+        same <- ownedDbMatches owned
+        if same
+          then unlockOwned owned >>= either (refused "unlock-failed" . renderUnlockFailure)
+            (\() -> pure (0, "unlock: " ++ path ++ " locks cleared (offline)\n", ""))
+          else refused "unlock-failed" ("store database replaced during unlock: " ++ path)
+      case r of
+        Right done -> pure done
+        Left (StoreSecondWriter msg) -> refused "unlock-refused" ("store is live (" ++ msg ++ ")")
+        Left err -> refused "unlock-refused" ("cannot confirm the store is offline: " ++ snd (renderStoreRefusal err))
+    -- A fixed redacted line per failure: raw SQLite detail can
+    -- quote row bytes, so only the failure kind renders (the
+    -- migrate-unexpected redaction precedent).
+    renderUnlockFailure :: StoreError -> String
+    renderUnlockFailure (StoreNeedsMigration found target) =
+      "schema " ++ show found ++ " needs haskoki-ctl store migrate to reach schema " ++ show target
+    renderUnlockFailure (StoreCorrupt _) = "the store content is damaged or inconsistent: restore a backup"
+    renderUnlockFailure (StoreFull _) = "the store cannot grow: free disk space and retry"
+    renderUnlockFailure (StoreIO _) = "the store cannot be unlocked (I/O or SQLite failure): run store check before retrying"
+    renderUnlockFailure _ = "the store cannot be unlocked: run store check before retrying"

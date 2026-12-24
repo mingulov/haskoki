@@ -106,20 +106,20 @@ configured `pin_change_required` asks again.
 ## Example: does my client survive lost sessions?
 
 ```sh
-export HASKOKI_CONFIG=/tmp/haskoki.toml     # has [control] file = "/tmp/live.toml"
+. token/env.sh                              # of haskoki-ctl token new --dir token
 my-server --pkcs11-module libhaskoki.so &   # signs with a key on the token
 curl https://localhost:8443/                # works
 
-haskoki-ctl live --config $HASKOKI_CONFIG set drop_sessions 1
+haskoki-ctl live set drop_sessions 1
 curl https://localhost:8443/                # a good client logs in again
 # OpenSSL with pkcs11-provider does not: restart that server.
 
 # A server with OpenSSL signs with C_SignUpdate and C_SignFinal, not C_Sign.
-haskoki-ctl live --config $HASKOKI_CONFIG set fail C_SignFinal:1:CKR_DEVICE_ERROR
+haskoki-ctl live set fail C_SignFinal:1:CKR_DEVICE_ERROR
 curl https://localhost:8443/                # one error
 curl https://localhost:8443/                # normal service again
 
-haskoki-ctl live --config $HASKOKI_CONFIG clear
+haskoki-ctl live clear
 ```
 
 `set KEY VALUE` changes one setting (separate list entries with commas; an empty

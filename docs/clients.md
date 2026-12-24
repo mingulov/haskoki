@@ -69,8 +69,8 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
 
 ## Defaults
 
-- Three wrong PINs lock the user PIN. `pin_tries = 0` in the configuration never
-  locks it.
+- Three wrong PINs lock the user PIN. `haskoki-ctl store unlock` unlocks it, and
+  `pin_tries = 0` in the configuration never locks it.
 - `C_CreateObject` makes a secret or private key that is not extractable, unless
   the template says so. `CKM_EXTRACT_KEY_FROM_KEY` refuses such a key, and a key
   derived from it by concatenation or XOR is not shorter and not extractable.

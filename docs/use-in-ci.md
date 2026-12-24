@@ -21,7 +21,7 @@ jobs:
           tar xzf "haskoki-$HASKOKI-linux-x86_64.tar.gz"
           haskoki-$HASKOKI/bin/haskoki-ctl token new --dir /tmp/token --label ci --seed-keys
           # HASKOKI_CONFIG, HASKOKI_MODULE and the PINs, for the later steps
-          sed -n "s/^export \([A-Z_]*\)='\(.*\)'$/\1=\2/p" /tmp/token/env.sh >> "$GITHUB_ENV"
+          cat /tmp/token/token.env >> "$GITHUB_ENV"
       - name: Use it
         run: |
           pkcs11-tool --module "$HASKOKI_MODULE" --token-label ci --login \
@@ -30,7 +30,10 @@ jobs:
 
 On an ARM runner (`ubuntu-24.04-arm`) take the `linux-aarch64` archive.
 
-In a shell, `. /tmp/token/env.sh` sets the same variables. A client needs
+In a shell, `. /tmp/token/env.sh` sets the same variables, `docker run
+--env-file /tmp/token/token.env` in a container that has the same paths, and
+`EnvironmentFile=/tmp/token/token.env` in a systemd unit (there a PIN must not
+have quotes or backslashes). A client needs
 `HASKOKI_CONFIG` in its environment besides the module path. For one that does
 not get your environment, such as `ssh-agent` or a service, link the directory:
 `ln -s /tmp/token ~/.config/haskoki` ([all places](configuration.md)).
@@ -38,7 +41,7 @@ not get your environment, such as `ssh-agent` or a service, link the directory:
 ## What you get
 
 `--dir` must be absent or empty. It receives the config, the SQLite store,
-`env.sh`, `haskoki.module` (for p11-kit: copy it to
+`env.sh`, `token.env` (the same as plain `KEY=VALUE` lines), `haskoki.module` (for p11-kit: copy it to
 `~/.config/pkcs11/modules/`, or `/etc/pkcs11/modules/` when running as root) and `openssl.cnf` (for pkcs11-provider: set
 `OPENSSL_CONF`, then use `pkcs11:` URIs). The directory can be moved or mounted elsewhere: set
 `HASKOKI_CONFIG` to `haskoki.toml` in the new place. The other files hold

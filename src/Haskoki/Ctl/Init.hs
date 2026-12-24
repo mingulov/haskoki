@@ -6,14 +6,14 @@ subset the loader accepts, so the file loads through
 default catalog: absent means the home token only.
 -}
 module Haskoki.Ctl.Init
-  ( initCommand
-  , isOption
+  ( configInit
   , starterConfigFor
   ) where
 
 import System.Directory (doesFileExist)
 import System.IO.Error (tryIOError)
 
+import Haskoki.Ctl.Args
 import Haskoki.Types (TokenId (..))
 
 import Haskoki.Runtime.Config
@@ -101,37 +101,28 @@ tomlArr ss = "[" ++ concatSep ", " (map tomlStr ss) ++ "]"
     concatSep _ [x] = x
     concatSep sep (x : xs) = x ++ sep ++ concatSep sep xs
 
--- | Run @config init@ over its argument tail: @(exit, stdout,
--- stderr). Refuses to overwrite an existing file unless @--force@
--- is present; writes the starter rendering of 'defaultConfig'.
-initCommand :: [String] -> IO (Int, String, String)
-initCommand args = case outputPath args of
-  Nothing -> pure (2, "", "config init needs --output FILE\n")
-  Just path -> do
-    exists <- doesFileExist path
-    if exists && "--force" `notElem` args
-      then pure (1, "", "init-refused: " ++ path ++ " exists (pass --force to overwrite)\n")
-      else do
-        eWrite <- tryIOError (writeFile path (starterConfigFor defaultConfig))
-        case eWrite of
-          Left err -> pure (1, "", "init-failed: cannot write " ++ path ++ ": " ++ show err ++ "\n")
-          Right () -> pure (0, "config-init: wrote " ++ path ++ "\n", "")
-
--- | @--output VALUE@ lookup. An option-shaped token (@--...@)
--- is never a filename: @--output --force@ names no file (the old
--- lookup wrote a file literally named @--force@ and let the same
--- token grant overwrite permission), so the scan skips the flag
--- and keeps looking for a real operand.
-outputPath :: [String] -> Maybe String
-outputPath [] = Nothing
-outputPath [_] = Nothing
-outputPath (x : y : rest)
-  | x == "--output", not (isOption y) = Just y
-  | x == "--output" = outputPath rest
-  | otherwise = outputPath (y : rest)
-
--- | Whether a token is option-shaped (@--...@, bare @--@
--- included): such tokens name flags, never files.
-isOption :: String -> Bool
-isOption ('-' : '-' : _) = True
-isOption _ = False
+-- | Writes the starter rendering of 'defaultConfig'.
+configInit :: Command
+configInit = Command
+  { cName = ["config", "init"]
+  , cWords = ""
+  , cConfig = False
+  , cOptions =
+      [ Option "--output" "FILE" True False "the file to write"
+      , Option "--force" "" False False "replace a file that is there"
+      ]
+  , cAbout = "write a configuration file with the defaults"
+  , cMore = []
+  , cRun = \args -> maybe (pure (usageError configInit "missing --output"))
+      (write (not (null (givenAll "--force" args)))) (given "--output" args)
+  }
+  where
+    write force path = do
+      exists <- doesFileExist path
+      if exists && not force
+        then refused "init-refused" (path ++ " exists (pass --force to overwrite)")
+        else do
+          eWrite <- tryIOError (writeFile path (starterConfigFor defaultConfig))
+          case eWrite of
+            Left err -> refused "init-failed" ("cannot write " ++ path ++ ": " ++ show err)
+            Right () -> pure (0, "config-init: wrote " ++ path ++ "\n", "")

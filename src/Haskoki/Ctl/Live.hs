@@ -3,7 +3,7 @@ configuration names. The command only edits the file; the module that
 has it configured, in whatever process, looks at it on its next call.
 -}
 module Haskoki.Ctl.Live
-  ( liveCommand
+  ( live
   ) where
 
 import Control.Exception (IOException, onException, try)
@@ -17,44 +17,49 @@ import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
 import System.IO.Error (isDoesNotExistError)
 import Text.Read (readMaybe)
 
-import Haskoki.Ctl.Init (isOption)
+import Haskoki.Ctl.Args
 import Haskoki.Runtime.Catalog (effectiveCatalog)
-import Haskoki.Runtime.Config (Config (..), ControlCfg (..), loadConfigFile, renderConfigError)
-import Haskoki.Runtime.Live (LiveSettings, noEffects, parseLive, renderLive, setLiveKey)
+import Haskoki.Runtime.Config (Config (..), ControlCfg (..))
+import Haskoki.Runtime.Live (LiveSettings, liveKeyNames, noEffects, parseLive, renderLive, setLiveKey)
 import Haskoki.Types (SlotId (..))
 
--- | Run @live@ over the words after it: exit code, output, errors.
-liveCommand :: [String] -> IO (Int, String, String)
-liveCommand args = case break (== "--config") args of
-  (before, _ : cfgPath : after) | not (isOption cfgPath) -> do
-    eCfg <- loadConfigFile cfgPath
-    case eCfg of
-      Left err -> failed ("config-invalid: " ++ renderConfigError cfgPath err)
-      Right cfg -> case ccFile (cfgControl cfg) of
-        Nothing -> failed (cfgPath ++ " has no control file: set file = \"PATH\" under [control]")
-        Just path -> run path (map unSlotId (Map.keys (effectiveCatalog cfg))) (before ++ after)
-  _ -> usage
+live :: Command
+live = Command
+  { cName = ["live"]
+  , cWords = "show | set KEY VALUE | clear"
+  , cConfig = True
+  , cOptions = [Option "--slot" "N" False False "with set: for the token in this slot only"]
+  , cAbout = "make calls fail or be slow, pull a token, in running programs"
+  , cMore =
+      [ "Edits the file that control.file names, which every module that is loaded with"
+      , "the configuration looks at on its next call. An empty VALUE removes a setting."
+      , "docs/live-control.md explains the keys:" ]
+      ++ map ("  " ++) liveKeyNames
+  , cRun = \args -> withConfig live args $ \cfgPath cfg -> case ccFile (cfgControl cfg) of
+      Nothing -> failed (cfgPath ++ " has no control file: set file = \"PATH\" under [control]")
+      Just path -> run path (map unSlotId (Map.keys (effectiveCatalog cfg)))
+        (given "--slot" args) (givenWords args)
+  }
 
-usage :: IO (Int, String, String)
-usage = pure (2, "", "live needs --config FILE and show, set [--slot N] KEY VALUE or clear\n")
+failed :: String -> IO Result
+failed = refused "live"
 
-failed :: String -> IO (Int, String, String)
-failed why = pure (1, "", why ++ "\n")
-
-run :: FilePath -> [Int] -> [String] -> IO (Int, String, String)
-run path slots command = case command of
-  ["show"] -> withCurrent $ \current -> pure (0, shown current, "")
-  ["set", key, value] -> set Nothing key value
-  ["set", "--slot", slot, key, value] | Just n <- readMaybe slot -> set (Just n) key value
-  ["clear"] -> attempt $ do
+run :: FilePath -> [Int] -> Maybe String -> [String] -> IO Result
+run path slots slot command = case command of
+  ["show"] | Nothing <- slot -> withCurrent $ \current -> pure (0, shown current, "")
+  ["set", key, value] | Just s <- slot -> maybe (wrong ("--slot " ++ s ++ " is not a number"))
+                          (\n -> set (Just n) key value) (readMaybe s)
+                      | otherwise -> set Nothing key value
+  ["clear"] | Nothing <- slot -> attempt $ do
     gone <- try (removeFile path)
     case gone of
       Left e | not (isDoesNotExistError e) -> ioError e
       _ -> pure (0, shown noEffects, "")
-  _ -> usage
+  _ -> wrong "want show, set KEY VALUE, or clear"
   where
-    set slot key value = withCurrent $ \current ->
-      case setLiveKey slots slot key value current of
+    wrong = pure . usageError live
+    set only key value = withCurrent $ \current ->
+      case setLiveKey slots only key value current of
         Left why -> failed why
         Right new -> attempt $ do
           replaceFile path (renderLive new)
