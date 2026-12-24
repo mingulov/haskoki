@@ -230,6 +230,12 @@ check_no_hooks "$OUT/lib/libhaskoki.so" 'C_GetFunctionList'
 check_no_hooks "$OUT/bin/haskoki-ctl" 'main|hs_main'
 echo "STATIC: shipped module and operator tool contain no test-hook symbol"
 
+# A SQLite function that the module asks for by name comes from the SQLite
+# of the program, if it has one, and crashes on our handles.
+if nm -D "$OUT/lib/libhaskoki.so" | grep ' U sqlite3_'; then
+  fail "the module takes these SQLite functions from the program (see SQLite/Statements.hs, closeDb)"
+fi
+
 # Bundle every libHS* the module needs (GHC RTS closure, explicit).
 BUNDLED=0
 ldd "$SO" | awk '/libHS.*=>/ {print $3}' | sort -u | while read -r lib; do

@@ -212,6 +212,15 @@ for scen in $SCEN_LIST; do
   run_scenario "$scen"
 done
 
+# A program that links SQLite itself, as Node.js of Ubuntu does: its
+# library comes first in the name lookup, and must not get our handles.
+case "$SCEN_LIST" in *consumer_login_reopen.c*)
+  ldconfig -p | grep -q 'libsqlite3\.so\.0' || fail "libsqlite3.so.0 missing (use the toolchain image)"
+  ec=0; LD_PRELOAD=libsqlite3.so.0 "$TMPD/consumer_login_reopen" "$SO" || ec=$?
+  echo "child exit: consumer_login_reopen beside another SQLite $ec"
+  [ "$ec" -eq 0 ] || FAILURES="$FAILURES beside-another-sqlite(exit $ec)" ;;
+esac
+
 # RTS include discovery, shared by the two probes below (each needs
 # -I on the threaded RTS include dir).
 RTS_INCDIR=""

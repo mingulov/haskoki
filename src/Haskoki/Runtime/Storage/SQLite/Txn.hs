@@ -20,7 +20,6 @@ import Data.List (nub)
 import Data.Maybe (fromMaybe)
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
-import Database.SQLite3.Direct (getAutoCommit)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , FaultInjector (..)
