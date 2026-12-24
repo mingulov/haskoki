@@ -10,26 +10,18 @@ if [ ! -d "$out" ] || [ ! -w "$out" ]; then
 fi
 out=$(cd "$out" && pwd -P)
 run=$(mktemp -d "$out/session-XXXXXXXX") || exit 2
-export HASKOKI_MODULE=${HASKOKI_MODULE:-/opt/haskoki/current/lib/libhaskoki.so}
-case "$HASKOKI_MODULE" in /*) ;; *) HASKOKI_MODULE="$PWD/$HASKOKI_MODULE" ;; esac
+module=${HASKOKI_MODULE:-/opt/haskoki/current/lib/libhaskoki.so}
+case "$module" in /*) ;; *) module="$PWD/$module" ;; esac
 if [ -z "${HASKOKI_CONFIG:-}" ]; then
-  HASKOKI_CONFIG="$run/backend.toml"
-  export HASKOKI_CONFIG
-  python3 - "$HASKOKI_CONFIG" "$run/token.sqlite" <<'PY'
-import json, pathlib, sys
-pathlib.Path(sys.argv[1]).write_text('''schema_version = 1
-[storage]
-kind = "sqlite"
-path = ''' + json.dumps(sys.argv[2], ensure_ascii=False) + '''
-[trace]
-enabled = false
-''', encoding="utf-8")
-PY
+  # The same token that the bundle makes, with its PINs in the environment.
+  haskoki-ctl token new --dir "$run" > /dev/null || exit 2
+  . "$run/env.sh"
 elif [ ! -r "$HASKOKI_CONFIG" ]; then
   echo "haskoki-shell: cannot read HASKOKI_CONFIG: $HASKOKI_CONFIG" >&2
   exit 2
 fi
 case "$HASKOKI_CONFIG" in /*) ;; *) HASKOKI_CONFIG="$PWD/$HASKOKI_CONFIG" ;; esac
+export HASKOKI_MODULE="$module"
 cd "$run"
 printf 'Haskoki session: %s\nModule: %s\nConfig: %s\n' \
   "$run" "$HASKOKI_MODULE" "$HASKOKI_CONFIG" >&2

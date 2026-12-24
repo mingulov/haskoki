@@ -48,12 +48,15 @@ Usage:
   haskoki-demo [--output json|text] compare
   haskoki-demo shell [COMMAND [ARG...]]
   haskoki-demo proxy-demo | p11-kit-demo
+  PROGRAM [ARG...]
   haskoki-demo --help | demo --help | check --help | compare --help
 
 Commands:
   shell     open a shell with a fresh token, HASKOKI_MODULE and
             HASKOKI_CONFIG set, and tools on PATH. An optional COMMAND
             runs in that same environment. Demo user PIN: 1234.
+  PROGRAM   a first argument that is a program (`sh`, `pkcs11-tool`) runs
+            as it is, with HASKOKI_MODULE set and no token.
   proxy-demo    small sign/verify comparison through pkcs11-proxy-ng.
   p11-kit-demo  sign/verify through p11-kit over a local Unix socket.
   demo      (default) keygen, then sign/verify (ECDSA P-256) and
@@ -1263,6 +1266,14 @@ main() {
     p11-kit-demo) exec /usr/local/bin/haskoki-shell /bin/sh "$EXAMPLES/p11-kit-example" ;;
   esac
 }
+
+# A first argument that is a program is run as it is, without a token, so
+# that `docker run IMAGE sh` and a GitLab job work. The commands above and
+# flags are ours.
+case ${1:-} in
+  demo|check|compare|shell|proxy-demo|p11-kit-demo|--*|-*|'') ;;
+  *) if which "$1" > /dev/null 2>&1; then exec "$@"; fi ;;
+esac
 
 # Bare `--help` (no command word) prints the top help; `<cmd> --help`
 # prints that command's help. Detect the bare form before dispatch.

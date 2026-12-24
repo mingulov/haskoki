@@ -11,7 +11,8 @@ HASKOKI_IMAGE=ghcr.io/mingulov/haskoki-demo:latest
 ```
 
 Keep that variable in your terminal for the commands below. `docker pull
-"$HASKOKI_IMAGE"` refreshes a cached copy. For one particular release, use its
+"$HASKOKI_IMAGE"` refreshes a cached copy. The tag `v0.9` stays on the 0.9
+releases and moves with their fixes. For one particular release, use its
 versioned tag; each [release](https://github.com/mingulov/haskoki/releases)
 names the tag and digest.
 
@@ -61,8 +62,9 @@ Expect `Signature is valid`. Change `message.txt` and verify again: it must
 fail. `pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234
 --list-objects` shows your keys. Type `exit` when finished.
 
-Each shell starts a fresh store in `out/session-*/`. To go back to one, add
-`-e HASKOKI_CONFIG=/out/session-XXXXXXXX/backend.toml` (with the real
+Each shell starts a fresh token in `out/session-*/`, made with
+`haskoki-ctl token new` ([what is in it](use-in-ci.md#what-you-get)). To go back to one, add
+`-e HASKOKI_CONFIG=/out/session-XXXXXXXX/haskoki.toml` (with the real
 directory name) to the `docker run` line. The store holds private keys in
 plaintext. A store made by v0.4 or
 older needs [one migration](demo-walkthrough.md#upgrading-a-v04-token-store).

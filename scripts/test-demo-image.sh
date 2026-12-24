@@ -56,6 +56,7 @@ contracts() {
   for p in "${pids[@]}"; do wait "$p" || rc=1; done
   leg help          0 'Exit codes' demo --help || rc=1
   local c; for c in demo check compare; do leg "help-$c" 0 "$c" demo "$c" --help || rc=1; done
+  leg program       0 'ran in the image' demo sh -c 'test -f "$HASKOKI_MODULE" && echo ran in the image' || rc=1
   leg bad-command   2 '' demo frobnicate || rc=1
   leg bad-mode      2 '' demo check --mode bogus --profile smoke || rc=1
   leg bad-missing   2 '' demo check --mode direct || rc=1

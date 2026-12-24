@@ -38,6 +38,38 @@ have quotes or backslashes). A client needs
 not get your environment, such as `ssh-agent` or a service, link the directory:
 `ln -s /tmp/token ~/.config/haskoki` ([all places](configuration.md)).
 
+## With the image
+
+The image `ghcr.io/mingulov/haskoki-demo` has the bundle and `pkcs11-tool`, so
+a job or a build needs no download. The tag `v0.9` gets the fixes of the 0.9
+releases; a full tag such as `v0.9.0.0` or a digest never moves. The image runs
+a program that you give it, for example `docker run --rm IMAGE sh`.
+
+A GitLab job:
+
+```yaml
+pkcs11:
+  image: ghcr.io/mingulov/haskoki-demo:v0.9
+  script:
+    - haskoki-ctl token new --dir /tmp/token --label ci --seed-keys
+    - . /tmp/token/env.sh
+    - pkcs11-tool --module "$HASKOKI_MODULE" --token-label ci --login
+      --pin "$HASKOKI_USER_PIN" --list-objects
+```
+
+The module and the tool in your own image (glibc 2.34 or newer):
+
+```dockerfile
+FROM debian:13
+COPY --from=ghcr.io/mingulov/haskoki-demo:v0.9 /opt/haskoki/current /opt/haskoki
+RUN /opt/haskoki/bin/haskoki-ctl token new --dir /opt/token --seed-keys
+ENV HASKOKI_MODULE=/opt/haskoki/lib/libhaskoki.so \
+    HASKOKI_CONFIG=/opt/token/haskoki.toml
+```
+
+`token new` writes the token for the user that runs it: after a `USER` line,
+run it as that user.
+
 ## What you get
 
 `--dir` must be absent or empty. It receives the config, the SQLite store,
