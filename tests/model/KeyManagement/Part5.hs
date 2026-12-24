@@ -69,7 +69,6 @@ import Haskoki.Engine.Backend
   , EcSpec (..)
   , EngineResult (..)
   , KeyMaterial (..)
-  , MacSpec (..)
   , SigSpec (..)
   )
 import Haskoki.Model

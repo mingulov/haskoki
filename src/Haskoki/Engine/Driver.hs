@@ -421,7 +421,6 @@ import Haskoki.Recipe.RsaX509 (x509PadBlock)
 import Haskoki.Operation.Kem (kemAlgFromName, mlKemKeyPairGenMech, mlKemMech)
 import Haskoki.Operation.KeyManagement
   ( GenArgs (..)
-  , aesCbcMech
   , isCbcWrapMech
   , aesKeyGenMech
   , blake2b512KeyGenMech

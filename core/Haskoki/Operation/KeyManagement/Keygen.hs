@@ -579,7 +579,7 @@ planPbkd2Gen st mech params tmpl = case decodePbkd2Params params of
           Left deny -> Left deny
           Right attrs -> case Map.lookup AttrValueLen attrs of
             Just (ValULong n)
-              | lenOk domain n -> Right (effect attrs (fromIntegral n))
+              | inDomain domain n -> Right (effect attrs (fromIntegral n))
               | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
                   ("PBKD2 length " ++ show n ++ " does not fit the key type"))
             Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
@@ -596,7 +596,7 @@ planPbkd2Gen st mech params tmpl = case decodePbkd2Params params of
       Just (ValULong k) -> withDomain k
       Just _ -> Nothing
     withDomain k = (,) k <$> secretKeyDomain k
-    lenOk domain n = n >= 1 && case domain of
+    inDomain domain n = n >= 1 && case domain of
       DomainAnyLength -> n <= fromIntegral pbkd2KeygenMaxBytes
       DomainLengths ds -> n `elem` map fromIntegral ds
       DomainRange lo hi -> n >= fromIntegral lo && n <= fromIntegral hi

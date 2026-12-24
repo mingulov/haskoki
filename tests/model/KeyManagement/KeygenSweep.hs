@@ -34,24 +34,16 @@ import Haskoki.Operation.KeyManagement
   , ckkAesXts
   , ckkDes
   , ckkDes2
-  , ckkCdmf
   , ckkCast
   , ckkCast3
   , ckkCast128
   , ckkRc2
   , ckkRc4
-  , ckkRc5
   , ckkIdea
-  , ckkSkipjack
-  , ckkBaton
-  , ckkJuniper
   , ckkBlowfish
-  , ckkTwofish
-  , ckkGost28147
   , ckkSeed
   , ckkAria
   , ckkCamellia
-  , ckkSalsa20
   , ckkPoly1305
   , ckkHkdf
   , ckkSha1Hmac
@@ -61,7 +53,6 @@ import Haskoki.Operation.KeyManagement
   , ckkSha512Hmac
   , ckkSha512_224Hmac
   , ckkSha512_256Hmac
-  , ckkSha512THmac
   , ckkSha3_224Hmac
   , ckkSha3_256Hmac
   , ckkSha3_384Hmac
